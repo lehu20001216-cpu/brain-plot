@@ -188,9 +188,10 @@ def run_tests():
         # (l) layout columns needs the hemisphere row order
         assert_stops({**spec, "layout": "columns", "channel_order": "file"}, "channel_order to")
 
-        # (m) the side layout is removed: asking for it stops and names the two layouts left
-        assert_stops({**spec, "layout": "side"}, "layout must be 'columns' or 'waves'")
-        print("cluster side layout removed: 'side' stops with the two layouts")
+        # (m) the side and maps layouts are removed: asking for either stops and names the layouts left
+        for gone in ("side", "maps"):
+            assert_stops({**spec, "layout": gone}, "layout must be 'columns' or 'waves'")
+        print("cluster side and maps layouts removed: both stop with the layouts left")
 
         # (n) layout waves writes one figure per drawable test, skips the interaction, clean layout
         wave_ch = {f"{T01}/1": ["Cz", "Pz"], f"{T03}/1": ["Cz", "Pz"]}
@@ -239,6 +240,18 @@ def run_tests():
         assert_stops({**spec, "layout": "waves"}, "recommended:")
         assert_stops({**spec, "layout": "waves", "waves_channels": ["Cz", "Nope"]}, "unknown channel(s)")
         print("cluster waves stops: interaction only, missing/unknown waves_channels")
+
+        # (o) topomap markers: stars render on columns and waves, with the marker in the name and the record
+        outs_m = cluster_plot.plot({**spec, "sig_marker": "stars"})
+        assert len(outs_m) == 1 and "_marker-stars_v" in outs_m[0].name, outs_m
+        rec_m = json.loads(Path(f"{outs_m[0]}_run.json").read_text(encoding="utf8"))
+        assert rec_m["layout_issues"] == [] and rec_m["spec"]["sig_marker"] == "stars", rec_m["layout_issues"]
+        outs_wm = cluster_plot.plot({**spec, "tests": [T01, T02, T03], "layout": "waves",
+                                     "waves_channels": wave_ch, "sig_marker": "stars"})
+        assert len(outs_wm) == 2 and all("_marker-stars_v" in o.name for o in outs_wm), outs_wm
+        assert_stops({**spec, "sig_marker": "square"}, "sig_marker must be 'dots' or 'stars'")
+        assert_stops({**spec, "sig_marker": "besa"}, "sig_marker must be 'dots' or 'stars'")
+        print("cluster topomap markers: stars render (columns, waves); a bad or removed value stops")
 
         # (t) waves review fixes: uv colour needs no difference wave, window inside the time axis, no repeated channel
         outs_uv = cluster_plot.plot({**spec, "tests": [T01, T02, T03], "layout": "waves",

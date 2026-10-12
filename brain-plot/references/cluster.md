@@ -45,7 +45,7 @@ definition and the counts.
 
 Never ask (settled by house conventions; leave out or use the default):
 - **Style** — the raster row order (default left / midline / right from `channel_order.csv`), colormaps (`RdBu_r` for
-  t / µV, `Reds` for F), the white-dot channel marker on the maps, one colour bar per raster and one per map grid
+  t / µV, `Reds` for F), the channel marker on the maps (`sig_marker`: white dots unless the user asks for stars), one colour bar per raster and one per map grid
   (`columns`: one shared bar per block), panel letters.
 - **Statistics** — the module copies the tail, forming threshold, permutation count and cluster p-values from the run
   files; it never recomputes them.
@@ -55,7 +55,7 @@ Never ask (settled by house conventions; leave out or use the default):
 ## When the script stops
 
 Fix the cause, never work around it; tell the user when the fix changes the figure:
-- **`layout must be 'columns' or 'waves'`** — fix the value (`side` was removed 2026-10-12).
+- **`layout must be 'columns' or 'waves'`** — fix the value (`side` and `maps` were removed 2026-10-12).
 - **`polarity must be 'positive_up' or 'negative_up'`** — fix the value.
 - **`layout "columns" splits the raster by hemisphere; set channel_order to "lmr"`** — the columns layout splits the
   raster rows into Left / Midline / Right, so it needs `channel_order: "lmr"` (drop `"file"`).
@@ -88,7 +88,7 @@ Visual QA: first look at the changed region with `python brain-plot/test/qa_crop
 3. **Maps ≥ 15 mm, every other channel labelled, group names readable**: the map rows sit under the raster with
    maps at least 15 mm across.
 4. **Colour bar per block**: one bar beside the raster and one beside the map rows, the statistic (t/F) or µV named.
-5. **White dots**: significant channels are marked on the maps (a map with no significant channel is bare); under
+5. **Markers**: significant channels are marked on the maps (white dots by default; `sig_marker` `stars` changes the shape only) (a map with no significant channel is bare); under
    `topo: "bins"` a channel is marked only when it is significant in at least half of the bin's samples.
 6. **Run record**: `layout_issues` in `_run.json` must be empty.
 

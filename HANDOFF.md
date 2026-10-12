@@ -17,6 +17,42 @@ Three modules (ERP, microstate, time-frequency), tests pass, everything committe
   2026-09-30 — two data sets in one parent overwrote each other) → `ERP/`, `topo/`, `ERP_topo/`, `TFR/`,
   `microstate/`, `specs/`, `.cache/`; names say what the figure is; re-renders get `_vNN+1`, old versions move to `_history/`.
 
+## 2026-10-12 (latest, read first): cluster layouts `columns` + `waves`; markers `dots` + `stars`
+**State**
+- Two cluster layouts: `columns` (default, house style) and `waves` (approved). `maps` was removed the same day (user:
+  "只保留 columns 和 waves"); `side` was removed earlier. Asking for either stops with "layout must be 'columns' or 'waves'".
+- Two topomap markers: `dots` (white, default) and `stars` (pale yellow `#F6E096`). The user calls the stars look
+  "mne-besa" (matches the MNE / paper reference); the code key stays `stars`. `besa` boxes are removed: they wrote channel
+  names into boxes, but the reference boxes hold 2–4 small red dots, not names. What the red dots mean is unknown.
+- Tests: `brain-plot/test/test_cluster.py` → OK.
+- Latest GN renders at this code (all `layout_issues` empty): `cluster_stat-masked_columns_t01-t03_topo-bins100ms_v10.png` (dots),
+  `…_marker-stars_v03.png`, `cluster_waves_t01_v07.png` and `_t03_v07.png` (dots), `cluster_waves_t01_marker-stars_v01.png` and
+  `_t03_marker-stars_v01.png`. Earlier versions are in `_history/`.
+- Committed locally on `main` (not pushed; the user has not asked for a push).
+
+**Next steps**
+1. Nothing pending for the cluster layouts or markers.
+2. Open, only if the user wants BESA back: what the red dots mean (significant time points per electrode? electrode positions?).
+3. `docs/cluster-marker-compare/compare.html` is stale (it describes the removed `besa` and `maps` versions); `spec_maps_*.json` now stop. Rebuild or delete when the user asks.
+
+**Key files**
+- `brain-plot/cluster_plot.py`: `check_spec` (layout and `sig_marker` validation), `SIG_SHAPES` (dots, stars), `SIG_MARKS`,
+  `marker_tag`, `draw_map(marker=)`, `plot()` dispatch, `plot_columns`, `plot_waves`, `write_caption`.
+- `brain-plot/test/test_cluster.py`: (m) side and maps stop, (o) stars on columns and waves, besa stops.
+- `docs/cluster-marker-compare/`: `spec_columns_dots.json`, `spec_columns_stars.json`, `spec_waves_stars.json` (the specs of the
+  renders above; the waves dots spec is `docs/cluster-waves-candidates/spec_gn_waves.json`); `spec_maps_*.json` (obsolete),
+  `compare_strips.py`, `compare.html` (STALE). The `ref_*.png` files and `all_row.png` / `td_row.png` stay untracked: they are
+  unpublished data or third-party figures, and the repo is public.
+- GN outputs live in Dropbox, not the repo: `brain_plot_01_cluster_based_permutation_0000_0800ms/cluster/`.
+  `…_columns_…_marker-besa_v03.png` is WRONG (names) and obsolete; `…_maps_…` files are obsolete.
+
+**Known pitfalls**
+- The pre-commit hook runs the test and failed twice with OpenBLAS "memory allocation" errors (about 0.5 GB free RAM; many
+  claude sessions and Dropbox are running). Retry once memory frees. Do NOT use `--no-verify`.
+- On this machine use `C:\Users\ASUS\miniconda3\envs\mne\python.exe` for the module and tests; bare `python` is the wrong one.
+- mne draws topomap contours at `markeredgewidth / 2`, so every marker keeps `markeredgewidth=0.25`; otherwise the contours change.
+- A re-render moves the old version into `_history/` (not deleted).
+
 ## 2026-10-12 (late): cluster `side` layout removed; `columns` is the default
 - `layout` is now `"columns"` (default) or `"waves"`; `"side"` stops and names the two. `plot_side` deleted.
   Tests: (b) default render = one columns figure; the side-only file-order render (ii) removed; (m) asserts the stop.

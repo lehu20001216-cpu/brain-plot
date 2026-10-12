@@ -27,7 +27,9 @@ import erp_plot as ep
 
 REQUIRED = {"data", "tests"}
 OPTIONAL = {"labels", "color", "display", "topo", "topo_bin_ms", "channel_order", "width_mm", "height_mm",
-            "time_locked_to", "claim", "layout", "polarity", "waves_channels", "peak_window_ms", "waves_xlim"}
+            "time_locked_to", "claim", "layout", "polarity", "waves_channels", "peak_window_ms", "waves_xlim",
+            "sig_marker"}
+SIG_SHAPES = {"dots": "white dots", "stars": "pale yellow stars"}  # sig_marker -> caption word
 
 
 def check_spec(spec):
@@ -60,9 +62,12 @@ def check_spec(spec):
                "left / midline / right, 'file' keeps the result-file order")
     layout = spec.get("layout", "columns")
     if layout not in ("columns", "waves"):
-        ep.die(f"layout must be 'columns' or 'waves' (got {spec['layout']!r}); 'columns' draws one figure with a column "
-               "per test (at most 3), 'waves' one figure per test with a condition waveform panel per significant cluster; "
-               "the 'side' layout was removed")
+        ep.die(f"layout must be 'columns' or 'waves' (got {spec['layout']!r}); 'columns' draws one figure with a "
+               "column per test (at most 3), 'waves' one figure per test with a condition waveform panel per significant "
+               "cluster; the 'side' and 'maps' layouts were removed")
+    if spec.get("sig_marker", "dots") not in SIG_SHAPES:
+        ep.die(f"sig_marker must be 'dots' or 'stars' (got {spec['sig_marker']!r}); 'dots' white dots (default), "
+               "'stars' pale yellow stars (as in the MNE / paper reference figure)")
     if spec.get("polarity", "negative_up") not in ("positive_up", "negative_up"):
         ep.die("polarity must be 'positive_up' or 'negative_up'")
     if "waves_channels" in spec:
@@ -399,12 +404,13 @@ def write_caption(out, spec, run, tests, waves=False):
                    "µV difference over the peak window of each cluster (peak time of the summed |t| over the channels "
                    "of the cluster ± 25 ms, clipped to the cluster window)")
         lines += [f"- **Topomaps**: {map_txt}",
-                  "- **Channel marker**: white dots: channels significant in at least half of the samples of the map "
+                  f"- **Channel marker**: {SIG_SHAPES[spec.get('sig_marker', 'dots')]}: channels significant in at least half of the samples of the map "
                   "window; black rings: the channels the waveforms average"]
     else:
-        marker = ("white dots: channels significant in at least half of the samples of the map's time bin"
+        shape = SIG_SHAPES[spec.get("sig_marker", "dots")]
+        marker = (f"{shape}: channels significant in at least half of the samples of the map's time bin"
                   if topo_mode == "bins"
-                  else "white dots: channels in a significant cluster within the map's time range")
+                  else f"{shape}: channels in a significant cluster within the map's time range")
         lines += [f"- **Display**: {mode}", f"- **Topomaps**: {topo_txt}",
                   f"- **Channel marker**: {marker}"]
     for test in tests:
@@ -572,16 +578,27 @@ def topo_limits(maps, has_uv, info, sphere, statistic="t"):
     return vt, lo, hi, cmap, sensor, interp
 
 
-def draw_map(fig, rect_mm, vec, marked, lab, cmap, lo, hi, info, sphere, W, H, ring=None):
+SIG_MARKS = {"dots": dict(marker="o", markerfacecolor="white", markeredgecolor="black", markeredgewidth=0.25, markersize=1.2),
+             # the star fill is the median colour of the reference figure (#F6E096); mne draws the contours at
+             # markeredgewidth / 2, so both markers keep 0.25 and the contour width does not change with the marker
+             "stars": dict(marker="*", markerfacecolor="#F6E096", markeredgecolor="black", markeredgewidth=0.25, markersize=3.6)}
+
+
+def marker_tag(spec):
+    """File-name part for a non-default topomap marker; the default white dots keep the names unchanged."""
+    return "" if spec.get("sig_marker", "dots") == "dots" else f"_marker-{spec['sig_marker']}"
+
+
+def draw_map(fig, rect_mm, vec, marked, lab, cmap, lo, hi, info, sphere, W, H, ring=None, marker="dots"):
     """One topomap in the [x, y, width, height] mm rectangle `rect_mm` with its time label under it; `ring`, an array of
-    (x, y) rows from `_find_topomap_coords`, marks the channels the waveforms average. Returns the image."""
+    (x, y) rows from `_find_topomap_coords`, marks the channels the waveforms average. `marker`: "dots" or "stars".
+    Returns the image."""
     tax = fig.add_axes([rect_mm[0] / W, rect_mm[1] / H, rect_mm[2] / W, rect_mm[3] / H])
     im, _ = mne.viz.plot_topomap(
         vec, info, axes=tax, show=False, cmap=cmap, vlim=(lo, hi),
         contours=np.linspace(lo, hi, ep.TOPO["contours"] + 1), sensors=False,
         extrapolate=ep.TOPO["extrapolate"], image_interp=ep.TOPO["image_interp"], sphere=sphere,
-        mask=marked, mask_params=dict(marker="o", markerfacecolor="white", markeredgecolor="black",
-                                      markeredgewidth=0.25, markersize=1.2))
+        mask=marked, mask_params=SIG_MARKS[marker])
     if ring is not None and len(ring):
         tax.plot(ring[:, 0], ring[:, 1], linestyle="none", marker="o", markerfacecolor="none", markeredgecolor="black",
                  markeredgewidth=0.5, markersize=2.2, zorder=5)
@@ -686,8 +703,7 @@ def plot(spec):
     bins = bins_of_times(times, step)
     has_uv_all = all(t["uv"] is not None for t in tests)
     for t in tests:
-        use_uv = has_uv_all if layout == "columns" else t["uv"] is not None
-        t["maps"] = maps_of(t, times, ch_names, topo_mode, bins, use_uv)
+        t["maps"] = maps_of(t, times, ch_names, topo_mode, bins, has_uv_all)
 
     topo_part = f"bins{step:g}ms" if topo_mode == "bins" else "clusters"
     return [plot_columns(spec, run, tests, rows, info, sphere, color, display, topo_part)]
@@ -773,7 +789,7 @@ def plot_columns(spec, run, tests, rows, info, sphere, color, display, topo_part
                  ha="center", va="center", multialignment="center", fontsize=6)
         for k, (vec, marked, lab) in enumerate(t["maps"]):
             im = draw_map(fig, [left_m + k * (map_mm + 2.0), H - y_top - map_mm, map_mm, map_mm], vec, marked, lab,
-                          tcmap, tlo, thi, info, sphere, W, H)
+                          tcmap, tlo, thi, info, sphere, W, H, marker=spec.get("sig_marker", "dots"))
             map_bar_im = im
             if k == 0:
                 ep.letter(im.axes, n + r)
@@ -789,7 +805,7 @@ def plot_columns(spec, run, tests, rows, info, sphere, color, display, topo_part
                                color_limits=dict(raster=dict(v=rv, vmin=rvmin, vmax=rvmax, cmap=rcmap),
                                                  topo=topo_rec)) for t in tests}
     ids = stem_ids([t["slug"] for t in tests])
-    stem = f"cluster_{color}-{display}_columns_t{'-t'.join(ids)}_topo-{topo_part}"
+    stem = f"cluster_{color}-{display}_columns_t{'-t'.join(ids)}_topo-{topo_part}{marker_tag(spec)}"
     if spec.get("time_locked_to"):
         stem += f"_lock-{ep.safe(spec['time_locked_to'])}"
     out = ep.versioned(ep.out_root(spec) / "cluster", stem)
@@ -883,7 +899,7 @@ def plot_waves(spec, run, tests, info, sphere, chans, skipped):
                 ring = _find_topomap_coords(info, picks=[info.ch_names.index(n) for n in tchans[cid]],
                                             sphere=sphere)
                 im = draw_map(fig, [map_x, H - y_top - map_mm, map_mm, map_mm], vec, marked, lab,
-                              tcmap, tlo, thi, info, sphere, W, H, ring=ring)
+                              tcmap, tlo, thi, info, sphere, W, H, ring=ring, marker=spec.get("sig_marker", "dots"))
                 ep.letter(im.axes, j)
                 colorbar(fig, [map_x + map_mm + 1.5, H - y_top - 0.8 * map_mm, 1.6, 0.6 * map_mm], im,
                          [-vt, 0.0, vt], "µV", W, H)
@@ -898,7 +914,7 @@ def plot_waves(spec, run, tests, info, sphere, chans, skipped):
             record = dict(metadata=t["meta"], n_subjects=t["n_subj"],
                           topo=dict(v=vt, vmin=tlo, vmax=thi, cmap=tcmap, sensor_max=sensor, interp_max=interp),
                           y_limits=[ylo, yhi], clusters=clusters_rec)
-            stem = f"cluster_waves_t{ids[ti]}" + (f"_part{pi + 1}" if len(parts) > 1 else "")
+            stem = f"cluster_waves_t{ids[ti]}" + (f"_part{pi + 1}" if len(parts) > 1 else "") + marker_tag(spec)
             if spec.get("time_locked_to"):
                 stem += f"_lock-{ep.safe(spec['time_locked_to'])}"
             out = ep.versioned(ep.out_root(spec) / "cluster", stem)
