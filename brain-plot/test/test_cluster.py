@@ -119,23 +119,20 @@ def run_tests():
         assert abs(uv_f[i400, read_f["ch_names"].index("Cz")] - 2.0) < 0.1, "reversed B channels broke the Cz difference"
         print("cluster reversed-GO-channel difference still 2 µV at Cz")
 
-        # (b) default spec writes one figure per test and a clean layout
+        # (b) default spec writes ONE columns figure (the house style) with a clean layout
         outs = cluster_plot.plot(spec)
-        assert len(outs) == 2, f"expected one figure per test, got {outs}"
-        o01 = next(o for o in outs if "_t01_" in o.name)
-        o03 = next(o for o in outs if "_t03_" in o.name)
-        for out in (o01, o03):
-            for ext in (".png", ".svg", "_run.json", "_caption.md"):
-                assert Path(f"{out}{ext}").exists(), f"missing {out}{ext}"
-            rec = json.loads(Path(f"{out}_run.json").read_text(encoding="utf8"))
-            assert rec["layout_issues"] == [], f"layout issues in {out.name}: {rec['layout_issues']}"
-        assert json.loads(Path(f"{o01}_run.json").read_text(encoding="utf8"))["tests"][T01]["n_subjects"] == 6
-        assert json.loads(Path(f"{o03}_run.json").read_text(encoding="utf8"))["tests"][T03]["n_subjects"] == 3
-        assert "_topo-bins100ms" in o01.name and "_topo-bins100ms" in o03.name, (o01.name, o03.name)
-        print("cluster default render: one figure per test, png/svg/_run.json/_caption.md, clean layout")
+        assert len(outs) == 1 and "_columns_t01-t03_" in outs[0].name, f"expected one columns figure, got {outs}"
+        oc = outs[0]
+        for ext in (".png", ".svg", "_run.json", "_caption.md"):
+            assert Path(f"{oc}{ext}").exists(), f"missing {oc}{ext}"
+        rec = json.loads(Path(f"{oc}_run.json").read_text(encoding="utf8"))
+        assert rec["layout_issues"] == [], f"layout issues in {oc.name}: {rec['layout_issues']}"
+        assert rec["tests"][T01]["n_subjects"] == 6 and rec["tests"][T03]["n_subjects"] == 3, rec["tests"]
+        assert "_topo-bins100ms" in oc.name, oc.name
+        print("cluster default render: one columns figure, png/svg/_run.json/_caption.md, clean layout")
 
         # (h) the default render's topomap bins are half-open with honest labels
-        svg = Path(f"{o01}.svg").read_text(encoding="utf8")
+        svg = Path(f"{oc}.svg").read_text(encoding="utf8")
         assert "2–100 ms" in svg and "2–102 ms" not in svg, "topomap bins are not the half-open 2–100 ms"
         print("cluster bins: half-open 2–100 ms label, no overlapping 2–102 ms")
 
@@ -155,10 +152,6 @@ def run_tests():
         assert [cluster_plot.hemi_by_name(n) for n in ("C3", "TP9")] == ["Left"] * 2
         assert [cluster_plot.hemi_by_name(n) for n in ("C4", "TP10")] == ["Right"] * 2
         print("cluster channel rows: name rule Midline 1/2/z, Left odd digit, Right even digit")
-
-        # (ii) channel_order "file" renders in file order with no groups
-        cluster_plot.plot({**spec, "channel_order": "file"})
-        print("cluster channel_order file renders")
 
         # (c) contour and cluster-window topomaps render
         for extra in ({"display": "contour"}, {"topo": "clusters"}):
@@ -195,11 +188,9 @@ def run_tests():
         # (l) layout columns needs the hemisphere row order
         assert_stops({**spec, "layout": "columns", "channel_order": "file"}, "channel_order to")
 
-        # (m) the side layout is unchanged: one figure per test, no columns part in the name or the record
-        outs_s = cluster_plot.plot(spec)
-        assert len(outs_s) == 2 and all("_columns" not in o.name for o in outs_s), outs_s
-        assert "layout" not in json.loads(Path(f"{outs_s[0]}_run.json").read_text(encoding="utf8"))
-        print("cluster side layout unchanged: one figure per test, no columns part")
+        # (m) the side layout is removed: asking for it stops and names the two layouts left
+        assert_stops({**spec, "layout": "side"}, "layout must be 'columns' or 'waves'")
+        print("cluster side layout removed: 'side' stops with the two layouts")
 
         # (n) layout waves writes one figure per drawable test, skips the interaction, clean layout
         wave_ch = {f"{T01}/1": ["Cz", "Pz"], f"{T03}/1": ["Cz", "Pz"]}

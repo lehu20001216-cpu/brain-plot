@@ -58,11 +58,11 @@ def check_spec(spec):
     if spec.get("channel_order", "lmr") not in ("lmr", "file"):
         ep.die(f"channel_order must be 'lmr' or 'file' (got {spec['channel_order']!r}); 'lmr' orders the raster rows "
                "left / midline / right, 'file' keeps the result-file order")
-    layout = spec.get("layout", "side")
-    if layout not in ("side", "columns", "waves"):
-        ep.die(f"layout must be 'side', 'columns' or 'waves' (got {spec['layout']!r}); 'side' draws one figure per "
-               "test, 'columns' one figure with a column per test, 'waves' one figure per test with a condition "
-               "waveform panel per significant cluster")
+    layout = spec.get("layout", "columns")
+    if layout not in ("columns", "waves"):
+        ep.die(f"layout must be 'columns' or 'waves' (got {spec['layout']!r}); 'columns' draws one figure with a column "
+               "per test (at most 3), 'waves' one figure per test with a condition waveform panel per significant cluster; "
+               "the 'side' layout was removed")
     if spec.get("polarity", "negative_up") not in ("positive_up", "negative_up"):
         ep.die("polarity must be 'positive_up' or 'negative_up'")
     if "waves_channels" in spec:
@@ -384,7 +384,7 @@ def write_run_json(out, spec, tests, layout_issues, size_mm, layout=None, extra=
 
 def write_caption(out, spec, run, tests, waves=False):
     """Caption facts for one figure: the figure-level lines once, then the statistic (and µV-map) line of every test in
-    order (the `side` layout passes a single test). `waves`: the waves layout has no raster and its maps are the cluster
+    order (the `waves` layout passes a single test). `waves`: the waves layout has no raster and its maps are the cluster
     windows."""
     display = spec.get("display", "masked")
     mode = ("only samples in significant clusters are coloured and outlined" if display == "masked"
@@ -523,7 +523,7 @@ def raster_limits(t, color, display):
 
 def raster_array(t, rows, values):
     """(masked (n_rows, n_times) array, significance mask) of `values` for `rows` (label, channel index, group); blank
-    separator rows stay NaN. `rows` is the whole raster for `side`, one hemisphere group for `columns`."""
+    separator rows stay NaN. `rows` is one hemisphere group of the `columns` raster."""
     arr = np.full((len(rows), values.shape[0]), np.nan)
     sig = np.zeros((len(rows), values.shape[0]), dtype=bool)
     for k, (_, i, _) in enumerate(rows):
@@ -617,7 +617,7 @@ def plot(spec):
     color, display, topo_mode = spec.get("color", "stat"), spec.get("display", "masked"), spec.get("topo", "bins")
     step = float(spec.get("topo_bin_ms", 100))
     mode = spec.get("channel_order", "lmr")
-    layout = spec.get("layout", "side")
+    layout = spec.get("layout", "columns")
 
     if layout == "columns" and color == "stat" and len({t["meta"]["statistic"] for t in tests}) > 1:
         ep.die('layout "columns" shares one colour scale; tests mix t and F')
@@ -690,107 +690,7 @@ def plot(spec):
         t["maps"] = maps_of(t, times, ch_names, topo_mode, bins, use_uv)
 
     topo_part = f"bins{step:g}ms" if topo_mode == "bins" else "clusters"
-    if layout == "columns":
-        return [plot_columns(spec, run, tests, rows, info, sphere, color, display, topo_part)]
-    return plot_side(spec, run, tests, rows, info, sphere, color, display, topo_part)
-
-
-def plot_side(spec, run, tests, rows, info, sphere, color, display, topo_part):
-    """Today's layout, byte-for-byte unchanged: one figure per test (raster left, 2-column map grid right)."""
-    times, ch_names = run["times_ms"], run["ch_names"]
-    W = float(spec.get("width_mm", 180))
-    top_m, bottom_m = 12.0, 14.0
-    raster_h = float(spec["height_mm"]) - top_m - bottom_m if spec.get("height_mm") else 100.0
-    if raster_h < 40:
-        ep.die(f"height_mm {spec['height_mm']} leaves a {raster_h:.0f}-mm raster; use height_mm {40 + top_m + bottom_m:g} or more")
-    n_rows = len(rows)
-    outs = []
-    ids = stem_ids([x["slug"] for x in tests])
-    for ti, t in enumerate(tests):
-        maps = t["maps"]
-        has_uv = t["uv"] is not None
-        if maps:
-            n_cols = 1 if len(maps) == 1 else 2
-            n_grid_rows = -(-len(maps) // n_cols)
-            map_mm = min(24.0, (raster_h - n_grid_rows * 6.0) / n_grid_rows)
-            if map_mm < 8:
-                ep.die(f"{len(maps)} topomaps leave {map_mm:.1f}-mm maps beside the raster; use a larger topo_bin_ms, "
-                       "topo 'clusters', or a taller height_mm")
-            maps_w = n_cols * map_mm + (n_cols - 1) * 3.0
-        else:
-            n_cols, n_grid_rows, map_mm, maps_w = 1, 0, 0.0, 0.0
-        grid_h = n_grid_rows * (map_mm + 6.0)
-        H = float(spec["height_mm"]) if spec.get("height_mm") else top_m + max(raster_h, grid_h) + bottom_m
-        rw = W - 22.0 - 16.0 - maps_w - 14.0
-        raster_bottom, maps_top = H - top_m - raster_h, H - top_m
-        maps_left = W - maps_w - 14.0
-        fig = plt.figure(figsize=(W * ep.MM, H * ep.MM))
-
-        stat_name = t["meta"]["statistic"]
-        v, vmin, vmax, cmap = raster_limits(t, color, display)
-        arr, sig = raster_array(t, rows, t["uv"] if color == "uv" else t["stat"])
-        cmap_obj = plt.get_cmap(cmap).copy()
-        cmap_obj.set_bad("white")
-
-        ax = fig.add_axes([22.0 / W, raster_bottom / H, rw / W, raster_h / H])
-        im = draw_raster(ax, arr, sig, display, times, cmap_obj, vmin, vmax)
-        ax.set_yticks(np.arange(n_rows))
-        ax.set_yticklabels([lab or "" for lab, _, _ in rows], fontsize=5)
-        xt, labs, _ = ep.x_ticks(ax, fig, times[0], times[-1], zero=True)
-        ax.set_xticks(xt)
-        ax.set_xticklabels(labs)
-        ax.set_xlabel("Time (ms)")
-        ax.set_title(t["label"], fontsize=7)
-        ep.letter(ax, 0)
-        ylo, yhi = ax.get_ylim()
-        groups = {}
-        for k, (_, i, g) in enumerate(rows):
-            if i is not None:
-                groups.setdefault(g, []).append(k)
-        for g, ks in groups.items():
-            ax.text(-15.0 / rw, (float(np.mean(ks)) - ylo) / (yhi - ylo), g, transform=ax.transAxes,
-                    rotation=90, ha="center", va="center", fontsize=6)
-
-        ticks = [0.0, v] if (color == "stat" and stat_name == "F") else [-v, 0.0, v]
-        colorbar(fig, [22.0 + rw + 3.0, raster_bottom, 2.0, raster_h], im, ticks,
-                 "µV" if color == "uv" else stat_name, W, H)
-
-        if maps:
-            vt, tlo, thi, tcmap, sensor, interp = topo_limits(maps, has_uv, info, sphere, stat_name)
-            last_im = None
-            for k, (vec, marked, lab) in enumerate(maps):
-                r, c = divmod(k, n_cols)
-                row_top = maps_top - r * (map_mm + 6.0)
-                map_x = maps_left + c * (map_mm + 3.0)
-                last_im = draw_map(fig, [map_x, row_top - map_mm, map_mm, map_mm], vec, marked, lab,
-                                   tcmap, tlo, thi, info, sphere, W, H)
-                if k == 0:
-                    ep.letter(last_im.axes, 1)
-            tticks = [-vt, 0.0, vt] if has_uv else [0.0, vt]
-            colorbar(fig, [maps_left + maps_w + 3.0, maps_top - grid_h, 2.0, grid_h], last_im, tticks,
-                     "µV" if has_uv else stat_name, W, H)
-            topo_rec = dict(v=vt, vmin=tlo, vmax=thi, cmap=tcmap, sensor_max=sensor, interp_max=interp)
-        else:
-            topo_rec = None
-            fig.text(maps_left / W, (maps_top - map_mm / 2) / H, "no significant cluster",
-                     ha="left", va="center", fontsize=5)
-        record = dict(metadata=t["meta"], n_subjects=t["n_subj"],
-                      color_limits=dict(raster=dict(v=v, vmin=vmin, vmax=vmax, cmap=cmap), topo=topo_rec))
-
-        stem = f"cluster_{color}-{display}_t{ids[ti]}_topo-{topo_part}"
-        if spec.get("time_locked_to"):
-            stem += f"_lock-{ep.safe(spec['time_locked_to'])}"
-        out = ep.versioned(ep.out_root(spec) / "cluster", stem)
-        issues = ep.report_layout(fig, out.name)
-        fig.savefig(f"{out}.png", dpi=600)
-        fig.savefig(f"{out}.svg")
-        plt.close(fig)
-        write_run_json(out, spec, {t["slug"]: record}, issues, [W, H])
-        write_caption(out, spec, run, [t])
-        ep.archive(out)
-        print("wrote", f"{out}.png/.svg")
-        outs.append(out)
-    return outs
+    return [plot_columns(spec, run, tests, rows, info, sphere, color, display, topo_part)]
 
 
 def plot_columns(spec, run, tests, rows, info, sphere, color, display, topo_part):

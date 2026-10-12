@@ -32,7 +32,7 @@ This is a personal tool shared with a few colleagues for testing; expect changes
 | Microstate states | `microstate_plot.py plot`, `figure: "states"` | Template maps, butterfly or GFP panel, segmentation ribbon per condition (from your saved templates) |
 | Microstate across K | `figure: "by-K"` | One row of templates per K, coloured by template identity |
 | Time-frequency | `tfr_plot.py plot` | Power (dB, log-ratio baseline) or ITC per condition over an ROI, optional window boxes with topomap rows |
-| Cluster-permutation results | `cluster_plot.py plot`, `layout: "side"` / `"columns"` / `"waves"` | From a saved cluster run: channel × time t/F raster with µV topomaps, or per cluster a peak topomap beside the two conditions' waveforms (95 % CI) |
+| Cluster-permutation results | `cluster_plot.py plot`, `layout: "columns"` / `"waves"` | From a saved cluster run: channel × time t/F raster with µV topomaps, or per cluster a peak topomap beside the two conditions' waveforms (95 % CI) |
 | Source maps | `source_plot.py plot`, `figure: "windows"` / `"timeline"` | dSPM (or sLORETA / eLORETA) cortical maps on fsaverage per window or time point |
 
 Every figure is written as PNG (600 dpi) and SVG with editable text, plus `_caption.md` (the facts to write a caption

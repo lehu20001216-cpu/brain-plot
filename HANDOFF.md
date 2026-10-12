@@ -17,6 +17,17 @@ Three modules (ERP, microstate, time-frequency), tests pass, everything committe
   2026-09-30 — two data sets in one parent overwrote each other) → `ERP/`, `topo/`, `ERP_topo/`, `TFR/`,
   `microstate/`, `specs/`, `.cache/`; names say what the figure is; re-renders get `_vNN+1`, old versions move to `_history/`.
 
+## 2026-10-12 (late): cluster `side` layout removed; `columns` is the default
+- `layout` is now `"columns"` (default) or `"waves"`; `"side"` stops and names the two. `plot_side` deleted.
+  Tests: (b) default render = one columns figure; the side-only file-order render (ii) removed; (m) asserts the stop.
+  `python test/test_cluster.py` → OK.
+- Re-rendered columns at HEAD (GN): `cluster_stat-masked_columns_t01-t03_topo-bins100ms_v09.png` in
+  `brain_plot_01_cluster_based_permutation_0000_0800ms/cluster/`, `layout_issues` empty; v08 moved to `_history/`.
+  v08 vs v09: captions identical, pixels differ across the whole figure (~2.5 %). The run records show a library
+  change, not a design change: matplotlib 3.10.9 → 3.11.2, MNE 1.13.0.dev → 1.14.0.dev, numpy 2.2.6 → 2.5.3.
+- Behaviour change: a spec with no `layout` key and more than 3 tests now stops (columns holds at most 3 tests);
+  split the tests over figures.
+
 ## 2026-10-12: adaptive combo maps + paper / slide canvas standard (committed)
 - A classmate's 300 × 150 mm single-panel combo had 19-mm heads at the top and bottom of a 127-mm map column.
   Fix (card `docs/orch/2026-10-12-combo-side-adaptive/`, `3122f83`): side-layout head size follows the panel

@@ -1,8 +1,7 @@
 # Cluster-permutation result figures (`cluster_plot.py`)
 
-Read after `SKILL.md` when the request is a figure of saved cluster-permutation results. Three layouts (`layout`):
-`"side"` (default) draws one figure per test — the channel × time raster on the left, the µV-difference topomaps in a
-2-column grid on the right; `"columns"` draws ONE figure for all tests (the user's reference, 2026-10-11) — one column
+Read after `SKILL.md` when the request is a figure of saved cluster-permutation results. Two layouts (`layout`):
+`"columns"` (default, the house style) draws ONE figure for all tests (the user's reference, 2026-10-11) — one column
 per test whose three stacked sub-panels are the Left / Midline / Right raster rows, with one shared raster colour bar,
 and below it one row of topomaps per test with one shared map colour bar. Topomap row labels drop "(N = …)" and break
 at ": " onto two lines. `"waves"` draws ONE figure per drawable test, one block per significant cluster: a
@@ -42,7 +41,7 @@ definition and the counts.
 | Round | Decide |
 |---|---|
 | 1 | Which tests become figures (`tests`: the test folder names, in order) and their titles (`labels`: `{folder: title}`, default the test's own `name`). |
-| 2 | What the colour shows (`color`: `"stat"` (default) for the test statistic, `"uv"` for the µV difference), how significance appears (`display`: `"masked"` (default) colours only significant samples, `"contour"` outlines them), the topomaps (`topo`: `"bins"` (default) or `"clusters"`; `topo_bin_ms`, default 100), the raster row order (`channel_order`: `"lmr"` (default) groups left / midline / right by the channel name as MNE `make_1020_channel_selections(midline="12z")` reads it — names ending in 1, 2 or z are Midline, other odd digits Left, other even digits Right; `"file"` keeps the result-file order), paper or slides (`SKILL.md`, Canvas) and the layout (`layout`: `"side"` (default) one figure per test, `"columns"` one figure for all tests — `columns` needs `channel_order: "lmr"`, at most 3 tests and, under `color: "stat"`, one statistic across the tests). Recommend `layout: "columns"` first — the user's approved house style (2026-10-11: tests as columns, equal L/M/R sub-panels by MNE `midline="12z"`, 8 topomaps of 100 ms per row, centred short row labels) — and fall back to `"side"` when there are more than 3 tests or `channel_order: "file"`. The code default stays `"side"`. Offer `layout: "waves"` (the user's approved second figure type, 2026-10-11: shared µV scale with a small colour bar right of each map, 3 clusters as 2 + 1) when the user wants to "show the two compared conditions per cluster": one figure per drawable test, one block per significant cluster with the µV-difference topomap at the cluster peak window and the two conditions' waveforms (95 % CI bands, cluster window shaded) over the channels the waveforms average (`waves_channels`: the interview proposes the six channels with the largest summed |t| in the cluster window and the user confirms, or the user gives one list for all clusters, or names `peak_window_ms` / the x range `waves_xlim`); it works on the kinds with a single difference wave (`condition_pooled` / `condition_group`, so not an F interaction) and at least one significant cluster per test, and skips the rest (one terminal line, `waves_skipped` in `_run.json`); more than 6 clusters split into parts; output `cluster/cluster_waves_t<NN>[_partN][_lock-<event>]_vNN`. |
+| 2 | What the colour shows (`color`: `"stat"` (default) for the test statistic, `"uv"` for the µV difference), how significance appears (`display`: `"masked"` (default) colours only significant samples, `"contour"` outlines them), the topomaps (`topo`: `"bins"` (default) or `"clusters"`; `topo_bin_ms`, default 100), the raster row order (`channel_order`: `"lmr"` (default) groups left / midline / right by the channel name as MNE `make_1020_channel_selections(midline="12z")` reads it — names ending in 1, 2 or z are Midline, other odd digits Left, other even digits Right; `"file"` keeps the result-file order), paper or slides (`SKILL.md`, Canvas) and the layout (`layout`: `"columns"` (default) one figure for all tests — `columns` needs `channel_order: "lmr"`, at most 3 tests and, under `color: "stat"`, one statistic across the tests). Default `layout: "columns"` — the user's approved house style (2026-10-11: tests as columns, equal L/M/R sub-panels by MNE `midline="12z"`, 8 topomaps of 100 ms per row, centred short row labels) With more than 3 tests, split them over figures of at most 3 (the code stops otherwise). Offer `layout: "waves"` (the user's approved second figure type, 2026-10-11: shared µV scale with a small colour bar right of each map, 3 clusters as 2 + 1) when the user wants to "show the two compared conditions per cluster": one figure per drawable test, one block per significant cluster with the µV-difference topomap at the cluster peak window and the two conditions' waveforms (95 % CI bands, cluster window shaded) over the channels the waveforms average (`waves_channels`: the interview proposes the six channels with the largest summed |t| in the cluster window and the user confirms, or the user gives one list for all clusters, or names `peak_window_ms` / the x range `waves_xlim`); it works on the kinds with a single difference wave (`condition_pooled` / `condition_group`, so not an F interaction) and at least one significant cluster per test, and skips the rest (one terminal line, `waves_skipped` in `_run.json`); more than 6 clusters split into parts; output `cluster/cluster_waves_t<NN>[_partN][_lock-<event>]_vNN`. |
 
 Never ask (settled by house conventions; leave out or use the default):
 - **Style** — the raster row order (default left / midline / right from `channel_order.csv`), colormaps (`RdBu_r` for
@@ -56,7 +55,7 @@ Never ask (settled by house conventions; leave out or use the default):
 ## When the script stops
 
 Fix the cause, never work around it; tell the user when the fix changes the figure:
-- **`layout must be 'side', 'columns' or 'waves'`** — fix the value.
+- **`layout must be 'columns' or 'waves'`** — fix the value (`side` was removed 2026-10-12).
 - **`polarity must be 'positive_up' or 'negative_up'`** — fix the value.
 - **`layout "columns" splits the raster by hemisphere; set channel_order to "lmr"`** — the columns layout splits the
   raster rows into Left / Midline / Right, so it needs `channel_order: "lmr"` (drop `"file"`).
@@ -85,11 +84,10 @@ Visual QA: first look at the changed region with `python brain-plot/test/qa_crop
 
 1. **No overlaps**: titles, panel letters, channel labels and map time ranges must be cleanly separated.
 2. **Channel labels legible**: every other channel is a y tick label in display order; the rows are grouped left /
-   midline / right by the channel name (MNE `make_1020_channel_selections(midline="12z")`; or in file order with
-   `channel_order: "file"`), row 0 at the top.
-3. **Maps ≥ 15 mm, every other channel labelled, group names readable**: the map grid sits beside the raster with
+   midline / right by the channel name (MNE `make_1020_channel_selections(midline="12z")`), row 0 at the top.
+3. **Maps ≥ 15 mm, every other channel labelled, group names readable**: the map rows sit under the raster with
    maps at least 15 mm across.
-4. **Colour bar per side**: one bar beside the raster and one beside the map grid, the statistic (t/F) or µV named.
+4. **Colour bar per block**: one bar beside the raster and one beside the map rows, the statistic (t/F) or µV named.
 5. **White dots**: significant channels are marked on the maps (a map with no significant channel is bare); under
    `topo: "bins"` a channel is marked only when it is significant in at least half of the bin's samples.
 6. **Run record**: `layout_issues` in `_run.json` must be empty.

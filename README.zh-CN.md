@@ -30,7 +30,7 @@ brain-plot 是一个 [Claude Code](https://claude.com/claude-code) 技能，外�
 | 微状态 | `microstate_plot.py plot`，`figure: "states"` | 模板地形图、butterfly 或 GFP 图、每个条件的分段色带（用你已保存的模板） |
 | 跨 K 对比 | `figure: "by-K"` | 每个 K 一行模板，按模板身份着色 |
 | 时频图 | `tfr_plot.py plot` | 每个条件 ROI 上的功率（dB，log-ratio 基线）或 ITC，可加时频窗方框和下方地形图行 |
-| cluster permutation 结果 | `cluster_plot.py plot`，`layout: "side"` / `"columns"` / `"waves"` | 读已保存的 cluster 结果：通道 × 时间 t/F 栅格 + µV 地形图，或每个 cluster 一块（峰值地形图 + 两条件波形及 95 % CI） |
+| cluster permutation 结果 | `cluster_plot.py plot`，`layout: "columns"` / `"waves"` | 读已保存的 cluster 结果：通道 × 时间 t/F 栅格 + µV 地形图，或每个 cluster 一块（峰值地形图 + 两条件波形及 95 % CI） |
 | 源定位图 | `source_plot.py plot`，`figure: "windows"` / `"timeline"` | fsaverage 上的 dSPM（或 sLORETA / eLORETA）皮层图，按时间窗或时间点 |
 
 每张图输出 PNG（600 dpi）和文字可编辑的 SVG，另有 `_caption.md`（按分图列出写图注用的事实）和 `_run.json`
