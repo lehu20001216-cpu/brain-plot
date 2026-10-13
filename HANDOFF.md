@@ -23,7 +23,7 @@ Three modules (ERP, microstate, time-frequency), tests pass, everything committe
   "只保留 columns 和 waves"); `side` was removed earlier. Asking for either stops with "layout must be 'columns' or 'waves'".
 - Two topomap markers: `dots` (white, default) and `stars` (pale yellow `#F6E096`). The user calls the stars look
   "mne-besa" (matches the MNE / paper reference); the code key stays `stars`. `besa` boxes are removed: they wrote channel
-  names into boxes, but the reference boxes hold 2–4 small red dots, not names. What the red dots mean is unknown.
+  names into boxes, but the reference boxes hold 2–4 small red dots, not names. User 2026-10-12: red dots dropped, not needed.
 - Tests: `brain-plot/test/test_cluster.py` → OK.
 - Latest GN renders at this code (all `layout_issues` empty): `cluster_stat-masked_columns_t01-t03_topo-bins100ms_v10.png` (dots),
   `…_marker-stars_v03.png`, `cluster_waves_t01_v07.png` and `_t03_v07.png` (dots), `cluster_waves_t01_marker-stars_v01.png` and
@@ -32,7 +32,7 @@ Three modules (ERP, microstate, time-frequency), tests pass, everything committe
 
 **Next steps**
 1. Nothing pending for the cluster layouts or markers.
-2. Open, only if the user wants BESA back: what the red dots mean (significant time points per electrode? electrode positions?).
+2. Decided 2026-10-12 (user): red dots, the `.set` header-stamp case and waves channel changes are all dropped. Waves channels stay the module recommendation.
 3. `docs/cluster-marker-compare/compare.html` is stale (it describes the removed `besa` and `maps` versions); `spec_maps_*.json` now stop. Rebuild or delete when the user asks.
 
 **Key files**
@@ -125,7 +125,7 @@ Known pitfalls: (a) `TaskStop` on a run-card does NOT kill the wb child — orph
 - New `layout: "waves"` (card `docs/orch/2026-10-11-cluster-waves`, committed): per test one figure, per significant
   cluster a µV topomap (window mean, cluster channels white) + NoGO/GO waveforms over the cluster channels with 95% CI
   (t, df = n − 1), window shaded gray, negative up; legend under the figure. GN: `cluster_waves_t01_v02.png`, `_t03_v02.png`.
-- **Waves figure PAUSED by the user (2026-10-11: "暂时不做这个第二种图").** When resumed — open question: GN test 01 cluster 5 (63 ch × 52–800 ms) draws a flat line (average reference → mean over ~all
+- (Old note, superseded: waves was approved 2026-10-12.) Waves figure was paused 2026-10-11. When resumed — open question: GN test 01 cluster 5 (63 ch × 52–800 ms) draws a flat line (average reference → mean over ~all
   channels ≈ 0). Options: keep, drop that row (caption note), or plot its peak channel instead.
 - Acceptance check for every cluster card: Oz 702–800 ms, GN test 01 µV difference = 7.765 µV (plain numpy; script
   pattern: manifest → per-subject NoGO − GO at Oz, mean of 701.5–800.5 ms).
