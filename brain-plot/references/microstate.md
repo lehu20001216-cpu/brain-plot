@@ -13,6 +13,7 @@ re-fitted; clustering is out of scope. Resting-state figures beyond the template
   (`blocks`: `butterfly` = all channels + GFP, `gfp` = GFP filled with state colours, `ribbon` = segmentation under the
   butterfly).
 - `figure: "by-K"` — one row of templates per K, coloured by template identity across K.
+- `figure: "compare"` — multiple rows at one K (e.g. averaging ladder, methods or subgroups), matched 1-to-1 (Hungarian) against the reference row with per-map `r` labels and red dashed frames for inverted polarity (`r < 0`).
 
 ## Read first, then ask
 
@@ -25,9 +26,8 @@ spec defaults or from what a toolbox usually does. `templates_source` unknown �
 Ask only: which K (or K range for `by-K`), which conditions (and groups), which blocks.
 
 - Groups are between-subject: a group × condition design gets one `states` figure per group (`groups: [G]`).
-- At most 2 rows (conditions, or conditions × groups with `per_group`) are stacked. More conditions need a `grid`
-  (rows × columns of condition keys, e.g. a 2 × 3 design as 2 rows of 3) — propose one; never stack them.
-  `per_group` with more than 2 rows is not supported: one figure per group.
+- At most 2 rows (conditions, or conditions × groups with `per_group`) are stacked. More conditions (or conditions × groups) need a `grid`
+  (rows × columns of condition keys, or `"<cond>/<group>"` with `per_group`, e.g. a 2 × 3 design as 2 rows of 3) — propose one; never stack them.
 - A grid with more than one column takes one time-panel type (`butterfly` or `gfp`, not both).
 - `hatch` (low-GFP hatching) is off; use it only when the user asks.
 - Condition labels must be unique; titles carry the condition name only, never n.

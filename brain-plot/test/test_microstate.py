@@ -193,6 +193,19 @@ with tempfile.TemporaryDirectory() as d:
     fails(spec(root, grid=[["A", "B"]], height_mm=75, blocks=["topo", "butterfly", "gfp"]), "not both")
     msp.plot(spec(root, grid=[["A", "B"]], height_mm=75, blocks=["topo", "gfp"]))
     assert [a.get_title() for a in SAVED[-1].axes if a.get_title() in ("Go", "NoGo")] == ["Go", "NoGo"]
+    out_grp = msp.plot(spec(root, per_group=True, grid=[["A/G1", "B/G1"], ["A/G2", "B/G2"]], blocks=["topo", "gfp"],
+                            vlines_ms=[250], height_mm=100))
+    assert Path(f"{out_grp}.png").exists()
+    run_grp = json.loads(Path(f"{out_grp}_run.json").read_text(encoding="utf8"))
+    assert run_grp["vlines_ms"] == [250]
+    fails(spec(root, per_group=True, grid=[["X/G1", "B/G1"], ["A/G2", "B/G2"]], blocks=["topo", "gfp"], height_mm=100),
+          "rule MS9")
+    fails(spec(root, per_group=True, grid=[["A/G1", "A/G1"], ["A/G2", "B/G2"]], blocks=["topo", "gfp"], height_mm=100),
+          "rule MS9")
+    fails(spec(root, per_group=True, grid=[["A/G1", "B/G1"], ["A/G2", "A/G2"]], blocks=["topo", "gfp"], height_mm=100),
+          "rule MS9")
+    fails(spec(root, per_group=True, grid=[["A/G1", "B/G1"], ["A/G2", "B/G2"]], blocks=["topo", "gfp"],
+                            vlines_ms=[5000], height_mm=100), "vlines_ms: a list of times (ms) inside window_ms")
     # rule MS10: panel shape; the message proposes heights that work
     fails(spec(root, height_mm=300), "height_mm")
     out3 = msp.plot(spec(root, figure="by-K", k=[2, 3]))
@@ -244,5 +257,44 @@ with tempfile.TemporaryDirectory() as d:  # no pre-stimulus samples: low GFP can
     s = spec(root)
     s.pop("templates_source")
     msp.plot(s)  # no hatch, no templates_source: draws without a baseline
+
+with tempfile.TemporaryDirectory() as d:  # 5. figure='compare': multi-row same-K template comparison + Hungarian matching
+    root = Path(d)
+    (root / "ev" / "A" / "G").mkdir(parents=True)
+    evoked("A", 1).save(root / "ev" / "A" / "G" / "s1_A-ave.fif", verbose="error")
+    # Save reference as maps_k3 (like v17) and a multi-key bundle (like ladder_templates.npz)
+    np.savez(root / "ref_k3.npz", maps_k3=T, ch_names=np.array(CH))
+    row_perm = T[[2, 0, 1]]  # permuted order -> Hungarian must recover r = 1.0
+    row_inv = np.vstack([T[0], T[1], -T[2]])  # 3rd state inverted -> r = -1.0 under sensitive
+    np.savez(root / "bundle.npz", ch_names=np.array(CH),
+             keys=np.array(["perm", "inv"]), maps=np.stack([row_perm, row_inv]))
+    cspec = dict(
+        figure="compare", data=str(root / "ev"), k=3, compare_name="ladder_test",
+        state_labels=["S1-Early", "S2-Mid", "S3-Late"], divider_after=0,
+        templates_source="synthetic compare",
+        rows=[
+            dict(label="Reference", templates=str(root / "ref_k3.npz"), reference=True),
+            dict(label="Permuted", templates=str(root / "bundle.npz"), key="perm"),
+            dict(label="Inverted S3", templates=str(root / "bundle.npz"), key="inv"),
+        ],
+    )
+    out_c = msp.plot(cspec)
+    run_c = json.loads(Path(f"{out_c}_run.json").read_text(encoding="utf8"))
+    assert out_c.name == "topo-compare_K3_ladder_test_v01"
+    assert run_c["layout_issues"] == [], run_c["layout_issues"]
+    assert np.allclose(run_c["compare_rows"][1]["per_state_r"], [1.0, 1.0, 1.0], atol=1e-4), run_c["compare_rows"][1]
+    assert run_c["compare_rows"][2]["per_state_r"][2] < -0.99, run_c["compare_rows"][2]
+    cap_c = Path(f"{out_c}_caption.md").read_text(encoding="utf8")
+    assert "Reference row: Reference" in cap_c and "inv" in cap_c
+    inside_canvas(SAVED[-1])
+    # insensitive mode flips inverted S3 to match reference sign
+    out_ci = msp.plot(dict(cspec, polarity="insensitive", compare_name="ladder_insens"))
+    run_ci = json.loads(Path(f"{out_ci}_run.json").read_text(encoding="utf8"))
+    assert run_ci["compare_rows"][2]["per_state_r"][2] > 0.99 and run_ci["compare_rows"][2]["shown_sign"][2] == -1
+    # negative fault-injection checks for compare spec
+    fails(dict(cspec, rows=[cspec["rows"][0]]), "at least 2")
+    fails(dict(cspec, state_labels=["S1", "S2"]), "list of 3")
+    bad_rows = [cspec["rows"][0], dict(label="MissingKey", templates=str(root / "bundle.npz"), key="nope")]
+    fails(dict(cspec, rows=bad_rows), "not found in 'keys'")
 
 print("OK")

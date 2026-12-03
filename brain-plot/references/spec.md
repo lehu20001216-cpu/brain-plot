@@ -141,13 +141,14 @@ Required: `data` (any loader layout, including `<condition>/<group>/<subject>*-a
 
 | Key | Default | Meaning |
 |---|---|---|
-| `figure` | `"states"` | `"states"`: one K, templates + time panels; `"by-K"`: template rows for several K. |
+| `figure` | `"states"` | `"states"`: one K, templates + time panels; `"by-K"`: template rows for several K; `"compare"`: multiple rows at one K matched 1-to-1 against a reference row (`rows`, optional `state_labels`, `compare_name`, `match_threshold`, `divider_after`; `conditions`/`templates` not required). |
 | `blocks` | `["topo", "butterfly", "ribbon"]` | Any of `topo`, `butterfly`, `gfp`, `ribbon`, with `butterfly` and/or `gfp`; order sets the file name. |
 | `window_ms` | `[0, 800]` | Segmented and drawn range (as in the analysis). |
 | `min_segment_ms` | 30 | Shorter runs merge into the better-fitting neighbour. |
 | `polarity` | `"sensitive"` | `"insensitive"` if the analysis ignored map polarity (pycrostates' default): identity across K uses \|r\|, and maps are shown with a consistent sign (rule MS5). |
 | `per_group` | false | One row per condition × group instead of per condition (at most 2 rows without a grid). |
-| `grid` | none | Rows × columns of condition keys, e.g. `[["Hmet","Hlit","Hrep"],["Lmet","Llit","Lrep"]]`; required for more than 2 conditions (rule MS9). |
+| `grid` | none | Rows × columns of condition keys (or `"<cond>/<group>"` with `per_group`), e.g. `[["Hmet","Hlit","Hrep"],["Lmet","Llit","Lrep"]]`; required for more than 2 conditions (rule MS9). |
+| `vlines_ms` | none | Optional list of times (ms) inside `window_ms`; draws dashed vertical lines on every time panel. |
 | `order` | none | Template indices in display order (a permutation of `range(k)`), used instead of the per-figure latency order (rule MS4). Use it to give several group figures one shared numbering and colour per template. |
 | `hatch` | false | true: hatch samples whose GFP is below the pre-stimulus 95th percentile (rule MS3); needs pre-stimulus samples. |
 | `templates_source` | none | Caption only: which analysis made the templates. |

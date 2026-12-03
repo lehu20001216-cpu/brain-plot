@@ -18,12 +18,15 @@ import matplotlib.pyplot as plt
 import mne
 import numpy as np
 from matplotlib.patches import FancyBboxPatch, Rectangle
+from scipy.optimize import linear_sum_assignment
 
 import erp_plot as ep
 
 REQUIRED = {"data", "conditions", "templates", "k"}
+REQUIRED_COMPARE = {"data", "rows", "k"}
 OPTIONAL = {"templates_source", "hatch", "figure", "blocks", "groups", "exclude", "per_group", "grid", "window_ms", "min_segment_ms", "polarity", "width_mm",
-            "height_mm", "identity_threshold", "cmap", "reference", "time_locked_to", "flat_channels", "order"}
+            "height_mm", "identity_threshold", "cmap", "reference", "time_locked_to", "flat_channels", "order", "vlines_ms",
+            "rows", "state_labels", "compare_name", "match_threshold", "divider_after"}
 BLOCKS = {"topo": "topo", "butterfly": "butterfly", "gfp": "GFP", "ribbon": "ribbon"}  # block → file-name part
 STATE_COLOURS = ["#00468B", "#ED0000", "#42B540", "#0099B4", "#925E9F", "#FDAF91", "#AD002A", "#7A8A8A", "#1B1919",
                  "#D4A017"]  # rule MS5: the reference palette, by display number
@@ -43,65 +46,121 @@ MM = ep.MM
 
 def check(spec):
     keys = set(spec)
-    if REQUIRED - keys:
-        ep.die(f"microstate spec is missing {sorted(REQUIRED - keys)}")
-    if keys - REQUIRED - OPTIONAL:
-        ep.die(f"unsupported microstate keys {sorted(keys - REQUIRED - OPTIONAL)} (see references/spec.md)")
     fig = spec.get("figure", "states")
-    if fig not in ("states", "by-K"):
-        ep.die("figure must be 'states' or 'by-K'")
+    if fig not in ("states", "by-K", "compare"):
+        ep.die("figure must be 'states', 'by-K', or 'compare'")
+    req = REQUIRED_COMPARE if fig == "compare" else REQUIRED
+    if req - keys:
+        ep.die(f"microstate spec is missing {sorted(req - keys)}")
+    if keys - req - OPTIONAL:
+        ep.die(f"unsupported microstate keys {sorted(keys - req - OPTIONAL)} (see references/spec.md)")
     k = spec["k"]
-    ok = isinstance(k, int) and k >= 2 if fig == "states" else         isinstance(k, list) and k and all(isinstance(x, int) and x >= 2 for x in k)
+    ok = isinstance(k, int) and k >= 2 if fig in ("states", "compare") else isinstance(k, list) and k and all(isinstance(x, int) and x >= 2 for x in k)
     if not ok:
-        ep.die("k: one integer ≥ 2 for figure 'states', a list of them for 'by-K'")
+        ep.die("k: one integer ≥ 2 for figure 'states'/'compare', a list of them for 'by-K'")
+    if spec.get("polarity", "sensitive") not in ("sensitive", "insensitive"):
+        ep.die("polarity must be 'sensitive' or 'insensitive' (as in the analysis that made the templates)")
+    if "templates_source" in spec and not ep.text(spec["templates_source"]):
+        ep.die("templates_source must be a non-empty string when given")
+    if fig == "compare":
+        rows = spec["rows"]
+        if not isinstance(rows, list) or len(rows) < 2:
+            ep.die("compare rows: a list of at least 2 row objects ({label, templates, ...})")
+        seen_labels = set()
+        refs = 0
+        for idx, r in enumerate(rows):
+            if not isinstance(r, dict) or not ep.text(r.get("label")) or not ep.text(r.get("templates")):
+                ep.die(f"compare row {idx}: must have non-empty string 'label' and 'templates'")
+            if r["label"] in seen_labels:
+                ep.die(f"compare row labels must be unique: duplicate '{r['label']}'")
+            seen_labels.add(r["label"])
+            if r.get("reference"):
+                refs += 1
+        if refs > 1:
+            ep.die("compare rows: at most one row may set reference=true")
+        sl = spec.get("state_labels")
+        if sl is not None and (not isinstance(sl, list) or len(sl) != k or not all(ep.text(x) for x in sl)):
+            ep.die(f"state_labels must be a list of {k} non-empty strings")
+        mt = spec.get("match_threshold", 0.8)
+        if not isinstance(mt, (int, float)) or isinstance(mt, bool) or not (0.0 < mt <= 1.0):
+            ep.die("match_threshold must be a number in (0, 1]")
+        da = spec.get("divider_after")
+        if da is not None and (not isinstance(da, int) or isinstance(da, bool) or not (0 <= da < len(rows) - 1)):
+            ep.die("divider_after must be an integer row index in 0..len(rows)-2")
+        return
     blocks = spec.get("blocks", ["topo", "butterfly", "ribbon"])
     if not blocks or set(blocks) - set(BLOCKS) or len(set(blocks)) != len(blocks) or not {"butterfly", "gfp"} & set(blocks):
         ep.die(f"blocks: a list from {list(BLOCKS)} with 'butterfly' and/or 'gfp', no repeats")
     if "ribbon" in blocks and "butterfly" not in blocks:
         ep.die("blocks: 'ribbon' is drawn under the butterfly plot; add 'butterfly' or drop 'ribbon' (the GFP panel is "
                "coloured by state itself)")
-    if spec.get("polarity", "sensitive") not in ("sensitive", "insensitive"):
-        ep.die("polarity must be 'sensitive' or 'insensitive' (as in the analysis that made the templates)")
     lo, hi = spec.get("window_ms", [0, 800])
     if not lo < hi:
         ep.die("window_ms needs start < end")
+    if "vlines_ms" in spec:
+        vl = spec["vlines_ms"]
+        if (not isinstance(vl, list) or not vl
+                or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi for v in vl)):
+            ep.die("vlines_ms: a list of times (ms) inside window_ms")
     o = spec.get("order")
     if o is not None and (not isinstance(o, list) or sorted(o) != list(range(spec["k"] if isinstance(spec["k"], int) else -1))):
         ep.die("order: a list of template indices that is a permutation of range(k) (figure 'states' only)")
     g = spec.get("grid")
-    if g is not None and (spec.get("per_group") or not isinstance(g, list) or not all(isinstance(r, list) and r for r in g)
-                          or sorted(sum(g, [])) != sorted(spec["conditions"])):
-        ep.die("grid: rows of condition keys using every condition exactly once (not with per_group) — rule MS9")
-    if g and len(spec["conditions"]) > 2 and max(len(r) for r in g) < 2:
-        ep.die("grid: more than two conditions need at least two columns; one column would stack them (rule MS9)")
+    if g is not None:
+        if spec.get("per_group"):
+            ok = (isinstance(g, list) and bool(g) and all(isinstance(r, list) and bool(r) for r in g)
+                  and all(isinstance(c, str) and c.count("/") == 1 and c.split("/")[0] in spec["conditions"] and c.split("/")[1]
+                          for r in g for c in r))
+            if not ok:
+                ep.die('grid with per_group: cells "<condition key>/<group>", every condition × group exactly once — rule MS9')
+        else:
+            if not isinstance(g, list) or not all(isinstance(r, list) and r for r in g) or sorted(sum(g, [])) != sorted(spec["conditions"]):
+                ep.die("grid: rows of condition keys using every condition exactly once (not with per_group) — rule MS9")
+        if sum(len(r) for r in g) > 2 and max(len(r) for r in g) < 2:
+            ep.die("grid: more than two conditions need at least two columns; one column would stack them (rule MS9)")
     labels = list(spec["conditions"].values())
     if len(set(labels)) != len(labels):
         ep.die(f"condition labels must be unique (each names one row of panels): {labels}")
-    if "templates_source" in spec and not ep.text(spec["templates_source"]):
-        ep.die("templates_source must be a non-empty string when given")
     if not isinstance(spec.get("hatch", False), bool):
         ep.die("hatch must be true or false")
 
 
 # ---------- computation ----------
-def load_templates(spec, k, info):
-    """K × channels, average-referenced and unit-norm, columns in the data's channel order."""
-    path = Path(str(spec["templates"]).format(k=k))
+def load_template_matrix(path, k, info, key=None, allow_subset=False):
+    """Load a K × channels template matrix (average-referenced, unit-norm) aligned to info.ch_names."""
+    path = Path(path)
     if not path.exists():
         ep.die(f"template file not found: {path}")
     z = np.load(path, allow_pickle=False)
     names = None
     if path.suffix == ".npz":
-        if "centers" not in z:
-            ep.die(f"{path.name}: needs an array 'centers' (K × channels)")
         names = [str(x) for x in z["ch_names"]] if "ch_names" in z else None
-        z = z["centers"]
-    c = np.asarray(z, float)
+        if key is not None:
+            if "keys" not in z or "maps" not in z:
+                ep.die(f"{path.name}: key '{key}' requested but file has no 'keys'/'maps' arrays")
+            keys_arr = [str(x) for x in z["keys"]]
+            if key not in keys_arr:
+                ep.die(f"{path.name}: key '{key}' not found in 'keys'")
+            arr = z["maps"][keys_arr.index(key)]
+        elif "centers" in z:
+            arr = z["centers"]
+        elif f"maps_k{k}" in z:
+            arr = z[f"maps_k{k}"]
+        else:
+            ep.die(f"{path.name}: needs 'centers', 'maps_k{k}', or 'keys'+'maps' with row 'key'")
+    else:
+        arr = z
+    c = np.asarray(arr, float)
     if c.ndim != 2 or c.shape[0] != k:
         ep.die(f"{path.name}: expected {k} templates, found shape {c.shape}")
     if names:
         if sorted(names) != sorted(info.ch_names):
-            ep.die(f"{path.name}: template channels differ from the data's")
+            missing = sorted(set(names) - set(info.ch_names))
+            extra = sorted(set(info.ch_names) - set(names))
+            if allow_subset and not missing and extra:
+                info = info.copy().pick(names)
+            else:
+                ep.die(f"{path.name}: template channels differ from the data's")
         c = c[:, [names.index(ch) for ch in info.ch_names]]
     elif c.shape[1] != len(info.ch_names):
         ep.die(f"{path.name}: {c.shape[1]} template channels, {len(info.ch_names)} in the data (order must match)")
@@ -112,7 +171,14 @@ def load_templates(spec, k, info):
     norm = np.linalg.norm(c, axis=1, keepdims=True)
     if not np.isfinite(c).all() or not (norm > 1e-12).all():
         ep.die(f"{path.name}: templates must be finite and non-flat after average reference")
-    return c / norm, path
+    return c / norm, path, info
+
+
+def load_templates(spec, k, info):
+    """K × channels, average-referenced and unit-norm, columns in the data's channel order."""
+    path = Path(str(spec["templates"]).format(k=k))
+    c, p, _ = load_template_matrix(path, k, info)
+    return c, p
 
 
 def runs(lab):
@@ -294,13 +360,19 @@ def plot_states(spec, data, info, meta, ms, sphere):
 
     names = list(cells)
     if spec.get("grid"):  # rule MS9: the user's rows × columns of conditions (e.g. a 2 × 3 design)
-        grid = [[spec["conditions"][c] for c in row] for row in spec["grid"]]
+        if spec.get("per_group"):
+            grid = [[f"{spec['conditions'][c.split('/')[0]]} · {c.split('/')[1]}" for c in row] for row in spec["grid"]]
+            mapped = sum(grid, [])
+            if len(mapped) != len(cells) or set(mapped) != set(cells):
+                ep.die(f'grid with per_group: cells "<condition key>/<group>", every condition × group exactly once — rule MS9 (groups: {list(data)})')
+        else:
+            grid = [[spec["conditions"][c] for c in row] for row in spec["grid"]]
     elif len(names) <= 2:
         grid = [[c] for c in names]
     elif spec.get("per_group"):
-        ep.die(f"per_group gives {len(names)} rows (conditions × groups); at most 2 can be stacked and 'grid' takes "
-               "conditions only — draw one figure per group instead (e.g. \"groups\": [\"" + list(data)[0] + "\"], no "
-               "per_group) — rule MS9")
+        ep.die(f"per_group gives {len(names)} rows (conditions × groups); at most 2 can be stacked — "
+               f"draw one figure per group instead (e.g. \"groups\": [\"{list(data)[0]}\"], no per_group) "
+               f"or give 'grid' with cells \"<condition key>/<group>\" — rule MS9")
     else:
         ep.die(f"{len(names)} rows of time panels would be stacked; give 'grid' (rows × columns of condition keys, "
                "e.g. [[\"Hmet\",\"Hlit\",\"Hrep\"],[\"Lmet\",\"Llit\",\"Lrep\"]]) — rule MS9")
@@ -390,6 +462,8 @@ def plot_states(spec, data, info, meta, ms, sphere):
                             ax.fill_between(xs, 0, ys, facecolor="none", hatch="//////", ec="white", lw=0, zorder=2.5)
                     ax.set_ylim(0, gmax)
                     ax.set_title("GFP" if "butterfly" in panels else cell, fontsize=7, fontweight="bold", pad=2.5)
+                for v in spec.get("vlines_ms") or []:
+                    ax.axvline(v, color=TRACE, lw=0.6, ls="--", zorder=4)
                 if c_i == 0 or len(panels) > 1:  # y label once per row of a grid (shared ranges)
                     ax.set_ylabel("Amplitude (µV)" if p == "butterfly" else "GFP (µV)", fontsize=7, labelpad=1)
                 ax.tick_params(labelsize=6, length=2, pad=1.5)
@@ -405,6 +479,8 @@ def plot_states(spec, data, info, meta, ms, sphere):
                             rax.text((t[a] + t[b - 1] + step) / 2, 0.5, f"S{pos[st] + 1}", ha="center", va="center",
                                      fontsize=5.5, color=ep.ink(col[st]), fontweight="bold", zorder=5)  # rule MS7b
                     hatch(rax, t, low, 0, 1)
+                    for v in spec.get("vlines_ms") or []:
+                        rax.axvline(v, color=TRACE, lw=0.6, ls="--", zorder=4)
                     rax.set_ylim(0, 1)
                     rax.set_yticks([])
                     for sp in ("left", "right", "top"):
@@ -419,7 +495,8 @@ def plot_states(spec, data, info, meta, ms, sphere):
                  order_by_display=[int(s) for s in order], shown_sign=[int(shown[s]) for s in order],
                  ranges_under_maps=bool(n_sub), labels_ms={c: [[float(t[a]), float(t[b - 1]), f"S{pos[st] + 1}"]
                                                                       for a, b, st in runs(l)] for c, l in labels.items()},
-                 **({"low_gfp_fraction": {c: float(v.mean()) for c, v in lows.items()}} if spec.get("hatch") else {}))
+                 **({"low_gfp_fraction": {c: float(v.mean()) for c, v in lows.items()}} if spec.get("hatch") else {}),
+                 **({"vlines_ms": spec["vlines_ms"]} if "vlines_ms" in spec else {}))
     return fig, stem, [tpath], dict(cells={c: n for c, (_, n) in cells.items()}, spans={
         c: {f"S{pos[s] + 1}": v for s, v in sp.items()} for c, sp in spans.items()}, **extra)
 
@@ -520,6 +597,8 @@ def caption(spec, meta, out, paths, facts):
                  "across channels); the figure carries no text label for it (user rule, 2026-09-29)")
     if "low_gfp_fraction" in facts:
         L.append("- Hatched: GFP below the 95th percentile of the same average's pre-stimulus GFP")
+    if "vlines_ms" in facts:
+        L.append(f"- Dashed vertical lines at {', '.join(map(str, facts['vlines_ms']))} ms (marked times, not results).")
     if "spans" not in facts:
         r = "signed r" if spec.get("polarity", "sensitive") == "sensitive" else "|r|"
         L.append(f"- Colours: one per template identity across K ({r} ≥ {spec.get('identity_threshold', 0.9)} with the "
@@ -552,24 +631,238 @@ def template_meta(path):
                 channel_order="by name (ch_names in the file)" if named else "assumed = data channel order (no ch_names)")
 
 
+def load_info_only(data_path):
+    """Read EEG channel coordinates (MNE Info) from one .fif file under data_path (file or folder)."""
+    p = Path(data_path)
+    if not p.exists():
+        ep.die(f"data path not found: {p}")
+    fif = p if p.is_file() else next(
+        (f for pat in ("*-ave.fif", "*-epo.fif", "*.fif") for f in sorted(p.rglob(pat))), None
+    )
+    if fif is None:
+        ep.die(f"no MNE .fif file found under {p} for electrode positions")
+    if fif.name.endswith("-ave.fif"):
+        inst = mne.read_evokeds(fif, verbose="error")[0]
+    elif fif.name.endswith("-epo.fif"):
+        inst = mne.read_epochs(fif, preload=False, verbose="error")
+    else:
+        try:
+            inst = mne.read_evokeds(fif, verbose="error")[0]
+        except Exception:
+            inst = mne.read_epochs(fif, preload=False, verbose="error")
+    info = inst.copy().pick("eeg").info
+    meta = dict(inputs=[[str(fif), fif.stat().st_size, fif.stat().st_mtime_ns]],
+                ids={}, nave={}, contract=dict(montage_source=str(fif), n_channels=len(info.ch_names)))
+    return info, meta
+
+
+def framed_compare_map(fig, W, H, x, y, s, vec, info, sphere, vmax, colour, sub, cmap, ls="-", lw=1.2, sub_colour=SOFT):
+    ax = mm_axes(fig, W, H, x, y, s, s)
+    mne.viz.plot_topomap(vec, info, axes=ax, show=False, cmap=cmap, vlim=(-vmax, vmax), contours=4, sensors=False,
+                         extrapolate=ep.TOPO["extrapolate"], image_interp=ep.TOPO["image_interp"],
+                         sphere=sphere)
+    x0, x1, y0, y1 = *ax.get_xlim(), *ax.get_ylim()
+    ax.set_xlim(x0 - 0.08 * (x1 - x0), x1 + 0.08 * (x1 - x0))
+    ax.set_ylim(y0 - 0.08 * (y1 - y0), y1 + 0.08 * (y1 - y0))
+    ax.add_patch(FancyBboxPatch((0, 0), 1, 1, boxstyle="round,pad=0,rounding_size=0.08", transform=ax.transAxes,
+                                fill=False, ec=colour, lw=lw, ls=ls, clip_on=False))
+    if sub:
+        ax.text(0.5, -0.06, sub, transform=ax.transAxes, ha="center", va="top", fontsize=5.5,
+                color=sub_colour, fontweight="bold" if ls == "--" else "normal")
+    return ax
+
+
+def plot_compare(spec, info, sphere):
+    """Compare several same-K template sets row by row, matched 1-to-1 against the reference row."""
+    k = spec["k"]
+    rows_spec = spec["rows"]
+    sens = spec.get("polarity", "sensitive") == "sensitive"
+    thresh = float(spec.get("match_threshold", 0.8))
+    state_labels = spec.get("state_labels") or [f"S{i + 1}" for i in range(k)]
+    ref_idx = next((i for i, r in enumerate(rows_spec) if r.get("reference")), 0)
+
+    # Load reference row first to lock exact channel subset
+    ref_raw, ref_path, info = load_template_matrix(
+        rows_spec[ref_idx]["templates"], k, info, key=rows_spec[ref_idx].get("key"), allow_subset=True
+    )
+    sphere = ep.common_sphere(info)
+    loaded = []
+    paths = []
+    seen_paths = set()
+    for idx, r in enumerate(rows_spec):
+        if idx == ref_idx:
+            mat, p = ref_raw, ref_path
+        else:
+            mat, p, _ = load_template_matrix(r["templates"], k, info, key=r.get("key"), allow_subset=False)
+        if p not in seen_paths:
+            seen_paths.add(p)
+            paths.append(p)
+        loaded.append((r, mat))
+
+    # Match each row 1-to-1 against reference row via Hungarian assignment
+    matched_rows = []
+    facts_rows = []
+    for idx, (r, mat) in enumerate(loaded):
+        opp = int(((mat @ mat.T) < -0.7).sum() // 2)
+        if idx == ref_idx:
+            ord_mat = mat
+            rs = [1.0] * k
+            signs = [1] * k
+        else:
+            corr = mat @ ref_raw.T
+            score = corr if sens else np.abs(corr)
+            ri, ci = linear_sum_assignment(-score)
+            order = [int(ri[list(ci).index(b)]) for b in range(k)]
+            raw_r = [float(corr[order[b], b]) for b in range(k)]
+            if sens:
+                signs = [1] * k
+                rs = raw_r
+                ord_mat = mat[order]
+            else:
+                signs = [1 if rv >= 0 else -1 for rv in raw_r]
+                rs = [abs(rv) for rv in raw_r]
+                ord_mat = mat[order] * np.array(signs)[:, None]
+        mean_r = float(np.mean(rs))
+        matched_rows.append(dict(spec=r, mat=ord_mat, rs=rs, signs=signs, is_ref=(idx == ref_idx), mean_r=mean_r, opp=opp))
+        facts_rows.append(dict(
+            label=r["label"], is_reference=(idx == ref_idx),
+            mean_r=round(mean_r, 4), per_state_r=[round(v, 4) for v in rs],
+            shown_sign=signs, opposite_pairs=opp,
+            **({"key": r["key"]} if r.get("key") else {})
+        ))
+
+    n_rows = len(matched_rows)
+    div_after = spec.get("divider_after")
+    W_req = spec.get("width_mm", 180)
+    # Auto-size height generously enough so maps and subtitles never crowd
+    default_h = min(230, max(72, int(round(12 + n_rows * 22.5 + (4.5 if div_after is not None else 0)))))
+    W, H = ep.canvas_size(dict(width_mm=W_req, height_mm=spec.get("height_mm", default_h)))
+
+    top, bottom, side = 8.0, 4.0, 4.0
+    sub_h = 5.0  # mm reserved below each map for r label + vertical spacing
+    div_gap = 4.5 if div_after is not None else 0.0
+    # Measure label column width safely from row labels & subtitles
+    label_texts = [r["spec"]["label"] for r in matched_rows] + [
+        (r["spec"].get("sublabel") or ("Reference" if r["is_ref"] else f"mean r = {r['mean_r']:.2f}, opp = {r['opp']}"))
+        for r in matched_rows
+    ]
+    lab_w = max(34.0, min(58.0, ep.text_widths_mm(label_texts, 6.8)[0] + 5.0))
+    col_area = W - 2 * side - lab_w
+    s_by_w = col_area / (k * 1.24 - 0.24)
+    s_by_h = (H - top - bottom - div_gap) / n_rows - sub_h
+    s = min(MAP_MAX_MM, s_by_w, s_by_h)
+    if s < 10.0:
+        ep.die(f"compare maps would be {s:.1f} mm (< 10 mm); increase height_mm or width_mm, or split rows")
+    step_x = s * 1.24
+    x0 = side + lab_w + (col_area - (k * step_x - 0.24 * s)) / 2.0
+    total_h = n_rows * (s + sub_h) + div_gap
+    y_start = H - top - (H - top - bottom - total_h) / 2.0
+
+    fig = plt.figure(figsize=(W * MM, H * MM))
+    vmax = max(ep.interp_peak(v, info, sphere) for row in matched_rows for v in row["mat"])
+    cmap = spec.get("cmap", "RdBu_r")
+
+    # Column state headers
+    for c_i, sl in enumerate(state_labels):
+        cx = x0 + c_i * step_x + s / 2.0
+        fig.text(cx / W, (y_start + 2.2) / H, sl, ha="center", va="bottom", fontsize=7.0,
+                 fontweight="bold", color=STATE_COLOURS[c_i % len(STATE_COLOURS)])
+
+    # Draw each row
+    for r_i, row in enumerate(matched_rows):
+        extra_div = div_gap if (div_after is not None and r_i > div_after) else 0.0
+        y_map = y_start - r_i * (s + sub_h) - extra_div - s
+        y_mid = y_map + s / 2.0
+        # Row label & subtitle
+        fig.text(side / W, (y_mid + 1.6) / H, row["spec"]["label"],
+                 ha="left", va="center", fontsize=6.8,
+                 fontweight="bold", color=STATE_COLOURS[0] if row["is_ref"] else TRACE)
+        sub_txt = row["spec"].get("sublabel") or (
+            "Reference" if row["is_ref"] else f"mean r = {row['mean_r']:.2f}  (opp {row['opp']})"
+        )
+        fig.text(side / W, (y_mid - 2.0) / H, sub_txt,
+                 ha="left", va="center", fontsize=5.5, color=SOFT)
+
+        for c_i in range(k):
+            rv = row["rs"][c_i]
+            base_col = STATE_COLOURS[c_i % len(STATE_COLOURS)]
+            if row["is_ref"]:
+                ec, ls, lw, sub, sc = base_col, "-", 1.3, "ref", SOFT
+            elif sens and rv < 0:
+                ec, ls, lw, sub, sc = "#C92A2A", "--", 1.3, f"inv {rv:+.2f}", "#C92A2A"
+            elif rv >= thresh:
+                ec, ls, lw, sub, sc = base_col, "-", 1.2, f"r={rv:+.2f}", TRACE
+            else:
+                ec, ls, lw, sub, sc = "#8C959F", "-", 0.9, f"r={rv:+.2f}", SOFT
+            framed_compare_map(fig, W, H, x0 + c_i * step_x, y_map, s, row["mat"][c_i], info, sphere, vmax,
+                               ec, sub, cmap, ls=ls, lw=lw, sub_colour=sc)
+
+        if div_after is not None and r_i == div_after:
+            y_div = y_map - sub_h - div_gap / 2.0 + 1.0
+            fig.lines.append(plt.Line2D([side / W, (W - side) / W], [y_div / H, y_div / H],
+                                        transform=fig.transFigure, color="#9CA3AF", lw=0.7, ls=":"))
+
+    cname = ep.safe(spec.get("compare_name") or "rows")
+    stem = f"topo-compare_K{k}_{cname}"
+    facts = dict(
+        compare_rows=facts_rows,
+        state_labels=state_labels,
+        match_threshold=thresh,
+        reference_row=rows_spec[ref_idx]["label"],
+        colour_distinctness=ep.colour_check([STATE_COLOURS[i % len(STATE_COLOURS)] for i in range(k)], "state colours"),
+    )
+    return fig, stem, paths, facts
+
+
+def caption_compare(spec, meta, out, paths, facts):
+    sens = spec.get("polarity", "sensitive") == "sensitive"
+    metric = "signed spatial correlation r" if sens else "absolute spatial correlation |r|"
+    L = [
+        f"# Caption facts for {out.name}", "", "## Whole figure", "",
+        f"- Templates compared: {len(facts['compare_rows'])} rows at K = {spec['k']} "
+        + (f"({spec['templates_source']}; " if spec.get("templates_source") else "(")
+        + f"{', '.join(p.name for p in paths)})",
+        f"- Reference row: {facts['reference_row']} (columns: {', '.join(facts['state_labels'])})",
+        f"- Matching: 1-to-1 Hungarian assignment maximising {metric} against the reference row; "
+        f"state colour frame for r ≥ {facts['match_threshold']:.2f}, grey frame for 0 ≤ r < {facts['match_threshold']:.2f}"
+        + (", red dashed frame ('inv') for inverted polarity r < 0" if sens else ", maps flipped to reference sign for display"),
+        f"- Maps: average-referenced unit-norm templates on a shared symmetric colour scale, no electrode marks; "
+        f"electrode coordinates from {Path(meta['contract']['montage_source']).name}; MNE {mne.__version__}",
+        "", "## Rows", "",
+    ]
+    for r in facts["compare_rows"]:
+        per = ", ".join(f"{sl} {rv:+.2f}" for sl, rv in zip(facts["state_labels"], r["per_state_r"]))
+        L.append(f"- {r['label']}: mean r = {r['mean_r']:.3f}, opposite pairs = {r['opposite_pairs']} ({per})")
+    Path(f"{out}_caption.md").write_text("\n".join(L) + "\n", encoding="utf8")
+
+
 def plot(spec):
     check(spec)
     plt.rcParams.update(ep.STYLE)
-    data, times, info, meta = ep.load(spec)
-    ms = times * 1000
-    sphere = ep.common_sphere(info)
-    draw = plot_states if spec.get("figure", "states") == "states" else plot_by_k
-    fig, stem, paths, facts = draw(spec, data, info, meta, ms, sphere)
+    fig_type = spec.get("figure", "states")
+    if fig_type == "compare":
+        info, meta = load_info_only(spec["data"])
+        sphere = ep.common_sphere(info)
+        fig, stem, paths, facts = plot_compare(spec, info, sphere)
+    else:
+        data, times, info, meta = ep.load(spec)
+        ms = times * 1000
+        sphere = ep.common_sphere(info)
+        draw = plot_states if fig_type == "states" else plot_by_k
+        fig, stem, paths, facts = draw(spec, data, info, meta, ms, sphere)
     out = ep.versioned(ep.out_root(spec) / "microstate", stem)  # rules O1–O3
     facts["layout_issues"] = ep.report_layout(fig, out.name)  # rule QA 1, in code
     for ext in ("svg", "png"):  # rule T5
         fig.savefig(f"{out}.{ext}", dpi=600 if ext == "png" else None)
     plt.close(fig)
     facts["templates_meta"] = [template_meta(p) for p in paths]
-    if "spans" in facts:  # states figure: the ribbon is drawn here, not read from the analysis
-        facts["segmentation"] = (f"back-fit of the templates to the drawn grand average by microstate_plot.py, "
-                                 f"min_segment_ms = {spec.get('min_segment_ms', 30)}; not the analysis's own labels")
-    caption(spec, meta, out, paths, facts)
+    if fig_type == "compare":
+        caption_compare(spec, meta, out, paths, facts)
+    else:
+        if "spans" in facts:  # states figure: the ribbon is drawn here, not read from the analysis
+            facts["segmentation"] = (f"back-fit of the templates to the drawn grand average by microstate_plot.py, "
+                                     f"min_segment_ms = {spec.get('min_segment_ms', 30)}; not the analysis's own labels")
+        caption(spec, meta, out, paths, facts)
     Path(f"{out}_run.json").write_text(json.dumps(dict(
         spec=spec, templates=[str(p) for p in paths], **facts, inputs=meta["inputs"], ids=meta["ids"],
         nave=meta["nave"],
@@ -585,8 +878,19 @@ def plot(spec):
     return out
 
 
+def read_microstate_spec(path):
+    """Like ep.read_spec, plus resolves relative 'templates' paths inside compare 'rows'."""
+    p = Path(path)
+    spec = ep.read_spec(p)
+    if isinstance(spec.get("rows"), list):
+        for r in spec["rows"]:
+            if isinstance(r, dict) and isinstance(r.get("templates"), str) and not Path(r["templates"]).is_absolute():
+                r["templates"] = str((p.parent / r["templates"]).resolve())
+    return spec
+
+
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     if sys.argv[1] != "plot":
         ep.die("usage: python microstate_plot.py plot <spec.json>")
-    plot(ep.read_spec(sys.argv[2]))
+    plot(read_microstate_spec(sys.argv[2]))
