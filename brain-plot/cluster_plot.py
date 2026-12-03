@@ -132,6 +132,17 @@ def group_for(kind, slug, groups):
     return None, False
 
 
+def _validate_binary_mask(raw_mask, label):
+    """Validate that a mask array is boolean or strictly binary {0, 1} with no NaNs."""
+    if raw_mask.dtype == bool:
+        return raw_mask
+    if np.issubdtype(raw_mask.dtype, np.floating) and np.isnan(raw_mask).any():
+        ep.die(f"{label} contains NaN")
+    if not np.isin(raw_mask, [0, 1]).all():
+        ep.die(f"{label} must be boolean or binary 0/1")
+    return raw_mask.astype(bool)
+
+
 def read_run(spec):
     """Read the run folder and every named test folder into one internal form."""
     run_dir = Path(spec["data"])
@@ -145,10 +156,30 @@ def read_run(spec):
                    "input_manifest.csv")
     header, rows = read_csv(ta_path)
     require_columns(ta_path, ("time_index", "time_ms"), header)
-    times_ms = np.array([float(r["time_ms"]) for r in rows], dtype=float)
+    if not rows:
+        ep.die("time_axis.csv has no rows")
+    try:
+        t_idx = [int(r["time_index"]) for r in rows]
+        times_ms = np.array([float(r["time_ms"]) for r in rows], dtype=float)
+    except ValueError as exc:
+        ep.die(f"time_axis.csv has invalid numeric value: {exc}")
+    if t_idx != list(range(len(rows))):
+        ep.die("time_axis.csv time_index must be consecutive 0..N-1 in file order")
+    if len(times_ms) > 1 and not np.all(np.diff(times_ms) > 0):
+        ep.die("time_axis.csv time_ms must be strictly increasing")
     header, rows = read_csv(ch_path)
     require_columns(ch_path, ("channel_index", "channel"), header)
-    ch_names = [r["channel"] for r in rows]
+    if not rows:
+        ep.die("channel_order.csv has no rows")
+    try:
+        c_idx = [int(r["channel_index"]) for r in rows]
+    except ValueError as exc:
+        ep.die(f"channel_order.csv has invalid channel_index: {exc}")
+    if c_idx != list(range(len(rows))):
+        ep.die("channel_order.csv channel_index must be consecutive 0..N-1 in file order")
+    ch_names = [r["channel"].strip() for r in rows]
+    if any(not c for c in ch_names) or len(set(ch_names)) != len(ch_names):
+        ep.die("channel_order.csv channel names must be non-empty and unique")
     meta = json.loads((run_dir / "run_metadata.json").read_text(encoding="utf8"))
     for key in ("groups", "conditions", "difference_definition"):
         if key not in meta:
@@ -169,19 +200,52 @@ def read_run(spec):
         if tmeta.get("statistic") not in ("t", "F"):
             ep.die(f"test {slug}: test_metadata statistic must be 't' or 'F' (got {tmeta.get('statistic')!r})")
         stat = np.load(folder / "observed_statistic.npy")
-        mask = np.load(folder / "significant_cluster_union_mask.npy").astype(bool)
-        if stat.shape != (n_t, n_ch) or mask.shape != (n_t, n_ch):
-            ep.die(f"test {slug}: observed_statistic {stat.shape} and mask {mask.shape} must both be "
+        raw_mask = np.load(folder / "significant_cluster_union_mask.npy")
+        if stat.shape != (n_t, n_ch) or raw_mask.shape != (n_t, n_ch):
+            ep.die(f"test {slug}: observed_statistic {stat.shape} and mask {raw_mask.shape} must both be "
                    f"(len(time_axis), len(channel_order)) = {(n_t, n_ch)}")
+        if not np.isfinite(stat).all():
+            ep.die(f"test {slug}: observed_statistic.npy contains NaN or Inf values")
+        mask = _validate_binary_mask(raw_mask, f"test {slug}: significant_cluster_union_mask.npy")
+        cluster_masks = {}
+        cm_path = folder / "cluster_masks.npz"
+        if cm_path.exists():
+            with np.load(cm_path) as cm_npz:
+                for k_cm in cm_npz.files:
+                    arr_cm = cm_npz[k_cm]
+                    if arr_cm.shape != (n_t, n_ch):
+                        ep.die(f"test {slug}: cluster_masks.npz[{k_cm!r}] shape {arr_cm.shape} != {(n_t, n_ch)}")
+                    try:
+                        cid_int = int(k_cm)
+                    except ValueError:
+                        ep.die(f"test {slug}: cluster_masks.npz key {k_cm!r} must be an integer cluster_id")
+                    cm_bool = _validate_binary_mask(arr_cm, f"test {slug}: cluster_masks.npz[{k_cm!r}]")
+                    if np.any(cm_bool & ~mask):
+                        ep.die(f"test {slug}: cluster_masks.npz[{k_cm!r}] has True samples outside significant_cluster_union_mask.npy")
+                    cluster_masks[cid_int] = cm_bool
         header, rows = read_csv(folder / "cluster_summary_significant.csv")
         require_columns(folder / "cluster_summary_significant.csv",
                         ("cluster_id", "p_cluster", "time_start_ms", "time_end_ms", "channels"), header)
         clusters = [dict(cluster_id=int(r["cluster_id"]), p_cluster=float(r["p_cluster"]),
                          time_start_ms=float(r["time_start_ms"]), time_end_ms=float(r["time_end_ms"]),
                          channels=[c.strip() for c in r["channels"].split(";") if c.strip()]) for r in rows]
+        c_ids = {cl["cluster_id"] for cl in clusters}
+        if cluster_masks:
+            extra_ids = set(cluster_masks) - c_ids
+            missing_ids = c_ids - set(cluster_masks)
+            if extra_ids or missing_ids:
+                ep.die(f"test {slug}: cluster_masks.npz IDs {sorted(cluster_masks)} do not match "
+                       f"cluster_summary_significant.csv IDs {sorted(c_ids)}")
+        for cl in clusters:
+            if not (0.0 <= cl["p_cluster"] <= 1.0):
+                ep.die(f"test {slug}: cluster {cl['cluster_id']} has p_cluster={cl['p_cluster']} outside [0, 1]")
+            if cl["time_start_ms"] > cl["time_end_ms"]:
+                ep.die(f"test {slug}: cluster {cl['cluster_id']} has time_start_ms > time_end_ms")
         group, has_diff = group_for(tmeta.get("kind"), slug, meta["groups"])
+        mask_scope = "per_cluster" if cluster_masks else "union_across_clusters"
         tests.append(dict(slug=slug, label=labels.get(slug, tmeta.get("name", slug)), meta=tmeta, stat=stat,
-                          mask=mask, clusters=clusters, group=group, has_diff=has_diff))
+                          mask=mask, cluster_masks=cluster_masks, mask_scope=mask_scope,
+                          clusters=clusters, group=group, has_diff=has_diff))
     if spec.get("color", "stat") == "uv" and spec.get("layout") != "waves":
         for t in tests:
             if not t["has_diff"]:
@@ -239,7 +303,14 @@ def pairs_of(run, test, run_dir):
         ep.die(f'test {test["slug"]} (kind {kind}) has no single difference wave; use color "stat"')
     by_id = {}
     for r in sel:
-        by_id.setdefault(r["participant_id"], {})[r["condition"]] = r
+        pid = r["participant_id"]
+        cond = r["condition"]
+        p_map = by_id.setdefault(pid, {})
+        if cond in p_map:
+            prev = p_map[cond]
+            ep.die(f"duplicate input_manifest.csv entry for participant {pid!r}, condition {cond!r}: "
+                   f"{prev['file']!r} (group {prev['group']!r}) vs {r['file']!r} (group {r['group']!r})")
+        p_map[cond] = r
     ids = sorted(by_id)
     for pid in ids:
         if a not in by_id[pid] or b not in by_id[pid]:
@@ -248,9 +319,22 @@ def pairs_of(run, test, run_dir):
     return a, b, [(by_id[pid][a]["file"], by_id[pid][b]["file"]) for pid in ids], root
 
 
+def read_single_evoked(path, condition=None):
+    """Read one Evoked from `path`; if multiple Evoked objects exist, match `condition` or fail loudly."""
+    evs = mne.read_evokeds(path, verbose="error")
+    if len(evs) == 1:
+        return evs[0]
+    if condition is not None:
+        matches = [ev for ev in evs if ev.comment == condition]
+        if len(matches) == 1:
+            return matches[0]
+    comments = [ev.comment for ev in evs]
+    ep.die(f"{path}: expected 1 Evoked (or unique comment matching {condition!r}), found {len(evs)}: {comments}")
+
+
 def diff_uv(run, test, run_dir):
     """Grand-average A − B µV difference (n_times, n_ch) for one test, the number of subjects and the topomap info."""
-    _, _, pairs, root = pairs_of(run, test, run_dir)
+    cond_a, cond_b, pairs, root = pairs_of(run, test, run_dir)
     ch_names, times_ms = run["ch_names"], run["times_ms"]
 
     def sampled(ev, fname):
@@ -270,8 +354,8 @@ def diff_uv(run, test, run_dir):
 
     total, n_subj, info = None, 0, None
     for file_a, file_b in pairs:
-        ev_a = mne.read_evokeds(root / file_a, verbose="error")[0]
-        ev_b = mne.read_evokeds(root / file_b, verbose="error")[0]
+        ev_a = read_single_evoked(root / file_a, cond_a)
+        ev_b = read_single_evoked(root / file_b, cond_b)
         if info is None:
             info = picked_info(ev_a.info, ch_names, file_a)
         diff = sampled(ev_a, file_a) - sampled(ev_b, file_b)  # µV
@@ -284,14 +368,14 @@ def cluster_waves(run, test, run_dir, chans):
     """Per cluster id in `chans` (the test's other clusters are not read): the grand average over subjects of condition
     A and of condition B (µV, mean over `chans[cluster id]`) on the evoked time axis, each with its 95 % CI. Returns the time axis in ms, a
     {cluster id: (mean_a, ci_a, mean_b, ci_b)} mapping (the ci values are half-widths) and the subject count."""
-    _, _, pairs, root = pairs_of(run, test, run_dir)
+    cond_a, cond_b, pairs, root = pairs_of(run, test, run_dir)
     ch_names = run["ch_names"]
     want = list(dict.fromkeys(ch_names + [ch for sel in chans.values() for ch in sel]))
     ref = None
     acc = {cid: ([], []) for cid in chans}
     for file_a, file_b in pairs:
-        ev_a = mne.read_evokeds(root / file_a, verbose="error")[0]
-        ev_b = mne.read_evokeds(root / file_b, verbose="error")[0]
+        ev_a = read_single_evoked(root / file_a, cond_a)
+        ev_b = read_single_evoked(root / file_b, cond_b)
         for ev, fname in ((ev_a, file_a), (ev_b, file_b)):
             missing = [c for c in want if c not in ev.ch_names]
             if missing:
@@ -486,10 +570,16 @@ def maps_of(t, times, ch_names, topo_mode, bins, uv):
 
 def cluster_peak(t, c, times, ch_names):
     """Peak time and peak window of one cluster: the sample in the cluster window where the summed |t| over the
-    cluster's channels is largest, and that time ± 25 ms clipped to the cluster window. Returns (peak_ms, lo, hi)."""
+    cluster's member mask (or channels) is largest, and that time ± 25 ms clipped to the cluster window."""
     m = ep.sample_mask(times, c["time_start_ms"], c["time_end_ms"])
     idx = [ch_names.index(ch) for ch in c["channels"]]
-    score = np.abs(t["stat"][m][:, idx]).sum(1)
+    cmask = (t.get("cluster_masks") or {}).get(c["cluster_id"])
+    vals = np.abs(t["stat"][m][:, idx])
+    if cmask is not None:
+        sub_m = cmask[m][:, idx]
+        if np.any(sub_m):
+            vals = np.where(sub_m, vals, 0.0)
+    score = vals.sum(1)
     peak = float(times[m][int(np.argmax(score))])
     return peak, max(peak - 25.0, float(c["time_start_ms"])), min(peak + 25.0, float(c["time_end_ms"]))
 
@@ -512,7 +602,9 @@ def peak_map(t, c, times, ch_names, window=None):
         lo, hi = float(window[0]), float(window[1])
         peak, label = None, f"{lo:g}–{hi:g} ms"
     m = ep.sample_mask(times, lo, hi)
-    return t["uv"][m].mean(0), t["mask"][m].mean(0) >= MARK_FRAC, label, (lo, hi), peak
+    cmasks = t.get("cluster_masks") or {}
+    mask_arr = cmasks.get(c["cluster_id"], t["mask"])
+    return t["uv"][m].mean(0), mask_arr[m].mean(0) >= MARK_FRAC, label, (lo, hi), peak
 
 
 def raster_limits(t, color, display):

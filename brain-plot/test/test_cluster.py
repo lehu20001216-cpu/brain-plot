@@ -320,6 +320,36 @@ def run_tests():
         assert cluster_plot.stem_ids(["alpha", "02_b"]) == ["alpha", "02_b"]
         print("cluster stem ids: leading digits, full-slug fallback on a clash or a missing id")
 
+        # (t) P0 regression: duplicate manifest entries must stop (never overwrite silently by row order);
+        #     non-binary / NaN mask must stop; non-increasing time_axis must stop; per-cluster mask is used when present
+        bad_ta = run / "time_axis.csv"
+        write_csv(bad_ta, ["time_index", "time_ms"], [[0, 100.0], [1, 50.0]])
+        assert_stops({**spec, "tests": [T01]}, "strictly increasing")
+        write_csv(bad_ta, ["time_index", "time_ms"], [[r["time_index"], r["time_ms"]] for r in ta_rows])
+
+        orig_mask = np.zeros((len(ta_rows), len(CH)), dtype=bool)
+        orig_mask[:10, 0] = True
+        np.save(run / T01 / "significant_cluster_union_mask.npy", np.full((len(ta_rows), len(CH)), np.nan))
+        assert_stops({**spec, "tests": [T01]}, "contains NaN")
+        np.save(run / T01 / "significant_cluster_union_mask.npy", np.full((len(ta_rows), len(CH)), 2, dtype=int))
+        assert_stops({**spec, "tests": [T01]}, "boolean or binary")
+        np.save(run / T01 / "significant_cluster_union_mask.npy", orig_mask)
+
+        mf_path = run / "input_manifest.csv"
+        _, mf_rows = cluster_plot.read_csv(mf_path)
+        dup_rows = mf_rows + [mf_rows[0]]
+        write_csv(mf_path, ["group", "condition", "participant_id", "file", "nave"],
+                  [[r["group"], r["condition"], r["participant_id"], r["file"], r["nave"]] for r in dup_rows])
+        assert_stops({**spec, "tests": [T01], "color": "uv"}, "duplicate input_manifest.csv entry")
+
+        # (u) P0 regression: per-cluster mask NaN / unknown ID must stop (never silently convert NaN to True or fake per_cluster)
+        np.save(run / T01 / "significant_cluster_union_mask.npy", orig_mask)
+        np.savez(run / T01 / "cluster_masks.npz", **{"1": np.full((len(ta_rows), len(CH)), np.nan)})
+        assert_stops({**spec, "tests": [T01]}, "contains NaN")
+        np.savez(run / T01 / "cluster_masks.npz", **{"999": orig_mask})
+        assert_stops({**spec, "tests": [T01]}, "do not match")
+        print("cluster P0 regressions: duplicate manifest, NaN/non-binary union & per-cluster masks, ID mismatch stop")
+
     print("OK")
 
 

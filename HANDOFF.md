@@ -3,8 +3,7 @@
 Start of every new session: read this file, then `docs/review-log.md` (newest entries at the bottom).
 
 ## State
-Three modules (ERP, microstate, time-frequency), tests pass, everything committed and pushed
-(https://github.com/kyrieove/brain-plot, public, branch `main`).
+Seven plotting modules (`erp_plot.py`, `microstate_plot.py`, `tfr_plot.py`, `cluster_plot.py`, `source_plot.py`, `stats_plot.py`, `conn_plot.py`) plus the universal Figure Contract v2.0 compositor (`brain_plot.py`), shared style/identity (`brain_style.py`), adapters (`brain_adapters.py`), and structured QA (`brain_qa.py`). Repo: `C:\dev\brain-plot` (https://github.com/kyrieove/brain-plot, branch `main`).
 - **ERP** (`erp_plot.py`): `combo` (waveforms + maps per component), `topo` (maps only), `erp` (waveforms by channel:
   `roi` mean / `single` incl. `channels: "all"` / `grid`, gray bands only if asked), `explore` (3 × 3 overview +
   topomap table), `windows` (candidate windows, optional helper). The skill only draws — no localizer (user decision
@@ -16,6 +15,18 @@ Three modules (ERP, microstate, time-frequency), tests pass, everything committe
 - Outputs (rules O1–O3): `brain_plot_<data folder name>/` next to the data folder (was `brain-plot/` until
   2026-09-30 — two data sets in one parent overwrote each other) → `ERP/`, `topo/`, `ERP_topo/`, `TFR/`,
   `microstate/`, `specs/`, `.cache/`; names say what the figure is; re-renders get `_vNN+1`, old versions move to `_history/`.
+
+## 2026-12-03: P0 cluster fixes + Universal Figure Contract v2.0
+- **P0 fixes in `cluster_plot.py`**:
+  - `pairs_of`: rejects duplicate `(participant_id, condition)` entries in `input_manifest.csv` with explicit conflict error (never silently overwrites by row order); `read_single_evoked` matches `condition` comment when a file holds multiple `Evoked` objects.
+  - `read_run`: validates consecutive `time_index` / strictly increasing `time_ms`, unique consecutive `channel_index`, finite `observed_statistic`, strict boolean or `{0, 1}` mask (no NaN/`astype(bool)` silent corruption), and optional `cluster_masks.npz` per-cluster masks (`mask_scope` recorded).
+- **Universal v2 architecture** (inspired by `nature-figure` contract + structured QA):
+  - `brain_style.py`: `brain-paper`, `brain-slide`, `nature`, `neuroimage`, `elife` presets + `IdentityRegistry` (`series_id`, `state_id`, `scale_group`).
+  - `brain_qa.py`: `PASS`/`WARN`/`FAIL` checks (`canvas_clip`, `text_overlap`, `physical_png_size`, `svg_editable_text`, `provenance_metadata`) + presentation-only `auto_repair_layout`.
+  - `brain_adapters.py`: unified `inspect_path` + tidy CSV/TSV ERP, precomputed `-tfr.h5`/`.npz`, connectivity CSV/NPZ, and stats table loaders.
+  - `stats_plot.py` (`paired`, `scatter`, `forest`) & `conn_plot.py` (`matrix`, `circle`).
+  - `behavior_plot.py` (`behavior_raincloud`, `behavior_box`, `behavior_bar`, `behavior_line`, `behavior_density`, `behavior_corr`, `behavior_heatmap`) with mandatory trial -> `subject_id` aggregation, overlaid individual points, and non-zero bar baseline guard.
+  - `brain_plot.py`: `inspect` / `validate` / `plot` CLI & multi-panel Figure Contract v2.0 compositor.
 
 ## 2026-10-12 (latest, read first): cluster layouts `columns` + `waves`; markers `dots` + `stars`
 **State**

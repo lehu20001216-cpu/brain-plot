@@ -28,8 +28,37 @@ snap = tempfile.TemporaryDirectory()  # tests run on the staged snapshot, not th
 git("checkout-index", "-a", "--prefix=" + snap.name + os.sep)
 
 for f in staged:
-    m = re.fullmatch(r"brain-plot/(\w+?)(_plot)?\.py", f)
-    if not (m and f.endswith("_plot.py")):
+    if f in ("brain-plot/brain_style.py", "brain-plot/brain_qa.py", "brain-plot/brain_adapters.py",
+             "brain-plot/brain_plot.py", "brain-plot/stats_plot.py", "brain-plot/conn_plot.py"):
+        test = "brain-plot/test/test_universal.py"
+        print(f"pre-commit: running {test}")
+        if subprocess.run([sys.executable, test], cwd=snap.name).returncode:
+            print(f"pre-commit: {test} failed", file=sys.stderr)
+            fail = True
+        continue
+    if f == "brain-plot/behavior_plot.py":
+        test = "brain-plot/test/test_behavior.py"
+        print(f"pre-commit: running {test}")
+        if subprocess.run([sys.executable, test], cwd=snap.name).returncode:
+            print(f"pre-commit: {test} failed", file=sys.stderr)
+            fail = True
+        continue
+    if f == "brain-plot/erp_image_plot.py":
+        test = "brain-plot/test/test_erp_image.py"
+        print(f"pre-commit: running {test}")
+        if subprocess.run([sys.executable, test], cwd=snap.name).returncode:
+            print(f"pre-commit: {test} failed", file=sys.stderr)
+            fail = True
+        continue
+    if f in ("brain-plot/grammar_plot.py", "brain-plot/neuro_map_plot.py"):
+        test = "brain-plot/test/test_v3_universal.py"
+        print(f"pre-commit: running {test}")
+        if subprocess.run([sys.executable, test], cwd=snap.name).returncode:
+            print(f"pre-commit: {test} failed", file=sys.stderr)
+            fail = True
+        continue
+    m = re.match(r"^brain-plot/(.+)_plot\.py$", f)
+    if not m:
         continue
     mod = m.group(1)
     test = next((t for t in (f"brain-plot/test/test_{mod}.py", f"brain-plot/test/test_{mod}_plot.py")

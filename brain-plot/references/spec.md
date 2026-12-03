@@ -171,3 +171,18 @@ Required: `data`, `conditions`. Also accepted from above: `groups`, `group_by`, 
 Outputs per group: `ERP/ERP-grid-<rows>x<cols>_conditions_<group>_vNN` (all conditions overlaid per channel, shared
 y-range, legend centred under the grid) and `topo/topo-table_<components>_<group>_vNN` (rows = conditions +
 differences, columns = components), `.png/.svg`.
+
+## Universal Figure Contract v2.0 (`python brain_plot.py <inspect|validate|plot> <spec.json>`)
+
+Composes heterogeneous panels into a single publication figure with shared `IdentityRegistry` colours/scales and structured `brain_qa` auto-repair:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `spec_version` | `"2.0"` | Contract version. |
+| `preset` | `"brain-paper"` | `"brain-paper"`, `"brain-slide"`, `"nature"`, `"neuroimage"`, or `"elife"`. |
+| `palette` | `"lancet"` | `"psy_eeg"`, `"okabe_ito"`, `"lancet"`, `"npg"`. |
+| `width_mm` / `height_mm` | preset / `130` | Fixed physical canvas size in mm. |
+| `layout` | `{"rows": ..., "cols": 2}` | Grid dimensions; each panel may set `row`, `col`, `rowspan`, `colspan`. |
+| `datasets` | `{}` | Named dataset paths (`{id: {"path": "..."}}`). |
+| `panels` | required | List of panel objects (`type`: `"erp_table"`, `"erp_image"`, `"tfr"`, `"microstate_3in1"`, `"stats_paired"`, `"stats_scatter"`, `"stats_forest"`, `"behavior_raincloud"`, `"behavior_box"`, `"behavior_bar"`, `"behavior_line"`, `"behavior_density"`, `"behavior_corr"`, `"behavior_heatmap"`, `"conn_matrix"`, `"conn_circle"`). |
+| `out_dir` / `name` | `"brain_plot_out"` / `"figure"` | Versioned `_vNN` outputs (`.png`, `.svg`, optional `formats: ["pdf"]`, `_run.json`, `_caption.md`); prior versions move to `_history/`. |

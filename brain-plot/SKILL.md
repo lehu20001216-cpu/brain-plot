@@ -9,15 +9,20 @@ Route first, then read that module's file (next to this one, in `references/`):
 
 | Request | Script | Read |
 |---|---|---|
-| ERP waveforms / topomaps / combo / overview | `erp_plot.py` | `references/erp.md` |
-| Microstate figures from saved templates | `microstate_plot.py` | `references/microstate.md` |
-| Time-frequency figures (power, ITC) | `tfr_plot.py` | `references/tfr.md` |
+| Multi-panel / composite figure (any mix of modalities), or `inspect`/`validate` | `brain_plot.py` | `references/spec.md` |
+| ERP waveforms / topomaps / combo / overview (FIF / EEGLAB `.set` / tidy CSV) | `erp_plot.py` / `brain_plot.py` | `references/erp.md` |
+| RT-sorted ERPimage (single-trial / decile / subject + optional bottom ERP) | `erp_image_plot.py` / `brain_plot.py` | `references/spec.md` |
+| Microstate figures from saved templates (incl. 3-in-1 & cross-group identity) | `microstate_plot.py` / `brain_plot.py` | `references/microstate.md` |
+| Time-frequency figures (power, ITC; epochs or precomputed `-tfr.h5`/`.npz`) | `tfr_plot.py` / `brain_plot.py` | `references/tfr.md` |
 | Saved cluster-permutation results (raster + topomaps) | `cluster_plot.py` | `references/cluster.md` |
-| Source maps (dSPM on fsaverage) | `source_plot.py` | `references/source.md` |
+| Source maps (dSPM/sLORETA/eLORETA on fsaverage or precomputed `.stc`) | `source_plot.py` | `references/source.md` |
+| Behavioral–brain & stats summary (paired, scatter, forest) | `stats_plot.py` / `brain_plot.py` | `references/spec.md` |
+| Behavioral experiment & brain-behavior plots (raincloud, box, bar, line, density, correlation, heatmap) | `behavior_plot.py` / `brain_plot.py` | `references/spec.md` |
+| Connectivity matrix & circular/graph plots | `conn_plot.py` / `brain_plot.py` | `references/spec.md` |
+| Universal Grammar-of-Graphics (facets, psychometric, ROC, pupil/timeseries, overlays) | `grammar_plot.py` / `brain_plot.py` | `references/spec.md` |
+| Neuroimaging NIfTI slices, glass brain, cortical surface & glass connectome | `neuro_map_plot.py` / `brain_plot.py` | `references/spec.md` |
 
-Spec keys: `references/spec.md`. Worked specs: `examples/specs/` in the repository root, one level above this skill's real folder (the installed
-skill folder may be a link — resolve it first; run `examples/make_demo_data.py` there for synthetic data, or use
-the synthetic data the `test/` scripts build). Statistics, preprocessing, and clustering are out of scope:
+Spec keys: `references/spec.md`. Worked specs (when running from the source repo): `examples/specs/` in the repository root (`C:\dev\brain-plot`). Statistics, preprocessing, and clustering are out of scope:
 say "not supported".
 
 ## Before the first run
