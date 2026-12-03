@@ -1,0 +1,11 @@
+{
+  "data": "distribution_synthetic.csv",
+  "width_mm": 155,
+  "kind": "paired-delta",
+  "out": "../brain_plot_distribution_demo/paired-delta",
+  "before": "pre",
+  "after": "post",
+  "x_label": "Post − pre (score units)",
+  "title": "Change within each observation pair",
+  "subtitle": "Dots are paired differences; diamond is the mean"
+}

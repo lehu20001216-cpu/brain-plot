@@ -1,0 +1,15 @@
+{
+  "data": "distribution_synthetic.csv",
+  "width_mm": 155,
+  "kind": "quantile-shift",
+  "out": "../brain_plot_distribution_demo/quantile-shift",
+  "value": "rt_ms",
+  "group": "group",
+  "group_order": [
+    "Condition A",
+    "Condition B"
+  ],
+  "y_label": "Condition B − A (ms)",
+  "title": "Where distributions differ",
+  "subtitle": "Empirical quantile differences • synthetic observations"
+}
