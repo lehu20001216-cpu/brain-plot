@@ -1,5 +1,7 @@
 # brain-plot
 
+> **Visual upgrade:** [13 synthetic figure previews](docs/upgrade-gallery/README.md) · [nine new plot types and the 20-round ledger](docs/visual-upgrade-20261203.md).
+
 Paper-ready **ERP**, **EEG microstate**, **time-frequency**, **cluster-permutation result** and **source** figures
 from MNE files, in one fixed house style.
 

@@ -1,5 +1,7 @@
 # brain-plot
 
+> **视觉升级版：** [13 张合成示例图](docs/upgrade-gallery/README.md) · [9 种新图、使用命令和 20 轮优化记录](docs/visual-upgrade-20261203.md)。已有 ERP、时频和微状态的默认风格保留，新风格按需启用。
+
 用 MNE 文件画可直接投稿的 **ERP**、**EEG 微状态**、**时频**、**cluster permutation 结果**和**源定位**图，风格统一固定。
 
 brain-plot 是一个 [Claude Code](https://claude.com/claude-code) 技能，外加五个普通的 Python 脚本。智能体先读你的数据，
