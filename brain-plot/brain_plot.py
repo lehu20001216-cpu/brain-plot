@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import json
+import math
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -38,7 +40,7 @@ from behavior_plot import (
     draw_raincloud_panel,
 )
 from brain_qa import auto_repair_layout, evaluate_figure
-from brain_style import IdentityRegistry, MM, get_preset, panel_label, rc_params
+from brain_style import IdentityRegistry, MM, PRESETS, get_preset, panel_label, quiet_grid, rc_params
 from conn_plot import draw_circle_panel, draw_matrix_panel
 from erp_image_plot import draw_erp_image_panel, load_erp_image_data, prepare_erp_image
 from grammar_plot import apply_panel_overlays, draw_grammar_panel
@@ -77,6 +79,51 @@ PANEL_REQUIRED_KEYS: dict[str, set[str]] = {
 }
 
 
+def _validate_geometry(spec: dict, panels: list) -> list[str]:
+    """Catch overlaps, missing cells and invalid dimensions before loading data."""
+    errors = []
+    for key in ("width_mm", "height_mm"):
+        if key in spec:
+            n = spec[key]
+            if type(n) not in (int, float) or not 0 < n <= 2000 or not math.isfinite(n):
+                errors.append(f"{key} must be a positive finite number no greater than 2000 mm")
+    layout = spec.get("layout", {})
+    if not isinstance(layout, dict):
+        return errors + ["layout must be an object"]
+    cols = layout.get("cols", min(2, len(panels)))
+    rows = layout.get("rows", math.ceil(len(panels) / cols) if type(cols) is int and cols > 0 else None)
+    if any(type(n) is not int or n < 1 for n in (rows, cols)):
+        return errors + ["layout.rows and layout.cols must be positive integers"]
+    if rows * cols > 10_000:
+        return errors + ["layout must have no more than 10,000 grid cells"]
+    used: dict[tuple[int, int], int] = {}
+    for idx, panel in enumerate(panels):
+        if not isinstance(panel, dict):
+            continue
+        r = panel.get("row", idx // cols)
+        c = panel.get("col", idx % cols)
+        rs = panel.get("rowspan", 1)
+        cs = panel.get("colspan", 1)
+        if any(type(n) is not int for n in (r, c, rs, cs)) or min(r, c) < 0 or min(rs, cs) < 1:
+            errors.append(f"Panel {idx} needs nonnegative integer row/col and positive integer spans")
+            continue
+        if r + rs > rows or c + cs > cols:
+            errors.append(f"Panel {idx} extends beyond the declared layout")
+            continue
+        cells = [(i, j) for i in range(r, r + rs) for j in range(c, c + cs)]
+        conflict = sorted({used[cell] for cell in cells if cell in used})
+        if conflict:
+            errors.append(f"Panel {idx} overlaps panel(s) {conflict}")
+        used.update({cell: idx for cell in cells})
+        ref = panel.get("sharex_with")
+        if ref is not None and (type(ref) is not int or not 0 <= ref < idx):
+            errors.append(f"Panel {idx} sharex_with must point to an earlier panel index")
+    return errors
+
+
+def _safe_figure_name(value) -> bool:
+    return isinstance(value, str) and bool(re.fullmatch(r"[\w][\w .-]{0,119}", value)) and not value.endswith((" ", "."))
+
 def validate_contract(spec: dict, base_dir: Path | None = None) -> list[str]:
     """Validate Figure Contract v2.0 and return list of errors (empty if valid)."""
     errs = []
@@ -94,13 +141,19 @@ def validate_contract(spec: dict, base_dir: Path | None = None) -> list[str]:
     if not isinstance(panels, list) or not panels:
         errs.append("'panels' must be a non-empty list")
         return errs
+    errs.extend(_validate_geometry(spec, panels))
+    if not _safe_figure_name(spec.get("name", "figure")):
+        errs.append("name must be a plain filename stem (no paths or glob characters)")
     datasets = spec.get("datasets", {})
+    if not isinstance(datasets, dict) or any(not isinstance(d, dict) for d in datasets.values()):
+        errs.append("datasets must be an object of dataset objects")
+        return errs
     for idx, p in enumerate(panels):
         if not isinstance(p, dict) or "type" not in p:
             errs.append(f"Panel {idx} must be an object with 'type'")
             continue
         ptype = p["type"]
-        if ptype not in PANEL_REQUIRED_KEYS:
+        if not isinstance(ptype, str) or ptype not in PANEL_REQUIRED_KEYS:
             errs.append(f"Panel {idx} has unsupported type {ptype!r}; supported: {sorted(PANEL_REQUIRED_KEYS)}")
             continue
         req_k = PANEL_REQUIRED_KEYS[ptype]
@@ -108,11 +161,16 @@ def validate_contract(spec: dict, base_dir: Path | None = None) -> list[str]:
         if miss_k:
             errs.append(f"Panel {idx} ({ptype}) missing required keys: {sorted(miss_k)}")
         ds_id = p.get("dataset")
+        if ds_id is not None and not isinstance(ds_id, str):
+            errs.append(f"Panel {idx} dataset must be a string")
+            continue
         if ds_id and ds_id not in datasets and "data" not in p:
             errs.append(f"Panel {idx} references unknown dataset {ds_id!r}")
         src = p.get("data") or (datasets.get(ds_id, {}).get("path") if ds_id else None)
         if not src:
             errs.append(f"Panel {idx} ({ptype}) has no 'data' or valid 'dataset'")
+        elif not isinstance(src, str):
+            errs.append(f"Panel {idx} data path must be a string")
         elif base_dir is not None:
             sp = Path(src)
             if not sp.is_absolute():
@@ -129,21 +187,20 @@ def _resolve_path(raw: str, base_dir: Path) -> Path:
 
 def _next_versioned_stem(out_dir: Path, stem: str) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
-    existing = sorted(out_dir.glob(f"{stem}_v*.png"))
-    ver = 1
-    if existing:
-        nums = []
-        for f in existing:
-            tail = f.stem.rsplit("_v", 1)[-1]
-            if tail.isdigit():
-                nums.append(int(tail))
-        if nums:
-            ver = max(nums) + 1
-        hist = out_dir / "_history"
-        hist.mkdir(exist_ok=True)
-        for old in out_dir.glob(f"{stem}_v*"):
-            if old.is_file():
-                shutil.move(str(old), str(hist / old.name))
+    if not _safe_figure_name(stem):
+        raise ValueError("name must be a plain filename stem (no paths or glob characters)")
+    active = sorted(out_dir.glob(f"{stem}_v*"))
+    hist = out_dir / "_history"
+    past = list(hist.glob(f"{stem}_v*")) if hist.is_dir() else []
+    pattern = re.compile(re.escape(stem) + r"_v(\d+)(?:[._].*)?$")
+    accessible = [f for f in (*active, *past) if f.is_file() and pattern.fullmatch(f.name)]
+    ver = max((int(pattern.fullmatch(f.name)[1]) for f in accessible), default=0) + 1
+    for old in active:
+        if old in accessible:
+            hist.mkdir(exist_ok=True)
+            dest = hist / old.name
+            if not dest.exists():
+                shutil.move(str(old), str(dest))
     return out_dir / f"{stem}_v{ver:02d}"
 
 
@@ -167,9 +224,15 @@ def _draw_erp_table_panel(ax, p: dict, ds_path: Path, reg: IdentityRegistry):
             if arr is None or arr.size == 0:
                 continue
             sid = f"{grp}_{cond}" if len(groups) > 1 and len(conds) > 1 else (cond if len(conds) > 1 else grp)
-            col, ls = reg.color_for_series(sid)
+            encoding = reg.series_encoding(sid) if reg.redundant_series else None
+            if encoding:
+                style = {**encoding, "markevery": max(1, len(times) // 9), "markersize": 2.8}
+            else:
+                col, ls = reg.color_for_series(sid)
+                style = {"color": col, "linestyle": ls, "linewidth": 1.1}
+            col = style["color"]
             mean = np.nanmean(arr, axis=0)
-            ax.plot(times, mean, color=col, ls=ls, lw=1.1, label=sid)
+            ax.plot(times, mean, label=sid, **style)
             if arr.shape[0] > 1 and p.get("error", "sem") == "sem":
                 sem = np.nanstd(arr, axis=0, ddof=1) / np.sqrt(arr.shape[0])
                 ax.fill_between(times, mean - sem, mean + sem, color=col, alpha=0.18, lw=0)
@@ -287,7 +350,7 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
     cols = int(layout.get("cols", min(2, n_panels)))
     rows = int(layout.get("rows", int(np.ceil(n_panels / cols))))
     datasets = spec.get("datasets", {})
-    reg = IdentityRegistry(palette_name=spec.get("palette", "lancet"))
+    reg = IdentityRegistry.for_preset(preset, palette_name=spec.get("palette"))
     panel_provenance: list[dict] = []
 
     # Pre-register shared TFR & erp_image scale_groups across all panels before drawing any panel
@@ -331,13 +394,23 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                 v = max(float(np.percentile(np.abs(prep_ei["mat_disp"]), pct)), min_v)
                 reg.register_scale_values(p["scale_group"], -v, v, cmap=p.get("cmap", "RdBu_r"), symmetric=True)
 
+    canvas_pt = h_mm * MM * 72
+    title_size = p_cfg["title_size"] + 1.5
+    title_lines = len(str(spec["title"]).splitlines()) if spec.get("title") else 0
+    subtitle_lines = len(str(spec["subtitle"]).splitlines()) if spec.get("subtitle") else 0
+    title_room = (1.45 * title_size * title_lines + 3.0) if title_lines else 0.0
+    subtitle_y = 0.985 - title_room / canvas_pt
+    header_bottom = subtitle_y - (1.4 * p_cfg["font_size"] * subtitle_lines + 7.0) / canvas_pt
+    if (title_lines or subtitle_lines) and header_bottom < 0.5:
+        raise ValueError("Figure is too short for the title and subtitle; increase height_mm")
+
     def _render(overrides: dict):
         panel_provenance.clear()
         with plt.rc_context(rc_params(preset)):
             fig = plt.figure(figsize=(w_mm * MM, h_mm * MM), dpi=p_cfg["dpi"], layout="constrained")
             eng_kw = dict(overrides)
-            if spec.get("title"):
-                eng_kw["rect"] = (0.0, 0.0, 1.0, 0.91 if spec.get("subtitle") else 0.93)
+            if spec.get("title") or spec.get("subtitle"):
+                eng_kw["rect"] = (0.0, 0.0, 1.0, min(0.93, header_bottom))
             fig.get_layout_engine().set(**eng_kw)
             gs = GridSpec(rows, cols, figure=fig)
             panel_axes: list = []
@@ -498,6 +571,8 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                     anchor_ax = ax
                     if ptype == "erp_table":
                         _draw_erp_table_panel(ax, p, ds_path, reg)
+                        if preset in {"brain-editorial", "brain-accessible", "brain-talk"}:
+                            quiet_grid(ax, "y")
                     elif ptype == "tfr":
                         _draw_tfr_panel(ax, p, ds_path, reg)
                     elif ptype == "stats_paired":
@@ -540,8 +615,14 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                 lx, ly = (-0.16, 1.16) if ptype == "microstate_3in1" else (-0.14, 1.08)
                 anchor_ax.text(lx, ly, lbl, transform=anchor_ax.transAxes,
                                fontsize=p_cfg["panel_label_size"], fontweight="bold", va="top", ha="left")
+            editorial = preset in {"brain-editorial", "brain-accessible", "brain-talk"}
+            heading = {"x": 0.035 if editorial else 0.5, "ha": "left" if editorial else "center"}
             if spec.get("title"):
-                fig.suptitle(spec["title"], fontsize=p_cfg["title_size"] + 1.5, fontweight="bold", y=0.985)
+                fig.suptitle(spec["title"], fontsize=title_size, fontweight="bold", y=0.985, **heading)
+            if spec.get("subtitle"):
+                fig.text(heading["x"], subtitle_y,
+                         spec["subtitle"], ha=heading["ha"], va="top",
+                         fontsize=p_cfg["font_size"], color="#405368")
             return fig
 
     fig, qa = auto_repair_layout(_render, spec=spec, preset_name=preset)
@@ -550,11 +631,14 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
     out_stem = _next_versioned_stem(out_dir, stem)
     png_path = out_stem.with_suffix(".png")
     svg_path = out_stem.with_suffix(".svg")
+    outputs = {"png": str(png_path), "svg": str(svg_path)}
     with plt.rc_context(rc_params(preset)):
         fig.savefig(png_path, dpi=p_cfg["dpi"])
-        fig.savefig(svg_path)
+        fig.savefig(svg_path, metadata={"Date": None} if "svg.hashsalt" in rc_params(preset) else None)
         if "pdf" in spec.get("formats", []):
-            fig.savefig(out_stem.with_suffix(".pdf"))
+            pdf_path = out_stem.with_suffix(".pdf")
+            fig.savefig(pdf_path)
+            outputs["pdf"] = str(pdf_path)
 
     # Evaluate exported artifacts (PNG physical size + SVG editable text) on the actual repaired figure
     qa_final = evaluate_figure(fig, spec=spec, preset_name=preset, png_path=png_path, svg_path=svg_path)
@@ -567,7 +651,7 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
         "preset": preset,
         "width_mm": w_mm,
         "height_mm": h_mm,
-        "outputs": {"png": str(png_path), "svg": str(svg_path)},
+        "outputs": outputs,
         "provenance": panel_provenance,
         "qa": qa_final,
         "spec": spec,
@@ -585,14 +669,42 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
+    usage = ("Usage: python brain_plot.py <inspect|validate|plot|distribution> <path> "
+             "| sequence <mode> <csv> --out <dir> | list-types")
+    if args in (["--help"], ["-h"]):
+        print(usage)
+        return 0
+    if args == ["list-types"]:
+        from distribution_plot import DEFAULT_TITLES
+        from sequence_plot import MODES
+        print(json.dumps({"presets": sorted(PRESETS),
+                          "panels": {k: sorted(v) for k, v in sorted(PANEL_REQUIRED_KEYS.items())},
+                          "standalone": {"distribution": sorted(DEFAULT_TITLES), "sequence": sorted(MODES)}}, indent=2))
+        return 0
+    if args and args[0] == "sequence":
+        from sequence_plot import main as sequence_main
+        return sequence_main(args[1:])
     if len(args) < 2:
-        print("Usage: python brain_plot.py <inspect|validate|plot> <path>", file=sys.stderr)
+        print(usage, file=sys.stderr)
         return 2
     cmd, target = args[0], Path(args[1])
     if cmd == "inspect":
         print(json.dumps(inspect_path(target), indent=2, ensure_ascii=False))
         return 0
-    spec = json.loads(target.read_text(encoding="utf8"))
+    try:
+        spec = json.loads(target.read_text(encoding="utf8"))
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    if cmd == "distribution":
+        from distribution_plot import plot_distribution
+        try:
+            paths = plot_distribution(spec, base_dir=target.parent)
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps({key: str(path) for key, path in paths.items()}, ensure_ascii=False))
+        return 0
     errs = validate_contract(spec, base_dir=target.parent)
     if cmd == "validate":
         if errs:
@@ -605,7 +717,11 @@ def main(argv: list[str] | None = None) -> int:
             for e in errs:
                 print(f"ERROR: {e}", file=sys.stderr)
             return 1
-        rec = compose_figure(spec, base_dir=target.parent)
+        try:
+            rec = compose_figure(spec, base_dir=target.parent)
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
         print(f"wrote {rec['outputs']['png']} (QA: {rec['qa']['overall']})")
         return 1 if rec["qa"]["overall"] == "FAIL" else 0
     print(f"Unknown command {cmd!r}", file=sys.stderr)

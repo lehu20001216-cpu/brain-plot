@@ -1,0 +1,11 @@
+{
+  "data": "distribution_synthetic.csv",
+  "width_mm": 155,
+  "kind": "ecdf",
+  "out": "../brain_plot_distribution_demo/ecdf",
+  "value": "rt_ms",
+  "group": "group",
+  "x_label": "Response time (ms)",
+  "title": "Response times by condition",
+  "subtitle": "Empirical distribution • synthetic observations"
+}
