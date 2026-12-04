@@ -1,0 +1,72 @@
+"""Sphinx settings for the seven in-memory EEG plotters."""
+
+from pathlib import Path
+
+from docutils import nodes
+from sphinx_gallery.directives import imgsgnode
+
+from brainplot import __version__ as release
+
+project = "brain-plot"
+author = "brain-plot contributors"
+language = "en"
+root_doc = "index"
+
+extensions = [
+    "sphinx.ext.autodoc",
+    "numpydoc",
+    "sphinx_gallery.gen_gallery",
+    "rinoh.frontend.sphinx",
+]
+
+html_theme = "alabaster"
+html_title = "brain-plot | EEG Plotting Guide"
+numpydoc_show_class_members = False
+
+sphinx_gallery_conf = {
+    "examples_dirs": "../gallery_examples",
+    "gallery_dirs": "gallery",
+    "filename_pattern": r"plot_",
+    "within_subsection_order": "FileNameSortKey",
+    "abort_on_example_error": True,
+    "download_all_examples": False,
+    "capture_repr": (),
+    "show_memory": False,
+    "show_signature": False,
+    "min_reported_time": float("inf"),
+}
+
+rinoh_documents = [
+    {
+        "doc": "index",
+        "target": "brain-plot-eeg-guide",
+        "title": "brain-plot: EEG Plotting Guide",
+        "author": author,
+        "template": "guide.rtt",
+    },
+]
+
+
+def _pdf_gallery_images(app, doctree, docname):
+    # Sphinx-Gallery's responsive HTML image node has no rinoh handler.
+    # Convert it to a standard image only in the assembled PDF document.
+    if app.builder.name != "rinoh":
+        return
+    for node in list(doctree.findall(imgsgnode)):
+        uri = str(Path(app.srcdir) / node["uri"].lstrip("/"))
+        width = "52%" if node["uri"].endswith("plot_02_topomap_001.png") else "96%"
+        node.replace_self(nodes.image(uri=uri, alt=node["alt"], width=width,
+                                      align="center", candidates={"*": uri}))
+
+
+def _pdf_docstrings(app, what, name, obj, options, lines):
+    # The PDF's bundled fonts do not cover CJK. The English unit reminder
+    # already precedes this duplicate; keep the bilingual form in help/HTML.
+    if app.builder.name == "rinoh" and name.startswith("brainplot.plot_"):
+        for i, line in enumerate(lines):
+            lines[i] = line.replace(" (times 单位为秒)", "")
+
+
+def setup(app):
+    app.connect("autodoc-process-docstring", _pdf_docstrings, priority=400)
+    app.connect("doctree-resolved", _pdf_gallery_images)

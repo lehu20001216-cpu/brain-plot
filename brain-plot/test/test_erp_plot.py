@@ -489,7 +489,9 @@ import csv
 import shutil
 
 N_T = 601  # -0.2 to 1.0 s at 500 Hz
-FIX = Path(__file__).resolve().parent / "data" / "eeglab"
+FIX = Path(os.environ["BRAINPLOT_TEST_EEGLAB_FIXTURE"]) if "BRAINPLOT_TEST_EEGLAB_FIXTURE" in os.environ else (
+    Path(__file__).resolve().parent / "data" / "eeglab"
+)
 
 # Part A: synthetic round trip (.set written by MNE's own EEGLAB export)
 with tempfile.TemporaryDirectory() as d:

@@ -1,0 +1,353 @@
+"""Sensor topography primitives shared by the library and legacy renderers."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from brainplot._house import ERP_CMAP, TOPO, common_sphere
+from brainplot._inputs import scale_eeg, seconds
+from brainplot._render._axes import apply_style, house_font, new_ax, style_colorbar
+
+
+def draw_topomap(values, pos, *, axes, show=False, **kwargs):
+    """Draw a prepared map using MNE; callers supply the axis and render settings."""
+    from mne.viz import plot_topomap
+
+    return plot_topomap(values, pos, axes=axes, show=show, **kwargs)
+
+
+def _picked_info(info, picks, ch_type):
+    import mne
+
+    if not isinstance(info, mne.Info):
+        raise ValueError("An mne.Info with sensor positions is required for topomaps.")
+    names = info["ch_names"]
+    good = [i for i, name in enumerate(names) if name not in info["bads"]]
+    channel_types = info.get_channel_types()
+    if picks is None:
+        idx = [i for i in good if ch_type is None or channel_types[i] == ch_type]
+    else:
+        if isinstance(picks, (str, int, np.integer)):
+            picks = [picks]
+        idx = []
+        for pick in picks:
+            if isinstance(pick, str) and pick in names:
+                idx.append(names.index(pick))
+            elif isinstance(pick, (int, np.integer)) and not isinstance(pick, (bool, np.bool_)):
+                if not 0 <= pick < len(names):
+                    raise ValueError(f"Unknown channel index: {pick!r}")
+                idx.append(int(pick))
+            else:
+                raise ValueError(f"Unknown channel: {pick!r}")
+        if len(set(idx)) != len(idx):
+            raise ValueError("picks must not contain duplicate channels.")
+        if any(i not in good for i in idx):
+            raise ValueError("picks includes channels marked bad in info.")
+    if not idx:
+        raise ValueError("No channels match picks or ch_type.")
+    selected_types = {channel_types[i] for i in idx}
+    if len(selected_types) != 1 or (ch_type is not None and selected_types != {ch_type}):
+        raise ValueError("Topomaps require one channel type; use ch_type or picks to select it.")
+    return mne.pick_info(info, idx, copy=True), idx, selected_types.pop()
+
+
+def _factor(unit, kind, is_evoked):
+    if is_evoked and unit is not None:
+        raise ValueError("unit applies only to arrays; Evoked already stores data in SI units.")
+    if kind in {"eeg", "ecog", "seeg", "dbs"}:
+        if is_evoked:
+            return 1e6
+        if unit is None:
+            raise ValueError("Set unit='V', unit='mV' or unit='µV' for EEG arrays; times 单位为秒.")
+        return scale_eeg(unit)
+    native = {"mag": "T", "grad": "T/m"}
+    if not is_evoked and (kind not in native or unit != native[kind]):
+        raise ValueError(f"Specify the native SI unit for {kind!r} maps (mag='T', grad='T/m').")
+    return 1.0
+
+
+def _window_average(value):
+    if value is None:
+        return 0.0
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError("average must be a non-negative width in seconds; times 单位为秒.")
+    try:
+        width = float(value)
+    except (TypeError, ValueError):
+        raise ValueError("average must be a non-negative width in seconds; times 单位为秒.") from None
+    if not np.isfinite(width) or width < 0:
+        raise ValueError("average must be a non-negative width in seconds; times 单位为秒.")
+    return width
+
+
+def _maps(data, info, picks, ch_type, unit, centers, average, mask):
+    import mne
+
+    is_evoked = isinstance(data, mne.Evoked)
+    if is_evoked and info is not None:
+        raise ValueError("Do not supply info alongside an Evoked; use its own info.")
+    info = data.info if is_evoked else info
+    picked, idx, kind = _picked_info(info, picks, ch_type)
+    n_channels = len(info["ch_names"])
+    scale = _factor(unit, kind, is_evoked)
+    if is_evoked:
+        if centers is None:
+            raise ValueError("Specify a time or times for Evoked input; times 单位为秒 (times are in seconds).")
+        t = np.asarray(data.times)
+        if np.any(centers < t[0] - 1e-10) or np.any(centers > t[-1] + 1e-10):
+            raise ValueError(f"times 单位为秒 (times are in seconds) and must fall within [{t[0]:g}, {t[-1]:g}] s.")
+        width = _window_average(average)
+        selected = data.data[idx]
+        rows = []
+        for center in centers:
+            nearest = int(np.argmin(np.abs(t - center)))
+            if width:
+                inside = np.abs(t - center) <= width / 2 + 1e-10
+                if not inside.any():
+                    raise ValueError("An averaging window contains no samples; times 单位为秒 (times are in seconds), as is average.")
+                rows.append(selected[:, inside].mean(axis=1))
+            else:
+                rows.append(selected[:, nearest])
+        values = np.asarray(rows, dtype=float)
+    else:
+        if average is not None:
+            raise ValueError("average selects a window for Evoked input; array maps are already prepared.")
+        if np.iscomplexobj(data):
+            raise ValueError("Topomap data must be real.")
+        raw = np.asarray(data, dtype=float)
+        if raw.ndim == 1:
+            raw = raw[np.newaxis, :]
+        if raw.ndim != 2 or not len(raw) or raw.shape[1] != n_channels:
+            raise ValueError("Map data require shape (n_channels,) or (n_maps, n_channels) matching info.")
+        if centers is not None and len(centers) != len(raw):
+            raise ValueError("The number of times (times 单位为秒) must match the number of array maps.")
+        values = raw[:, idx]
+    # MNE receives prepared values and private channel metadata only.
+    values = values * scale
+    if not np.isfinite(values).all():
+        raise ValueError("Topomap data must be finite.")
+    masks = [None] * len(values)
+    if mask is not None:
+        supplied = np.asarray(mask)
+        if supplied.dtype.kind != "b":
+            raise ValueError("mask must contain boolean values.")
+        if supplied.shape == (n_channels,):
+            masks = [supplied[idx]] * len(values)
+        elif supplied.shape == (len(values), n_channels):
+            masks = list(supplied[:, idx])
+        else:
+            raise ValueError("mask must have shape (n_channels,) or (n_maps, n_channels) matching info.")
+    return values, picked, kind, masks
+
+
+def _house_maps(vlim, values, picked, kind, cmap):
+    lo, hi = (None, None) if vlim is None else vlim
+    if (lo is not None and not np.isfinite(lo)) or (hi is not None and not np.isfinite(hi)):
+        raise ValueError("vlim endpoints must be finite or None.")
+    sphere = common_sphere(picked)
+    if lo is None or hi is None:
+        # Match the spec: cubic interpolation can overshoot the largest
+        # sensor value, so measure the displayed field, not just the input.
+        scratch = new_ax()
+        power = float(np.max(np.abs(values)))
+        for row in values:
+            scratch.clear()
+            im, _ = draw_topomap(
+                row, picked, axes=scratch, ch_type=kind, contours=0, sensors=False,
+                extrapolate=TOPO["extrapolate"], image_interp=TOPO["image_interp"], sphere=sphere,
+            )
+            field = im.get_array()
+            if np.ma.count(field):
+                power = max(power, float(np.ma.abs(field).max()))
+        lo = -max(power, 1e-6) if lo is None else lo
+        hi = max(power, 1e-6) if hi is None else hi
+    if lo >= hi:
+        raise ValueError("vlim must be ordered as (min, max), with min < max.")
+    return dict(vlim=(lo, hi), cmap=ERP_CMAP if cmap is None else cmap,
+                contours=np.linspace(lo, hi, TOPO["contours"] + 1), sphere=sphere,
+                extrapolate=TOPO["extrapolate"], image_interp=TOPO["image_interp"],
+                sensors=False, mask_params={"markeredgewidth": 0.3})
+
+
+def _time_centers(times):
+    if times is None:
+        return None
+    # Values are sampling requests, not a time series; repeats and explicit ordering are allowed.
+    try:
+        arr = np.asarray(times)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("times must be a 1D sequence; times 单位为秒 (times are in seconds).") from exc
+    if arr.ndim != 1 or not arr.size:
+        raise ValueError("times must be a non-empty 1D array of map centers; times 单位为秒 (times are in seconds).")
+    return np.array([seconds([value], size=1, name="times")[0] for value in arr], dtype=float)
+
+
+def plot_topomap(data, *, info=None, time=None, average=None, picks=None, ch_type=None,
+                 unit=None, vlim=None, mask=None, cmap=None, ax=None, style=None):
+    """Draw one sensor topography on a Matplotlib Axes.
+
+    Parameters
+    ----------
+    data : mne.Evoked or array-like, shape (n_channels,)
+        Evoked containing sensor locations, or prepared values ordered as ``info``.
+    info : mne.Info | None
+        Channel and montage metadata. Required for arrays, not accepted for Evoked.
+    time : float | None
+        Requested center in seconds (times 单位为秒), required for Evoked.
+        Unless averaging, the nearest sample is used. For a prepared array,
+        the center is optional and only sets the title, displayed in ms.
+    average : float | None
+        Width in seconds of a window centered on ``time``; available sample values
+        in the window are averaged. If None or zero, use the nearest sample.
+    picks : str, int, sequence of str or int, or None, optional
+        Channels to draw. By default use unmarked channels of the chosen type.
+    ch_type : str | None
+        Sensor type. Required if otherwise the selection mixes channel types.
+    unit : str | None
+        Required for arrays: V, mV or µV for EEG, T for magnetometers, T/m for
+        gradiometers. Evoked uses its native SI units. EEG is shown in µV.
+    vlim : tuple of float | None
+        Color limits in displayed units. With None, use a symmetric scale
+        covering the interpolated field, as in the ERP spec.
+    mask : array-like of bool | None
+        Sensor significance mask aligned to the input channel order.
+    cmap : str or matplotlib.colors.Colormap | None
+        Color map override. None uses the ERP spec's diverging colormap.
+    ax : matplotlib.axes.Axes | None
+        Axes to draw on; otherwise create one. Existing data are not cleared.
+    style : str or brainplot.Style | None
+        brain-plot style override. It does not configure Matplotlib globally.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        The created or supplied Axes.
+
+    Examples
+    --------
+    >>> import mne
+    >>> import brainplot as bp
+    >>> channels = ["Fp1", "Fp2", "C3", "Cz", "C4", "O1", "O2"]
+    >>> info = mne.create_info(channels, sfreq=100, ch_types="eeg")
+    >>> _ = info.set_montage("biosemi64")
+    >>> ax = bp.plot_topomap([-2, -1, 1, 3, 1, 2, 2], info=info,
+    ...                      time=0.3, unit="uV")
+    """
+    centers = None if time is None else _time_centers([time])
+    values, picked, kind, masks = _maps(data, info, picks, ch_type, unit, centers, average, mask)
+    if len(values) != 1:
+        raise ValueError("plot_topomap requires exactly one map; use plot_topomap_row for multiple maps.")
+    house = _house_maps(vlim, values, picked, kind, cmap)
+    ax = new_ax(ax)
+    spec = apply_style(ax, style)
+    draw_topomap(values[0], picked, axes=ax, ch_type=kind, mask=masks[0], **house)
+    if centers is not None:
+        ax.set_title(f"{centers[0] * 1000:g} ms", color=spec.ink, fontproperties=house_font(6.5 if spec.name == "brain-paper" else spec.font_size))
+    return ax
+
+
+def _row_axes(axes, n_maps, cax):
+    from matplotlib.axes import Axes
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    if axes is None:
+        if cax is not None:
+            raise ValueError("Supply both axes and cax when using an existing colorbar Axes.")
+        fig = Figure(figsize=(max(2, 2 * n_maps), 2.2))
+        FigureCanvasAgg(fig)
+        return fig, list(fig.subplots(1, n_maps, squeeze=False)[0])
+    arr = np.asarray(axes, dtype=object)
+    if arr.ndim == 0:
+        arr = arr[np.newaxis]
+    if arr.ndim == 2 and arr.shape[0] == 1:
+        arr = arr[0]
+    if arr.ndim != 1 or len(arr) != n_maps or not all(isinstance(ax, Axes) for ax in arr):
+        raise ValueError(f"axes must be one row of {n_maps} Matplotlib Axes.")
+    row = list(arr)
+    fig = row[0].figure
+    if len({id(ax) for ax in row}) != n_maps or any(ax.figure is not fig for ax in row):
+        raise ValueError("Supplied axes must be distinct and belong to the same Figure.")
+    if cax is not None and (not isinstance(cax, Axes) or cax.figure is not fig or cax in row):
+        raise ValueError("cax must be a separate Matplotlib Axes in the same Figure.")
+    return fig, row
+
+
+def plot_topomap_row(data, *, info=None, times=None, average=None, picks=None, ch_type=None,
+                     unit=None, vlim=None, labels=None, mask=None, cmap=None, axes=None,
+                     cax=None, style=None):
+    """Draw a row of sensor topographies with a common color scale.
+
+    Parameters
+    ----------
+    data : mne.Evoked or array-like, shape (n_maps, n_channels)
+        Evoked from which maps are extracted, or already prepared maps ordered
+        as ``info``. One 1D array can also be given.
+    info : mne.Info | None
+        Channel and montage metadata. Required for arrays, not accepted for Evoked.
+    times : array-like of float | None
+        Map centers; times are in seconds (times 单位为秒). Required for Evoked where order
+        determines panel order. For prepared arrays, these are optional centers
+        used only in titles (displayed in ms unless ``labels`` overrides them).
+    average : float | None
+        Evoked averaging-window width in seconds; None or zero uses the closest sample.
+    picks : str, int, sequence of str or int, or None, optional
+        Channel selector. Defaults to unmarked channels of the selected type.
+    ch_type : str | None
+        Sensor type. Required if otherwise the selection mixes channel types.
+    unit : str | None
+        Required for arrays: V, mV or µV for EEG, T for magnetometers, T/m for
+        gradiometers. Evoked uses its native SI units. EEG is shown in µV.
+    vlim : tuple of float | None
+        Common color limits in displayed units; defaults derived from all maps.
+    labels : sequence of str | None
+        An optional title per map; otherwise use the requested time if supplied.
+    mask : array-like of bool | None
+        A shared sensor mask, or one per map, aligned to the input channel order.
+    cmap : str or matplotlib.colors.Colormap | None
+        Color map override. None uses the ERP spec's diverging colormap.
+    axes : matplotlib.axes.Axes, sequence of matplotlib.axes.Axes, or None
+        One row of distinct Axes in the same Figure (one Axes for a single
+        map), or None to create a Figure.
+    cax : matplotlib.axes.Axes | None
+        Separate colorbar Axes in the same Figure. No automatic colorbar layout.
+    style : str or brainplot.Style | None
+        brain-plot style override. It does not configure Matplotlib globally.
+
+    Returns
+    -------
+    matplotlib.figure.Figure
+        The created Figure, or the Figure containing the supplied Axes.
+
+    Examples
+    --------
+    >>> import mne
+    >>> import brainplot as bp
+    >>> channels = ["Fp1", "Fp2", "C3", "Cz", "C4", "O1", "O2"]
+    >>> info = mne.create_info(channels, sfreq=100, ch_types="eeg")
+    >>> _ = info.set_montage("biosemi64")
+    >>> maps = [[-2, -1, 1, 3, 1, 2, 2], [1, 1, -2, 2, 3, -1, 2]]
+    >>> fig = bp.plot_topomap_row(maps, info=info, times=[0.1, 0.3],
+    ...                           unit="uV")
+    """
+    centers = _time_centers(times)
+    values, picked, kind, masks = _maps(data, info, picks, ch_type, unit, centers, average, mask)
+    if labels is None:
+        labels = [f"{t * 1000:g} ms" for t in centers] if centers is not None else [None] * len(values)
+    elif isinstance(labels, str) or len(labels) != len(values):
+        raise ValueError("labels must have one title per map.")
+    house = _house_maps(vlim, values, picked, kind, cmap)
+    fig, row = _row_axes(axes, len(values), cax)
+    for ax, val, name, marked in zip(row, values, labels, masks):
+        spec = apply_style(ax, style)
+        im, _ = draw_topomap(val, picked, axes=ax, ch_type=kind, mask=marked, **house)
+        if name is not None:
+            ax.set_title(name, color=spec.ink, fontproperties=house_font(6.5 if spec.name == "brain-paper" else spec.font_size))
+    if cax is not None:
+        bar = fig.colorbar(im, cax=cax)
+        if kind in {"eeg", "ecog", "seeg", "dbs"}:
+            bar.set_label("µV")
+        elif kind in {"mag", "grad"}:
+            bar.set_label("T" if kind == "mag" else "T/m")
+        style_colorbar(bar)
+    return fig

@@ -18,6 +18,9 @@ import mne
 import numpy as np
 
 import erp_plot as ep
+from brainplot._house import TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO
+from brainplot._render.spectral import draw_tfr_mesh
+from brainplot._render.topomap import draw_topomap
 
 REQUIRED = {"data", "conditions", "channels", "measure"}
 OPTIONAL = {
@@ -361,14 +364,14 @@ def plot(spec):
             if v == 0:
                 v = 1.0
             vmin, vmax = -v, v
-            cmap = spec.get("cmap", "RdBu_r")
+            cmap = spec.get("cmap", TFR_CMAP["power"])
         else:
             max_val = max(np.max(roi_tf[c]) for c in cond_keys)
             v = float(np.ceil(max_val * 100) / 100)
             if v == 0:
                 v = 1.0
             vmin, vmax = 0.0, v
-            cmap = spec.get("cmap", "Reds")
+            cmap = spec.get("cmap", TFR_CMAP["itc"])
 
         panel_idx = 0
         im = None
@@ -380,9 +383,9 @@ def plot(spec):
                 x_left = left_mm + c_idx * (pw + wspace_mm)
                 ax = fig.add_axes([x_left / W, y_bottom / H, pw / W, ph / H])
 
-                im = ax.pcolormesh(
-                    times_plot, freqs, roi_tf[c_key],
-                    shading="gouraud", cmap=cmap, vmin=vmin, vmax=vmax, rasterized=True,
+                im = draw_tfr_mesh(
+                    ax, times_plot, freqs, roi_tf[c_key],
+                    shading=TFR_SHADING, cmap=cmap, vmin=vmin, vmax=vmax, rasterized=True,
                 )
                 ax.set_yscale("log")
                 ax.set_ylim(freqs[0], freqs[-1])
@@ -399,7 +402,7 @@ def plot(spec):
                     direction="out", length=2.5, width=0.6, pad=1.5, labelsize=6,
                 )
 
-                y_ticks = [f for f in [4, 8, 13, 30] if freqs[0] <= f <= freqs[-1]]
+                y_ticks = [f for f in TFR_HZ_TICKS if freqs[0] <= f <= freqs[-1]]
                 ax.yaxis.set_minor_locator(plt.NullLocator())
                 ax.yaxis.set_minor_formatter(plt.NullFormatter())
                 ax.set_yticks(y_ticks)
@@ -419,7 +422,7 @@ def plot(spec):
                 else:
                     ax.set_xlabel("")
 
-                ax.axvline(0, color="0.3", lw=0.4, ls=":", zorder=2)
+                ax.axvline(0, **TFR_ZERO)
 
                 m_title = "Power" if measure == "power" else "ITC"
                 ax.set_title(f"{m_title} · " + ", ".join(spec["channels"]), pad=6, fontsize=7)
@@ -495,7 +498,7 @@ def plot(spec):
             for m_idx, (c_key, t_val) in enumerate(zip(reading_conds, row_topos)):
                 mx = left_mm + m_idx * (map_size_mm + map_gap)
                 tax = fig.add_axes([mx / W, map_y / H, map_size_mm / W, map_size_mm / H])
-                last_im, _ = mne.viz.plot_topomap(
+                last_im, _ = draw_topomap(
                     t_val, info, axes=tax, show=False, cmap=cmap,
                     vlim=(lo_row, v_row), contours=levels, sensors=False,
                     extrapolate=ep.TOPO["extrapolate"], image_interp=itc_interp,

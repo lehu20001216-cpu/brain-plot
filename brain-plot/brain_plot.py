@@ -13,6 +13,10 @@ import shutil
 import sys
 from pathlib import Path
 
+from _brainplot_runtime import add_source_checkout
+
+add_source_checkout()
+
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -46,6 +50,11 @@ from erp_image_plot import draw_erp_image_panel, load_erp_image_data, prepare_er
 from grammar_plot import apply_panel_overlays, draw_grammar_panel
 from neuro_map_plot import draw_neuro_map_panel
 from stats_plot import draw_forest_panel, draw_paired_panel, draw_scatter_panel
+
+
+from brainplot._render.microstate import draw_butterfly, draw_gfp
+from brainplot._render.spectral import draw_tfr_mesh
+from brainplot._render.waveform import draw_waveform_trace
 
 
 REQUIRED_TOP = {"panels"}
@@ -232,10 +241,12 @@ def _draw_erp_table_panel(ax, p: dict, ds_path: Path, reg: IdentityRegistry):
                 style = {"color": col, "linestyle": ls, "linewidth": 1.1}
             col = style["color"]
             mean = np.nanmean(arr, axis=0)
-            ax.plot(times, mean, label=sid, **style)
+            band = None
             if arr.shape[0] > 1 and p.get("error", "sem") == "sem":
                 sem = np.nanstd(arr, axis=0, ddof=1) / np.sqrt(arr.shape[0])
-                ax.fill_between(times, mean - sem, mean + sem, color=col, alpha=0.18, lw=0)
+                band = (mean - sem, mean + sem)
+            draw_waveform_trace(ax, times, mean, line_kw={"label": sid, **style}, band=band,
+                                fill_kw={"color": col, "alpha": 0.18, "lw": 0}, band_first=False)
     for win in p.get("windows", []):
         ax.axvspan(float(win["tmin_ms"]), float(win["tmax_ms"]), color="#d0d7de", alpha=0.35, zorder=0)
     ax.axvline(0.0, color="#555555", lw=0.6, ls=":")
@@ -267,7 +278,7 @@ def _draw_tfr_panel(ax, p: dict, ds_path: Path, reg: IdentityRegistry):
     if p.get("scale_group") and p["scale_group"] in reg.scale_groups:
         sg = reg.scale_groups[p["scale_group"]]
         vmin, vmax, cmap = sg["vmin"], sg["vmax"], sg["cmap"]
-    im = ax.pcolormesh(times, freqs, mat, cmap=cmap, vmin=vmin, vmax=vmax, shading="auto")
+    im = draw_tfr_mesh(ax, times, freqs, mat, cmap=cmap, vmin=vmin, vmax=vmax, shading="auto")
     ax.axvline(0.0, color="#171b21", lw=0.6, ls=":")
     for w in p.get("windows", []):
         from matplotlib.patches import Rectangle
@@ -315,7 +326,7 @@ def _draw_microstate_3in1_panel(fig, gs_slot, p: dict, ds_path: Path, reg: Ident
         )
 
     for ch_row in evoked:
-        ax_bf.plot(times_ms, ch_row, color="#4a5568", lw=0.45, alpha=0.6)
+        draw_butterfly(ax_bf, times_ms, ch_row[None, :], color="#4a5568", lw=0.45, alpha=0.6)
     ax_bf.axvline(0.0, color="#171b21", lw=0.6, ls=":")
     ax_bf.set_ylabel("µV")
     plt.setp(ax_bf.get_xticklabels(), visible=False)
@@ -327,7 +338,7 @@ def _draw_microstate_3in1_panel(fig, gs_slot, p: dict, ds_path: Path, reg: Ident
     ev_n = ev_c / (np.linalg.norm(ev_c, axis=0, keepdims=True) + 1e-12)
     c_n = c_c / (np.linalg.norm(c_c, axis=1, keepdims=True) + 1e-12)
     winners = np.argmax(np.abs(c_n @ ev_n), axis=0)
-    ax_gfp.plot(times_ms, gfp, color="#171b21", lw=0.8)
+    draw_gfp(ax_gfp, times_ms, gfp, color="#171b21", lw=0.8)
     for si in range(k_states):
         col = reg.color_for_state(state_names[si])
         mask = winners == si

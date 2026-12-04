@@ -29,7 +29,6 @@ import mne
 import numpy as np
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.gridspec import GridSpec
-from matplotlib.ticker import MaxNLocator
 from scipy.ndimage import maximum_filter1d, minimum_filter1d
 from scipy.signal import find_peaks, peak_prominences, peak_widths
 
@@ -40,19 +39,16 @@ if (_checkout / "brainplot" / "_slide_helpers.py").is_file() and str(_checkout) 
 
 from brainplot import _slide_helpers
 from brainplot._slide_helpers import TOPO, common_sphere, interp_peak
+from brainplot._house import (ERP_BAND, ERP_CMAP, ERP_LINEWIDTH, ERP_POLARITY, ERP_WINDOW, LANCET,
+                             LEGEND_KW, STYLE, cross_axes, curve_points, data_ylim, legend_room,
+                             nice_ticks, on_curve, path_points, x_ticks)
+from brainplot._render.topomap import draw_topomap
+from brainplot._render.waveform import draw_waveform_trace
 
 LOADER_VERSION = 5  # content hashes bind cached data to inputs and the loader implementation
 CACHE_KEEP = 6  # most recently used caches kept in brain_plot_<data>/.cache/ (each can be tens of MB; rule O1)
 FLAT_UV = 1e-6  # µV: a channel whose peak-to-peak range stays below this is flat (rule S10)
 MM = 1 / 25.4
-LANCET = ["#00468B", "#ED0000", "#42B540", "#0099B4", "#925E9F", "#FDAF91", "#AD002A"]  # ggsci Lancet, in order (user, 2026-09-30)
-STYLE = {
-    "font.family": "sans-serif", "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
-    "font.size": 7, "axes.titlesize": 7, "axes.labelsize": 7, "xtick.labelsize": 6, "ytick.labelsize": 6,
-    "legend.fontsize": 6, "legend.frameon": False, "axes.linewidth": 0.6, "xtick.major.width": 0.6,
-    "ytick.major.width": 0.6, "xtick.major.size": 2.5, "ytick.major.size": 2.5, "lines.linewidth": 1.0,
-    "axes.spines.top": False, "axes.spines.right": False, "pdf.fonttype": 42, "svg.fonttype": "none",
-}
 REQUIRED = {"data", "conditions"}
 OPTIONAL = {"claim", "key_comparison", "time_locked_to", "reference", "kind", "groups", "exclude", "query", "overlay", "ordered", "colors", "xlim_ms", "polarity", "width_mm",
             "height_mm", "cmap", "stats_note", "group_by", "linestyles", "error", "components", "channels", "layout",
@@ -135,16 +131,6 @@ def drawn_texts(fig):
     return [t for t in out if t.get_visible() and t.get_text().strip()]
 
 
-def path_points(xy, step=1.0):
-    """Points along a polyline in display pixels, at most `step` apart (segments between vertices count too)."""
-    xy = xy[np.isfinite(xy).all(1)]
-    if len(xy) < 2:
-        return xy
-    seg = np.diff(xy, axis=0)
-    n = np.maximum(1, np.ceil(np.hypot(*seg.T) / step).astype(int))
-    f = np.concatenate([np.arange(k) / k for k in n])
-    i = np.repeat(np.arange(len(seg)), n)
-    return np.vstack([xy[i] + seg[i] * f[:, None], xy[-1:]])
 
 
 def legible_over_lines(t):
@@ -298,7 +284,7 @@ def check_spec(spec, allow_region=False):
         if not (isinstance(g, list) and g and all(isinstance(r, list) and r and all(text(k) for k in r) for r in g)
                 and len({len(r) for r in g}) == 1 and len(sum(g, [])) == len(set(sum(g, [])))):
             die("grid must be rows of equal length holding each panel key once, e.g. [[\"a\", \"b\", \"c\"], [\"d\", \"e\", \"f\"]]")
-    if spec.get("polarity", "negative_up") not in ("positive_up", "negative_up"):
+    if spec.get("polarity", ERP_POLARITY) not in ("positive_up", "negative_up"):
         die("polarity must be 'positive_up' or 'negative_up'")
     if not isinstance(spec["conditions"], dict) or not spec["conditions"]:
         die("conditions must be a non-empty {file_key: label} mapping")
@@ -963,31 +949,8 @@ def letter(ax, i, x=-0.02, y=None):
                 fontsize=8, fontweight="bold", va="bottom", ha="right")
 
 
-MIN_TICK_GAP_PT = 9.0  # y tick labels are 6 pt tall: at least 3 pt between neighbours (rule T1)
-MASK = dict(boxstyle="square,pad=0.15", fc="white", ec="none")  # behind a label that would otherwise sit on a line
 
 
-def nice_ticks(ylim, height_pt=None):
-    """Rule T1: y ticks (0 excluded) with at least one tick on every side of 0 that the axis extends to by more
-    than 15 % of its range; on a panel height_pt tall, neighbouring ticks keep MIN_TICK_GAP_PT (fewer ticks on short
-    panels). Tries 5–10 bins first, then fewer. Returns (ticks, step, needs_extension): needs_extension means no
-    legible step labels every side, and data_ylim() extends that side to its next tick."""
-    span = ylim[1] - ylim[0]
-    need_neg, need_pos = ylim[0] < -0.15 * span, ylim[1] > 0.15 * span
-    first = None
-    for nbins in (5, 6, 7, 8, 9, 10, 4, 3, 2, 1):
-        locs = MaxNLocator(nbins=nbins, steps=[1, 2, 5, 10]).tick_values(*ylim)
-        step = float(locs[1] - locs[0])
-        if height_pt is not None and step / span * height_pt < MIN_TICK_GAP_PT:
-            continue
-        yt = [float(v) for v in locs if v != 0 and ylim[0] <= v <= ylim[1]]
-        if (not need_neg or min(yt, default=0) < 0) and (not need_pos or max(yt, default=0) > 0):
-            return yt, step, False
-        first = first or (yt, step)
-    if first is None:  # not even one bin is legible (the panel-height checks stop such figures before this)
-        locs = MaxNLocator(nbins=1, steps=[1, 2, 5, 10]).tick_values(*ylim)
-        first = [float(v) for v in locs if v != 0 and ylim[0] <= v <= ylim[1]], float(locs[1] - locs[0])
-    return first[0], first[1], True
 
 
 def sample_mask(ms, lo, hi):
@@ -1004,109 +967,12 @@ def line_stats(x, idx, t, w):
     return roi.mean(0), sem, x[:, :, w].mean(axis=(0, 2))
 
 
-def curve_points(ax):
-    """Display points along every curve of ax (lines of ≥ 3 points), for label-on-line tests."""
-    pts = [path_points(ax.transData.transform(ln.get_xydata())) for ln in ax.lines
-           if ln.get_visible() and len(ln.get_xdata()) >= 3]
-    return np.vstack(pts) if pts else np.empty((0, 2))
 
 
-def on_curve(pts, bb):
-    return bool(((pts[:, 0] > bb.x0) & (pts[:, 0] < bb.x1) & (pts[:, 1] > bb.y0) & (pts[:, 1] < bb.y1)).any())
 
 
-def x_ticks(ax, fig, lo, hi, zero):
-    """x tick values (multiples of 200/100/50 ms in [lo, hi], 0 only if `zero`), their labels and label boxes; the step
-    doubles until neighbouring labels keep a 3-pt gap."""
-    step = 200 if hi - lo >= 600 else 100 if hi - lo >= 300 else 50
-    fig.canvas.draw()
-    pt, renderer = fig.dpi / 72, fig.canvas.get_renderer()
-    while True:
-        xt = [float(v) for v in np.arange(np.ceil(lo / step) * step, hi + 1e-9, step) if zero or v != 0]
-        labs = [f"{v:g}".replace("-", "−") for v in xt]
-        boxes = []
-        for v, lab in zip(xt, labs):
-            probe = ax.annotate(lab, (v, 0), xycoords=("data", "axes fraction"), fontsize=6, ha="center")
-            boxes.append(probe.get_window_extent(renderer))
-            probe.remove()
-        if all(b1.x0 - b0.x1 >= 3 * pt for b0, b1 in zip(boxes, boxes[1:])) or len(xt) <= 1:
-            return xt, labs, boxes
-        step *= 2
 
 
-def cross_axes(ax, fig, lo, hi, ylim, negative_up, x, low_env, high_env):
-    """Spines through the origin (x-axis at 0 µV, y-axis at 0 ms), rule T1. y tick labels keep MIN_TICK_GAP_PT between
-    neighbours (fewer ticks on short panels). Each x tick label is measured and placed on the side of the axis where the
-    visible lines (low_env/high_env) leave the most room over the label's own width, and inside the panel (clear of the
-    band name above and the facet name below); if lines reach into it on that side too, it moves just past them. "µV"
-    sits right of the top of the y-axis, or left of it when lines pass there. A label that would still sit on a line
-    gets a white background (MASK), so it stays legible; SVG text stays editable."""
-    ax.set_xlim(lo, hi)
-    ax.set_ylim(*(ylim[::-1] if negative_up else ylim))
-    ax.spines["left"].set_position(("data", 0))
-    ax.spines["bottom"].set_position(("data", 0))
-    yt, _, _ = nice_ticks(ylim, ax.get_position().height * fig.get_figheight() * 72)
-    ax.set_yticks(yt, [])
-    ax.tick_params(direction="inout", length=3, pad=1.5)
-    ylabels = [ax.annotate(f"{v:g}".replace("-", "−"), (0, v), xytext=(-3, 0), textcoords="offset points",
-                           fontsize=6, ha="right", va="center") for v in yt]  # 1.5-pt tick half + 1.5-pt pad
-    xt, labs, boxes = x_ticks(ax, fig, lo, hi, zero=False)
-    inv = ax.transData.inverted()
-    pt = fig.dpi / 72  # display pixels per point
-    renderer = fig.canvas.get_renderer()
-    ax.set_xticks(xt, [])
-    ax.annotate("ms", (hi, 0), xytext=(3, 0), textcoords="offset points", fontsize=6, ha="left", va="center",
-                annotation_clip=False)  # unit at the end of the x-axis, like µV at the top of the y-axis
-    ab = ax.get_window_extent(renderer)
-    y0 = ax.transData.transform((0, 0))[1]
-    room_up, room_dn = (ab.y1 - y0) / pt, (y0 - ab.y0) / pt  # panel above / below the x-axis, in points
-    ybox = [t.get_window_extent(renderer) for t in ylabels]  # drawn by x_ticks above
-    xlabels = []
-    for v, lab, bb in zip(xt, labs, boxes):
-        (x0, _), (x1, _) = inv.transform([(bb.x0, 0), (bb.x1, 0)])
-        s = (x >= min(x0, x1) - 2) & (x <= max(x0, x1) + 2)
-        to_pt = lambda y: (ax.transData.transform(np.c_[x[s], y])[:, 1] - y0) / pt  # display offset from the axis
-        a, b = np.minimum(to_pt(low_env[s]), to_pt(high_env[s])), np.maximum(to_pt(low_env[s]), to_pt(high_env[s]))
-        text_h = bb.height / pt
-
-        def offset(near, far):  # 3 pt from the axis if the lines stay clear of the label there, else just past them
-            return 3.0 if far <= 0 or near > 3.0 + text_h + 1.0 else far + 1.5
-        up, dn = b > 0, a < 0
-        off_up = offset(np.maximum(a[up], 0).min() if up.any() else np.inf, b[up].max() if up.any() else 0)
-        off_dn = offset(np.maximum(-b[dn], 0).min() if dn.any() else np.inf, (-a[dn]).max() if dn.any() else 0)
-        go_up = off_up <= off_dn
-        fits_up, fits_dn = off_up + text_h <= room_up, off_dn + text_h <= room_dn
-        if (fits_dn and not fits_up) if go_up else (fits_up and not fits_dn):
-            go_up = not go_up  # keep the label inside the panel
-
-        def hits_ylabel(up):  # the label's box on that side against the y tick labels (they sit left of x = 0)
-            lo_, hi_ = (y0 + off_up * pt, y0 + (off_up + text_h) * pt) if up else (y0 - (off_dn + text_h) * pt,
-                                                                                    y0 - off_dn * pt)
-            g = 2 * pt  # at least 2 pt apart: touching labels read as one ("−400−5")
-            return any(bb.x0 - g < yb.x1 and yb.x0 < bb.x1 + g and lo_ - g < yb.y1 and yb.y0 < hi_ + g for yb in ybox)
-        if hits_ylabel(go_up) and not hits_ylabel(not go_up) and (fits_dn if go_up else fits_up):
-            go_up = not go_up  # e.g. "−400" next to the y-axis on a whole-epoch panel would touch "−5"
-        if hits_ylabel(go_up):
-            continue  # no clean place on either side: keep the tick, drop its label (its neighbours are labelled)
-        off = off_up if go_up else -off_dn
-        xlabels.append(ax.annotate(lab, (v, 0), xytext=(0, off), textcoords="offset points", fontsize=6,
-                                   ha="center", va="bottom" if go_up else "top"))
-    unit = ax.annotate("µV", (0, 1.0), xycoords=ax.get_xaxis_transform(), xytext=(3.5, 0), textcoords="offset points",
-                       fontsize=6, va="top", ha="left")
-    fig.canvas.draw()
-    pts = curve_points(ax)
-    if on_curve(pts, unit.get_window_extent(renderer)):  # lines pass right of the axis top: try its left
-        unit.xyann = (-3.5, 0)
-        unit.set_ha("right")
-        fig.canvas.draw()
-        ub = unit.get_window_extent(renderer)
-        if on_curve(pts, ub) or any(ub.overlaps(t.get_window_extent(renderer)) for t in ylabels):
-            unit.xyann = (3.5, 0)
-            unit.set_ha("left")
-    fig.canvas.draw()
-    for t in ylabels + xlabels + [unit]:
-        if on_curve(pts, t.get_window_extent(renderer).shrunk(0.9, 0.8)):
-            t.set_bbox(MASK)
 
 
 def box_axes(ax, fig, lo, hi, ylim, negative_up):
@@ -1217,55 +1083,15 @@ def save_figure(fig, out, slide=None, dpi=600):
     Path(f"{out}.svg").write_text(svg[:root.start()] + head + svg[root.end():], encoding="utf8")
 
 
-LEGEND_KW = dict(handlelength=1.2, labelspacing=0.3, borderaxespad=0.3)
 GAP_MM, CBAR_MM, CBAR_PAD_MM = 8.0, 4.0, 4.0  # rule L4: waveform-map gap, colour bar width and its spacer
 
 
-UNIT_ROOM_PT = 10.0  # the y-axis reaches at least this far above the x-axis: room for "µV" at its top (rule T1)
 
 
-def data_ylim(stats, height_pt=None, negative_up=False):
-    """Shared y-range of a figure from every visible line (mean, plus SEM only if drawn), 8 % padding, 0 inside. On a
-    panel height_pt tall, the side drawn on top reaches UNIT_ROOM_PT above the x-axis, and a side without a legible
-    tick is extended to its next tick (rule T1)."""
-    env = [(m, np.zeros_like(m) if e is None else e) for m, e in stats.values()]
-    ymin, ymax = min((m - e).min() for m, e in env), max((m + e).max() for m, e in env)
-    pad = 0.08 * max(ymax - ymin, 1e-6)
-    ylim = [min(ymin - pad, -pad), max(ymax + pad, pad)]
-    if height_pt:  # top side ≥ k of the span: s ≥ k·(s + other) ⇔ s ≥ k·other / (1 − k)
-        k = min(UNIT_ROOM_PT / height_pt, 0.45)
-        if negative_up:
-            ylim[0] = min(ylim[0], -k * ylim[1] / (1 - k))
-        else:
-            ylim[1] = max(ylim[1], k * -ylim[0] / (1 - k))
-    for _ in range(3):
-        yt, step, short = nice_ticks(ylim, height_pt)
-        if not short:
-            break
-        span = ylim[1] - ylim[0]
-        if ylim[0] < -0.15 * span and not any(v < 0 for v in yt):
-            ylim[0] = min(ylim[0], -step)
-        if ylim[1] > 0.15 * span and not any(v > 0 for v in yt):
-            ylim[1] = max(ylim[1], step)
-    return ylim
 
 
-def legend_room(series, x, lo, hi, ylim, width, windows, axis_frac):
-    """Single-panel legend (upper/lower right): free fraction of the axes above and below the visible lines inside
-    the right strip the legend covers; the x-axis and one tick-label line on each side count as occupied. A gray
-    window band reaching into the strip blocks both corners: (-inf, -inf)."""
-    edge = (hi - lo) * (width + 0.02)
-    if any(comp_overlaps(w, (hi - edge, hi)) for w in windows):
-        return -np.inf, -np.inf
-    strip = x >= hi - edge
-    span = ylim[1] - ylim[0]
-    top = max(max((m + (0 if e is None else e))[strip].max() for m, e in series), axis_frac * span)
-    bottom = min(min((m - (0 if e is None else e))[strip].min() for m, e in series), -axis_frac * span)
-    return (ylim[1] - top) / span, (bottom - ylim[0]) / span
 
 
-def comp_overlaps(a, b):
-    return a[0] < b[1] and a[1] > b[0]
 
 
 def line_styles(spec, n):
@@ -1282,7 +1108,7 @@ def legend_size(spec, n, labels, colors):
     fig, gs = canvas(spec, n, len(labels), maps=spec.get("kind", "combo") == "combo")
     ax = fig.add_subplot(gs[0, 0])
     for lab, col, ls in zip(labels, colors, line_styles(spec, len(labels))):
-        ax.plot([], [], color=col, ls=ls, lw=0.9, label=lab)
+        ax.plot([], [], color=col, ls=ls, lw=ERP_LINEWIDTH, label=lab)
     leg = ax.legend(**LEGEND_KW)
     fig.canvas.draw()
     win = leg.get_window_extent()
@@ -1644,9 +1470,9 @@ def draw_inset(spec, comp, rows, names, lines, colors, stats, topo, v, info, ms,
             axes.append((ax, key, ys[r], xs[c]))
             for (l, lab), col, ls in zip(lines, colors, styles):  # no gray band in this layout (user, 2026-09-30)
                 m, e = stats[key, l]
-                if e is not None:
-                    ax.fill_between(ms[t], m - e, m + e, color=col, alpha=0.15, lw=0)
-                ax.plot(ms[t], m, color=col, ls=ls, lw=0.9, label=lab)
+                draw_waveform_trace(ax, ms[t], m, band=None if e is None else (m - e, m + e),
+                                    line_kw=dict(color=col, ls=ls, lw=ERP_LINEWIDTH, label=lab),
+                                    fill_kw=dict(color=col, **ERP_BAND))
                 n_lines += 1
             ax.set_title(f"{comp['name']} · " + ", ".join(comp["channels"]), pad=6, fontsize=7)  # L5: component, electrodes
             below_pt = 20.0 if is_box else min(0.06 * ph * 72 / 25.4, 7.1)
@@ -1677,7 +1503,7 @@ def draw_inset(spec, comp, rows, names, lines, colors, stats, topo, v, info, ms,
             mx = left + col * (max(size_mm, tw) + INSET_COL_GAP_MM) + (max(size_mm, tw) - size_mm) / 2
             my = bottom + INSET_LABEL_MM + (nrow_t - 1 - row) * (size_mm + MAP_GAP_MM)
             tax = fig.add_axes([mx / W, my / H, size_mm / W, size_mm / H])
-            im, _ = mne.viz.plot_topomap(topo[key, l], info, axes=tax, show=False, cmap=spec.get("cmap", "RdBu_r"),
+            im, _ = draw_topomap(topo[key, l], info, axes=tax, show=False, cmap=spec.get("cmap", ERP_CMAP),
                                          vlim=(-v, v), contours=levels, sensors=False, extrapolate=TOPO["extrapolate"],
                                          image_interp=TOPO["image_interp"], sphere=sphere,
                                          mask_params=dict(markeredgewidth=0.3))  # rule L11: no marks
@@ -1739,14 +1565,14 @@ def draw(spec, comp, panels, lines, colors, stats, topo, v, info, ms, t, lo, hi,
         ax = fig.add_subplot(gs[r_i, 0]); letter(ax, 2 * r_i if maps else r_i)
         axes.append((ax, p))
         for b in comp["bands"]:
-            ax.axvspan(b["tmin_ms"], b["tmax_ms"], color="0.88", lw=0, zorder=0)  # full-height window band
+            ax.axvspan(b["tmin_ms"], b["tmax_ms"], **ERP_WINDOW)  # full-height window band
             ax.text((b["tmin_ms"] + b["tmax_ms"]) / 2, 1.0, b["name"], transform=ax.get_xaxis_transform(),
                     ha="center", va="bottom", fontsize=6.5, fontweight="bold")
         for (l, lab), col, ls in zip(lines, colors, styles):
             m, e = stats[p, l]
-            if e is not None:
-                ax.fill_between(ms[t], m - e, m + e, color=col, alpha=0.15, lw=0)
-            ax.plot(ms[t], m, color=col, ls=ls, lw=0.9, label=lab)
+            draw_waveform_trace(ax, ms[t], m, band=None if e is None else (m - e, m + e),
+                                line_kw=dict(color=col, ls=ls, lw=ERP_LINEWIDTH, label=lab),
+                                fill_kw=dict(color=col, **ERP_BAND))
             n_lines += 1
         ax.set_title(", ".join(comp["channels"]), pad=11, fontsize=7)  # rule L5: electrodes above the panel
         is_box = spec.get("axes", "cross") == "box"
@@ -1774,7 +1600,7 @@ def draw(spec, comp, panels, lines, colors, stats, topo, v, info, ms, t, lo, hi,
             tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
             if j == 0:
                 letter(tax, 2 * r_i + 1, x=0.0, y=0.95)
-            im, _ = mne.viz.plot_topomap(topo[p, l], info, axes=tax, show=False, cmap=spec.get("cmap", "RdBu_r"),
+            im, _ = draw_topomap(topo[p, l], info, axes=tax, show=False, cmap=spec.get("cmap", ERP_CMAP),
                                          vlim=(-v, v), contours=levels, sensors=False, extrapolate=TOPO["extrapolate"],
                                          image_interp=TOPO["image_interp"], sphere=sphere,
                                          mask_params=dict(markeredgewidth=0.3))  # rule L11: no marks; MNE takes the
@@ -1865,7 +1691,7 @@ def draw_topo(spec, comp, panels, lines, topo, v, info, sphere):
             tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
             if j == 0:
                 letter(tax, r_i, x=0.0, y=0.95)
-            im, _ = mne.viz.plot_topomap(topo[p, l], info, axes=tax, show=False, cmap=spec.get("cmap", "RdBu_r"),
+            im, _ = draw_topomap(topo[p, l], info, axes=tax, show=False, cmap=spec.get("cmap", ERP_CMAP),
                                          vlim=(-v, v), contours=levels, sensors=False, extrapolate=TOPO["extrapolate"],
                                          image_interp=TOPO["image_interp"], sphere=sphere,
                                          mask_params=dict(markeredgewidth=0.3))  # rule L11: no marks; MNE takes the
@@ -1943,7 +1769,7 @@ def plot(spec):
     if lo < ms[0] - tol or hi > ms[-1] + tol or not lo < 0 < hi:
         die(f"xlim_ms {lo, hi} must lie within the data ({ms[0]:g}–{ms[-1]:g} ms) and include 0")
     t = sample_mask(ms, lo, hi)
-    negative_up = spec.get("polarity", "negative_up") == "negative_up"
+    negative_up = spec.get("polarity", ERP_POLARITY) == "negative_up"
     if spec.get("overlay", "groups") == "groups":   # compare groups within a panel; one panel per condition
         panels = [(c, spec["conditions"][c]) for c in conds]
         lines = [(g, g) for g in groups]
@@ -2294,11 +2120,11 @@ def wave_grid(spec, title, grid, info, x, labels, colors, styles, ms, t, lo, hi,
         for c, ch in enumerate(row):
             ax = fig.add_subplot(gs[r, c])
             for b in bands:  # rule L8: the component's name on its band
-                ax.axvspan(b["tmin_ms"], b["tmax_ms"], color="0.88", lw=0, zorder=0)
+                ax.axvspan(b["tmin_ms"], b["tmax_ms"], **ERP_WINDOW)
                 ax.text((b["tmin_ms"] + b["tmax_ms"]) / 2, 1.0, b["name"], transform=ax.get_xaxis_transform(),
                         ha="center", va="bottom", fontsize=6, fontweight="bold")
             for k, (col, ls, lab) in enumerate(zip(colors, styles, labels)):
-                ax.plot(ms[t], x[k, ch], color=col, ls=ls, lw=0.8, label=lab)
+                draw_waveform_trace(ax, ms[t], x[k, ch], line_kw=dict(color=col, ls=ls, lw=0.8, label=lab))
                 n += 1
             ax.set_title(info.ch_names[ch], pad=11 if bands else 6, fontsize=7, fontweight="bold")  # above the band name
             if box:  # axis titles on the outer panels only: y title in the first column, x title in the last row
@@ -2359,7 +2185,7 @@ def topo_table(spec, data, conds, labels, comps, info, ms, sphere, facet, out):
             for j, c in enumerate(comps):
                 vk = v[key(i, j)]
                 ax = fig.add_subplot(gs[gr, j])
-                im, _ = mne.viz.plot_topomap(vals[i][j], info, axes=ax, show=False, cmap=spec.get("cmap", "RdBu_r"),
+                im, _ = draw_topomap(vals[i][j], info, axes=ax, show=False, cmap=spec.get("cmap", ERP_CMAP),
                                              vlim=(-vk, vk), contours=np.linspace(-vk, vk, TOPO["contours"] + 1),
                                              sensors=False, extrapolate=TOPO["extrapolate"],
                                              image_interp=TOPO["image_interp"], sphere=sphere)
@@ -2385,7 +2211,7 @@ def topo_table(spec, data, conds, labels, comps, info, ms, sphere, facet, out):
                     vk = v[key(r0, j)]
                     pos = gs[(r1 - 1) + (1 if blk else 0), j].get_position(fig)
                     cax = fig.add_axes([pos.x0 + pos.width * 0.15, pos.y0 - 2.7 / H_use, pos.width * 0.7, 1.2 / H_use])
-                    sm = plt.cm.ScalarMappable(cmap=spec.get("cmap", "RdBu_r"), norm=plt.Normalize(-vk, vk))
+                    sm = plt.cm.ScalarMappable(cmap=spec.get("cmap", ERP_CMAP), norm=plt.Normalize(-vk, vk))
                     cb = fig.colorbar(sm, cax=cax, orientation="horizontal", ticks=[-vk, 0, vk])
                     cb.ax.set_xticklabels([f"{-vk:.1f}".replace("-", "−"), "0", f"{vk:.1f} µV"], fontsize=5)
                     cb.outline.set_linewidth(0.3)
@@ -2426,7 +2252,7 @@ def explore(spec):
         if c["tmin_ms"] < ms[0] - tol or c["tmax_ms"] > ms[-1] + tol or not sample_mask(ms, c["tmin_ms"], c["tmax_ms"]).any():
             die(f"{c['name']}: window {c['tmin_ms']}–{c['tmax_ms']} ms is outside the data ({ms[0]:g}–{ms[-1]:g} ms)")
     t = sample_mask(ms, lo, hi)
-    neg = spec.get("polarity", "negative_up") == "negative_up"
+    neg = spec.get("polarity", ERP_POLARITY) == "negative_up"
     rows = spec.get("channels", EXPLORE_CHANNELS)
     missing = [c for r in rows for c in r if c not in info.ch_names]
     if missing:
