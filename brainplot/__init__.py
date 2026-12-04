@@ -6,14 +6,14 @@
     bp.microstate(spec_dict)                 # templates + butterfly/GFP + segmentation
     bp.tfr(...), bp.cluster(...), bp.source(...), bp.behavior(...), bp.erp_image(...), bp.compose(...)
 
-Every plotting function takes the same JSON spec as the matching command-line script
+Each high-level spec function takes the same JSON spec as the matching command-line script
 (``python brain-plot/erp_plot.py plot spec.json``), either as a path to the JSON file or as a dict.
 It writes the usual PNG/SVG + ``_caption.md`` + ``_run.json`` files, shows the PNGs inline when called
 from Jupyter / VS Code notebooks, and returns the list of PNG paths it wrote.
 
-This module is a thin wrapper: the drawing code lives unchanged in the ``brain-plot/`` scripts.
-Each call runs the scripts in an isolated Python subprocess: the notebook's backend,
+Spec calls run in an isolated Python subprocess: the notebook's backend,
 existing figures and style are not touched. Routine failures raise BrainPlotError.
+The in-memory slide helpers don't import the plotting scripts or use pyplot.
 """
 from __future__ import annotations
 
@@ -36,7 +36,27 @@ __all__ = [
     "microstate", "tfr", "cluster", "source",
     "behavior", "erp_image", "compose",
     "check_env", "scripts_dir",
+    "STATE_COLOURS", "TOPO", "common_sphere", "topomap", "segment",
+    "state_colour", "to_info_order", "shared_vmax",
 ]
+
+_SLIDE_EXPORTS = {
+    "STATE_COLOURS", "TOPO", "common_sphere", "topomap", "segment",
+    "state_colour", "to_info_order", "shared_vmax",
+}
+
+
+def __getattr__(name):
+    if name not in _SLIDE_EXPORTS:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from . import _slide_helpers
+    value = getattr(_slide_helpers, name)
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))
 
 Spec = Union[str, os.PathLike, dict]
 Show = Union[bool, int]

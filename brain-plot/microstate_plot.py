@@ -9,6 +9,7 @@ butterfly plot, the GFP and the segmentation. Outputs go to brain_plot_<data fol
 """
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -21,18 +22,19 @@ from matplotlib.patches import FancyBboxPatch, Rectangle
 from scipy.optimize import linear_sum_assignment
 
 import erp_plot as ep
+from brainplot._slide_helpers import STATE_COLOURS, SOFT, merge_short, runs, segment, topomap
 
 REQUIRED = {"data", "conditions", "templates", "k"}
 REQUIRED_COMPARE = {"data", "rows", "k"}
 OPTIONAL = {"templates_source", "hatch", "figure", "blocks", "groups", "exclude", "per_group", "grid", "window_ms", "min_segment_ms", "polarity", "width_mm",
             "height_mm", "identity_threshold", "cmap", "reference", "time_locked_to", "flat_channels", "order", "vlines_ms",
-            "rows", "state_labels", "compare_name", "match_threshold", "divider_after"}
+            "group_labels", "amp_uv", "gfp_max_uv", "segment_merge",
+            "rows", "state_labels", "compare_name", "match_threshold", "divider_after"} | ep.SLIDE_KEYS
 BLOCKS = {"topo": "topo", "butterfly": "butterfly", "gfp": "GFP", "ribbon": "ribbon"}  # block → file-name part
-STATE_COLOURS = ["#00468B", "#ED0000", "#42B540", "#0099B4", "#925E9F", "#FDAF91", "#AD002A", "#7A8A8A", "#1B1919",
-                 "#D4A017"]  # rule MS5: the reference palette, by display number
 IDENTITY_COLOURS = STATE_COLOURS + ["#B8860B", "#E75480", "#2E8B7A", "#6B4C9A", "#8B5A2B", "#5B8FF9"]
-TRACE, SOFT = "#171b21", "#5a626d"
+TRACE = "#171b21"
 MAP_MAX_MM = 22.0  # largest template map on the states figure
+SLIDE_MIN_PT = 5.5  # smallest house font here (map sub-labels, ribbon labels): slide scale = floor / this
 # rule MS10: default height_mm by stacked rows, template maps (topo) and time panels, chosen so that the panels keep
 # width:height 1.8–3.5 at width 180 for as many K as possible (measured over K = 2–10: one row with maps works for all K
 # at 60–63 mm with a ribbon, for all but K = 3 without; two rows with both panel types for K = 2 and 4–9); a grid
@@ -102,6 +104,16 @@ def check(spec):
         if (not isinstance(vl, list) or not vl
                 or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi for v in vl)):
             ep.die("vlines_ms: a list of times (ms) inside window_ms")
+    if spec.get("segment_merge", "legacy") not in ("legacy", "shortest_first"):
+        ep.die("segment_merge must be 'legacy' or 'shortest_first'")
+    for key in ("amp_uv", "gfp_max_uv"):
+        if key in spec:
+            val = spec[key]
+            if not isinstance(val, (int, float)) or isinstance(val, bool) or not np.isfinite(val) or val <= 0:
+                ep.die(f"{key} must be a finite positive amplitude in µV")
+    gl = spec.get("group_labels")
+    if gl is not None and (not isinstance(gl, dict) or not all(isinstance(k, str) and isinstance(v, str) and v for k, v in gl.items())):
+        ep.die('group_labels: {"<group folder>": "<label shown on the figure>"}')
     o = spec.get("order")
     if o is not None and (not isinstance(o, list) or sorted(o) != list(range(spec["k"] if isinstance(spec["k"], int) else -1))):
         ep.die("order: a list of template indices that is a permutation of range(k) (figure 'states' only)")
@@ -181,43 +193,52 @@ def load_templates(spec, k, info):
     return c, p
 
 
-def runs(lab):
-    """(start, stop, state) of each run of equal labels."""
-    edges = np.flatnonzero(np.diff(lab)) + 1
-    starts, stops = np.r_[0, edges], np.r_[edges, len(lab)]
-    return [(int(a), int(b), int(lab[a])) for a, b in zip(starts, stops)]
-
-
-def merge_short(lab, sim, min_samples):
-    """Runs shorter than min_samples take the adjacent state that fits them better (reference method)."""
-    lab = lab.copy()
-    for _ in range(max(10, len(lab))):
-        short = [r for r in runs(lab) if r[1] - r[0] < min_samples]
-        if not short or min_samples <= 1:
-            break
-        changed = False
-        for a, _, s in short:
-            rs = runs(lab)  # earlier replacements can merge runs
-            i = next((i for i, r in enumerate(rs) if r[0] == a and r[2] == s), None)
-            if i is None or rs[i][1] - rs[i][0] >= min_samples:
-                continue
-            nb = [rs[j][2] for j in (i - 1, i + 1) if 0 <= j < len(rs)]
-            if nb:
-                a, b = rs[i][:2]
-                lab[a:b] = max(nb, key=lambda t: sim[a:b, t].mean())
-                changed = True
-        if not changed:
-            break
-    return lab
-
-
-def segment(x, centers, sfreq, min_ms, sensitive):
-    """x: channels × samples (µV). Label = best template per sample after average reference and unit norm."""
-    u = x.T - x.T.mean(1, keepdims=True)
-    u = u / np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-12)
-    sim = u @ centers.T
-    sim = sim if sensitive else np.abs(sim)
-    return merge_short(sim.argmax(1), sim, max(1, int(round(min_ms / 1000 * sfreq))))
+def state_identity(spec, k, spans=None):
+    """Names and colours belong to the saved templates, never to one group's waveform."""
+    path = Path(str(spec["templates"]).format(k=k))
+    names = None
+    if path.suffix == ".npz":
+        with np.load(path, allow_pickle=False) as saved:
+            if "state_names" in saved:
+                raw = saved["state_names"]
+                if raw.ndim != 1 or len(raw) != k:
+                    ep.die(f"{path.name}: state_names must have one name per template")
+                names = [str(v) for v in raw]
+                if any(not n.strip() for n in names) or len(set(names)) != k:
+                    ep.die(f"{path.name}: state_names must be non-empty and unique")
+    if names is not None:
+        numbers = [re.match(r"^S([1-9]\d*)(?:-|$)", n) for n in names]
+        if any(numbers) and not all(numbers):
+            ep.die(f"{path.name}: state_names mix numbered and unnumbered identities")
+        order = list(range(k))
+        ids = None
+        if all(numbers):
+            ids = [int(n.group(1)) for n in numbers]
+            # project numbering may skip (Go-only figure: S1-S3, S5, S6); colour follows the number, not the position
+            if len(set(ids)) != k or max(ids) > len(STATE_COLOURS):
+                ep.die(f"{path.name}: state_names must carry unique numbers S1..S{len(STATE_COLOURS)}")
+            order = sorted(order, key=lambda i: ids[i])
+        if "order" in spec and spec["order"] != order:
+            ep.die(f"{path.name}: order conflicts with saved state_names; remove the override")
+        source = "template state_names"
+    else:
+        ids = None
+        if "order" in spec:
+            order = list(spec["order"])
+            source = "explicit order"
+        elif spans is not None:
+            order = display_order(spans, k)
+            source = "display order (longest run)"
+        else:
+            order = list(range(k))
+            source = "template index (no state_names)"
+        names = [""] * k
+        for position, index in enumerate(order):
+            names[index] = f"S{position + 1}"
+    if sorted(order) != list(range(k)) or k > len(STATE_COLOURS):
+        ep.die("state identity requires a template permutation and one colour per state")
+    colors = {index: STATE_COLOURS[ids[index] - 1 if ids else position] for position, index in enumerate(order)}
+    return dict(names=names, order=order, colors=colors, source=source, numbered=ids is not None)
 
 
 def longest_runs(labels, ms, k):
@@ -241,14 +262,30 @@ def display_order(spans, k):
     return sorted(range(k), key=middle)
 
 
+def _group_names(spec, groups, known_groups=None):
+    """Display labels do not change the raw group names accepted by a grid."""
+    aliases = spec.get("group_labels") or {}
+    unseen = set(aliases) - set(known_groups or groups)
+    if unseen:
+        ep.die(f"group_labels contains unknown groups: {sorted(unseen)}")
+    labels = {group: aliases.get(group, group) for group in groups}
+    if len(set(labels.values())) != len(labels):
+        ep.die("group_labels must give a distinct display name to every selected group")
+    return labels
+
+
 def cells_of(spec, data, meta):
     """Rows of the figure: subject-equal grand average per condition (or per condition × group)."""
     conds, groups = list(spec["conditions"]), list(data)
+    names = _group_names(spec, groups, meta.get("groups_all"))
     cells = {}
     for i, c in enumerate(conds):
         if spec.get("per_group"):
             for g in groups:
-                cells[f"{spec['conditions'][c]} · {g}"] = (data[g][:, i].mean(0), len(meta["ids"][g]))
+                label = f"{spec['conditions'][c]} · {names[g]}"
+                if label in cells:
+                    ep.die(f"duplicate condition/group display label: {label!r}")
+                cells[label] = (data[g][:, i].mean(0), len(meta["ids"][g]))
         else:
             x = np.concatenate([data[g][:, i] for g in groups])
             cells[spec["conditions"][c]] = (x.mean(0), len(x))
@@ -282,21 +319,7 @@ def mm_axes(fig, W, H, x, y, w, h):
 
 
 def framed_map(fig, W, H, x, y, s, vec, info, sphere, vmax, colour, label, sub, cmap):
-    ax = mm_axes(fig, W, H, x, y, s, s)
-    mne.viz.plot_topomap(vec, info, axes=ax, show=False, cmap=cmap, vlim=(-vmax, vmax), contours=4, sensors=False,
-                         extrapolate=ep.TOPO["extrapolate"], image_interp=ep.TOPO["image_interp"],
-                         sphere=sphere)  # no electrode marks; MNE's default 0.5-pt contours, negative dashed
-    x0, x1, y0, y1 = *ax.get_xlim(), *ax.get_ylim()
-    ax.set_xlim(x0 - 0.08 * (x1 - x0), x1 + 0.08 * (x1 - x0))
-    ax.set_ylim(y0 - 0.08 * (y1 - y0), y1 + 0.08 * (y1 - y0))
-    ax.add_patch(FancyBboxPatch((0, 0), 1, 1, boxstyle="round,pad=0,rounding_size=0.08", transform=ax.transAxes,
-                                fill=False, ec=colour, lw=1.2, clip_on=False))
-    ax.text(0.5, 1.04, label, transform=ax.transAxes, ha="center", va="bottom", fontsize=7, fontweight="bold",
-            color=colour)
-    if sub:
-        ax.text(0.5, -0.05, sub, transform=ax.transAxes, ha="center", va="top", fontsize=5.5, color=SOFT,
-                linespacing=1.15)
-    return ax
+    return topomap(mm_axes(fig, W, H, x, y, s, s), vec, info, sphere, vmax, colour, label, sub, cmap)
 
 
 def hatch(ax, ms, mask, y0, y1):
@@ -348,23 +371,28 @@ def plot_states(spec, data, info, meta, ms, sphere):
     if len(cells) != want:  # every requested condition (× group) is one row, never merged
         ep.die(f"{len(cells)} rows for {want} requested conditions (× groups); row names must be unique")
     sens = spec.get("polarity", "sensitive") == "sensitive"
-    labels = {c: segment(x[:, w], centers, info["sfreq"], spec.get("min_segment_ms", 30), sens) for c, (x, _) in cells.items()}
+    labels = {c: segment(x[:, w], centers, info["sfreq"], spec.get("min_segment_ms", 30), sens,
+                             shortest_first=spec.get("segment_merge") == "shortest_first") for c, (x, _) in cells.items()}
     lows = {c: low_gfp(x, ms, w) if spec.get("hatch") else np.zeros(w.sum(), bool)  # rule MS3: opt-in
             for c, (x, _) in cells.items()}
     spans = longest_runs(labels, ms[w], k)
-    order = spec["order"] if "order" in spec else display_order(spans, k)  # "order": shared numbering across figures
+    identity = state_identity(spec, k, spans)
+    order = identity["order"]  # "order": shared numbering across figures
     pos = {s: i for i, s in enumerate(order)}
-    col = {s: STATE_COLOURS[pos[s] % len(STATE_COLOURS)] for s in range(k)}
+    col = identity["colors"]
     t = ms[w]
     shown = np.ones(k, int) if sens else data_signs(cells, labels, centers, w)  # rule MS5: display sign only
 
     names = list(cells)
     if spec.get("grid"):  # rule MS9: the user's rows × columns of conditions (e.g. a 2 × 3 design)
         if spec.get("per_group"):
-            grid = [[f"{spec['conditions'][c.split('/')[0]]} · {c.split('/')[1]}" for c in row] for row in spec["grid"]]
-            mapped = sum(grid, [])
-            if len(mapped) != len(cells) or set(mapped) != set(cells):
+            raw = [tuple(cell.split("/")) for row in spec["grid"] for cell in row]
+            expected = {(condition, group) for condition in spec["conditions"] for group in data}
+            if len(raw) != len(expected) or set(raw) != expected:
                 ep.die(f'grid with per_group: cells "<condition key>/<group>", every condition × group exactly once — rule MS9 (groups: {list(data)})')
+            aliases = _group_names(spec, list(data), meta.get("groups_all"))
+            grid = [[f"{spec['conditions'][c]} · {aliases[g]}" for c, g in map(lambda x: x.split("/"), row)]
+                    for row in spec["grid"]]
         else:
             grid = [[spec["conditions"][c] for c in row] for row in spec["grid"]]
     elif len(names) <= 2:
@@ -430,10 +458,19 @@ def plot_states(spec, data, info, meta, ms, sphere):
     vmax = max(ep.interp_peak(c, info, sphere) for c in centers)  # cubic overshoot must not saturate
     for i, (st, (mx, my, ms_)) in enumerate(zip(order, maps)):
         sub = subs[st] if n_sub else ""  # rule MS7a
-        framed_map(fig, W, H, mx, my, ms_, centers[st] * shown[st], info, sphere, vmax, col[st], f"S{i + 1}", sub,
+        framed_map(fig, W, H, mx, my, ms_, centers[st] * shown[st], info, sphere, vmax, col[st], identity["names"][st], sub,
                    spec.get("cmap", "RdBu_r"))
     amp = max(np.abs(x[:, w]).max() for x, _ in cells.values()) * 1.08
     gmax = max(x[:, w].std(0).max() for x, _ in cells.values()) * 1.10
+    # fixed ranges let separate figures (e.g. Go K5 vs NoGo K4) share one y scale; never clip the data
+    if "amp_uv" in spec:
+        if spec["amp_uv"] < amp / 1.08:
+            ep.die(f"amp_uv {spec['amp_uv']} clips the data (peak {amp / 1.08:.1f} µV)")
+        amp = float(spec["amp_uv"])
+    if "gfp_max_uv" in spec:
+        if spec["gfp_max_uv"] < gmax / 1.10:
+            ep.die(f"gfp_max_uv {spec['gfp_max_uv']} clips the GFP (peak {gmax / 1.10:.1f} µV)")
+        gmax = float(spec["gfp_max_uv"])
     for r, row in enumerate(grid):
         for c_i, cell in enumerate(row):
             x = cells[cell][0]
@@ -475,8 +512,11 @@ def plot_states(spec, data, info, meta, ms, sphere):
                     for a, b, st in runs(lab):
                         x0, x1 = edges(t, a, b)
                         rax.add_patch(Rectangle((x0, 0), x1 - x0, 1, color=col[st], lw=0))
-                        if (t[b - 1] - t[a]) > 0.045 * (t[-1] - t[0]) * C:
-                            rax.text((t[a] + t[b - 1] + step) / 2, 0.5, f"S{pos[st] + 1}", ha="center", va="center",
+                        # Preserve the old labels for old specs; named/slide panels
+                        # avoid repeating a state label already shown above its map.
+                        label_with_maps = identity["source"] != "template state_names" and not ep.SLIDE_KEYS & spec.keys()
+                        if (label_with_maps or "topo" not in blocks) and (t[b - 1] - t[a]) > 0.045 * (t[-1] - t[0]) * C:
+                            rax.text((t[a] + t[b - 1] + step) / 2, 0.5, identity["names"][st], ha="center", va="center",
                                      fontsize=5.5, color=ep.ink(col[st]), fontweight="bold", zorder=5)  # rule MS7b
                     hatch(rax, t, low, 0, 1)
                     for v in spec.get("vlines_ms") or []:
@@ -491,14 +531,15 @@ def plot_states(spec, data, info, meta, ms, sphere):
                 xx += pw + ylab
     stem = f"{'-'.join(BLOCKS[b] for b in blocks)}_K{k}_{'-'.join(map(ep.safe, spec['conditions']))}" \
            + ep.subset_part(spec, meta, ("groups",)) + ("_by-group" if spec.get("per_group") else "")  # rule O3
-    extra = dict(colour_distinctness=ep.colour_check([col[s] for s in order], "state colours"),
+    extra = dict(state_names=identity["names"], state_identity_source=identity["source"], state_colors=col,
+                 colour_distinctness=ep.colour_check([col[s] for s in order], "state colours"),
                  order_by_display=[int(s) for s in order], shown_sign=[int(shown[s]) for s in order],
-                 ranges_under_maps=bool(n_sub), labels_ms={c: [[float(t[a]), float(t[b - 1]), f"S{pos[st] + 1}"]
+                 ranges_under_maps=bool(n_sub), labels_ms={c: [[float(t[a]), float(t[b - 1]), identity["names"][st]]
                                                                       for a, b, st in runs(l)] for c, l in labels.items()},
                  **({"low_gfp_fraction": {c: float(v.mean()) for c, v in lows.items()}} if spec.get("hatch") else {}),
                  **({"vlines_ms": spec["vlines_ms"]} if "vlines_ms" in spec else {}))
     return fig, stem, [tpath], dict(cells={c: n for c, (_, n) in cells.items()}, spans={
-        c: {f"S{pos[s] + 1}": v for s, v in sp.items()} for c, sp in spans.items()}, **extra)
+        c: {identity["names"][s]: v for s, v in sp.items()} for c, sp in spans.items()}, **extra)
 
 
 def identity_families(rows, threshold, sensitive=True):
@@ -543,15 +584,19 @@ def plot_by_k(spec, data, info, meta, ms, sphere):
     w = window_mask(spec, ms)
     cells = cells_of(spec, data, meta)
     sens = spec.get("polarity", "sensitive") == "sensitive"
-    rows, paths = [], []
+    rows, paths, identities = [], [], {}
     for k in ks:
         centers, p = load_templates(spec, k, info)
-        labels = {c: segment(x[:, w], centers, info["sfreq"], spec.get("min_segment_ms", 30), sens) for c, (x, _) in cells.items()}
-        rows.append((k, centers, display_order(longest_runs(labels, ms[w], k), k)))
+        labels = {c: segment(x[:, w], centers, info["sfreq"], spec.get("min_segment_ms", 30), sens,
+                             shortest_first=spec.get("segment_merge") == "shortest_first") for c, (x, _) in cells.items()}
+        identities[k] = state_identity(spec, k, longest_runs(labels, ms[w], k))
+        rows.append((k, centers, identities[k]["order"]))
         paths.append(p)
     fam, sign = identity_families(rows, spec.get("identity_threshold", 0.9), sens)
-    if max(fam.values()) >= len(IDENTITY_COLOURS):
+    named = all(v["numbered"] for v in identities.values())  # ADR 0004: S numbers colour by-K as on every other figure
+    if not named and max(fam.values()) >= len(IDENTITY_COLOURS):
         ep.die(f"{max(fam.values()) + 1} distinct templates but {len(IDENTITY_COLOURS)} identity colours")
+    colour = {(k, st): identities[k]["colors"][st] if named else IDENTITY_COLOURS[fam[k, st]] for k, _, o in rows for st in o}
     W, H = ep.canvas_size(dict(width_mm=spec.get("width_mm", 180), height_mm=spec.get("height_mm", 110)))
     fig = plt.figure(figsize=(W * MM, H * MM))
     top, bottom, side, lab_w = 4.0, 3.0, 4.0, 14.0
@@ -564,13 +609,20 @@ def plot_by_k(spec, data, info, meta, ms, sphere):
         fig.text(side / W, (y + s / 2) / H, f"K = {k}", fontsize=7.5, fontweight="bold", va="center")
         for i, st in enumerate(order):
             framed_map(fig, W, H, side + lab_w + i * s * 1.18, y, s, centers[st] * sign[k, st], info, sphere, vmax,
-                       IDENTITY_COLOURS[fam[k, st]], f"S{i + 1}", "", spec.get("cmap", "RdBu_r"))
+                       colour[k, st], identities[k]["names"][st], "", spec.get("cmap", "RdBu_r"))
     rng = f"{ks[0]}-{ks[-1]}" if len(ks) > 1 and ks == list(range(ks[0], ks[-1] + 1)) else "-".join(map(str, ks))
     stem = f"topo-by-K_K{rng}" + ep.subset_part(spec, meta)  # rule O3: numbering depends on the conditions and groups
-    return fig, stem, paths, dict(families={f"K{k}": [fam[k, s] for s in o] for k, _, o in rows},
+    return fig, stem, paths, dict(state_names_by_k={f"K{k}": v["names"] for k, v in identities.items()},
+                                  families={f"K{k}": [fam[k, s] for s in o] for k, _, o in rows},
                                   shown_sign={f"K{k}": [sign[k, s] for s in o] for k, _, o in rows},
-                                  colour_distinctness=ep.colour_check([IDENTITY_COLOURS[f] for f in set(fam.values())],
-                                                                      "identity colours"))
+                                  colour_source="state_names S numbers" if named else "identity families",
+                                  colour_distinctness=ep.colour_check(sorted(set(colour.values())), "identity colours"))
+
+
+def span_key(name):
+    """Sort state names by their S number ('S2-N2' -> 2); unnumbered names keep their text order after them."""
+    m = re.match(r"^S(\d+)", name)
+    return (0, int(m.group(1)), "") if m else (1, 0, name)
 
 
 def caption(spec, meta, out, paths, facts):
@@ -581,6 +633,8 @@ def caption(spec, meta, out, paths, facts):
          f"- Templates: " + (f"{spec['templates_source']} " if spec.get("templates_source") else "")
          + f"({', '.join(p.name for p in paths)}); K = {spec['k']}",
          "- Groups: " + ", ".join(f"{g} (n = {len(v)})" for g, v in meta["ids"].items())]
+    if facts.get("state_names"):
+        L.append("- State identities: " + ", ".join(facts["state_names"]) + "; source: " + facts["state_identity_source"])
     if spec.get("exclude"):
         L.append("- Excluded: " + ep.excluded(spec))
     L.append(f"- Grand average: each subject's condition average, subjects weighted equally; {ep.baseline_filter_text(k, ', ')}"
@@ -599,7 +653,10 @@ def caption(spec, meta, out, paths, facts):
         L.append("- Hatched: GFP below the 95th percentile of the same average's pre-stimulus GFP")
     if "vlines_ms" in facts:
         L.append(f"- Dashed vertical lines at {', '.join(map(str, facts['vlines_ms']))} ms (marked times, not results).")
-    if "spans" not in facts:
+    if facts.get("colour_source") == "state_names S numbers":
+        L.append("- Colours: by the S number in each templates file's state_names (the house state palette, as on the "
+                 "states figures)")
+    elif "spans" not in facts:
         r = "signed r" if spec.get("polarity", "sensitive") == "sensitive" else "|r|"
         L.append(f"- Colours: one per template identity across K ({r} ≥ {spec.get('identity_threshold', 0.9)} with the "
                  "family's first template); numbers within a row by median latency")
@@ -615,7 +672,7 @@ def caption(spec, meta, out, paths, facts):
     L += ["", "## Panels (no letters; by title)", ""]
     if "spans" in facts:
         for c, sp in facts["spans"].items():
-            runs_ = "; ".join(f"{s} {round(a)}–{round(b)} ms" for s, (a, b) in sorted(sp.items(), key=lambda x: int(x[0][1:])))
+            runs_ = "; ".join(f"{s} {round(a)}–{round(b)} ms" for s, (a, b) in sorted(sp.items(), key=lambda x: span_key(x[0])))
             L.append(f"- {c}: n = {facts['cells'][c]}; longest run per state (boundaries half-way between samples): {runs_}"
                      + (f"; hatched {facts['low_gfp_fraction'][c]:.0%} of the window" if "low_gfp_fraction" in facts else ""))
     else:
@@ -641,6 +698,7 @@ def load_info_only(data_path):
     )
     if fif is None:
         ep.die(f"no MNE .fif file found under {p} for electrode positions")
+    proof = ep.provenance.capture([fif])
     if fif.name.endswith("-ave.fif"):
         inst = mne.read_evokeds(fif, verbose="error")[0]
     elif fif.name.endswith("-epo.fif"):
@@ -652,7 +710,8 @@ def load_info_only(data_path):
             inst = mne.read_epochs(fif, preload=False, verbose="error")
     info = inst.copy().pick("eeg").info
     meta = dict(inputs=[[str(fif), fif.stat().st_size, fif.stat().st_mtime_ns]],
-                ids={}, nave={}, contract=dict(montage_source=str(fif), n_channels=len(info.ch_names)))
+                ids={}, nave={}, contract=dict(montage_source=str(fif), n_channels=len(info.ch_names)),
+                provenance_inputs=proof)
     return info, meta
 
 
@@ -838,22 +897,29 @@ def caption_compare(spec, meta, out, paths, facts):
 
 def plot(spec):
     check(spec)
+    spec, slide = ep.slide_setup(spec, SLIDE_MIN_PT)
     plt.rcParams.update(ep.STYLE)
     fig_type = spec.get("figure", "states")
     if fig_type == "compare":
         info, meta = load_info_only(spec["data"])
+        meta["provenance_inputs"].update(ep.input_proof(spec))
+        meta["provenance_inputs"].update(ep.provenance.capture(
+            [Path(__file__), *(Path(row["templates"]) for row in spec["rows"])]))
         sphere = ep.common_sphere(info)
         fig, stem, paths, facts = plot_compare(spec, info, sphere)
     else:
         data, times, info, meta = ep.load(spec)
+        ks = spec["k"] if isinstance(spec["k"], list) else [spec["k"]]
+        template_paths = [Path(str(spec["templates"]).format(k=k)) for k in ks]
+        meta["provenance_inputs"].update(ep.provenance.capture([Path(__file__), *template_paths]))
         ms = times * 1000
         sphere = ep.common_sphere(info)
         draw = plot_states if fig_type == "states" else plot_by_k
         fig, stem, paths, facts = draw(spec, data, info, meta, ms, sphere)
     out = ep.versioned(ep.out_root(spec) / "microstate", stem)  # rules O1–O3
     facts["layout_issues"] = ep.report_layout(fig, out.name)  # rule QA 1, in code
-    for ext in ("svg", "png"):  # rule T5
-        fig.savefig(f"{out}.{ext}", dpi=600 if ext == "png" else None)
+    ep.save_figure(fig, out, slide)  # rule T5
+    facts["slide"] = slide
     plt.close(fig)
     facts["templates_meta"] = [template_meta(p) for p in paths]
     if fig_type == "compare":
@@ -873,6 +939,8 @@ def plot(spec):
         size_mm=list(fig.get_size_inches() / MM), versions=dict(mne=mne.__version__, matplotlib=matplotlib.__version__),
         qa="PENDING: the agent records the visual QA result here after checking the PNG"),
         indent=1, ensure_ascii=False, default=float, allow_nan=False), encoding="utf8")  # strict JSON
+    if meta.get("provenance_inputs"):
+        ep.provenance.seal(out, meta["provenance_inputs"])
     ep.archive(out)  # rule O2: older versions move only now that this one is complete
     print("wrote", f"{out}.png/.svg")
     return out

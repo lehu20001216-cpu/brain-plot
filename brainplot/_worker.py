@@ -104,6 +104,11 @@ def main():
     directory, response = map(Path, sys.argv[1:])
     # Run with -I and add just the shipped scripts directory, not notebook paths.
     sys.path.insert(0, str(directory))
+    # An uninstalled source checkout also ships importable package helpers.
+    # This is the worker's own trusted package root, not the current directory.
+    package_root = Path(__file__).resolve().parent.parent
+    if directory.resolve().parent == package_root:
+        sys.path.insert(1, str(package_root))
     try:
         result = {"result": _do(json.loads(sys.stdin.read()))}
     except SystemExit as exc:

@@ -173,6 +173,23 @@ passed by path; in-memory MNE source inputs are round-tripped through temporary 
 original forward solution, since MNE FIF stores the original orientations. Only pass trusted specs,
 data and cache files. The original CLI and skill usage are unchanged.
 
+### Local plotting helpers and slide receipts
+
+Use the installed `brainplot` package for the old `brainplot_api` helpers:
+`state_colour`, `to_info_order`, `shared_vmax`, `topomap` (the framed template
+map), `segment`, `common_sphere`, `STATE_COLOURS`, and `TOPO` keep their names
+and signatures. For example, use `from brainplot import segment`. The old module
+only forwards imports and emits `DeprecationWarning`; install the root package
+in the same Python environment even when calling through that older skill import.
+
+`slot` with `deck_policy` and direct `slide_in: [width, height]` are alternatives.
+Relative deck-policy paths in JSON are resolved from that spec's directory.
+Existing microstate specs keep chronological merging of short state runs. Set
+`segment_merge: "shortest_first"` to use the local workflow's merge order.
+Figure provenance receipts can contain local paths and content hashes so the
+deck tooling can re-verify the inputs. Share the rendered image, not its receipt
+or run record, unless the recipients should see those paths and identifiers.
+
 ## Input data
 
 - One MNE file per subject: `*-epo.fif` (Epochs; conditions are event names) or `*-ave.fif` (Evoked; conditions are

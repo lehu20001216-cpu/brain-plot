@@ -282,7 +282,11 @@ with tempfile.TemporaryDirectory() as d:
     ep.plot(spec(root, groups=["G1", "G2"], kind="erp", layout="single", channels="all", components=[]))
     folder = root.parent / f"brain_plot_{root.name}" / "ERP" / "ERP-all-channels_groups-by-condition_grp-G1-G2_v01"  # G1–G8 exist
     assert sorted(f.name for f in folder.glob("*.png")) == sorted(f"ERP_{c}_groups-by-condition_grp-G1-G2_v01.png" for c in CH)
-    assert len(list(folder.iterdir())) == 4 * len(CH)  # png, svg, caption, run per channel
+    assert len(list(folder.iterdir())) == 6 * len(CH)  # png, svg, caption, run, two provenance receipts
+    for png in folder.glob("*.png"):
+        for image in (png, png.with_suffix(".svg")):
+            receipt = json.loads(Path(str(image) + ".provenance.json").read_text(encoding="utf-8"))
+            assert receipt["figure_sha256"] == ep.provenance.digest(image)
     assert not any(t in ("P3",) for t, _ in texts_of(SAVED[-1]))  # no band label without components
     ep.plot(spec(root, groups=["G1", "G2"], kind="erp", layout="grid", channels=[["Fz", "Cz"], ["Pz", "Oz"]], overlay="conditions",
                  components=[]))
