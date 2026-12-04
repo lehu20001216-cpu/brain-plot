@@ -30,7 +30,7 @@ from typing import Union
 
 from ._style import set_style, theme
 
-__version__ = "3.0.0"
+__version__ = "3.1.0"
 
 __all__ = [
     "BrainPlotError",

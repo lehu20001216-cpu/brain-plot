@@ -344,4 +344,20 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+    from unittest.mock import patch
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--egl", action="store_true",
+                        help="Use MNE's notebook backend without opening its viewer; still render and check screenshots.")
+    args = parser.parse_args()
+    if args.egl:
+        # The notebook backend uses a plain PyVista plotter. Disable only
+        # presentation of the interactive widget in this non-notebook run.
+        # Brain construction, VTK rendering and screenshot checks are real.
+        with mne.viz.use_3d_backend("notebook"), patch.object(
+            mne.viz.Brain, "show", autospec=True, return_value=None
+        ):
+            main()
+    else:
+        main()

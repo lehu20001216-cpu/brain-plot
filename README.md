@@ -49,13 +49,25 @@ overlaid lines.
 
 ## Install
 
-Requires Python ≥ 3.10.
+Requires Python ≥ 3.10. On Windows with conda, use the same environment for
+installation and your notebook kernel. Git must be installed and signed in to
+a GitHub account that has access to this private repository.
 
-```bash
+```powershell
+conda create -n brainplot python=3.12
+conda activate brainplot
+python -m pip install git+https://github.com/kyrieove/brain-plot
+```
+
+For editable development instead:
+
+```sh
 git clone https://github.com/kyrieove/brain-plot.git
 cd brain-plot
-pip install -r requirements.txt          # mne, matplotlib, numpy, scipy, pandas
+python -m pip install -e .
 ```
+
+For the regression suite and headless 3D setup, see [Testing](docs/testing.md).
 
 Source maps also need `pyvista` (3D rendering) and the fsaverage template (`mne.datasets.fetch_fsaverage()`).
 
