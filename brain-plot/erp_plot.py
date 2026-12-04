@@ -11,12 +11,14 @@ channel set, time grid, baseline, filter and reference); the loader stops on any
 the rules this script enforces are in references/spec.md and docs/rules.md (repository root). Outputs go to brain_plot_<data folder>/ next to
 the data folder (rules O1–O3).
 """
+import copy
 import hashlib
 import json
 import os
 import re
 import shutil
 import sys
+import provenance
 from pathlib import Path
 
 import matplotlib
@@ -31,7 +33,7 @@ from matplotlib.ticker import MaxNLocator
 from scipy.ndimage import maximum_filter1d, minimum_filter1d
 from scipy.signal import find_peaks, peak_prominences, peak_widths
 
-LOADER_VERSION = 4  # 4: meta records every group and condition in the data (rule O3 names a subset)
+LOADER_VERSION = 5  # content hashes bind cached data to inputs and the loader implementation
 CACHE_KEEP = 6  # most recently used caches kept in brain_plot_<data>/.cache/ (each can be tens of MB; rule O1)
 FLAT_UV = 1e-6  # µV: a channel whose peak-to-peak range stays below this is flat (rule S10)
 MM = 1 / 25.4
@@ -46,7 +48,7 @@ STYLE = {
 REQUIRED = {"data", "conditions"}
 OPTIONAL = {"claim", "key_comparison", "time_locked_to", "reference", "kind", "groups", "exclude", "query", "overlay", "ordered", "colors", "xlim_ms", "polarity", "width_mm",
             "height_mm", "cmap", "stats_note", "group_by", "linestyles", "error", "components", "channels", "layout",
-            "flat_channels", "map_placement", "grid", "axes"}
+            "flat_channels", "map_placement", "grid", "axes", "differences"} | {"slot", "deck_policy", "slide_in"}
 COMPONENT_KEYS = {"name", "channels", "tmin_ms", "tmax_ms"}  # + optional window_source (caption only)
 TOPO = dict(contours=8, extrapolate="head", image_interp="cubic")  # recorded in every caption; sphere: common_sphere()
 
@@ -154,6 +156,17 @@ def renderer(fig):
     return fig.canvas.get_renderer()
 
 
+def missing_glyphs(t):
+    """Characters of a text the resolved font cannot draw (2026-11-15: 晚期 in an Arial title came out as boxes).
+    Mathtext ($...$) is skipped: matplotlib draws it from its own math fonts."""
+    s = t.get_text()
+    if "$" in s:
+        return []
+    from matplotlib.font_manager import findfont, get_font
+    cmap = get_font(findfont(t.get_fontproperties())).get_charmap()
+    return sorted({c for c in s if not c.isspace() and ord(c) not in cmap})
+
+
 def layout_issues(fig):
     """QA item 1 in code: texts that overlap, leave the canvas, or sit on a data line (curves of ≥ 3 points: waveforms,
     GFP, butterfly traces, head outlines), and legends on a data line. Text boxes are shrunk a little (glyph boxes
@@ -169,6 +182,8 @@ def layout_issues(fig):
     for t, b in boxes:
         if b.x0 < -0.5 or b.y0 < -0.5 or b.x1 > W + 0.5 or b.y1 > H + 0.5:
             out.append(f"text outside the canvas: {t.get_text()!r}")
+        if missing := missing_glyphs(t):
+            out.append(f"glyphs missing from the font, drawn as boxes: {''.join(missing)!r} in {t.get_text()!r}")
     for i, (t0, b0) in enumerate(boxes):
         for t1, b1 in boxes[i + 1:]:
             if b0.overlaps(b1):
@@ -231,10 +246,17 @@ def report_layout(fig, what, notes=None):
 
 
 # ---------- spec ----------
+class SourceSpec(dict):
+    """A spec keeps its source receipt without adding scientific spec keys."""
+
+
 def read_spec(path):
     """Spec JSON; relative `data`, `templates`, `subjects_dir`, `src` and `bem` paths are taken relative to the spec file's folder."""
     path = Path(path)
-    spec = json.loads(path.read_text(encoding="utf8"))
+    original = path.read_bytes()
+    spec = SourceSpec(json.loads(original.decode("utf-8-sig")))
+    spec.source_path = str(path.resolve())
+    spec.source_sha256 = hashlib.sha256(original).hexdigest()
     for k in ("data", "templates", "subjects_dir", "src", "bem"):
         if isinstance(spec.get(k), str) and not Path(spec[k]).is_absolute():
             spec[k] = str((path.parent / spec[k]).resolve())
@@ -273,6 +295,20 @@ def check_spec(spec, allow_region=False):
         die("polarity must be 'positive_up' or 'negative_up'")
     if not isinstance(spec["conditions"], dict) or not spec["conditions"]:
         die("conditions must be a non-empty {file_key: label} mapping")
+    differences = spec.get("differences", [])
+    if not isinstance(differences, list):
+        die("differences must be a list of condition pairs")
+    if differences:
+        if spec.get("kind", "combo") != "combo":
+            die("differences in plot belongs to kind 'combo'; explore uses its own difference maps")
+        seen = set()
+        for pair in differences:
+            if (not isinstance(pair, list) or len(pair) != 2 or pair[0] == pair[1]
+                    or not all(isinstance(c, str) and c in spec["conditions"] for c in pair)):
+                die('differences must list distinct condition pairs, e.g. [["NoGO", "GO"]]')
+            if tuple(pair) in seen:
+                die("differences contains a repeated pair")
+            seen.add(tuple(pair))
     ex = spec.get("exclude", {})
     if not (isinstance(ex, list) and all(text(i) for i in ex)
             or isinstance(ex, dict) and all(isinstance(r, str) for r in ex.values())):
@@ -642,10 +678,10 @@ def baseline_filter_text(k, sep):
 def file_stamp(f):
     """Cache identity of an input file: path, size, modification time (a changed file invalidates its cache)."""
     st = Path(f).stat()
-    stamp = [str(f), st.st_size, st.st_mtime_ns]
+    stamp = [str(f), st.st_size, st.st_mtime_ns, provenance.digest(f)]
     fdt = Path(f).with_suffix(".fdt")
     if Path(f).suffix.lower() == ".set" and fdt.exists():  # EEGLAB keeps the data of a .set in a sibling .fdt
-        stamp += [fdt.stat().st_size, fdt.stat().st_mtime_ns]
+        stamp += [fdt.stat().st_size, fdt.stat().st_mtime_ns, provenance.digest(fdt)]
     return stamp
 
 
@@ -655,7 +691,18 @@ def load(spec):
     conds = list(spec["conditions"])
     files = [p for fs in groups.values() for f in fs for p in unit_files(f)]
     stamp = [file_stamp(f) for f in files]
-    key = json.dumps([LOADER_VERSION, list(groups), groups_all, stamp, conds, spec.get("query")])
+    proof = {str(Path(st[0]).resolve()): st[3] for st in stamp}
+    proof.update(provenance.capture([Path(__file__), Path(provenance.__file__)]))
+    for f in files:
+        fdt = Path(f).with_suffix(".fdt")
+        if Path(f).suffix.lower() == ".set" and fdt.is_file():
+            proof.update(provenance.capture([fdt]))
+    if hasattr(spec, "source_path"):
+        if provenance.digest(spec.source_path) != spec.source_sha256:
+            die("spec changed after reading; reload it before drawing")
+        proof[spec.source_path] = spec.source_sha256
+
+    key = json.dumps([LOADER_VERSION, list(groups), groups_all, stamp, conds, spec.get("query"), proof], sort_keys=True)
     cache = out_root(spec) / ".cache" / (hashlib.md5(key.encode()).hexdigest() + ".npz")
     if cache.exists():
         cache.touch()  # most recently used: kept by prune_cache()
@@ -664,6 +711,7 @@ def load(spec):
         info = read_info_any(files[0])
         if list(info.ch_names) == meta["contract"]["ch_names"]:
             data = {g: z[g] for g in groups}
+            meta["provenance_inputs"] = proof
             flat_check(spec, data, info.ch_names, meta)  # also on cached data: flat_channels may have changed
             return data, z["times"], info, meta
     data, nave, ids, ref = {}, {}, {}, None
@@ -690,6 +738,7 @@ def load(spec):
                 conditions_all=available_conditions(spec, next(iter(groups.values()))[0]))
     flat_check(spec, data, info.ch_names, meta)
     cache.parent.mkdir(parents=True, exist_ok=True)
+    meta["provenance_inputs"] = proof
     np.savez(cache, times=times, meta=json.dumps(meta), **data)
     prune_cache(cache.parent)
     return data, times, info, meta
@@ -1075,6 +1124,61 @@ def box_axes(ax, fig, lo, hi, ylim, negative_up):
 def canvas_size(spec):
     """Rule T6: the canvas is fixed by the spec (default 180 × 120 mm), never derived from the content."""
     return spec.get("width_mm", 180), spec.get("height_mm", 120)
+
+
+SLIDE_KEYS = {"slot", "deck_policy", "slide_in"}
+SLIDE_MIN_PT = 5.0  # smallest house font in this module (map labels, colour-bar ticks)
+SLIDE_FLOOR_PT = 8.0  # user 2026-11-29: smallest text on a slide figure when no deck_policy sets min_fig_pt
+
+
+def slide_setup(spec, min_pt):
+    """Slide mode (ADR 0004): the canvas is the deck's picture box (`slot` in `deck_policy`, or `slide_in` [w, h] in
+    inches). The house layout is drawn at box / s and saved s times larger, s = floor / min_pt (the module's smallest
+    house font), so text, lines and maps grow together and the PPT never rescales. Returns (spec, slide) or
+    (spec, None); the returned spec carries the drawing canvas in width_mm / height_mm."""
+    if not SLIDE_KEYS & spec.keys():
+        return spec, None
+    if "slide_in" in spec:
+        (w, h), floor = spec["slide_in"], SLIDE_FLOOR_PT
+    elif {"slot", "deck_policy"} <= spec.keys():
+        pol = json.loads(Path(spec["deck_policy"]).read_text(encoding="utf8"))
+        if spec["slot"] not in pol["slots"]:
+            die(f"slot {spec['slot']!r} not in {spec['deck_policy']}: {sorted(pol['slots'])}")
+        box = pol["slots"][spec["slot"]]
+        w, h, floor = box["w"], box["h"], float(pol["fonts"]["min_fig_pt"])
+    else:
+        die("slide mode needs slot + deck_policy, or slide_in [w, h] in inches")
+    s = floor / min_pt
+    slide = dict(scale=s, size_in=[w, h], floor_pt=floor, drawn_mm=[w * 25.4 / s, h * 25.4 / s])
+    spec = copy.copy(spec)  # keeps SourceSpec's source path and digest
+    spec.update(width_mm=slide["drawn_mm"][0], height_mm=slide["drawn_mm"][1])
+    return spec, slide
+
+
+def save_figure(fig, out, slide=None, dpi=600):
+    """Rule T5: PNG to view, SVG with editable text. Slide mode saves s times larger (uniform: text, lines, maps,
+    pads) and tags the PNG at `dpi`, so jyu-ppt places it 1:1 at the slot size; every visible text must reach the
+    floor."""
+    if not slide:
+        fig.savefig(f"{out}.png", dpi=dpi)
+        fig.savefig(f"{out}.svg")
+        return
+    from PIL import Image
+    s = slide["scale"]
+    sizes = [t.get_fontsize() for t in fig.findobj(matplotlib.text.Text) if t.get_visible() and t.get_text().strip()]
+    if sizes and min(sizes) * s < slide["floor_pt"] - 1e-6:
+        die(f"slide text {min(sizes) * s:.1f} pt < floor {slide['floor_pt']:g} pt: lower the module's SLIDE_MIN_PT "
+            f"to {min(sizes):g}")
+    slide["min_text_pt"] = min(sizes) * s if sizes else None
+    fig.savefig(f"{out}.png", dpi=dpi * s)
+    with Image.open(f"{out}.png") as im:
+        im.load()
+        im.save(f"{out}.png", dpi=(dpi, dpi))  # ppt_kit reads native size = px / dpi
+    fig.savefig(f"{out}.svg")
+    svg = Path(f"{out}.svg").read_text(encoding="utf8")
+    root = re.search(r"<svg\b[^>]*>", svg)
+    head = re.sub(r'\b(width|height)="([\d.]+)pt"', lambda m: f'{m[1]}="{float(m[2]) * s:.4f}pt"', root[0])
+    Path(f"{out}.svg").write_text(svg[:root.start()] + head + svg[root.end():], encoding="utf8")
 
 
 LEGEND_KW = dict(handlelength=1.2, labelspacing=0.3, borderaxespad=0.3)
@@ -1782,12 +1886,40 @@ def open_items(spec):
         if re.search(r"to be confirmed|not recorded", flat, re.I) else []
 
 
+def paired_differences(spec, data, meta):
+    """Append condition contrasts per subject before means, SEM or topographies are computed."""
+    differences = spec.get("differences", [])
+    if not differences:
+        return spec, data, meta
+    conditions = list(spec["conditions"])
+    expanded = dict(spec, conditions=dict(spec["conditions"]))
+    derived = {}
+    for a, b in differences:
+        key = f"{a}__minus__{b}"
+        if key in expanded["conditions"]:
+            die(f"difference condition key collides: {key}")
+        expanded["conditions"][key] = f"{spec['conditions'][a]} − {spec['conditions'][b]}"
+        derived[key] = [a, b]
+    output = {}
+    for group, array in data.items():
+        x = np.asarray(array)
+        if (x.ndim != 4 or x.shape[1] != len(conditions) or x.shape[0] != len(meta["ids"][group])
+                or len(set(meta["ids"][group])) != len(meta["ids"][group])):
+            die(f"{group}: differences require the same identified subjects in every condition")
+        pieces = [x] + [(x[:, conditions.index(a)] - x[:, conditions.index(b)])[:, None]
+                        for a, b in differences]
+        output[group] = np.concatenate(pieces, axis=1)
+    return expanded, output, dict(meta, derived_conditions=derived)
+
+
 def plot(spec):
     """One figure per component: waveform panels stacked vertically (one per condition, or per group), each with
     one topomap per line to its right, all over the component window (= the gray band)."""
     check_spec(spec)
+    spec, slide = slide_setup(spec, SLIDE_MIN_PT)
     plt.rcParams.update(STYLE)
     data, times, info, meta = load(spec)
+    spec, data, meta = paired_differences(spec, data, meta)
     conds, groups = list(spec["conditions"]), list(data)
     ms = times * 1000
     tol = 500 / info["sfreq"]  # half a sample: FIF stores times as float32
@@ -1836,7 +1968,7 @@ def plot(spec):
     if miss:
         die(f"channels {miss} not in data")
     if kind == "erp" and layout == "grid":
-        return plot_grid(spec, data, info, meta, panels, lines, get, colors, labels, ms, t, lo, hi, negative_up, comps)
+        return plot_grid(spec, data, info, meta, panels, lines, get, colors, labels, ms, t, lo, hi, negative_up, comps, slide)
     sphere = common_sphere(info)
     computed = []
     for comp in jobs:
@@ -1910,11 +2042,10 @@ def plot(spec):
             out = versioned(out_root(spec) / KIND_DIR[kind], stem)
         notes = []
         issues = report_layout(fig, out.name, notes)  # rule QA 1, in code
-        for ext in ("svg", "png"):  # rule T5: PNG to view, SVG with editable text to adjust
-            fig.savefig(f"{out}.{ext}", dpi=600 if ext == "png" else None)
+        save_figure(fig, out, slide)  # rule T5
         plt.close(fig)
         caption(spec, comp, meta, groups, conds, out, ms, v, sphere, kind)
-        write_run(spec, meta, out, comp, ms, size, n_lines, n_maps, legend=placed, gap_mm=float(gap_mm),
+        write_run(spec, meta, out, comp, ms, size, n_lines, n_maps, legend=placed, gap_mm=float(gap_mm), slide=slide,
                   layout_issues=issues, layout_notes=notes,
                   colour_distinctness=colour_check(colors[:len(lines)], "line colours", line_styles(spec, len(lines)))
                   if kind != "topo" else None,
@@ -1951,8 +2082,11 @@ def write_run(spec, meta, out, comp, ms, size, n_lines, n_maps, **extra):
         qa="PENDING: the agent records the visual QA result here after checking the PNG"),
         indent=1, ensure_ascii=False, allow_nan=False), encoding="utf8")  # strict JSON: no NaN/Infinity
 
+    if meta.get("provenance_inputs"):
+        provenance.seal(out, meta["provenance_inputs"])
 
-def plot_grid(spec, data, info, meta, panels, lines, get, colors, labels, ms, t, lo, hi, negative_up, comps):
+
+def plot_grid(spec, data, info, meta, panels, lines, get, colors, labels, ms, t, lo, hi, negative_up, comps, slide=None):
     """kind "erp", layout "grid": one figure per facet level (group or condition), a panel per channel at its grid
     cell, the lines overlaid (rule K1)."""
     rows = spec["channels"]
@@ -1967,10 +2101,10 @@ def plot_grid(spec, data, info, meta, panels, lines, get, colors, labels, ms, t,
                 + subset_part(spec, meta, (what,)))  # rule O3: the facet level is named; a subset of the lines is too
         out = versioned(out_root(spec) / "ERP", stem)
         n, issues, notes = wave_grid(spec, "", grid, info, x, labels, colors, styles, ms, t, lo, hi, negative_up, plabel,
-                              out, bands=comps, dpi=600)
+                              out, bands=comps, dpi=600, slide=slide)
         comp = dict(channels=sum(rows, []), bands=comps)
         caption(spec, comp, meta, list(data), list(spec["conditions"]), out, ms, 0, None, "erp", level=p)
-        write_run(spec, meta, out, comp, ms, list(canvas_size(spec)), n, 0, legend="under the grid",
+        write_run(spec, meta, out, comp, ms, list(canvas_size(spec)), n, 0, legend="under the grid", slide=slide,
                   layout_issues=issues, layout_notes=notes,
                   colour_distinctness=colour_check(colors[:len(lines)], "line colours", styles))
         archive(out)
@@ -2004,6 +2138,10 @@ def caption(spec, comp, meta, groups, conds, out, ms, v, sphere, kind, level=Non
         L.append("- Excluded: " + excluded(spec))
     for i, c in enumerate(conds):
         if level is not None and by_groups and c != level:
+            continue
+        if c in meta.get("derived_conditions", {}):
+            a, b = meta["derived_conditions"][c]
+            L.append(f"- {spec['conditions'][c]}: {a} minus {b} within each subject before averaging; no independent trial count")
             continue
         per = np.array([s[i] for g in gs for s in meta["nave"][g]])
         L.append(f"- {spec['conditions'][c]}: trials per subject mean {per.mean():.1f} (range {per.min()}–{per.max()})")
@@ -2050,9 +2188,15 @@ def caption(spec, comp, meta, groups, conds, out, ms, v, sphere, kind, level=Non
         order = sum(spec["grid"], [])
         panels = sorted(panels, key=lambda p: order.index(p[0]))
 
+    def count_text(group, condition):
+        if condition in meta.get("derived_conditions", {}):
+            a, b = meta["derived_conditions"][condition]
+            return f"paired subjects; {a}: {trials(meta, group, conds.index(a))}; {b}: {trials(meta, group, conds.index(b))}"
+        return trials(meta, group, conds.index(condition))
+
     def cells(p):  # the panel's lines as (group, condition, label), each with its n and trials
         pairs = [(g, p, g) for g in groups] if by_groups else [(p, c, spec["conditions"][c]) for c in conds]
-        return "; ".join(f"{lab} ({trials(meta, g, conds.index(c))})" for g, c, lab in pairs)
+        return "; ".join(f"{lab} ({count_text(g, c)})" for g, c, lab in pairs)
 
     bands = "; ".join(f"{b['name']} {b['tmin_ms']:g}–{b['tmax_ms']:g} ms" for b in comp["bands"])  # source: Whole figure
     where = {"single": f"channel {', '.join(comp['channels'])}", "roi": f"mean of {', '.join(comp['channels'])}",
@@ -2105,7 +2249,7 @@ def check_explore(spec):
 
 
 def wave_grid(spec, title, grid, info, x, labels, colors, styles, ms, t, lo, hi, negative_up, facet, out, bands=(),
-              dpi=300):
+              dpi=300, slide=None):
     """One figure: a panel per channel at its grid cell, every line of one facet overlaid (x: line × channel × time,
     subject means); gray bands only for given windows; one shared y-range; legend in one row centred under the grid.
     With bands, each channel name sits higher (band name under it, rule L8). Stops when the panels would be shorter
@@ -2156,8 +2300,7 @@ def wave_grid(spec, title, grid, info, x, labels, colors, styles, ms, t, lo, hi,
              fontweight="bold")
     notes = []
     issues = report_layout(fig, out.name, notes)  # rule QA 1, in code
-    fig.savefig(f"{out}.png", dpi=dpi)
-    fig.savefig(f"{out}.svg")
+    save_figure(fig, out, slide, dpi)
     plt.close(fig)
     return n, issues, notes
 

@@ -801,6 +801,18 @@ def plot(spec):
     return [plot_columns(spec, run, tests, rows, info, sphere, color, display, topo_part)]
 
 
+MAX_MM_PER_MS = 0.4  # a 0-1000 ms raster on a full slide is ~0.15 mm/ms; a 200 ms window at 180 mm (0.7) looked stretched
+
+
+def stretch_notes(column_mm, times):
+    """Advisory when a short time window is spread over a wide raster column (2026-11-15, state-window clusters)."""
+    span = float(times[-1] - times[0])
+    if span > 0 and column_mm / span > MAX_MM_PER_MS:
+        return [f"raster column {column_mm:.0f} mm for {span:.0f} ms ({column_mm / span:.2f} mm/ms > {MAX_MM_PER_MS}): "
+                f"rows look stretched; set width_mm near {span * MAX_MM_PER_MS + 34:.0f}"]
+    return []
+
+
 def plot_columns(spec, run, tests, rows, info, sphere, color, display, topo_part):
     """The columns layout (card 2026-10-11): ONE figure, one column per test (three stacked hemisphere raster
     sub-panels, Left / Midline / Right) with a shared raster colour bar, then one row of topomaps per test with a shared
@@ -901,11 +913,14 @@ def plot_columns(spec, run, tests, rows, info, sphere, color, display, topo_part
     if spec.get("time_locked_to"):
         stem += f"_lock-{ep.safe(spec['time_locked_to'])}"
     out = ep.versioned(ep.out_root(spec) / "cluster", stem)
-    issues = ep.report_layout(fig, out.name)
+    notes = stretch_notes(cw, times)
+    for x in notes:
+        print(f"NOTE: layout ({out.name}): {x}")
+    issues = ep.report_layout(fig, out.name, notes)
     fig.savefig(f"{out}.png", dpi=600)
     fig.savefig(f"{out}.svg")
     plt.close(fig)
-    write_run_json(out, spec, records, issues, [W, H], layout="columns")
+    write_run_json(out, spec, records, issues, [W, H], layout="columns", extra=dict(layout_notes=notes))
     write_caption(out, spec, run, tests)
     ep.archive(out)
     print("wrote", f"{out}.png/.svg")
