@@ -1,0 +1,235 @@
+"""Canonical house settings and ERP geometry, extracted from the spec renderer.
+
+No pyplot, backend selection, or global style changes. The spec renderer
+keeps using the original options and geometry in milliseconds.
+"""
+
+import numpy as np
+from matplotlib.ticker import MaxNLocator
+
+from ._slide_helpers import TOPO, common_sphere
+
+ERP_LINEWIDTH = 0.9
+ERP_BAND = dict(alpha=0.15, lw=0)
+ERP_WINDOW = dict(color="0.88", lw=0, zorder=0)
+ERP_CMAP = "RdBu_r"
+ERP_POLARITY = "negative_up"
+MICROSTATE_TRACE = "#171b21"
+BUTTERFLY_TRACE = dict(alpha=0.42, lw=0.28, zorder=2)
+BUTTERFLY_GFP = dict(lw=1.0, zorder=3)
+GFP_TRACE = dict(lw=0.8, zorder=3)
+TFR_SHADING = "gouraud"
+TFR_HZ_TICKS = (4, 8, 13, 30)
+TFR_ZERO = dict(color="0.3", lw=0.4, ls=":", zorder=2)
+TFR_CMAP = {"power": "RdBu_r", "itc": "Reds"}
+CLUSTER_CMAP = {"signed": "RdBu_r", "F": "Reds"}
+
+LANCET = ["#00468B", "#ED0000", "#42B540", "#0099B4", "#925E9F", "#FDAF91", "#AD002A"]  # ggsci Lancet, in order (user, 2026-09-30)
+
+STYLE = {
+    "font.family": "sans-serif", "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
+    "font.size": 7, "axes.titlesize": 7, "axes.labelsize": 7, "xtick.labelsize": 6, "ytick.labelsize": 6,
+    "legend.fontsize": 6, "legend.frameon": False, "axes.linewidth": 0.6, "xtick.major.width": 0.6,
+    "ytick.major.width": 0.6, "xtick.major.size": 2.5, "ytick.major.size": 2.5, "lines.linewidth": 1.0,
+    "axes.spines.top": False, "axes.spines.right": False, "pdf.fonttype": 42, "svg.fonttype": "none",
+}
+
+
+def path_points(xy, step=1.0):
+    """Points along a polyline in display pixels, at most `step` apart (segments between vertices count too)."""
+    xy = xy[np.isfinite(xy).all(1)]
+    if len(xy) < 2:
+        return xy
+    seg = np.diff(xy, axis=0)
+    n = np.maximum(1, np.ceil(np.hypot(*seg.T) / step).astype(int))
+    f = np.concatenate([np.arange(k) / k for k in n])
+    i = np.repeat(np.arange(len(seg)), n)
+    return np.vstack([xy[i] + seg[i] * f[:, None], xy[-1:]])
+
+MIN_TICK_GAP_PT = 9.0  # y tick labels are 6 pt tall: at least 3 pt between neighbours (rule T1)
+
+MASK = dict(boxstyle="square,pad=0.15", fc="white", ec="none")  # behind a label that would otherwise sit on a line
+
+def nice_ticks(ylim, height_pt=None):
+    """Rule T1: y ticks (0 excluded) with at least one tick on every side of 0 that the axis extends to by more
+    than 15 % of its range; on a panel height_pt tall, neighbouring ticks keep MIN_TICK_GAP_PT (fewer ticks on short
+    panels). Tries 5–10 bins first, then fewer. Returns (ticks, step, needs_extension): needs_extension means no
+    legible step labels every side, and data_ylim() extends that side to its next tick."""
+    span = ylim[1] - ylim[0]
+    need_neg, need_pos = ylim[0] < -0.15 * span, ylim[1] > 0.15 * span
+    first = None
+    for nbins in (5, 6, 7, 8, 9, 10, 4, 3, 2, 1):
+        locs = MaxNLocator(nbins=nbins, steps=[1, 2, 5, 10]).tick_values(*ylim)
+        step = float(locs[1] - locs[0])
+        if height_pt is not None and step / span * height_pt < MIN_TICK_GAP_PT:
+            continue
+        yt = [float(v) for v in locs if v != 0 and ylim[0] <= v <= ylim[1]]
+        if (not need_neg or min(yt, default=0) < 0) and (not need_pos or max(yt, default=0) > 0):
+            return yt, step, False
+        first = first or (yt, step)
+    if first is None:  # not even one bin is legible (the panel-height checks stop such figures before this)
+        locs = MaxNLocator(nbins=1, steps=[1, 2, 5, 10]).tick_values(*ylim)
+        first = [float(v) for v in locs if v != 0 and ylim[0] <= v <= ylim[1]], float(locs[1] - locs[0])
+    return first[0], first[1], True
+
+def curve_points(ax):
+    """Display points along every curve of ax (lines of ≥ 3 points), for label-on-line tests."""
+    pts = [path_points(ax.transData.transform(ln.get_xydata())) for ln in ax.lines
+           if ln.get_visible() and len(ln.get_xdata()) >= 3]
+    return np.vstack(pts) if pts else np.empty((0, 2))
+
+def on_curve(pts, bb):
+    return bool(((pts[:, 0] > bb.x0) & (pts[:, 0] < bb.x1) & (pts[:, 1] > bb.y0) & (pts[:, 1] < bb.y1)).any())
+
+def x_ticks(ax, fig, lo, hi, zero, *, scale=1, ms_labels=True, renderer=None, text_style=None):
+    """x tick values (multiples of 200/100/50 ms in [lo, hi], 0 only if `zero`), their labels and label boxes; the step
+    doubles until neighbouring labels keep a 3-pt gap."""
+    span_ms = (hi - lo) * scale
+    step = 200 if span_ms >= 600 else 100 if span_ms >= 300 else 50
+    if renderer is None:
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+    pt = fig.dpi / 72
+    text_style = text_style or {}
+    while True:
+        xt = [float(v) / scale for v in np.arange(np.ceil(lo * scale / step) * step,
+                                                   hi * scale + 1e-9, step) if zero or v != 0]
+        if not xt and scale != 1 and zero:
+            xt = [(lo + hi) / 2]
+        labs = [f"{v * scale if ms_labels else v:g}".replace("-", "−") for v in xt]
+        boxes = []
+        for v, lab in zip(xt, labs):
+            probe = ax.annotate(lab, (v, 0), xycoords=("data", "axes fraction"), fontsize=6, ha="center", **text_style)
+            boxes.append(probe.get_window_extent(renderer))
+            probe.remove()
+        if all(b1.x0 - b0.x1 >= 3 * pt for b0, b1 in zip(boxes, boxes[1:])) or len(xt) <= 1:
+            return xt, labs, boxes
+        step *= 2
+
+def cross_axes(ax, fig, lo, hi, ylim, negative_up, x, low_env, high_env, *,
+               scale=1, ms_labels=True, renderer=None, text_style=None):
+    """Spines through the origin (x-axis at 0 µV, y-axis at 0 ms), rule T1. y tick labels keep MIN_TICK_GAP_PT between
+    neighbours (fewer ticks on short panels). Each x tick label is measured and placed on the side of the axis where the
+    visible lines (low_env/high_env) leave the most room over the label's own width, and inside the panel (clear of the
+    band name above and the facet name below); if lines reach into it on that side too, it moves just past them. "µV"
+    sits right of the top of the y-axis, or left of it when lines pass there. A label that would still sit on a line
+    gets a white background (MASK), so it stays legible; SVG text stays editable."""
+    live = renderer is None
+    text_style = text_style or {}
+    ax.set_xlim(lo, hi)
+    ax.set_ylim(*(ylim[::-1] if negative_up else ylim))
+    ax.spines["left"].set_position(("data", 0))
+    ax.spines["bottom"].set_position(("data", 0))
+    yt, _, _ = nice_ticks(ylim, ax.get_position().height * fig.get_figheight() * 72)
+    ax.set_yticks(yt, [])
+    ax.tick_params(direction="inout", length=3, pad=1.5)
+    ylabels = [ax.annotate(f"{v:g}".replace("-", "−"), (0, v), xytext=(-3, 0), textcoords="offset points",
+                           fontsize=6, ha="right", va="center", **text_style) for v in yt]  # 1.5-pt tick half + 1.5-pt pad
+    xt, labs, boxes = x_ticks(ax, fig, lo, hi, zero=False, scale=scale, ms_labels=ms_labels,
+                              renderer=renderer, text_style=text_style)
+    inv = ax.transData.inverted()
+    pt = fig.dpi / 72  # display pixels per point
+    if live:
+        renderer = fig.canvas.get_renderer()
+    ax.set_xticks(xt, [])
+    ax.annotate("ms" if ms_labels else "s", (hi, 0), xytext=(3, 0), textcoords="offset points", fontsize=6, ha="left", va="center",
+                annotation_clip=False, **text_style)  # unit at the end of the x-axis, like µV at the top of the y-axis
+    ab = ax.get_window_extent(renderer)
+    y0 = ax.transData.transform((0, 0))[1]
+    room_up, room_dn = (ab.y1 - y0) / pt, (y0 - ab.y0) / pt  # panel above / below the x-axis, in points
+    ybox = [t.get_window_extent(renderer) for t in ylabels]  # drawn by x_ticks above
+    xlabels = []
+    for v, lab, bb in zip(xt, labs, boxes):
+        (x0, _), (x1, _) = inv.transform([(bb.x0, 0), (bb.x1, 0)])
+        s = (x >= min(x0, x1) - 2 / scale) & (x <= max(x0, x1) + 2 / scale)
+        to_pt = lambda y: (ax.transData.transform(np.c_[x[s], y])[:, 1] - y0) / pt  # display offset from the axis
+        a, b = np.minimum(to_pt(low_env[s]), to_pt(high_env[s])), np.maximum(to_pt(low_env[s]), to_pt(high_env[s]))
+        text_h = bb.height / pt
+
+        def offset(near, far):  # 3 pt from the axis if the lines stay clear of the label there, else just past them
+            return 3.0 if far <= 0 or near > 3.0 + text_h + 1.0 else far + 1.5
+        up, dn = b > 0, a < 0
+        off_up = offset(np.maximum(a[up], 0).min() if up.any() else np.inf, b[up].max() if up.any() else 0)
+        off_dn = offset(np.maximum(-b[dn], 0).min() if dn.any() else np.inf, (-a[dn]).max() if dn.any() else 0)
+        go_up = off_up <= off_dn
+        fits_up, fits_dn = off_up + text_h <= room_up, off_dn + text_h <= room_dn
+        if (fits_dn and not fits_up) if go_up else (fits_up and not fits_dn):
+            go_up = not go_up  # keep the label inside the panel
+
+        def hits_ylabel(up):  # the label's box on that side against the y tick labels (they sit left of x = 0)
+            lo_, hi_ = (y0 + off_up * pt, y0 + (off_up + text_h) * pt) if up else (y0 - (off_dn + text_h) * pt,
+                                                                                    y0 - off_dn * pt)
+            g = 2 * pt  # at least 2 pt apart: touching labels read as one ("−400−5")
+            return any(bb.x0 - g < yb.x1 and yb.x0 < bb.x1 + g and lo_ - g < yb.y1 and yb.y0 < hi_ + g for yb in ybox)
+        if hits_ylabel(go_up) and not hits_ylabel(not go_up) and (fits_dn if go_up else fits_up):
+            go_up = not go_up  # e.g. "−400" next to the y-axis on a whole-epoch panel would touch "−5"
+        if hits_ylabel(go_up):
+            continue  # no clean place on either side: keep the tick, drop its label (its neighbours are labelled)
+        off = off_up if go_up else -off_dn
+        xlabels.append(ax.annotate(lab, (v, 0), xytext=(0, off), textcoords="offset points", fontsize=6,
+                                   ha="center", va="bottom" if go_up else "top", **text_style))
+    unit = ax.annotate("µV", (0, 1.0), xycoords=ax.get_xaxis_transform(), xytext=(3.5, 0), textcoords="offset points",
+                       fontsize=6, va="top", ha="left", **text_style)
+    if live:
+        fig.canvas.draw()
+    pts = curve_points(ax)
+    if on_curve(pts, unit.get_window_extent(renderer)):  # lines pass right of the axis top: try its left
+        unit.xyann = (-3.5, 0)
+        unit.set_ha("right")
+        if live:
+            fig.canvas.draw()
+        ub = unit.get_window_extent(renderer)
+        if on_curve(pts, ub) or any(ub.overlaps(t.get_window_extent(renderer)) for t in ylabels):
+            unit.xyann = (3.5, 0)
+            unit.set_ha("left")
+    if live:
+        fig.canvas.draw()
+    for t in ylabels + xlabels + [unit]:
+        if on_curve(pts, t.get_window_extent(renderer).shrunk(0.9, 0.8)):
+            t.set_bbox(MASK)
+
+LEGEND_KW = dict(handlelength=1.2, labelspacing=0.3, borderaxespad=0.3)
+
+UNIT_ROOM_PT = 10.0  # the y-axis reaches at least this far above the x-axis: room for "µV" at its top (rule T1)
+
+def data_ylim(stats, height_pt=None, negative_up=False):
+    """Shared y-range of a figure from every visible line (mean, plus SEM only if drawn), 8 % padding, 0 inside. On a
+    panel height_pt tall, the side drawn on top reaches UNIT_ROOM_PT above the x-axis, and a side without a legible
+    tick is extended to its next tick (rule T1)."""
+    env = [(m, np.zeros_like(m) if e is None else e) for m, e in stats.values()]
+    ymin, ymax = min((m - e).min() for m, e in env), max((m + e).max() for m, e in env)
+    pad = 0.08 * max(ymax - ymin, 1e-6)
+    ylim = [min(ymin - pad, -pad), max(ymax + pad, pad)]
+    if height_pt:  # top side ≥ k of the span: s ≥ k·(s + other) ⇔ s ≥ k·other / (1 − k)
+        k = min(UNIT_ROOM_PT / height_pt, 0.45)
+        if negative_up:
+            ylim[0] = min(ylim[0], -k * ylim[1] / (1 - k))
+        else:
+            ylim[1] = max(ylim[1], k * -ylim[0] / (1 - k))
+    for _ in range(3):
+        yt, step, short = nice_ticks(ylim, height_pt)
+        if not short:
+            break
+        span = ylim[1] - ylim[0]
+        if ylim[0] < -0.15 * span and not any(v < 0 for v in yt):
+            ylim[0] = min(ylim[0], -step)
+        if ylim[1] > 0.15 * span and not any(v > 0 for v in yt):
+            ylim[1] = max(ylim[1], step)
+    return ylim
+
+def legend_room(series, x, lo, hi, ylim, width, windows, axis_frac):
+    """Single-panel legend (upper/lower right): free fraction of the axes above and below the visible lines inside
+    the right strip the legend covers; the x-axis and one tick-label line on each side count as occupied. A gray
+    window band reaching into the strip blocks both corners: (-inf, -inf)."""
+    edge = (hi - lo) * (width + 0.02)
+    if any(comp_overlaps(w, (hi - edge, hi)) for w in windows):
+        return -np.inf, -np.inf
+    strip = x >= hi - edge
+    span = ylim[1] - ylim[0]
+    top = max(max((m + (0 if e is None else e))[strip].max() for m, e in series), axis_frac * span)
+    bottom = min(min((m - (0 if e is None else e))[strip].min() for m, e in series), -axis_frac * span)
+    return (ylim[1] - top) / span, (bottom - ylim[0]) / span
+
+def comp_overlaps(a, b):
+    return a[0] < b[1] and a[1] > b[0]
+

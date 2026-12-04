@@ -31,7 +31,7 @@ Homepage = "https://github.com/kyrieove/brain-plot"
 [tool.setuptools]
 # `brainplot` is the thin import API; the plotting scripts stay where the Claude Code skill expects them
 # (brain-plot/) and are shipped as the private sub-package `brainplot._scripts`.
-packages = ["brainplot", "brainplot._scripts"]
+packages = ["brainplot", "brainplot._render", "brainplot._scripts"]
 
 [tool.setuptools.package-dir]
 "brainplot" = "brainplot"

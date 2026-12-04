@@ -24,6 +24,9 @@ import numpy as np
 from scipy import stats
 
 import erp_plot as ep
+from brainplot._house import CLUSTER_CMAP
+from brainplot._render.spectral import draw_cluster_raster as draw_raster
+from brainplot._render.topomap import draw_topomap
 
 REQUIRED = {"data", "tests"}
 OPTIONAL = {"labels", "color", "display", "topo", "topo_bin_ms", "channel_order", "width_mm", "height_mm",
@@ -615,8 +618,8 @@ def raster_limits(t, color, display):
     peak = float(np.abs(sel).max()) if sel.size else 0.0
     v = float(np.ceil(peak * 10) / 10) or 1.0
     if color == "stat" and t["meta"]["statistic"] == "F":
-        return v, 0.0, v, "Reds"
-    return v, -v, v, "RdBu_r"
+        return v, 0.0, v, CLUSTER_CMAP["F"]
+    return v, -v, v, CLUSTER_CMAP["signed"]
 
 
 def raster_array(t, rows, values):
@@ -628,23 +631,6 @@ def raster_array(t, rows, values):
         if i is not None:
             arr[k], sig[k] = values[:, i], t["mask"][:, i]
     return np.ma.masked_invalid(arr), sig
-
-
-def draw_raster(ax, arr, sig, display, times, cmap, vmin, vmax):
-    """Raster image of one block on ax (masked colours significant samples only); both displays outline the significant
-    region in black; returns the image."""
-    n_rows = arr.shape[0]
-    dt = float(times[1] - times[0]) if len(times) > 1 else 1.0
-    extent = [times[0] - dt / 2, times[-1] + dt / 2, n_rows - 0.5, -0.5]
-    if display == "masked":
-        im = ax.imshow(np.ma.masked_where(~sig, arr), aspect="auto", origin="upper", extent=extent,
-                       interpolation="nearest", cmap=cmap, vmin=vmin, vmax=vmax, rasterized=True)
-    else:
-        im = ax.imshow(arr, aspect="auto", origin="upper", extent=extent, interpolation="nearest",
-                       cmap=cmap, vmin=vmin, vmax=vmax, rasterized=True)
-    if sig.any() and not sig.all():
-        ax.contour(times, np.arange(n_rows), sig.astype(float), levels=[0.5], colors="black", linewidths=0.4)
-    return im
 
 
 def colorbar(fig, rect_mm, im, ticks, title, W, H):
@@ -686,7 +672,7 @@ def draw_map(fig, rect_mm, vec, marked, lab, cmap, lo, hi, info, sphere, W, H, r
     (x, y) rows from `_find_topomap_coords`, marks the channels the waveforms average. `marker`: "dots" or "stars".
     Returns the image."""
     tax = fig.add_axes([rect_mm[0] / W, rect_mm[1] / H, rect_mm[2] / W, rect_mm[3] / H])
-    im, _ = mne.viz.plot_topomap(
+    im, _ = draw_topomap(
         vec, info, axes=tax, show=False, cmap=cmap, vlim=(lo, hi),
         contours=np.linspace(lo, hi, ep.TOPO["contours"] + 1), sensors=False,
         extrapolate=ep.TOPO["extrapolate"], image_interp=ep.TOPO["image_interp"], sphere=sphere,

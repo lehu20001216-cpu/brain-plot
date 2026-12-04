@@ -28,6 +28,8 @@ from functools import wraps
 from pathlib import Path
 from typing import Union
 
+from ._style import set_style, theme
+
 __version__ = "3.0.0"
 
 __all__ = [
@@ -36,6 +38,8 @@ __all__ = [
     "microstate", "tfr", "cluster", "source",
     "behavior", "erp_image", "compose",
     "check_env", "scripts_dir",
+    "set_style", "theme", "plot_erp_waveform", "plot_topomap", "plot_topomap_row",
+    "plot_butterfly", "plot_gfp", "plot_tfr", "plot_cluster_raster",
     "STATE_COLOURS", "TOPO", "common_sphere", "topomap", "segment",
     "state_colour", "to_info_order", "shared_vmax",
 ]
@@ -46,11 +50,28 @@ _SLIDE_EXPORTS = {
 }
 
 
+_RENDER_EXPORTS = {
+    "plot_erp_waveform": "waveform",
+    "plot_topomap": "topomap",
+    "plot_topomap_row": "topomap",
+    "plot_butterfly": "microstate",
+    "plot_gfp": "microstate",
+    "plot_tfr": "spectral",
+    "plot_cluster_raster": "spectral",
+}
+
+
 def __getattr__(name):
-    if name not in _SLIDE_EXPORTS:
+    module_name = _RENDER_EXPORTS.get(name)
+    if name in _SLIDE_EXPORTS:
+        from . import _slide_helpers
+        value = getattr(_slide_helpers, name)
+        globals()[name] = value
+        return value
+    if module_name is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from . import _slide_helpers
-    value = getattr(_slide_helpers, name)
+    from importlib import import_module
+    value = getattr(import_module(f"._render.{module_name}", package=__name__), name)
     globals()[name] = value
     return value
 

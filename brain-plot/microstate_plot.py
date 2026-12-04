@@ -22,6 +22,8 @@ from matplotlib.patches import FancyBboxPatch, Rectangle
 from scipy.optimize import linear_sum_assignment
 
 import erp_plot as ep
+from brainplot._house import BUTTERFLY_GFP, BUTTERFLY_TRACE, GFP_TRACE, MICROSTATE_TRACE
+from brainplot._render.microstate import draw_butterfly, draw_gfp
 from brainplot._slide_helpers import STATE_COLOURS, SOFT, merge_short, runs, segment, topomap
 
 REQUIRED = {"data", "conditions", "templates", "k"}
@@ -32,7 +34,7 @@ OPTIONAL = {"templates_source", "hatch", "figure", "blocks", "groups", "exclude"
             "rows", "state_labels", "compare_name", "match_threshold", "divider_after"} | ep.SLIDE_KEYS
 BLOCKS = {"topo": "topo", "butterfly": "butterfly", "gfp": "GFP", "ribbon": "ribbon"}  # block → file-name part
 IDENTITY_COLOURS = STATE_COLOURS + ["#B8860B", "#E75480", "#2E8B7A", "#6B4C9A", "#8B5A2B", "#5B8FF9"]
-TRACE = "#171b21"
+TRACE = MICROSTATE_TRACE
 MAP_MAX_MM = 22.0  # largest template map on the states figure
 SLIDE_MIN_PT = 5.5  # smallest house font here (map sub-labels, ribbon labels): slide scale = floor / this
 # rule MS10: default height_mm by stacked rows, template maps (topo) and time panels, chosen so that the panels keep
@@ -482,14 +484,14 @@ def plot_states(spec, data, info, meta, ms, sphere):
             for p, pw in zip(panels, widths):
                 ax = mm_axes(fig, W, H, xx, y0 + rib + (1.0 if rib else 0), pw, ph)
                 if p == "butterfly":
-                    ax.plot(t, x[:, w].T, color=TRACE, alpha=0.42, lw=0.28, zorder=2)
-                    ax.plot(t, gfp, color=TRACE, lw=1.0, zorder=3)
+                    draw_butterfly(ax, t, x[:, w], color=TRACE, **BUTTERFLY_TRACE)
+                    draw_gfp(ax, t, gfp, color=TRACE, **BUTTERFLY_GFP)
                     ax.set_ylim(-amp, amp)
                     ax.set_title(cell, fontsize=7, fontweight="bold", pad=2.5)  # rule MS7d: condition only, n in the caption
                     for b in bounds:
                         ax.axvline(b, color=SOFT, lw=0.5, ls=":", zorder=1)
                 else:
-                    ax.plot(t, gfp, color=TRACE, lw=0.8, zorder=3)
+                    draw_gfp(ax, t, gfp, color=TRACE, **GFP_TRACE)
                     for a, b, st in runs(lab):
                         xs, ys = under(t, gfp, a, b)
                         ax.fill_between(xs, 0, ys, color=col[st], lw=0, zorder=2)
