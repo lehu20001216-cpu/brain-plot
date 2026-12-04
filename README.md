@@ -130,6 +130,40 @@ Relative `data` and `templates` paths are taken from the spec file's folder. All
 [`brain-plot/references/spec.md`](brain-plot/references/spec.md); per-module guides in
 [`brain-plot/references/`](brain-plot/references/) (`tfr.md`, `cluster.md`, `source.md`, …).
 
+## Use it as a Python package (`import brainplot`)
+
+Install once into the environment your notebooks use (editable: `git pull` updates it, no reinstall):
+
+```bash
+cd brain-plot                       # the repository root
+pip install -e .                    # + pymatreader for EEGLAB .set: pip install -e ".[eeglab]"
+                                    # + pyvista for source maps:     pip install -e ".[source]"
+```
+
+Then, like `import mne`:
+
+```python
+import brainplot as bp
+
+bp.inspect("derivatives/epochs")                 # what is in the files (dict)
+bp.erp_explore("explore.json")                   # overview figures
+bp.erp_windows("spec.json")                      # candidate windows (list of dicts)
+pngs = bp.erp("spec.json")                       # the figure; returns the PNG paths
+bp.microstate({"data": "derivatives/evoked", "templates": "templates/k{k:02d}.npz", "k": 5,
+               "conditions": {"go": "Go", "nogo": "NoGo"}, "blocks": ["topo", "gfp", "ribbon"]})
+bp.tfr("tfr.json"); bp.cluster("cluster.json"); bp.source("source.json")
+bp.behavior("behavior.json"); bp.erp_image("erp_image.json"); bp.compose("figure.json")
+```
+
+Each function takes the same spec as the matching script, as a JSON path or a dict (relative paths in a dict are
+relative to the working directory), writes the same files, and shows the PNGs inline in Jupyter / VS Code
+notebooks (`show=False` to skip, `show=600` for the display width). Docstrings appear as hover hints in the editor.
+For notebook use the wrapper differs from the scripts in three ways: a spec problem raises `bp.BrainPlotError`
+instead of exiting, your matplotlib backend and `rcParams` are left as they were (your own mne/matplotlib plots look
+the same before and after), and `pyvista` is imported only by `bp.source`. The script modules themselves are
+available as `bp.erp_plot`, `bp.microstate_plot`, ... The drawing code is the same: the skill and the command-line
+scripts keep working unchanged.
+
 ## Input data
 
 - One MNE file per subject: `*-epo.fif` (Epochs; conditions are event names) or `*-ave.fif` (Evoked; conditions are
@@ -160,7 +194,8 @@ recently used, each can be tens of MB) makes later runs fast and is rebuilt when
   [`brain-plot/references/microstate.md`](brain-plot/references/microstate.md).
 - Tests on synthetic data, one per module: `python brain-plot/test/test_<module>.py` (`erp_plot`, `layout`,
   `microstate`, `tfr`, `cluster`, `source`; `test_layout` uses realistic density: 64 channels, 7 conditions, 3 groups;
-  each prints `OK`; tested with MNE 1.13 and matplotlib 3.10/3.11).
+  each prints `OK`; tested with MNE 1.13 and matplotlib 3.10/3.11). `test_brainplot_api.py` checks the
+  `import brainplot` wrapper.
 - A pre-commit hook runs the tests of the modules a commit touches: `git config core.hooksPath .githooks`.
 - `docs/`, `HANDOFF.md` and `research/` are the project's development notes and review history.
 

@@ -21,3 +21,5 @@ research/preview_gn_extensions.py
 
 # third-party figure images collected for surveys: local only (copyright)
 research/cluster-figures/figures/
+*.egg-info/
+build/

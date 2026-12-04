@@ -109,6 +109,37 @@ python brain-plot/source_plot.py plot source.json
 spec 里的相对路径（`data`、`templates`）按 spec 文件所在文件夹解析。全部字段见
 [`brain-plot/references/spec.md`](brain-plot/references/spec.md)。
 
+## 当 Python 包用（`import brainplot`）
+
+在 notebook 用的环境里装一次（可编辑安装：以后 `git pull` 就更新，不用重装）：
+
+```bash
+cd brain-plot                       # 仓库根目录
+pip install -e .                    # 读 EEGLAB .set 加 pymatreader：pip install -e ".[eeglab]"
+                                    # 画源定位图加 pyvista：        pip install -e ".[source]"
+```
+
+之后像 `import mne` 一样用：
+
+```python
+import brainplot as bp
+
+bp.inspect("derivatives/epochs")                 # 数据里有什么（返回 dict）
+bp.erp_explore("explore.json")                   # 总览图
+bp.erp_windows("spec.json")                      # 候选时间窗（返回 list）
+pngs = bp.erp("spec.json")                       # 出图，返回 PNG 路径
+bp.microstate({"data": "derivatives/evoked", "templates": "templates/k{k:02d}.npz", "k": 5,
+               "conditions": {"go": "Go", "nogo": "NoGo"}, "blocks": ["topo", "gfp", "ribbon"]})
+bp.tfr("tfr.json"); bp.cluster("cluster.json"); bp.source("source.json")
+bp.behavior("behavior.json"); bp.erp_image("erp_image.json"); bp.compose("figure.json")
+```
+
+每个函数吃的 spec 和对应脚本一样（JSON 路径或 dict；dict 里的相对路径按当前工作目录解析），写出的文件也一样，
+在 Jupyter / VS Code notebook 里直接显示 PNG（`show=False` 不显示，`show=600` 设显示宽度）。编辑器里悬停能看到函数说明。
+为了 notebook 好用，和直接跑脚本有三点不同：spec 有问题时抛 `bp.BrainPlotError` 而不是退出解释器；
+不改你的 matplotlib 后端和 `rcParams`（你自己的 mne/matplotlib 图前后一样）；`pyvista` 只在 `bp.source` 里才导入。
+底层脚本模块也能直接用：`bp.erp_plot`、`bp.microstate_plot` 等。画图逻辑没变，技能和命令行脚本照常可用。
+
 ## 输入数据
 
 - 每个被试一个 MNE 文件：`*-epo.fif`（条件 = 事件名）或 `*-ave.fif`（条件 = comment）。被试 ID 取文件名第一个
