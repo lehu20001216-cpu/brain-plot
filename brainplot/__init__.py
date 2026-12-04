@@ -40,6 +40,7 @@ __all__ = [
     "check_env", "scripts_dir",
     "set_style", "theme", "plot_erp_waveform", "plot_topomap", "plot_topomap_row",
     "plot_butterfly", "plot_gfp", "plot_tfr", "plot_cluster_raster",
+    "plot_microstate_templates", "plot_segmentation",
     "STATE_COLOURS", "TOPO", "common_sphere", "topomap", "segment",
     "state_colour", "to_info_order", "shared_vmax",
 ]
@@ -56,6 +57,8 @@ _RENDER_EXPORTS = {
     "plot_topomap_row": "topomap",
     "plot_butterfly": "microstate",
     "plot_gfp": "microstate",
+    "plot_microstate_templates": "states",
+    "plot_segmentation": "states",
     "plot_tfr": "spectral",
     "plot_cluster_raster": "spectral",
 }

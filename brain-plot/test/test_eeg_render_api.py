@@ -70,7 +70,8 @@ class EEGRenderAPITest(unittest.TestCase):
 
     def test_public_scope(self):
         names = {"plot_erp_waveform", "plot_topomap", "plot_topomap_row", "plot_butterfly",
-                 "plot_gfp", "plot_tfr", "plot_cluster_raster"}
+                 "plot_gfp", "plot_tfr", "plot_cluster_raster",
+                 "plot_microstate_templates", "plot_segmentation"}
         self.assertEqual({name for name in bp.__all__ if name.startswith("plot_")}, names)
         self.assertTrue(all(callable(getattr(bp, name)) for name in names))
         self.assertTrue(all(callable(getattr(bp, name)) for name in ("erp", "tfr", "cluster", "microstate", "source")))
