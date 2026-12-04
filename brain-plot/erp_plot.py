@@ -33,6 +33,14 @@ from matplotlib.ticker import MaxNLocator
 from scipy.ndimage import maximum_filter1d, minimum_filter1d
 from scipy.signal import find_peaks, peak_prominences, peak_widths
 
+# Keep the original CLI usable directly from an uninstalled checkout.
+_checkout = Path(__file__).resolve().parent.parent
+if (_checkout / "brainplot" / "_slide_helpers.py").is_file() and str(_checkout) not in sys.path:
+    sys.path.insert(0, str(_checkout))
+
+from brainplot import _slide_helpers
+from brainplot._slide_helpers import TOPO, common_sphere, interp_peak
+
 LOADER_VERSION = 5  # content hashes bind cached data to inputs and the loader implementation
 CACHE_KEEP = 6  # most recently used caches kept in brain_plot_<data>/.cache/ (each can be tens of MB; rule O1)
 FLAT_UV = 1e-6  # µV: a channel whose peak-to-peak range stays below this is flat (rule S10)
@@ -50,9 +58,6 @@ OPTIONAL = {"claim", "key_comparison", "time_locked_to", "reference", "kind", "g
             "height_mm", "cmap", "stats_note", "group_by", "linestyles", "error", "components", "channels", "layout",
             "flat_channels", "map_placement", "grid", "axes", "differences"} | {"slot", "deck_policy", "slide_in"}
 COMPONENT_KEYS = {"name", "channels", "tmin_ms", "tmax_ms"}  # + optional window_source (caption only)
-TOPO = dict(contours=8, extrapolate="head", image_interp="cubic")  # recorded in every caption; sphere: common_sphere()
-
-
 def excluded(spec):
     """Caption text for spec exclude: a list of IDs, or {ID: reason} with the reason optional."""
     ex = spec["exclude"]
@@ -157,11 +162,10 @@ def renderer(fig):
 
 
 def missing_glyphs(t):
-    """Characters of a text the resolved font cannot draw (2026-11-15: 晚期 in an Arial title came out as boxes).
+    """Characters missing from the primary resolved font (2026-11-15: 晚期 in an Arial title came out as boxes).
     Mathtext ($...$) is skipped: matplotlib draws it from its own math fonts."""
     s = t.get_text()
-    if "$" in s:
-        return []
+    s = re.sub(r"(?<!\\)\$.*?(?<!\\)\$", "", s)
     from matplotlib.font_manager import findfont, get_font
     cmap = get_font(findfont(t.get_fontproperties())).get_charmap()
     return sorted({c for c in s if not c.isspace() and ord(c) not in cmap})
@@ -183,7 +187,7 @@ def layout_issues(fig):
         if b.x0 < -0.5 or b.y0 < -0.5 or b.x1 > W + 0.5 or b.y1 > H + 0.5:
             out.append(f"text outside the canvas: {t.get_text()!r}")
         if missing := missing_glyphs(t):
-            out.append(f"glyphs missing from the font, drawn as boxes: {''.join(missing)!r} in {t.get_text()!r}")
+            out.append(f"glyphs missing from the primary font (fallback may render them): {''.join(missing)!r} in {t.get_text()!r}")
     for i, (t0, b0) in enumerate(boxes):
         for t1, b1 in boxes[i + 1:]:
             if b0.overlaps(b1):
@@ -254,10 +258,13 @@ def read_spec(path):
     """Spec JSON; relative `data`, `templates`, `subjects_dir`, `src` and `bem` paths are taken relative to the spec file's folder."""
     path = Path(path)
     original = path.read_bytes()
-    spec = SourceSpec(json.loads(original.decode("utf-8-sig")))
+    payload = json.loads(original.decode("utf-8-sig"))
+    if not isinstance(payload, dict):
+        die("spec must contain a JSON object")
+    spec = SourceSpec(payload)
     spec.source_path = str(path.resolve())
     spec.source_sha256 = hashlib.sha256(original).hexdigest()
-    for k in ("data", "templates", "subjects_dir", "src", "bem"):
+    for k in ("data", "templates", "subjects_dir", "src", "bem", "deck_policy"):
         if isinstance(spec.get(k), str) and not Path(spec[k]).is_absolute():
             spec[k] = str((path.parent / spec[k]).resolve())
     return spec
@@ -685,24 +692,31 @@ def file_stamp(f):
     return stamp
 
 
+def input_proof(spec):
+    """Validate tracked spec inputs and capture the producer code for a receipt."""
+    proof = provenance.capture([Path(__file__), Path(provenance.__file__), Path(_slide_helpers.__file__)])
+    if hasattr(spec, "source_path"):
+        if provenance.digest(spec.source_path) != spec.source_sha256:
+            die("spec changed after reading; reload it before drawing")
+        proof[spec.source_path] = spec.source_sha256
+    if hasattr(spec, "deck_policy_path"):
+        proof[spec.deck_policy_path] = spec.deck_policy_sha256
+    return proof
+
+
 def load(spec):
     """Validated arrays per group: (n_subj, n_cond, n_ch, n_t) in µV; cache keyed on the exact input files."""
     groups, groups_all = select_files(spec)
     conds = list(spec["conditions"])
     files = [p for fs in groups.values() for f in fs for p in unit_files(f)]
     stamp = [file_stamp(f) for f in files]
-    proof = {str(Path(st[0]).resolve()): st[3] for st in stamp}
-    proof.update(provenance.capture([Path(__file__), Path(provenance.__file__)]))
-    for f in files:
-        fdt = Path(f).with_suffix(".fdt")
-        if Path(f).suffix.lower() == ".set" and fdt.is_file():
-            proof.update(provenance.capture([fdt]))
-    if hasattr(spec, "source_path"):
-        if provenance.digest(spec.source_path) != spec.source_sha256:
-            die("spec changed after reading; reload it before drawing")
-        proof[spec.source_path] = spec.source_sha256
-
-    key = json.dumps([LOADER_VERSION, list(groups), groups_all, stamp, conds, spec.get("query"), proof], sort_keys=True)
+    proof = input_proof(spec)
+    for record in stamp:
+        path = Path(record[0])
+        proof[str(path.resolve())] = record[3]
+        if len(record) > 4:
+            proof[str(path.with_suffix(".fdt").resolve())] = record[6]
+    key = json.dumps([LOADER_VERSION, list(groups), groups_all, stamp, conds, spec.get("query")], sort_keys=True)
     cache = out_root(spec) / ".cache" / (hashlib.md5(key.encode()).hexdigest() + ".npz")
     if cache.exists():
         cache.touch()  # most recently used: kept by prune_cache()
@@ -738,8 +752,8 @@ def load(spec):
                 conditions_all=available_conditions(spec, next(iter(groups.values()))[0]))
     flat_check(spec, data, info.ch_names, meta)
     cache.parent.mkdir(parents=True, exist_ok=True)
-    meta["provenance_inputs"] = proof
     np.savez(cache, times=times, meta=json.dumps(meta), **data)
+    meta["provenance_inputs"] = proof
     prune_cache(cache.parent)
     return data, times, info, meta
 
@@ -1138,19 +1152,41 @@ def slide_setup(spec, min_pt):
     (spec, None); the returned spec carries the drawing canvas in width_mm / height_mm."""
     if not SLIDE_KEYS & spec.keys():
         return spec, None
+    source = None
     if "slide_in" in spec:
-        (w, h), floor = spec["slide_in"], SLIDE_FLOOR_PT
+        if {"slot", "deck_policy"} & spec.keys():
+            die("slide_in cannot be combined with slot or deck_policy")
+        size = spec["slide_in"]
+        if not isinstance(size, (list, tuple)) or len(size) != 2:
+            die("slide_in must be [width, height] in inches")
+        w, h = size
+        floor = SLIDE_FLOOR_PT
     elif {"slot", "deck_policy"} <= spec.keys():
-        pol = json.loads(Path(spec["deck_policy"]).read_text(encoding="utf8"))
-        if spec["slot"] not in pol["slots"]:
-            die(f"slot {spec['slot']!r} not in {spec['deck_policy']}: {sorted(pol['slots'])}")
-        box = pol["slots"][spec["slot"]]
-        w, h, floor = box["w"], box["h"], float(pol["fonts"]["min_fig_pt"])
+        try:
+            path = Path(spec["deck_policy"]).resolve()
+            original = path.read_bytes()
+            policy = json.loads(original.decode("utf-8-sig"))
+            slots = policy["slots"]
+            slot = spec["slot"]
+            if not isinstance(slots, dict) or not isinstance(slot, str) or slot not in slots:
+                die(f"slot {slot!r} is not defined in deck_policy")
+            box = slots[slot]
+            w, h, floor = box["w"], box["h"], policy["fonts"]["min_fig_pt"]
+        except (KeyError, OSError, TypeError, ValueError) as exc:
+            die(f"invalid deck_policy: {exc}")
+        source = (str(path), hashlib.sha256(original).hexdigest())
     else:
         die("slide mode needs slot + deck_policy, or slide_in [w, h] in inches")
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v) and v > 0
+               for v in (w, h, floor)):
+        die("slide sizes and deck_policy fonts.min_fig_pt must be finite positive numbers")
     s = floor / min_pt
     slide = dict(scale=s, size_in=[w, h], floor_pt=floor, drawn_mm=[w * 25.4 / s, h * 25.4 / s])
-    spec = copy.copy(spec)  # keeps SourceSpec's source path and digest
+    if not all(np.isfinite(v) and v > 0 for v in (s, *slide["drawn_mm"])):
+        die("slide dimensions are out of range")
+    spec = copy.copy(spec) if isinstance(spec, SourceSpec) else SourceSpec(spec)
+    if source is not None:
+        spec.deck_policy_path, spec.deck_policy_sha256 = source
     spec.update(width_mm=slide["drawn_mm"][0], height_mm=slide["drawn_mm"][1])
     return spec, slide
 
@@ -1330,26 +1366,6 @@ def single_panel_corner(firsts, ylims, windows, x, lo, hi, size):
     if max(high, low) == -np.inf:
         die("one waveform panel: a gray band reaches into the legend's strip at the right; add a panel or change xlim_ms")
     return "high" if high >= low else "low"
-
-
-def common_sphere(info):
-    """One explicit head sphere (x, y, z, r in m) for every map: MNE's default origin, radius = 1.01 × the outermost
-    projected electrode (MNE clips the image at that radius), so the coloured disc never extends beyond the drawn
-    head. (A sphere fitted to the electrodes moved the origin up ~4 cm and pushed electrodes outside the outline.)"""
-    from mne.channels.layout import _find_topomap_coords
-    pos = _find_topomap_coords(info, picks=np.arange(len(info.ch_names)), sphere=np.array([0, 0, 0, 0.095]))
-    return [0.0, 0.0, 0.0, max(0.095, float(np.linalg.norm(pos, axis=1).max()) * 1.01)]
-
-
-def interp_peak(vec, info, sphere, image_interp=None):
-    """Largest |value| of the interpolated topomap image; cubic interpolation can overshoot the sensor values."""
-    fig, ax = plt.subplots()
-    im, _ = mne.viz.plot_topomap(vec, info, axes=ax, show=False, contours=0, sensors=False,
-                                 extrapolate=TOPO["extrapolate"], image_interp=image_interp or TOPO["image_interp"],
-                                 sphere=sphere)
-    a = im.get_array()
-    plt.close(fig)
-    return float(np.ma.abs(a).max()) if np.ma.count(a) else 0.0
 
 
 def obstacles_of(fig):
@@ -2326,7 +2342,8 @@ def topo_table(spec, data, conds, labels, comps, info, ms, sphere, facet, out):
     topo_wspace = float(spec.get("topo_wspace", 0.35))
     topo_hspace = float(spec.get("topo_hspace", 0.10))
     left_mm = float(spec.get("topo_left_mm", 18.0))
-    top_mm = float(spec.get("topo_top_mm", 10.0))
+    # Leave room between the 8 pt figure heading and two-line column labels.
+    top_mm = float(spec.get("topo_top_mm", 12.0))
     bottom_mm = float(spec.get("topo_bottom_mm", 6.0))
     bar_mm = 6.0 if per_comp else 0.0  # horizontal bar (1.2 mm, 1.5 mm below the maps) + its tick labels
 

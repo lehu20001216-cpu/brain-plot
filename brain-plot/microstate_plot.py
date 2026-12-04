@@ -22,6 +22,7 @@ from matplotlib.patches import FancyBboxPatch, Rectangle
 from scipy.optimize import linear_sum_assignment
 
 import erp_plot as ep
+from brainplot._slide_helpers import STATE_COLOURS, SOFT, merge_short, runs, segment, topomap
 
 REQUIRED = {"data", "conditions", "templates", "k"}
 REQUIRED_COMPARE = {"data", "rows", "k"}
@@ -30,10 +31,8 @@ OPTIONAL = {"templates_source", "hatch", "figure", "blocks", "groups", "exclude"
             "group_labels", "amp_uv", "gfp_max_uv",
             "rows", "state_labels", "compare_name", "match_threshold", "divider_after"} | ep.SLIDE_KEYS
 BLOCKS = {"topo": "topo", "butterfly": "butterfly", "gfp": "GFP", "ribbon": "ribbon"}  # block → file-name part
-STATE_COLOURS = ["#00468B", "#ED0000", "#42B540", "#0099B4", "#925E9F", "#FDAF91", "#AD002A", "#7A8A8A", "#1B1919",
-                 "#D4A017"]  # rule MS5: the reference palette, by display number
 IDENTITY_COLOURS = STATE_COLOURS + ["#B8860B", "#E75480", "#2E8B7A", "#6B4C9A", "#8B5A2B", "#5B8FF9"]
-TRACE, SOFT = "#171b21", "#5a626d"
+TRACE = "#171b21"
 MAP_MAX_MM = 22.0  # largest template map on the states figure
 SLIDE_MIN_PT = 5.5  # smallest house font here (map sub-labels, ribbon labels): slide scale = floor / this
 # rule MS10: default height_mm by stacked rows, template maps (topo) and time panels, chosen so that the panels keep
@@ -105,6 +104,11 @@ def check(spec):
         if (not isinstance(vl, list) or not vl
                 or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi for v in vl)):
             ep.die("vlines_ms: a list of times (ms) inside window_ms")
+    for key in ("amp_uv", "gfp_max_uv"):
+        if key in spec:
+            val = spec[key]
+            if not isinstance(val, (int, float)) or isinstance(val, bool) or not np.isfinite(val) or val <= 0:
+                ep.die(f"{key} must be a finite positive amplitude in µV")
     gl = spec.get("group_labels")
     if gl is not None and (not isinstance(gl, dict) or not all(isinstance(k, str) and isinstance(v, str) and v for k, v in gl.items())):
         ep.die('group_labels: {"<group folder>": "<label shown on the figure>"}')
@@ -235,43 +239,6 @@ def state_identity(spec, k, spans=None):
     return dict(names=names, order=order, colors=colors, source=source, numbered=ids is not None)
 
 
-def runs(lab):
-    """(start, stop, state) of each run of equal labels."""
-    edges = np.flatnonzero(np.diff(lab)) + 1
-    starts, stops = np.r_[0, edges], np.r_[edges, len(lab)]
-    return [(int(a), int(b), int(lab[a])) for a, b in zip(starts, stops)]
-
-
-def merge_short(lab, sim, min_samples):
-    """Runs shorter than min_samples take the adjacent state that fits them better (shortest-first)."""
-    lab = lab.copy()
-    if min_samples <= 1:
-        return lab
-    while True:
-        rs = runs(lab)
-        if len(rs) <= 1:
-            break
-        short = [(b - a, i, a, b) for i, (a, b, _) in enumerate(rs) if b - a < min_samples]
-        if not short:
-            break
-        short.sort(key=lambda item: (item[0], item[2]))
-        _, i, a, b = short[0]
-        nb = [rs[j][2] for j in (i - 1, i + 1) if 0 <= j < len(rs)]
-        if not nb:
-            break
-        lab[a:b] = max(nb, key=lambda t: float(sim[a:b, t].mean()))
-    return lab
-
-
-def segment(x, centers, sfreq, min_ms, sensitive):
-    """x: channels × samples (µV). Label = best template per sample after average reference and unit norm."""
-    u = x.T - x.T.mean(1, keepdims=True)
-    u = u / np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-12)
-    sim = u @ centers.T
-    sim = sim if sensitive else np.abs(sim)
-    return merge_short(sim.argmax(1), sim, max(1, int(round(min_ms / 1000 * sfreq))))
-
-
 def longest_runs(labels, ms, k):
     """Per cell: state → (onset, offset) ms of its longest run, as drawn: edges() (half-way between samples, rule MS2)."""
     out = {}
@@ -293,14 +260,30 @@ def display_order(spans, k):
     return sorted(range(k), key=middle)
 
 
+def _group_names(spec, groups, known_groups=None):
+    """Display labels do not change the raw group names accepted by a grid."""
+    aliases = spec.get("group_labels") or {}
+    unseen = set(aliases) - set(known_groups or groups)
+    if unseen:
+        ep.die(f"group_labels contains unknown groups: {sorted(unseen)}")
+    labels = {group: aliases.get(group, group) for group in groups}
+    if len(set(labels.values())) != len(labels):
+        ep.die("group_labels must give a distinct display name to every selected group")
+    return labels
+
+
 def cells_of(spec, data, meta):
     """Rows of the figure: subject-equal grand average per condition (or per condition × group)."""
     conds, groups = list(spec["conditions"]), list(data)
+    names = _group_names(spec, groups, meta.get("groups_all"))
     cells = {}
     for i, c in enumerate(conds):
         if spec.get("per_group"):
             for g in groups:
-                cells[f"{spec['conditions'][c]} · {spec.get('group_labels', {}).get(g, g)}"] = (data[g][:, i].mean(0), len(meta["ids"][g]))
+                label = f"{spec['conditions'][c]} · {names[g]}"
+                if label in cells:
+                    ep.die(f"duplicate condition/group display label: {label!r}")
+                cells[label] = (data[g][:, i].mean(0), len(meta["ids"][g]))
         else:
             x = np.concatenate([data[g][:, i] for g in groups])
             cells[spec["conditions"][c]] = (x.mean(0), len(x))
@@ -331,28 +314,6 @@ def spans_text(values):
 def mm_axes(fig, W, H, x, y, w, h):
     """Axes placed in millimetres from the lower-left corner (rule T6: fixed physical layout)."""
     return fig.add_axes([x / W, y / H, w / W, h / H])
-
-
-def topomap(ax, vec, info, sphere, vmax, colour, label="", sub="", cmap="RdBu_r", label_pt=7.0, sub_pt=5.5,
-            frame_lw=1.2):
-    """One template map in the house style on an existing axes: cubic, head extrapolation, the common sphere, a
-    shared ±vmax, no electrode marks, a rounded frame in the state colour. Sizes default to paper; the slide-native
-    drawers (jyu-ppt fig_kit) pass their own."""
-    mne.viz.plot_topomap(vec, info, axes=ax, show=False, cmap=cmap, vlim=(-vmax, vmax), contours=4, sensors=False,
-                         extrapolate=ep.TOPO["extrapolate"], image_interp=ep.TOPO["image_interp"],
-                         sphere=sphere)  # no electrode marks; MNE's default 0.5-pt contours, negative dashed
-    x0, x1, y0, y1 = *ax.get_xlim(), *ax.get_ylim()
-    ax.set_xlim(x0 - 0.08 * (x1 - x0), x1 + 0.08 * (x1 - x0))
-    ax.set_ylim(y0 - 0.08 * (y1 - y0), y1 + 0.08 * (y1 - y0))
-    ax.add_patch(FancyBboxPatch((0, 0), 1, 1, boxstyle="round,pad=0,rounding_size=0.08", transform=ax.transAxes,
-                                fill=False, ec=colour, lw=frame_lw, clip_on=False))
-    if label:
-        ax.text(0.5, 1.04, label, transform=ax.transAxes, ha="center", va="bottom", fontsize=label_pt,
-                fontweight="bold", color=colour)
-    if sub:
-        ax.text(0.5, -0.05, sub, transform=ax.transAxes, ha="center", va="top", fontsize=sub_pt, color=SOFT,
-                linespacing=1.15)
-    return ax
 
 
 def framed_map(fig, W, H, x, y, s, vec, info, sphere, vmax, colour, label, sub, cmap):
@@ -422,10 +383,13 @@ def plot_states(spec, data, info, meta, ms, sphere):
     names = list(cells)
     if spec.get("grid"):  # rule MS9: the user's rows × columns of conditions (e.g. a 2 × 3 design)
         if spec.get("per_group"):
-            grid = [[f"{spec['conditions'][c.split('/')[0]]} · {spec.get('group_labels', {}).get(c.split('/')[1], c.split('/')[1])}" for c in row] for row in spec["grid"]]
-            mapped = sum(grid, [])
-            if len(mapped) != len(cells) or set(mapped) != set(cells):
+            raw = [tuple(cell.split("/")) for row in spec["grid"] for cell in row]
+            expected = {(condition, group) for condition in spec["conditions"] for group in data}
+            if len(raw) != len(expected) or set(raw) != expected:
                 ep.die(f'grid with per_group: cells "<condition key>/<group>", every condition × group exactly once — rule MS9 (groups: {list(data)})')
+            aliases = _group_names(spec, list(data), meta.get("groups_all"))
+            grid = [[f"{spec['conditions'][c]} · {aliases[g]}" for c, g in map(lambda x: x.split("/"), row)]
+                    for row in spec["grid"]]
         else:
             grid = [[spec["conditions"][c] for c in row] for row in spec["grid"]]
     elif len(names) <= 2:
@@ -728,6 +692,7 @@ def load_info_only(data_path):
     )
     if fif is None:
         ep.die(f"no MNE .fif file found under {p} for electrode positions")
+    proof = ep.provenance.capture([fif])
     if fif.name.endswith("-ave.fif"):
         inst = mne.read_evokeds(fif, verbose="error")[0]
     elif fif.name.endswith("-epo.fif"):
@@ -739,7 +704,8 @@ def load_info_only(data_path):
             inst = mne.read_epochs(fif, preload=False, verbose="error")
     info = inst.copy().pick("eeg").info
     meta = dict(inputs=[[str(fif), fif.stat().st_size, fif.stat().st_mtime_ns]],
-                ids={}, nave={}, contract=dict(montage_source=str(fif), n_channels=len(info.ch_names)))
+                ids={}, nave={}, contract=dict(montage_source=str(fif), n_channels=len(info.ch_names)),
+                provenance_inputs=proof)
     return info, meta
 
 
@@ -930,6 +896,9 @@ def plot(spec):
     fig_type = spec.get("figure", "states")
     if fig_type == "compare":
         info, meta = load_info_only(spec["data"])
+        meta["provenance_inputs"].update(ep.input_proof(spec))
+        meta["provenance_inputs"].update(ep.provenance.capture(
+            [Path(__file__), *(Path(row["templates"]) for row in spec["rows"])]))
         sphere = ep.common_sphere(info)
         fig, stem, paths, facts = plot_compare(spec, info, sphere)
     else:
