@@ -132,7 +132,7 @@ Relative `data` and `templates` paths are taken from the spec file's folder. All
 
 ## Use it as a Python package (`import brainplot`)
 
-Install once into the environment your notebooks use (editable: `git pull` updates it, no reinstall):
+Install once into the environment your notebooks use (editable: Python edits are live; reinstall after dependency changes):
 
 ```bash
 cd brain-plot                       # the repository root
@@ -155,14 +155,21 @@ bp.tfr("tfr.json"); bp.cluster("cluster.json"); bp.source("source.json")
 bp.behavior("behavior.json"); bp.erp_image("erp_image.json"); bp.compose("figure.json")
 ```
 
-Each function takes the same spec as the matching script, as a JSON path or a dict (relative paths in a dict are
-relative to the working directory), writes the same files, and shows the PNGs inline in Jupyter / VS Code
-notebooks (`show=False` to skip, `show=600` for the display width). Docstrings appear as hover hints in the editor.
-For notebook use the wrapper differs from the scripts in three ways: a spec problem raises `bp.BrainPlotError`
-instead of exiting, your matplotlib backend and `rcParams` are left as they were (your own mne/matplotlib plots look
-the same before and after), and `pyvista` is imported only by `bp.source`. The script modules themselves are
-available as `bp.erp_plot`, `bp.microstate_plot`, ... The drawing code is the same: the skill and the command-line
-scripts keep working unchanged.
+Plot functions take a JSON path (relative paths are resolved as in the corresponding CLI) or a
+JSON-compatible dict (relative to the current working directory). They write the usual output files,
+return absolute PNG paths, and preview them in Jupyter / VS Code (`show=False` disables the preview;
+`show=600` sets its width). Use `python -m pip` from the conda or other environment chosen as the kernel.
+
+Each call runs the original scripts in a separate Python process. The notebook's backend, rcParams,
+and open figures stay untouched. Input, dependency, and rendering errors raise `bp.BrainPlotError`;
+a user interrupt still interrupts execution. For advanced access to the scripts, use the original CLI
+or call `bp.scripts_dir()` to locate them. Do not use the installed scripts as in-process library modules.
+
+Optional installs: `.[eeglab]` for epoched EEGLAB, `.[source]` for PyVista (provide local fsaverage
+separately), `.[neuro]` for NIfTI/surface panels and `.[excel]` for Excel tables. A source FIF can be
+passed by path; in-memory MNE source inputs are round-tripped through temporary FIF files. Use the
+original forward solution, since MNE FIF stores the original orientations. Only pass trusted specs,
+data and cache files. The original CLI and skill usage are unchanged.
 
 ## Input data
 
@@ -195,7 +202,7 @@ recently used, each can be tens of MB) makes later runs fast and is rebuilt when
 - Tests on synthetic data, one per module: `python brain-plot/test/test_<module>.py` (`erp_plot`, `layout`,
   `microstate`, `tfr`, `cluster`, `source`; `test_layout` uses realistic density: 64 channels, 7 conditions, 3 groups;
   each prints `OK`; tested with MNE 1.13 and matplotlib 3.10/3.11). `test_brainplot_api.py` checks the
-  `import brainplot` wrapper.
+  installed API; run it after `python examples/make_demo_data.py` (drawing tests are not silently skipped).
 - A pre-commit hook runs the tests of the modules a commit touches: `git config core.hooksPath .githooks`.
 - `docs/`, `HANDOFF.md` and `research/` are the project's development notes and review history.
 

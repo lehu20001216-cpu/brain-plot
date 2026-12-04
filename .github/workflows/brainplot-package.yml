@@ -1,0 +1,60 @@
+name: brainplot package smoke tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - python: '3.10'
+            lower: true
+          - python: '3.12'
+            lower: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Choose documented minimum stack
+        if: matrix.lower
+        run: python -m pip install mne==1.7.0 matplotlib==3.8.4 numpy==1.23.5 scipy==1.9.3 pandas==1.5.3
+      - run: python -m pip install -e .
+      - run: python -m pip check
+      - run: python examples/make_demo_data.py
+      - name: Run installed API outside the repository
+        working-directory: ${{ runner.temp }}
+        run: python "$GITHUB_WORKSPACE/brain-plot/test/test_brainplot_api.py"
+      - name: Verify the regular wheel without editable fallback
+        if: ${{ !matrix.lower }}
+        run: |
+          python -m pip wheel --no-deps . -w "$RUNNER_TEMP/wheels"
+          python -m pip uninstall -y brainplot
+          python -m pip install --no-deps "$RUNNER_TEMP"/wheels/*.whl
+          cd "$RUNNER_TEMP"
+          python "$GITHUB_WORKSPACE/brain-plot/test/test_brainplot_api.py"
+      - run: python brain-plot/erp_plot.py inspect examples/demo_data
+  windows-conda:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          activate-environment: brainplot-check
+          python-version: '3.12'
+          auto-activate-base: false
+      - run: python -m pip install -e .
+      - run: python -m pip check
+      - run: python examples/make_demo_data.py
+      - name: Run installed API outside the repository
+        run: |
+          script="$(pwd)/brain-plot/test/test_brainplot_api.py"
+          cd "$(mktemp -d)"
+          python "$script"

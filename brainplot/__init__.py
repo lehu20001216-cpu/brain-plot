@@ -12,25 +12,21 @@ It writes the usual PNG/SVG + ``_caption.md`` + ``_run.json`` files, shows the P
 from Jupyter / VS Code notebooks, and returns the list of PNG paths it wrote.
 
 This module is a thin wrapper: the drawing code lives unchanged in the ``brain-plot/`` scripts.
-Differences from running the scripts directly, all to make notebook use safe:
-
-* errors raise :class:`BrainPlotError` instead of exiting the interpreter;
-* importing does not switch your matplotlib backend to Agg, and the scripts' style changes
-  (``rcParams``) are undone after each call, so your own mne/matplotlib figures look as before;
-* heavy or optional dependencies (pyvista for source maps) load only when the function needs them.
+Each call runs the scripts in an isolated Python subprocess: the notebook's backend,
+existing figures and style are not touched. Routine failures raise BrainPlotError.
 """
 from __future__ import annotations
 
-import contextlib
-import copy
-import importlib
 import importlib.util
 import io
 import json
 import os
+import subprocess
 import sys
+import tempfile
+from functools import wraps
 from pathlib import Path
-from typing import Any, Union
+from typing import Union
 
 __version__ = "3.0.0"
 
@@ -48,13 +44,8 @@ Show = Union[bool, int]
 #: Display width (pixels) of figures shown inline in notebooks; the files on disk keep their full 600 dpi.
 SHOW_WIDTH = 800
 
-_MODULES = ("erp_plot", "microstate_plot", "tfr_plot", "cluster_plot", "source_plot", "brain_plot",
-            "behavior_plot", "erp_image_plot", "brain_style", "brain_qa", "brain_adapters", "grammar_plot",
-            "neuro_map_plot", "stats_plot", "conn_plot", "besa_to_run", "check_env")
-
-
 class BrainPlotError(RuntimeError):
-    """A spec or data problem that the brain-plot scripts refuse to draw (their ``ERROR: ...`` message)."""
+    """A brainplot input, rendering or environment error."""
 
 
 # ---------- locating and importing the scripts ----------
@@ -74,80 +65,72 @@ def scripts_dir() -> Path:
     raise BrainPlotError("cannot find the brain-plot scripts (erp_plot.py); reinstall with `pip install -e .`")
 
 
-def _module(name: str):
-    """Import one script as a module (the scripts import each other by bare name, so their folder goes on sys.path)."""
-    if name in sys.modules:
-        return sys.modules[name]
-    folder = str(scripts_dir())
-    if folder not in sys.path:
-        sys.path.insert(0, folder)
-    with _agg_backend():  # the scripts call matplotlib.use("Agg") at import; the notebook keeps its own backend
-        return importlib.import_module(name)
+def _public(func):
+    """Normalize routine errors without intercepting a user interrupt."""
+    @wraps(func)
+    def checked(*args, **kwargs):
+        try:
+            return func(*args, **kwargs)
+        except BrainPlotError:
+            raise
+        except Exception as exc:
+            raise BrainPlotError(f"{type(exc).__name__}: {exc}") from exc
+    return checked
 
 
-@contextlib.contextmanager
-def _agg_backend():
-    """Run on the Agg backend (the scripts measure text with Agg renderers), then restore the caller's backend."""
-    import matplotlib
-    import matplotlib.pyplot as plt
-    before = matplotlib.get_backend()
-    if before.lower() != "agg":
-        plt.switch_backend("agg")
-    try:
-        yield
-    finally:
-        if matplotlib.get_backend() != before:
-            plt.switch_backend(before)
+def _encode(obj):
+    if isinstance(obj, os.PathLike):
+        return os.fsdecode(obj)
+    raise TypeError(f"expected a JSON-compatible spec, got {type(obj).__name__}")
 
 
-def __getattr__(name: str):
-    """``bp.erp_plot``, ``bp.microstate_plot`` ...: the underlying script modules, for advanced use."""
-    if name in _MODULES:
-        return _module(name)
-    raise AttributeError(f"module 'brainplot' has no attribute {name!r}")
-
-
-# ---------- running a script function safely ----------
-def _load(spec: Spec, reader=None) -> tuple[dict, Path]:
-    """(spec dict, base folder). A path is read like the CLI does (relative data paths = relative to the JSON);
-    a dict is copied, and its relative paths are relative to the current working directory."""
-    if isinstance(spec, dict):
-        return copy.deepcopy(spec), Path.cwd()
-    path = Path(spec)
-    if not path.exists():
-        raise FileNotFoundError(f"spec file not found: {path}")
-    if reader is not None:
-        return reader(path), path.parent
-    return json.loads(path.read_text(encoding="utf8")), path.parent
-
-
-def _run(func, *args, **kwargs) -> tuple[Any, list[Path]]:
-    """Call a script function: SystemExit -> BrainPlotError, rcParams restored, PNG files written are collected."""
-    import matplotlib
-    from matplotlib.figure import Figure
-
-    written: list[Path] = []
-    original = Figure.savefig
-
-    def recording_savefig(self, fname, *a, **kw):
-        result = original(self, fname, *a, **kw)
-        if isinstance(fname, (str, os.PathLike)) and str(fname).lower().endswith(".png"):
-            written.append(Path(fname))
-        return result
-
-    Figure.savefig = recording_savefig
-    try:
-        with _agg_backend(), matplotlib.rc_context():
-            result = func(*args, **kwargs)
-    except SystemExit as e:
-        if e.code in (None, 0):
-            result = None
-        else:
-            raise BrainPlotError(str(e.code).removeprefix("ERROR: ")) from None
-    finally:
-        Figure.savefig = original
-    pngs = list(dict.fromkeys(p.resolve() for p in written if p.exists()))
-    return result, pngs
+def _worker(operation, spec=None, **options):
+    if spec is not None and not isinstance(spec, (dict, str, os.PathLike)):
+        raise BrainPlotError("spec must be a JSON path or a dict")
+    request = {"operation": operation, "spec": spec, "options": options}
+    with tempfile.TemporaryDirectory(prefix="brainplot-") as directory:
+        root = Path(directory)
+        if operation == "source":
+            for key, writer, suffix in (("src", "write_source_spaces", "-src.fif"),
+                                        ("bem", "write_bem_solution", "-bem-sol.fif"),
+                                        ("fwd", "write_forward_solution", "-fwd.fif")):
+                obj = options.get(key)
+                if obj is None or isinstance(obj, (str, os.PathLike)):
+                    continue
+                import mne
+                if key == "fwd":
+                    from mne.io.constants import FIFF
+                    original = obj.get("_orig_source_ori")
+                    if original != obj.get("source_ori") or (
+                        original == FIFF.FIFFV_MNE_FREE_ORI and obj.get("surf_ori")
+                    ):
+                        raise BrainPlotError(
+                            "converted forward solutions cannot be transferred losslessly; "
+                            "pass the original forward solution or its FIF path"
+                        )
+                path = root / ("custom" + suffix)
+                getattr(mne, writer)(path, obj, overwrite=True, verbose="error")
+                request.setdefault("source_files", {})[key] = str(path)
+                del options[key]
+        payload = json.dumps(request, ensure_ascii=False, default=_encode, allow_nan=False)
+        response = root / "result.json"
+        worker = Path(__file__).with_name("_worker.py").resolve()
+        proc = subprocess.run(
+            [sys.executable, "-I", "-X", "utf8", str(worker), str(scripts_dir()), str(response)],
+            input=payload, capture_output=True, encoding="utf-8", errors="replace", check=False,
+        )
+        if proc.stdout:
+            print(proc.stdout, end="")
+        if proc.returncode or not response.is_file():
+            detail = proc.stderr.strip().splitlines()
+            raise BrainPlotError(f"{operation} worker stopped (exit {proc.returncode})"
+                                 + (f": {detail[-1]}" if detail else ""))
+        result = json.loads(response.read_text(encoding="utf-8"))
+        if "error" in result:
+            raise BrainPlotError(result["error"])
+        if proc.stderr:
+            print(proc.stderr, end="", file=sys.stderr)
+        return result["result"]
 
 
 def _show(pngs: list[Path], show: Show) -> None:
@@ -174,21 +157,18 @@ def _show(pngs: list[Path], show: Show) -> None:
         display(Image(data=buf.getvalue(), format="png", width=width))
 
 
-def _plot(module: str, func: str, spec: Spec, show: Show, reader: str | None = None,
-          base_dir: bool = False, **extra) -> list[Path]:
-    mod = _module(module)
-    read = getattr(_module("microstate_plot" if reader == "microstate" else "erp_plot"),
-                   "read_microstate_spec" if reader == "microstate" else "read_spec") if reader else None
-    s, base = _load(spec, read)
-    kw = dict(extra)
-    if base_dir:
-        kw["base_dir"] = base
-    _, pngs = _run(getattr(mod, func), s, **kw)
+def _plot(operation: str, spec: Spec, show: Show, **options) -> list[Path]:
+    if not isinstance(show, (bool, int)) or (type(show) is int and show <= 0):
+        raise ValueError("show must be a bool or a positive integer width")
+    if spec is None:
+        raise ValueError("spec must be a JSON path or a dict")
+    pngs = [Path(p) for p in _worker(operation, spec, **options)]
     _show(pngs, show)
     return pngs
 
 
 # ---------- public API ----------
+@_public
 def erp(spec: Spec, show: Show = True) -> list[Path]:
     """ERP figures: waveforms + scalp topographies (``erp_plot.py plot``).
 
@@ -212,42 +192,35 @@ def erp(spec: Spec, show: Show = True) -> list[Path]:
     >>> bp.erp({"data": "derivatives/epochs", "conditions": {"go": "Go", "nogo": "NoGo"},
     ...         "components": [{"name": "N2", "tmin_ms": 200, "tmax_ms": 300, "channels": ["FCz", "Cz"]}]})
     """
-    return _plot("erp_plot", "plot", spec, show, reader="erp")
+    return _plot("erp", spec, show)
 
 
+@_public
 def erp_explore(spec: Spec, show: Show = True) -> list[Path]:
     """Overview before windows are chosen: 3 x 3 channel waveform grid and condition x component maps
     (``erp_plot.py explore``). Same spec as :func:`erp`. Returns the PNG paths."""
-    return _plot("erp_plot", "explore", spec, show, reader="erp")
+    return _plot("erp_explore", spec, show)
 
 
+@_public
 def erp_windows(spec: Spec) -> list[dict]:
     """Heuristic candidate component windows (``erp_plot.py windows``); prints the report and returns the
     candidates as a list of dicts. Suggestions only: you choose the final windows."""
-    mod = _module("erp_plot")
-    s, _ = _load(spec, mod.read_spec)
-    buf = io.StringIO()
-    try:
-        with contextlib.redirect_stdout(buf):
-            _run(mod.windows, s)
-    finally:
-        print(buf.getvalue(), end="")
-    for line in buf.getvalue().splitlines():
-        if line.startswith("WINDOWS_JSON "):
-            return json.loads(line[len("WINDOWS_JSON "):])
-    return []
+    if spec is None:
+        raise ValueError("spec must be a JSON path or a dict")
+    return _worker("erp_windows", spec)
 
 
+
+@_public
 def inspect(data_dir: str | os.PathLike) -> dict:
     """Facts about a data folder before writing a spec (``erp_plot.py inspect``): groups and subject counts,
     conditions and trial counts, channels, montage, time range, sampling rate, baseline, filter, metadata."""
-    mod = _module("erp_plot")
-    buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        _run(mod.inspect, str(data_dir))
-    return json.loads(buf.getvalue())
+    return _worker("inspect", Path(data_dir))
 
 
+
+@_public
 def microstate(spec: Spec, show: Show = True) -> list[Path]:
     """Microstate figures from saved templates (``microstate_plot.py plot``).
 
@@ -255,54 +228,55 @@ def microstate(spec: Spec, show: Show = True) -> list[Path]:
     "by-K" (one template row per K) or "compare" (same-K template rows). Draws only: templates are read,
     never re-fitted. Spec keys: ``brain-plot/references/microstate.md``. Returns the PNG paths.
     """
-    return _plot("microstate_plot", "plot", spec, show, reader="microstate")
+    return _plot("microstate", spec, show)
 
 
+@_public
 def tfr(spec: Spec, show: Show = True) -> list[Path]:
     """Time-frequency figures: power (dB) or ITC per condition over an ROI (``tfr_plot.py plot``).
     Spec keys: ``brain-plot/references/tfr.md``. Returns the PNG paths."""
-    return _plot("tfr_plot", "plot", spec, show, reader="erp")
+    return _plot("tfr", spec, show)
 
 
+@_public
 def cluster(spec: Spec, show: Show = True) -> list[Path]:
     """Figures of a saved cluster-permutation run (``cluster_plot.py plot``), ``layout`` "columns" or "waves".
     Computes no statistics. Spec keys: ``brain-plot/references/cluster.md``. Returns the PNG paths."""
-    return _plot("cluster_plot", "plot", spec, show, reader="erp")
+    return _plot("cluster", spec, show)
 
 
+@_public
 def source(spec: Spec, show: Show = True, subjects_dir=None, src=None, bem=None, fwd=None) -> list[Path]:
     """Source maps (dSPM / sLORETA / eLORETA on fsaverage) per window or time point (``source_plot.py plot``).
-    Needs ``pyvista`` (``pip install -e .[source]``). Precomputed ``src`` / ``bem`` / ``fwd`` can be passed
-    to skip recomputation. Spec keys: ``brain-plot/references/source.md``. Returns the PNG paths."""
-    return _plot("source_plot", "plot", spec, show, reader="erp",
+    Needs ``pyvista`` (``pip install -e ".[source]"``) and local fsaverage. Precomputed
+    ``src``, ``bem``, and ``fwd`` accept FIF paths or MNE objects (transported through temporary FIF files).
+    To preserve custom orientation, use MNE’s original forward solution; FIF stores that solution. Spec keys: ``brain-plot/references/source.md``. Returns the PNG paths."""
+    return _plot("source", spec, show,
                  subjects_dir=subjects_dir, src=src, bem=bem, fwd=fwd)
 
 
+@_public
 def behavior(spec: Spec, show: Show = True) -> list[Path]:
     """Behaviour figures from a table (raincloud, box, bar, line, density, correlation)
     (``behavior_plot.py plot``). Returns the PNG paths."""
-    return _plot("behavior_plot", "plot_behavior", spec, show, base_dir=True)
+    return _plot("behavior", spec, show)
 
 
+@_public
 def erp_image(spec: Spec, show: Show = True) -> list[Path]:
     """Single-trial ERP image (trials x time, optional sorting and bottom ERP) (``erp_image_plot.py plot``).
     Returns the PNG paths."""
-    return _plot("erp_image_plot", "plot_erp_image", spec, show, base_dir=True)
+    return _plot("erp_image", spec, show)
 
 
+@_public
 def compose(spec: Spec, show: Show = True) -> list[Path]:
     """Multi-panel figure from a Figure Contract v2.0 spec (``brain_plot.py plot``). The spec is validated
     first; problems raise :class:`BrainPlotError` listing every error. Returns the PNG paths."""
-    mod = _module("brain_plot")
-    s, base = _load(spec)
-    errs = mod.validate_contract(s, base_dir=base)
-    if errs:
-        raise BrainPlotError("invalid spec:\n  " + "\n  ".join(errs))
-    _, pngs = _run(mod.compose_figure, s, base_dir=base)
-    _show(pngs, show)
-    return pngs
+    return _plot("compose", spec, show)
 
 
+@_public
 def check_env() -> None:
-    """Print Python and package versions, font availability, and "OK" or what to install."""
-    _run(_module("check_env").main)
+    """Print Python and package versions, fonts and missing requirements."""
+    _worker("check_env")

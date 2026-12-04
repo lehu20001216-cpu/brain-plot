@@ -13,15 +13,17 @@ authors = [{ name = "kyrieove" }]
 dependencies = [
     "mne>=1.7",
     "matplotlib>=3.8",
-    "numpy",
-    "scipy",
-    "pandas",
+    "numpy>=1.23",
+    "scipy>=1.9",
+    "pandas>=1.5",
 ]
 
 [project.optional-dependencies]
 eeglab = ["pymatreader"]   # epoched EEGLAB .set input
 source = ["pyvista"]       # source maps (bp.source)
-all = ["pymatreader", "pyvista"]
+neuro = ["nibabel", "nilearn"]  # NIfTI / surface panels in compose
+excel = ["openpyxl", "xlrd"]  # .xlsx / .xlsm and legacy .xls tables
+all = ["pymatreader", "pyvista", "nibabel", "nilearn", "openpyxl", "xlrd"]
 
 [project.urls]
 Homepage = "https://github.com/kyrieove/brain-plot"

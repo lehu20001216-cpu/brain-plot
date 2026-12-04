@@ -111,7 +111,7 @@ spec 里的相对路径（`data`、`templates`）按 spec 文件所在文件夹�
 
 ## 当 Python 包用（`import brainplot`）
 
-在 notebook 用的环境里装一次（可编辑安装：以后 `git pull` 就更新，不用重装）：
+在 notebook 用的环境里装一次（可编辑安装：Python 代码修改即时生效，依赖变更后需重装）：
 
 ```bash
 cd brain-plot                       # 仓库根目录
@@ -134,11 +134,17 @@ bp.tfr("tfr.json"); bp.cluster("cluster.json"); bp.source("source.json")
 bp.behavior("behavior.json"); bp.erp_image("erp_image.json"); bp.compose("figure.json")
 ```
 
-每个函数吃的 spec 和对应脚本一样（JSON 路径或 dict；dict 里的相对路径按当前工作目录解析），写出的文件也一样，
-在 Jupyter / VS Code notebook 里直接显示 PNG（`show=False` 不显示，`show=600` 设显示宽度）。编辑器里悬停能看到函数说明。
-为了 notebook 好用，和直接跑脚本有三点不同：spec 有问题时抛 `bp.BrainPlotError` 而不是退出解释器；
-不改你的 matplotlib 后端和 `rcParams`（你自己的 mne/matplotlib 图前后一样）；`pyvista` 只在 `bp.source` 里才导入。
-底层脚本模块也能直接用：`bp.erp_plot`、`bp.microstate_plot` 等。画图逻辑没变，技能和命令行脚本照常可用。
+绘图函数接受 JSON 路径（相对路径按对应 CLI 规则解析）或与 JSON 兼容的 dict（相对当前工作目录解析）。
+输出文件与脚本相同，返回 PNG 绝对路径。在 Jupyter / VS Code 中可预览（`show=False` 不预览，`show=600` 指定宽度）。
+请在 Notebook 内核对应的 conda 或其他环境中用 `python -m pip` 安装。
+
+每次调用都在独立 Python 进程运行原脚本，不会更改 Notebook 的 matplotlib 后端、rcParams 或已打开的图。
+输入、依赖或绘图错误抛 `bp.BrainPlotError`，手动中断仍然生效。高级用法请用原命令行，或通过
+`bp.scripts_dir()` 找到脚本，不要在 Notebook 里直接 import 底层绘图脚本。原命令行和技能用法不变。
+
+可选安装：`.[eeglab]` 用于 EEGLAB，`.[source]` 用于 PyVista 源定位（另备本地 fsaverage），
+`.[neuro]` 用于 NIfTI／脑表面面板，`.[excel]` 用于 Excel。源定位的预计算输入可传 FIF 路径，
+也可传 MNE 对象（通过临时 FIF 往返；forward 请用原始解，FIF 保存原始方向）。只使用可信的 spec、数据和缓存。
 
 ## 输入数据
 
