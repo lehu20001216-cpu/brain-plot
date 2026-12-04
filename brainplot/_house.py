@@ -4,30 +4,80 @@ No pyplot, backend selection, or global style changes. The spec renderer
 keeps using the original options and geometry in milliseconds.
 """
 
+from functools import lru_cache
+from pathlib import Path
 import numpy as np
+from matplotlib import font_manager
 from matplotlib.ticker import MaxNLocator
 
 from ._slide_helpers import TOPO, common_sphere
 
-ERP_LINEWIDTH = 0.9
+MM = 1.0 / 25.4
+FONT_ORDER = ["Arial", "Helvetica", "Arimo", "Liberation Sans", "DejaVu Sans"]
+
+
+@lru_cache(maxsize=1)
+def register_bundled_fonts() -> tuple[str, ...]:
+    """Register bundled Apache/OFL Arimo TTFs so layout matches Arial on headless hosts."""
+    font_dir = Path(__file__).resolve().parent / "fonts"
+    loaded = []
+    if font_dir.is_dir():
+        for ttf in sorted(font_dir.glob("*.ttf")):
+            try:
+                font_manager.fontManager.addfont(str(ttf))
+                loaded.append(ttf.name)
+            except Exception:
+                pass
+    return tuple(loaded)
+
+
+ERP_LINEWIDTH = 1.0
+ERP_LINEWIDTH_LEGACY = 0.9
 ERP_BAND = dict(alpha=0.15, lw=0)
-ERP_WINDOW = dict(color="0.88", lw=0, zorder=0)
+ERP_WINDOW = dict(color="0.88", lw=0, zorder=0)  # legacy opaque band
+ERP_WINDOW_V4 = dict(color="0.72", alpha=0.15, lw=0, zorder=0)  # v4 translucent window
 ERP_CMAP = "RdBu_r"
 ERP_POLARITY = "negative_up"
 MICROSTATE_TRACE = "#171b21"
-BUTTERFLY_TRACE = dict(alpha=0.42, lw=0.28, zorder=2)
+BUTTERFLY_COLOR = "#3a4350"
+BUTTERFLY_TRACE = dict(alpha=0.45, lw=0.3, zorder=2)
+BUTTERFLY_TRACE_LEGACY = dict(alpha=0.42, lw=0.28, zorder=2)
 BUTTERFLY_GFP = dict(lw=1.0, zorder=3)
-GFP_TRACE = dict(lw=0.8, zorder=3)
+GFP_TRACE = dict(lw=1.0, zorder=3)
+GFP_TRACE_LEGACY = dict(lw=0.8, zorder=3)
 TFR_SHADING = "gouraud"
 TFR_HZ_TICKS = (4, 8, 13, 30)
-TFR_ZERO = dict(color="0.3", lw=0.4, ls=":", zorder=2)
+TFR_ZERO = dict(color="0.45", lw=0.5, ls="--", zorder=2)
+TFR_ZERO_LEGACY = dict(color="0.3", lw=0.4, ls=":", zorder=2)
 TFR_CMAP = {"power": "RdBu_r", "itc": "Reds"}
 CLUSTER_CMAP = {"signed": "RdBu_r", "F": "Reds"}
 
+# Canonical physical panel sizes (mm) shared between spec renderers and bp.plot_*
+PANEL_SIZE_MM: dict[str, tuple[float, float]] = {
+    "erp": (89.0, 60.0),
+    "topomap": (38.0, 38.0),
+    "topomap_row": (120.0, 42.0),
+    "butterfly": (89.0, 44.0),
+    "gfp": (89.0, 40.0),
+    "tfr": (89.0, 62.0),
+    "cluster": (89.0, 66.0),
+}
+
+WIDTH_PRESETS_MM: dict[str, float] = {
+    "nature-89": 89.0,
+    "nature-120": 120.0,
+    "nature-183": 183.0,
+    "cell-85": 85.0,
+    "cell-114": 114.0,
+    "cell-174": 174.0,
+}
+
 LANCET = ["#00468B", "#ED0000", "#42B540", "#0099B4", "#925E9F", "#FDAF91", "#AD002A"]  # ggsci Lancet, in order (user, 2026-09-30)
+# Reordered Lancet for microstates so K <= 4 avoids adjacent red (#ED0000) and green (#42B540)
+MS_LANCET = ["#00468B", "#ED0000", "#0099B4", "#925E9F", "#42B540", "#FDAF91", "#AD002A"]
 
 STYLE = {
-    "font.family": "sans-serif", "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
+    "font.family": "sans-serif", "font.sans-serif": FONT_ORDER,
     "font.size": 7, "axes.titlesize": 7, "axes.labelsize": 7, "xtick.labelsize": 6, "ytick.labelsize": 6,
     "legend.fontsize": 6, "legend.frameon": False, "axes.linewidth": 0.6, "xtick.major.width": 0.6,
     "ytick.major.width": 0.6, "xtick.major.size": 2.5, "ytick.major.size": 2.5, "lines.linewidth": 1.0,
@@ -81,14 +131,23 @@ def curve_points(ax):
 def on_curve(pts, bb):
     return bool(((pts[:, 0] > bb.x0) & (pts[:, 0] < bb.x1) & (pts[:, 1] > bb.y0) & (pts[:, 1] < bb.y1)).any())
 
+def _safe_renderer(fig):
+    """Obtain an agg-compatible renderer even when the figure uses an SVG/PDF canvas."""
+    get_r = getattr(fig.canvas, "get_renderer", None)
+    if callable(get_r):
+        fig.canvas.draw()
+        return get_r()
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    return FigureCanvasAgg(fig).get_renderer()
+
+
 def x_ticks(ax, fig, lo, hi, zero, *, scale=1, ms_labels=True, renderer=None, text_style=None):
     """x tick values (multiples of 200/100/50 ms in [lo, hi], 0 only if `zero`), their labels and label boxes; the step
     doubles until neighbouring labels keep a 3-pt gap."""
     span_ms = (hi - lo) * scale
     step = 200 if span_ms >= 600 else 100 if span_ms >= 300 else 50
     if renderer is None:
-        fig.canvas.draw()
-        renderer = fig.canvas.get_renderer()
+        renderer = _safe_renderer(fig)
     pt = fig.dpi / 72
     text_style = text_style or {}
     while True:
@@ -130,7 +189,7 @@ def cross_axes(ax, fig, lo, hi, ylim, negative_up, x, low_env, high_env, *,
     inv = ax.transData.inverted()
     pt = fig.dpi / 72  # display pixels per point
     if live:
-        renderer = fig.canvas.get_renderer()
+        renderer = _safe_renderer(fig)
     ax.set_xticks(xt, [])
     ax.annotate("ms" if ms_labels else "s", (hi, 0), xytext=(3, 0), textcoords="offset points", fontsize=6, ha="left", va="center",
                 annotation_clip=False, **text_style)  # unit at the end of the x-axis, like µV at the top of the y-axis
@@ -232,4 +291,45 @@ def legend_room(series, x, lo, hi, ylim, width, windows, axis_frac):
 
 def comp_overlaps(a, b):
     return a[0] < b[1] and a[1] > b[0]
+
+
+def journal_l_axes(
+    ax, fig, lo, hi, ylim, negative_up, *,
+    scale=1, ms_labels=True, renderer=None, text_style=None,
+    show_xlabel=True, show_ylabel=True, polarity_note=True, ink="black",
+):
+    """V4 default journal L-shaped axes: left+bottom spines outward, 0.5 pt grey zero refs."""
+    text_style = text_style or {}
+    ax.set_xlim(lo, hi)
+    ax.set_ylim(*(ylim[::-1] if negative_up else ylim))
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_visible(True)
+        ax.spines[side].set_position(("outward", 0))
+        ax.spines[side].set_linewidth(STYLE["axes.linewidth"])
+        ax.spines[side].set_edgecolor(ink)
+    ax.tick_params(axis="both", which="both", direction="out", length=2.5,
+                   width=STYLE["axes.linewidth"], colors=ink, pad=2.5)
+    ax.axhline(0.0, color="0.65", lw=0.5, ls="-", zorder=1)
+    if lo <= 0 <= hi:
+        ax.axvline(0.0, color="0.65", lw=0.5, ls="--", zorder=1)
+    xt, labs, _ = x_ticks(ax, fig, lo, hi, zero=True, scale=scale, ms_labels=ms_labels,
+                          renderer=renderer, text_style=text_style)
+    ax.set_xticks(xt, labs if show_xlabel else [])
+    height_pt = ax.get_window_extent(renderer or _safe_renderer(fig)).height * 72 / fig.dpi
+    yt, _, _ = nice_ticks(ylim, height_pt)
+    if 0.0 not in yt and ylim[0] <= 0.0 <= ylim[1]:
+        yt = sorted(yt + [0.0])
+    ax.set_yticks(yt, [f"{v:g}".replace("-", "−") for v in yt] if show_ylabel else [])
+    if show_xlabel:
+        ax.set_xlabel("Time (ms)" if ms_labels else "Time (s)", fontsize=STYLE["axes.labelsize"], color=ink)
+    else:
+        ax.set_xlabel("")
+    if show_ylabel:
+        y_txt = "Amplitude (µV)" if negative_up or not polarity_note else "Amplitude (µV, + up)"
+        ax.set_ylabel(y_txt, fontsize=STYLE["axes.labelsize"], color=ink)
+    else:
+        ax.set_ylabel("")
+
 

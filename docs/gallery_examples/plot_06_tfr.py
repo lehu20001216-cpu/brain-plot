@@ -19,9 +19,9 @@ theta = 3.2 * np.exp(-0.5 * (((t - 0.16) / 0.09) ** 2 + ((f - 6) / 2.1) ** 2))
 alpha = 2.8 * np.exp(-0.5 * (((t - 0.34) / 0.12) ** 2 + ((f - 11) / 2.9) ** 2))
 power_db = theta - alpha
 
-fig, (ax, cax) = plt.subplots(
-    1, 2, figsize=(6.3, 3.05), width_ratios=(1, 0.045), layout="constrained",
-)
-bp.plot_tfr(power_db, times=times, freqs=freqs, unit="dB", ax=ax, cax=cax)
-ax.set_title("Synthetic power change", loc="left")
-plt.show()
+with bp.house_context():
+    fig, ax = plt.subplots(figsize=(89 / 25.4, 62 / 25.4), dpi=300, layout="constrained")
+    cax = ax.inset_axes([1.03, 0.20, 0.025, 0.60])
+    bp.plot_tfr(power_db, times=times, freqs=freqs, unit="dB", ax=ax, cax=cax)
+    ax.set_title("Synthetic power change", loc="left")
+    plt.show()

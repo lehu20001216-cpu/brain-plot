@@ -8,7 +8,7 @@ interface still renders complete figures from a spec.
 .. toctree::
    :maxdepth: 2
 
-   quickstart
    api
+   quickstart
    gallery/index
    high_level

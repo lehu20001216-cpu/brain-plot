@@ -49,12 +49,13 @@ rinoh_documents = [
 
 def _pdf_gallery_images(app, doctree, docname):
     # Sphinx-Gallery's responsive HTML image node has no rinoh handler.
-    # Convert it to a standard image only in the assembled PDF document.
+    # Embed at true printed physical width (89 mm single column / 183 mm double column).
     if app.builder.name != "rinoh":
         return
     for node in list(doctree.findall(imgsgnode)):
         uri = str(Path(app.srcdir) / node["uri"].lstrip("/"))
-        width = "52%" if node["uri"].endswith("plot_02_topomap_001.png") else "96%"
+        wide = any(k in node["uri"] for k in ("plot_03_", "plot_08_"))
+        width = "183mm" if wide else "89mm"
         node.replace_self(nodes.image(uri=uri, alt=node["alt"], width=width,
                                       align="center", candidates={"*": uri}))
 

@@ -863,8 +863,9 @@ def plot_columns(spec, run, tests, rows, info, sphere, color, display, topo_part
                 yc = gtop[gi] + sub_h[gi] / 2.0
                 fig.text((left_m - 12.0) / W, (H - yc) / H, gname, rotation=90, ha="center", va="center", fontsize=6)
 
+    stat_disp = r"$\it{F}$" if stat_name == "F" else (r"$\it{t}$" if stat_name == "t" else stat_name)
     colorbar(fig, [W - right_m + 3.0, H - top_m - raster_block, 2.0, raster_block], raster_im,
-             [0.0, rv] if rcmap == "Reds" else [-rv, 0.0, rv], stat_name, W, H)
+             [0.0, rv] if rcmap == "Reds" else [-rv, 0.0, rv], stat_disp, W, H)
 
     topo_top = top_m + raster_block + 10.0 + 6.0
     map_bar_im = None

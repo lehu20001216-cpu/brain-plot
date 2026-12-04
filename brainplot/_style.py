@@ -27,10 +27,13 @@ class Style:
 _PRESETS = {
     "brain-paper": Style("brain-paper", _LANCET, HOUSE_STYLE["lines.linewidth"],
                          HOUSE_STYLE["font.size"], "black", False),
-    "brain-editorial": Style("brain-editorial", _LANCET, 1.3, 9, "#203043", True),
-    "brain-accessible": Style("brain-accessible", _CONTRAST, 1.5, 9, "#171b21", True, True),
-    "brain-talk": Style("brain-talk", _LANCET, 2.2, 13, "#171b21", True),
-    "brain-slide": Style("brain-slide", _LANCET, 1.8, 11, "#171b21", False),
+    "brain-editorial": Style("brain-editorial", _LANCET, 1.0, 8.0, "#203043", False),
+    "brain-accessible": Style("brain-accessible", _CONTRAST, 1.2, 8.0, "#171b21", False, True),
+    "brain-talk": Style("brain-talk", _LANCET, 2.2, 11.0, "#171b21", False),
+    "brain-slide": Style("brain-slide", _LANCET, 1.4, 9.0, "#171b21", False),
+    "nature": Style("nature", _LANCET, 0.95, 7.0, "black", False),
+    "cell": Style("cell", _LANCET, 0.95, 7.0, "black", False),
+    "legacy": Style("legacy", _LANCET, 0.9, 7.0, "black", False),
 }
 _current = ContextVar("brainplot_style", default=_PRESETS["brain-paper"])
 
@@ -100,4 +103,31 @@ def theme(style=None, *, palette=None):
     try:
         yield active
     finally:
+        _current.reset(token)
+
+
+@contextmanager
+def house_context(style=None, *, palette=None):
+    """Temporarily configure Matplotlib rcParams and brainplot style for user text (suptitle, set_title, legends).
+
+    Restores both rcParams and brainplot's active ContextVar on exit.
+    """
+    import matplotlib as mpl
+    active = resolve_style(style, palette)
+    token = _current.set(active)
+    old_rc = mpl.rcParams.copy()
+    try:
+        mpl.rcParams.update(HOUSE_STYLE)
+        mpl.rcParams["font.size"] = active.font_size
+        mpl.rcParams["axes.titlesize"] = active.font_size
+        mpl.rcParams["axes.labelsize"] = active.font_size
+        mpl.rcParams["lines.linewidth"] = active.linewidth
+        mpl.rcParams["axes.edgecolor"] = active.ink
+        mpl.rcParams["xtick.color"] = active.ink
+        mpl.rcParams["ytick.color"] = active.ink
+        mpl.rcParams["text.color"] = active.ink
+        yield active
+    finally:
+        mpl.rcParams.clear()
+        mpl.rcParams.update(old_rc)
         _current.reset(token)

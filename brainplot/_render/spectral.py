@@ -4,7 +4,7 @@ import numpy as np
 from matplotlib.axes import Axes
 
 from .._inputs import seconds
-from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO
+from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO, TFR_ZERO_LEGACY
 from ._axes import (apply_style, check_time_unit, house_font, new_ax,
                     style_colorbar, time_axis)
 
@@ -14,7 +14,30 @@ def draw_tfr_mesh(ax, times, freqs, values, **kwargs):
     return ax.pcolormesh(times, freqs, values, **kwargs)
 
 
-def draw_cluster_raster(ax, values, sig_mask, display, times, cmap, vmin, vmax):
+def draw_stepped_mask_outline(ax, sig_mask, times, *, color="black", lw=0.6):
+    """Draw orthogonal stepped boundary segments along grid cell edges (no diagonal contour cuts)."""
+    n_rows, n_cols = sig_mask.shape
+    dt = float(times[1] - times[0]) if len(times) > 1 else 1.0
+    x_edges = np.concatenate([[times[0] - dt / 2], times[:-1] + dt / 2, [times[-1] + dt / 2]])
+    y_edges = np.arange(n_rows + 1, dtype=float) - 0.5
+    segs_x, segs_y = [], []
+    # Horizontal edges (between rows)
+    pad_r = np.pad(sig_mask, ((1, 1), (0, 0)), mode="constant", constant_values=False)
+    h_diff = pad_r[1:, :] != pad_r[:-1, :]
+    for ri, ci in np.argwhere(h_diff):
+        segs_x.append([x_edges[ci], x_edges[ci + 1], np.nan])
+        segs_y.append([y_edges[ri], y_edges[ri], np.nan])
+    # Vertical edges (between columns)
+    pad_c = np.pad(sig_mask, ((0, 0), (1, 1)), mode="constant", constant_values=False)
+    v_diff = pad_c[:, 1:] != pad_c[:, :-1]
+    for ri, ci in np.argwhere(v_diff):
+        segs_x.append([x_edges[ci], x_edges[ci], np.nan])
+        segs_y.append([y_edges[ri], y_edges[ri + 1], np.nan])
+    if segs_x:
+        ax.plot(np.concatenate(segs_x), np.concatenate(segs_y), color=color, lw=lw, solid_capstyle="projecting", zorder=4)
+
+
+def draw_cluster_raster(ax, values, sig_mask, display, times, cmap, vmin, vmax, *, legacy=False):
     """Render the prepared raster; axis units and decoration belong to the caller."""
     n_rows = values.shape[0]
     dt = float(times[1] - times[0]) if len(times) > 1 else 1.0
@@ -22,9 +45,13 @@ def draw_cluster_raster(ax, values, sig_mask, display, times, cmap, vmin, vmax):
     image = np.ma.masked_where(~sig_mask, values) if display == "masked" else values
     im = ax.imshow(image, aspect="auto", origin="upper", extent=extent,
                    interpolation="nearest", cmap=cmap, vmin=vmin, vmax=vmax, rasterized=True)
-    if n_rows > 1 and len(times) > 1 and sig_mask.any() and not sig_mask.all():
-        ax.contour(times, np.arange(n_rows), sig_mask.astype(float),
-                   levels=[0.5], colors="black", linewidths=0.4)
+    if sig_mask.any() and not sig_mask.all():
+        if legacy:
+            if n_rows > 1 and len(times) > 1:
+                ax.contour(times, np.arange(n_rows), sig_mask.astype(float),
+                           levels=[0.5], colors="black", linewidths=0.4)
+        else:
+            draw_stepped_mask_outline(ax, sig_mask, times, color="black", lw=0.6)
     return im
 
 
@@ -172,9 +199,10 @@ def plot_tfr(data, *, times=None, freqs=None, picks=None, reduce=None,
             peak = np.ceil(np.nanmax(mat) * 100) / 100 or 1.0
             vlim = (0, peak)
     low, high = _limits(vlim)
-    ax = new_ax(ax)
+    ax = new_ax(ax, mode="tfr", style=style)
     _validate_colorbar(ax, cax)
-    apply_style(ax, style, mode="tfr")
+    active = apply_style(ax, style, mode="tfr")
+    is_legacy = active.name == "legacy"
     artist = draw_tfr_mesh(ax, times, freqs, mat,
                            shading=TFR_SHADING if min(mat.shape) > 1 else "auto",
                            cmap=TFR_CMAP[measure] if cmap is None else cmap,
@@ -190,13 +218,14 @@ def plot_tfr(data, *, times=None, freqs=None, picks=None, reduce=None,
     ax.yaxis.set_minor_locator(NullLocator())
     ax.yaxis.set_minor_formatter(NullFormatter())
     ax.set_yticks(y_ticks, [f"{f:g}" for f in y_ticks])
-    time_axis(ax, times, time_unit, mode="tfr")
-    ax.set_ylabel("Frequency (Hz)", fontproperties=house_font(6), labelpad=2)
+    time_axis(ax, times, time_unit, mode="tfr", legacy=is_legacy)
+    ax.set_ylabel("Frequency (Hz)", fontproperties=house_font(6, legacy=is_legacy), labelpad=2)
     if times[0] <= 0 <= times[-1]:
-        ax.axvline(0, **TFR_ZERO)
+        ax.axvline(0, **(TFR_ZERO_LEGACY if active.name == "legacy" else TFR_ZERO))
     if cax is not None:
         label = "ITC" if measure == "itc" else (f"Power ({unit})" if unit else "Power")
-        style_colorbar(ax.figure.colorbar(artist, cax=cax, label=label))
+        bar = ax.figure.colorbar(artist, cax=cax)
+        style_colorbar(bar, vlim=None if active.name == "legacy" else (low, high), label=label)
     return ax
 
 
@@ -281,17 +310,23 @@ def plot_cluster_raster(values, *, times, channels, sig_mask=None, vlim=None,
         limit = (float(np.ceil(np.max(np.abs(finite)) * 10) / 10) if finite.size else 0.0) or 1.0
         vlim = (0 if statistic == "F" else -limit, limit)
     low, high = _limits(vlim)
-    ax = new_ax(ax)
+    ax = new_ax(ax, mode="cluster", style=style)
     _validate_colorbar(ax, cax)
-    apply_style(ax, style)
+    active = apply_style(ax, style)
     from matplotlib import colormaps
 
     palette = colormaps.get_cmap(CLUSTER_CMAP["F" if statistic == "F" else "signed"] if cmap is None else cmap)
     palette = palette.with_extremes(bad="white")
-    artist = draw_cluster_raster(ax, mat, sig, display, times, palette, low, high)
+    is_legacy = active.name == "legacy"
+    artist = draw_cluster_raster(ax, mat, sig, display, times, palette, low, high, legacy=is_legacy)
     ax.set_yticks(np.arange(len(channels)), labels=channels, fontsize=5)
-    time_axis(ax, times, time_unit, mode="cluster")
-    ax.set_ylabel("Channel", fontproperties=house_font())
+    time_axis(ax, times, time_unit, mode="cluster", legacy=is_legacy)
+    ax.set_ylabel("Channel", fontproperties=house_font(legacy=is_legacy))
     if cax is not None:
-        style_colorbar(ax.figure.colorbar(artist, cax=cax), size=5)
+        bar = ax.figure.colorbar(artist, cax=cax)
+        if is_legacy:
+            style_colorbar(bar, size=5)
+        else:
+            stat_lbl = r"$\it{F}$" if statistic == "F" else r"$\it{t}$"
+            style_colorbar(bar, size=6, vlim=(low, high), label=stat_lbl)
     return ax

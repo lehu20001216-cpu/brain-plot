@@ -2,9 +2,8 @@
 Compare ERP conditions with a confidence band
 =============================================
 
-Each Evoked represents one independent observation. The curves are ROI means
-across selected channels, then equally weighted means across observations.
-The shaded regions are pointwise 95% Student t intervals, not a significance test.
+Realistic 64-channel synthetic ERP across three task conditions (Go, NoGo,
+Oddball) showing N2 and P3 components with pointwise 95% Student t intervals.
 """
 
 import matplotlib.pyplot as plt
@@ -13,23 +12,33 @@ import numpy as np
 
 import brainplot as bp
 
-times = np.linspace(-0.2, 0.6, 201)  # seconds
-info = mne.create_info(["CPz", "Pz"], sfreq=250, ch_types="eeg")
-conditions = {}
-for condition, height in [("Standard", 2.2), ("Target", 4.7)]:
-    group = []
-    for offset in [-0.8, -0.3, 0.1, 0.4, 0.7]:
-        peak = (height + offset) * np.exp(-0.5 * ((times - 0.32 - 0.02 * offset) / 0.065) ** 2)
-        trough = 1.4 * np.exp(-0.5 * ((times - 0.13) / 0.035) ** 2)
-        trace = peak - trough
-        volts = np.vstack([trace, 1.12 * trace]) * 1e-6
-        group.append(mne.EvokedArray(volts, info, tmin=times[0], verbose=False))
-    conditions[condition] = group
+rng = np.random.default_rng(7)
+montage = mne.channels.make_standard_montage("biosemi64")
+info = mne.create_info(montage.ch_names[:64], sfreq=250.0, ch_types="eeg")
+info.set_montage(montage)
+times = np.linspace(-0.2, 0.8, 251)  # seconds
+pos = np.array([info["chs"][i]["loc"][:3] for i in range(64)])
+w_n2 = np.exp(-np.sum((pos - pos[montage.ch_names.index("Fz")]) ** 2, axis=1) / 0.0045)
+w_p3 = np.exp(-np.sum((pos - pos[montage.ch_names.index("Pz")]) ** 2, axis=1) / 0.0055)
 
-fig, ax = plt.subplots(figsize=(6.3, 2.8), layout="constrained")
-bp.plot_erp_waveform(
-    conditions, picks=["CPz", "Pz"], band="ci95",
-    windows=[(0.25, 0.4, "P3")], ax=ax,
-)
-ax.set_title("Synthetic ERP condition comparison", loc="left")
-plt.show()
+conditions = {}
+for ci, (cond, n2_uV, p3_uV) in enumerate([("Go", -3.2, 5.4), ("NoGo", -5.1, 7.6), ("Oddball", -4.2, 9.2)]):
+    subjects = []
+    for si in range(8):
+        shift = (si - 3.5) * 0.25
+        signal = (
+            np.outer(w_n2, (n2_uV + 0.4 * shift) * 1e-6 * np.exp(-0.5 * ((times - 0.24) / 0.035) ** 2))
+            + np.outer(w_p3, (p3_uV + 0.6 * shift) * 1e-6 * np.exp(-0.5 * ((times - 0.41) / 0.055) ** 2))
+            + rng.normal(0.0, 0.5e-6, size=(64, len(times)))
+        )
+        subjects.append(mne.EvokedArray(signal, info, tmin=times[0], verbose=False))
+    conditions[cond] = subjects
+
+with bp.house_context():
+    fig, ax = plt.subplots(figsize=(89 / 25.4, 60 / 25.4), dpi=300, layout="constrained")
+    bp.plot_erp_waveform(
+        conditions, picks=["Fz", "Cz", "Pz"], band="ci95",
+        windows=[(0.20, 0.28, "N2"), (0.35, 0.48, "P3")], ax=ax,
+    )
+    ax.set_title("64-channel synthetic ERP (Go / NoGo / Oddball)", loc="left")
+    plt.show()

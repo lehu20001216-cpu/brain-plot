@@ -56,7 +56,9 @@ class WaveformAPITest(unittest.TestCase):
         expected_b = np.mean([a.data.mean(axis=0), b.data.mean(axis=0)], axis=0) * 1e6
         np.testing.assert_allclose(ax.lines[0].get_ydata(), expected_a)
         np.testing.assert_allclose(ax.lines[1].get_ydata(), expected_b)
-        self.assertEqual([line.get_label() for line in ax.lines], ["A", "B"])
+        self.assertEqual([line.get_label() for line in ax.lines[:2]], ["A", "B"])
+        ax_leg = bp.plot_erp_waveform({"A": a, "B": [a, b]}, style="legacy")
+        self.assertEqual([line.get_label() for line in ax_leg.lines], ["A", "B"])
         mixed = bp.plot_erp_waveform({"A": a, "B": [a, b]}, band="se")
         width = np.abs(a.data.mean(axis=0) - b.data.mean(axis=0)) * 0.5e6
         self.assert_band(mixed, a.times, expected_b - width, expected_b + width)

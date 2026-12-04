@@ -41,7 +41,7 @@ class TopomapTest(unittest.TestCase):
         data_before = evoked.data.copy()
         self.assertIs(plot_topomap(evoked, time=.12, average=.02, ax=existing_ax), existing_ax)
         self.assertIn(existing_line, existing_ax.lines)
-        self.assertEqual(existing_ax.get_title(), "120 ms")
+        self.assertEqual(existing_ax.get_xlabel(), "120 ms")
         self.assertEqual(matplotlib.get_backend(), backend)
         self.assertEqual(plt.get_fignums(), figures)
         self.assertEqual(dict(matplotlib.rcParams), rcparams)
@@ -60,8 +60,8 @@ class TopomapTest(unittest.TestCase):
         self.assertIs(plot_topomap_row(vals, info=evoked.info, times=[.15, .20],
                                        unit="V", axes=[a0, a1], cax=cax), fig)
         self.assertEqual([ax.get_position(original=True).bounds for ax in (a0, a1, cax)], before)
-        self.assertEqual(a0.get_title(), "150 ms")
-        self.assertEqual(a1.get_title(), "200 ms")
+        self.assertEqual(a0.get_xlabel(), "150 ms")
+        self.assertEqual(a1.get_xlabel(), "200 ms")
         self.assertEqual(a0.images[0].get_clim(), a1.images[0].get_clim())
         self.assertEqual(a0.images[0].get_cmap().name, a1.images[0].get_cmap().name)
         self.assertEqual(cax.get_ylabel(), "µV")
@@ -89,7 +89,7 @@ class TopomapTest(unittest.TestCase):
         pixels = []
         values = evoked.data[:, 21] * 1e6
         kwargs = dict(show=False, res=48, sensors=False, vlim=(-4., 4.), cmap="RdBu_r")
-        for render in (mne.viz.plot_topomap, draw_topomap):
+        for render in (mne.viz.plot_topomap, lambda v, i, axes, **k: draw_topomap(v, i, axes=axes, legacy=True, **k)):
             fig = Figure(figsize=(2, 2))
             canvas = FigureCanvasAgg(fig)
             render(values, evoked.info, axes=fig.add_subplot(111), **kwargs)

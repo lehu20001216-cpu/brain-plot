@@ -22,16 +22,16 @@ from matplotlib.patches import FancyBboxPatch, Rectangle
 from scipy.optimize import linear_sum_assignment
 
 import erp_plot as ep
-from brainplot._house import BUTTERFLY_GFP, BUTTERFLY_TRACE, GFP_TRACE, MICROSTATE_TRACE
+from brainplot._house import BUTTERFLY_GFP, BUTTERFLY_TRACE, BUTTERFLY_TRACE_LEGACY, GFP_TRACE, GFP_TRACE_LEGACY, MICROSTATE_TRACE
 from brainplot._render.microstate import draw_butterfly, draw_gfp
-from brainplot._slide_helpers import STATE_COLOURS, SOFT, merge_short, runs, segment, topomap
+from brainplot._slide_helpers import STATE_COLOURS, STATE_COLOURS_LEGACY, SOFT, merge_short, runs, segment, topomap
 
 REQUIRED = {"data", "conditions", "templates", "k"}
 REQUIRED_COMPARE = {"data", "rows", "k"}
 OPTIONAL = {"templates_source", "hatch", "figure", "blocks", "groups", "exclude", "per_group", "grid", "window_ms", "min_segment_ms", "polarity", "width_mm",
             "height_mm", "identity_threshold", "cmap", "reference", "time_locked_to", "flat_channels", "order", "vlines_ms",
             "group_labels", "amp_uv", "gfp_max_uv", "segment_merge",
-            "rows", "state_labels", "compare_name", "match_threshold", "divider_after"} | ep.SLIDE_KEYS
+            "rows", "state_labels", "compare_name", "match_threshold", "divider_after", "style"} | ep.SLIDE_KEYS
 BLOCKS = {"topo": "topo", "butterfly": "butterfly", "gfp": "GFP", "ribbon": "ribbon"}  # block → file-name part
 IDENTITY_COLOURS = STATE_COLOURS + ["#B8860B", "#E75480", "#2E8B7A", "#6B4C9A", "#8B5A2B", "#5B8FF9"]
 TRACE = MICROSTATE_TRACE
@@ -237,9 +237,10 @@ def state_identity(spec, k, spans=None):
         names = [""] * k
         for position, index in enumerate(order):
             names[index] = f"S{position + 1}"
-    if sorted(order) != list(range(k)) or k > len(STATE_COLOURS):
+    palette = STATE_COLOURS_LEGACY if spec.get("style") == "legacy" else STATE_COLOURS
+    if sorted(order) != list(range(k)) or k > len(palette):
         ep.die("state identity requires a template permutation and one colour per state")
-    colors = {index: STATE_COLOURS[ids[index] - 1 if ids else position] for position, index in enumerate(order)}
+    colors = {index: palette[ids[index] - 1 if ids else position] for position, index in enumerate(order)}
     return dict(names=names, order=order, colors=colors, source=source, numbered=ids is not None)
 
 
@@ -320,8 +321,8 @@ def mm_axes(fig, W, H, x, y, w, h):
     return fig.add_axes([x / W, y / H, w / W, h / H])
 
 
-def framed_map(fig, W, H, x, y, s, vec, info, sphere, vmax, colour, label, sub, cmap):
-    return topomap(mm_axes(fig, W, H, x, y, s, s), vec, info, sphere, vmax, colour, label, sub, cmap)
+def framed_map(fig, W, H, x, y, s, vec, info, sphere, vmax, colour, label, sub, cmap, legacy=False):
+    return topomap(mm_axes(fig, W, H, x, y, s, s), vec, info, sphere, vmax, colour, label, sub, cmap, legacy=legacy)
 
 
 def hatch(ax, ms, mask, y0, y1):
@@ -458,10 +459,11 @@ def plot_states(spec, data, info, meta, ms, sphere):
                + (f"height_mm {spans_text(ok)} at width_mm {W:g}" if ok else "another width_mm or grid") + " (rule MS10)")
     fig = plt.figure(figsize=(W * MM, H * MM))
     vmax = max(ep.interp_peak(c, info, sphere) for c in centers)  # cubic overshoot must not saturate
+    is_legacy = spec.get("style") == "legacy"
     for i, (st, (mx, my, ms_)) in enumerate(zip(order, maps)):
         sub = subs[st] if n_sub else ""  # rule MS7a
         framed_map(fig, W, H, mx, my, ms_, centers[st] * shown[st], info, sphere, vmax, col[st], identity["names"][st], sub,
-                   spec.get("cmap", "RdBu_r"))
+                   spec.get("cmap", "RdBu_r"), legacy=is_legacy)
     amp = max(np.abs(x[:, w]).max() for x, _ in cells.values()) * 1.08
     gmax = max(x[:, w].std(0).max() for x, _ in cells.values()) * 1.10
     # fixed ranges let separate figures (e.g. Go K5 vs NoGo K4) share one y scale; never clip the data
@@ -484,14 +486,14 @@ def plot_states(spec, data, info, meta, ms, sphere):
             for p, pw in zip(panels, widths):
                 ax = mm_axes(fig, W, H, xx, y0 + rib + (1.0 if rib else 0), pw, ph)
                 if p == "butterfly":
-                    draw_butterfly(ax, t, x[:, w], color=TRACE, **BUTTERFLY_TRACE)
+                    draw_butterfly(ax, t, x[:, w], color=TRACE, **(BUTTERFLY_TRACE_LEGACY if is_legacy else BUTTERFLY_TRACE))
                     draw_gfp(ax, t, gfp, color=TRACE, **BUTTERFLY_GFP)
                     ax.set_ylim(-amp, amp)
                     ax.set_title(cell, fontsize=7, fontweight="bold", pad=2.5)  # rule MS7d: condition only, n in the caption
                     for b in bounds:
                         ax.axvline(b, color=SOFT, lw=0.5, ls=":", zorder=1)
                 else:
-                    draw_gfp(ax, t, gfp, color=TRACE, **GFP_TRACE)
+                    draw_gfp(ax, t, gfp, color=TRACE, **(GFP_TRACE_LEGACY if is_legacy else GFP_TRACE))
                     for a, b, st in runs(lab):
                         xs, ys = under(t, gfp, a, b)
                         ax.fill_between(xs, 0, ys, color=col[st], lw=0, zorder=2)
@@ -717,16 +719,24 @@ def load_info_only(data_path):
     return info, meta
 
 
-def framed_compare_map(fig, W, H, x, y, s, vec, info, sphere, vmax, colour, sub, cmap, ls="-", lw=1.2, sub_colour=SOFT):
+def framed_compare_map(fig, W, H, x, y, s, vec, info, sphere, vmax, colour, sub, cmap, ls="-", lw=0.6, sub_colour=SOFT):
     ax = mm_axes(fig, W, H, x, y, s, s)
-    mne.viz.plot_topomap(vec, info, axes=ax, show=False, cmap=cmap, vlim=(-vmax, vmax), contours=4, sensors=False,
-                         extrapolate=ep.TOPO["extrapolate"], image_interp=ep.TOPO["image_interp"],
-                         sphere=sphere)
+    im, cn = mne.viz.plot_topomap(vec, info, axes=ax, show=False, cmap=cmap, vlim=(-vmax, vmax), contours=4, sensors=False,
+                                  extrapolate=ep.TOPO["extrapolate"], image_interp=ep.TOPO["image_interp"],
+                                  sphere=sphere)
+    if cn is not None and hasattr(cn, "levels"):
+        try:
+            cn.set_edgecolor("black")
+            cn.set_linewidth(0.3)
+            if hasattr(cn, "set_linestyle"):
+                cn.set_linestyle(["dashed" if float(lv) < 0 else "solid" for lv in cn.levels])
+        except Exception:
+            pass
     x0, x1, y0, y1 = *ax.get_xlim(), *ax.get_ylim()
     ax.set_xlim(x0 - 0.08 * (x1 - x0), x1 + 0.08 * (x1 - x0))
     ax.set_ylim(y0 - 0.08 * (y1 - y0), y1 + 0.08 * (y1 - y0))
-    ax.add_patch(FancyBboxPatch((0, 0), 1, 1, boxstyle="round,pad=0,rounding_size=0.08", transform=ax.transAxes,
-                                fill=False, ec=colour, lw=lw, ls=ls, clip_on=False))
+    ax.add_patch(Rectangle((0, 0), 1, 1, transform=ax.transAxes, fill=False, ec="#94a3b8", lw=lw, ls=ls, clip_on=False))
+    ax.add_patch(Rectangle((0.25, 1.01), 0.50, 0.045, transform=ax.transAxes, fc=colour, ec="none", clip_on=False))
     if sub:
         ax.text(0.5, -0.06, sub, transform=ax.transAxes, ha="center", va="top", fontsize=5.5,
                 color=sub_colour, fontweight="bold" if ls == "--" else "normal")

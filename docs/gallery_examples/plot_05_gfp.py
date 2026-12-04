@@ -18,7 +18,8 @@ weights = np.linspace(-1, 1, 8)
 eeg_uv = weights[:, None] * (early + late)
 eeg_uv += 0.10 * np.cos(2 * np.pi * 9 * times + weights[:, None])
 
-fig, ax = plt.subplots(figsize=(6.3, 2.8), layout="constrained")
-bp.plot_gfp(eeg_uv, times=times, unit="uV", ax=ax)
-ax.set_title("Synthetic global field power", loc="left")
-plt.show()
+with bp.house_context():
+    fig, ax = plt.subplots(figsize=(89 / 25.4, 44 / 25.4), dpi=300, layout="constrained")
+    bp.plot_gfp(eeg_uv, times=times, unit="uV", ax=ax)
+    ax.set_title("Synthetic global field power", loc="left")
+    plt.show()

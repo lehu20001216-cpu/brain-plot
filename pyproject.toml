@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "brainplot"
-version = "3.1.0"
+version = "4.0.0"
 description = "Paper-ready ERP, microstate, time-frequency, cluster and source figures from MNE files, in one house style."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -36,3 +36,6 @@ packages = ["brainplot", "brainplot._render", "brainplot._scripts"]
 [tool.setuptools.package-dir]
 "brainplot" = "brainplot"
 "brainplot._scripts" = "brain-plot"
+
+[tool.setuptools.package-data]
+brainplot = ["fonts/*.ttf", "fonts/OFL.txt"]

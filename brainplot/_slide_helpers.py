@@ -12,8 +12,10 @@ import numpy as np
 
 TOPO = dict(contours=8, extrapolate="head", image_interp="cubic")  # recorded in every caption; sphere: common_sphere()
 
-STATE_COLOURS = ["#00468B", "#ED0000", "#42B540", "#0099B4", "#925E9F", "#FDAF91", "#AD002A", "#7A8A8A", "#1B1919",
-                 "#D4A017"]  # rule MS5: the reference palette, by display number
+STATE_COLOURS = ["#00468B", "#ED0000", "#0099B4", "#925E9F", "#42B540", "#FDAF91", "#AD002A", "#7A8A8A", "#1B1919",
+                 "#D4A017"]  # v4 microstate order: K<=4 avoids red+green adjacency
+STATE_COLOURS_LEGACY = ["#00468B", "#ED0000", "#42B540", "#0099B4", "#925E9F", "#FDAF91", "#AD002A", "#7A8A8A", "#1B1919",
+                        "#D4A017"]
 
 SOFT = "#5a626d"
 
@@ -105,24 +107,37 @@ def segment(x, centers, sfreq, min_ms, sensitive, *, shortest_first=True):
 
 
 def topomap(ax, vec, info, sphere, vmax, colour, label="", sub="", cmap="RdBu_r", label_pt=7.0, sub_pt=5.5,
-            frame_lw=1.2):
-    """One template map in the house style on an existing axes: cubic, head extrapolation, the common sphere, a
-    shared ±vmax, no electrode marks, a rounded frame in the state colour. Sizes default to paper; the slide-native
-    drawers (jyu-ppt fig_kit) pass their own."""
-    from matplotlib.patches import FancyBboxPatch
+            frame_lw=0.6, legacy=False):
+    """One template map in the house style on an existing axes: cubic, head extrapolation, common sphere,
+    shared ±vmax, no electrode marks. In v4: thin neutral frame (0.6 pt) + state-colored accent bar under label."""
+    from matplotlib.patches import FancyBboxPatch, Rectangle
     from mne.viz import plot_topomap
 
-    plot_topomap(vec, info, axes=ax, show=False, cmap=cmap, vlim=(-vmax, vmax), contours=4, sensors=False,
-                         extrapolate=TOPO["extrapolate"], image_interp=TOPO["image_interp"],
-                         sphere=sphere)  # no electrode marks; MNE's default 0.5-pt contours, negative dashed
+    im, cn = plot_topomap(vec, info, axes=ax, show=False, cmap=cmap, vlim=(-vmax, vmax), contours=4, sensors=False,
+                          extrapolate=TOPO["extrapolate"], image_interp=TOPO["image_interp"], sphere=sphere)
+    if not legacy and cn is not None and hasattr(cn, "levels"):
+        try:
+            cn.set_edgecolor("black")
+            cn.set_linewidth(0.3)
+            if hasattr(cn, "set_linestyle"):
+                cn.set_linestyle(["dashed" if float(lv) < 0 else "solid" for lv in cn.levels])
+        except Exception:
+            pass
     x0, x1, y0, y1 = *ax.get_xlim(), *ax.get_ylim()
     ax.set_xlim(x0 - 0.08 * (x1 - x0), x1 + 0.08 * (x1 - x0))
     ax.set_ylim(y0 - 0.08 * (y1 - y0), y1 + 0.08 * (y1 - y0))
-    ax.add_patch(FancyBboxPatch((0, 0), 1, 1, boxstyle="round,pad=0,rounding_size=0.08", transform=ax.transAxes,
-                                fill=False, ec=colour, lw=frame_lw, clip_on=False))
-    if label:
-        ax.text(0.5, 1.04, label, transform=ax.transAxes, ha="center", va="bottom", fontsize=label_pt,
-                fontweight="bold", color=colour)
+    if legacy:
+        ax.add_patch(FancyBboxPatch((0, 0), 1, 1, boxstyle="round,pad=0,rounding_size=0.08", transform=ax.transAxes,
+                                    fill=False, ec=colour, lw=1.2, clip_on=False))
+        if label:
+            ax.text(0.5, 1.04, label, transform=ax.transAxes, ha="center", va="bottom", fontsize=label_pt,
+                    fontweight="bold", color=colour)
+    else:
+        ax.add_patch(Rectangle((0, 0), 1, 1, transform=ax.transAxes, fill=False, ec="#94a3b8", lw=frame_lw, clip_on=False))
+        ax.add_patch(Rectangle((0.25, 1.01), 0.50, 0.045, transform=ax.transAxes, fc=colour, ec="none", clip_on=False))
+        if label:
+            ax.text(0.5, 1.07, label, transform=ax.transAxes, ha="center", va="bottom", fontsize=label_pt,
+                    fontweight="bold", color="#171b21")
     if sub:
         ax.text(0.5, -0.05, sub, transform=ax.transAxes, ha="center", va="top", fontsize=sub_pt, color=SOFT,
                 linespacing=1.15)

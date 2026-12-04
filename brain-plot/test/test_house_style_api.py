@@ -46,10 +46,15 @@ class HouseStyleTest(unittest.TestCase):
             self.assertEqual(matplotlib.get_backend().lower(), "svg")
             if i == 0:
                 self.assertTrue(a.yaxis_inverted())
-                self.assertEqual(a.spines["bottom"].get_position(), ("data", 0))
-                self.assertIn("ms", [x.get_text() for x in a.texts])
-                self.assertIn("s", [x.get_text() for x in b.texts])
+                self.assertEqual(a.spines["bottom"].get_position(), ("outward", 0))
+                self.assertEqual(a.get_xlabel(), "Time (ms)")
+                self.assertEqual(b.get_xlabel(), "Time (s)")
                 np.testing.assert_array_equal(a.lines[0].get_xdata(), t)
+                # Verify style="legacy" preserves crossing axes at (0, 0)
+                fig_l, ax_l = plt.subplots()
+                bp.plot_erp_waveform(traces, times=t, unit="uV", ax=ax_l, style="legacy")
+                self.assertEqual(ax_l.spines["bottom"].get_position(), ("data", 0))
+                plt.close(fig_l)
             else:
                 self.assertEqual(a.get_xlabel(), "Time (ms)")
                 self.assertEqual(b.get_xlabel(), "Time (s)")

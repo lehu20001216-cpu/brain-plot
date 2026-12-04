@@ -5,8 +5,8 @@ from collections.abc import Mapping
 import numpy as np
 
 from .._inputs import scale_eeg, seconds
-from .._house import (ERP_BAND, ERP_LINEWIDTH, ERP_POLARITY, ERP_WINDOW, LEGEND_KW,
-                       STYLE, cross_axes, data_ylim, legend_room)
+from .._house import (ERP_BAND, ERP_LINEWIDTH, ERP_POLARITY, ERP_WINDOW, ERP_WINDOW_V4,
+                       LEGEND_KW, STYLE, cross_axes, data_ylim, journal_l_axes, legend_room)
 from ._axes import (apply_style, check_time_unit, house_families, house_font, measure_on,
                     new_ax, set_tick_fonts, time_axis)
 
@@ -170,7 +170,7 @@ def _windows(windows, x):
 
 def plot_erp_waveform(data, *, times=None, info=None, picks=None, reduce=None, unit=None,
                       labels=None, band=None, windows=None, polarity=ERP_POLARITY,
-                      time_unit="ms", ax=None, style=None):
+                      time_unit="ms", roi_label=True, ax=None, style=None):
     """Plot ERP waveform lines and optional uncertainty on one Axes.
 
     Parameters
@@ -306,22 +306,32 @@ def plot_erp_waveform(data, *, times=None, info=None, picks=None, reduce=None, u
         raise ValueError("labels must contain one string per plotted series.")
     window_list = _windows(windows, ts)
 
-    ax = new_ax(ax)
+    ax = new_ax(ax, mode="erp", style=style)
     theme = apply_style(ax, style, n_series=len(y))
-    font = {"fontfamily": house_families(), "color": theme.ink}
-    if roi_names and not ax.get_title():
-        ax.set_title(", ".join(roi_names), pad=11,
-                     fontsize=STYLE["axes.titlesize"] if theme.name == "brain-paper" else theme.font_size, **font)
+    is_legacy = theme.name == "legacy"
+    font = {"fontfamily": house_families(legacy=is_legacy), "color": theme.ink}
+    if roi_label and roi_names:
+        if is_legacy:
+            if not ax.get_title():
+                ax.set_title(", ".join(roi_names), pad=11,
+                             fontsize=STYLE["axes.titlesize"], **font)
+        else:
+            ax.text(0.02, 0.96, ", ".join(roi_names), transform=ax.transAxes,
+                    ha="left", va="top", fontsize=STYLE["axes.titlesize"], fontweight="bold", **font)
     negative_up = polarity == "negative_up"
+    win_style = ERP_WINDOW if is_legacy else ERP_WINDOW_V4
     for start, end, label in window_list:
-        ax.axvspan(start, end, **ERP_WINDOW)
+        ax.axvspan(start, end, **win_style)
         if label:
-            ax.text((start + end) / 2, 1, label, transform=ax.get_xaxis_transform(),
-                    ha="center", va="bottom", fontsize=6.5, fontweight="bold", **font)
+            ax.text((start + end) / 2, 1.0 if is_legacy else 0.97, label,
+                    transform=ax.get_xaxis_transform(),
+                    ha="center", va="bottom" if is_legacy else "top",
+                    fontsize=6.5 if is_legacy else 6.0, fontweight="bold", **font)
     low_env, high_env, series = [], [], []
+    lw_default = 0.9 if is_legacy else ERP_LINEWIDTH
     for i, curve in enumerate(y):
         color = theme.colors[i % len(theme.colors)]
-        line_kw = {"color": color, "lw": ERP_LINEWIDTH if theme.name == "brain-paper" else theme.linewidth,
+        line_kw = {"color": color, "lw": lw_default if theme.name in ("brain-paper", "nature", "cell", "legacy") else theme.linewidth,
                    "label": labels[i] if labels else None}
         if theme.redundant:
             dashes = ("-", "--", "-.", ":", (0, (6, 2, 1, 2)), (0, (2, 2, 6, 2)))
@@ -366,13 +376,20 @@ def plot_erp_waveform(data, *, times=None, info=None, picks=None, reduce=None, u
         for text in legend.get_texts():
             text.set_color(theme.ink)
 
-    if lo <= 0 <= hi and hi > lo:
+    if is_legacy and lo <= 0 <= hi and hi > lo:
         cross_axes(ax, ax.figure, lo, hi, ylim, negative_up, ts,
                    np.min(low_env, axis=0), np.max(high_env, axis=0), scale=1000,
                    ms_labels=time_unit == "ms", renderer=renderer, text_style=font)
         set_tick_fonts(ax)
+    elif not is_legacy:
+        journal_l_axes(
+            ax, ax.figure, lo, hi, ylim, negative_up, scale=1000,
+            ms_labels=time_unit == "ms", renderer=renderer, text_style=font,
+            ink=theme.ink,
+        )
+        set_tick_fonts(ax)
     else:
-        # Windows that exclude the event cannot show a vertical axis at zero.
+        # Legacy windows that exclude the event cannot show a vertical axis at zero.
         ax.set_ylim(*(ylim[::-1] if negative_up else ylim))
         time_axis(ax, ts, time_unit, mode="tfr")
         ax.set_ylabel("Amplitude (µV)", fontproperties=house_font(6), labelpad=2)
