@@ -109,6 +109,43 @@ python brain-plot/source_plot.py plot source.json
 spec 里的相对路径（`data`、`templates`）按 spec 文件所在文件夹解析。全部字段见
 [`brain-plot/references/spec.md`](brain-plot/references/spec.md)。
 
+## 当 Python 包用（`import brainplot`）
+
+在 notebook 用的环境里装一次（可编辑安装：Python 代码修改即时生效，依赖变更后需重装）：
+
+```bash
+cd brain-plot                       # 仓库根目录
+pip install -e .                    # 读 EEGLAB .set 加 pymatreader：pip install -e ".[eeglab]"
+                                    # 画源定位图加 pyvista：        pip install -e ".[source]"
+```
+
+之后像 `import mne` 一样用：
+
+```python
+import brainplot as bp
+
+bp.inspect("derivatives/epochs")                 # 数据里有什么（返回 dict）
+bp.erp_explore("explore.json")                   # 总览图
+bp.erp_windows("spec.json")                      # 候选时间窗（返回 list）
+pngs = bp.erp("spec.json")                       # 出图，返回 PNG 路径
+bp.microstate({"data": "derivatives/evoked", "templates": "templates/k{k:02d}.npz", "k": 5,
+               "conditions": {"go": "Go", "nogo": "NoGo"}, "blocks": ["topo", "gfp", "ribbon"]})
+bp.tfr("tfr.json"); bp.cluster("cluster.json"); bp.source("source.json")
+bp.behavior("behavior.json"); bp.erp_image("erp_image.json"); bp.compose("figure.json")
+```
+
+绘图函数接受 JSON 路径（相对路径按对应 CLI 规则解析）或与 JSON 兼容的 dict（相对当前工作目录解析）。
+输出文件与脚本相同，返回 PNG 绝对路径。在 Jupyter / VS Code 中可预览（`show=False` 不预览，`show=600` 指定宽度）。
+请在 Notebook 内核对应的 conda 或其他环境中用 `python -m pip` 安装。
+
+每次调用都在独立 Python 进程运行原脚本，不会更改 Notebook 的 matplotlib 后端、rcParams 或已打开的图。
+输入、依赖或绘图错误抛 `bp.BrainPlotError`，手动中断仍然生效。高级用法请用原命令行，或通过
+`bp.scripts_dir()` 找到脚本，不要在 Notebook 里直接 import 底层绘图脚本。原命令行和技能用法不变。
+
+可选安装：`.[eeglab]` 用于 EEGLAB，`.[source]` 用于 PyVista 源定位（另备本地 fsaverage），
+`.[neuro]` 用于 NIfTI／脑表面面板，`.[excel]` 用于 Excel。源定位的预计算输入可传 FIF 路径，
+也可传 MNE 对象（通过临时 FIF 往返；forward 请用原始解，FIF 保存原始方向）。只使用可信的 spec、数据和缓存。
+
 ## 输入数据
 
 - 每个被试一个 MNE 文件：`*-epo.fif`（条件 = 事件名）或 `*-ave.fif`（条件 = comment）。被试 ID 取文件名第一个
