@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.0.0
+
+- **Breaking visual defaults (House Style v4):** Unified `brainplot` in-memory primitives and `brain-plot` spec renderers onto one journal L-shaped axes house style (`0.6 pt` left/bottom outward spines, `0.5 pt` grey `y=0` and dashed `t=0` reference lines, `Time (ms)` / `Amplitude (µV)` labels, translucent `alpha=0.15` time windows, lowercase bold `8 pt` panel letters `a, b, c`).
+- Added `style="legacy"` (`bp.set_style("legacy")` / `"style": "legacy"` in spec JSON) to reproduce v3.1.0 visuals pixel-for-pixel.
+- Bundled Apache/OFL `Arimo` TTF fonts in `brainplot/fonts/` (`Arial → Helvetica → Arimo → Liberation Sans → DejaVu Sans`) for identical layout on headless/Linux hosts.
+- Added `bp.house_context()`, `nature-89/120/183` and `cell-85/114/174` width presets, and physical default panel sizing on `plot_*`.
+- Fixed microstate templates (thin neutral frame + state-colored accent bar), reordered microstate colors (`MS_LANCET`, avoiding red+green adjacency for `K <= 4`), stepped orthogonal cluster mask outlines, italic `t`/`F` colorbar labels, and 3-tick short colorbars.
+- Reorganized Sphinx HTML/PDF guide to thumbnail -> summary -> signature -> minimal example at true printed widths (`89 mm` / `183 mm`).
+
 ## 3.1.0
 
 - Added the composable in-memory EEG API: ERP waveform, single/row topography,

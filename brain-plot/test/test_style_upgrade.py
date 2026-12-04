@@ -71,7 +71,8 @@ def test_label_contrast_and_long_panel_names():
     for background in ("black", "white", "#777777", "#32646f", "#da4758"):
         assert contrast_ratio(readable_ink(background), background) >= 4.5
     assert [panel_label(i) for i in (0, 25, 26, 51, 52, 701, 702)] == [
-        "A", "Z", "AA", "AZ", "BA", "ZZ", "AAA"]
+        "a", "z", "aa", "az", "ba", "zz", "aaa"]
+    assert [panel_label(i, "legacy") for i in (0, 25)] == ["A", "Z"]
     assert panel_label(26, "nature") == "aa"
     for index in (-1, 1.5, True):
         try:

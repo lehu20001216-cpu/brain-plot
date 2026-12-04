@@ -28,9 +28,9 @@ from functools import wraps
 from pathlib import Path
 from typing import Union
 
-from ._style import set_style, theme
+from ._style import house_context, set_style, theme
 
-__version__ = "3.1.0"
+__version__ = "4.0.0"
 
 __all__ = [
     "BrainPlotError",
@@ -38,7 +38,7 @@ __all__ = [
     "microstate", "tfr", "cluster", "source",
     "behavior", "erp_image", "compose",
     "check_env", "scripts_dir",
-    "set_style", "theme", "plot_erp_waveform", "plot_topomap", "plot_topomap_row",
+    "set_style", "theme", "house_context", "plot_erp_waveform", "plot_topomap", "plot_topomap_row",
     "plot_butterfly", "plot_gfp", "plot_tfr", "plot_cluster_raster",
     "STATE_COLOURS", "TOPO", "common_sphere", "topomap", "segment",
     "state_colour", "to_info_order", "shared_vmax",
@@ -157,7 +157,7 @@ def _worker(operation, spec=None, **options):
         response = root / "result.json"
         worker = Path(__file__).with_name("_worker.py").resolve()
         proc = subprocess.run(
-            [sys.executable, "-I", "-X", "utf8", str(worker), str(scripts_dir()), str(response)],
+            [sys.executable, "-X", "utf8", str(worker), str(scripts_dir()), str(response)],
             input=payload, capture_output=True, encoding="utf-8", errors="replace", check=False,
         )
         if proc.stdout:

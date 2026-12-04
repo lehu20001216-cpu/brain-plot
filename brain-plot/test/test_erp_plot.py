@@ -38,7 +38,7 @@ def make_subject(path, conds, tmin=-0.2, n_t=301, seed=0, bads=(), flat=()):
 def spec(root, **kw):
     s = dict(data=str(root), conditions={"A": "Low", "B": "Mid", "C": "High"},
              components=[dict(name="P3", channels=["Cz", "Pz"], tmin_ms=250, tmax_ms=350, window_source="test")],
-             claim="test", key_comparison="test", reference="average")  # time_locked_to: see the lock-name case
+             claim="test", key_comparison="test", reference="average", style="legacy")  # legacy layout regression suite
     s.update(kw)
     return s
 

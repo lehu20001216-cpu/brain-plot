@@ -39,9 +39,10 @@ if (_checkout / "brainplot" / "_slide_helpers.py").is_file() and str(_checkout) 
 
 from brainplot import _slide_helpers
 from brainplot._slide_helpers import TOPO, common_sphere, interp_peak
-from brainplot._house import (ERP_BAND, ERP_CMAP, ERP_LINEWIDTH, ERP_POLARITY, ERP_WINDOW, LANCET,
-                             LEGEND_KW, STYLE, cross_axes, curve_points, data_ylim, legend_room,
-                             nice_ticks, on_curve, path_points, x_ticks)
+from brainplot._house import (ERP_BAND, ERP_CMAP, ERP_LINEWIDTH, ERP_POLARITY, ERP_WINDOW,
+                             ERP_WINDOW_V4, LANCET, LEGEND_KW, STYLE, cross_axes, curve_points,
+                             data_ylim, journal_l_axes, legend_room, nice_ticks, on_curve,
+                             path_points, x_ticks)
 from brainplot._render.topomap import draw_topomap
 from brainplot._render.waveform import draw_waveform_trace
 
@@ -52,7 +53,7 @@ MM = 1 / 25.4
 REQUIRED = {"data", "conditions"}
 OPTIONAL = {"claim", "key_comparison", "time_locked_to", "reference", "kind", "groups", "exclude", "query", "overlay", "ordered", "colors", "xlim_ms", "polarity", "width_mm",
             "height_mm", "cmap", "stats_note", "group_by", "linestyles", "error", "components", "channels", "layout",
-            "flat_channels", "map_placement", "grid", "axes", "differences"} | {"slot", "deck_policy", "slide_in"}
+            "flat_channels", "map_placement", "grid", "axes", "differences", "style"} | {"slot", "deck_policy", "slide_in"}
 COMPONENT_KEYS = {"name", "channels", "tmin_ms", "tmax_ms"}  # + optional window_source (caption only)
 def excluded(spec):
     """Caption text for spec exclude: a list of IDs, or {ID: reason} with the reason optional."""
@@ -942,9 +943,10 @@ def colors_for(n, ordered):
     return LANCET
 
 
-def letter(ax, i, x=-0.02, y=None):
-    """Panel letter; y=None: a fixed 15 pt above the axes (waveform panels, whose height varies with the count)."""
-    ax.annotate("abcdefghijklmnopqrstuvwxyz"[i % 26], (x, 1.0 if y is None else y), xycoords="axes fraction",
+def letter(ax, i, x=-0.02, y=None, legacy=False):
+    """Panel letter; lowercase bold 8 pt in v4, uppercase in legacy."""
+    chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if legacy else "abcdefghijklmnopqrstuvwxyz"
+    ax.annotate(chars[i % 26], (x, 1.0 if y is None else y), xycoords="axes fraction",
                 xytext=(0, 15 if y is None else 0), textcoords="offset points",
                 fontsize=8, fontweight="bold", va="bottom", ha="right")
 
@@ -976,29 +978,8 @@ def line_stats(x, idx, t, w):
 
 
 def box_axes(ax, fig, lo, hi, ylim, negative_up):
-    """Rule T1, box mode (user, 2026-09-30): only the left and bottom spines at panel edges. Ticks point outward
-    (2.5 pt), tick labels outside the panel (fontsize 6): y labels left of the left spine, x labels below the bottom
-    spine. y tick values match cross mode (nice_ticks); x ticks at multiples of step inside [lo, hi] including 0 and lo.
-    Axis titles (fontsize 6): 'Time (ms)' centred under x ticks, 'Amplitude (µV)' rotated 90° left of y ticks.
-    Reference lines: horizontal at 0 µV (lw 0.4, colour '0.6', zorder below curves) and dotted vertical at 0 ms
-    (lw 0.4, colour '0.6', ls ':', zorder below curves) across the full panel."""
-    ax.set_xlim(lo, hi)
-    ax.set_ylim(*(ylim[::-1] if negative_up else ylim))
-    ax.spines["left"].set_position(("axes", 0))
-    ax.spines["bottom"].set_position(("axes", 0))
-    ax.spines["left"].set_linewidth(0.6)
-    ax.spines["bottom"].set_linewidth(0.6)
-    ax.tick_params(bottom=True, left=True, top=False, right=False,
-                   direction="out", length=2.5, width=0.6, pad=1.5, labelsize=6)
-    yt, _, _ = nice_ticks(ylim, ax.get_position().height * fig.get_figheight() * 72)
-    yt = sorted(set(yt) | {0.0})  # nice_ticks leaves 0 out (cross axes label it at the origin); a box axis needs it
-    ax.set_yticks(yt, [f"{v:g}".replace("-", "−") for v in yt])
-    xt, labs, _ = x_ticks(ax, fig, lo, hi, zero=True)
-    ax.set_xticks(xt, labs)
-    ax.set_xlabel("Time (ms)", fontsize=6, labelpad=2)
-    ax.set_ylabel("Amplitude (µV)", fontsize=6, labelpad=2)
-    ax.axhline(0, color="0.6", lw=0.4, zorder=0.5)
-    ax.axvline(0, color="0.6", lw=0.4, ls=":", zorder=0.5)
+    """V4 journal L-shaped axes wrapper for erp_plot.py."""
+    journal_l_axes(ax, fig, lo, hi, ylim, negative_up, scale=1, ms_labels=True)
 
 
 def canvas_size(spec):
@@ -1459,14 +1440,15 @@ def draw_inset(spec, comp, rows, names, lines, colors, stats, topo, v, info, ms,
     fig = plt.figure(figsize=(W * MM, H * MM))
     levels = np.linspace(-v, v, TOPO["contours"] + 1)  # one set of contour levels for every map
     styles = line_styles(spec, len(lines))
-    is_box = spec.get("axes", "cross") == "box"
+    is_legacy = spec.get("style") == "legacy"
+    is_box = True if not is_legacy else (spec.get("axes", "cross") == "box")
     n_lines = n_maps = 0
     peak = 0.0
     axes = []
     for r, row in enumerate(rows):
         for c, key in enumerate(row):
             ax = fig.add_axes([xs[c] / W, ys[r] / H, pw / W, ph / H])
-            letter(ax, len(axes))
+            letter(ax, len(axes), legacy=is_legacy)
             axes.append((ax, key, ys[r], xs[c]))
             for (l, lab), col, ls in zip(lines, colors, styles):  # no gray band in this layout (user, 2026-09-30)
                 m, e = stats[key, l]
@@ -1475,9 +1457,13 @@ def draw_inset(spec, comp, rows, names, lines, colors, stats, topo, v, info, ms,
                                     fill_kw=dict(color=col, **ERP_BAND))
                 n_lines += 1
             ax.set_title(f"{comp['name']} · " + ", ".join(comp["channels"]), pad=6, fontsize=7)  # L5: component, electrodes
-            below_pt = 20.0 if is_box else min(0.06 * ph * 72 / 25.4, 7.1)
-            ax.annotate(names[key], (0.5, 0), xycoords="axes fraction", xytext=(0, -below_pt),
-                        textcoords="offset points", ha="center", va="top", fontsize=7.5, fontweight="bold")  # rule L6
+            if is_legacy:
+                below_pt = 20.0 if is_box else min(0.06 * ph * 72 / 25.4, 7.1)
+                ax.annotate(names[key], (0.5, 0), xycoords="axes fraction", xytext=(0, -below_pt),
+                            textcoords="offset points", ha="center", va="top", fontsize=7.5, fontweight="bold")
+            else:
+                ax.annotate(names[key], (0, 0.5), xycoords="axes fraction", xytext=(-28, 0),
+                            textcoords="offset points", ha="right", va="center", fontsize=7.0, fontweight="bold", rotation=90)
             ax.set_xlim(lo, hi)
     for ax, key, _, _ in axes:  # ticks last: the y-range is the shared one
         if is_box:
@@ -1561,24 +1547,30 @@ def draw(spec, comp, panels, lines, colors, stats, topo, v, info, ms, t, lo, hi,
     n_lines = n_maps = 0
     peak = 0.0
     axes = []
+    is_legacy = spec.get("style") == "legacy"
+    is_box = True if not is_legacy else (spec.get("axes", "cross") == "box")
+    win_style = ERP_WINDOW if is_legacy else ERP_WINDOW_V4
     for r_i, (p, plabel) in enumerate(panels):
         ax = fig.add_subplot(gs[r_i, 0]); letter(ax, 2 * r_i if maps else r_i)
         axes.append((ax, p))
         for b in comp["bands"]:
-            ax.axvspan(b["tmin_ms"], b["tmax_ms"], **ERP_WINDOW)  # full-height window band
+            ax.axvspan(b["tmin_ms"], b["tmax_ms"], **win_style)  # translucent window band in v4
             ax.text((b["tmin_ms"] + b["tmax_ms"]) / 2, 1.0, b["name"], transform=ax.get_xaxis_transform(),
-                    ha="center", va="bottom", fontsize=6.5, fontweight="bold")
+                    ha="center", va="bottom", fontsize=6.0 if not is_legacy else 6.5, fontweight="bold")
         for (l, lab), col, ls in zip(lines, colors, styles):
             m, e = stats[p, l]
             draw_waveform_trace(ax, ms[t], m, band=None if e is None else (m - e, m + e),
                                 line_kw=dict(color=col, ls=ls, lw=ERP_LINEWIDTH, label=lab),
                                 fill_kw=dict(color=col, **ERP_BAND))
             n_lines += 1
-        ax.set_title(", ".join(comp["channels"]), pad=11, fontsize=7)  # rule L5: electrodes above the panel
-        is_box = spec.get("axes", "cross") == "box"
-        below_pt = 20.0 if is_box else min(0.06 * gs[r_i, 0].get_position(fig).height * fig.get_figheight() * 72, 7.1)  # a tall panel: not
-        ax.annotate(plabel, (0.5, 0), xycoords="axes fraction", xytext=(0, -below_pt), textcoords="offset points",
-                    ha="center", va="top", fontsize=7.5, fontweight="bold")  # rule L6: facet name below its panel
+        if is_legacy:
+            ax.set_title(", ".join(comp["channels"]), pad=11, fontsize=7)  # rule L5: electrodes above the panel
+            below_pt = 20.0 if is_box else min(0.06 * gs[r_i, 0].get_position(fig).height * fig.get_figheight() * 72, 7.1)
+            ax.annotate(plabel, (0.5, 0), xycoords="axes fraction", xytext=(0, -below_pt), textcoords="offset points",
+                        ha="center", va="top", fontsize=7.5, fontweight="bold")
+        else:
+            title_txt = f"{plabel} · {', '.join(comp['channels'])}" if plabel else ", ".join(comp["channels"])
+            ax.set_title(title_txt, loc="left", pad=10, fontsize=7)
         ax.set_xlim(lo, hi)
         if corner in ("high", "low"):  # single panel: inside, upper/lower right; grow the y-range on that side
             high = corner == "high"
@@ -1615,35 +1607,40 @@ def draw(spec, comp, panels, lines, colors, stats, topo, v, info, ms, t, lo, hi,
                  ha="center", va="bottom", fontsize=6.5,  # rule S4: window stated in the figure; 10 pt up clears
                  transform=mtransforms.offset_copy(fig.transFigure, fig=fig, y=10, units="points"))  # the map letter
     for ax, p in axes:  # ticks last: a single-panel legend may have grown the shared y-range
-        if spec.get("axes", "cross") == "box":
+        if is_box:
             box_axes(ax, fig, lo, hi, ylim, negative_up)
         else:
             env = [(m, np.zeros_like(m) if e is None else e) for (pp, _), (m, e) in stats.items() if pp == p]
             cross_axes(ax, fig, lo, hi, ylim, negative_up, ms[t],
                        np.min([m - e for m, e in env], axis=0), np.max([m + e for m, e in env], axis=0))
     placed = "inside panel"
-    if corner == "between":  # rule L7
-        g = len(axes) // 2 - 1
-        above, below = axes[g][0].get_position(), axes[g + 1][0].get_position()
-        y = (above.y0 + below.y1) / 2
-        widened = gap_mm > GAP_MM
-        gx = gs[g, 1].get_position(fig)
-        loc, anchor = ("center", ((gx.x0 + gx.x1) / 2, y)) if widened else ("center right", (above.x1, y))
+    if corner == "between":
         h, lab = axes[0][0].get_legend_handles_labels()
-        fig.canvas.draw()
-        boxes = obstacles_of(fig)
-        for ncol in [1] if widened else range(1, len(lab) + 1):  # fewest columns whose height fits the gap
-            leg = fig.legend(h, lab, loc=loc, bbox_to_anchor=anchor, ncol=ncol, columnspacing=1.0,
-                             borderaxespad=0, handlelength=1.2, labelspacing=0.3)
+        if not is_legacy:
+            axes[0][0].legend(h, lab, loc="upper right", frameon=False,
+                              handlelength=1.2, labelspacing=0.3, fontsize=6)
+            placed = "inside panel"
+        else:
+            g = len(axes) // 2 - 1
+            above, below = axes[g][0].get_position(), axes[g + 1][0].get_position()
+            y = (above.y0 + below.y1) / 2
+            widened = gap_mm > GAP_MM
+            gx = gs[g, 1].get_position(fig)
+            loc, anchor = ("center", ((gx.x0 + gx.x1) / 2, y)) if widened else ("center right", (above.x1, y))
             fig.canvas.draw()
-            bb = leg.get_window_extent(fig.canvas.get_renderer())
-            if widened or bb.height <= 0.8 * (above.y0 - below.y1) * fig.bbox.height:
-                break
-            leg.remove()
-        pad = 2 * fig.dpi / 72
-        clash = any(bb.x0 - pad < o.x1 and o.x0 < bb.x1 + pad and bb.y0 - pad < o.y1 and o.y0 < bb.y1 + pad
-                    for o in boxes)
-        placed = None if clash else ("widened gap" if widened else "between panels")
+            boxes = obstacles_of(fig)
+            for ncol in [1] if widened else range(1, len(lab) + 1):  # fewest columns whose height fits the gap
+                leg = fig.legend(h, lab, loc=loc, bbox_to_anchor=anchor, ncol=ncol, columnspacing=1.0,
+                                 borderaxespad=0, handlelength=1.2, labelspacing=0.3)
+                fig.canvas.draw()
+                bb = leg.get_window_extent(fig.canvas.get_renderer())
+                if widened or bb.height <= 0.8 * (above.y0 - below.y1) * fig.bbox.height:
+                    break
+                leg.remove()
+            pad = 2 * fig.dpi / 72
+            clash = any(bb.x0 - pad < o.x1 and o.x0 < bb.x1 + pad and bb.y0 - pad < o.y1 and o.y0 < bb.y1 + pad
+                        for o in boxes)
+            placed = None if clash else ("widened gap" if widened else "between panels")
     if not maps:
         return fig, peak, n_lines, n_maps, list(canvas_size(spec)), placed
     cax = fig.add_subplot(gs[:, 4])

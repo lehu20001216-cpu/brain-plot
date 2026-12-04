@@ -1,6 +1,6 @@
 # brain-plot
 
-> **Visual upgrade:** [13 synthetic figure previews](docs/upgrade-gallery/README.md) · [nine new plot types and the 20-round ledger](docs/visual-upgrade-20261203.md).
+> **v4.0.0 Unified House Style:** Default rendering across both `brainplot` primitives and spec scripts now uses the unified journal L-shaped axes, bundled `Arimo` metric-compatible font fallback, translucent time windows, and reordered microstate colors. Pass `style="legacy"` (or `bp.set_style("legacy")`) to reproduce the v3.1.0 appearance. See [before/after comparisons](docs/house-style-v4/CHANGES.md) · [visual upgrade ledger](docs/visual-upgrade-20261203.md).
 
 Paper-ready **ERP**, **EEG microstate**, **time-frequency**, **cluster-permutation result** and **source** figures
 from MNE files, in one fixed house style.

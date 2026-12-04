@@ -3,7 +3,7 @@
 import numpy as np
 
 from .._inputs import scale_eeg, seconds
-from .._house import BUTTERFLY_GFP, BUTTERFLY_TRACE, GFP_TRACE, LANCET, MICROSTATE_TRACE, STYLE
+from .._house import BUTTERFLY_COLOR, BUTTERFLY_GFP, BUTTERFLY_TRACE, GFP_TRACE, LANCET, MICROSTATE_TRACE, STYLE
 from ._axes import apply_style, check_time_unit, house_font, new_ax, time_axis
 from .waveform import _array_channels, _pick_instance
 from .._slide_helpers import STATE_COLOURS
@@ -98,17 +98,25 @@ def plot_butterfly(data, *, times=None, info=None, picks=None, unit=None, reduce
     """
     check_time_unit(time_unit)
     t, amplitude = _amplitudes(data, times, info, picks, unit, reduce, allow_trace=False)
-    ax = new_ax(ax)
+    ax = new_ax(ax, mode="butterfly")
     active = apply_style(ax, style, mode="microstate")
-    house = active.name == "brain-paper"
-    trace = MICROSTATE_TRACE if house and active.colors == tuple(LANCET) else active.colors[0]
-    draw_butterfly(ax, t, amplitude, color=trace, **(
-        BUTTERFLY_TRACE if house else {**BUTTERFLY_TRACE, "lw": active.linewidth * .5}))
+    house = active.name in ("brain-paper", "nature", "cell")
+    trace_col = BUTTERFLY_COLOR if house else active.colors[0]
+    gfp_col = MICROSTATE_TRACE if house else active.ink
+    draw_butterfly(ax, t, amplitude, color=trace_col, alpha=BUTTERFLY_TRACE["alpha"],
+                   lw=BUTTERFLY_TRACE["lw"], zorder=BUTTERFLY_TRACE["zorder"])
     if show_gfp:
-        draw_gfp(ax, t, amplitude.std(axis=0), color=trace, **(
-            BUTTERFLY_GFP if house else {**BUTTERFLY_GFP, "lw": active.linewidth}))
-    amp = float(np.abs(amplitude).max()) * 1.08
-    if amp:
+        gfp = amplitude.std(axis=0)
+        draw_gfp(ax, t, gfp, color=gfp_col, lw=BUTTERFLY_GFP["lw"] if house else active.linewidth,
+                 zorder=BUTTERFLY_GFP["zorder"])
+        ax.annotate("GFP", (t[-1], gfp[-1]), xytext=(3, 0), textcoords="offset points",
+                    va="center", ha="left", fontsize=6, fontweight="bold", color=gfp_col,
+                    annotation_clip=False)
+    raw_max = float(np.abs(amplitude).max())
+    if raw_max > 0:
+        from matplotlib.ticker import MaxNLocator
+        locs = MaxNLocator(nbins=4, steps=[1, 2, 5, 10]).tick_values(-raw_max * 1.04, raw_max * 1.04)
+        amp = max(abs(locs[0]), abs(locs[-1]))
         ax.set_ylim(-amp, amp)
     time_axis(ax, t, time_unit, mode="microstate")
     ax.set_ylabel("Amplitude (µV)", fontproperties=house_font(STYLE["axes.labelsize"]), labelpad=1)
@@ -172,16 +180,18 @@ def plot_gfp(data, *, times=None, info=None, picks=None, unit=None, reduce=None,
             raise ValueError("labels must have one state per sample; times 单位为秒 (times are in seconds)")
         state_order = list(dict.fromkeys(state for state in labels if state is not None))
 
-    ax = new_ax(ax)
+    ax = new_ax(ax, mode="gfp")
     active = apply_style(ax, style, mode="microstate")
-    palette = STATE_COLOURS if active.name == "brain-paper" and active.colors == tuple(LANCET) else active.colors
-    house = active.name == "brain-paper"
+    from .._house import MS_LANCET
+    default_ms = tuple(MS_LANCET) if active.name != "legacy" else tuple(LANCET)
+    palette = default_ms if active.colors == tuple(LANCET) else active.colors
+    house = active.name in ("brain-paper", "nature", "cell")
     draw_gfp(ax, t, gfp, color=MICROSTATE_TRACE if house else active.ink,
-             **(GFP_TRACE if house else {**GFP_TRACE, "lw": active.linewidth}))
+             lw=GFP_TRACE["lw"] if house else active.linewidth, zorder=GFP_TRACE["zorder"])
     for i, state in enumerate(state_order):
         ax.fill_between(t, 0, gfp, where=(labels == state), color=palette[i % len(palette)],
                         lw=0, zorder=2, step="mid", label=str(state))
-    gmax = float(gfp.max()) * 1.10
+    gmax = float(gfp.max()) * 1.05
     if gmax:
         ax.set_ylim(0, gmax)
     time_axis(ax, t, time_unit, mode="microstate")

@@ -623,7 +623,7 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                     plt.setp(ref_ax.get_xticklabels(), visible=False)
                     ref_ax.set_xlabel("")
                 lbl = p.get("label") or panel_label(idx, preset)
-                lx, ly = (-0.16, 1.16) if ptype == "microstate_3in1" else (-0.14, 1.08)
+                lx, ly = (-0.18, 1.16) if ptype == "microstate_3in1" else (-0.20, 1.10)
                 anchor_ax.text(lx, ly, lbl, transform=anchor_ax.transAxes,
                                fontsize=p_cfg["panel_label_size"], fontweight="bold", va="top", ha="left")
             editorial = preset in {"brain-editorial", "brain-accessible", "brain-talk"}

@@ -4,16 +4,32 @@ from __future__ import annotations
 
 import numpy as np
 
-from brainplot._house import ERP_CMAP, TOPO, common_sphere
+from brainplot._house import ERP_CMAP, MM, TOPO, common_sphere
 from brainplot._inputs import scale_eeg, seconds
 from brainplot._render._axes import apply_style, house_font, new_ax, style_colorbar
+
+
+def _style_topomap_contours(cn) -> None:
+    """Enforce 0.3 pt black contours with dashed negative levels."""
+    if cn is None or not hasattr(cn, "levels"):
+        return
+    try:
+        cn.set_edgecolor("black")
+        cn.set_linewidth(0.3)
+        if hasattr(cn, "set_linestyle"):
+            styles = ["dashed" if float(lv) < 0 else "solid" for lv in cn.levels]
+            cn.set_linestyle(styles)
+    except Exception:
+        pass
 
 
 def draw_topomap(values, pos, *, axes, show=False, **kwargs):
     """Draw a prepared map using MNE; callers supply the axis and render settings."""
     from mne.viz import plot_topomap
 
-    return plot_topomap(values, pos, axes=axes, show=show, **kwargs)
+    im, cn = plot_topomap(values, pos, axes=axes, show=show, **kwargs)
+    _style_topomap_contours(cn)
+    return im, cn
 
 
 def _picked_info(info, picks, ch_type):
@@ -238,15 +254,19 @@ def plot_topomap(data, *, info=None, time=None, average=None, picks=None, ch_typ
     if len(values) != 1:
         raise ValueError("plot_topomap requires exactly one map; use plot_topomap_row for multiple maps.")
     house = _house_maps(vlim, values, picked, kind, cmap)
-    ax = new_ax(ax)
+    ax = new_ax(ax, mode="topomap")
     spec = apply_style(ax, style)
     draw_topomap(values[0], picked, axes=ax, ch_type=kind, mask=masks[0], **house)
     if centers is not None:
-        ax.set_title(f"{centers[0] * 1000:g} ms", color=spec.ink, fontproperties=house_font(6.5 if spec.name == "brain-paper" else spec.font_size))
+        lbl = f"{centers[0] * 1000:g} ms"
+        if spec.name == "legacy":
+            ax.set_title(lbl, color=spec.ink, fontproperties=house_font(6.5))
+        else:
+            ax.set_xlabel(lbl, color=spec.ink, fontproperties=house_font(6.5), labelpad=2)
     return ax
 
 
-def _row_axes(axes, n_maps, cax):
+def _row_axes(axes, n_maps, cax, legacy=False):
     from matplotlib.axes import Axes
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
@@ -254,9 +274,18 @@ def _row_axes(axes, n_maps, cax):
     if axes is None:
         if cax is not None:
             raise ValueError("Supply both axes and cax when using an existing colorbar Axes.")
-        fig = Figure(figsize=(max(2, 2 * n_maps), 2.2))
+        if legacy:
+            fig = Figure(figsize=(max(2, 2 * n_maps), 2.2))
+            FigureCanvasAgg(fig)
+            return fig, list(fig.subplots(1, n_maps, squeeze=False)[0]), None
+        w_mm = min(183.0, max(72.0, 34.0 * n_maps + 18.0))
+        h_mm = 42.0
+        fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=300)
         FigureCanvasAgg(fig)
-        return fig, list(fig.subplots(1, n_maps, squeeze=False)[0])
+        gs = fig.add_gridspec(1, n_maps + 1, width_ratios=[1.0] * n_maps + [0.10], wspace=0.12)
+        row = [fig.add_subplot(gs[0, i]) for i in range(n_maps)]
+        auto_cax = fig.add_subplot(gs[0, n_maps])
+        return fig, row, auto_cax
     arr = np.asarray(axes, dtype=object)
     if arr.ndim == 0:
         arr = arr[np.newaxis]
@@ -270,12 +299,12 @@ def _row_axes(axes, n_maps, cax):
         raise ValueError("Supplied axes must be distinct and belong to the same Figure.")
     if cax is not None and (not isinstance(cax, Axes) or cax.figure is not fig or cax in row):
         raise ValueError("cax must be a separate Matplotlib Axes in the same Figure.")
-    return fig, row
+    return fig, row, cax
 
 
 def plot_topomap_row(data, *, info=None, times=None, average=None, picks=None, ch_type=None,
                      unit=None, vlim=None, labels=None, mask=None, cmap=None, axes=None,
-                     cax=None, style=None):
+                     cax=None, group_title=None, style=None):
     """Draw a row of sensor topographies with a common color scale.
 
     Parameters
@@ -337,17 +366,26 @@ def plot_topomap_row(data, *, info=None, times=None, average=None, picks=None, c
     elif isinstance(labels, str) or len(labels) != len(values):
         raise ValueError("labels must have one title per map.")
     house = _house_maps(vlim, values, picked, kind, cmap)
-    fig, row = _row_axes(axes, len(values), cax)
+    from .._style import resolve_style
+    active_style = resolve_style(style)
+    is_legacy = active_style.name == "legacy"
+    fig, row, active_cax = _row_axes(axes, len(values), cax, legacy=is_legacy)
     for ax, val, name, marked in zip(row, values, labels, masks):
         spec = apply_style(ax, style)
         im, _ = draw_topomap(val, picked, axes=ax, ch_type=kind, mask=marked, **house)
         if name is not None:
-            ax.set_title(name, color=spec.ink, fontproperties=house_font(6.5 if spec.name == "brain-paper" else spec.font_size))
-    if cax is not None:
-        bar = fig.colorbar(im, cax=cax)
+            if is_legacy:
+                ax.set_title(name, color=spec.ink, fontproperties=house_font(6.5))
+            else:
+                ax.set_xlabel(name, color=spec.ink, fontproperties=house_font(6.5), labelpad=2)
+    if group_title and not is_legacy:
+        fig.suptitle(group_title, color=active_style.ink, fontproperties=house_font(7.0), fontweight="bold", y=0.98)
+    if active_cax is not None:
+        bar = fig.colorbar(im, cax=active_cax)
+        unit_lbl = None
         if kind in {"eeg", "ecog", "seeg", "dbs"}:
-            bar.set_label("µV")
+            unit_lbl = "µV"
         elif kind in {"mag", "grad"}:
-            bar.set_label("T" if kind == "mag" else "T/m")
-        style_colorbar(bar)
+            unit_lbl = "T" if kind == "mag" else "T/m"
+        style_colorbar(bar, vlim=None if is_legacy else house["vlim"], label=unit_lbl)
     return fig

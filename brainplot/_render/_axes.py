@@ -9,26 +9,28 @@ from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import RendererAgg
 from matplotlib.font_manager import FontProperties, findfont
 
-from .._house import STYLE, x_ticks
+from .._house import MM, PANEL_SIZE_MM, STYLE, register_bundled_fonts, x_ticks
 from .._style import resolve_style
 
 
-def new_ax(ax=None, *, figsize=None):
+def new_ax(ax=None, *, figsize=None, mode=None):
     if ax is not None:
         if not isinstance(ax, Axes):
             raise TypeError("ax must be a matplotlib Axes")
         return ax
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
-    fig = Figure(figsize=figsize)
+    if figsize is None and mode in PANEL_SIZE_MM:
+        w_mm, h_mm = PANEL_SIZE_MM[mode]
+        figsize = (w_mm * MM, h_mm * MM)
+    fig = Figure(figsize=figsize, dpi=300)
     FigureCanvasAgg(fig)
     return fig.add_subplot(111)
 
 
 @lru_cache(maxsize=3)
 def house_families():
-    # Keep the spec's priority and any installed fallbacks without repeatedly
-    # warning about missing Arial/Helvetica on hosts which do not ship them.
+    register_bundled_fonts()
     available = []
     for family in STYLE["font.sans-serif"]:
         try:
@@ -121,9 +123,19 @@ def time_axis(ax, times, time_unit, *, mode=None):
     set_tick_fonts(ax)
 
 
-def style_colorbar(bar, *, size=6):
-    bar.ax.tick_params(labelsize=size, width=0.4, length=2)
+def style_colorbar(bar, *, size=6, vlim=None, label=None):
+    bar.ax.tick_params(labelsize=size, width=0.4, length=2, direction="out")
     bar.outline.set_linewidth(0.4)
+    if vlim is not None:
+        lo, hi = float(vlim[0]), float(vlim[1])
+        if lo < 0 < hi:
+            ticks = [lo, 0.0, hi]
+        else:
+            ticks = [lo, 0.5 * (lo + hi), hi]
+        bar.set_ticks(ticks)
+        bar.set_ticklabels([f"{t:g}".replace("-", "−") for t in ticks])
+    if label is not None:
+        bar.set_label(label)
     for axis in (bar.ax.xaxis, bar.ax.yaxis):
-        axis.label.set_fontproperties(house_font(6))
+        axis.label.set_fontproperties(house_font(size))
     set_tick_fonts(bar.ax)
