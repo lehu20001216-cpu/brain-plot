@@ -82,6 +82,12 @@ def _assert_pixel_parity(name: str, new_png: Path, base_png: Path) -> None:
 
 
 def test_legacy_spec_and_primitives_pixel_parity() -> None:
+    import pytest
+    from matplotlib.font_manager import FontProperties, findfont
+    try:
+        findfont(FontProperties(family="Arial"), fallback_to_default=False)
+    except ValueError:
+        pytest.skip("Arial font not installed; legacy parity requires Arial")
     with tempfile.TemporaryDirectory() as tmp:
         td = Path(tmp)
         d = _make_data(td)

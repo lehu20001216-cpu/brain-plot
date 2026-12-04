@@ -911,6 +911,11 @@ def plot(spec):
     check(spec)
     spec, slide = ep.slide_setup(spec, SLIDE_MIN_PT)
     plt.rcParams.update(ep.STYLE)
+    if spec.get("style") == "legacy":
+        plt.rcParams["font.sans-serif"] = ["Arial", "Helvetica", "DejaVu Sans"]
+    else:
+        from brainplot._house import register_bundled_fonts
+        register_bundled_fonts()
     fig_type = spec.get("figure", "states")
     if fig_type == "compare":
         info, meta = load_info_only(spec["data"])

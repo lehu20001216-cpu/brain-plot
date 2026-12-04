@@ -706,6 +706,11 @@ def group_rows(rows):
 def plot(spec):
     check_spec(spec)
     plt.rcParams.update(ep.STYLE)
+    if spec.get("style") == "legacy":
+        plt.rcParams["font.sans-serif"] = ["Arial", "Helvetica", "DejaVu Sans"]
+    else:
+        from brainplot._house import register_bundled_fonts
+        register_bundled_fonts()
     run = read_run(spec)
     times, ch_names, tests = run["times_ms"], run["ch_names"], run["tests"]
     run_dir = Path(spec["data"])
