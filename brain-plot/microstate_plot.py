@@ -28,7 +28,7 @@ REQUIRED = {"data", "conditions", "templates", "k"}
 REQUIRED_COMPARE = {"data", "rows", "k"}
 OPTIONAL = {"templates_source", "hatch", "figure", "blocks", "groups", "exclude", "per_group", "grid", "window_ms", "min_segment_ms", "polarity", "width_mm",
             "height_mm", "identity_threshold", "cmap", "reference", "time_locked_to", "flat_channels", "order", "vlines_ms",
-            "group_labels", "amp_uv", "gfp_max_uv",
+            "group_labels", "amp_uv", "gfp_max_uv", "segment_merge",
             "rows", "state_labels", "compare_name", "match_threshold", "divider_after"} | ep.SLIDE_KEYS
 BLOCKS = {"topo": "topo", "butterfly": "butterfly", "gfp": "GFP", "ribbon": "ribbon"}  # block → file-name part
 IDENTITY_COLOURS = STATE_COLOURS + ["#B8860B", "#E75480", "#2E8B7A", "#6B4C9A", "#8B5A2B", "#5B8FF9"]
@@ -104,6 +104,8 @@ def check(spec):
         if (not isinstance(vl, list) or not vl
                 or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi for v in vl)):
             ep.die("vlines_ms: a list of times (ms) inside window_ms")
+    if spec.get("segment_merge", "legacy") not in ("legacy", "shortest_first"):
+        ep.die("segment_merge must be 'legacy' or 'shortest_first'")
     for key in ("amp_uv", "gfp_max_uv"):
         if key in spec:
             val = spec[key]
@@ -369,7 +371,8 @@ def plot_states(spec, data, info, meta, ms, sphere):
     if len(cells) != want:  # every requested condition (× group) is one row, never merged
         ep.die(f"{len(cells)} rows for {want} requested conditions (× groups); row names must be unique")
     sens = spec.get("polarity", "sensitive") == "sensitive"
-    labels = {c: segment(x[:, w], centers, info["sfreq"], spec.get("min_segment_ms", 30), sens) for c, (x, _) in cells.items()}
+    labels = {c: segment(x[:, w], centers, info["sfreq"], spec.get("min_segment_ms", 30), sens,
+                             shortest_first=spec.get("segment_merge") == "shortest_first") for c, (x, _) in cells.items()}
     lows = {c: low_gfp(x, ms, w) if spec.get("hatch") else np.zeros(w.sum(), bool)  # rule MS3: opt-in
             for c, (x, _) in cells.items()}
     spans = longest_runs(labels, ms[w], k)
@@ -509,8 +512,10 @@ def plot_states(spec, data, info, meta, ms, sphere):
                     for a, b, st in runs(lab):
                         x0, x1 = edges(t, a, b)
                         rax.add_patch(Rectangle((x0, 0), x1 - x0, 1, color=col[st], lw=0))
-                        # user 2026-11-29: the maps already name the states; ribbon names only without a map block
-                        if "topo" not in blocks and (t[b - 1] - t[a]) > 0.045 * (t[-1] - t[0]) * C:
+                        # Preserve the old labels for old specs; named/slide panels
+                        # avoid repeating a state label already shown above its map.
+                        label_with_maps = identity["source"] != "template state_names" and not ep.SLIDE_KEYS & spec.keys()
+                        if (label_with_maps or "topo" not in blocks) and (t[b - 1] - t[a]) > 0.045 * (t[-1] - t[0]) * C:
                             rax.text((t[a] + t[b - 1] + step) / 2, 0.5, identity["names"][st], ha="center", va="center",
                                      fontsize=5.5, color=ep.ink(col[st]), fontweight="bold", zorder=5)  # rule MS7b
                     hatch(rax, t, low, 0, 1)
@@ -582,7 +587,8 @@ def plot_by_k(spec, data, info, meta, ms, sphere):
     rows, paths, identities = [], [], {}
     for k in ks:
         centers, p = load_templates(spec, k, info)
-        labels = {c: segment(x[:, w], centers, info["sfreq"], spec.get("min_segment_ms", 30), sens) for c, (x, _) in cells.items()}
+        labels = {c: segment(x[:, w], centers, info["sfreq"], spec.get("min_segment_ms", 30), sens,
+                             shortest_first=spec.get("segment_merge") == "shortest_first") for c, (x, _) in cells.items()}
         identities[k] = state_identity(spec, k, longest_runs(labels, ms[w], k))
         rows.append((k, centers, identities[k]["order"]))
         paths.append(p)

@@ -44,3 +44,14 @@ def test_group_aliases_cannot_drop_a_group():
         ms.cells_of({**spec, "group_labels": {"Control": "Patient"}}, data, meta)
     with pytest.raises(SystemExit, match="unknown groups"):
         ms.cells_of({**spec, "group_labels": {"Contorl": "Reference"}}, data, meta)
+
+
+def test_shortest_first_merge_is_available_without_changing_legacy_runs():
+    from brainplot._slide_helpers import _merge_legacy, merge_short
+
+    # Short chronological and shortest-first passes can select different states.
+    fit = np.array([[7, 3, 0], [9, 4, 8], [6, 7, 7], [1, 3, 4],
+                    [4, 0, 5], [1, 7, 6], [9, 7, 3]])
+    labels = fit.argmax(axis=1)
+    np.testing.assert_array_equal(_merge_legacy(labels, fit, 3), [1] * 7)
+    np.testing.assert_array_equal(merge_short(labels, fit, 3), [2] * 7)

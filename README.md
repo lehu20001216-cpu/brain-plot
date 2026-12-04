@@ -184,6 +184,8 @@ in the same Python environment even when calling through that older skill import
 
 `slot` with `deck_policy` and direct `slide_in: [width, height]` are alternatives.
 Relative deck-policy paths in JSON are resolved from that spec's directory.
+Existing microstate specs keep chronological merging of short state runs. Set
+`segment_merge: "shortest_first"` to use the local workflow's merge order.
 Figure provenance receipts can contain local paths and content hashes so the
 deck tooling can re-verify the inputs. Share the rendered image, not its receipt
 or run record, unless the recipients should see those paths and identifiers.

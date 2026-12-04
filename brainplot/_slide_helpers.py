@@ -68,13 +68,40 @@ def merge_short(lab, sim, min_samples):
     return lab
 
 
-def segment(x, centers, sfreq, min_ms, sensitive):
-    """x: channels × samples (µV). Label = best template per sample after average reference and unit norm."""
+def _merge_legacy(lab, sim, min_samples):
+    """Runs shorter than min_samples take the adjacent state that fits them better (reference method)."""
+    lab = lab.copy()
+    for _ in range(max(10, len(lab))):
+        short = [r for r in runs(lab) if r[1] - r[0] < min_samples]
+        if not short or min_samples <= 1:
+            break
+        changed = False
+        for a, _, s in short:
+            rs = runs(lab)  # earlier replacements can merge runs
+            i = next((i for i, r in enumerate(rs) if r[0] == a and r[2] == s), None)
+            if i is None or rs[i][1] - rs[i][0] >= min_samples:
+                continue
+            nb = [rs[j][2] for j in (i - 1, i + 1) if 0 <= j < len(rs)]
+            if nb:
+                a, b = rs[i][:2]
+                lab[a:b] = max(nb, key=lambda t: sim[a:b, t].mean())
+                changed = True
+        if not changed:
+            break
+    return lab
+
+def segment(x, centers, sfreq, min_ms, sensitive, *, shortest_first=True):
+    """Back-fit unit-normalized, average-referenced samples to the best template.
+
+    The helper defaults to the slide workflow's shortest-first merge.
+    Untouched high-level specs can retain the legacy chronological pass.
+    """
     u = x.T - x.T.mean(1, keepdims=True)
     u = u / np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-12)
     sim = u @ centers.T
     sim = sim if sensitive else np.abs(sim)
-    return merge_short(sim.argmax(1), sim, max(1, int(round(min_ms / 1000 * sfreq))))
+    merge = merge_short if shortest_first else _merge_legacy
+    return merge(sim.argmax(1), sim, max(1, int(round(min_ms / 1000 * sfreq))))
 
 
 def topomap(ax, vec, info, sphere, vmax, colour, label="", sub="", cmap="RdBu_r", label_pt=7.0, sub_pt=5.5,
