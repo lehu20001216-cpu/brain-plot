@@ -19,12 +19,12 @@ anterior = np.array([-3.0, -2.5, -2.2, -3.1, -2.0, -0.5, -0.7, 0.1, 1.4, 0.5, 1.
 posterior = np.array([-1.5, -1.2, -0.7, -0.4, 0.2, 0.7, 1.9, 1.1, 2.6, 4.0, 3.2, 2.3, 2.7])
 values_uv = np.vstack([anterior, 0.37 * anterior + 0.55 * posterior, posterior])
 
-fig, panels = plt.subplots(
-    1, 4, figsize=(7.1, 2.55), width_ratios=(1, 1, 1, 0.07), layout="constrained",
-)
-bp.plot_topomap_row(
-    values_uv, info=info, times=[0.12, 0.22, 0.32], unit="uV",
-    axes=panels[:3], cax=panels[3],
-)
-fig.suptitle("Synthetic scalp topographies")
-plt.show()
+with bp.house_context():
+    fig, panels = plt.subplots(
+        1, 4, figsize=(183 / 25.4, 52 / 25.4), dpi=300, width_ratios=(1, 1, 1, 0.05), layout="constrained",
+    )
+    bp.plot_topomap_row(
+        values_uv, info=info, times=[0.12, 0.22, 0.32], unit="uV",
+        axes=panels[:3], cax=panels[3], group_title="Synthetic scalp topographies",
+    )
+    plt.show()

@@ -89,14 +89,10 @@ class TopomapTest(unittest.TestCase):
         pixels = []
         values = evoked.data[:, 21] * 1e6
         kwargs = dict(show=False, res=48, sensors=False, vlim=(-4., 4.), cmap="RdBu_r")
-        for render in (mne.viz.plot_topomap, lambda *a, **k: draw_topomap(*a, style="legacy", **k) if False else draw_topomap(*a, **k)):
-            pass
-        # v4 styles contours (0.3 pt black, dashed negative); verify legacy parity when contours=0
-        kwargs_noco = dict(show=False, res=48, sensors=False, contours=0, vlim=(-4., 4.), cmap="RdBu_r")
-        for render in (mne.viz.plot_topomap, draw_topomap):
+        for render in (mne.viz.plot_topomap, lambda v, i, axes, **k: draw_topomap(v, i, axes=axes, legacy=True, **k)):
             fig = Figure(figsize=(2, 2))
             canvas = FigureCanvasAgg(fig)
-            render(values, evoked.info, axes=fig.add_subplot(111), **kwargs_noco)
+            render(values, evoked.info, axes=fig.add_subplot(111), **kwargs)
             canvas.draw()
             pixels.append(np.asarray(canvas.buffer_rgba()).copy())
         np.testing.assert_array_equal(*pixels)

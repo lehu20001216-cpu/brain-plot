@@ -31,9 +31,8 @@ def register_bundled_fonts() -> tuple[str, ...]:
     return tuple(loaded)
 
 
-register_bundled_fonts()
-
 ERP_LINEWIDTH = 1.0
+ERP_LINEWIDTH_LEGACY = 0.9
 ERP_BAND = dict(alpha=0.15, lw=0)
 ERP_WINDOW = dict(color="0.88", lw=0, zorder=0)  # legacy opaque band
 ERP_WINDOW_V4 = dict(color="0.72", alpha=0.15, lw=0, zorder=0)  # v4 translucent window
@@ -42,11 +41,14 @@ ERP_POLARITY = "negative_up"
 MICROSTATE_TRACE = "#171b21"
 BUTTERFLY_COLOR = "#3a4350"
 BUTTERFLY_TRACE = dict(alpha=0.45, lw=0.3, zorder=2)
+BUTTERFLY_TRACE_LEGACY = dict(alpha=0.42, lw=0.28, zorder=2)
 BUTTERFLY_GFP = dict(lw=1.0, zorder=3)
 GFP_TRACE = dict(lw=1.0, zorder=3)
+GFP_TRACE_LEGACY = dict(lw=0.8, zorder=3)
 TFR_SHADING = "gouraud"
 TFR_HZ_TICKS = (4, 8, 13, 30)
 TFR_ZERO = dict(color="0.45", lw=0.5, ls="--", zorder=2)
+TFR_ZERO_LEGACY = dict(color="0.3", lw=0.4, ls=":", zorder=2)
 TFR_CMAP = {"power": "RdBu_r", "itc": "Reds"}
 CLUSTER_CMAP = {"signed": "RdBu_r", "F": "Reds"}
 

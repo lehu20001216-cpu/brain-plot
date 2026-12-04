@@ -29,7 +29,7 @@ _PRESETS = {
                          HOUSE_STYLE["font.size"], "black", False),
     "brain-editorial": Style("brain-editorial", _LANCET, 1.0, 8.0, "#203043", False),
     "brain-accessible": Style("brain-accessible", _CONTRAST, 1.2, 8.0, "#171b21", False, True),
-    "brain-talk": Style("brain-talk", _LANCET, 1.8, 11.0, "#171b21", False),
+    "brain-talk": Style("brain-talk", _LANCET, 2.2, 11.0, "#171b21", False),
     "brain-slide": Style("brain-slide", _LANCET, 1.4, 9.0, "#171b21", False),
     "nature": Style("nature", _LANCET, 0.95, 7.0, "black", False),
     "cell": Style("cell", _LANCET, 0.95, 7.0, "black", False),

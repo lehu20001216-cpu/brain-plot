@@ -22,7 +22,7 @@ from matplotlib.patches import FancyBboxPatch, Rectangle
 from scipy.optimize import linear_sum_assignment
 
 import erp_plot as ep
-from brainplot._house import BUTTERFLY_GFP, BUTTERFLY_TRACE, GFP_TRACE, MICROSTATE_TRACE
+from brainplot._house import BUTTERFLY_GFP, BUTTERFLY_TRACE, BUTTERFLY_TRACE_LEGACY, GFP_TRACE, GFP_TRACE_LEGACY, MICROSTATE_TRACE
 from brainplot._render.microstate import draw_butterfly, draw_gfp
 from brainplot._slide_helpers import STATE_COLOURS, STATE_COLOURS_LEGACY, SOFT, merge_short, runs, segment, topomap
 
@@ -237,9 +237,10 @@ def state_identity(spec, k, spans=None):
         names = [""] * k
         for position, index in enumerate(order):
             names[index] = f"S{position + 1}"
-    if sorted(order) != list(range(k)) or k > len(STATE_COLOURS):
+    palette = STATE_COLOURS_LEGACY if spec.get("style") == "legacy" else STATE_COLOURS
+    if sorted(order) != list(range(k)) or k > len(palette):
         ep.die("state identity requires a template permutation and one colour per state")
-    colors = {index: STATE_COLOURS[ids[index] - 1 if ids else position] for position, index in enumerate(order)}
+    colors = {index: palette[ids[index] - 1 if ids else position] for position, index in enumerate(order)}
     return dict(names=names, order=order, colors=colors, source=source, numbered=ids is not None)
 
 
@@ -461,8 +462,7 @@ def plot_states(spec, data, info, meta, ms, sphere):
     is_legacy = spec.get("style") == "legacy"
     for i, (st, (mx, my, ms_)) in enumerate(zip(order, maps)):
         sub = subs[st] if n_sub else ""  # rule MS7a
-        c_draw = STATE_COLOURS_LEGACY[i % len(STATE_COLOURS_LEGACY)] if is_legacy else col[st]
-        framed_map(fig, W, H, mx, my, ms_, centers[st] * shown[st], info, sphere, vmax, c_draw, identity["names"][st], sub,
+        framed_map(fig, W, H, mx, my, ms_, centers[st] * shown[st], info, sphere, vmax, col[st], identity["names"][st], sub,
                    spec.get("cmap", "RdBu_r"), legacy=is_legacy)
     amp = max(np.abs(x[:, w]).max() for x, _ in cells.values()) * 1.08
     gmax = max(x[:, w].std(0).max() for x, _ in cells.values()) * 1.10
@@ -486,14 +486,14 @@ def plot_states(spec, data, info, meta, ms, sphere):
             for p, pw in zip(panels, widths):
                 ax = mm_axes(fig, W, H, xx, y0 + rib + (1.0 if rib else 0), pw, ph)
                 if p == "butterfly":
-                    draw_butterfly(ax, t, x[:, w], color=TRACE, **BUTTERFLY_TRACE)
+                    draw_butterfly(ax, t, x[:, w], color=TRACE, **(BUTTERFLY_TRACE_LEGACY if is_legacy else BUTTERFLY_TRACE))
                     draw_gfp(ax, t, gfp, color=TRACE, **BUTTERFLY_GFP)
                     ax.set_ylim(-amp, amp)
                     ax.set_title(cell, fontsize=7, fontweight="bold", pad=2.5)  # rule MS7d: condition only, n in the caption
                     for b in bounds:
                         ax.axvline(b, color=SOFT, lw=0.5, ls=":", zorder=1)
                 else:
-                    draw_gfp(ax, t, gfp, color=TRACE, **GFP_TRACE)
+                    draw_gfp(ax, t, gfp, color=TRACE, **(GFP_TRACE_LEGACY if is_legacy else GFP_TRACE))
                     for a, b, st in runs(lab):
                         xs, ys = under(t, gfp, a, b)
                         ax.fill_between(xs, 0, ys, color=col[st], lw=0, zorder=2)

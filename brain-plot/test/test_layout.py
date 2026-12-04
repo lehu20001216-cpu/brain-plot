@@ -170,7 +170,7 @@ with tempfile.TemporaryDirectory() as d:
           dict(base, conditions=dict(list(COND.items())[:4]), components=[n400]), out)
     clean("erp roi, negative up + SEM, P1 (µV headroom)", ep.plot,
           dict(base, conditions=dict(list(COND.items())[:4]), kind="erp", channels=p1["channels"], polarity="positive_up",
-               error="sem", xlim_ms=[-100, 600], components=[{k: v for k, v in p1.items() if k != "channels"}]), out)
+               error="sem", xlim_ms=[-100, 600], style="legacy", components=[{k: v for k, v in p1.items() if k != "channels"}]), out)
     units = [t for a in SAVED[-1].axes for t in a.texts if t.get_text() == "µV"]
     assert units and all(t.get_bbox_patch() is None for t in units), "µV needed a white box: no headroom (rule T1)"
     clean("erp roi with box axes", ep.plot,

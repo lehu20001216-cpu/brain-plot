@@ -19,10 +19,9 @@ negative = 2.1 * np.exp(-0.5 * (((t - 0.12) / 0.06) ** 2 + ((row - 1) / 1.15) **
 statistic = positive - negative
 mock_mask = (row >= 2) & (row <= 5) & (t >= 0.26) & (t <= 0.40)
 
-fig, (ax, cax) = plt.subplots(
-    1, 2, figsize=(6.3, 3.05), width_ratios=(1, 0.045), layout="constrained",
-)
-bp.plot_cluster_raster(statistic, times=times, channels=channels, sig_mask=mock_mask, ax=ax, cax=cax)
-cax.set_ylabel("Statistic")
-ax.set_title("Synthetic cluster raster", loc="left")
-plt.show()
+with bp.house_context():
+    fig, ax = plt.subplots(figsize=(89 / 25.4, 66 / 25.4), dpi=300, layout="constrained")
+    cax = ax.inset_axes([1.03, 0.20, 0.025, 0.60])
+    bp.plot_cluster_raster(statistic, times=times, channels=channels, sig_mask=mock_mask, ax=ax, cax=cax)
+    ax.set_title("Synthetic cluster raster", loc="left")
+    plt.show()

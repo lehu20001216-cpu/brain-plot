@@ -23,12 +23,13 @@ def _style_topomap_contours(cn) -> None:
         pass
 
 
-def draw_topomap(values, pos, *, axes, show=False, **kwargs):
+def draw_topomap(values, pos, *, axes, show=False, legacy=False, **kwargs):
     """Draw a prepared map using MNE; callers supply the axis and render settings."""
     from mne.viz import plot_topomap
 
     im, cn = plot_topomap(values, pos, axes=axes, show=show, **kwargs)
-    _style_topomap_contours(cn)
+    if not legacy:
+        _style_topomap_contours(cn)
     return im, cn
 
 
@@ -254,9 +255,9 @@ def plot_topomap(data, *, info=None, time=None, average=None, picks=None, ch_typ
     if len(values) != 1:
         raise ValueError("plot_topomap requires exactly one map; use plot_topomap_row for multiple maps.")
     house = _house_maps(vlim, values, picked, kind, cmap)
-    ax = new_ax(ax, mode="topomap")
+    ax = new_ax(ax, mode="topomap", style=style)
     spec = apply_style(ax, style)
-    draw_topomap(values[0], picked, axes=ax, ch_type=kind, mask=masks[0], **house)
+    draw_topomap(values[0], picked, axes=ax, ch_type=kind, mask=masks[0], legacy=(spec.name == "legacy"), **house)
     if centers is not None:
         lbl = f"{centers[0] * 1000:g} ms"
         if spec.name == "legacy":
@@ -372,7 +373,7 @@ def plot_topomap_row(data, *, info=None, times=None, average=None, picks=None, c
     fig, row, active_cax = _row_axes(axes, len(values), cax, legacy=is_legacy)
     for ax, val, name, marked in zip(row, values, labels, masks):
         spec = apply_style(ax, style)
-        im, _ = draw_topomap(val, picked, axes=ax, ch_type=kind, mask=marked, **house)
+        im, _ = draw_topomap(val, picked, axes=ax, ch_type=kind, mask=marked, legacy=is_legacy, **house)
         if name is not None:
             if is_legacy:
                 ax.set_title(name, color=spec.ink, fontproperties=house_font(6.5))

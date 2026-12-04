@@ -115,7 +115,7 @@ def topomap(ax, vec, info, sphere, vmax, colour, label="", sub="", cmap="RdBu_r"
 
     im, cn = plot_topomap(vec, info, axes=ax, show=False, cmap=cmap, vlim=(-vmax, vmax), contours=4, sensors=False,
                           extrapolate=TOPO["extrapolate"], image_interp=TOPO["image_interp"], sphere=sphere)
-    if cn is not None and hasattr(cn, "levels"):
+    if not legacy and cn is not None and hasattr(cn, "levels"):
         try:
             cn.set_edgecolor("black")
             cn.set_linewidth(0.3)

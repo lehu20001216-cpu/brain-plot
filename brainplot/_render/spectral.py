@@ -4,7 +4,7 @@ import numpy as np
 from matplotlib.axes import Axes
 
 from .._inputs import seconds
-from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO
+from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO, TFR_ZERO_LEGACY
 from ._axes import (apply_style, check_time_unit, house_font, new_ax,
                     style_colorbar, time_axis)
 
@@ -37,7 +37,7 @@ def draw_stepped_mask_outline(ax, sig_mask, times, *, color="black", lw=0.6):
         ax.plot(np.concatenate(segs_x), np.concatenate(segs_y), color=color, lw=lw, solid_capstyle="projecting", zorder=4)
 
 
-def draw_cluster_raster(ax, values, sig_mask, display, times, cmap, vmin, vmax):
+def draw_cluster_raster(ax, values, sig_mask, display, times, cmap, vmin, vmax, *, legacy=False):
     """Render the prepared raster; axis units and decoration belong to the caller."""
     n_rows = values.shape[0]
     dt = float(times[1] - times[0]) if len(times) > 1 else 1.0
@@ -46,7 +46,12 @@ def draw_cluster_raster(ax, values, sig_mask, display, times, cmap, vmin, vmax):
     im = ax.imshow(image, aspect="auto", origin="upper", extent=extent,
                    interpolation="nearest", cmap=cmap, vmin=vmin, vmax=vmax, rasterized=True)
     if sig_mask.any() and not sig_mask.all():
-        draw_stepped_mask_outline(ax, sig_mask, times, color="black", lw=0.6)
+        if legacy:
+            if n_rows > 1 and len(times) > 1:
+                ax.contour(times, np.arange(n_rows), sig_mask.astype(float),
+                           levels=[0.5], colors="black", linewidths=0.4)
+        else:
+            draw_stepped_mask_outline(ax, sig_mask, times, color="black", lw=0.6)
     return im
 
 
@@ -194,9 +199,10 @@ def plot_tfr(data, *, times=None, freqs=None, picks=None, reduce=None,
             peak = np.ceil(np.nanmax(mat) * 100) / 100 or 1.0
             vlim = (0, peak)
     low, high = _limits(vlim)
-    ax = new_ax(ax, mode="tfr")
+    ax = new_ax(ax, mode="tfr", style=style)
     _validate_colorbar(ax, cax)
     active = apply_style(ax, style, mode="tfr")
+    is_legacy = active.name == "legacy"
     artist = draw_tfr_mesh(ax, times, freqs, mat,
                            shading=TFR_SHADING if min(mat.shape) > 1 else "auto",
                            cmap=TFR_CMAP[measure] if cmap is None else cmap,
@@ -212,10 +218,10 @@ def plot_tfr(data, *, times=None, freqs=None, picks=None, reduce=None,
     ax.yaxis.set_minor_locator(NullLocator())
     ax.yaxis.set_minor_formatter(NullFormatter())
     ax.set_yticks(y_ticks, [f"{f:g}" for f in y_ticks])
-    time_axis(ax, times, time_unit, mode="tfr")
-    ax.set_ylabel("Frequency (Hz)", fontproperties=house_font(6), labelpad=2)
+    time_axis(ax, times, time_unit, mode="tfr", legacy=is_legacy)
+    ax.set_ylabel("Frequency (Hz)", fontproperties=house_font(6, legacy=is_legacy), labelpad=2)
     if times[0] <= 0 <= times[-1]:
-        ax.axvline(0, **TFR_ZERO)
+        ax.axvline(0, **(TFR_ZERO_LEGACY if active.name == "legacy" else TFR_ZERO))
     if cax is not None:
         label = "ITC" if measure == "itc" else (f"Power ({unit})" if unit else "Power")
         bar = ax.figure.colorbar(artist, cax=cax)
@@ -304,20 +310,23 @@ def plot_cluster_raster(values, *, times, channels, sig_mask=None, vlim=None,
         limit = (float(np.ceil(np.max(np.abs(finite)) * 10) / 10) if finite.size else 0.0) or 1.0
         vlim = (0 if statistic == "F" else -limit, limit)
     low, high = _limits(vlim)
-    ax = new_ax(ax, mode="cluster")
+    ax = new_ax(ax, mode="cluster", style=style)
     _validate_colorbar(ax, cax)
     active = apply_style(ax, style)
     from matplotlib import colormaps
 
     palette = colormaps.get_cmap(CLUSTER_CMAP["F" if statistic == "F" else "signed"] if cmap is None else cmap)
     palette = palette.with_extremes(bad="white")
-    artist = draw_cluster_raster(ax, mat, sig, display, times, palette, low, high)
+    is_legacy = active.name == "legacy"
+    artist = draw_cluster_raster(ax, mat, sig, display, times, palette, low, high, legacy=is_legacy)
     ax.set_yticks(np.arange(len(channels)), labels=channels, fontsize=5)
-    time_axis(ax, times, time_unit, mode="cluster")
-    ax.set_ylabel("Channel", fontproperties=house_font())
+    time_axis(ax, times, time_unit, mode="cluster", legacy=is_legacy)
+    ax.set_ylabel("Channel", fontproperties=house_font(legacy=is_legacy))
     if cax is not None:
-        stat_lbl = r"$\it{F}$" if statistic == "F" else r"$\it{t}$"
         bar = ax.figure.colorbar(artist, cax=cax)
-        style_colorbar(bar, size=6 if active.name != "legacy" else 5,
-                       vlim=None if active.name == "legacy" else (low, high), label=stat_lbl)
+        if is_legacy:
+            style_colorbar(bar, size=5)
+        else:
+            stat_lbl = r"$\it{F}$" if statistic == "F" else r"$\it{t}$"
+            style_colorbar(bar, size=6, vlim=(low, high), label=stat_lbl)
     return ax

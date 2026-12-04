@@ -20,7 +20,8 @@ weights = np.array([-1.5, -1.2, -0.7, -0.4, 0.2, 0.7, 1.9, 1.1, 2.6, 4.0, 3.2, 2
 p3 = np.exp(-0.5 * ((times - 0.32) / 0.075) ** 2)
 evoked = mne.EvokedArray(weights[:, None] * p3 * 1e-6, info, tmin=times[0], verbose=False)
 
-fig, ax = plt.subplots(figsize=(3.15, 3.15), layout="constrained")
-bp.plot_topomap(evoked, time=0.32, average=0.08, ax=ax)
-fig.suptitle("Synthetic P3 scalp window")
-plt.show()
+with bp.house_context():
+    fig, ax = plt.subplots(figsize=(42 / 25.4, 42 / 25.4), dpi=300, layout="constrained")
+    bp.plot_topomap(evoked, time=0.32, average=0.08, ax=ax)
+    ax.set_title("Synthetic P3 scalp window", loc="left")
+    plt.show()

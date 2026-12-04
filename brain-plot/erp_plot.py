@@ -944,9 +944,8 @@ def colors_for(n, ordered):
 
 
 def letter(ax, i, x=-0.02, y=None, legacy=False):
-    """Panel letter; lowercase bold 8 pt in v4, uppercase in legacy."""
-    chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if legacy else "abcdefghijklmnopqrstuvwxyz"
-    ax.annotate(chars[i % 26], (x, 1.0 if y is None else y), xycoords="axes fraction",
+    """Panel letter; lowercase bold 8 pt (same in v3.1.0 and v4.0.0)."""
+    ax.annotate("abcdefghijklmnopqrstuvwxyz"[i % 26], (x, 1.0 if y is None else y), xycoords="axes fraction",
                 xytext=(0, 15 if y is None else 0), textcoords="offset points",
                 fontsize=8, fontweight="bold", va="bottom", ha="right")
 
@@ -977,9 +976,9 @@ def line_stats(x, idx, t, w):
 
 
 
-def box_axes(ax, fig, lo, hi, ylim, negative_up):
+def box_axes(ax, fig, lo, hi, ylim, negative_up, *, show_xlabel=True):
     """V4 journal L-shaped axes wrapper for erp_plot.py."""
-    journal_l_axes(ax, fig, lo, hi, ylim, negative_up, scale=1, ms_labels=True)
+    journal_l_axes(ax, fig, lo, hi, ylim, negative_up, scale=1, ms_labels=True, show_xlabel=show_xlabel)
 
 
 def canvas_size(spec):
@@ -1118,10 +1117,14 @@ MIN_WAVE_MM = 15.0  # a waveform panel shorter than this cannot hold legible tic
 SIDE_MAP_SHARE, SIDE_HEAD_MAX_MM = 0.45, 40.0  # rule L4: side map column ≤ 45 % of the usable width; head ≤ 40 mm
 
 
-def wave_panel_mm(H, n, box=False):
+def wave_panel_mm(H, n, box=False, legacy=False):
     """Height of each of n stacked waveform panels on an H-mm canvas (the geometry of canvas())."""
-    top_m, bot_m = 9.0, 14.0 if box else 9.0
-    avail, need = H - top_m - bot_m, 18.0 if box else 13.0
+    if legacy:
+        top_m, bot_m = 9.0, 14.0 if box else 9.0
+        avail, need = H - top_m - bot_m, 18.0 if box else 13.0
+    else:
+        top_m, bot_m = 12.0, 10.0
+        avail, need = H - top_m - bot_m, 11.0
     if n < 2 or 0.55 * avail / (n + 0.55 * (n - 1)) >= need:
         return avail / (n + 0.55 * (n - 1))
     return (avail - (n - 1) * need) / n
@@ -1137,28 +1140,29 @@ def canvas(spec, n, n_lines, gap=GAP_MM, maps=True):
     | topomaps (head side from the panel height, at most 40 mm and 45 % of what is left) | spacer | colour bar. Stops when the stacked
     panels would be shorter than MIN_WAVE_MM (rule L3), naming a height_mm that works."""
     W, H = canvas_size(spec)
-    is_box = spec.get("axes", "cross") == "box"
-    if wave_panel_mm(H, n, is_box) < MIN_WAVE_MM:
-        need = next((h for h in range(int(H) + 1, 1001) if wave_panel_mm(h, n, is_box) >= MIN_WAVE_MM), None)
+    is_legacy = spec.get("style") == "legacy"
+    is_box = True if not is_legacy else (spec.get("axes", "cross") == "box")
+    if wave_panel_mm(H, n, is_box, legacy=is_legacy) < MIN_WAVE_MM:
+        need = next((h for h in range(int(H) + 1, 1001) if wave_panel_mm(h, n, is_box, legacy=is_legacy) >= MIN_WAVE_MM), None)
         other = "conditions" if spec.get("overlay", "groups") == "groups" else "groups"
-        die(f"{n} stacked waveform panels would be {wave_panel_mm(H, n, is_box):.0f} mm tall each; at least {MIN_WAVE_MM:g} mm "
+        die(f"{n} stacked waveform panels would be {wave_panel_mm(H, n, is_box, legacy=is_legacy):.0f} mm tall each; at least {MIN_WAVE_MM:g} mm "
             f"keep ticks and labels legible (rule L3): use height_mm {need} or more at width_mm {W:g}"
             + (f", or overlay '{other}' ({n_lines} panel{'s' * (n_lines > 1)})"
-               if n_lines < n and wave_panel_mm(H, n_lines, is_box) >= MIN_WAVE_MM else "") + ", or fewer panels")
+               if n_lines < n and wave_panel_mm(H, n_lines, is_box, legacy=is_legacy) >= MIN_WAVE_MM else "") + ", or fewer panels")
     fig = plt.figure(figsize=(W * MM, H * MM))
     tiny = 1e-3  # kind "erp": the map and colour-bar columns collapse to nothing
     pad, bar = (CBAR_PAD_MM, CBAR_MM) if maps else (tiny, tiny)
     left_m = 14.0 if is_box else 12.0
     right_m = 12.0
-    top_m = 9.0
-    bot_m = 14.0 if is_box else 9.0
+    top_m = 12.0 if not is_legacy else 9.0
+    bot_m = 10.0 if not is_legacy else (14.0 if is_box else 9.0)
     usable = W - left_m - right_m - gap - pad - bar  # side margins
     nrow_t, ncol_t = topo_grid(n_lines)
     cols = ncol_t + 0.02 * (ncol_t - 1)  # columns + the subgrid's wspace 0.02 in draw()
-    head = min((wave_panel_mm(H, n, is_box) - (nrow_t - 1) * MAP_GAP_MM) / nrow_t,  # rows fill the panel height
+    head = min((wave_panel_mm(H, n, is_box, legacy=is_legacy) - (nrow_t - 1) * MAP_GAP_MM) / nrow_t,  # rows fill the panel height
                SIDE_HEAD_MAX_MM, SIDE_MAP_SHARE * usable / cols)
     topo_mm = head * cols if maps else tiny
-    avail, need = H - top_m - bot_m, 18.0 if is_box else 13.0  # facet label + ROI title + letter need 13 mm (18 mm in box mode)
+    avail, need = H - top_m - bot_m, (18.0 if is_box else 13.0) if is_legacy else 11.0  # facet label + ROI title + letter need 13 mm (18 mm in box mode)
     hspace = 0.55 if n < 2 or 0.55 * avail / (n + 0.55 * (n - 1)) >= need else need / ((avail - (n - 1) * need) / n)
     gs = GridSpec(n, 5, figure=fig, width_ratios=[usable - topo_mm, gap, topo_mm, pad, bar],
                   hspace=hspace, wspace=0, left=left_m / W, right=1 - right_m / W, top=1 - top_m / H, bottom=bot_m / H)
@@ -1259,7 +1263,8 @@ def inset_geometry(spec, rows, labels, tier=0):
     n_lines = len(labels)
     tw = max(text_widths_mm(labels, 5))
     W = spec.get("width_mm", 180)
-    is_box = spec.get("axes", "cross") == "box"
+    is_legacy = spec.get("style") == "legacy"
+    is_box = True if not is_legacy else (spec.get("axes", "cross") == "box")
     gx, gy, mx = INSET_SPACING[tier]
     if is_box:
         gx += 4.5
@@ -1393,7 +1398,8 @@ def inset_fit(spec, comp, rows, keys, labels, lines, stats, ms_t, lo, hi, negati
     (up to 4).
     Returns (geo, shared) with shared = ylim, side, layout, spacing tier; stops with the fixes if nothing fits."""
     tried, lay = [], inset_shape(len(lines))
-    is_box = spec.get("axes", "cross") == "box"
+    is_legacy = spec.get("style") == "legacy"
+    is_box = True if not is_legacy else (spec.get("axes", "cross") == "box")
     for tier in range(len(INSET_SPACING)):
         geo = inset_geometry(spec, rows, labels, tier)
         tried.append(f"{geo[2]:.0f} × {geo[3]:.0f} mm")
@@ -1550,8 +1556,9 @@ def draw(spec, comp, panels, lines, colors, stats, topo, v, info, ms, t, lo, hi,
     is_legacy = spec.get("style") == "legacy"
     is_box = True if not is_legacy else (spec.get("axes", "cross") == "box")
     win_style = ERP_WINDOW if is_legacy else ERP_WINDOW_V4
+    lw_line = 0.9 if is_legacy else ERP_LINEWIDTH
     for r_i, (p, plabel) in enumerate(panels):
-        ax = fig.add_subplot(gs[r_i, 0]); letter(ax, 2 * r_i if maps else r_i)
+        ax = fig.add_subplot(gs[r_i, 0]); letter(ax, 2 * r_i if maps else r_i, legacy=is_legacy)
         axes.append((ax, p))
         for b in comp["bands"]:
             ax.axvspan(b["tmin_ms"], b["tmax_ms"], **win_style)  # translucent window band in v4
@@ -1560,7 +1567,7 @@ def draw(spec, comp, panels, lines, colors, stats, topo, v, info, ms, t, lo, hi,
         for (l, lab), col, ls in zip(lines, colors, styles):
             m, e = stats[p, l]
             draw_waveform_trace(ax, ms[t], m, band=None if e is None else (m - e, m + e),
-                                line_kw=dict(color=col, ls=ls, lw=ERP_LINEWIDTH, label=lab),
+                                line_kw=dict(color=col, ls=ls, lw=lw_line, label=lab),
                                 fill_kw=dict(color=col, **ERP_BAND))
             n_lines += 1
         if is_legacy:
@@ -1590,25 +1597,30 @@ def draw(spec, comp, panels, lines, colors, stats, topo, v, info, ms, t, lo, hi,
         sub = area.subgridspec(nrow_t, ncol_t, wspace=0.02, hspace=MAP_GAP_MM / head if nrow_t > 1 else 0)
         for j, (l, lab) in enumerate(lines):
             tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
-            if j == 0:
-                letter(tax, 2 * r_i + 1, x=0.0, y=0.95)
+            if j == 0 and is_legacy:
+                letter(tax, 2 * r_i + 1, x=0.0, y=0.95, legacy=True)
             im, _ = draw_topomap(topo[p, l], info, axes=tax, show=False, cmap=spec.get("cmap", ERP_CMAP),
                                          vlim=(-v, v), contours=levels, sensors=False, extrapolate=TOPO["extrapolate"],
-                                         image_interp=TOPO["image_interp"], sphere=sphere,
-                                         mask_params=dict(markeredgewidth=0.3))  # rule L11: no marks; MNE takes the
-                                         # contour width (0.15 pt) from this parameter even without a mask
+                                         image_interp=TOPO["image_interp"], sphere=sphere, legacy=is_legacy,
+                                         mask_params=dict(markeredgewidth=0.3))
             a = im.get_array()
             if np.ma.count(a):
                 peak = max(peak, float(np.ma.abs(a).max()))
             tax.text(0.5, -0.04, lab, transform=tax.transAxes, ha="center", va="top", fontsize=6)
             n_maps += 1
         pos = area.get_position(fig)
+        if not is_legacy:
+            # Align right panel letter (b, d, f) top-flush with matching left waveform letter (a, c, e)
+            ax_pos = ax.get_position()
+            fig.text(pos.x0, ax_pos.y1, "abcdefghijklmnopqrstuvwxyz"[(2 * r_i + 1) % 26],
+                     transform=mtransforms.offset_copy(fig.transFigure, fig=fig, x=-2, y=15, units="points"),
+                     fontsize=8, fontweight="bold", va="bottom", ha="right")
         fig.text((pos.x0 + pos.x1) / 2, pos.y1, f"{comp['name']}  {comp['tmin_ms']:g}–{comp['tmax_ms']:g} ms",
-                 ha="center", va="bottom", fontsize=6.5,  # rule S4: window stated in the figure; 10 pt up clears
-                 transform=mtransforms.offset_copy(fig.transFigure, fig=fig, y=10, units="points"))  # the map letter
-    for ax, p in axes:  # ticks last: a single-panel legend may have grown the shared y-range
+                 ha="center", va="bottom", fontsize=6.5,
+                 transform=mtransforms.offset_copy(fig.transFigure, fig=fig, y=4 if not is_legacy else 10, units="points"))
+    for r_i, (ax, p) in enumerate(axes):  # ticks last: a single-panel legend may have grown the shared y-range
         if is_box:
-            box_axes(ax, fig, lo, hi, ylim, negative_up)
+            box_axes(ax, fig, lo, hi, ylim, negative_up, show_xlabel=(True if is_legacy else r_i == len(axes) - 1))
         else:
             env = [(m, np.zeros_like(m) if e is None else e) for (pp, _), (m, e) in stats.items() if pp == p]
             cross_axes(ax, fig, lo, hi, ylim, negative_up, ms[t],
@@ -1617,9 +1629,10 @@ def draw(spec, comp, panels, lines, colors, stats, topo, v, info, ms, t, lo, hi,
     if corner == "between":
         h, lab = axes[0][0].get_legend_handles_labels()
         if not is_legacy:
-            axes[0][0].legend(h, lab, loc="upper right", frameon=False,
-                              handlelength=1.2, labelspacing=0.3, fontsize=6)
-            placed = "inside panel"
+            axes[0][0].legend(h, lab, loc="lower right", bbox_to_anchor=(1.0, 1.06),
+                              ncol=min(len(lab), 3), columnspacing=1.0, frameon=False,
+                              handlelength=1.2, labelspacing=0.25, fontsize=6)
+            placed = "above panel"
         else:
             g = len(axes) // 2 - 1
             above, below = axes[g][0].get_position(), axes[g + 1][0].get_position()

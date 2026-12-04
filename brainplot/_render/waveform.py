@@ -306,10 +306,10 @@ def plot_erp_waveform(data, *, times=None, info=None, picks=None, reduce=None, u
         raise ValueError("labels must contain one string per plotted series.")
     window_list = _windows(windows, ts)
 
-    ax = new_ax(ax, mode="erp")
+    ax = new_ax(ax, mode="erp", style=style)
     theme = apply_style(ax, style, n_series=len(y))
     is_legacy = theme.name == "legacy"
-    font = {"fontfamily": house_families(), "color": theme.ink}
+    font = {"fontfamily": house_families(legacy=is_legacy), "color": theme.ink}
     if roi_label and roi_names:
         if is_legacy:
             if not ax.get_title():
@@ -323,13 +323,15 @@ def plot_erp_waveform(data, *, times=None, info=None, picks=None, reduce=None, u
     for start, end, label in window_list:
         ax.axvspan(start, end, **win_style)
         if label:
-            ax.text((start + end) / 2, 1.01 if not is_legacy else 1.0, label,
+            ax.text((start + end) / 2, 1.0 if is_legacy else 0.97, label,
                     transform=ax.get_xaxis_transform(),
-                    ha="center", va="bottom", fontsize=6.0, fontweight="bold", **font)
+                    ha="center", va="bottom" if is_legacy else "top",
+                    fontsize=6.5 if is_legacy else 6.0, fontweight="bold", **font)
     low_env, high_env, series = [], [], []
+    lw_default = 0.9 if is_legacy else ERP_LINEWIDTH
     for i, curve in enumerate(y):
         color = theme.colors[i % len(theme.colors)]
-        line_kw = {"color": color, "lw": ERP_LINEWIDTH if theme.name == "brain-paper" else theme.linewidth,
+        line_kw = {"color": color, "lw": lw_default if theme.name in ("brain-paper", "nature", "cell", "legacy") else theme.linewidth,
                    "label": labels[i] if labels else None}
         if theme.redundant:
             dashes = ("-", "--", "-.", ":", (0, (6, 2, 1, 2)), (0, (2, 2, 6, 2)))
