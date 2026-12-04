@@ -12,6 +12,8 @@ scripts also run on their own from the command line.
 
 [中文说明](README.zh-CN.md)
 
+[EEG plotting guide and build commands](docs/README.md) · [PDF](docs/brain-plot-eeg-guide.pdf)
+
 | ERP waveforms + topographies (`combo`) | Microstate templates + segmentation |
 |---|---|
 | ![ERP](docs/images/example-erp.png) | ![microstate](docs/images/example-microstate.png) |

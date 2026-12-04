@@ -1,0 +1,5 @@
+/_build/
+/manual/gallery/
+/manual/sg_execution_times.rst
+/manual/__pycache__/
+/gallery_examples/__pycache__/
