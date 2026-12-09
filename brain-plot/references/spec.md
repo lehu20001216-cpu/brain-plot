@@ -45,6 +45,7 @@ Outputs go to `brain_plot_<data folder name>/` next to the data folder (rules O1
 | `error` | `"none"` | `"sem"` adds a between-subject ± SEM band. |
 | `stats_note` | none | The author's statistical statement, copied into the caption facts. |
 | `flat_channels` | none | Channels allowed to be constant over the epoch (rule S10), e.g. `["FCz"]` for a reference electrode kept at 0 µV; any other flat channel stops the script. Also in explore and microstate specs. |
+| `uncertainty` | none | `kind: "topo"` only: orthogonal uncertainty encoding object `{encoding, metric, ...}`. `encoding`: `"adjacent"`, `"bivariate_corners"`, `"bivariate_range"`, `"marker_size"`, `"bounds"`, or `"hops"`; `metric`: `"sem"` (default), `"ci95"`, or `"sd"`. Optional encoding-specific keys: `bins` (2–9, bivariate), `max_marker_pt` (`marker_size`, Rule L11 exception), `k` (`bounds` with `metric: "sem"`), `n_boot`/`n_thumb`/`fps`/`seed`/`formats` (`hops`). |
 
 ## Not supported in v1 (stop, don't approximate)
 

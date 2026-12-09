@@ -19,6 +19,7 @@ import re
 import shutil
 import sys
 import provenance
+import topo_uncertainty
 from pathlib import Path
 
 import matplotlib
@@ -53,7 +54,7 @@ MM = 1 / 25.4
 REQUIRED = {"data", "conditions"}
 OPTIONAL = {"claim", "key_comparison", "time_locked_to", "reference", "kind", "groups", "exclude", "query", "overlay", "ordered", "colors", "xlim_ms", "polarity", "width_mm",
             "height_mm", "cmap", "stats_note", "group_by", "linestyles", "error", "components", "channels", "layout",
-            "flat_channels", "map_placement", "grid", "axes", "differences", "style"} | {"slot", "deck_policy", "slide_in"}
+            "flat_channels", "map_placement", "grid", "axes", "differences", "style", "uncertainty"} | {"slot", "deck_policy", "slide_in"}
 COMPONENT_KEYS = {"name", "channels", "tmin_ms", "tmax_ms"}  # + optional window_source (caption only)
 def excluded(spec):
     """Caption text for spec exclude: a list of IDs, or {ID: reason} with the reason optional."""
@@ -293,8 +294,8 @@ def check_spec(spec, allow_region=False):
     if not isinstance(differences, list):
         die("differences must be a list of condition pairs")
     if differences:
-        if spec.get("kind", "combo") != "combo":
-            die("differences in plot belongs to kind 'combo'; explore uses its own difference maps")
+        if spec.get("kind", "combo") not in ("combo", "topo"):
+            die("differences in plot belongs to kind 'combo' or 'topo'; explore uses its own difference maps")
         seen = set()
         for pair in differences:
             if (not isinstance(pair, list) or len(pair) != 2 or pair[0] == pair[1]
@@ -363,6 +364,7 @@ def check_spec(spec, allow_region=False):
             die(f"component {c.get('name')}: give 'channels' or 'region' + 'polarity'")
         else:
             die(f"component {c.get('name')} needs exactly {sorted(COMPONENT_KEYS)} (+ optional window_source)")
+    topo_uncertainty.validate_uncertainty_spec(spec, die)
 
 
 def text(x):
@@ -586,7 +588,8 @@ def name_part(spec):
     styles, and figures of epoch sets locked to different events that share an output folder, never take each other's
     names (and never archive each other as versions)."""
     lock = spec.get("time_locked_to") and "time_locked_to" not in open_items(spec)
-    return ("_box" if spec.get("axes") == "box" else "") + ("_pos-up" if spec.get("polarity") == "positive_up" else "") + ("_lock-" + safe(spec["time_locked_to"]) if lock else "")
+    unc_part = topo_uncertainty.uncertainty_name_part(spec.get("uncertainty")) if isinstance(spec.get("uncertainty"), dict) else ""
+    return ("_box" if spec.get("axes") == "box" else "") + ("_pos-up" if spec.get("polarity") == "positive_up" else "") + ("_lock-" + safe(spec["time_locked_to"]) if lock else "") + unc_part
 
 
 def query_epochs(epochs, f, conditions, query):
@@ -681,7 +684,7 @@ def file_stamp(f):
 
 def input_proof(spec):
     """Validate tracked spec inputs and capture the producer code for a receipt."""
-    proof = provenance.capture([Path(__file__), Path(provenance.__file__), Path(_slide_helpers.__file__)])
+    proof = provenance.capture([Path(__file__), Path(topo_uncertainty.__file__), Path(provenance.__file__), Path(_slide_helpers.__file__)])
     if hasattr(spec, "source_path"):
         if provenance.digest(spec.source_path) != spec.source_sha256:
             die("spec changed after reading; reload it before drawing")
@@ -1667,16 +1670,17 @@ def draw(spec, comp, panels, lines, colors, stats, topo, v, info, ms, t, lo, hi,
     return fig, peak, n_lines, n_maps, list(canvas_size(spec)), placed
 
 
-def topo_block(m, n, W, H):
+def topo_block(m, n, W, H, *, cell_aspect=1.0, avail_w=None, avail_h=None):
     """kind "topo": rows × columns of maps in each of n stacked panels, adapted to the line count and the fixed canvas
     (rule T6). Map size of each shape follows the GridSpec geometry in draw_topo; take the largest maps, but among
     shapes within 10 % of that size the one with more rows, so the canvas is filled rather than left half empty."""
-    block = (H - 18) / (n + 0.25 * (n - 1))  # hspace 0.25 between panels
+    block = ((H - 18) if avail_h is None else avail_h) / (n + 0.25 * (n - 1))  # hspace 0.25 between panels
+    width_budget = (W - 44) if avail_w is None else avail_w
     size = {}
     for r in range(1, m + 1):
         c = -(-m // r)
         if -(-m // c) == r:  # no empty row
-            size[r] = min(block / (r + 0.3 * (r - 1)), (W - 44) / (c + 0.05 * (c - 1)))
+            size[r] = min(block / (r + 0.3 * (r - 1)), (width_budget / cell_aspect) / (c + 0.05 * (c - 1)))
     r = max(k for k, v in size.items() if v >= 0.9 * max(size.values()))
     return r, -(-m // r)
 
@@ -1768,6 +1772,7 @@ def plot(spec):
     """One figure per component: waveform panels stacked vertically (one per condition, or per group), each with
     one topomap per line to its right, all over the component window (= the gray band)."""
     check_spec(spec)
+    unc_cfg = topo_uncertainty.validate_uncertainty_spec(spec, die)
     spec, slide = slide_setup(spec, SLIDE_MIN_PT)
     plt.rcParams.update(STYLE)
     if spec.get("style") == "legacy":
@@ -1831,29 +1836,50 @@ def plot(spec):
     for comp in jobs:
         idx = [info.ch_names.index(c) for c in comp["channels"]]
         w = sample_mask(ms, comp["tmin_ms"], comp["tmax_ms"]) if kind != "erp" else t  # erp draws no maps
-        stats, topo = {}, {}
+        stats, topo, unc_topo, subj_topo, unc_info = {}, {}, {}, {}, {}
         for p, _ in panels:
             for l, _ in lines:
-                m, e, tp = line_stats(get(p, l), idx, t, w)
+                raw_pl = get(p, l)
+                m, e, tp = line_stats(raw_pl, idx, t, w)
                 e = e if spec.get("error", "none") == "sem" else None  # rule S2: no band unless asked
                 stats[p, l], topo[p, l] = (m, e), tp
-        computed.append((comp, w, stats, topo))
+                if unc_cfg is not None:
+                    subj_mat = np.asarray(raw_pl[:, :, w].mean(axis=2), dtype=float)
+                    try:
+                        m_tp, u_tp, u_meta = topo_uncertainty.compute_uncertainty_vector(subj_mat, unc_cfg)
+                    except ValueError as exc:
+                        die(f"{p}/{l}: {exc}")
+                    subj_topo[p, l] = subj_mat
+                    topo[p, l] = m_tp
+                    unc_topo[p, l] = u_tp
+                    unc_info[f"{p}::{l}"] = u_meta
+        computed.append((comp, w, stats, topo, unc_topo, subj_topo, unc_info))
     leg_size = corner = None  # kind "topo" has no waveforms, so no legend to place; inset: one legend under the grid
     if kind != "topo" and not inset:
         leg_size = legend_size(spec, len(panels), labels, colors)
         corner = "between" if len(panels) >= 2 else single_panel_corner(
-            [[st[panels[0][0], l] for l, _ in lines] for _, _, st, _ in computed],
-            [data_ylim(st) for _, _, st, _ in computed],
-            [[(b["tmin_ms"], b["tmax_ms"]) for b in c["bands"]] for c, _, _, _ in computed], ms[t], lo, hi, leg_size)
+            [[st[panels[0][0], l] for l, _ in lines] for _, _, st, *_ in computed],
+            [data_ylim(st) for _, _, st, *_ in computed],
+            [[(b["tmin_ms"], b["tmax_ms"]) for b in c["bands"]] for c, *_ in computed], ms[t], lo, hi, leg_size)
     outs, batch = [], None
     subset = subset_part(spec, meta)  # rule O3: a subset of groups/conditions or a trial query is part of the name
     if kind == "erp" and spec["channels"] == "all":  # rule O3: one file per channel, one versioned folder
         batch = versioned(out_root(spec) / "ERP", f"ERP-all-channels_{comparison(spec)}{subset}")
         batch.mkdir()  # archived as a whole after its last file
-    for comp, w, stats, topo in computed:
+    for comp, w, stats, topo, unc_topo, subj_topo, unc_info in computed:
         v = v_sensor = max(max(np.abs(a).max() for a in topo.values()), 1e-6)
         gap_mm = GAP_MM
         geo = shared = None
+        chans = "-".join(map(safe, comp["channels"]))
+        if kind == "erp":  # rule O3
+            stem = f"{'ERP-ROI' if layout == 'roi' else 'ERP'}_{chans}{band_part(comps)}_{comparison(spec)}{subset}"
+            out = batch / f"{stem}{batch.name[-4:]}" if batch else versioned(out_root(spec) / "ERP", stem)
+        else:
+            win = f"{comp['tmin_ms']:g}-{comp['tmax_ms']:g}ms"
+            stem = {"combo": f"ERP-topo{'-inset' if inset else ''}_{comp['name']}_{chans}_{win}",
+                    "topo": f"topo_{comp['name']}_{win}"}[kind] + f"_{comparison(spec)}{subset}"
+            out = versioned(out_root(spec) / KIND_DIR[kind], stem)
+        unc_extra = None
         if inset:  # rule L12: the panels of a figure are meant to be compared: one y-range, one map size
             geo, shared = inset_fit(spec, comp, rows, [k for k, _ in panels], labels, lines, stats, ms[t], lo, hi,
                                     negative_up)
@@ -1875,44 +1901,58 @@ def plot(spec):
             if not changed:
                 break
             plt.close(fig)
-        if kind == "topo":
+        if kind == "topo" and unc_cfg is not None:
+            fig, unc_extra = topo_uncertainty.draw_topo_uncertainty(
+                spec, comp, panels, lines, topo, unc_topo, subj_topo, unc_cfg, info, sphere,
+                topo_block, map_hspace, canvas_size, out_path=out, slide=slide,
+            )
+            n_maps = unc_extra.pop("n_maps")
+            size = unc_extra.pop("size_mm")
+            v = unc_extra["colour_limit_uV"]
+            v_sensor = unc_extra["sensor_max_uV"]
+            peak = unc_extra["interpolated_max_uV"]
+            n_lines, placed = 0, "no legend (maps only)"
+        elif kind == "topo":
             fig, peak, n_maps, size = draw_topo(spec, comp, panels, lines, topo, v, info, sphere)
             if peak > v:
                 plt.close(fig)
                 v = peak
                 fig, peak, n_maps, size = draw_topo(spec, comp, panels, lines, topo, v, info, sphere)
             n_lines, placed = 0, "no legend (maps only)"
-        if peak > v or placed is None:
+        if peak > v + 1e-9 or placed is None:
             die(f"{comp.get('name', ', '.join(comp['channels']))}: the figure did not pass its own checks (colour limit {v:.2f} vs maps {peak:.2f}; "
                 f"legend {placed}); try a taller height_mm")
         want = len(panels) * len(lines)
-        if (n_lines, n_maps) != (0 if kind == "topo" else want, 0 if kind == "erp" else want):
+        expected_maps = 0 if kind == "erp" else (
+            want * {"adjacent": 2, "bounds": 3, "hops": unc_cfg.get("n_thumb", 1)}.get(unc_cfg["encoding"], 1)
+            if (kind == "topo" and unc_cfg is not None) else want
+        )
+        if (n_lines, n_maps) != (0 if kind == "topo" else want, expected_maps):
             die(f"drew {n_lines} lines / {n_maps} maps for kind {kind!r}, expected {want} of each drawn element")
-        chans = "-".join(map(safe, comp["channels"]))
-        if kind == "erp":  # rule O3
-            stem = f"{'ERP-ROI' if layout == 'roi' else 'ERP'}_{chans}{band_part(comps)}_{comparison(spec)}{subset}"
-            out = batch / f"{stem}{batch.name[-4:]}" if batch else versioned(out_root(spec) / "ERP", stem)
-        else:
-            win = f"{comp['tmin_ms']:g}-{comp['tmax_ms']:g}ms"
-            stem = {"combo": f"ERP-topo{'-inset' if inset else ''}_{comp['name']}_{chans}_{win}",
-                    "topo": f"topo_{comp['name']}_{win}"}[kind] + f"_{comparison(spec)}{subset}"
-            out = versioned(out_root(spec) / KIND_DIR[kind], stem)
         notes = []
         issues = report_layout(fig, out.name, notes)  # rule QA 1, in code
         save_figure(fig, out, slide)  # rule T5
         plt.close(fig)
-        caption(spec, comp, meta, groups, conds, out, ms, v, sphere, kind)
+        caption(spec, comp, meta, groups, conds, out, ms, v, sphere, kind,
+                unc_cfg=unc_cfg, unc_extra=unc_extra, unc_info=unc_info)
+        extra_run = {}
+        if inset:
+            extra_run.update(
+                grid=rows, inset_map_side_mm=shared["side"], inset_ylim_uV=[float(y) for y in shared["ylim"]],
+                inset_layout=dict(maps_rows_columns=shared["layout"], colour_bar="figure right",
+                                  spacing_tier=shared["tier"], gaps_and_margin_mm=INSET_SPACING[shared["tier"]]),
+                inset_audit=audit,
+            )
+        if unc_cfg is not None:
+            extra_run["uncertainty"] = dict(unc_cfg, cells=unc_info, **unc_extra)
+            if "colour_distinctness_2d" in unc_extra:
+                extra_run["colour_distinctness_2d"] = unc_extra["colour_distinctness_2d"]
         write_run(spec, meta, out, comp, ms, size, n_lines, n_maps, legend=placed, gap_mm=float(gap_mm), slide=slide,
                   layout_issues=issues, layout_notes=notes,
                   colour_distinctness=colour_check(colors[:len(lines)], "line colours", line_styles(spec, len(lines)))
                   if kind != "topo" else None,
                   colour_limit_uV=float(v), sensor_max_uV=float(v_sensor), interpolated_max_uV=float(peak),
-                  sphere_m=sphere, **(dict(grid=rows, inset_map_side_mm=shared["side"], inset_ylim_uV=[float(y) for y in shared["ylim"]],
-                                           inset_layout=dict(maps_rows_columns=shared["layout"], colour_bar="figure right",
-                                                             spacing_tier=shared["tier"],
-                                                             gaps_and_margin_mm=INSET_SPACING[shared["tier"]]),
-                                           inset_audit=audit)
-                                      if inset else {}))
+                  sphere_m=sphere, **extra_run)
         if not batch:
             archive(out)
         outs.append(out)
@@ -1975,7 +2015,8 @@ def trials(meta, g, i):
     return f"n = {len(per)}, trials per subject mean {per.mean():.1f} (range {per.min()}–{per.max()})"
 
 
-def caption(spec, comp, meta, groups, conds, out, ms, v, sphere, kind, level=None):
+def caption(spec, comp, meta, groups, conds, out, ms, v, sphere, kind, level=None,
+            unc_cfg=None, unc_extra=None, unc_info=None):
     """Caption facts: what the whole figure shares, then one entry per panel under the letter drawn on it (the grid has
     no letters: its panels are listed by channel). Only elements that the figure of this kind actually draws are
     described. `level`: the facet level of an erp grid figure (one figure per level)."""
@@ -2029,10 +2070,51 @@ def caption(spec, comp, meta, groups, conds, out, ms, v, sphere, kind, level=Non
         per = "one per waveform line (same subjects and condition)" if kind == "combo" else "one per group × condition"
         if inset_mode(spec):
             per += ", drawn inside each waveform panel where the lines leave room"
-        L.append(f"- Topographies: {per}, mean over the window; no electrode marks; shared "
-                 f"symmetric colour scale ±{v:.1f} µV and {TOPO['contours']} shared contour intervals; interpolation "
-                 f"{TOPO['image_interp']}, extrapolation {TOPO['extrapolate']}, head sphere "
-                 f"{[round(s, 4) for s in sphere]} m, MNE {mne.__version__}")
+        if kind == "topo" and unc_cfg is not None:
+            enc = unc_cfg["encoding"]
+            metric_desc = {
+                "sem": "between-subject standard error of the mean (SEM)",
+                "ci95": "between-subject 95% confidence interval half-width (t_0.975,df=n-1 * SEM)",
+                "sd": "between-subject standard deviation (SD, ddof=1)",
+            }[unc_cfg["metric"]]
+            marks_note = (
+                "electrode rings scaled by uncertainty (explicit exception to rule L11)"
+                if enc == "marker_size" else "no electrode marks"
+            )
+            L.append(f"- Topographies: {per}, subject-level window matrices (n_subj × n_ch); {marks_note}; shared "
+                     f"symmetric voltage scale ±{v:.1f} µV and {TOPO['contours']} shared contour intervals; interpolation "
+                     f"{TOPO['image_interp']}, extrapolation {TOPO['extrapolate']}, head sphere "
+                     f"{[round(s, 4) for s in sphere]} m, MNE {mne.__version__}")
+            L.append(f"- Uncertainty statistic: {metric_desc} (metric={unc_cfg['metric']}); encoding={enc}")
+            if unc_extra and "uncertainty_range_uV" in unc_extra:
+                u0, u1 = unc_extra["uncertainty_range_uV"]
+                L.append(f"- Uncertainty range: {u0:.3f}–{u1:.3f} µV (non-negative scalp interpolation guard active)")
+            if enc in ("bivariate_corners", "bivariate_range") and unc_extra and "bivariate_2d" in unc_extra:
+                b2 = unc_extra["bivariate_2d"]
+                L.append(f"- Bivariate 2D palette: {b2['palette']} in perceptual OKLab ({b2['bins']}×{b2['bins']} bins); "
+                         f"voltage [{b2['voltage_range_uV'][0]:.2f}, {b2['voltage_range_uV'][1]:.2f}] µV, "
+                         f"uncertainty [{b2['uncertainty_range_uV'][0]:.3f}, {b2['uncertainty_range_uV'][1]:.3f}] µV; "
+                         f"empirical support masking hatched {b2['n_empty_bins']}/{b2['n_total_bins']} empty bins; "
+                         f"2D CVD audit recorded in _run.json")
+            elif enc == "marker_size" and unc_extra and "marker_size_encoding" in unc_extra:
+                ms_e = unc_extra["marker_size_encoding"]
+                L.append(f"- Marker-size rings (rule L11 exception): ring diameter {ms_e['diameter_pt_range'][0]}–"
+                         f"{ms_e['diameter_pt_range'][1]} pt (requested cap {ms_e['requested_max_pt']} pt, "
+                         f"anti-occlusion geometric cap {ms_e['anti_occlusion_geom_cap_pt']} pt)")
+            elif enc == "bounds" and unc_extra and "bounds_labels" in unc_extra:
+                L.append(f"- Uncertainty bounds triplet: {', '.join(unc_extra['bounds_labels'])}; "
+                         f"sensor-level arithmetic before interpolation; shared_vmax ±{unc_extra['shared_vmax_uV']:.2f} µV")
+            elif enc == "hops" and unc_extra and "hops" in unc_extra:
+                hp = unc_extra["hops"]
+                L.append(f"- Hypothetical Outcome Plots (HOPs): spatially-correlated whole-map nonparametric bootstrap "
+                         f"across subjects (n_boot={hp['n_boot']}, seed={hp['seed']}, fps={hp['fps']}, "
+                         f"n_thumb={hp['n_thumb']}, no independent electrode noise); shared_vmax ±{unc_extra['shared_vmax_uV']:.2f} µV; "
+                         f"outputs: static PNG/SVG thumbnail + animated {', '.join(Path(p).suffix for p in hp['animations'])}")
+        else:
+            L.append(f"- Topographies: {per}, mean over the window; no electrode marks; shared "
+                     f"symmetric colour scale ±{v:.1f} µV and {TOPO['contours']} shared contour intervals; interpolation "
+                     f"{TOPO['image_interp']}, extrapolation {TOPO['extrapolate']}, head sphere "
+                     f"{[round(s, 4) for s in sphere]} m, MNE {mne.__version__}")
     if kind != "topo":
         L.append(f"- Display: {spec.get('xlim_ms', 'full epoch')} ms; polarity {spec.get('polarity', 'negative_up').replace('_', ' ')}")
     if spec.get("stats_note"):
