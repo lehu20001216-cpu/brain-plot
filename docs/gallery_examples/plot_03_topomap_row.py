@@ -21,10 +21,11 @@ values_uv = np.vstack([anterior, 0.37 * anterior + 0.55 * posterior, posterior])
 
 with bp.house_context():
     fig, panels = plt.subplots(
-        1, 4, figsize=(183 / 25.4, 52 / 25.4), dpi=300, width_ratios=(1, 1, 1, 0.05), layout="constrained",
+        1, 3, figsize=(89 / 25.4, 34 / 25.4), dpi=300, layout="constrained",
     )
+    cax = panels[-1].inset_axes([1.10, 0.12, 0.08, 0.76])
     bp.plot_topomap_row(
         values_uv, info=info, times=[0.12, 0.22, 0.32], unit="uV",
-        axes=panels[:3], cax=panels[3], group_title="Synthetic scalp topographies",
+        axes=panels, cax=cax, group_title="Synthetic scalp topographies",
     )
     plt.show()

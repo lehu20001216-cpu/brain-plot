@@ -279,13 +279,12 @@ def _row_axes(axes, n_maps, cax, legacy=False):
             fig = Figure(figsize=(max(2, 2 * n_maps), 2.2))
             FigureCanvasAgg(fig)
             return fig, list(fig.subplots(1, n_maps, squeeze=False)[0]), None
-        w_mm = min(183.0, max(72.0, 34.0 * n_maps + 18.0))
-        h_mm = 42.0
-        fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=300)
+        w_mm = min(183.0, max(72.0, 26.0 * n_maps + 18.0))
+        h_mm = 34.0
+        fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=300, layout="constrained")
         FigureCanvasAgg(fig)
-        gs = fig.add_gridspec(1, n_maps + 1, width_ratios=[1.0] * n_maps + [0.10], wspace=0.12)
-        row = [fig.add_subplot(gs[0, i]) for i in range(n_maps)]
-        auto_cax = fig.add_subplot(gs[0, n_maps])
+        row = list(fig.subplots(1, n_maps, squeeze=False)[0])
+        auto_cax = row[-1].inset_axes([1.10, 0.12, 0.08, 0.76])
         return fig, row, auto_cax
     arr = np.asarray(axes, dtype=object)
     if arr.ndim == 0:
@@ -380,7 +379,7 @@ def plot_topomap_row(data, *, info=None, times=None, average=None, picks=None, c
             else:
                 ax.set_xlabel(name, color=spec.ink, fontproperties=house_font(6.5), labelpad=2)
     if group_title and not is_legacy:
-        fig.suptitle(group_title, color=active_style.ink, fontproperties=house_font(7.0), fontweight="bold", y=0.98)
+        fig.suptitle(group_title, color=active_style.ink, fontproperties=house_font(7.0), fontweight="bold")
     if active_cax is not None:
         bar = fig.colorbar(im, cax=active_cax)
         unit_lbl = None

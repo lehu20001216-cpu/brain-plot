@@ -1770,6 +1770,11 @@ def plot(spec):
     check_spec(spec)
     spec, slide = slide_setup(spec, SLIDE_MIN_PT)
     plt.rcParams.update(STYLE)
+    if spec.get("style") == "legacy":
+        plt.rcParams["font.sans-serif"] = ["Arial", "Helvetica", "DejaVu Sans"]
+    else:
+        from brainplot._house import register_bundled_fonts
+        register_bundled_fonts()
     data, times, info, meta = load(spec)
     spec, data, meta = paired_differences(spec, data, meta)
     conds, groups = list(spec["conditions"]), list(data)
@@ -2246,6 +2251,11 @@ def explore(spec):
     left / midline / right), (2) topographies per condition × component (+ difference maps). One set per group."""
     check_explore(spec)
     plt.rcParams.update(STYLE)
+    if spec.get("style") == "legacy":
+        plt.rcParams["font.sans-serif"] = ["Arial", "Helvetica", "DejaVu Sans"]
+    else:
+        from brainplot._house import register_bundled_fonts
+        register_bundled_fonts()
     data, times, info, _ = load(spec)
     conds, groups = list(spec["conditions"]), list(data)
     labels = [spec["conditions"][c] for c in conds]
