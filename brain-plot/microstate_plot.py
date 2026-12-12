@@ -712,7 +712,11 @@ def load_info_only(data_path):
             inst = mne.read_evokeds(fif, verbose="error")[0]
         except Exception:
             inst = mne.read_epochs(fif, preload=False, verbose="error")
-    info = inst.copy().pick("eeg").info
+    # Pick channels in metadata only: lazy Epochs cannot reorder unloaded data.
+    picks = mne.pick_types(inst.info, meg=False, eeg=True, exclude=[])
+    if not len(picks):
+        ep.die(f"{fif}: no EEG channels available for template positions")
+    info = mne.pick_info(inst.info, picks, copy=True)
     meta = dict(inputs=[[str(fif), fif.stat().st_size, fif.stat().st_mtime_ns]],
                 ids={}, nave={}, contract=dict(montage_source=str(fif), n_channels=len(info.ch_names)),
                 provenance_inputs=proof)

@@ -40,6 +40,8 @@ def check_spec(spec):
         ep.die(f"measure must be 'power' or 'itc' (got {spec['measure']!r}); set measure to 'power' or 'itc'")
     if not isinstance(spec["channels"], list) or not spec["channels"]:
         ep.die("channels must be a non-empty list of channel names; provide at least one channel")
+    if spec["measure"] == "itc" and {"baseline_ms", "baseline_mode"} & keys:
+        ep.die("ITC has no baseline; remove baseline_ms and baseline_mode or use power")
     for key in ("xlim_ms", "baseline_ms"):
         if key in spec and not (isinstance(spec[key], list) and len(spec[key]) == 2):
             ep.die(f"{key} must be two numbers [start, end] in ms (got {spec[key]!r})")
@@ -155,13 +157,14 @@ def load_and_compute(spec):
                    f"{n_f} frequency bins and {n_t} time samples; widen it or change freqs/decim")
 
     tf_dict = {
-        "freqs": [round(float(f), 4) for f in freqs],
+        "cache_version": 2,
+        "freqs": freqs.tolist(),
         "n_cycles": n_cycles_label,
         "decim": int(decim),
         "query": spec.get("query"),
         "conditions": list(spec["conditions"]),
     }
-    param_hash = hashlib.md5(json.dumps(tf_dict, sort_keys=True).encode()).hexdigest()[:8]
+    param_hash = hashlib.sha256(json.dumps(tf_dict, sort_keys=True).encode()).hexdigest()[:24]
     cache_dir = ep.out_root(spec) / ".cache" / "tfr" / param_hash
     cache_dir.mkdir(parents=True, exist_ok=True)
 
@@ -183,7 +186,8 @@ def load_and_compute(spec):
             cached = None
             if cfile.exists():
                 with np.load(cfile) as z:
-                    if "stamp" in z and "contract" in z and str(z["stamp"]) == stamp:
+                    if ("stamp" in z and "contract" in z and str(z["stamp"]) == stamp
+                            and "freqs" in z and np.array_equal(z["freqs"], freqs)):
                         cached = z["times"], z[measure], z["nave"]  # read each array once
                         k = json.loads(str(z["contract"]))
             if cached is not None:
@@ -204,7 +208,7 @@ def load_and_compute(spec):
                                              return_itc=True, average=True) for c in spec["conditions"]]
                 times_s, nave = res[0][0].times, [p.nave for p, _ in res]
                 arrays = dict(power=[p.data for p, _ in res], itc=[i.data for _, i in res])
-                np.savez(cfile, times=times_s, nave=nave, stamp=stamp, contract=json.dumps(k), **arrays)
+                np.savez(cfile, freqs=freqs, times=times_s, nave=nave, stamp=stamp, contract=json.dumps(k), **arrays)
                 data = arrays[measure]
 
             if ref_contract is None:
@@ -277,9 +281,11 @@ def write_caption_md(out, spec, group, n_subj, tf_params, trials):
         f"- **Measure**: {measure_str}",
         "- **Method**: Morlet wavelets",
         f"- **Frequencies**: {f_info['fmin']:.1f}–{f_info['fmax']:.1f} Hz, {f_info['n']} "
-        + ("log-spaced" if isinstance(spec.get("freqs", {}), dict) else "listed: " + ", ".join(f"{x:g}" for x in spec["freqs"])),
+        + ("log-spaced" if isinstance(spec.get("freqs", {}), dict) else "listed: " + ", ".join(str(x) for x in spec["freqs"])),
         f"- **Wavelet cycles**: {tf_params['n_cycles']}",
     ]
+    if spec.get("time_locked_to"):
+        lines.append(f"- **Time locked to**: {spec['time_locked_to']}")
     if spec["measure"] == "power":
         b_ms = tf_params["baseline_ms"]
         lines.append(f"- **Baseline**: {b_ms[0]:g} to {b_ms[1]:g} ms ({tf_params['baseline_mode']})")

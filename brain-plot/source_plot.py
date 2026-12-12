@@ -8,6 +8,7 @@ with inflated cortical maps and horizontal colorbars.
 """
 import hashlib
 import json
+import pickle
 import sys
 from pathlib import Path
 
@@ -150,6 +151,18 @@ def file_id(path):
     return f"{p}|{st.st_size}|{st.st_mtime_ns}"
 
 
+def _model_digest(model):
+    """Stream caller-supplied geometry into a digest without storing a second model."""
+    digest = hashlib.sha256()
+
+    class Sink:
+        def write(self, block):
+            digest.update(block)
+
+    pickle.dump(model, Sink(), protocol=5)
+    return digest.hexdigest()
+
+
 def threshold_cmap():
     """hot with the lowest LUT entry fully transparent: values <= fmin are hidden, everything above is opaque (SRC4)."""
     lut = matplotlib.colormaps["hot"](np.linspace(0.0, 1.0, 256))
@@ -229,7 +242,10 @@ def load_and_compute(spec, subjects_dir=None, src=None, bem=None, fwd=None):
     cond_keys = list(spec["conditions"])
 
     param_dict = {
-        "cache_version": 3,
+        "cache_version": 4,
+        "forward_digest": _model_digest(fwd) if fwd is not None else None,
+        "src_digest": _model_digest(src_obj) if src_name == "custom-src" else None,
+        "bem_digest": _model_digest(bem_obj) if bem_name == "custom-bem" else None,
         "conditions": cond_keys,
         "query": spec.get("query"),
         "baseline_ms": baseline_ms,
@@ -241,7 +257,7 @@ def load_and_compute(spec, subjects_dir=None, src=None, bem=None, fwd=None):
         "src": src_name,
         "bem": bem_name,
     }
-    param_hash = hashlib.md5(json.dumps(param_dict, sort_keys=True).encode()).hexdigest()[:8]
+    param_hash = hashlib.sha256(json.dumps(param_dict, sort_keys=True).encode()).hexdigest()[:24]
     cache_dir = ep.out_root(spec) / ".cache" / "source" / param_hash
     cache_dir.mkdir(parents=True, exist_ok=True)
     ep.prune_cache_dirs(cache_dir.parent, cache_dir)
@@ -260,7 +276,7 @@ def load_and_compute(spec, subjects_dir=None, src=None, bem=None, fwd=None):
             ep.die(f"subject {s_id} electrode positions differ from the first subject; the shared forward solution would be wrong")
 
     stamps = {s: json.dumps(ep.file_stamp(active_files[s])) for s in s_ids}
-    ga_hash = hashlib.md5((param_hash + geom + json.dumps(stamps, sort_keys=True)).encode()).hexdigest()[:8]
+    ga_hash = hashlib.sha256((param_hash + geom + json.dumps(stamps, sort_keys=True)).encode()).hexdigest()[:24]
     ga_cache = cache_dir / f"grand_avg_{ga_hash}.npz"
 
     first_ch_names = None

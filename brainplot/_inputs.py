@@ -24,3 +24,24 @@ def scale_eeg(unit):
     except (TypeError, KeyError) as exc:
         raise ValueError("EEG amplitude unit must be 'V', 'mV' or 'µV' ('uV'); "
                          "times 单位为秒 (times are in seconds)") from exc
+
+
+def uniform_centers(times, *, name="times", unit="seconds"):
+    """Reject grids that cannot be represented by an evenly spaced image."""
+    dt = np.diff(times)
+    if not dt.size or not np.isfinite(times).all():
+        raise ValueError(f"{name} needs at least two finite, equally spaced sample centers ({unit})")
+    atol = 1e-9 if unit == "ms" else 1e-12
+    bad = np.flatnonzero(~np.isclose(dt, dt[0], rtol=1e-6, atol=atol))
+    if bad.size:
+        i = int(bad[0])
+        raise ValueError(f"{name} must be equally spaced: indices {i} to {i+1} "
+                         f"span {dt[i]:.12g} {unit}, expected {dt[0]:.12g} {unit}")
+
+
+def require_voltage(info):
+    """Check selected potential channels before applying the SI scale."""
+    from mne.io.constants import FIFF
+    for ch in info["chs"]:
+        if ch["unit"] != FIFF.FIFF_UNIT_V:
+            raise ValueError(f"{ch['ch_name']}: FIFF unit {int(ch['unit'])}; expected volts (V)")

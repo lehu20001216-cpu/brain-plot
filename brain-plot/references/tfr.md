@@ -27,6 +27,7 @@ TF computation parameters (`freqs`, `n_cycles`, `decim`, `baseline_ms`, `baselin
   window, ask for the trial timeline (what appears, when, relative to the marker) and put the baseline before its first
   event, inside the valid (non-edge) part of the epoch. (2026-09-30: a fixation cross 500 ms before the marker sat in
   the default window and showed as a broadband stripe.)
+- ITC rejects both baseline keys.
 - `baseline_mode`: only `"logratio"` (dB = 10 × log10(power / baseline); power only); other modes stop.
 - `xlim_ms`: default `[-500, 1500]`.
 

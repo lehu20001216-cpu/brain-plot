@@ -10,7 +10,7 @@ Route first, then read that module's file (next to this one, in `references/`):
 | Request | Script | Read |
 |---|---|---|
 | Multi-panel / composite figure (any mix of modalities), or `inspect`/`validate` | `brain_plot.py` | `references/spec.md` |
-| ERP waveforms / topomaps / combo / overview (FIF / EEGLAB `.set` / tidy CSV) | `erp_plot.py` / `brain_plot.py` | `references/erp.md` |
+| ERP waveforms / topomaps (uncertainty: adjacent, bivariate_corners, bivariate_range, marker_size, bounds, hops; see references/spec.md) / combo / overview (FIF / EEGLAB `.set` / tidy CSV) | `erp_plot.py` / `brain_plot.py` | `references/erp.md` |
 | RT-sorted ERPimage (single-trial / decile / subject + optional bottom ERP) | `erp_image_plot.py` / `brain_plot.py` | `references/spec.md` |
 | Microstate figures from saved templates (incl. 3-in-1 & cross-group identity) | `microstate_plot.py` / `brain_plot.py` | `references/microstate.md` |
 | Time-frequency figures (power, ITC; epochs or precomputed `-tfr.h5`/`.npz`) | `tfr_plot.py` / `brain_plot.py` | `references/tfr.md` |

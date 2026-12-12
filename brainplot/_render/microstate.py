@@ -200,11 +200,18 @@ def plot_gfp(data, *, times=None, info=None, picks=None, unit=None, reduce=None,
     draw_gfp(ax, t, gfp, color=MICROSTATE_TRACE if house else active.ink,
              lw=gfp_kw["lw"] if house else active.linewidth, zorder=gfp_kw["zorder"])
     for i, state in enumerate(state_order):
-        ax.fill_between(t, 0, gfp, where=(labels == state), color=palette[i % len(palette)],
-                        lw=0, zorder=2, step="mid", label=str(state))
+        fill_state(ax, t, gfp, labels == state, color=palette[i % len(palette)],
+                   lw=0, zorder=2, label=str(state))
     gmax = float(gfp.max()) * (1.10 if is_legacy else 1.05)
     if gmax:
         ax.set_ylim(0, gmax)
     time_axis(ax, t, time_unit, mode="microstate", legacy=is_legacy)
     ax.set_ylabel("GFP (µV)", fontproperties=house_font(STYLE["axes.labelsize"], legacy=is_legacy), labelpad=1)
     return ax
+
+
+def fill_state(ax, t, gfp, mask, **kwargs):
+    """Duplicate shared edges so even singleton states retain their time cell."""
+    edges = np.r_[t[0], (t[:-1] + t[1:]) / 2, t[-1]]
+    xx = np.column_stack((edges[:-1], t, edges[1:])).ravel()
+    ax.fill_between(xx, 0, np.interp(xx, t, gfp), where=np.repeat(mask, 3), **kwargs)

@@ -148,6 +148,12 @@ def load_erp_table(path: str | Path, group_col: str = "group", condition_col: st
     if channel_col not in df.columns:
         df[channel_col] = "ROI"
 
+    for key in (time_col, value_col):
+        df[key] = pd.to_numeric(df[key], errors="raise")
+        if not np.isfinite(df[key].to_numpy(dtype=float)).all():
+            raise ValueError(f"{p}: non-finite ERP table column {key}")
+    if df[[group_col, condition_col, subject_col, channel_col]].isna().any().any():
+        raise ValueError(f"{p}: incomplete ERP table identifiers")
     times_ms = np.sort(df[time_col].unique().astype(float))
     channels = list(dict.fromkeys(df[channel_col].astype(str)))
     groups = list(dict.fromkeys(df[group_col].astype(str)))
@@ -173,23 +179,55 @@ def load_tfr_precomputed(path: str | Path) -> dict:
     p = Path(path)
     if p.suffix.lower() == ".npz":
         with np.load(p, allow_pickle=False) as z:
-            key = "power" if "power" in z.files else ("itc" if "itc" in z.files else "data")
-            arr = np.array(z[key], dtype=float)
-            freqs = np.array(z["freqs"], dtype=float)
-            times_ms = np.array(z["times_ms"], dtype=float)
-            ch_names = [str(c) for c in z["ch_names"]] if "ch_names" in z.files else [f"Ch{i+1}" for i in range(arr.shape[0])]
-            measure = str(z["measure"].item()) if "measure" in z.files else ("itc" if key == "itc" else "power")
-            return {"data": arr, "freqs": freqs, "times_ms": times_ms, "ch_names": ch_names, "measure": measure}
-    import mne
-    tfrs = mne.time_frequency.read_tfrs(p)
-    tfr = tfrs[0] if isinstance(tfrs, list) else tfrs
-    return {
-        "data": np.array(tfr.data, dtype=float),
-        "freqs": np.array(tfr.freqs, dtype=float),
-        "times_ms": np.array(tfr.times * 1000.0, dtype=float),
-        "ch_names": list(tfr.ch_names),
-        "measure": "power",
-    }
+            named = {"power", "itc"}.intersection(z.files)
+            if "measure" in z.files:
+                measure = str(z["measure"].item())
+            elif len(named) == 1:
+                measure = next(iter(named))
+            else:
+                raise ValueError(f"{p}: specify measure=power or itc for ambiguous TFR arrays")
+            key = measure if named else "data"
+            if measure not in {"power", "itc"} or key not in z.files:
+                raise ValueError(f"{p}: measure={measure!r} has no matching TFR array")
+            arr = z[key]
+            freqs = np.asarray(z["freqs"], dtype=float)
+            times_ms = np.asarray(z["times_ms"], dtype=float)
+            ch_names = [str(c) for c in z["ch_names"]] if "ch_names" in z.files else None
+            if "unit" in z.files and str(z["unit"].item()) not in ({"dB"} if measure == "power" else {"", "1"}):
+                raise ValueError(f"{p}: NPZ requires power in dB or dimensionless ITC")
+            label = "Power (dB)" if measure == "power" else "ITC"
+    else:
+        import mne
+        tfrs = mne.time_frequency.read_tfrs(p)
+        if isinstance(tfrs, list) and len(tfrs) != 1:
+            raise ValueError(f"{p}: provide one TFR per file, not multiple conditions")
+        tfr = tfrs[0] if isinstance(tfrs, list) else tfrs
+        # MNE stores the quantity, not proof of conversion to decibels.
+        kind = getattr(tfr, "_data_type", "").casefold()
+        if kind in {"inter-trial coherence", "itc"}:
+            measure, label = "itc", "ITC"
+        elif kind in {"power estimates", "average power estimates", "average power", "power"}:
+            measure, label = "power", "Power"
+        else:
+            raise ValueError(f"{p}: unsupported TFR quantity {kind!r}; supply a labeled NPZ")
+        arr = tfr.data
+        freqs = np.asarray(tfr.freqs, dtype=float)
+        times_ms = np.asarray(tfr.times, dtype=float) * 1000.
+        ch_names = list(tfr.ch_names)
+    if np.iscomplexobj(arr):
+        raise ValueError(f"{p}: expected real TFR values")
+    arr = np.asarray(arr, dtype=float)
+    if arr.ndim != 3 or not arr.size or not np.isfinite(arr).all():
+        raise ValueError(f"{p}: TFR must be finite channel x frequency x time data")
+    if measure == "itc" and (arr.min() < 0 or arr.max() > 1):
+        raise ValueError(f"{p}: ITC must lie within [0, 1]")
+    if ch_names is None:
+        ch_names = [f"Ch{i+1}" for i in range(arr.shape[0])]
+    if (arr.shape != (len(ch_names), freqs.size, times_ms.size) or len(set(ch_names)) != len(ch_names)
+            or any(v.ndim != 1 or not np.isfinite(v).all() or np.any(np.diff(v) <= 0)
+                   for v in (freqs, times_ms)) or freqs.min() <= 0):
+        raise ValueError(f"{p}: inconsistent TFR channels, frequency or time coordinates")
+    return dict(data=arr, freqs=freqs, times_ms=times_ms, ch_names=ch_names, measure=measure, label=label)
 
 
 def load_connectivity(path: str | Path) -> dict:

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Topomap uncertainty requires at least two subjects per cell. HOPs shows subject-resampled mean maps; omit metric. Only marker_size adds electrode rings.
+- Use explicit cross for ERP origin axes. Stacked v4 legends sit above the first panel.
+- Reject irregular cluster time grids, non-voltage potential channels, ITC baseline options and incomplete ERP table cells. Provide times_ms for microstate_3in1; disambiguate power and ITC arrays with measure.
+
 ## 4.0.0
 
 - **Breaking visual defaults (House Style v4):** Unified `brainplot` in-memory primitives and `brain-plot` spec renderers onto one journal L-shaped axes house style (`0.6 pt` left/bottom outward spines, `0.5 pt` grey `y=0` and dashed `t=0` reference lines, `Time (ms)` / `Amplitude (µV)` labels, translucent `alpha=0.15` time windows, lowercase bold `8 pt` panel letters `a, b, c`).

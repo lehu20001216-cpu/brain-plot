@@ -123,7 +123,10 @@ def drawn_texts(fig):
     the view limits (matplotlib also reports ticks it does not draw), legend texts."""
     out = list(fig.texts)
     for a in fig.axes:
-        out += list(a.texts) + [a.title, a.xaxis.label, a.yaxis.label]
+        # Axes.texts excludes titles; Axes.title alone misses left/right.
+        from matplotlib.text import Text
+        out += [obj for obj in a.get_children() if isinstance(obj, Text)]
+        out += [a.xaxis.label, a.yaxis.label]
         for labels, locs, lim in ((a.get_xticklabels(), a.get_xticks(), a.get_xlim()),
                                   (a.get_yticklabels(), a.get_yticks(), a.get_ylim())):
             lo, hi = sorted(lim)
@@ -274,7 +277,7 @@ def check_spec(spec, allow_region=False):
         die("error must be 'none' or 'sem'")
     if spec.get("map_placement", "side") not in ("side", "inset"):
         die("map_placement must be 'side' or 'inset'")
-    if spec.get("axes", "cross") not in ("cross", "box"):
+    if effective_axes(spec) not in ("cross", "box"):
         die("axes must be 'cross' or 'box'")
     if spec.get("map_placement", "side") == "inset" and spec.get("kind", "combo") != "combo":
         die("map_placement 'inset' belongs to kind 'combo' (maps inside the waveform panels)")
@@ -583,13 +586,21 @@ def subset_part(spec, meta, parts=("groups", "conditions")):
     return part + name_part(spec)
 
 
+def effective_axes(spec):
+    """Use one axis decision for geometry, drawing and provenance."""
+    return spec.get("axes", "cross" if spec.get("style") == "legacy" else "box")
+
+
 def name_part(spec):
     """Rule O3: `_box` for box axes, `_pos-up` for positive up (negative up is the default, user 2026-09-30) and `_lock-<event>` when the spec names its time-locking event, so that the two axis
     styles, and figures of epoch sets locked to different events that share an output folder, never take each other's
     names (and never archive each other as versions)."""
     lock = spec.get("time_locked_to") and "time_locked_to" not in open_items(spec)
     unc_part = topo_uncertainty.uncertainty_name_part(spec.get("uncertainty")) if isinstance(spec.get("uncertainty"), dict) else ""
-    return ("_box" if spec.get("axes") == "box" else "") + ("_pos-up" if spec.get("polarity") == "positive_up" else "") + ("_lock-" + safe(spec["time_locked_to"]) if lock else "") + unc_part
+    axes_part = "_box" if spec.get("axes") == "box" else ""
+    if spec.get("style") != "legacy" and spec.get("axes") == "cross":
+        axes_part = "_cross"
+    return axes_part + ("_pos-up" if spec.get("polarity") == "positive_up" else "") + ("_lock-" + safe(spec["time_locked_to"]) if lock else "") + unc_part
 
 
 def query_epochs(epochs, f, conditions, query):
@@ -1144,7 +1155,7 @@ def canvas(spec, n, n_lines, gap=GAP_MM, maps=True):
     panels would be shorter than MIN_WAVE_MM (rule L3), naming a height_mm that works."""
     W, H = canvas_size(spec)
     is_legacy = spec.get("style") == "legacy"
-    is_box = True if not is_legacy else (spec.get("axes", "cross") == "box")
+    is_box = effective_axes(spec) == "box"
     if wave_panel_mm(H, n, is_box, legacy=is_legacy) < MIN_WAVE_MM:
         need = next((h for h in range(int(H) + 1, 1001) if wave_panel_mm(h, n, is_box, legacy=is_legacy) >= MIN_WAVE_MM), None)
         other = "conditions" if spec.get("overlay", "groups") == "groups" else "groups"
@@ -1267,7 +1278,7 @@ def inset_geometry(spec, rows, labels, tier=0):
     tw = max(text_widths_mm(labels, 5))
     W = spec.get("width_mm", 180)
     is_legacy = spec.get("style") == "legacy"
-    is_box = True if not is_legacy else (spec.get("axes", "cross") == "box")
+    is_box = effective_axes(spec) == "box"
     gx, gy, mx = INSET_SPACING[tier]
     if is_box:
         gx += 4.5
@@ -1402,7 +1413,7 @@ def inset_fit(spec, comp, rows, keys, labels, lines, stats, ms_t, lo, hi, negati
     Returns (geo, shared) with shared = ylim, side, layout, spacing tier; stops with the fixes if nothing fits."""
     tried, lay = [], inset_shape(len(lines))
     is_legacy = spec.get("style") == "legacy"
-    is_box = True if not is_legacy else (spec.get("axes", "cross") == "box")
+    is_box = effective_axes(spec) == "box"
     for tier in range(len(INSET_SPACING)):
         geo = inset_geometry(spec, rows, labels, tier)
         tried.append(f"{geo[2]:.0f} × {geo[3]:.0f} mm")
@@ -1450,7 +1461,7 @@ def draw_inset(spec, comp, rows, names, lines, colors, stats, topo, v, info, ms,
     levels = np.linspace(-v, v, TOPO["contours"] + 1)  # one set of contour levels for every map
     styles = line_styles(spec, len(lines))
     is_legacy = spec.get("style") == "legacy"
-    is_box = True if not is_legacy else (spec.get("axes", "cross") == "box")
+    is_box = effective_axes(spec) == "box"
     n_lines = n_maps = 0
     peak = 0.0
     axes = []
@@ -1557,7 +1568,7 @@ def draw(spec, comp, panels, lines, colors, stats, topo, v, info, ms, t, lo, hi,
     peak = 0.0
     axes = []
     is_legacy = spec.get("style") == "legacy"
-    is_box = True if not is_legacy else (spec.get("axes", "cross") == "box")
+    is_box = effective_axes(spec) == "box"
     win_style = ERP_WINDOW if is_legacy else ERP_WINDOW_V4
     lw_line = 0.9 if is_legacy else ERP_LINEWIDTH
     for r_i, (p, plabel) in enumerate(panels):
@@ -1580,7 +1591,9 @@ def draw(spec, comp, panels, lines, colors, stats, topo, v, info, ms, t, lo, hi,
                         ha="center", va="top", fontsize=7.5, fontweight="bold")
         else:
             title_txt = f"{plabel} · {', '.join(comp['channels'])}" if plabel else ", ".join(comp["channels"])
-            ax.set_title(title_txt, loc="left", pad=10, fontsize=7)
+            panel_title = ax.set_title(title_txt, loc="left", pad=10, fontsize=7)
+            if ax is axes[0][0]:
+                first_title = panel_title
         ax.set_xlim(lo, hi)
         if corner in ("high", "low"):  # single panel: inside, upper/lower right; grow the y-range on that side
             high = corner == "high"
@@ -1632,9 +1645,28 @@ def draw(spec, comp, panels, lines, colors, stats, topo, v, info, ms, t, lo, hi,
     if corner == "between":
         h, lab = axes[0][0].get_legend_handles_labels()
         if not is_legacy:
-            axes[0][0].legend(h, lab, loc="lower right", bbox_to_anchor=(1.0, 1.06),
+            first = axes[0][0]
+            legend = first.legend(h, lab, loc="lower right", bbox_to_anchor=(1.0, 1.06),
                               ncol=min(len(lab), 3), columnspacing=1.0, frameon=False,
                               handlelength=1.2, labelspacing=0.25, fontsize=6)
+            fig.canvas.draw()
+            R = fig.canvas.get_renderer()
+            box = legend.get_window_extent(R)
+            title_box = first_title.get_window_extent(R)
+            if box.y1 > fig.bbox.y1:
+                # A fractional offset grows with panel height. Keep dense
+                # legends in the top margin, independent of waveform height.
+                anchor = mtransforms.offset_copy(first.transAxes, fig=fig, y=2, units="points")
+                legend.set_bbox_to_anchor((1, 1), transform=anchor)
+                box = legend.get_window_extent(R)
+            if box.overlaps(title_box.padded(2 * fig.dpi / 72)):
+                # Separate rows when the title consumes the legend's space.
+                anchor = mtransforms.offset_copy(first.transAxes, fig=fig, y=19, units="points")
+                legend.set_bbox_to_anchor((1, 1), transform=anchor)
+                box = legend.get_window_extent(R)
+            if (box.overlaps(title_box) or box.x0 < 0 or box.y1 > fig.bbox.height
+                    or title_box.x1 > fig.bbox.width):
+                die("Panel title and legend do not fit; shorten labels or increase width_mm")
             placed = "above panel"
         else:
             g = len(axes) // 2 - 1
@@ -1845,6 +1877,12 @@ def plot(spec):
                 stats[p, l], topo[p, l] = (m, e), tp
                 if unc_cfg is not None:
                     subj_mat = np.asarray(raw_pl[:, :, w].mean(axis=2), dtype=float)
+                    if unc_cfg["encoding"] == "hops":
+                        if len(subj_mat) < 2 or not np.isfinite(subj_mat).all():
+                            die(f"{p}/{l}: HOPs requires at least two finite subject maps")
+                        subj_topo[p, l] = subj_mat
+                        unc_info[f"{p}::{l}"] = {"n_subj": len(subj_mat), "quantity": "resampled_mean"}
+                        continue
                     try:
                         m_tp, u_tp, u_meta = topo_uncertainty.compute_uncertainty_vector(subj_mat, unc_cfg)
                     except ValueError as exc:
@@ -1857,7 +1895,8 @@ def plot(spec):
     leg_size = corner = None  # kind "topo" has no waveforms, so no legend to place; inset: one legend under the grid
     if kind != "topo" and not inset:
         leg_size = legend_size(spec, len(panels), labels, colors)
-        corner = "between" if len(panels) >= 2 else single_panel_corner(
+        above = spec.get("style") != "legacy"
+        corner = "between" if above or len(panels) >= 2 else single_panel_corner(
             [[st[panels[0][0], l] for l, _ in lines] for _, _, st, *_ in computed],
             [data_ylim(st) for _, _, st, *_ in computed],
             [[(b["tmin_ms"], b["tmax_ms"]) for b in c["bands"]] for c, *_ in computed], ms[t], lo, hi, leg_size)
@@ -1897,7 +1936,7 @@ def plot(spec):
             if peak > v:  # interpolation overshoots the sensor range: the colour limit must cover the maps
                 v, changed = peak, True
             if placed is None and gap_mm == GAP_MM:  # rule L7: widen the waveform-map gap for the legend
-                gap_mm, changed = leg_size[3] + (10 if spec.get("axes", "cross") == "box" else 6), True  # box: "1000" pokes into the gap
+                gap_mm, changed = leg_size[3] + (10 if effective_axes(spec) == "box" else 6), True  # box: "1000" pokes into the gap
             if not changed:
                 break
             plt.close(fig)
@@ -1971,7 +2010,8 @@ def write_run(spec, meta, out, comp, ms, size, n_lines, n_maps, **extra):
     bands = [dict(name=b["name"], window_samples_ms=[float(x) for x in ms[sample_mask(ms, b["tmin_ms"], b["tmax_ms"])][[0, -1]]])
              for b in comp["bands"]]
     Path(f"{out}_run.json").write_text(json.dumps(dict(
-        spec=spec, channels=comp["channels"], bands=bands, **extra, open_items=open_items(spec),
+        spec=spec, axes_effective=effective_axes(spec) if n_lines else None,
+        channels=comp["channels"], bands=bands, **extra, open_items=open_items(spec),
         inputs=meta["inputs"], ids=meta["ids"], contract=meta["contract"],
         code_md5=hashlib.md5(Path(__file__).read_bytes()).hexdigest(), rules="docs/rules.md v1",
         versions=dict(mne=mne.__version__, matplotlib=matplotlib.__version__, numpy=np.__version__),
@@ -2076,7 +2116,7 @@ def caption(spec, comp, meta, groups, conds, out, ms, v, sphere, kind, level=Non
                 "sem": "between-subject standard error of the mean (SEM)",
                 "ci95": "between-subject 95% confidence interval half-width (t_0.975,df=n-1 * SEM)",
                 "sd": "between-subject standard deviation (SD, ddof=1)",
-            }[unc_cfg["metric"]]
+            }.get(unc_cfg.get("metric"))
             marks_note = (
                 "electrode rings scaled by uncertainty (explicit exception to rule L11)"
                 if enc == "marker_size" else "no electrode marks"
@@ -2085,7 +2125,10 @@ def caption(spec, comp, meta, groups, conds, out, ms, v, sphere, kind, level=Non
                      f"symmetric voltage scale ±{v:.1f} µV and {TOPO['contours']} shared contour intervals; interpolation "
                      f"{TOPO['image_interp']}, extrapolation {TOPO['extrapolate']}, head sphere "
                      f"{[round(s, 4) for s in sphere]} m, MNE {mne.__version__}")
-            L.append(f"- Uncertainty statistic: {metric_desc} (metric={unc_cfg['metric']}); encoding={enc}")
+            if enc == "hops":
+                L.append("- Subject-resampled mean maps; encoding=hops")
+            else:
+                L.append(f"- Uncertainty statistic: {metric_desc} (metric={unc_cfg['metric']}); encoding={enc}")
             if unc_extra and "uncertainty_range_uV" in unc_extra:
                 u0, u1 = unc_extra["uncertainty_range_uV"]
                 L.append(f"- Uncertainty range: {u0:.3f}–{u1:.3f} µV (non-negative scalp interpolation guard active)")
@@ -2116,6 +2159,7 @@ def caption(spec, comp, meta, groups, conds, out, ms, v, sphere, kind, level=Non
                      f"{TOPO['image_interp']}, extrapolation {TOPO['extrapolate']}, head sphere "
                      f"{[round(s, 4) for s in sphere]} m, MNE {mne.__version__}")
     if kind != "topo":
+        L.append(f"- Waveform axes: {effective_axes(spec)}")
         L.append(f"- Display: {spec.get('xlim_ms', 'full epoch')} ms; polarity {spec.get('polarity', 'negative_up').replace('_', ' ')}")
     if spec.get("stats_note"):
         L.append(f"- Statistics (from the author): {spec['stats_note']}")
@@ -2176,7 +2220,7 @@ def check_explore(spec):
         die(f"unsupported explore keys {sorted(keys - EXPLORE_REQUIRED - EXPLORE_OPTIONAL)}")
     if spec.get("topo_scale", "global") not in ("component", "global"):
         die("topo_scale must be 'component' or 'global'")
-    if spec.get("axes", "cross") not in ("cross", "box"):
+    if effective_axes(spec) not in ("cross", "box"):
         die("axes must be 'cross' or 'box'")
     for d in spec.get("differences", []):
         if len(d) != 2 or any(c not in spec["conditions"] for c in d):
@@ -2197,7 +2241,7 @@ def wave_grid(spec, title, grid, info, x, labels, colors, styles, ms, t, lo, hi,
     W, H = canvas_size(spec)  # rule T6
     leg_cols = len(labels) if len(labels) <= 4 else -(-len(labels) // 2)  # one row, two rows if more than 4
     leg_mm = 4 + 4 * -(-len(labels) // leg_cols)
-    box = spec.get("axes", "cross") == "box"  # box: tick labels and titles outside, so more room around each panel
+    box = effective_axes(spec) == "box"  # box: tick labels and titles outside, so more room around each panel
     top_mm, bottom_mm = (14.0 if bands else 10.0), 6 + leg_mm + (5.0 if box else 0.0)
     hs = 0.9 if box else 0.6
     cell = (H - top_mm - bottom_mm) / (nr + hs * (nr - 1))  # GridSpec rows with hspace hs

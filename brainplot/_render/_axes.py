@@ -26,6 +26,9 @@ def new_ax(ax=None, *, figsize=None, mode=None, style=None):
         figsize = (w_mm * MM, h_mm * MM)
     fig = Figure(figsize=figsize) if is_legacy else Figure(figsize=figsize, dpi=300)
     FigureCanvasAgg(fig)
+    if not is_legacy and mode in {"erp", "gfp", "butterfly", "cluster"}:
+        # Keep the requested physical canvas, reserving room for measured text.
+        fig.set_layout_engine("constrained")
     return fig.add_subplot(111)
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from brainplot._house import ERP_CMAP, MM, TOPO, common_sphere
-from brainplot._inputs import scale_eeg, seconds
+from brainplot._inputs import require_voltage, scale_eeg, seconds
 from brainplot._render._axes import apply_style, house_font, new_ax, style_colorbar
 
 
@@ -106,6 +106,8 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask):
     info = data.info if is_evoked else info
     picked, idx, kind = _picked_info(info, picks, ch_type)
     n_channels = len(info["ch_names"])
+    if is_evoked and kind in {"eeg", "ecog", "seeg", "dbs"}:
+        require_voltage(picked)
     scale = _factor(unit, kind, is_evoked)
     if is_evoked:
         if centers is None:

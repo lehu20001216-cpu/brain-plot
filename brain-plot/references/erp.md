@@ -79,7 +79,8 @@ Fix the cause, never work around it; tell the user when the fix changes the figu
   `flat_channels`) or a broken channel to fix upstream; never add it without that answer.
 - **Data contract** (channels, time grid, baseline, filter, reference flag, bad channels, projectors differ between
   subjects) — report it; the loader never re-references, resamples or interpolates.
-- **Unsupported request** — difference waves, lateralised components (N2pc, LRP), CSD/source/time–frequency data,
+- **Paired condition differences** — combo/topo: A minus B within each subject, then average. Explore: map rows only. No group inference.
+- **Unsupported request** — standalone erp difference waves, lateralised components (N2pc, LRP), CSD/source/time–frequency data,
   significance marks, more than 7 overlaid lines: say "not supported", don't approximate.
 
 ## QA after every `plot` render (open each PNG)

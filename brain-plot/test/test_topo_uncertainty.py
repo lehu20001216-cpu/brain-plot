@@ -200,7 +200,7 @@ def test_all_six_encodings_end_to_end():
             ("bivariate_range", {"encoding": "bivariate_range", "metric": "sd", "bins": 5}, 1),
             ("marker_size", {"encoding": "marker_size", "metric": "sem", "max_marker_pt": 8.0}, 1),
             ("bounds", {"encoding": "bounds", "metric": "ci95"}, 3),
-            ("hops", {"encoding": "hops", "metric": "sem", "n_boot": 6, "n_thumb": 4, "fps": 4, "seed": 7, "formats": ["gif", "mp4"]}, 4),
+            ("hops", {"encoding": "hops", "n_boot": 6, "n_thumb": 4, "fps": 4, "seed": 7, "formats": ["gif", "mp4"]}, 4),
         ]
 
         out_dir = root.parent / "brain_plot_data" / "topo"
@@ -238,6 +238,8 @@ def test_all_six_encodings_end_to_end():
                 assert run["uncertainty"]["bounds_labels"] == ["Mean", "Mean − 95% CI", "Mean + 95% CI"]
                 assert "Mean − SE" not in cap and "95% CI" in cap
             elif enc == "hops":
+                assert "Subject-resampled mean maps" in cap and "metric=" not in cap
+                assert "metric" not in run["uncertainty"]
                 hp = run["uncertainty"]["hops"]
                 assert hp["spatially_correlated"] is True
                 assert hp["independent_electrode_noise"] is False

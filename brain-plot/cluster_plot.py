@@ -25,6 +25,7 @@ from scipy import stats
 
 import erp_plot as ep
 from brainplot._house import CLUSTER_CMAP
+from brainplot._inputs import uniform_centers
 from brainplot._render.spectral import draw_cluster_raster as draw_raster
 from brainplot._render.topomap import draw_topomap
 
@@ -170,6 +171,10 @@ def read_run(spec):
         ep.die("time_axis.csv time_index must be consecutive 0..N-1 in file order")
     if len(times_ms) > 1 and not np.all(np.diff(times_ms) > 0):
         ep.die("time_axis.csv time_ms must be strictly increasing")
+    try:
+        uniform_centers(times_ms, name="time_axis.csv time_ms", unit="ms")
+    except ValueError as exc:
+        ep.die(str(exc))
     header, rows = read_csv(ch_path)
     require_columns(ch_path, ("channel_index", "channel"), header)
     if not rows:

@@ -35,7 +35,7 @@ Outputs go to `brain_plot_<data folder name>/` next to the data folder (rules O1
 | `colors` | rule T3 | List of colours, one per overlaid line, in order (at most 7 lines). |
 | `xlim_ms` | whole epoch | Display range; must include 0 and lie inside the data. |
 | `polarity` | `"negative_up"` | or `"positive_up"` (every waveform panel, both axis styles; names get `_pos-up`, rule O3). |
-| `axes` | `"cross"` | `"cross"`: spines through origin (0 µV, 0 ms), labels next to lines (rule T1). `"box"`: left + bottom axes with outside ticks, "Time (ms)" / "Amplitude (µV)" titles, thin 0-µV and dotted 0-ms lines; every ERP waveform figure (combo side/inset, erp roi/single/grid, explore) supports it. In a grid of channel panels the axis titles sit on the outer panels only. Also an explore key. |
+| `axes` | `"box"` | v4 including grids; legacy defaults to cross. `"cross"`: spines through origin (0 µV, 0 ms), labels next to lines (rule T1). `"box"`: left + bottom axes with outside ticks, "Time (ms)" / "Amplitude (µV)" titles, thin 0-µV and dotted 0-ms lines; every ERP waveform figure (combo side/inset, erp roi/single/grid, explore) supports it. In a grid of channel panels the axis titles sit on the outer panels only. Also an explore key. |
 | `claim` | none | Caption only: what the figure is meant to show (one sentence). Omitted → no caption line. |
 | `key_comparison` | none | Caption only: the comparison the layout serves (e.g. "groups within each condition"). |
 | `time_locked_to` | none | Event at 0 ms, as it should read in the caption; also appended to every output name as `_lock-<event>` (rule O3), so datasets locked to different events never share a name. ERP, explore and TFR specs. |
@@ -45,11 +45,12 @@ Outputs go to `brain_plot_<data folder name>/` next to the data folder (rules O1
 | `error` | `"none"` | `"sem"` adds a between-subject ± SEM band. |
 | `stats_note` | none | The author's statistical statement, copied into the caption facts. |
 | `flat_channels` | none | Channels allowed to be constant over the epoch (rule S10), e.g. `["FCz"]` for a reference electrode kept at 0 µV; any other flat channel stops the script. Also in explore and microstate specs. |
-| `uncertainty` | none | `kind: "topo"` only: orthogonal uncertainty encoding object `{encoding, metric, ...}`. `encoding`: `"adjacent"`, `"bivariate_corners"`, `"bivariate_range"`, `"marker_size"`, `"bounds"`, or `"hops"`; `metric`: `"sem"` (default), `"ci95"`, or `"sd"`. Optional encoding-specific keys: `bins` (2–9, bivariate), `max_marker_pt` (`marker_size`, Rule L11 exception), `k` (`bounds` with `metric: "sem"`), `n_boot`/`n_thumb`/`fps`/`seed`/`formats` (`hops`). |
+| `differences` | none | Example: `[["A","B"]]`. Combo/topo only: subtract within subject before averaging. No group inference. See explore separately. |
+| `uncertainty` | none | Example: `{"encoding":"hops"}`. HOPs shows subject-resampled mean maps and rejects any metric. All encodings require ≥2 subjects per cell; values are in µV. Static metrics: sample SD, SEM = SD/√n or pointwise Student-t 95% half-width, not tests of significance. `kind: "topo"` only: orthogonal uncertainty encoding object `{encoding, ...}`. `encoding`: `"adjacent"`, `"bivariate_corners"`, `"bivariate_range"`, `"marker_size"`, `"bounds"`, or `"hops"`; except for HOPs, `metric`: `"sem"` (default), `"ci95"`, or `"sd"`. Optional encoding-specific keys: `bins` (2–9, bivariate), `max_marker_pt` (`marker_size`, Rule L11 exception), `k` (`bounds` with `metric: "sem"`), `n_boot`/`n_thumb`/`fps`/`seed`/`formats` (`hops`). |
 
 ## Not supported in v1 (stop, don't approximate)
 
-Difference waves, lateralised components (N2pc, LRP), CSD or source data, significance marks, response-locked data with no 0 in range, more than 7 overlaid lines. (Time–frequency is supported via `tfr_plot.py`, see below.)
+Standalone `kind: "erp"` difference waves (see the paired combo/topo exception above), lateralised components (N2pc, LRP), CSD or source data, significance marks, response-locked data with no 0 in range, more than 7 overlaid lines. (Time–frequency is supported via `tfr_plot.py`, see below.)
 
 ## Time–frequency spec (`python tfr_plot.py plot <spec.json>`)
 
@@ -67,7 +68,7 @@ Required: `data` (folder of `*-epo.fif` files), `conditions` (`{key: label}`), `
 | `freqs` | `{"fmin": 3, "fmax": 40, "n": 30}` | Log-spaced frequencies dict or list of frequencies. |
 | `n_cycles` | `"freqs/2"` | Number of cycles per wavelet, or `"freqs/2"` (~0.5 s wavelets). |
 | `decim` | to ~100 Hz | Decimation factor for time points. |
-| `baseline_ms` | `[-500, -200]` | Baseline interval in ms (measure `"power"` only). |
+| `baseline_ms` | `[-500, -200]` | Baseline interval in ms (measure `"power"` only). Omit both baseline keys for ITC. |
 | `baseline_mode` | `"logratio"` | Only `"logratio"` (dB); other values stop. Measure `"power"` only. |
 | `xlim_ms` | `[-500, 1500]` | Time range to display in ms. Must not reach into edge zone. |
 | `windows` | none | List of `{name, fmin, fmax, tmin_ms, tmax_ms}`. Adds dashed rectangle in panels and a topomap row per window. |
@@ -187,3 +188,8 @@ Composes heterogeneous panels into a single publication figure with shared `Iden
 | `datasets` | `{}` | Named dataset paths (`{id: {"path": "..."}}`). |
 | `panels` | required | List of panel objects (`type`: `"erp_table"`, `"erp_image"`, `"tfr"`, `"microstate_3in1"`, `"stats_paired"`, `"stats_scatter"`, `"stats_forest"`, `"behavior_raincloud"`, `"behavior_box"`, `"behavior_bar"`, `"behavior_line"`, `"behavior_density"`, `"behavior_corr"`, `"behavior_heatmap"`, `"conn_matrix"`, `"conn_circle"`). |
 | `out_dir` / `name` | `"brain_plot_out"` / `"figure"` | Versioned `_vNN` outputs (`.png`, `.svg`, optional `formats: ["pdf"]`, `_run.json`, `_caption.md`); prior versions move to `_history/`. |
+
+
+### Precomputed TFR panels (universal composer)
+
+Provide one real channel × frequency × time array. MNE HDF5 must identify a single power or ITC object; generic power is labelled Power, never assumed to be dB. NPZ power is already in dB and ITC is dimensionless in [0,1]. Use `measure` when both are present. No unit conversion is performed.

@@ -95,11 +95,13 @@ def validate_uncertainty_spec(spec: dict, die_fn) -> dict | None:
     enc = raw.get("encoding")
     if not isinstance(enc, str) or enc not in UNCERTAINTY_ENCODINGS:
         die_fn(f"uncertainty.encoding must be one of {list(UNCERTAINTY_ENCODINGS)}")
+    if enc == "hops" and "metric" in raw:
+        die_fn("HOPs displays subject-resampled mean maps; omit metric or use adjacent or bounds")
     metric = raw.get("metric", "sem")
     if not isinstance(metric, str) or metric not in UNCERTAINTY_METRICS:
         die_fn(f"uncertainty.metric must be one of {list(UNCERTAINTY_METRICS)}")
 
-    norm = {"encoding": enc, "metric": metric}
+    norm = {"encoding": enc} if enc == "hops" else {"encoding": enc, "metric": metric}
 
     if "k" in raw:
         if enc != "bounds" or metric != "sem":
@@ -172,7 +174,9 @@ def uncertainty_name_part(unc: dict | None) -> str:
     if not unc:
         return ""
     enc = unc["encoding"].replace("_", "-")
-    metric = unc["metric"]
+    if enc == "hops":
+        return "_unc-hops-mean"
+    metric = unc.get("metric", "sem")
     part = f"_unc-{enc}-{metric}"
     if unc["encoding"] == "bounds" and metric == "sem" and abs(unc.get("k", 1.0) - 1.0) > 1e-9:
         part += f"-k{unc['k']:g}"
@@ -623,6 +627,12 @@ def draw_topo_uncertainty(
     W, H = canvas_size_fn(spec)
     n, m = len(panels), len(lines)
 
+    if enc == "hops":
+        return _render_hops(
+            spec, comp, panels, lines, subj_topo, unc_cfg, info, sphere,
+            topo_block_fn, map_hspace_fn, W, H, cmap, is_legacy, out_path, slide,
+        )
+
     # Pre-scan sensor bounds
     v_sensor = max(max(float(np.abs(a).max()) for a in mean_topo.values()), 1e-6)
     if enc == "bounds":
@@ -652,11 +662,6 @@ def draw_topo_uncertainty(
         return _render_bounds(
             spec, comp, panels, lines, mean_topo, unc_topo, unc_cfg, info, sphere,
             topo_block_fn, map_hspace_fn, W, H, v_sensor, cmap, is_legacy,
-        )
-    if enc == "hops":
-        return _render_hops(
-            spec, comp, panels, lines, subj_topo, unc_cfg, info, sphere,
-            topo_block_fn, map_hspace_fn, W, H, cmap, is_legacy, out_path, slide,
         )
     raise ValueError(f"unsupported uncertainty encoding: {enc!r}")
 
@@ -1205,7 +1210,7 @@ def _render_hops(
     fig.text(
         0.5,
         1.5 / H,
-        f"HOPs ({metric_label(unc_cfg, with_unit=False)}): {n_thumb}/{n_boot} bootstrap draws (seed={seed})",
+        f"HOPs: Subject-resampled mean maps; {n_thumb}/{n_boot} bootstrap draws (seed={seed})",
         ha="center",
         va="bottom",
         fontsize=5.5,
@@ -1276,7 +1281,7 @@ def _write_hops_animations(
     footer = fig.text(
         0.5,
         1.5 / H,
-        f"HOPs ({metric_label(unc_cfg, with_unit=False)}): draw 1/{n_boot} (seed={seed})",
+        f"HOPs: Subject-resampled mean maps; draw 1/{n_boot} (seed={seed})",
         ha="center",
         va="bottom",
         fontsize=6,
@@ -1294,7 +1299,7 @@ def _write_hops_animations(
                     _panel_letter(tax, r_i)
                     break
         footer.set_text(
-            f"HOPs ({metric_label(unc_cfg, with_unit=False)}): draw {frame_idx + 1}/{n_boot} (seed={seed})"
+            f"HOPs: Subject-resampled mean maps; draw {frame_idx + 1}/{n_boot} (seed={seed})"
         )
         return []
 

@@ -3,7 +3,7 @@
 import numpy as np
 from matplotlib.axes import Axes
 
-from .._inputs import seconds
+from .._inputs import seconds, uniform_centers
 from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO, TFR_ZERO_LEGACY
 from ._axes import (apply_style, check_time_unit, house_font, new_ax,
                     style_colorbar, time_axis)
@@ -284,9 +284,7 @@ def plot_cluster_raster(values, *, times, channels, sig_mask=None, vlim=None,
         raise ValueError("statistic must be 't' (signed) or 'F'")
     mat = _real_matrix(values, "values")
     times = seconds(times, size=mat.shape[1])
-    dt = np.diff(times)
-    if not dt.size or not np.allclose(dt, dt[0], rtol=1e-6, atol=1e-12):
-        raise ValueError("times must contain at least two equally spaced sample centers; times 单位为秒 (seconds)")
+    uniform_centers(times, name="times 单位为秒")
     if isinstance(channels, str):
         raise ValueError("channels must contain one unique string per matrix row")
     channels = tuple(channels)

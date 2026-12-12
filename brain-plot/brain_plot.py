@@ -224,14 +224,17 @@ def _draw_erp_table_panel(ax, p: dict, ds_path: Path, reg: IdentityRegistry):
         value_col=p.get("value_col", "value"),
     )
     times = tbl["times_ms"]
-    ch = p.get("channel") or tbl["channels"][0]
-    groups = p.get("groups") or tbl["groups"]
-    conds = p.get("conditions") or tbl["conditions"]
+    ch = p.get("channel", tbl["channels"][0])
+    groups = p.get("groups", tbl["groups"])
+    conds = p.get("conditions", tbl["conditions"])
+    for key, values in (("groups", groups), ("conditions", conds)):
+        if not isinstance(values, list) or not values or len(set(values)) != len(values):
+            raise ValueError(f"ERP selection: {key} must be a non-empty list of unique names")
     for grp in groups:
         for cond in conds:
             arr = tbl["series"].get((grp, cond, ch))
             if arr is None or arr.size == 0:
-                continue
+                raise ValueError(f"ERP selection missing: group={grp}, condition={cond}, channel={ch}")
             sid = f"{grp}_{cond}" if len(groups) > 1 and len(conds) > 1 else (cond if len(conds) > 1 else grp)
             encoding = reg.series_encoding(sid) if reg.redundant_series else None
             if encoding:
@@ -240,10 +243,13 @@ def _draw_erp_table_panel(ax, p: dict, ds_path: Path, reg: IdentityRegistry):
                 col, ls = reg.color_for_series(sid)
                 style = {"color": col, "linestyle": ls, "linewidth": 1.1}
             col = style["color"]
-            mean = np.nanmean(arr, axis=0)
+            if not np.isfinite(arr).all():
+                raise ValueError(f"incomplete ERP table: group={grp}, condition={cond}, channel={ch}; "
+                                 "every subject needs all time samples")
+            mean = arr.mean(axis=0)
             band = None
             if arr.shape[0] > 1 and p.get("error", "sem") == "sem":
-                sem = np.nanstd(arr, axis=0, ddof=1) / np.sqrt(arr.shape[0])
+                sem = arr.std(axis=0, ddof=1) / np.sqrt(arr.shape[0])
                 band = (mean - sem, mean + sem)
             draw_waveform_trace(ax, times, mean, line_kw={"label": sid, **style}, band=band,
                                 fill_kw={"color": col, "alpha": 0.18, "lw": 0}, band_first=False)
@@ -290,7 +296,7 @@ def _draw_tfr_panel(ax, p: dict, ds_path: Path, reg: IdentityRegistry):
     if p.get("title"):
         ax.set_title(p["title"], loc="left", fontweight="bold")
     cbar = ax.figure.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
-    cbar.set_label("Power (dB)" if tfr["measure"] == "power" else "ITC", fontsize=6)
+    cbar.set_label(tfr["label"], fontsize=6)
     cbar.ax.tick_params(labelsize=5.5)
 
 
@@ -303,10 +309,23 @@ def _draw_microstate_3in1_panel(fig, gs_slot, p: dict, ds_path: Path, reg: Ident
 
     with np.load(ds_path, allow_pickle=False) as z:
         centers = np.array(z["centers"], dtype=float)
-        times_ms = np.array(z["times_ms"], dtype=float) if "times_ms" in z.files else np.arange(200, dtype=float)
+        if "times_ms" not in z.files:
+            raise ValueError(f"{ds_path}: supply times_ms for microstate_3in1")
+        times_ms = np.array(z["times_ms"], dtype=float)
         evoked = np.array(z["evoked"], dtype=float) if "evoked" in z.files else None
+    if (times_ms.ndim != 1 or times_ms.size < 2 or not np.isfinite(times_ms).all()
+            or np.any(np.diff(times_ms) <= 0)):
+        raise ValueError("times_ms must be finite and strictly increasing")
+    if (centers.ndim != 2 or not centers.size or not np.isfinite(centers).all()
+            or (evoked is not None and (evoked.shape != (centers.shape[1], times_ms.size)
+                                        or not np.isfinite(evoked).all()))):
+        raise ValueError("Expected finite centers and evoked with matching channels and times_ms")
     k_states = centers.shape[0]
     state_names = p.get("state_labels") or [f"MS{i+1}" for i in range(k_states)]
+
+    if len(state_names) != k_states:
+        raise ValueError("state_labels must match centers")
+    from brainplot._render.microstate import fill_state
 
     # Top strip: schematic state badges (or actual topomap if MNE info provided; works even without montage)
     ax_topo.axis("off")
@@ -342,7 +361,7 @@ def _draw_microstate_3in1_panel(fig, gs_slot, p: dict, ds_path: Path, reg: Ident
     for si in range(k_states):
         col = reg.color_for_state(state_names[si])
         mask = winners == si
-        ax_gfp.fill_between(times_ms, 0, gfp, where=mask, color=col, alpha=0.72, step="mid", label=state_names[si])
+        fill_state(ax_gfp, times_ms, gfp, mask, color=col, alpha=0.72, lw=0, label=state_names[si])
     ax_gfp.axvline(0.0, color="#171b21", lw=0.6, ls=":")
     ax_gfp.set_xlabel("Time (ms)")
     ax_gfp.set_ylabel("GFP (µV)")

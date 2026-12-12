@@ -4,7 +4,7 @@ from collections.abc import Mapping
 
 import numpy as np
 
-from .._inputs import scale_eeg, seconds
+from .._inputs import require_voltage, scale_eeg, seconds
 from .._house import (ERP_BAND, ERP_LINEWIDTH, ERP_POLARITY, ERP_WINDOW, ERP_WINDOW_V4,
                        LEGEND_KW, STYLE, cross_axes, data_ylim, journal_l_axes, legend_room)
 from ._axes import (apply_style, check_time_unit, house_families, house_font, measure_on,
@@ -34,6 +34,7 @@ def _pick_instance(inst, picks):
         picked = inst.copy().pick(picks)
     if not picked.ch_names or set(picked.get_channel_types()) != {"eeg"}:
         raise ValueError("picks must select one or more EEG channels (MNE EEG is in volts).")
+    require_voltage(picked.info)
     return picked
 
 
