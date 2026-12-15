@@ -21,21 +21,9 @@ import matplotlib.pyplot as plt
 import mne
 import numpy as np
 
-try:
-    import pyvista
+import pyvista
 
-    pyvista.OFF_SCREEN = True
-except ModuleNotFoundError:
-    pyvista = None
-
-
-def _require_pyvista():
-    global pyvista
-    if pyvista is None:
-        import pyvista as _pyvista
-
-        _pyvista.OFF_SCREEN = True
-        pyvista = _pyvista
+pyvista.OFF_SCREEN = True
 
 
 import erp_plot as ep
@@ -212,7 +200,6 @@ def threshold_cmap():
 
 class BrainRenderer:
     def __init__(self, subjects_dir, src):
-        _require_pyvista()
         self.subjects_dir = str(subjects_dir)
         self.vertno = {
             "lh": src[0]["vertno"],
@@ -594,7 +581,6 @@ def source_layout_issues(fig, brain_axes, aspect_ratio):
 
 
 def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
-    _require_pyvista()
     grand_avg, times_s, s_dir, src_obj, valid_ids, excluded, trial_counts, params = load_and_compute(
         spec,
         subjects_dir=subjects_dir,

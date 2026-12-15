@@ -395,44 +395,54 @@ def _epoch_file(tmp_path):
 
 
 def test_17_custom_source_cache(tmp_path, monkeypatch):
+    import importlib.util
     from types import SimpleNamespace
-    import source_plot as source
 
-    path, _ = _epoch_file(tmp_path / "data")
-    spec = dict(
-        data=str(path.parent),
-        conditions={"A": "Alpha", "B": "Beta"},
-        subjects=["S0"],
-        windows=[dict(name="P", tmin_ms=100, tmax_ms=200)],
-    )
-    calls = []
+    stubbed_pyvista = "pyvista" not in sys.modules and importlib.util.find_spec("pyvista") is None
+    if stubbed_pyvista:
+        monkeypatch.setitem(sys.modules, "pyvista", SimpleNamespace(OFF_SCREEN=True))
+        sys.modules.pop("source_plot", None)
+    try:
+        import source_plot as source
 
-    def apply(evoked, inverse, **kw):
-        calls.append(inverse)
-        return SimpleNamespace(data=np.abs(evoked.data[:4]) * 1e6 * inverse, times=evoked.times)
+        path, _ = _epoch_file(tmp_path / "data")
+        spec = dict(
+            data=str(path.parent),
+            conditions={"A": "Alpha", "B": "Beta"},
+            subjects=["S0"],
+            windows=[dict(name="P", tmin_ms=100, tmax_ms=200)],
+        )
+        calls = []
 
-    monkeypatch.setattr(mne.minimum_norm, "make_inverse_operator", lambda *a, **kw: a[1]["gain"])
-    monkeypatch.setattr(mne.minimum_norm, "apply_inverse", apply)
-    src = [dict(vertno=[1, 2]), dict(vertno=[3, 4])]
-    bem = {}
-    fwd = {"gain": 1}
+        def apply(evoked, inverse, **kw):
+            calls.append(inverse)
+            return SimpleNamespace(data=np.abs(evoked.data[:4]) * 1e6 * inverse, times=evoked.times)
 
-    def load():
-        return source.load_and_compute(spec, subjects_dir=tmp_path, src=src, bem=bem, fwd=fwd)[0]
+        monkeypatch.setattr(mne.minimum_norm, "make_inverse_operator", lambda *a, **kw: a[1]["gain"])
+        monkeypatch.setattr(mne.minimum_norm, "apply_inverse", apply)
+        src = [dict(vertno=[1, 2]), dict(vertno=[3, 4])]
+        bem = {}
+        fwd = {"gain": 1}
 
-    first = load()
-    calls.clear()
-    fwd["gain"] = 2
-    np.testing.assert_allclose(load(), 2 * first)
-    assert calls == [2, 2]
-    calls.clear()
-    load()
-    assert not calls
-    src[0]["vertno"][0] = 0
-    load()
-    bem["id"] = 2
-    load()
-    assert calls == [2, 2, 2, 2]
+        def load():
+            return source.load_and_compute(spec, subjects_dir=tmp_path, src=src, bem=bem, fwd=fwd)[0]
+
+        first = load()
+        calls.clear()
+        fwd["gain"] = 2
+        np.testing.assert_allclose(load(), 2 * first)
+        assert calls == [2, 2]
+        calls.clear()
+        load()
+        assert not calls
+        src[0]["vertno"][0] = 0
+        load()
+        bem["id"] = 2
+        load()
+        assert calls == [2, 2, 2, 2]
+    finally:
+        if stubbed_pyvista:
+            sys.modules.pop("source_plot", None)
 
 
 def test_18_compare_epoch_info(tmp_path):
