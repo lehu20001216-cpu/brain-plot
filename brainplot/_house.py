@@ -11,9 +11,24 @@ from matplotlib import font_manager
 from matplotlib.ticker import MaxNLocator
 
 from ._slide_helpers import TOPO, common_sphere
+from ._tokens import (
+    CanvasTokens,
+    ColorRoleTokens,
+    DesignTokens,
+    FONT_ORDER as _FONT_ORDER,
+    LANCET as _LANCET,
+    MM,
+    MS_LANCET as _MS_LANCET,
+    PALETTE_DEFINITIONS,
+    SpacingTokens,
+    StrokeTokens,
+    TOKEN_PRESETS,
+    TypographyTokens,
+    get_tokens,
+    resolve_journal_width_mm,
+)
 
-MM = 1.0 / 25.4
-FONT_ORDER = ["Arial", "Helvetica", "Arimo", "Liberation Sans", "DejaVu Sans"]
+FONT_ORDER = list(_FONT_ORDER)
 
 
 @lru_cache(maxsize=1)
@@ -64,25 +79,25 @@ PANEL_SIZE_MM: dict[str, tuple[float, float]] = {
 }
 
 WIDTH_PRESETS_MM: dict[str, float] = {
-    "nature-89": 89.0,
-    "nature-120": 120.0,
-    "nature-183": 183.0,
-    "cell-85": 85.0,
-    "cell-114": 114.0,
-    "cell-174": 174.0,
+    "nature-89": TOKEN_PRESETS["nature"].canvas.single_col_mm,
+    "nature-120": float(TOKEN_PRESETS["nature"].canvas.mid_col_mm),
+    "nature-183": TOKEN_PRESETS["nature"].canvas.width_mm,
+    "cell-85": TOKEN_PRESETS["cell"].canvas.single_col_mm,
+    "cell-114": float(TOKEN_PRESETS["cell"].canvas.mid_col_mm),
+    "cell-174": TOKEN_PRESETS["cell"].canvas.width_mm,
+    "neuroimage-90": TOKEN_PRESETS["neuroimage"].canvas.single_col_mm,
+    "neuroimage-190": TOKEN_PRESETS["neuroimage"].canvas.width_mm,
+    "elife-88": TOKEN_PRESETS["elife"].canvas.single_col_mm,
+    "elife-180": TOKEN_PRESETS["elife"].canvas.width_mm,
+    "brain-slide-90": TOKEN_PRESETS["brain-slide"].canvas.single_col_mm,
+    "brain-slide-180": TOKEN_PRESETS["brain-slide"].canvas.width_mm,
 }
 
-LANCET = ["#00468B", "#ED0000", "#42B540", "#0099B4", "#925E9F", "#FDAF91", "#AD002A"]  # ggsci Lancet, in order (user, 2026-09-30)
+LANCET = list(_LANCET)  # ggsci Lancet, in order (user, 2026-09-30)
 # Reordered Lancet for microstates so K <= 4 avoids adjacent red (#ED0000) and green (#42B540)
-MS_LANCET = ["#00468B", "#ED0000", "#0099B4", "#925E9F", "#42B540", "#FDAF91", "#AD002A"]
+MS_LANCET = list(_MS_LANCET)
 
-STYLE = {
-    "font.family": "sans-serif", "font.sans-serif": FONT_ORDER,
-    "font.size": 7, "axes.titlesize": 7, "axes.labelsize": 7, "xtick.labelsize": 6, "ytick.labelsize": 6,
-    "legend.fontsize": 6, "legend.frameon": False, "axes.linewidth": 0.6, "xtick.major.width": 0.6,
-    "ytick.major.width": 0.6, "xtick.major.size": 2.5, "ytick.major.size": 2.5, "lines.linewidth": 1.0,
-    "axes.spines.top": False, "axes.spines.right": False, "pdf.fonttype": 42, "svg.fonttype": "none",
-}
+STYLE = TOKEN_PRESETS["brain-paper"].to_rc_params()
 
 
 def path_points(xy, step=1.0):

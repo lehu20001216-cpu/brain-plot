@@ -5,11 +5,11 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 
 from ._house import LANCET, STYLE as HOUSE_STYLE
+from ._tokens import PALETTE_DEFINITIONS, TOKEN_PRESETS
 
 _LANCET = tuple(LANCET)
-_CONTRAST = ("#1C2637", "#0069A6", "#B04613", "#087658", "#8A427A", "#785600", "#45678A")
-_PALETTES = {"lancet": _LANCET, "contrast": _CONTRAST,
-             "okabe_ito": ("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#000000")}
+_CONTRAST = PALETTE_DEFINITIONS["contrast"]
+_PALETTES = dict(PALETTE_DEFINITIONS)
 
 
 @dataclass(frozen=True)
@@ -31,9 +31,16 @@ _PRESETS = {
     "brain-accessible": Style("brain-accessible", _CONTRAST, 1.2, 8.0, "#171b21", False, True),
     "brain-talk": Style("brain-talk", _LANCET, 2.2, 11.0, "#171b21", False),
     "brain-slide": Style("brain-slide", _LANCET, 1.4, 9.0, "#171b21", False),
-    "nature": Style("nature", _LANCET, 0.95, 7.0, "black", False),
-    "cell": Style("cell", _LANCET, 0.95, 7.0, "black", False),
-    "legacy": Style("legacy", _LANCET, 0.9, 7.0, "black", False),
+    "nature": Style("nature", _LANCET, TOKEN_PRESETS["nature"].strokes.line_linewidth,
+                    TOKEN_PRESETS["nature"].typography.font_size, "black", False),
+    "cell": Style("cell", _LANCET, TOKEN_PRESETS["cell"].strokes.line_linewidth,
+                  TOKEN_PRESETS["cell"].typography.font_size, "black", False),
+    "neuroimage": Style("neuroimage", _LANCET, TOKEN_PRESETS["neuroimage"].strokes.line_linewidth,
+                        TOKEN_PRESETS["neuroimage"].typography.font_size, "black", False),
+    "elife": Style("elife", _LANCET, TOKEN_PRESETS["elife"].strokes.line_linewidth,
+                   TOKEN_PRESETS["elife"].typography.font_size, "black", False),
+    "legacy": Style("legacy", _LANCET, TOKEN_PRESETS["legacy"].strokes.line_linewidth,
+                    TOKEN_PRESETS["legacy"].typography.font_size, "black", False),
 }
 _current = ContextVar("brainplot_style", default=_PRESETS["brain-paper"])
 

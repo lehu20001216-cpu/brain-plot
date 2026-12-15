@@ -8,183 +8,25 @@ import matplotlib
 import numpy as np
 
 from brainplot._house import FONT_ORDER, LANCET, MS_LANCET, register_bundled_fonts
+from brainplot._tokens import (
+    CanvasTokens,
+    ColorRoleTokens,
+    DesignTokens,
+    MM,
+    PALETTE_DEFINITIONS,
+    SpacingTokens,
+    StrokeTokens,
+    TOKEN_PRESETS,
+    TypographyTokens,
+    get_tokens,
+    resolve_journal_width_mm,
+)
 
 register_bundled_fonts()
 
-MM = 1.0 / 25.4
+PALETTES: dict[str, list[str]] = {name: list(colors) for name, colors in PALETTE_DEFINITIONS.items()}
 
-PALETTES: dict[str, list[str]] = {
-    "psy_eeg": ["#2B5B84", "#C85A32", "#6C7A89", "#2E8B7A", "#8E6C88", "#D4A017", "#4A6FA5"],
-    "lancet": list(LANCET),
-    "okabe_ito": ["#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#000000"],
-    "npg": ["#E64B35", "#4DBBD5", "#00A087", "#3C5488", "#F39B7F", "#8491B4", "#91D1C2"],
-    # Darkened, print-safe colours; every swatch has at least 3:1 contrast
-    # against white. Redundant dash codes are available via for_preset().
-    "contrast": ["#1C2637", "#0069A6", "#B04613", "#087658", "#8A427A", "#785600", "#45678A"],
-    "microstate": MS_LANCET + [
-        "#7A8A8A", "#1B1919", "#D4A017", "#B8860B", "#E75480",
-        "#2E8B7A", "#6B4C9A", "#8B5A2B", "#5B8FF9",
-    ],
-    "microstate_legacy": LANCET + [
-        "#7A8A8A", "#1B1919", "#D4A017", "#B8860B", "#E75480",
-        "#2E8B7A", "#6B4C9A", "#8B5A2B", "#5B8FF9",
-    ],
-}
-
-PRESETS: dict[str, dict] = {
-    "brain-paper": {
-        "width_mm": 183.0,
-        "mid_col_mm": 120.0,
-        "single_col_mm": 89.0,
-        "max_height_mm": 230.0,
-        "min_topo_mm": 15.0,
-        "font_size": 7.0,
-        "title_size": 7.0,
-        "tick_size": 6.0,
-        "legend_size": 6.0,
-        "panel_label_size": 8.0,
-        "panel_label_case": "lower",
-        "axes_linewidth": 0.6,
-        "line_linewidth": 1.0,
-        "palette": "lancet",
-        "dpi": 300,
-    },
-    "brain-slide": {
-        "width_mm": 180.0,
-        "single_col_mm": 90.0,
-        "max_height_mm": 100.0,
-        "min_topo_mm": 12.0,
-        "font_size": 7.0,
-        "title_size": 7.0,
-        "tick_size": 6.0,
-        "legend_size": 6.0,
-        "panel_label_size": 8.0,
-        "panel_label_case": "lower",
-        "axes_linewidth": 0.6,
-        "line_linewidth": 1.1,
-        "palette": "lancet",
-        "dpi": 300,
-    },
-    "nature": {
-        "width_mm": 183.0,
-        "mid_col_mm": 120.0,
-        "single_col_mm": 89.0,
-        "max_height_mm": 247.0,
-        "min_topo_mm": 15.0,
-        "font_size": 7.0,
-        "title_size": 7.0,
-        "tick_size": 6.0,
-        "legend_size": 6.0,
-        "panel_label_size": 8.0,
-        "panel_label_case": "lower",
-        "axes_linewidth": 0.6,
-        "line_linewidth": 0.95,
-        "palette": "lancet",
-        "dpi": 300,
-    },
-    "cell": {
-        "width_mm": 174.0,
-        "mid_col_mm": 114.0,
-        "single_col_mm": 85.0,
-        "max_height_mm": 230.0,
-        "min_topo_mm": 15.0,
-        "font_size": 7.0,
-        "title_size": 7.0,
-        "tick_size": 6.0,
-        "legend_size": 6.0,
-        "panel_label_size": 8.0,
-        "panel_label_case": "lower",
-        "axes_linewidth": 0.6,
-        "line_linewidth": 0.95,
-        "palette": "lancet",
-        "dpi": 300,
-    },
-    "neuroimage": {
-        "width_mm": 190.0,
-        "single_col_mm": 90.0,
-        "max_height_mm": 240.0,
-        "min_topo_mm": 15.0,
-        "font_size": 7.0,
-        "title_size": 7.0,
-        "tick_size": 6.0,
-        "legend_size": 6.0,
-        "panel_label_size": 8.0,
-        "panel_label_case": "lower",
-        "axes_linewidth": 0.6,
-        "line_linewidth": 1.0,
-        "palette": "lancet",
-        "dpi": 300,
-    },
-    "elife": {
-        "width_mm": 180.0,
-        "single_col_mm": 88.0,
-        "max_height_mm": 230.0,
-        "min_topo_mm": 15.0,
-        "font_size": 7.0,
-        "title_size": 7.0,
-        "tick_size": 6.0,
-        "legend_size": 6.0,
-        "panel_label_size": 8.0,
-        "panel_label_case": "lower",
-        "axes_linewidth": 0.6,
-        "line_linewidth": 1.0,
-        "palette": "lancet",
-        "dpi": 300,
-    },
-    "legacy": {
-        "width_mm": 180.0,
-        "single_col_mm": 88.0,
-        "max_height_mm": 230.0,
-        "min_topo_mm": 14.0,
-        "font_size": 7.0,
-        "title_size": 7.5,
-        "tick_size": 6.0,
-        "legend_size": 6.0,
-        "panel_label_size": 8.0,
-        "panel_label_case": "upper",
-        "axes_linewidth": 0.6,
-        "line_linewidth": 0.9,
-        "palette": "lancet",
-        "font_sans_serif": ["Arial", "Helvetica", "DejaVu Sans"],
-        "dpi": 300,
-    },
-}
-
-
-# Editorial / accessible / talk inherit v4 house style with targeted overrides.
-PRESETS.update({
-    "brain-editorial": {
-        **PRESETS["brain-paper"],
-        "font_size": 7.5, "title_size": 8.0, "tick_size": 6.5,
-        "legend_size": 6.5, "panel_label_size": 8.5,
-        "line_linewidth": 1.1,
-        "ink": "#203043", "muted": "#435770", "spine": "#203043", "guide": "#E1E9F1",
-        "title_pad": 6.0, "title_weight": "semibold", "label_pad": 3.5,
-        "tick_length": 2.5, "legend_columnspace": 1.2,
-        "dpi": 450,
-    },
-    "brain-accessible": {
-        **PRESETS["brain-paper"],
-        "font_size": 8.0, "title_size": 8.5, "tick_size": 7.0,
-        "legend_size": 7.0, "panel_label_size": 9.0,
-        "axes_linewidth": 0.75, "line_linewidth": 1.25,
-        "palette": "contrast", "redundant_series": True,
-        "ink": "#171b21", "muted": "#243247", "spine": "#171b21", "guide": "#D6DFEA",
-        "title_pad": 6.0, "title_weight": "bold", "label_pad": 4.0,
-        "tick_length": 3.0, "legend_columnspace": 1.2,
-        "dpi": 450,
-    },
-    "brain-talk": {
-        **PRESETS["brain-slide"],
-        "width_mm": 192.0, "single_col_mm": 96.0, "max_height_mm": 108.0,
-        "font_size": 10.5, "title_size": 11.5, "tick_size": 9.0,
-        "legend_size": 9.0, "panel_label_size": 11.0,
-        "axes_linewidth": 0.8, "line_linewidth": 1.8,
-        "ink": "#171b21", "muted": "#28394E", "spine": "#171b21", "guide": "#DDE6EE",
-        "title_pad": 7.0, "title_weight": "bold", "label_pad": 4.5,
-        "tick_length": 3.0, "legend_columnspace": 1.2,
-    },
-})
+PRESETS: dict[str, dict] = {name: tok.to_preset_dict() for name, tok in TOKEN_PRESETS.items()}
 
 # Solid, dashed, dotted and four distinct print-safe dash patterns. Existing
 # Matplotlib shorthand is retained for the familiar first four encodings.
@@ -200,6 +42,8 @@ def get_preset(name: str = "brain-paper") -> dict:
 
 
 def rc_params(preset_name: str = "brain-paper") -> dict:
+    if preset_name in TOKEN_PRESETS:
+        return TOKEN_PRESETS[preset_name].to_rc_params()
     p = get_preset(preset_name)
     out = {
         "font.family": "sans-serif",
@@ -260,19 +104,204 @@ def quiet_grid(ax, axis: str = "y") -> None:
 
 
 def linear_rgb(color: str) -> np.ndarray:
-    c = np.array(matplotlib.colors.to_rgb(color))
+    c = np.array(matplotlib.colors.to_rgb(color), dtype=float)
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 
 
+def _linear_to_srgb(lin: np.ndarray) -> np.ndarray:
+    lin = np.clip(lin, 0.0, 1.0)
+    return np.where(lin <= 0.0031308, 12.92 * lin, 1.055 * (lin ** (1.0 / 2.4)) - 0.055)
+
+
+def relative_luminance(color: str) -> float:
+    """Return WCAG 2.x relative luminance in [0, 1]."""
+    return float(np.array([0.2126, 0.7152, 0.0722]) @ linear_rgb(color))
+
+
+def to_grayscale_hex(color: str) -> str:
+    """Convert an opaque colour to its perceptually equivalent sRGB grayscale hex."""
+    lum = relative_luminance(color)
+    gray = float(_linear_to_srgb(np.array([lum]))[0])
+    return matplotlib.colors.to_hex((gray, gray, gray))
+
+
+# Vienot (1999) / Brettel linear-sRGB dichromacy simulation matrices.
+_CVD_MATRICES: dict[str, np.ndarray] = {
+    "protanopia": np.array([
+        [0.152286, 1.052583, -0.204868],
+        [0.114503, 0.786281,  0.099216],
+        [-0.003882, -0.048116, 1.051998],
+    ], dtype=float),
+    "deuteranopia": np.array([
+        [0.367322, 0.860646, -0.227968],
+        [0.280085, 0.672501,  0.047413],
+        [-0.011820, 0.042940, 0.968881],
+    ], dtype=float),
+    "tritanopia": np.array([
+        [1.255528, -0.076749, -0.178779],
+        [-0.078411, 0.930809,  0.147602],
+        [0.004733,  0.691367,  0.303900],
+    ], dtype=float),
+}
+
+
+def simulate_cvd(color: str, deficiency: str) -> str:
+    """Simulate how an opaque colour appears under protanopia, deuteranopia, or tritanopia."""
+    key = str(deficiency).lower()
+    if key not in _CVD_MATRICES:
+        raise ValueError(f"Unknown CVD deficiency {deficiency!r}; expected one of {sorted(_CVD_MATRICES)}")
+    sim_lin = _CVD_MATRICES[key] @ linear_rgb(color)
+    return matplotlib.colors.to_hex(tuple(_linear_to_srgb(sim_lin)))
+
+
+def _rgb_to_lab(color: str) -> np.ndarray:
+    """Convert an sRGB colour to CIE L*a*b* (D65 illuminant)."""
+    lin = linear_rgb(color)
+    xyz = np.array([
+        [0.4124564, 0.3575761, 0.1804375],
+        [0.2126729, 0.7151522, 0.0721750],
+        [0.0193339, 0.1191920, 0.9503041],
+    ], dtype=float) @ lin
+    ref = np.array([0.95047, 1.00000, 1.08883], dtype=float)
+    t = xyz / ref
+    delta = 6.0 / 29.0
+    f = np.where(t > delta ** 3, np.cbrt(t), t / (3.0 * delta ** 2) + 4.0 / 29.0)
+    L = 116.0 * f[1] - 16.0
+    a = 500.0 * (f[0] - f[1])
+    b = 200.0 * (f[1] - f[2])
+    return np.array([L, a, b], dtype=float)
+
+
+def perceptual_distance(color_a: str, color_b: str) -> float:
+    """Return CIELAB Delta-E76 perceptual distance between two opaque colours."""
+    return float(np.linalg.norm(_rgb_to_lab(color_a) - _rgb_to_lab(color_b)))
+
+
+def audit_palette(
+    palette: str | list[str] | tuple[str, ...],
+    *,
+    n_colors: int | None = None,
+    background: str = "white",
+    min_bg_contrast: float = 3.0,
+    min_cvd_delta_e: float = 12.0,
+    min_gray_diff: float = 0.05,
+    redundant_encoding: bool = False,
+) -> dict:
+    """Audit a categorical palette for background contrast, CVD distinguishability, and grayscale print safety."""
+    if isinstance(palette, str):
+        if palette not in PALETTES:
+            raise ValueError(f"Unknown palette {palette!r}; expected one of {sorted(PALETTES)}")
+        palette_name = palette
+        colors = list(PALETTES[palette])
+    else:
+        palette_name = "custom"
+        colors = [matplotlib.colors.to_hex(c) for c in palette]
+    if n_colors is not None:
+        if n_colors < 1:
+            raise ValueError("n_colors must be a positive integer")
+        colors = colors[:n_colors]
+    if not colors:
+        raise ValueError("palette must contain at least one color")
+
+    bg_contrasts = [round(contrast_ratio(c, background), 3) for c in colors]
+    low_bg = [
+        {"index": i, "color": colors[i], "contrast": bg_contrasts[i]}
+        for i in range(len(colors))
+        if bg_contrasts[i] < min_bg_contrast
+    ]
+
+    min_delta_e: dict[str, float] = {}
+    confusable_pairs: dict[str, list[dict]] = {}
+    for vision in ("normal", "deuteranopia", "protanopia", "tritanopia"):
+        mapped = colors if vision == "normal" else [simulate_cvd(c, vision) for c in colors]
+        pair_dists = []
+        bad_pairs = []
+        for i in range(len(mapped)):
+            for j in range(i + 1, len(mapped)):
+                de = perceptual_distance(mapped[i], mapped[j])
+                pair_dists.append(de)
+                if de < min_cvd_delta_e:
+                    bad_pairs.append({
+                        "pair": [i, j],
+                        "colors": [colors[i], colors[j]],
+                        "delta_e": round(de, 2),
+                    })
+        min_delta_e[vision] = round(min(pair_dists), 2) if pair_dists else float("inf")
+        confusable_pairs[vision] = bad_pairs
+
+    lums = [relative_luminance(c) for c in colors]
+    gray_pairs = []
+    gray_diffs = []
+    for i in range(len(lums)):
+        for j in range(i + 1, len(lums)):
+            diff = abs(lums[i] - lums[j])
+            gray_diffs.append(diff)
+            if diff < min_gray_diff:
+                gray_pairs.append({
+                    "pair": [i, j],
+                    "colors": [colors[i], colors[j]],
+                    "luminance_diff": round(diff, 4),
+                    "luminance_contrast": round(contrast_ratio(to_grayscale_hex(colors[i]), to_grayscale_hex(colors[j])), 3),
+                })
+
+    background_safe = len(low_bg) == 0
+    cvd_safe = all(len(confusable_pairs[d]) == 0 for d in ("deuteranopia", "protanopia", "tritanopia"))
+    grayscale_safe = len(gray_pairs) == 0
+
+    recommendations: list[str] = []
+    if not background_safe:
+        recommendations.append(
+            f"{len(low_bg)} swatch(es) have < {min_bg_contrast:.1f}:1 contrast against {background!r}; consider 'contrast' or 'okabe_ito'."
+        )
+    if not cvd_safe:
+        failing_defs = [d for d in ("deuteranopia", "protanopia", "tritanopia") if confusable_pairs[d]]
+        if redundant_encoding:
+            recommendations.append(
+                f"Color pairs are close under {failing_defs}, mitigated by redundant linestyle/marker encoding."
+            )
+        else:
+            recommendations.append(
+                f"Palette has confusable pairs under {failing_defs}; switch to 'okabe_ito'/'contrast' or enable redundant_series=True."
+            )
+    if not grayscale_safe and not redundant_encoding:
+        recommendations.append(
+            "Some swatches have similar grayscale luminance; enable redundant_series=True (dashes/markers) for B&W print."
+        )
+
+    return {
+        "palette": palette_name,
+        "colors": colors,
+        "n_colors": len(colors),
+        "background": background,
+        "background_contrasts": bg_contrasts,
+        "low_background_contrast": low_bg,
+        "background_safe": background_safe,
+        "min_delta_e": min_delta_e,
+        "confusable_pairs": confusable_pairs,
+        "cvd_safe": cvd_safe,
+        "grayscale_luminances": [round(x, 4) for x in lums],
+        "min_grayscale_diff": round(min(gray_diffs), 4) if gray_diffs else 1.0,
+        "grayscale_confusable_pairs": gray_pairs,
+        "grayscale_safe": grayscale_safe,
+        "redundant_encoding": redundant_encoding,
+        "passed": background_safe and (cvd_safe or redundant_encoding),
+        "recommendations": recommendations,
+    }
+
+
+def is_cvd_safe(palette: str | list[str] | tuple[str, ...], **kwargs) -> bool:
+    """Return True if the palette passes CVD distinguishability checks."""
+    return bool(audit_palette(palette, **kwargs)["cvd_safe"])
+
+
 def ink(color: str) -> str:
-    lum = float(np.array([0.2126, 0.7152, 0.0722]) @ linear_rgb(color))
+    lum = relative_luminance(color)
     return "black" if lum > 0.3 else "white"
 
 
 def contrast_ratio(a: str, b: str) -> float:
     """Return WCAG relative-lightness contrast for two opaque colours."""
-    weights = np.array([0.2126, 0.7152, 0.0722])
-    x, y = sorted((float(weights @ linear_rgb(a)), float(weights @ linear_rgb(b))))
+    x, y = sorted((relative_luminance(a), relative_luminance(b)))
     return (y + 0.05) / (x + 0.05)
 
 
@@ -294,6 +323,7 @@ def panel_label(index: int, preset_name: str = "brain-paper") -> str:
         label = chr(base + remainder) + label
     return label
 
+
 @dataclass
 class IdentityRegistry:
     """Locks series colors/linestyles, microstate state colors, and scale_groups across all panels."""
@@ -311,6 +341,18 @@ class IdentityRegistry:
         p = get_preset(preset_name)
         return cls(palette_name=palette_name if palette_name is not None else p.get("palette", "lancet"),
                    redundant_series=p.get("redundant_series", False))
+
+    def register_series_batch(self, series_ids) -> list[str]:
+        """Deterministically pre-register an ordered sequence of series IDs before drawing panels/facets."""
+        registered: list[str] = []
+        for sid in series_ids:
+            if sid is None:
+                continue
+            key = str(sid)
+            self.color_for_series(key)
+            if key not in registered:
+                registered.append(key)
+        return registered
 
     def color_for_series(self, series_id: str, explicit_color: str | None = None,
                          linestyle: LineStyle | None = None) -> tuple[str, LineStyle]:
@@ -337,6 +379,30 @@ class IdentityRegistry:
                 self._series_indices[series_id] = index
             out["marker"] = SERIES_MARKERS[index % len(SERIES_MARKERS)]
         return out
+
+    def collect_legend_handles(self, axes, *, remove_axis_legends: bool = False) -> tuple[list, list[str]]:
+        """Collect deduplicated legend (handles, labels) across axes, ordered by registry registration."""
+        by_label: dict[str, object] = {}
+        seen_order: list[str] = []
+        for ax in axes:
+            if ax is None:
+                continue
+            handles, labels = ax.get_legend_handles_labels()
+            for h, lbl in zip(handles, labels):
+                if not lbl or lbl.startswith("_"):
+                    continue
+                if lbl not in by_label:
+                    by_label[lbl] = h
+                    seen_order.append(lbl)
+            if remove_axis_legends:
+                leg = ax.get_legend()
+                if leg is not None:
+                    leg.remove()
+
+        reg_order = [k for k in self.series_styles if k in by_label]
+        extra = [k for k in seen_order if k not in self.series_styles]
+        ordered_labels = reg_order + extra
+        return [by_label[lbl] for lbl in ordered_labels], ordered_labels
 
     def color_for_state(self, state_id: str, explicit_color: str | None = None) -> str:
         if state_id in self.state_colors:
