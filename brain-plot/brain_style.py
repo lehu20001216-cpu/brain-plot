@@ -1,4 +1,5 @@
 """Unified style tokens, publication presets, palettes, and cross-panel identity registry for brain-plot."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -21,13 +22,29 @@ PALETTES: dict[str, list[str]] = {
     # Darkened, print-safe colours; every swatch has at least 3:1 contrast
     # against white. Redundant dash codes are available via for_preset().
     "contrast": ["#1C2637", "#0069A6", "#B04613", "#087658", "#8A427A", "#785600", "#45678A"],
-    "microstate": MS_LANCET + [
-        "#7A8A8A", "#1B1919", "#D4A017", "#B8860B", "#E75480",
-        "#2E8B7A", "#6B4C9A", "#8B5A2B", "#5B8FF9",
+    "microstate": MS_LANCET
+    + [
+        "#7A8A8A",
+        "#1B1919",
+        "#D4A017",
+        "#B8860B",
+        "#E75480",
+        "#2E8B7A",
+        "#6B4C9A",
+        "#8B5A2B",
+        "#5B8FF9",
     ],
-    "microstate_legacy": LANCET + [
-        "#7A8A8A", "#1B1919", "#D4A017", "#B8860B", "#E75480",
-        "#2E8B7A", "#6B4C9A", "#8B5A2B", "#5B8FF9",
+    "microstate_legacy": LANCET
+    + [
+        "#7A8A8A",
+        "#1B1919",
+        "#D4A017",
+        "#B8860B",
+        "#E75480",
+        "#2E8B7A",
+        "#6B4C9A",
+        "#8B5A2B",
+        "#5B8FF9",
     ],
 }
 
@@ -152,39 +169,73 @@ PRESETS: dict[str, dict] = {
 
 
 # Editorial / accessible / talk inherit v4 house style with targeted overrides.
-PRESETS.update({
-    "brain-editorial": {
-        **PRESETS["brain-paper"],
-        "font_size": 7.5, "title_size": 8.0, "tick_size": 6.5,
-        "legend_size": 6.5, "panel_label_size": 8.5,
-        "line_linewidth": 1.1,
-        "ink": "#203043", "muted": "#435770", "spine": "#203043", "guide": "#E1E9F1",
-        "title_pad": 6.0, "title_weight": "semibold", "label_pad": 3.5,
-        "tick_length": 2.5, "legend_columnspace": 1.2,
-        "dpi": 450,
-    },
-    "brain-accessible": {
-        **PRESETS["brain-paper"],
-        "font_size": 8.0, "title_size": 8.5, "tick_size": 7.0,
-        "legend_size": 7.0, "panel_label_size": 9.0,
-        "axes_linewidth": 0.75, "line_linewidth": 1.25,
-        "palette": "contrast", "redundant_series": True,
-        "ink": "#171b21", "muted": "#243247", "spine": "#171b21", "guide": "#D6DFEA",
-        "title_pad": 6.0, "title_weight": "bold", "label_pad": 4.0,
-        "tick_length": 3.0, "legend_columnspace": 1.2,
-        "dpi": 450,
-    },
-    "brain-talk": {
-        **PRESETS["brain-slide"],
-        "width_mm": 192.0, "single_col_mm": 96.0, "max_height_mm": 108.0,
-        "font_size": 10.5, "title_size": 11.5, "tick_size": 9.0,
-        "legend_size": 9.0, "panel_label_size": 11.0,
-        "axes_linewidth": 0.8, "line_linewidth": 1.8,
-        "ink": "#171b21", "muted": "#28394E", "spine": "#171b21", "guide": "#DDE6EE",
-        "title_pad": 7.0, "title_weight": "bold", "label_pad": 4.5,
-        "tick_length": 3.0, "legend_columnspace": 1.2,
-    },
-})
+PRESETS.update(
+    {
+        "brain-editorial": {
+            **PRESETS["brain-paper"],
+            "font_size": 7.5,
+            "title_size": 8.0,
+            "tick_size": 6.5,
+            "legend_size": 6.5,
+            "panel_label_size": 8.5,
+            "line_linewidth": 1.1,
+            "ink": "#203043",
+            "muted": "#435770",
+            "spine": "#203043",
+            "guide": "#E1E9F1",
+            "title_pad": 6.0,
+            "title_weight": "semibold",
+            "label_pad": 3.5,
+            "tick_length": 2.5,
+            "legend_columnspace": 1.2,
+            "dpi": 450,
+        },
+        "brain-accessible": {
+            **PRESETS["brain-paper"],
+            "font_size": 8.0,
+            "title_size": 8.5,
+            "tick_size": 7.0,
+            "legend_size": 7.0,
+            "panel_label_size": 9.0,
+            "axes_linewidth": 0.75,
+            "line_linewidth": 1.25,
+            "palette": "contrast",
+            "redundant_series": True,
+            "ink": "#171b21",
+            "muted": "#243247",
+            "spine": "#171b21",
+            "guide": "#D6DFEA",
+            "title_pad": 6.0,
+            "title_weight": "bold",
+            "label_pad": 4.0,
+            "tick_length": 3.0,
+            "legend_columnspace": 1.2,
+            "dpi": 450,
+        },
+        "brain-talk": {
+            **PRESETS["brain-slide"],
+            "width_mm": 192.0,
+            "single_col_mm": 96.0,
+            "max_height_mm": 108.0,
+            "font_size": 10.5,
+            "title_size": 11.5,
+            "tick_size": 9.0,
+            "legend_size": 9.0,
+            "panel_label_size": 11.0,
+            "axes_linewidth": 0.8,
+            "line_linewidth": 1.8,
+            "ink": "#171b21",
+            "muted": "#28394E",
+            "spine": "#171b21",
+            "guide": "#DDE6EE",
+            "title_pad": 7.0,
+            "title_weight": "bold",
+            "label_pad": 4.5,
+            "tick_length": 3.0,
+            "legend_columnspace": 1.2,
+        },
+    }
+)
 
 # Solid, dashed, dotted and four distinct print-safe dash patterns. Existing
 # Matplotlib shorthand is retained for the familiar first four encodings.
@@ -223,31 +274,33 @@ def rc_params(preset_name: str = "brain-paper") -> dict:
         "svg.fonttype": "none",
     }
     if "ink" in p:
-        out.update({
-            "figure.facecolor": "white",
-            "axes.facecolor": "white",
-            "savefig.facecolor": "white",
-            "text.color": p["ink"],
-            "axes.labelcolor": p["ink"],
-            "axes.titlecolor": p["ink"],
-            "axes.edgecolor": p["spine"],
-            "xtick.color": p["muted"],
-            "ytick.color": p["muted"],
-            "grid.color": p["guide"],
-            "grid.linewidth": 0.55,
-            "axes.axisbelow": True,
-            "axes.titlelocation": "left",
-            "axes.titleweight": p["title_weight"],
-            "axes.titlepad": p["title_pad"],
-            "axes.labelpad": p["label_pad"],
-            "legend.columnspacing": p["legend_columnspace"],
-            "legend.handlelength": 2.4,
-            "legend.borderaxespad": 0.5,
-            "xtick.major.size": p["tick_length"],
-            "ytick.major.size": p["tick_length"],
-            "lines.solid_capstyle": "round",
-            "svg.hashsalt": preset_name,
-        })
+        out.update(
+            {
+                "figure.facecolor": "white",
+                "axes.facecolor": "white",
+                "savefig.facecolor": "white",
+                "text.color": p["ink"],
+                "axes.labelcolor": p["ink"],
+                "axes.titlecolor": p["ink"],
+                "axes.edgecolor": p["spine"],
+                "xtick.color": p["muted"],
+                "ytick.color": p["muted"],
+                "grid.color": p["guide"],
+                "grid.linewidth": 0.55,
+                "axes.axisbelow": True,
+                "axes.titlelocation": "left",
+                "axes.titleweight": p["title_weight"],
+                "axes.titlepad": p["title_pad"],
+                "axes.labelpad": p["label_pad"],
+                "legend.columnspacing": p["legend_columnspace"],
+                "legend.handlelength": 2.4,
+                "legend.borderaxespad": 0.5,
+                "xtick.major.size": p["tick_length"],
+                "ytick.major.size": p["tick_length"],
+                "lines.solid_capstyle": "round",
+                "svg.hashsalt": preset_name,
+            }
+        )
     return out
 
 
@@ -294,9 +347,11 @@ def panel_label(index: int, preset_name: str = "brain-paper") -> str:
         label = chr(base + remainder) + label
     return label
 
+
 @dataclass
 class IdentityRegistry:
     """Locks series colors/linestyles, microstate state colors, and scale_groups across all panels."""
+
     palette_name: str = "lancet"
     series_styles: dict[str, tuple[str, LineStyle]] = field(default_factory=dict)
     state_colors: dict[str, str] = field(default_factory=dict)
@@ -309,24 +364,31 @@ class IdentityRegistry:
     def for_preset(cls, preset_name: str, *, palette_name: str | None = None) -> IdentityRegistry:
         """Use a preset's identity defaults, retaining an explicit palette override."""
         p = get_preset(preset_name)
-        return cls(palette_name=palette_name if palette_name is not None else p.get("palette", "lancet"),
-                   redundant_series=p.get("redundant_series", False))
+        return cls(
+            palette_name=palette_name if palette_name is not None else p.get("palette", "lancet"),
+            redundant_series=p.get("redundant_series", False),
+        )
 
-    def color_for_series(self, series_id: str, explicit_color: str | None = None,
-                         linestyle: LineStyle | None = None) -> tuple[str, LineStyle]:
+    def color_for_series(
+        self, series_id: str, explicit_color: str | None = None, linestyle: LineStyle | None = None
+    ) -> tuple[str, LineStyle]:
         if series_id in self.series_styles:
             return self.series_styles[series_id]
         pal = PALETTES.get(self.palette_name, PALETTES["lancet"])
         index = len(self.series_styles)
         col = explicit_color or pal[index % len(pal)]
-        style = linestyle if linestyle is not None else (
-            SERIES_DASHES[index % len(SERIES_DASHES)] if self.redundant_series else "-")
+        style = (
+            linestyle
+            if linestyle is not None
+            else (SERIES_DASHES[index % len(SERIES_DASHES)] if self.redundant_series else "-")
+        )
         self.series_styles[series_id] = (col, style)
         self._series_indices[series_id] = index
         return col, style
 
-    def series_encoding(self, series_id: str, explicit_color: str | None = None,
-                        linestyle: LineStyle | None = None) -> dict:
+    def series_encoding(
+        self, series_id: str, explicit_color: str | None = None, linestyle: LineStyle | None = None
+    ) -> dict:
         """Return Matplotlib style kwargs, with markers only when opted in."""
         color, style = self.color_for_series(series_id, explicit_color, linestyle)
         out = {"color": color, "linestyle": style}
@@ -346,8 +408,9 @@ class IdentityRegistry:
         self.state_colors[state_id] = col
         return col
 
-    def register_scale_values(self, group: str, vmin: float, vmax: float, cmap: str = "RdBu_r",
-                              symmetric: bool = True) -> dict:
+    def register_scale_values(
+        self, group: str, vmin: float, vmax: float, cmap: str = "RdBu_r", symmetric: bool = True
+    ) -> dict:
         if group not in self.scale_groups:
             self.scale_groups[group] = {
                 "vmin": float(vmin),

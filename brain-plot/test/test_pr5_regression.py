@@ -1,4 +1,5 @@
 """Regression guards for the local feature migration, using only synthetic inputs."""
+
 import json
 from pathlib import Path
 import sys
@@ -25,10 +26,15 @@ def test_relative_policy_and_captured_bytes(tmp_path):
         ep.provenance.seal(tmp_path / "figure", proof)
 
 
-@pytest.mark.parametrize("spec", [
-    {"slide_in": [10, 0]}, {"slide_in": [10]}, {"slide_in": [True, 5]},
-    {"slide_in": [10, 5], "slot": "A"},
-])
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"slide_in": [10, 0]},
+        {"slide_in": [10]},
+        {"slide_in": [True, 5]},
+        {"slide_in": [10, 5], "slot": "A"},
+    ],
+)
 def test_bad_slide_inputs_stop_early(spec):
     with pytest.raises(SystemExit, match="slide"):
         ep.slide_setup(spec, 5)
@@ -50,8 +56,7 @@ def test_shortest_first_merge_is_available_without_changing_legacy_runs():
     from brainplot._slide_helpers import _merge_legacy, merge_short
 
     # Short chronological and shortest-first passes can select different states.
-    fit = np.array([[7, 3, 0], [9, 4, 8], [6, 7, 7], [1, 3, 4],
-                    [4, 0, 5], [1, 7, 6], [9, 7, 3]])
+    fit = np.array([[7, 3, 0], [9, 4, 8], [6, 7, 7], [1, 3, 4], [4, 0, 5], [1, 7, 6], [9, 7, 3]])
     labels = fit.argmax(axis=1)
     np.testing.assert_array_equal(_merge_legacy(labels, fit, 3), [1] * 7)
     np.testing.assert_array_equal(merge_short(labels, fit, 3), [2] * 7)

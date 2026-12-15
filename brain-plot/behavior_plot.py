@@ -9,6 +9,7 @@ Core psychology / cognitive-neuroscience plot types (standalone & brain_plot.py 
   - behavior_corr      : bivariate correlation scatter + regression + 95% CI + Pearson r / Spearman rho
   - behavior_heatmap   : correlation matrix heatmap (RdBu_r centered at 0) with r values & significance stars
 """
+
 from __future__ import annotations
 
 import json
@@ -16,13 +17,14 @@ import sys
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from scipy import optimize, stats as sp_stats
 
-from brain_adapters import aggregate_behavior_table, load_stats_table
+from brain_adapters import aggregate_behavior_table
 from brain_qa import evaluate_figure
 from brain_style import IdentityRegistry, MM, get_preset, ink, rc_params
 
@@ -58,7 +60,9 @@ def _apply_grid_and_ticks(ax, levels: list[str], tick_labels: list[str], show_gr
         ax.set_xticklabels(tick_labels)
 
 
-def _reflected_kde(vals: np.ndarray, ys: np.ndarray, bounds: tuple[float, float] | list[float] | None = None) -> np.ndarray:
+def _reflected_kde(
+    vals: np.ndarray, ys: np.ndarray, bounds: tuple[float, float] | list[float] | None = None
+) -> np.ndarray:
     """Evaluate Gaussian KDE, using reflection at physical bounds (e.g. [0, 100]) so density never spills outside."""
     kde = sp_stats.gaussian_kde(vals)
     dens = kde(ys)
@@ -69,8 +73,12 @@ def _reflected_kde(vals: np.ndarray, ys: np.ndarray, bounds: tuple[float, float]
 
 
 def _within_subject_summary(
-    df: pd.DataFrame, subject_col: str, cond_col: str, value_col: str,
-    levels: list[str], error: str = "ci95",
+    df: pd.DataFrame,
+    subject_col: str,
+    cond_col: str,
+    value_col: str,
+    levels: list[str],
+    error: str = "ci95",
 ) -> tuple[list[float], list[float], int]:
     """Cousineau-Morey (2008) within-subject mean and SEM/95% CI across complete subjects."""
     sub = df.copy()
@@ -94,8 +102,11 @@ def _within_subject_summary(
 
 
 def _draw_comparisons(
-    ax, comparisons: list[dict] | None, levels: list[str],
-    x_positions: dict[str, float] | None = None, top_reserve_frac: float = 0.0,
+    ax,
+    comparisons: list[dict] | None,
+    levels: list[str],
+    x_positions: dict[str, float] | None = None,
+    top_reserve_frac: float = 0.0,
 ):
     """Draw stepped significance brackets above data without colliding with callouts or ticks."""
     if not comparisons:
@@ -120,27 +131,44 @@ def _draw_comparisons(
     for idx, (_, xa, xb, lbl) in enumerate(valid):
         yb = base_y + idx * step_y
         ax.plot([xa, xa, xb, xb], [yb - tip_h, yb, yb, yb - tip_h], color="#171b21", lw=0.8, clip_on=False, zorder=5)
-        ax.text((xa + xb) / 2.0, yb + 0.008 * span_y, lbl, ha="center", va="bottom",
-                fontsize=6.2, fontweight="bold", color="#171b21")
+        ax.text(
+            (xa + xb) / 2.0,
+            yb + 0.008 * span_y,
+            lbl,
+            ha="center",
+            va="bottom",
+            fontsize=6.2,
+            fontweight="bold",
+            color="#171b21",
+        )
         max_y = max(max_y, yb + 0.065 * span_y)
     ax.set_ylim(lo_y, max_y)
 
 
 def draw_raincloud_panel(
-    ax, df: pd.DataFrame, x_col: str, y_col: str,
-    subject_col: str = "subject_id", group_col: str | None = None,
-    registry: IdentityRegistry | None = None, x_order: list[str] | None = None,
-    title: str = "", ylabel: str = "", paired_lines: bool = False,
+    ax,
+    df: pd.DataFrame,
+    x_col: str,
+    y_col: str,
+    subject_col: str = "subject_id",
+    group_col: str | None = None,
+    registry: IdentityRegistry | None = None,
+    x_order: list[str] | None = None,
+    title: str = "",
+    ylabel: str = "",
+    paired_lines: bool = False,
     callout_format: str | None = None,
-    show_n: bool = False, x_sublabels: dict[str, str] | None = None,
-    ylim: list[float] | None = None, bounds: list[float] | None = None,
+    show_n: bool = False,
+    x_sublabels: dict[str, str] | None = None,
+    ylim: list[float] | None = None,
+    bounds: list[float] | None = None,
     comparisons: list[dict] | None = None,
 ):
     """Raincloud plot: single-factor or grouped side-by-side (dots + white IQR box + bounded KDE + brackets)."""
     reg = registry or IdentityRegistry(palette_name="psy_eeg")
     levels = _ordered_levels(df[x_col], x_order)
     groups = [None] if not group_col or group_col not in df.columns else _ordered_levels(df[group_col])
-    is_grouped = (len(groups) > 1)
+    is_grouped = len(groups) > 1
     x_pos = np.arange(len(levels), dtype=float)
     rng = np.random.default_rng(0)
 
@@ -176,20 +204,35 @@ def draw_raincloud_panel(
                 ys = np.linspace(lo_y, hi_y, 120)
                 dens = _reflected_kde(vals, ys, bounds=bounds)
                 dens = dens / (dens.max() + 1e-12) * kde_scale
-                ax.fill_betweenx(ys, cx + 0.04, cx + 0.04 + dens, color=col, alpha=0.28, lw=0.85, edgecolor=col, zorder=2)
+                ax.fill_betweenx(
+                    ys, cx + 0.04, cx + 0.04 + dens, color=col, alpha=0.28, lw=0.85, edgecolor=col, zorder=2
+                )
             if len(vals) >= 1:
                 box_w = 0.07 if is_grouped else 0.10
                 jit_w = 0.04 if is_grouped else 0.075
                 dot_x = cx - (0.09 if is_grouped else 0.17)
                 ax.boxplot(
-                    [vals], positions=[cx], widths=box_w, patch_artist=True, showfliers=False,
+                    [vals],
+                    positions=[cx],
+                    widths=box_w,
+                    patch_artist=True,
+                    showfliers=False,
                     medianprops={"color": col, "lw": 1.25},
                     boxprops={"facecolor": "white", "edgecolor": col, "lw": 0.85},
-                    whiskerprops={"color": col, "lw": 0.75}, capprops={"color": col, "lw": 0.75},
+                    whiskerprops={"color": col, "lw": 0.75},
+                    capprops={"color": col, "lw": 0.75},
                 )
                 jitter = rng.uniform(-jit_w, jit_w, size=len(vals))
-                ax.scatter(np.full(len(vals), dot_x) + jitter, vals, color=col, s=7.5 if is_grouped else 8.5,
-                           alpha=0.58, edgecolors="none", label=str(grp) if (is_grouped and xi == 0) else None, zorder=3)
+                ax.scatter(
+                    np.full(len(vals), dot_x) + jitter,
+                    vals,
+                    color=col,
+                    s=7.5 if is_grouped else 8.5,
+                    alpha=0.58,
+                    edgecolors="none",
+                    label=str(grp) if (is_grouped and xi == 0) else None,
+                    zorder=3,
+                )
 
     for lvl in levels:
         n_lvl = int(df.loc[df[x_col].astype(str) == lvl, y_col].notna().sum())
@@ -219,8 +262,16 @@ def draw_raincloud_panel(
             vals = df.loc[df[x_col].astype(str) == lvl, y_col].dropna().to_numpy(dtype=float)
             c_val = float(np.median(vals)) if len(vals) else np.nan
             col, _ = reg.color_for_series(lvl)
-            ax.text(xi, y_call, callout_format.format(val=c_val), color=col,
-                    fontsize=7.2, fontweight="bold", ha="center", va="top")
+            ax.text(
+                xi,
+                y_call,
+                callout_format.format(val=c_val),
+                color=col,
+                fontsize=7.2,
+                fontweight="bold",
+                ha="center",
+                va="top",
+            )
 
     ax.set_xlim(-0.50, len(levels) - 0.42)
     _apply_grid_and_ticks(ax, levels, tick_labels)
@@ -233,10 +284,18 @@ def draw_raincloud_panel(
 
 
 def draw_boxplot_panel(
-    ax, df: pd.DataFrame, x_col: str, y_col: str,
-    subject_col: str = "subject_id", group_col: str | None = None,
-    registry: IdentityRegistry | None = None, x_order: list[str] | None = None,
-    paired_lines: bool = False, show_n: bool = True, title: str = "", ylabel: str = "",
+    ax,
+    df: pd.DataFrame,
+    x_col: str,
+    y_col: str,
+    subject_col: str = "subject_id",
+    group_col: str | None = None,
+    registry: IdentityRegistry | None = None,
+    x_order: list[str] | None = None,
+    paired_lines: bool = False,
+    show_n: bool = True,
+    title: str = "",
+    ylabel: str = "",
     comparisons: list[dict] | None = None,
 ):
     """Boxplot with mandatory overlaid individual jittered points and optional paired slopes."""
@@ -253,7 +312,9 @@ def draw_boxplot_panel(
         offset = (gi - (len(groups) - 1) / 2.0) * width
         if paired_lines and subject_col in sub.columns:
             sub[x_col] = sub[x_col].astype(str)
-            piv = sub.pivot_table(index=subject_col, columns=x_col, values=y_col, aggfunc="mean").reindex(columns=levels)
+            piv = sub.pivot_table(index=subject_col, columns=x_col, values=y_col, aggfunc="mean").reindex(
+                columns=levels
+            )
             for row in piv.to_numpy(dtype=float):
                 ok = np.isfinite(row)
                 if ok.sum() >= 2:
@@ -263,16 +324,28 @@ def draw_boxplot_panel(
             col, _ = reg.color_for_series(str(grp or lvl))
             if len(vals):
                 ax.boxplot(
-                    [vals], positions=[x_pos[xi] + offset], widths=width * 0.58,
-                    patch_artist=True, showfliers=False,
+                    [vals],
+                    positions=[x_pos[xi] + offset],
+                    widths=width * 0.58,
+                    patch_artist=True,
+                    showfliers=False,
                     medianprops={"color": "#171b21", "lw": 1.2},
                     boxprops={"facecolor": col, "alpha": 0.25, "edgecolor": col, "lw": 0.9},
-                    whiskerprops={"color": col, "lw": 0.8}, capprops={"color": col, "lw": 0.8},
+                    whiskerprops={"color": col, "lw": 0.8},
+                    capprops={"color": col, "lw": 0.8},
                 )
                 jitter = rng.uniform(-width * 0.16, width * 0.16, size=len(vals))
-                ax.scatter(np.full(len(vals), x_pos[xi] + offset) + jitter, vals, color=col,
-                           s=9.0, alpha=0.68, edgecolors="white", linewidths=0.25, zorder=3,
-                           label=str(grp) if (grp is not None and xi == 0) else None)
+                ax.scatter(
+                    np.full(len(vals), x_pos[xi] + offset) + jitter,
+                    vals,
+                    color=col,
+                    s=9.0,
+                    alpha=0.68,
+                    edgecolors="white",
+                    linewidths=0.25,
+                    zorder=3,
+                    label=str(grp) if (grp is not None and xi == 0) else None,
+                )
 
     for lvl in levels:
         n_lvl = int(df.loc[df[x_col].astype(str) == lvl, y_col].notna().sum())
@@ -290,12 +363,21 @@ def draw_boxplot_panel(
 
 
 def draw_bar_panel(
-    ax, df: pd.DataFrame, x_col: str, y_col: str,
-    group_col: str | None = None, error: str = "ci95",
-    ymin: float | None = None, chance_level: float | None = None,
-    registry: IdentityRegistry | None = None, x_order: list[str] | None = None,
-    title: str = "", ylabel: str = "", within_subject: bool = False,
-    subject_col: str = "subject_id", comparisons: list[dict] | None = None,
+    ax,
+    df: pd.DataFrame,
+    x_col: str,
+    y_col: str,
+    group_col: str | None = None,
+    error: str = "ci95",
+    ymin: float | None = None,
+    chance_level: float | None = None,
+    registry: IdentityRegistry | None = None,
+    x_order: list[str] | None = None,
+    title: str = "",
+    ylabel: str = "",
+    within_subject: bool = False,
+    subject_col: str = "subject_id",
+    comparisons: list[dict] | None = None,
 ):
     """Zero-baseline (or chance-level) bar chart with mandatory overlaid individual points & CI/Morey-CI."""
     _check_bar_baseline(ymin, chance_level)
@@ -318,16 +400,41 @@ def draw_bar_panel(
             col, _ = reg.color_for_series(str(grp or lvl))
             m = ws_means[xi] if ws_means is not None else (float(np.mean(vals)) if len(vals) else np.nan)
             se = float(np.std(vals, ddof=1) / np.sqrt(len(vals))) if len(vals) > 1 else 0.0
-            err = ws_errs[xi] if ws_errs is not None else (
-                se if error == "sem" else (float(sp_stats.t.ppf(0.975, max(len(vals) - 1, 1)) * se) if len(vals) > 1 else 0.0)
+            err = (
+                ws_errs[xi]
+                if ws_errs is not None
+                else (
+                    se
+                    if error == "sem"
+                    else (float(sp_stats.t.ppf(0.975, max(len(vals) - 1, 1)) * se) if len(vals) > 1 else 0.0)
+                )
             )
-            ax.bar(x_pos[xi] + offset, m, width=width * 0.78, color=col, alpha=0.35, edgecolor=col, lw=0.9,
-                   label=str(grp) if (grp is not None and xi == 0) else None, zorder=2)
-            ax.errorbar([x_pos[xi] + offset], [m], yerr=[err], fmt="none", ecolor="#171b21", lw=1.0, capsize=2.5, zorder=4)
+            ax.bar(
+                x_pos[xi] + offset,
+                m,
+                width=width * 0.78,
+                color=col,
+                alpha=0.35,
+                edgecolor=col,
+                lw=0.9,
+                label=str(grp) if (grp is not None and xi == 0) else None,
+                zorder=2,
+            )
+            ax.errorbar(
+                [x_pos[xi] + offset], [m], yerr=[err], fmt="none", ecolor="#171b21", lw=1.0, capsize=2.5, zorder=4
+            )
             if len(vals):
                 jitter = rng.uniform(-width * 0.18, width * 0.18, size=len(vals))
-                ax.scatter(np.full(len(vals), x_pos[xi] + offset) + jitter, vals, color=col,
-                           s=8.5, alpha=0.72, edgecolors="white", linewidths=0.25, zorder=3)
+                ax.scatter(
+                    np.full(len(vals), x_pos[xi] + offset) + jitter,
+                    vals,
+                    color=col,
+                    s=8.5,
+                    alpha=0.72,
+                    edgecolors="white",
+                    linewidths=0.25,
+                    zorder=3,
+                )
 
     if chance_level is not None:
         ax.axhline(float(chance_level), color="#64748b", lw=0.8, ls="--", zorder=1)
@@ -345,11 +452,22 @@ def draw_bar_panel(
 
 
 def draw_line_panel(
-    fig, slot, df: pd.DataFrame, x_col: str, y_col: str,
-    hue_col: str | None = None, facet_col: str | None = None,
-    error: str = "ci95", fit: str | None = None, x_order: list[str] | None = None,
-    registry: IdentityRegistry | None = None, title: str = "", xlabel: str = "", ylabel: str = "",
-    within_subject: bool = False, subject_col: str = "subject_id",
+    fig,
+    slot,
+    df: pd.DataFrame,
+    x_col: str,
+    y_col: str,
+    hue_col: str | None = None,
+    facet_col: str | None = None,
+    error: str = "ci95",
+    fit: str | None = None,
+    x_order: list[str] | None = None,
+    registry: IdentityRegistry | None = None,
+    title: str = "",
+    xlabel: str = "",
+    ylabel: str = "",
+    within_subject: bool = False,
+    subject_col: str = "subject_id",
 ):
     """Factorial interaction line plot or continuous trend/psychometric curve with between- or within-subject CI."""
     reg = registry or IdentityRegistry(palette_name="psy_eeg")
@@ -373,7 +491,9 @@ def draw_line_panel(
             col, ls = reg.color_for_series(str(hval or y_col))
             mk = ["o", "s", "^", "D"][hi % 4]
             if within_subject and subject_col in hdf.columns and not is_numeric_x:
-                means, errs, _ = _within_subject_summary(hdf, subject_col, x_col, y_col, [str(x) for x in x_levels], error=error)
+                means, errs, _ = _within_subject_summary(
+                    hdf, subject_col, x_col, y_col, [str(x) for x in x_levels], error=error
+                )
                 for m_v, e_v in zip(means, errs):
                     if np.isfinite(m_v):
                         all_vals.extend([m_v - e_v, m_v + e_v])
@@ -384,7 +504,11 @@ def draw_line_panel(
                     vals = hdf.loc[mask, y_col].dropna().to_numpy(dtype=float)
                     m = float(np.mean(vals)) if len(vals) else np.nan
                     se = float(np.std(vals, ddof=1) / np.sqrt(len(vals))) if len(vals) > 1 else 0.0
-                    err = se if error == "sem" else (float(sp_stats.t.ppf(0.975, max(len(vals) - 1, 1)) * se) if len(vals) > 1 else 0.0)
+                    err = (
+                        se
+                        if error == "sem"
+                        else (float(sp_stats.t.ppf(0.975, max(len(vals) - 1, 1)) * se) if len(vals) > 1 else 0.0)
+                    )
                     means.append(m)
                     errs.append(err)
                     if np.isfinite(m):
@@ -395,12 +519,23 @@ def draw_line_panel(
                 ax.fill_between(x_pos, m_arr - e_arr, m_arr + e_arr, color=col, alpha=0.16, lw=0)
                 if fit == "logistic" and len(x_pos) >= 4:
                     ax.plot(x_pos, m_arr, marker=mk, ls="none", color=col, markersize=3.5, label=lbl)
+
                     def _logi(x, lo, hi, k, x0):
                         return lo + (hi - lo) / (1.0 + np.exp(-k * (x - x0)))
+
                     try:
                         is_prob = bool(np.nanmin(m_arr) >= 0.0 and np.nanmax(m_arr) <= 1.0)
-                        bnds = ([0.0, 0.0, -np.inf, -np.inf], [1.0, 1.0, np.inf, np.inf]) if is_prob else (-np.inf, np.inf)
-                        popt, _ = optimize.curve_fit(_logi, x_pos, m_arr, p0=[float(np.nanmin(m_arr)), float(np.nanmax(m_arr)), 1.0, float(np.median(x_pos))], bounds=bnds, maxfev=5000)
+                        bnds = (
+                            ([0.0, 0.0, -np.inf, -np.inf], [1.0, 1.0, np.inf, np.inf]) if is_prob else (-np.inf, np.inf)
+                        )
+                        popt, _ = optimize.curve_fit(
+                            _logi,
+                            x_pos,
+                            m_arr,
+                            p0=[float(np.nanmin(m_arr)), float(np.nanmax(m_arr)), 1.0, float(np.median(x_pos))],
+                            bounds=bnds,
+                            maxfev=5000,
+                        )
                         xg = np.linspace(float(x_pos.min()), float(x_pos.max()), 120)
                         ax.plot(xg, _logi(xg, *popt), color=col, ls=ls, lw=1.3)
                     except Exception:
@@ -408,7 +543,9 @@ def draw_line_panel(
                 else:
                     ax.plot(x_pos, m_arr, marker=mk, color=col, ls=ls, markersize=3.5, lw=1.3, label=lbl)
             else:
-                ax.errorbar(x_pos, m_arr, yerr=e_arr, fmt=mk, color=col, ls=ls, markersize=4.0, lw=1.3, capsize=2.5, label=lbl)
+                ax.errorbar(
+                    x_pos, m_arr, yerr=e_arr, fmt=mk, color=col, ls=ls, markersize=4.0, lw=1.3, capsize=2.5, label=lbl
+                )
 
         if not is_numeric_x:
             ax.set_xticks(x_pos)
@@ -436,11 +573,20 @@ def draw_line_panel(
 
 
 def draw_density_panel(
-    ax, df: pd.DataFrame, x_col: str, group_col: str,
-    group_order: list[str] | None = None, xlim: list[float] | None = None,
-    cutoff_x: float | None = None, note_box: str | None = None,
-    scale_factor: float = 1000.0, registry: IdentityRegistry | None = None,
-    bounds: list[float] | None = None, title: str = "", xlabel: str = "", ylabel: str = r"Density ($\mathrm{s}^{-1}$)",
+    ax,
+    df: pd.DataFrame,
+    x_col: str,
+    group_col: str,
+    group_order: list[str] | None = None,
+    xlim: list[float] | None = None,
+    cutoff_x: float | None = None,
+    note_box: str | None = None,
+    scale_factor: float = 1000.0,
+    registry: IdentityRegistry | None = None,
+    bounds: list[float] | None = None,
+    title: str = "",
+    xlabel: str = "",
+    ylabel: str = r"Density ($\mathrm{s}^{-1}$)",
 ):
     """Overlaid KDE density curves of subject-level summaries with median drop-lines & direct callouts."""
     reg = registry or IdentityRegistry(palette_name="psy_eeg")
@@ -483,17 +629,33 @@ def draw_density_panel(
         for idx, (grp, mx, my, col) in enumerate(peaks_info):
             ha = "right" if idx == 0 and len(peaks_info) > 1 and mx < (x_lo + x_hi) * 0.45 else "left"
             dx = -0.02 * span if ha == "right" else 0.02 * span
-            ax.text(mx + dx, min(my + 0.06 * y_top, y_top * 0.94), f"{grp}\n{mx:.0f} ms",
-                    color=col, fontsize=6.2, fontweight="bold", ha=ha, va="bottom")
+            ax.text(
+                mx + dx,
+                min(my + 0.06 * y_top, y_top * 0.94),
+                f"{grp}\n{mx:.0f} ms",
+                color=col,
+                fontsize=6.2,
+                fontweight="bold",
+                ha=ha,
+                va="bottom",
+            )
     else:
         ax.legend(frameon=False, loc="upper right")
 
     if cutoff_x is not None:
         ax.axvline(float(cutoff_x), color="#9aa5b1", lw=0.8, ls=":", zorder=1)
     if note_box:
-        ax.text(0.97, 0.45, note_box, transform=ax.transAxes, fontsize=5.8,
-                ha="right", va="center", color="#334155",
-                bbox={"boxstyle": "round,pad=0.35", "facecolor": "#f8fafc", "edgecolor": "#cbd5e1", "lw": 0.7})
+        ax.text(
+            0.97,
+            0.45,
+            note_box,
+            transform=ax.transAxes,
+            fontsize=5.8,
+            ha="right",
+            va="center",
+            color="#334155",
+            bbox={"boxstyle": "round,pad=0.35", "facecolor": "#f8fafc", "edgecolor": "#cbd5e1", "lw": 0.7},
+        )
 
     ax.set_xlabel(xlabel or x_col)
     ax.set_ylabel(ylabel)
@@ -503,9 +665,17 @@ def draw_density_panel(
 
 
 def draw_corr_panel(
-    ax, df: pd.DataFrame, x_col: str, y_col: str,
-    group_col: str | None = None, method: str = "pearson", partial: bool = False,
-    registry: IdentityRegistry | None = None, title: str = "", xlabel: str = "", ylabel: str = "",
+    ax,
+    df: pd.DataFrame,
+    x_col: str,
+    y_col: str,
+    group_col: str | None = None,
+    method: str = "pearson",
+    partial: bool = False,
+    registry: IdentityRegistry | None = None,
+    title: str = "",
+    xlabel: str = "",
+    ylabel: str = "",
 ):
     """Bivariate correlation scatter + regression + 95% CI, supporting per-group r/p and group-partial residuals."""
     reg = registry or IdentityRegistry(palette_name="psy_eeg")
@@ -522,7 +692,18 @@ def draw_corr_panel(
             ok = np.isfinite(x) & np.isfinite(y)
             col = reg.color_for_series(str(grp))[0]
             mk = ["o", "s", "^", "D"][gi % 4]
-            ax.scatter(x[ok], y[ok], color=col, marker=mk, s=16, alpha=0.78, edgecolors="white", linewidths=0.3, label=str(grp), zorder=3)
+            ax.scatter(
+                x[ok],
+                y[ok],
+                color=col,
+                marker=mk,
+                s=16,
+                alpha=0.78,
+                edgecolors="white",
+                linewidths=0.3,
+                label=str(grp),
+                zorder=3,
+            )
         xa = work[x_col].to_numpy(dtype=float)
         ya = work[y_col].to_numpy(dtype=float)
         ok = np.isfinite(xa) & np.isfinite(ya)
@@ -534,14 +715,25 @@ def draw_corr_panel(
             ax.plot(xs, ys, color="#171b21", lw=1.25, zorder=4)
             s_err = np.sqrt(np.sum((ya - (res.intercept + res.slope * xa)) ** 2) / max(len(xa) - 2, 1))
             t_val = sp_stats.t.ppf(0.975, max(len(xa) - 2, 1))
-            ci = t_val * s_err * np.sqrt(1.0 / len(xa) + (xs - xa.mean()) ** 2 / max(np.sum((xa - xa.mean()) ** 2), 1e-12))
+            ci = (
+                t_val
+                * s_err
+                * np.sqrt(1.0 / len(xa) + (xs - xa.mean()) ** 2 / max(np.sum((xa - xa.mean()) ** 2), 1e-12))
+            )
             ax.fill_between(xs, ys - ci, ys + ci, color="#64748b", alpha=0.14, lw=0, zorder=2)
-            sr, sp = (sp_stats.spearmanr(xa, ya) if method == "spearman" else (res.rvalue, res.pvalue))
+            sr, sp = sp_stats.spearmanr(xa, ya) if method == "spearman" else (res.rvalue, res.pvalue)
             if np.isfinite(sr) and np.isfinite(sp) and 0.0 <= sp <= 1.0:
                 sym = "ρ_partial" if method == "spearman" else "r_partial"
                 p_txt = f"p = {sp:.3f}" if sp >= 0.001 else "p < 0.001"
-                ax.text(0.04, 0.96, f"{sym} = {sr:.2f}, {p_txt} (n={len(xa)})",
-                        transform=ax.transAxes, va="top", ha="left", fontsize=5.8)
+                ax.text(
+                    0.04,
+                    0.96,
+                    f"{sym} = {sr:.2f}, {p_txt} (n={len(xa)})",
+                    transform=ax.transAxes,
+                    va="top",
+                    ha="left",
+                    fontsize=5.8,
+                )
         ax.set_xlabel(xlabel or f"{x_col} (group-adjusted)")
         ax.set_ylabel(ylabel or f"{y_col} (group-adjusted)")
         ax.legend(frameon=False, loc="lower right")
@@ -559,8 +751,18 @@ def draw_corr_panel(
         x, y = x[ok], y[ok]
         col = "#2B5B84" if grp is None else reg.color_for_series(str(grp))[0]
         mk = ["o", "s", "^", "D"][gi % 4]
-        ax.scatter(x, y, color=col, marker=mk, s=16, alpha=0.78, edgecolors="white", linewidths=0.3,
-                   label=str(grp) if grp is not None else None, zorder=3)
+        ax.scatter(
+            x,
+            y,
+            color=col,
+            marker=mk,
+            s=16,
+            alpha=0.78,
+            edgecolors="white",
+            linewidths=0.3,
+            label=str(grp) if grp is not None else None,
+            zorder=3,
+        )
         if len(x) >= 3 and np.std(x) > 1e-12 and np.std(y) > 1e-12:
             res = sp_stats.linregress(x, y)
             xs = np.linspace(float(x.min()), float(x.max()), 80)
@@ -571,7 +773,7 @@ def draw_corr_panel(
             ci = t_val * s_err * np.sqrt(1.0 / len(x) + (xs - x.mean()) ** 2 / max(np.sum((x - x.mean()) ** 2), 1e-12))
             ax.fill_between(xs, ys - ci, ys + ci, color=col, alpha=0.14, lw=0, zorder=2)
 
-            stat_r, stat_p = (sp_stats.spearmanr(x, y) if method == "spearman" else (res.rvalue, res.pvalue))
+            stat_r, stat_p = sp_stats.spearmanr(x, y) if method == "spearman" else (res.rvalue, res.pvalue)
             if np.isfinite(stat_r) and np.isfinite(stat_p) and 0.0 <= stat_p <= 1.0:
                 sym = "ρ" if method == "spearman" else "r"
                 p_txt = f"p = {stat_p:.3f}" if stat_p >= 0.001 else "p < 0.001"
@@ -582,8 +784,16 @@ def draw_corr_panel(
             stat_lines.append((f"{prefix}inestimable (zero variance, n={len(x)})", "#64748b"))
 
     for li, (s_txt, s_col) in enumerate(stat_lines):
-        ax.text(0.04, 0.96 - li * 0.08, s_txt, transform=ax.transAxes, va="top", ha="left",
-                fontsize=5.6 if len(stat_lines) > 1 else 6.0, color="#171b21" if len(stat_lines) == 1 else s_col)
+        ax.text(
+            0.04,
+            0.96 - li * 0.08,
+            s_txt,
+            transform=ax.transAxes,
+            va="top",
+            ha="left",
+            fontsize=5.6 if len(stat_lines) > 1 else 6.0,
+            color="#171b21" if len(stat_lines) == 1 else s_col,
+        )
 
     ax.set_xlabel(xlabel or x_col)
     ax.set_ylabel(ylabel or y_col)
@@ -620,16 +830,22 @@ def _bh_fdr(pvals: np.ndarray) -> np.ndarray:
 
 
 def draw_corr_heatmap_panel(
-    ax, df: pd.DataFrame, row_cols: list[str], col_cols: list[str] | None = None,
-    method: str = "pearson", triangle: str | None = None,
-    cmap: str = "RdBu_r", correction: str = "fdr_bh", title: str = "",
+    ax,
+    df: pd.DataFrame,
+    row_cols: list[str],
+    col_cols: list[str] | None = None,
+    method: str = "pearson",
+    triangle: str | None = None,
+    cmap: str = "RdBu_r",
+    correction: str = "fdr_bh",
+    title: str = "",
 ):
     """Correlation matrix heatmap (RdBu_r centered at 0) with r values & BH-FDR-corrected stars."""
     col_cols = col_cols or row_cols
     nr, nc = len(row_cols), len(col_cols)
     rmat = np.full((nr, nc), np.nan)
     pmat = np.full((nr, nc), np.nan)
-    is_square = (row_cols == col_cols)
+    is_square = row_cols == col_cols
     test_cells = []
 
     for i, rc in enumerate(row_cols):
@@ -702,26 +918,36 @@ def plot_behavior(spec: dict, base_dir: Path | None = None) -> dict:
     if kind == "behavior_heatmap":
         all_cols = list(dict.fromkeys([*spec["row_cols"], *(spec.get("col_cols") or [])]))
         from brain_adapters import load_subject_wide_table
+
         df, prov = load_subject_wide_table(
-            data_path, all_cols, subject_col=spec.get("subject_col", "subject_id"),
+            data_path,
+            all_cols,
+            subject_col=spec.get("subject_col", "subject_id"),
             filter_query=spec.get("filter_query"),
         )
     elif kind == "behavior_corr":
         need_cols = [spec["x"], spec["y"]] + ([spec["group_col"]] if spec.get("group_col") else [])
         from brain_adapters import load_subject_wide_table
+
         df, prov = load_subject_wide_table(
-            data_path, need_cols, subject_col=spec.get("subject_col", "subject_id"),
-            group_col=spec.get("group_col"), filter_query=spec.get("filter_query"),
+            data_path,
+            need_cols,
+            subject_col=spec.get("subject_col", "subject_id"),
+            group_col=spec.get("group_col"),
+            filter_query=spec.get("filter_query"),
         )
     else:
         extra = [c for c in (spec.get("facet_col"), spec.get("hue")) if c]
         val_col = spec.get("y") or spec["x"]
         df, prov = aggregate_behavior_table(
-            data_path, value_col=val_col, subject_col=spec.get("subject_col", "subject_id"),
+            data_path,
+            value_col=val_col,
+            subject_col=spec.get("subject_col", "subject_id"),
             group_col=spec.get("group_col"),
             condition_col=spec.get("condition_col") or (None if kind == "behavior_density" else spec.get("x")),
             x_col=None if kind == "behavior_density" else spec.get("x"),
-            extra_cols=extra, agg=spec.get("agg", "mean"),
+            extra_cols=extra,
+            agg=spec.get("agg", "mean"),
             filter_query=spec.get("filter_query"),
         )
 
@@ -732,60 +958,121 @@ def plot_behavior(spec: dict, base_dir: Path | None = None) -> dict:
 
         if kind == "behavior_line":
             draw_line_panel(
-                fig, slot, df, spec["x"], spec["y"], spec.get("hue") or spec.get("group_col"),
-                spec.get("facet_col"), spec.get("error", "ci95"), spec.get("fit"), spec.get("x_order"),
-                registry=reg, title=spec.get("title", ""), xlabel=spec.get("xlabel", spec["x"]),
-                ylabel=spec.get("ylabel", spec["y"]), within_subject=bool(spec.get("within_subject", False)),
+                fig,
+                slot,
+                df,
+                spec["x"],
+                spec["y"],
+                spec.get("hue") or spec.get("group_col"),
+                spec.get("facet_col"),
+                spec.get("error", "ci95"),
+                spec.get("fit"),
+                spec.get("x_order"),
+                registry=reg,
+                title=spec.get("title", ""),
+                xlabel=spec.get("xlabel", spec["x"]),
+                ylabel=spec.get("ylabel", spec["y"]),
+                within_subject=bool(spec.get("within_subject", False)),
                 subject_col=spec.get("subject_col", "subject_id"),
             )
         else:
             ax = fig.add_subplot(slot)
             if kind == "behavior_raincloud":
                 draw_raincloud_panel(
-                    ax, df, spec["x"], spec["y"], spec.get("subject_col", "subject_id"),
-                    spec.get("group_col"), registry=reg, x_order=spec.get("x_order"),
-                    title=spec.get("title", ""), ylabel=spec.get("ylabel", spec["y"]),
+                    ax,
+                    df,
+                    spec["x"],
+                    spec["y"],
+                    spec.get("subject_col", "subject_id"),
+                    spec.get("group_col"),
+                    registry=reg,
+                    x_order=spec.get("x_order"),
+                    title=spec.get("title", ""),
+                    ylabel=spec.get("ylabel", spec["y"]),
                     paired_lines=bool(spec.get("paired_lines", False)),
                     callout_format=spec.get("callout_format"),
-                    show_n=bool(spec.get("show_n", False)), x_sublabels=spec.get("x_sublabels"),
-                    ylim=spec.get("ylim"), bounds=spec.get("bounds"),
+                    show_n=bool(spec.get("show_n", False)),
+                    x_sublabels=spec.get("x_sublabels"),
+                    ylim=spec.get("ylim"),
+                    bounds=spec.get("bounds"),
                     comparisons=spec.get("comparisons"),
                 )
             elif kind == "behavior_box":
                 draw_boxplot_panel(
-                    ax, df, spec["x"], spec["y"], spec.get("subject_col", "subject_id"),
-                    spec.get("group_col"), registry=reg, x_order=spec.get("x_order"),
+                    ax,
+                    df,
+                    spec["x"],
+                    spec["y"],
+                    spec.get("subject_col", "subject_id"),
+                    spec.get("group_col"),
+                    registry=reg,
+                    x_order=spec.get("x_order"),
                     paired_lines=bool(spec.get("paired_lines", False)),
-                    show_n=bool(spec.get("show_n", True)), title=spec.get("title", ""),
-                    ylabel=spec.get("ylabel", spec["y"]), comparisons=spec.get("comparisons"),
+                    show_n=bool(spec.get("show_n", True)),
+                    title=spec.get("title", ""),
+                    ylabel=spec.get("ylabel", spec["y"]),
+                    comparisons=spec.get("comparisons"),
                 )
             elif kind == "behavior_bar":
                 draw_bar_panel(
-                    ax, df, spec["x"], spec["y"], spec.get("group_col"),
-                    spec.get("error", "ci95"), spec.get("ymin"), spec.get("chance_level"),
-                    registry=reg, x_order=spec.get("x_order"), title=spec.get("title", ""),
-                    ylabel=spec.get("ylabel", spec["y"]), within_subject=bool(spec.get("within_subject", False)),
-                    subject_col=spec.get("subject_col", "subject_id"), comparisons=spec.get("comparisons"),
+                    ax,
+                    df,
+                    spec["x"],
+                    spec["y"],
+                    spec.get("group_col"),
+                    spec.get("error", "ci95"),
+                    spec.get("ymin"),
+                    spec.get("chance_level"),
+                    registry=reg,
+                    x_order=spec.get("x_order"),
+                    title=spec.get("title", ""),
+                    ylabel=spec.get("ylabel", spec["y"]),
+                    within_subject=bool(spec.get("within_subject", False)),
+                    subject_col=spec.get("subject_col", "subject_id"),
+                    comparisons=spec.get("comparisons"),
                 )
             elif kind == "behavior_density":
                 draw_density_panel(
-                    ax, df, spec["x"], spec["group_col"], spec.get("group_order"),
-                    spec.get("xlim"), spec.get("cutoff_x"), spec.get("note_box"),
-                    float(spec.get("scale_factor", 1000.0)), registry=reg,
-                    bounds=spec.get("bounds"), title=spec.get("title", ""), xlabel=spec.get("xlabel", spec["x"]),
+                    ax,
+                    df,
+                    spec["x"],
+                    spec["group_col"],
+                    spec.get("group_order"),
+                    spec.get("xlim"),
+                    spec.get("cutoff_x"),
+                    spec.get("note_box"),
+                    float(spec.get("scale_factor", 1000.0)),
+                    registry=reg,
+                    bounds=spec.get("bounds"),
+                    title=spec.get("title", ""),
+                    xlabel=spec.get("xlabel", spec["x"]),
                     ylabel=spec.get("ylabel", r"Density ($\mathrm{s}^{-1}$)"),
                 )
             elif kind == "behavior_corr":
                 draw_corr_panel(
-                    ax, df, spec["x"], spec["y"], spec.get("group_col"), spec.get("method", "pearson"),
-                    partial=bool(spec.get("partial", False)), registry=reg, title=spec.get("title", ""),
-                    xlabel=spec.get("xlabel", spec["x"]), ylabel=spec.get("ylabel", spec["y"]),
+                    ax,
+                    df,
+                    spec["x"],
+                    spec["y"],
+                    spec.get("group_col"),
+                    spec.get("method", "pearson"),
+                    partial=bool(spec.get("partial", False)),
+                    registry=reg,
+                    title=spec.get("title", ""),
+                    xlabel=spec.get("xlabel", spec["x"]),
+                    ylabel=spec.get("ylabel", spec["y"]),
                 )
             elif kind == "behavior_heatmap":
                 draw_corr_heatmap_panel(
-                    ax, df, spec["row_cols"], spec.get("col_cols"), spec.get("method", "pearson"),
-                    spec.get("triangle"), spec.get("cmap", "RdBu_r"),
-                    correction=spec.get("correction", "fdr_bh"), title=spec.get("title", ""),
+                    ax,
+                    df,
+                    spec["row_cols"],
+                    spec.get("col_cols"),
+                    spec.get("method", "pearson"),
+                    spec.get("triangle"),
+                    spec.get("cmap", "RdBu_r"),
+                    correction=spec.get("correction", "fdr_bh"),
+                    title=spec.get("title", ""),
                 )
             else:
                 raise ValueError(f"Unsupported behavior kind {kind!r}")

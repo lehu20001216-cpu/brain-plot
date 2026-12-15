@@ -1,7 +1,7 @@
 """End-to-end verification of Brain-Plot V3 universal architecture (P0 + P1 + P2)."""
+
 from __future__ import annotations
 
-import json
 import shutil
 import sys
 import tempfile
@@ -21,11 +21,10 @@ import brain_plot  # noqa: E402
 
 def _make_nifti(path: Path) -> None:
     from nilearn import datasets
+
     mni = datasets.load_mni152_template(resolution=2)
     shape = mni.shape
-    grid = np.meshgrid(
-        np.arange(shape[0]), np.arange(shape[1]), np.arange(shape[2]), indexing="ij"
-    )
+    grid = np.meshgrid(np.arange(shape[0]), np.arange(shape[1]), np.arange(shape[2]), indexing="ij")
     # Two synthetic bilateral activation blobs inside MNI brain mask
     cx, cy, cz = shape[0] // 2, shape[1] // 2, shape[2] // 2
     vol = (
@@ -64,7 +63,9 @@ def run_tests() -> None:
             for grp in ["Control", "Patient"]:
                 base = 420.0 + (35.0 if task == "NoGo" else 0.0) + (45.0 if grp == "Patient" else 0.0)
                 for s in range(18):
-                    rows_b.append({"subj": f"S{s:02d}", "task_type": task, "grp": grp, "latency": base + rng.normal(0, 22)})
+                    rows_b.append(
+                        {"subj": f"S{s:02d}", "task_type": task, "grp": grp, "latency": base + rng.normal(0, 22)}
+                    )
         pd.DataFrame(rows_b).to_excel(xlsx_path, index=False)
         assert brain_adapters.inspect_path(xlsx_path)["detected_kind"] == "stats_table"
 
@@ -97,7 +98,9 @@ def run_tests() -> None:
             for cond, amp in [("High Load", 0.55), ("Low Load", 0.22)]:
                 resp = amp * np.exp(-0.5 * ((t_grid - 650) / 220) ** 2) + rng.normal(0, 0.07, size=len(t_grid))
                 for tv, rv in zip(t_grid, resp):
-                    rows_t.append({"subject_id": f"S{sid:02d}", "time_ms": float(tv), "pupil_mm": float(rv), "load": cond})
+                    rows_t.append(
+                        {"subject_id": f"S{sid:02d}", "time_ms": float(tv), "pupil_mm": float(rv), "load": cond}
+                    )
         pd.DataFrame(rows_t).to_csv(ts_path, index=False)
 
         # Compose Figure 1: V3 Psychology & Physiology Showcase
@@ -119,34 +122,58 @@ def run_tests() -> None:
             },
             "panels": [
                 {
-                    "type": "grammar", "dataset": "beh", "geom": "raincloud",
+                    "type": "grammar",
+                    "dataset": "beh",
+                    "geom": "raincloud",
                     "mapping": {"grp": "group", "latency": "rt_ms"},
-                    "x": "group", "y": "rt_ms", "facet_col": "task_type",
-                    "ylabel": "Reaction Time (ms)", "xlabel": "Group",
+                    "x": "group",
+                    "y": "rt_ms",
+                    "facet_col": "task_type",
+                    "ylabel": "Reaction Time (ms)",
+                    "xlabel": "Group",
                     "stat_brackets": [{"x0": "Control", "x1": "Patient", "text": "***"}],
-                    "row": 0, "col": 0,
+                    "row": 0,
+                    "col": 0,
                 },
                 {
-                    "type": "psychometric", "dataset": "psy",
-                    "x": "coherence", "y": "choice", "hue": "condition",
-                    "xlabel": "Motion Coherence", "ylabel": "P(Rightward)",
-                    "title": "Psychometric Fit (PSE)", "row": 0, "col": 1,
+                    "type": "psychometric",
+                    "dataset": "psy",
+                    "x": "coherence",
+                    "y": "choice",
+                    "hue": "condition",
+                    "xlabel": "Motion Coherence",
+                    "ylabel": "P(Rightward)",
+                    "title": "Psychometric Fit (PSE)",
+                    "row": 0,
+                    "col": 1,
                 },
                 {
-                    "type": "roc", "dataset": "roc",
-                    "x": "score", "y": "y_true", "hue": "model",
-                    "xlabel": "False Positive Rate", "ylabel": "True Positive Rate",
-                    "title": "Decoding ROC", "row": 1, "col": 0,
+                    "type": "roc",
+                    "dataset": "roc",
+                    "x": "score",
+                    "y": "y_true",
+                    "hue": "model",
+                    "xlabel": "False Positive Rate",
+                    "ylabel": "True Positive Rate",
+                    "title": "Decoding ROC",
+                    "row": 1,
+                    "col": 0,
                 },
                 {
-                    "type": "timeseries", "dataset": "pupil",
-                    "x": "time_ms", "y": "pupil_mm", "hue": "load", "subject_col": "subject_id",
-                    "xlabel": "Time from cue (ms)", "ylabel": "Pupil Δ (mm)",
+                    "type": "timeseries",
+                    "dataset": "pupil",
+                    "x": "time_ms",
+                    "y": "pupil_mm",
+                    "hue": "load",
+                    "subject_col": "subject_id",
+                    "xlabel": "Time from cue (ms)",
+                    "ylabel": "Pupil Δ (mm)",
                     "title": "Pupil Dilation + Zoom",
                     "shaded_windows": [{"x0": 400, "x1": 900, "color": "#CBD5E1", "alpha": 0.25}],
                     "ref_lines": [{"axis": "x", "value": 0, "ls": "--", "color": "#171b21"}],
                     "inset_zoom": {"xlim": [500, 820], "ylim": [0.15, 0.65], "bounds": [0.04, 0.54, 0.38, 0.38]},
-                    "row": 1, "col": 1,
+                    "row": 1,
+                    "col": 1,
                 },
             ],
         }
@@ -163,14 +190,16 @@ def run_tests() -> None:
         conn_path = td / "conn.csv"
         rois = ["PFC_L", "PFC_R", "ACC", "Insula_L", "Insula_R", "Parietal_L"]
         coords = [[-40, 32, 24], [40, 32, 24], [0, 24, 34], [-34, 16, 4], [34, 16, 4], [-38, -52, 42]]
-        mat_c = np.array([
-            [0.0, 0.65, 0.52, 0.30, 0.15, 0.45],
-            [0.65, 0.0, 0.48, 0.12, 0.35, 0.20],
-            [0.52, 0.48, 0.0, 0.58, 0.54, 0.32],
-            [0.30, 0.12, 0.58, 0.0, 0.62, 0.18],
-            [0.15, 0.35, 0.54, 0.62, 0.0, 0.22],
-            [0.45, 0.20, 0.32, 0.18, 0.22, 0.0],
-        ])
+        mat_c = np.array(
+            [
+                [0.0, 0.65, 0.52, 0.30, 0.15, 0.45],
+                [0.65, 0.0, 0.48, 0.12, 0.35, 0.20],
+                [0.52, 0.48, 0.0, 0.58, 0.54, 0.32],
+                [0.30, 0.12, 0.58, 0.0, 0.62, 0.18],
+                [0.15, 0.35, 0.54, 0.62, 0.0, 0.22],
+                [0.45, 0.20, 0.32, 0.18, 0.22, 0.0],
+            ]
+        )
         pd.DataFrame(mat_c, index=rois, columns=rois).to_csv(conn_path)
 
         # Synthetic Epochs sorted by confidence (non-RT covariate with negative/zero values)
@@ -205,16 +234,47 @@ def run_tests() -> None:
                 "epo": {"path": str(epo_path)},
             },
             "panels": [
-                {"type": "brain_slice", "dataset": "nii", "threshold": 2.0, "display_mode": "ortho",
-                 "title": "fMRI Z-Map (Ortho Slices)", "row": 0, "col": 0},
-                {"type": "brain_glass", "dataset": "nii", "threshold": 2.0, "display_mode": "lyrz",
-                 "title": "Glass Brain Projection", "row": 0, "col": 1},
-                {"type": "brain_connectome", "dataset": "conn", "node_coords": coords,
-                 "edge_threshold": "60%", "title": "Functional Connectome", "row": 1, "col": 0},
-                {"type": "erp_image", "dataset": "epo", "channels": ["Cz"],
-                 "sort_col": "confidence", "allow_nonpositive_sort": True, "show_rt_curve": False,
-                 "bottom_erp": True, "smooth_sigma": 2.0, "ylabel": "Trials (conf.)",
-                 "title": "Covariate-Sorted ERPimage (Confidence)", "row": 1, "col": 1},
+                {
+                    "type": "brain_slice",
+                    "dataset": "nii",
+                    "threshold": 2.0,
+                    "display_mode": "ortho",
+                    "title": "fMRI Z-Map (Ortho Slices)",
+                    "row": 0,
+                    "col": 0,
+                },
+                {
+                    "type": "brain_glass",
+                    "dataset": "nii",
+                    "threshold": 2.0,
+                    "display_mode": "lyrz",
+                    "title": "Glass Brain Projection",
+                    "row": 0,
+                    "col": 1,
+                },
+                {
+                    "type": "brain_connectome",
+                    "dataset": "conn",
+                    "node_coords": coords,
+                    "edge_threshold": "60%",
+                    "title": "Functional Connectome",
+                    "row": 1,
+                    "col": 0,
+                },
+                {
+                    "type": "erp_image",
+                    "dataset": "epo",
+                    "channels": ["Cz"],
+                    "sort_col": "confidence",
+                    "allow_nonpositive_sort": True,
+                    "show_rt_curve": False,
+                    "bottom_erp": True,
+                    "smooth_sigma": 2.0,
+                    "ylabel": "Trials (conf.)",
+                    "title": "Covariate-Sorted ERPimage (Confidence)",
+                    "row": 1,
+                    "col": 1,
+                },
             ],
         }
         assert brain_plot.validate_contract(spec2, base_dir=td) == []
@@ -222,7 +282,9 @@ def run_tests() -> None:
         shutil.copyfile(rec2["outputs"]["png"], out_prev_dir / "fig_v3_neuroimaging_showcase.png")
         assert rec2["qa"]["fail_count"] == 0, rec2["qa"]
 
-        print("V3 universal tests: BIDS, Excel facets, psychometric, ROC, pupil+zoom, NIfTI, connectome, covariate ERPimage OK")
+        print(
+            "V3 universal tests: BIDS, Excel facets, psychometric, ROC, pupil+zoom, NIfTI, connectome, covariate ERPimage OK"
+        )
 
 
 if __name__ == "__main__":

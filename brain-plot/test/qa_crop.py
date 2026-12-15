@@ -3,6 +3,7 @@
 python qa_crop.py <png> <x0> <y0> <x1> <y1> [--out path] [--width 800]
 python qa_crop.py --selftest
 """
+
 import argparse
 import os
 import sys

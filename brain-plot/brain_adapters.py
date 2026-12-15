@@ -1,10 +1,13 @@
 """Universal data discovery (`inspect`) and format adapters for brain-plot."""
+
 from __future__ import annotations
 
 import json
 from pathlib import Path
 import numpy as np
 import pandas as pd
+
+from safe_query import filter_dataframe
 
 
 def inspect_path(target: str | Path) -> dict:
@@ -18,6 +21,7 @@ def inspect_path(target: str | Path) -> dict:
         name_low = p.name.lower()
         if name_low.endswith(".nii.gz") or suf == ".nii":
             import nibabel as nib
+
             img = nib.load(str(p))
             return {
                 "path": str(p),
@@ -33,7 +37,9 @@ def inspect_path(target: str | Path) -> dict:
             if {"time_ms", "value"} & low and ({"channel", "roi"} & low or "condition" in low):
                 kind = "erp_table"
                 mods = ["brain_plot.py (erp)", "erp_plot.py", "grammar_plot.py"]
-            elif ({"subject_id", "participant_id"} & low) and ({"rt", "rt_ms", "acc", "accuracy", "trial", "score"} & low):
+            elif ({"subject_id", "participant_id"} & low) and (
+                {"rt", "rt_ms", "acc", "accuracy", "trial", "score"} & low
+            ):
                 subj_c = next(c for c in cols if str(c).lower() in ("subject_id", "participant_id"))
                 cond_c = next((c for c in cols if str(c).lower() in ("condition", "cond", "task")), None)
                 is_trial = (df.groupby([subj_c] + ([cond_c] if cond_c else [])).size().max() > 1) if len(df) else False
@@ -65,21 +71,37 @@ def inspect_path(target: str | Path) -> dict:
                 kind, mods = "npz_generic", ["brain_plot.py"]
             return {"path": str(p), "detected_kind": kind, "keys": keys, "recommended_modules": mods}
         if p.name.endswith("-tfr.h5"):
-            return {"path": str(p), "detected_kind": "tfr_h5", "recommended_modules": ["tfr_plot.py", "brain_plot.py (tfr)"]}
+            return {
+                "path": str(p),
+                "detected_kind": "tfr_h5",
+                "recommended_modules": ["tfr_plot.py", "brain_plot.py (tfr)"],
+            }
         if suf == ".stc":
             return {"path": str(p), "detected_kind": "source_stc", "recommended_modules": ["source_plot.py"]}
         if suf in (".fif", ".set", ".edf", ".bdf", ".vhdr", ".snirf"):
             return {
                 "path": str(p),
                 "detected_kind": "mne_or_neuro_recording",
-                "recommended_modules": ["erp_plot.py", "erp_image_plot.py", "tfr_plot.py", "grammar_plot.py (timeseries)"],
+                "recommended_modules": [
+                    "erp_plot.py",
+                    "erp_image_plot.py",
+                    "tfr_plot.py",
+                    "grammar_plot.py (timeseries)",
+                ],
             }
         return {"path": str(p), "detected_kind": "unknown", "recommended_modules": []}
 
     # Directory inspection (BIDS / cluster / generic folder)
     if (p / "dataset_description.json").exists() or ((p / "participants.tsv").exists() and any(p.glob("sub-*"))):
         subs = sorted(d.name for d in p.glob("sub-*") if d.is_dir())
-        modalities = sorted({m.name for s in subs[:20] for m in (p / s).rglob("*") if m.is_dir() and m.name in ("eeg", "meg", "ieeg", "func", "anat", "beh", "fmap", "nirs")})
+        modalities = sorted(
+            {
+                m.name
+                for s in subs[:20]
+                for m in (p / s).rglob("*")
+                if m.is_dir() and m.name in ("eeg", "meg", "ieeg", "func", "anat", "beh", "fmap", "nirs")
+            }
+        )
         return {
             "path": str(p),
             "detected_kind": "bids_dataset",
@@ -123,16 +145,27 @@ def inspect_path(target: str | Path) -> dict:
         "path": str(p),
         "detected_kind": "directory",
         "counts": {
-            "epo_fif": len(epo), "ave_fif": len(ave), "eeglab_set": len(sets),
-            "tfr_h5": len(tfrs), "stc": len(stcs), "csv": len(csvs), "npz": len(npzs),
+            "epo_fif": len(epo),
+            "ave_fif": len(ave),
+            "eeglab_set": len(sets),
+            "tfr_h5": len(tfrs),
+            "stc": len(stcs),
+            "csv": len(csvs),
+            "npz": len(npzs),
         },
         "recommended_modules": mods,
     }
 
 
-def load_erp_table(path: str | Path, group_col: str = "group", condition_col: str = "condition",
-                   subject_col: str = "subject_id", time_col: str = "time_ms",
-                   channel_col: str = "channel", value_col: str = "value") -> dict:
+def load_erp_table(
+    path: str | Path,
+    group_col: str = "group",
+    condition_col: str = "condition",
+    subject_col: str = "subject_id",
+    time_col: str = "time_ms",
+    channel_col: str = "channel",
+    value_col: str = "value",
+) -> dict:
     """Load tidy ERP table (CSV/TSV) into structured arrays per (group, condition)."""
     p = Path(path)
     sep = "\t" if p.suffix.lower() == ".tsv" else ","
@@ -198,6 +231,7 @@ def load_tfr_precomputed(path: str | Path) -> dict:
             label = "Power (dB)" if measure == "power" else "ITC"
     else:
         import mne
+
         tfrs = mne.time_frequency.read_tfrs(p)
         if isinstance(tfrs, list) and len(tfrs) != 1:
             raise ValueError(f"{p}: provide one TFR per file, not multiple conditions")
@@ -212,7 +246,7 @@ def load_tfr_precomputed(path: str | Path) -> dict:
             raise ValueError(f"{p}: unsupported TFR quantity {kind!r}; supply a labeled NPZ")
         arr = tfr.data
         freqs = np.asarray(tfr.freqs, dtype=float)
-        times_ms = np.asarray(tfr.times, dtype=float) * 1000.
+        times_ms = np.asarray(tfr.times, dtype=float) * 1000.0
         ch_names = list(tfr.ch_names)
     if np.iscomplexobj(arr):
         raise ValueError(f"{p}: expected real TFR values")
@@ -222,10 +256,13 @@ def load_tfr_precomputed(path: str | Path) -> dict:
     if measure == "itc" and (arr.min() < 0 or arr.max() > 1):
         raise ValueError(f"{p}: ITC must lie within [0, 1]")
     if ch_names is None:
-        ch_names = [f"Ch{i+1}" for i in range(arr.shape[0])]
-    if (arr.shape != (len(ch_names), freqs.size, times_ms.size) or len(set(ch_names)) != len(ch_names)
-            or any(v.ndim != 1 or not np.isfinite(v).all() or np.any(np.diff(v) <= 0)
-                   for v in (freqs, times_ms)) or freqs.min() <= 0):
+        ch_names = [f"Ch{i + 1}" for i in range(arr.shape[0])]
+    if (
+        arr.shape != (len(ch_names), freqs.size, times_ms.size)
+        or len(set(ch_names)) != len(ch_names)
+        or any(v.ndim != 1 or not np.isfinite(v).all() or np.any(np.diff(v) <= 0) for v in (freqs, times_ms))
+        or freqs.min() <= 0
+    ):
         raise ValueError(f"{p}: inconsistent TFR channels, frequency or time coordinates")
     return dict(data=arr, freqs=freqs, times_ms=times_ms, ch_names=ch_names, measure=measure, label=label)
 
@@ -294,7 +331,7 @@ def load_any_table(
     """Universal tidy table loader with optional Excel sheet, query filtering, and column mapping."""
     df_raw = load_stats_table(path, sheet=sheet)
     n_raw = int(len(df_raw))
-    df = df_raw.query(query).copy() if query else df_raw.copy()
+    df = filter_dataframe(df_raw, query)
     if mapping:
         # mapping maps source_col -> target_col (or target_col -> source_col? support source -> target explicitly)
         missing_src = [src for src in mapping if src not in df.columns]
@@ -325,6 +362,7 @@ def load_continuous_timeseries(
 ) -> tuple[pd.DataFrame, dict]:
     """Load continuous MNE-supported recording (.fif/.edf/.bdf/.vhdr/.snirf) into tidy time-series DataFrame."""
     import mne
+
     p = Path(path)
     raw = mne.io.read_raw(p, preload=True, verbose="error")
     if channels:
@@ -362,7 +400,7 @@ def aggregate_behavior_table(
     """
     df_raw = load_stats_table(path)
     n_trials_raw = int(len(df_raw))
-    df = df_raw.query(filter_query).copy() if filter_query else df_raw.copy()
+    df = filter_dataframe(df_raw, filter_query)
     if value_col not in df.columns:
         raise ValueError(f"{path}: missing value_col {value_col!r}; available: {list(df.columns)}")
     df = df[np.isfinite(pd.to_numeric(df[value_col], errors="coerce"))].copy()
@@ -429,7 +467,7 @@ def load_subject_wide_table(
     """Load subject-level table for correlation/heatmap; rejects duplicate subject_id rows (no pseudoreplication)."""
     df_raw = load_stats_table(path)
     n_raw = int(len(df_raw))
-    df = df_raw.query(filter_query).copy() if filter_query else df_raw.copy()
+    df = filter_dataframe(df_raw, filter_query)
     for c in cols:
         if c not in df.columns:
             raise ValueError(f"{path}: missing column {c!r}; available: {list(df.columns)}")

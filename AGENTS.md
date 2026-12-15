@@ -10,6 +10,10 @@
 ## Map
 - Skill router: `brain-plot/SKILL.md`; per-module docs: `brain-plot/references/*.md`; the only rule list: `docs/rules.md`.
 - Run the test for the module you touched.
+- CI synthetic regression suite (all non-3D modules; `test_source` remains separate for 3D-capable environments):
+  `python brain-plot/test/check_suite.py --exclude test_source`
+- Lint and format checks matching CI: `ruff check .` and `ruff format --check .` (install with `pip install -e ".[dev]"`).
+- Enable local git hooks once per clone: `git config core.hooksPath .githooks`.
 - Subject inputs are `*-epo.fif`, `*-ave.fif` or epoched EEGLAB `*.set` (+ `.fdt`). Read them only through `erp_plot.read_epochs_any`,
   `read_info_any` and `is_epochs`; never call `mne.read_epochs` / `mne.io.read_info` on a subject file. For `.set` the condition is the
   event at latency 0 (MNE joins multi-event epochs as `a/b`), and baseline / filter are `None` (captions say "not recorded").

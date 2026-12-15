@@ -1,4 +1,5 @@
 """Comprehensive tests for psychology & EEG behavior_plot.py and Figure Contract v2.0."""
+
 from __future__ import annotations
 
 import shutil
@@ -32,10 +33,16 @@ def run_tests():
                     for tr in range(10):
                         rt = s_base + c_rt + rng.lognormal(3.1, 0.4)
                         acc = int(rng.random() < (p_acc - (0.06 if grp == "ASD" else 0.0)))
-                        trial_rows.append({
-                            "subject_id": pid, "group": grp, "condition": cond,
-                            "trial": tr + 1, "rt_ms": round(float(rt), 2), "acc": acc,
-                        })
+                        trial_rows.append(
+                            {
+                                "subject_id": pid,
+                                "group": grp,
+                                "condition": cond,
+                                "trial": tr + 1,
+                                "rt_ms": round(float(rt), 2),
+                                "acc": acc,
+                            }
+                        )
         trial_csv = td / "psy_trials.csv"
         df_trials = pd.DataFrame(trial_rows)
         df_trials.to_csv(trial_csv, index=False)
@@ -43,8 +50,13 @@ def run_tests():
 
         # 2. Numerical conservation & row-order invariance
         agg_df, prov = brain_adapters.aggregate_behavior_table(
-            trial_csv, value_col="rt_ms", subject_col="subject_id",
-            group_col="group", condition_col="condition", agg="mean", filter_query="acc == 1",
+            trial_csv,
+            value_col="rt_ms",
+            subject_col="subject_id",
+            group_col="group",
+            condition_col="condition",
+            agg="mean",
+            filter_query="acc == 1",
         )
         ref = df_trials.query("acc == 1").groupby(["subject_id", "group", "condition"], as_index=False)["rt_ms"].mean()
         merged = agg_df.merge(ref, on=["subject_id", "group", "condition"], suffixes=("_got", "_ref"))
@@ -67,6 +79,7 @@ def run_tests():
             assert raised
 
         import matplotlib.pyplot as plt
+
         fig_c, ax_c = plt.subplots()
         behavior_plot.draw_corr_panel(ax_c, pd.DataFrame({"x": [1.0, 1.0, 1.0], "y": [2.0, 3.0, 4.0]}), "x", "y")
         txt_c = " ".join(t.get_text() for t in ax_c.texts)
@@ -74,11 +87,13 @@ def run_tests():
         plt.close(fig_c)
 
         # 3b. Within-subject Cousineau-Morey CI invariance under constant subject baseline shifts
-        df_ws1 = pd.DataFrame({
-            "subject_id": ["S1", "S1", "S2", "S2", "S3", "S3"],
-            "condition": ["A", "B", "A", "B", "A", "B"],
-            "val": [10.0, 20.0, 500.0, 510.0, 1000.0, 1010.0],
-        })
+        df_ws1 = pd.DataFrame(
+            {
+                "subject_id": ["S1", "S1", "S2", "S2", "S3", "S3"],
+                "condition": ["A", "B", "A", "B", "A", "B"],
+                "val": [10.0, 20.0, 500.0, 510.0, 1000.0, 1010.0],
+            }
+        )
         m_ws, e_ws, n_ws = behavior_plot._within_subject_summary(df_ws1, "subject_id", "condition", "val", ["A", "B"])
         assert n_ws == 3 and abs(e_ws[0]) < 1e-9 and abs(e_ws[1]) < 1e-9, (m_ws, e_ws)
 
@@ -90,12 +105,17 @@ def run_tests():
             n400 = -3.0 + 0.015 * (rt_m - 580.0) + rng.normal(0, 0.45)
             p3 = 4.2 - 0.012 * (rt_m - 580.0) + rng.normal(0, 0.55)
             theta = 1.6 + 0.35 * (-n400 / 3.0) + rng.normal(0, 0.35)
-            bb_rows.append({
-                "subject_id": f"S{s + 1:02d}",
-                "group": "TD" if s < 15 else "ASD",
-                "RT_ms": rt_m, "Accuracy": acc_m,
-                "N400_uV": n400, "P3_uV": p3, "Theta_dB": theta,
-            })
+            bb_rows.append(
+                {
+                    "subject_id": f"S{s + 1:02d}",
+                    "group": "TD" if s < 15 else "ASD",
+                    "RT_ms": rt_m,
+                    "Accuracy": acc_m,
+                    "N400_uV": n400,
+                    "P3_uV": p3,
+                    "Theta_dB": theta,
+                }
+            )
         bb_csv = td / "brain_behavior.csv"
         pd.DataFrame(bb_rows).to_csv(bb_csv, index=False)
         dup_bb_csv = td / "dup_bb.csv"
@@ -109,30 +129,103 @@ def run_tests():
 
         # 5. Standalone QA across all 7 psychology/EEG behavioral types
         specs = [
-            {"kind": "behavior_raincloud", "preset": "brain-paper", "width_mm": 88, "height_mm": 75,
-             "data": str(trial_csv), "x": "condition", "x_order": ["Literal", "Metaphor", "Novel"],
-             "y": "rt_ms", "filter_query": "acc == 1", "callout_format": "{val:.0f} ms",
-             "title": "Raincloud RT", "ylabel": "RT (ms)", "out": str(td / "rain")},
-            {"kind": "behavior_box", "preset": "brain-paper", "width_mm": 88, "height_mm": 75,
-             "data": str(trial_csv), "x": "condition", "y": "rt_ms", "group_col": "group",
-             "filter_query": "acc == 1", "title": "Boxplot RT", "ylabel": "RT (ms)", "out": str(td / "box")},
-            {"kind": "behavior_bar", "preset": "nature", "width_mm": 89, "height_mm": 72,
-             "data": str(trial_csv), "x": "condition", "y": "acc", "group_col": "group", "agg": "rate",
-             "chance_level": 0.5, "title": "Accuracy Bar + Points", "ylabel": "Accuracy", "out": str(td / "bar")},
-            {"kind": "behavior_line", "preset": "brain-slide", "width_mm": 180, "height_mm": 100,
-             "data": str(trial_csv), "x": "condition", "x_order": ["Literal", "Metaphor", "Novel"],
-             "y": "rt_ms", "hue": "group", "filter_query": "acc == 1",
-             "title": "Group x Condition Interaction", "ylabel": "RT (ms)", "out": str(td / "line")},
-            {"kind": "behavior_density", "preset": "brain-paper", "width_mm": 88, "height_mm": 72,
-             "data": str(trial_csv), "x": "rt_ms", "group_col": "condition", "filter_query": "acc == 1",
-             "xlim": [350, 850], "title": "RT Density", "xlabel": "RT (ms)", "out": str(td / "dens")},
-            {"kind": "behavior_corr", "preset": "nature", "width_mm": 89, "height_mm": 72,
-             "data": str(bb_csv), "x": "RT_ms", "y": "N400_uV",
-             "title": "RT vs N400", "xlabel": "RT (ms)", "ylabel": "N400 (µV)", "out": str(td / "corr")},
-            {"kind": "behavior_heatmap", "preset": "nature", "width_mm": 89, "height_mm": 80,
-             "data": str(bb_csv), "row_cols": ["RT_ms", "Accuracy"],
-             "col_cols": ["N400_uV", "P3_uV", "Theta_dB"],
-             "title": "Brain-Behavior Correlation", "out": str(td / "hmap")},
+            {
+                "kind": "behavior_raincloud",
+                "preset": "brain-paper",
+                "width_mm": 88,
+                "height_mm": 75,
+                "data": str(trial_csv),
+                "x": "condition",
+                "x_order": ["Literal", "Metaphor", "Novel"],
+                "y": "rt_ms",
+                "filter_query": "acc == 1",
+                "callout_format": "{val:.0f} ms",
+                "title": "Raincloud RT",
+                "ylabel": "RT (ms)",
+                "out": str(td / "rain"),
+            },
+            {
+                "kind": "behavior_box",
+                "preset": "brain-paper",
+                "width_mm": 88,
+                "height_mm": 75,
+                "data": str(trial_csv),
+                "x": "condition",
+                "y": "rt_ms",
+                "group_col": "group",
+                "filter_query": "acc == 1",
+                "title": "Boxplot RT",
+                "ylabel": "RT (ms)",
+                "out": str(td / "box"),
+            },
+            {
+                "kind": "behavior_bar",
+                "preset": "nature",
+                "width_mm": 89,
+                "height_mm": 72,
+                "data": str(trial_csv),
+                "x": "condition",
+                "y": "acc",
+                "group_col": "group",
+                "agg": "rate",
+                "chance_level": 0.5,
+                "title": "Accuracy Bar + Points",
+                "ylabel": "Accuracy",
+                "out": str(td / "bar"),
+            },
+            {
+                "kind": "behavior_line",
+                "preset": "brain-slide",
+                "width_mm": 180,
+                "height_mm": 100,
+                "data": str(trial_csv),
+                "x": "condition",
+                "x_order": ["Literal", "Metaphor", "Novel"],
+                "y": "rt_ms",
+                "hue": "group",
+                "filter_query": "acc == 1",
+                "title": "Group x Condition Interaction",
+                "ylabel": "RT (ms)",
+                "out": str(td / "line"),
+            },
+            {
+                "kind": "behavior_density",
+                "preset": "brain-paper",
+                "width_mm": 88,
+                "height_mm": 72,
+                "data": str(trial_csv),
+                "x": "rt_ms",
+                "group_col": "condition",
+                "filter_query": "acc == 1",
+                "xlim": [350, 850],
+                "title": "RT Density",
+                "xlabel": "RT (ms)",
+                "out": str(td / "dens"),
+            },
+            {
+                "kind": "behavior_corr",
+                "preset": "nature",
+                "width_mm": 89,
+                "height_mm": 72,
+                "data": str(bb_csv),
+                "x": "RT_ms",
+                "y": "N400_uV",
+                "title": "RT vs N400",
+                "xlabel": "RT (ms)",
+                "ylabel": "N400 (µV)",
+                "out": str(td / "corr"),
+            },
+            {
+                "kind": "behavior_heatmap",
+                "preset": "nature",
+                "width_mm": 89,
+                "height_mm": 80,
+                "data": str(bb_csv),
+                "row_cols": ["RT_ms", "Accuracy"],
+                "col_cols": ["N400_uV", "P3_uV", "Theta_dB"],
+                "title": "Brain-Behavior Correlation",
+                "out": str(td / "hmap"),
+            },
         ]
         for sp in specs:
             rec = behavior_plot.plot_behavior(sp)
@@ -153,28 +246,80 @@ def run_tests():
             "layout": {"rows": 3, "cols": 2},
             "datasets": {"tr": {"path": str(trial_csv)}, "bb": {"path": str(bb_csv)}},
             "panels": [
-                {"type": "behavior_raincloud", "dataset": "tr", "x": "condition",
-                 "x_order": ["Literal", "Metaphor", "Novel"], "y": "rt_ms", "filter_query": "acc == 1",
-                 "callout_format": "{val:.0f} ms", "show_n": True, "title": "RT Raincloud",
-                 "ylabel": "RT (ms)", "row": 0, "col": 0},
-                {"type": "behavior_box", "dataset": "tr", "x": "condition",
-                 "x_order": ["Literal", "Metaphor", "Novel"], "y": "rt_ms", "group_col": "group",
-                 "filter_query": "acc == 1", "title": "Group x Condition Boxplot",
-                 "ylabel": "RT (ms)", "row": 0, "col": 1},
-                {"type": "behavior_bar", "dataset": "tr", "x": "condition",
-                 "x_order": ["Literal", "Metaphor", "Novel"], "y": "acc", "group_col": "group",
-                 "agg": "rate", "chance_level": 0.5, "title": "Accuracy Bar + Points",
-                 "ylabel": "Accuracy", "row": 1, "col": 0},
-                {"type": "behavior_line", "dataset": "tr", "x": "condition",
-                 "x_order": ["Literal", "Metaphor", "Novel"], "y": "rt_ms", "hue": "group",
-                 "filter_query": "acc == 1", "title": "Interaction Line",
-                 "ylabel": "RT (ms)", "row": 1, "col": 1},
-                {"type": "behavior_corr", "dataset": "bb", "x": "RT_ms", "y": "N400_uV",
-                 "title": "RT - N400 Correlation", "xlabel": "RT (ms)", "ylabel": "N400 (µV)",
-                 "row": 2, "col": 0},
-                {"type": "behavior_heatmap", "dataset": "bb", "row_cols": ["RT_ms", "Accuracy"],
-                 "col_cols": ["N400_uV", "P3_uV", "Theta_dB"],
-                 "title": "Brain-Behavior Heatmap", "row": 2, "col": 1},
+                {
+                    "type": "behavior_raincloud",
+                    "dataset": "tr",
+                    "x": "condition",
+                    "x_order": ["Literal", "Metaphor", "Novel"],
+                    "y": "rt_ms",
+                    "filter_query": "acc == 1",
+                    "callout_format": "{val:.0f} ms",
+                    "show_n": True,
+                    "title": "RT Raincloud",
+                    "ylabel": "RT (ms)",
+                    "row": 0,
+                    "col": 0,
+                },
+                {
+                    "type": "behavior_box",
+                    "dataset": "tr",
+                    "x": "condition",
+                    "x_order": ["Literal", "Metaphor", "Novel"],
+                    "y": "rt_ms",
+                    "group_col": "group",
+                    "filter_query": "acc == 1",
+                    "title": "Group x Condition Boxplot",
+                    "ylabel": "RT (ms)",
+                    "row": 0,
+                    "col": 1,
+                },
+                {
+                    "type": "behavior_bar",
+                    "dataset": "tr",
+                    "x": "condition",
+                    "x_order": ["Literal", "Metaphor", "Novel"],
+                    "y": "acc",
+                    "group_col": "group",
+                    "agg": "rate",
+                    "chance_level": 0.5,
+                    "title": "Accuracy Bar + Points",
+                    "ylabel": "Accuracy",
+                    "row": 1,
+                    "col": 0,
+                },
+                {
+                    "type": "behavior_line",
+                    "dataset": "tr",
+                    "x": "condition",
+                    "x_order": ["Literal", "Metaphor", "Novel"],
+                    "y": "rt_ms",
+                    "hue": "group",
+                    "filter_query": "acc == 1",
+                    "title": "Interaction Line",
+                    "ylabel": "RT (ms)",
+                    "row": 1,
+                    "col": 1,
+                },
+                {
+                    "type": "behavior_corr",
+                    "dataset": "bb",
+                    "x": "RT_ms",
+                    "y": "N400_uV",
+                    "title": "RT - N400 Correlation",
+                    "xlabel": "RT (ms)",
+                    "ylabel": "N400 (µV)",
+                    "row": 2,
+                    "col": 0,
+                },
+                {
+                    "type": "behavior_heatmap",
+                    "dataset": "bb",
+                    "row_cols": ["RT_ms", "Accuracy"],
+                    "col_cols": ["N400_uV", "P3_uV", "Theta_dB"],
+                    "title": "Brain-Behavior Heatmap",
+                    "row": 2,
+                    "col": 1,
+                },
             ],
         }
         assert brain_plot.validate_contract(comp_spec, base_dir=td) == []

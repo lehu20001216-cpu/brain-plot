@@ -23,10 +23,20 @@ eeglab = ["pymatreader"]   # epoched EEGLAB .set input
 source = ["pyvista"]       # source maps (bp.source)
 neuro = ["nibabel", "nilearn"]  # NIfTI / surface panels in compose
 excel = ["openpyxl", "xlrd"]  # .xlsx / .xlsm and legacy .xls tables
+dev = ["ruff"]             # linting and formatting
 all = ["pymatreader", "pyvista", "nibabel", "nilearn", "openpyxl", "xlrd"]
 
 [project.urls]
 Homepage = "https://github.com/kyrieove/brain-plot"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+include = ["*.py", "*.pyi"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+ignore = ["E402", "E731", "E741"]
 
 [tool.setuptools]
 # `brainplot` is the thin import API; the plotting scripts stay where the Claude Code skill expects them

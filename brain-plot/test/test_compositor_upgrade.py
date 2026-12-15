@@ -1,4 +1,5 @@
 """End-to-end guards for the unified CLI and presentation upgrade."""
+
 import contextlib
 import io
 import json
@@ -20,15 +21,22 @@ class CompositorUpgrade(unittest.TestCase):
             ({"width_mm": float("inf")}, "positive finite"),
             ({"name": "../wrong"}, "filename stem"),
         ]:
-            spec = {"panels": [{"type": "erp_table", "data": "unused", "row": 0, "col": 0},
-                               {"type": "erp_table", "data": "unused", "row": 0, "col": 0,
-                                "colspan": 2, "sharex_with": 1}],
-                    **delta}
+            spec = {
+                "panels": [
+                    {"type": "erp_table", "data": "unused", "row": 0, "col": 0},
+                    {"type": "erp_table", "data": "unused", "row": 0, "col": 0, "colspan": 2, "sharex_with": 1},
+                ],
+                **delta,
+            }
             self.assertTrue(any(message in e for e in brain_plot.validate_contract(spec)))
 
     def test_rejects_forward_axes_reference(self):
-        spec = {"panels": [{"type": "erp_table", "data": "unused", "sharex_with": 1},
-                           {"type": "erp_table", "data": "unused"}]}
+        spec = {
+            "panels": [
+                {"type": "erp_table", "data": "unused", "sharex_with": 1},
+                {"type": "erp_table", "data": "unused"},
+            ]
+        }
         self.assertIn("earlier panel", " ".join(brain_plot.validate_contract(spec)))
 
     def test_resumes_version_from_archive_and_partial_bundle(self):

@@ -9,6 +9,7 @@ Supports:
 CLI:
     python neuro_map_plot.py plot <spec.json>
 """
+
 from __future__ import annotations
 
 import json
@@ -16,6 +17,7 @@ import sys
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -52,16 +54,30 @@ def draw_neuro_map_panel(fig, slot, spec: dict, data_path: Path | None = None):
             if bg is None:
                 bg = datasets.load_mni152_template(resolution=2)
             plotting.plot_stat_map(
-                img, bg_img=bg, display_mode=mode, cut_coords=cut_coords,
-                threshold=threshold, vmax=vmax, cmap=cmap, colorbar=colorbar,
-                axes=ax, figure=fig, annotate=bool(spec.get("annotate", True)),
+                img,
+                bg_img=bg,
+                display_mode=mode,
+                cut_coords=cut_coords,
+                threshold=threshold,
+                vmax=vmax,
+                cmap=cmap,
+                colorbar=colorbar,
+                axes=ax,
+                figure=fig,
+                annotate=bool(spec.get("annotate", True)),
             )
         else:
             mode = spec.get("display_mode", "lyrz")
             plotting.plot_glass_brain(
-                img, display_mode=mode, threshold=threshold, vmax=vmax,
-                cmap=cmap, colorbar=colorbar, plot_abs=bool(spec.get("plot_abs", False)),
-                axes=ax, figure=fig,
+                img,
+                display_mode=mode,
+                threshold=threshold,
+                vmax=vmax,
+                cmap=cmap,
+                colorbar=colorbar,
+                plot_abs=bool(spec.get("plot_abs", False)),
+                axes=ax,
+                figure=fig,
             )
     elif ptype == "brain_surface":
         if data_path is None:
@@ -79,9 +95,17 @@ def draw_neuro_map_panel(fig, slot, spec: dict, data_path: Path | None = None):
         fig.delaxes(ax)
         ax = ax_3d
         plotting.plot_surf_stat_map(
-            infl_mesh, tex, hemi=hemi, view=view, bg_map=bg_map,
-            threshold=threshold, vmax=vmax, cmap=cmap, colorbar=colorbar,
-            axes=ax, figure=fig,
+            infl_mesh,
+            tex,
+            hemi=hemi,
+            view=view,
+            bg_map=bg_map,
+            threshold=threshold,
+            vmax=vmax,
+            cmap=cmap,
+            colorbar=colorbar,
+            axes=ax,
+            figure=fig,
         )
     elif ptype == "brain_connectome":
         if data_path is None:
@@ -96,14 +120,16 @@ def draw_neuro_map_panel(fig, slot, spec: dict, data_path: Path | None = None):
             raise ValueError(f"node_coords shape {coords_arr.shape} must match matrix ({mat.shape[0]}, 3)")
         edge_thresh = spec.get("edge_threshold", "80%")
         plotting.plot_connectome(
-            mat, coords_arr,
+            mat,
+            coords_arr,
             node_size=float(spec.get("node_size", 28.0)),
             node_color=spec.get("node_color", "#2B5B84"),
             edge_threshold=edge_thresh,
             edge_cmap=cmap,
             display_mode=spec.get("display_mode", "lyrz"),
             colorbar=colorbar,
-            axes=ax, figure=fig,
+            axes=ax,
+            figure=fig,
         )
     else:
         raise ValueError(f"Unsupported neuro map type {ptype!r}")

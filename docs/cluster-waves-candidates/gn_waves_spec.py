@@ -1,9 +1,13 @@
 """Build the GN waves spec (test 01 + 03) with recommended channels and render it."""
-import sys, json
+
+import sys
+import json
 from pathlib import Path
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "brain-plot"))
 import cluster_plot as cp
+
 spec = json.load(open(HERE.parent / "cluster-before-after" / "spec_gn.json"))
 run = cp.read_run(spec)
 wc = {}

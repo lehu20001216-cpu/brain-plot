@@ -1,7 +1,7 @@
 """End-to-end tests for universal brain-plot v2 modules (style, qa, adapters, stats, conn, compositor)."""
+
 from __future__ import annotations
 
-import json
 import sys
 import tempfile
 from pathlib import Path
@@ -26,7 +26,7 @@ def run_tests():
         c1 = reg.color_for_series("Metaphor")
         c2 = reg.color_for_series("Literal")
         assert c1 != c2 and reg.color_for_series("Metaphor") == c1
-        sg = reg.register_scale_values("tfr_main", -1.2, 2.4, symmetric=True)
+        reg.register_scale_values("tfr_main", -1.2, 2.4, symmetric=True)
         sg2 = reg.register_scale_values("tfr_main", -3.0, 1.0, symmetric=True)
         assert sg2["vmin"] == -3.0 and sg2["vmax"] == 3.0
 
@@ -38,17 +38,27 @@ def run_tests():
         for grp in ("TD", "ASD"):
             for cond, amp in (("Metaphor", -3.2), ("Literal", -1.5)):
                 for s in range(6):
-                    wave = amp * np.exp(-((times - 400) ** 2) / (2 * 60 ** 2)) + 0.4 * rng.normal(size=len(times))
+                    wave = amp * np.exp(-((times - 400) ** 2) / (2 * 60**2)) + 0.4 * rng.normal(size=len(times))
                     for t_ms, v in zip(times, wave):
-                        rows.append({"group": grp, "condition": cond, "subject_id": f"S{s+1:02d}",
-                                     "channel": "Cz", "time_ms": t_ms, "value": v})
+                        rows.append(
+                            {
+                                "group": grp,
+                                "condition": cond,
+                                "subject_id": f"S{s + 1:02d}",
+                                "channel": "Cz",
+                                "time_ms": t_ms,
+                                "value": v,
+                            }
+                        )
         erp_csv = td / "erp_tidy.csv"
         pd.DataFrame(rows).to_csv(erp_csv, index=False)
         assert brain_adapters.inspect_path(erp_csv)["detected_kind"] == "erp_table"
 
         # (b) Precomputed TFR NPZ
         freqs = np.geomspace(4, 35, 16)
-        tfr_arr = np.exp(-((times[None, None, :] - 350) ** 2) / (2 * 90 ** 2)) * np.exp(-((freqs[None, :, None] - 6) ** 2) / (2 * 2 ** 2))
+        tfr_arr = np.exp(-((times[None, None, :] - 350) ** 2) / (2 * 90**2)) * np.exp(
+            -((freqs[None, :, None] - 6) ** 2) / (2 * 2**2)
+        )
         tfr_arr = np.repeat(tfr_arr, 2, axis=0) * 2.5
         tfr_npz = td / "tfr_precomputed.npz"
         np.savez(tfr_npz, power=tfr_arr, freqs=freqs, times_ms=times, ch_names=np.array(["Fz", "Cz"]), measure="power")
@@ -68,8 +78,18 @@ def run_tests():
                 rt_lit = 620 + rng.normal(0, 40)
                 rt_met = rt_lit + (85 if grp == "ASD" else 40) + rng.normal(0, 25)
                 n400 = -2.5 + 0.015 * (rt_met - rt_lit) + rng.normal(0, 0.4)
-                st_rows.append({"subject_id": f"{grp}_{s}", "group": grp, "condition": "Literal", "rt_ms": rt_lit, "n400_uv": n400})
-                st_rows.append({"subject_id": f"{grp}_{s}", "group": grp, "condition": "Metaphor", "rt_ms": rt_met, "n400_uv": n400 - 0.8})
+                st_rows.append(
+                    {"subject_id": f"{grp}_{s}", "group": grp, "condition": "Literal", "rt_ms": rt_lit, "n400_uv": n400}
+                )
+                st_rows.append(
+                    {
+                        "subject_id": f"{grp}_{s}",
+                        "group": grp,
+                        "condition": "Metaphor",
+                        "rt_ms": rt_met,
+                        "n400_uv": n400 - 0.8,
+                    }
+                )
         stats_csv = td / "behavior_brain.csv"
         pd.DataFrame(st_rows).to_csv(stats_csv, index=False)
 
@@ -101,16 +121,49 @@ def run_tests():
                 "conn": {"path": str(conn_csv)},
             },
             "panels": [
-                {"type": "erp_table", "dataset": "erp", "channel": "Cz", "title": "ERP at Cz",
-                 "windows": [{"name": "N400", "tmin_ms": 300, "tmax_ms": 500}], "row": 0, "col": 0},
-                {"type": "tfr", "dataset": "tfr", "channels": ["Cz"], "scale_group": "tfr_main",
-                 "windows": [{"name": "Theta", "fmin": 4, "fmax": 8, "tmin_ms": 200, "tmax_ms": 550}],
-                 "title": "ROI Time-Frequency", "row": 0, "col": 1},
+                {
+                    "type": "erp_table",
+                    "dataset": "erp",
+                    "channel": "Cz",
+                    "title": "ERP at Cz",
+                    "windows": [{"name": "N400", "tmin_ms": 300, "tmax_ms": 500}],
+                    "row": 0,
+                    "col": 0,
+                },
+                {
+                    "type": "tfr",
+                    "dataset": "tfr",
+                    "channels": ["Cz"],
+                    "scale_group": "tfr_main",
+                    "windows": [{"name": "Theta", "fmin": 4, "fmax": 8, "tmin_ms": 200, "tmax_ms": 550}],
+                    "title": "ROI Time-Frequency",
+                    "row": 0,
+                    "col": 1,
+                },
                 {"type": "microstate_3in1", "dataset": "ms", "title": "Microstate 3-in-1", "row": 0, "col": 2},
-                {"type": "stats_paired", "dataset": "beh", "x": "condition", "y": "rt_ms", "group_col": "group",
-                 "ylabel": "RT (ms)", "title": "Behavioral RT", "row": 1, "col": 0},
-                {"type": "stats_scatter", "dataset": "beh", "x": "rt_ms", "y": "n400_uv", "group_col": "group",
-                 "xlabel": "RT (ms)", "ylabel": "N400 (µV)", "title": "RT-N400 Coupling", "row": 1, "col": 1},
+                {
+                    "type": "stats_paired",
+                    "dataset": "beh",
+                    "x": "condition",
+                    "y": "rt_ms",
+                    "group_col": "group",
+                    "ylabel": "RT (ms)",
+                    "title": "Behavioral RT",
+                    "row": 1,
+                    "col": 0,
+                },
+                {
+                    "type": "stats_scatter",
+                    "dataset": "beh",
+                    "x": "rt_ms",
+                    "y": "n400_uv",
+                    "group_col": "group",
+                    "xlabel": "RT (ms)",
+                    "ylabel": "N400 (µV)",
+                    "title": "RT-N400 Coupling",
+                    "row": 1,
+                    "col": 1,
+                },
                 {"type": "conn_matrix", "dataset": "conn", "title": "wPLI Connectivity", "row": 1, "col": 2},
             ],
         }

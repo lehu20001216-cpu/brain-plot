@@ -1,4 +1,5 @@
 """Regression checks for microstate_plot.py on synthetic data: python test/test_microstate.py  (prints OK)."""
+
 import contextlib
 import io
 import json
@@ -10,7 +11,9 @@ import matplotlib.figure
 import mne
 import numpy as np
 
-MONTAGE = "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"  # MNE ≥ 1.14 drops the old name
+MONTAGE = (
+    "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"
+)  # MNE ≥ 1.14 drops the old name
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import microstate_plot as msp  # noqa: E402
@@ -43,8 +46,13 @@ def evoked(cond, seed, tmin=-0.2):
 
 
 def spec(root, **kw):
-    s = dict(data=str(root / "ev"), conditions={"A": "Go", "B": "NoGo"}, templates=str(root / "k{k:02d}.npz"), k=3,
-             templates_source="synthetic")
+    s = dict(
+        data=str(root / "ev"),
+        conditions={"A": "Go", "B": "NoGo"},
+        templates=str(root / "k{k:02d}.npz"),
+        k=3,
+        templates_source="synthetic",
+    )
     s.update(kw)
     return s
 
@@ -60,7 +68,12 @@ def fails(s, text):
 
 def inside_canvas(fig):
     R, W, H = msp.ep.renderer(fig), fig.bbox.width, fig.bbox.height
-    out = [b for a in fig.axes for b in [a.get_tightbbox(R)] if b.x0 < -0.5 or b.y0 < -0.5 or b.x1 > W + 0.5 or b.y1 > H + 0.5]
+    out = [
+        b
+        for a in fig.axes
+        for b in [a.get_tightbbox(R)]
+        if b.x0 < -0.5 or b.y0 < -0.5 or b.x1 > W + 0.5 or b.y1 > H + 0.5
+    ]
     out += [t.get_window_extent(R) for t in fig.texts if t.get_window_extent(R).x0 < -0.5]
     assert not out, f"outside the canvas: {out[:2]}"
 
@@ -71,9 +84,11 @@ assert msp.edges(tt, 0, 2) == (0.0, 6.0) and msp.edges(tt, 2, 4) == (6.0, 14.0)
 xs, ys = msp.under(tt, np.array([0.0, 2.0, 4.0, 6.0]), 0, 2)
 assert list(xs) == [0.0, 0.0, 4.0, 6.0] and ys[-1] == 3.0
 # 0b. round 6: more than two conditions in one grid column would stack them (MS9); ribbon needs a butterfly
-for bad, text in ((dict(conditions={"A": "a", "B": "b", "C": "c"}, grid=[["A"], ["B"], ["C"]]), "two columns"),
-                  (dict(conditions={"A": "a"}, blocks=["topo", "gfp", "ribbon"]), "'ribbon' is drawn under"),
-                  (dict(conditions={"A": "Same", "B": "Same"}), "labels must be unique")):  # would merge two rows
+for bad, text in (
+    (dict(conditions={"A": "a", "B": "b", "C": "c"}, grid=[["A"], ["B"], ["C"]]), "two columns"),
+    (dict(conditions={"A": "a"}, blocks=["topo", "gfp", "ribbon"]), "'ribbon' is drawn under"),
+    (dict(conditions={"A": "Same", "B": "Same"}), "labels must be unique"),
+):  # would merge two rows
     try:
         msp.check(dict(dict(data="x", templates="x", k=3, templates_source="x"), **bad))
         raise AssertionError(f"check accepted {bad}")
@@ -115,8 +130,9 @@ with tempfile.TemporaryDirectory() as d:
         for g, n in (("G1", 3), ("G2", 2)):
             (root / "ev" / cond / g).mkdir(parents=True)
             for i in range(n):
-                evoked(cond, 10 * i + len(g) + ord(cond)).save(root / "ev" / cond / g / f"{g}s{i}_{cond}-ave.fif",
-                                                              verbose="error")
+                evoked(cond, 10 * i + len(g) + ord(cond)).save(
+                    root / "ev" / cond / g / f"{g}s{i}_{cond}-ave.fif", verbose="error"
+                )
     np.savez(root / "k03.npz", centers=T * 3.0)  # scaled: templates are re-normalised
     np.savez(root / "k02.npz", centers=T[[2, 1]])
 
@@ -135,7 +151,11 @@ with tempfile.TemporaryDirectory() as d:
     assert run["spans"]["NoGo"].get("S2") is None  # T0 never occurs in NoGo: shown as "—" under its map
     cap = Path(f"{out}_caption.md").read_text(encoding="utf8")
     assert "signed" in cap and "Hatched" in cap and "synthetic" in cap
-    assert "## Panels (no letters; by title)" in cap and "- NoGo: n = " in cap and "S2" not in cap.split("- NoGo")[1].split("hatched")[0]
+    assert (
+        "## Panels (no letters; by title)" in cap
+        and "- NoGo: n = " in cap
+        and "S2" not in cap.split("- NoGo")[1].split("hatched")[0]
+    )
     inside_canvas(SAVED[-1])
     # user rule 2026-09-29: no "GFP" text label on the butterfly panels; the caption says which line it is
     assert not [t for ax in SAVED[-1].axes for t in ax.texts if "GFP" in t.get_text()], "a GFP label was drawn"
@@ -148,18 +168,28 @@ with tempfile.TemporaryDirectory() as d:
     fails(spec(root, order=[0, 0, 1], conditions={"A": "Go"}), "permutation")
     # rule O3 in the split layout: one figure per group is named _grp-<G>, so the groups never archive each other
     g1, g2 = (msp.plot(spec(root, groups=[g])) for g in ("G1", "G2"))
-    assert (g1.name, g2.name) == ("topo-butterfly-ribbon_K3_A-B_grp-G1_v01", "topo-butterfly-ribbon_K3_A-B_grp-G2_v01"), (g1, g2)
+    assert (g1.name, g2.name) == (
+        "topo-butterfly-ribbon_K3_A-B_grp-G1_v01",
+        "topo-butterfly-ribbon_K3_A-B_grp-G2_v01",
+    ), (g1, g2)
     del SAVED[n_saved:]
-    assert run["segmentation"].endswith("min_segment_ms = 30; not the analysis's own labels") and "- State segmentation: back-fit" in cap
+    assert (
+        run["segmentation"].endswith("min_segment_ms = 30; not the analysis's own labels")
+        and "- State segmentation: back-fit" in cap
+    )
     # review 2026-09-26: one boundary definition — dotted lines sit half-way between a run's first sample and the
     # previous run's last sample, like the ribbon; spans say so too
     for ax in [a for a in SAVED[-1].axes if a.get_title() in ("Go", "NoGo")]:
         drawn = sorted(ln.get_xdata()[0] for ln in ax.lines if ln.get_linestyle() == ":")
         rs = run["labels_ms"][ax.get_title()]
         assert np.allclose(drawn, [(p[1] + r[0]) / 2 for p, r in zip(rs, rs[1:])]), (drawn, rs)
-    assert np.allclose(run["spans"]["Go"]["S2"], [298, 498], atol=1e-3), run["spans"]["Go"]  # planted 300–496 ms, samples every 4 ms
+    assert np.allclose(run["spans"]["Go"]["S2"], [298, 498], atol=1e-3), run["spans"][
+        "Go"
+    ]  # planted 300–496 ms, samples every 4 ms
     # templates without ch_names: warned, stated in the caption, content digest recorded; strict JSON
-    assert run["templates_meta"][0]["channel_order"].startswith("assumed") and len(run["templates_meta"][0]["md5"]) == 32
+    assert (
+        run["templates_meta"][0]["channel_order"].startswith("assumed") and len(run["templates_meta"][0]["md5"]) == 32
+    )
     assert "no channel names stored" in cap and set(run["code_md5"]) == {"microstate_plot.py", "erp_plot.py"}
     assert "Infinity" not in Path(f"{out}_run.json").read_text(encoding="utf8")
 
@@ -172,13 +202,32 @@ with tempfile.TemporaryDirectory() as d:
     assert run2["labels_ms"] == run["labels_ms"]
     assert run2["templates_meta"][0]["channel_order"].startswith("by name")
     assert "no channel names stored" not in Path(f"{out2}_caption.md").read_text(encoding="utf8")
-    assert "low_gfp_fraction" not in run2 and "atched" not in Path(f"{out2}_caption.md").read_text(encoding="utf8")  # MS3 opt-in
+    assert "low_gfp_fraction" not in run2 and "atched" not in Path(f"{out2}_caption.md").read_text(
+        encoding="utf8"
+    )  # MS3 opt-in
 
     # 3. GFP block, per-group rows, across-K identity colours (K=2's templates are K=3's T2 and T1)
-    fails(spec(root, blocks=["topo", "butterfly", "gfp", "ribbon"], per_group=True, groups=["G1"], width_mm=254,
-               height_mm=143), "height_mm 87")  # round 6: the GFP panel (1.5 : 1) is checked too (MS10)
-    msp.plot(spec(root, blocks=["topo", "butterfly", "gfp", "ribbon"], per_group=True, groups=["G1"], width_mm=254,
-                  height_mm=120))
+    fails(
+        spec(
+            root,
+            blocks=["topo", "butterfly", "gfp", "ribbon"],
+            per_group=True,
+            groups=["G1"],
+            width_mm=254,
+            height_mm=143,
+        ),
+        "height_mm 87",
+    )  # round 6: the GFP panel (1.5 : 1) is checked too (MS10)
+    msp.plot(
+        spec(
+            root,
+            blocks=["topo", "butterfly", "gfp", "ribbon"],
+            per_group=True,
+            groups=["G1"],
+            width_mm=254,
+            height_mm=120,
+        )
+    )
     inside_canvas(SAVED[-1])
     # rule MS9: more than two rows need a grid; a 1 × 2 grid puts the maps in a row above it
     fails(spec(root, per_group=True), "draw one figure per group")  # review: grid + per_group was a dead end
@@ -193,19 +242,42 @@ with tempfile.TemporaryDirectory() as d:
     fails(spec(root, grid=[["A", "B"]], height_mm=75, blocks=["topo", "butterfly", "gfp"]), "not both")
     msp.plot(spec(root, grid=[["A", "B"]], height_mm=75, blocks=["topo", "gfp"]))
     assert [a.get_title() for a in SAVED[-1].axes if a.get_title() in ("Go", "NoGo")] == ["Go", "NoGo"]
-    out_grp = msp.plot(spec(root, per_group=True, grid=[["A/G1", "B/G1"], ["A/G2", "B/G2"]], blocks=["topo", "gfp"],
-                            vlines_ms=[250], height_mm=100))
+    out_grp = msp.plot(
+        spec(
+            root,
+            per_group=True,
+            grid=[["A/G1", "B/G1"], ["A/G2", "B/G2"]],
+            blocks=["topo", "gfp"],
+            vlines_ms=[250],
+            height_mm=100,
+        )
+    )
     assert Path(f"{out_grp}.png").exists()
     run_grp = json.loads(Path(f"{out_grp}_run.json").read_text(encoding="utf8"))
     assert run_grp["vlines_ms"] == [250]
-    fails(spec(root, per_group=True, grid=[["X/G1", "B/G1"], ["A/G2", "B/G2"]], blocks=["topo", "gfp"], height_mm=100),
-          "rule MS9")
-    fails(spec(root, per_group=True, grid=[["A/G1", "A/G1"], ["A/G2", "B/G2"]], blocks=["topo", "gfp"], height_mm=100),
-          "rule MS9")
-    fails(spec(root, per_group=True, grid=[["A/G1", "B/G1"], ["A/G2", "A/G2"]], blocks=["topo", "gfp"], height_mm=100),
-          "rule MS9")
-    fails(spec(root, per_group=True, grid=[["A/G1", "B/G1"], ["A/G2", "B/G2"]], blocks=["topo", "gfp"],
-                            vlines_ms=[5000], height_mm=100), "vlines_ms: a list of times (ms) inside window_ms")
+    fails(
+        spec(root, per_group=True, grid=[["X/G1", "B/G1"], ["A/G2", "B/G2"]], blocks=["topo", "gfp"], height_mm=100),
+        "rule MS9",
+    )
+    fails(
+        spec(root, per_group=True, grid=[["A/G1", "A/G1"], ["A/G2", "B/G2"]], blocks=["topo", "gfp"], height_mm=100),
+        "rule MS9",
+    )
+    fails(
+        spec(root, per_group=True, grid=[["A/G1", "B/G1"], ["A/G2", "A/G2"]], blocks=["topo", "gfp"], height_mm=100),
+        "rule MS9",
+    )
+    fails(
+        spec(
+            root,
+            per_group=True,
+            grid=[["A/G1", "B/G1"], ["A/G2", "B/G2"]],
+            blocks=["topo", "gfp"],
+            vlines_ms=[5000],
+            height_mm=100,
+        ),
+        "vlines_ms: a list of times (ms) inside window_ms",
+    )
     # rule MS10: panel shape; the message proposes heights that work
     fails(spec(root, height_mm=300), "height_mm")
     out3 = msp.plot(spec(root, figure="by-K", k=[2, 3]))
@@ -239,6 +311,7 @@ with tempfile.TemporaryDirectory() as d:
     np.savez(root / "k04.npz", centers=np.r_[T, T[:1]][:, :10])
     fails(spec(root, k=4), "order must match")
     import shutil
+
     shutil.copy(root / "ev" / "A" / "G1" / "G1s0_A-ave.fif", root / "ev" / "A" / "G1" / "G1s0_copy-ave.fif")
     fails(spec(root), "two files for subject G1s0")  # round 6: never silently keep one of two files
     (root / "ev" / "A" / "G1" / "G1s0_copy-ave.fif").unlink()
@@ -258,7 +331,9 @@ with tempfile.TemporaryDirectory() as d:  # no pre-stimulus samples: low GFP can
     s.pop("templates_source")
     msp.plot(s)  # no hatch, no templates_source: draws without a baseline
 
-with tempfile.TemporaryDirectory() as d:  # 5. figure='compare': multi-row same-K template comparison + Hungarian matching
+with (
+    tempfile.TemporaryDirectory() as d
+):  # 5. figure='compare': multi-row same-K template comparison + Hungarian matching
     root = Path(d)
     (root / "ev" / "A" / "G").mkdir(parents=True)
     evoked("A", 1).save(root / "ev" / "A" / "G" / "s1_A-ave.fif", verbose="error")
@@ -266,11 +341,16 @@ with tempfile.TemporaryDirectory() as d:  # 5. figure='compare': multi-row same-
     np.savez(root / "ref_k3.npz", maps_k3=T, ch_names=np.array(CH))
     row_perm = T[[2, 0, 1]]  # permuted order -> Hungarian must recover r = 1.0
     row_inv = np.vstack([T[0], T[1], -T[2]])  # 3rd state inverted -> r = -1.0 under sensitive
-    np.savez(root / "bundle.npz", ch_names=np.array(CH),
-             keys=np.array(["perm", "inv"]), maps=np.stack([row_perm, row_inv]))
+    np.savez(
+        root / "bundle.npz", ch_names=np.array(CH), keys=np.array(["perm", "inv"]), maps=np.stack([row_perm, row_inv])
+    )
     cspec = dict(
-        figure="compare", data=str(root / "ev"), k=3, compare_name="ladder_test",
-        state_labels=["S1-Early", "S2-Mid", "S3-Late"], divider_after=0,
+        figure="compare",
+        data=str(root / "ev"),
+        k=3,
+        compare_name="ladder_test",
+        state_labels=["S1-Early", "S2-Mid", "S3-Late"],
+        divider_after=0,
         templates_source="synthetic compare",
         rows=[
             dict(label="Reference", templates=str(root / "ref_k3.npz"), reference=True),

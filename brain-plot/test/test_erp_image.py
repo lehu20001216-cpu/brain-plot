@@ -1,4 +1,5 @@
 """Tests for erp_image_plot.py (trials, deciles, subjects, latency drift, guards, and composite)."""
+
 from __future__ import annotations
 
 import shutil
@@ -39,8 +40,8 @@ def run_tests():
             for tr, rt in enumerate(rts):
                 peak_ms = 220.0 + 0.45 * rt
                 # N1 at 120 ms (negative, stimulus-locked) + P3 at peak_ms (positive, RT-locked)
-                n1 = -6.0 * np.exp(-((times_ms - 120.0) ** 2) / (2 * 22.0 ** 2))
-                p3 = 9.0 * np.exp(-((times_ms - peak_ms) ** 2) / (2 * 40.0 ** 2))
+                n1 = -6.0 * np.exp(-((times_ms - 120.0) ** 2) / (2 * 22.0**2))
+                p3 = 9.0 * np.exp(-((times_ms - peak_ms) ** 2) / (2 * 40.0**2))
                 wave = (n1 + p3)[None, :] + rng.normal(0.0, 1.8, size=(len(ch_names), len(times_ms)))
                 epochs_data.append(wave * 1e-6)  # uV -> V
                 meta_rows.append({"subject_id": sid, "trial_id": tr + 1, "rt_ms": float(rt)})
@@ -94,19 +95,21 @@ def run_tests():
             ("deciles", "brain-slide", 180, 100, "positive_up"),
             ("subjects", "brain-paper", 88, 92, "negative_up"),
         ]:
-            rec = erp_image_plot.plot_erp_image({
-                "data": str(epo_path),
-                "channels": ["Cz"],
-                "unit": unit,
-                "preset": preset,
-                "width_mm": w_mm,
-                "height_mm": h_mm,
-                "polarity": pol,
-                "bottom_erp": True,
-                "erp_split": "extremes" if unit == "deciles" else "all",
-                "title": f"ERPimage ({unit})",
-                "out": str(td / f"ei_{unit}"),
-            })
+            rec = erp_image_plot.plot_erp_image(
+                {
+                    "data": str(epo_path),
+                    "channels": ["Cz"],
+                    "unit": unit,
+                    "preset": preset,
+                    "width_mm": w_mm,
+                    "height_mm": h_mm,
+                    "polarity": pol,
+                    "bottom_erp": True,
+                    "erp_split": "extremes" if unit == "deciles" else "all",
+                    "title": f"ERPimage ({unit})",
+                    "out": str(td / f"ei_{unit}"),
+                }
+            )
             assert rec["qa"]["fail_count"] == 0, (unit, rec["qa"])
 
         # 5. Composite Figure Contract v2.0 (Panel A: single-subject trials, Panel B: group deciles D1..D10)
@@ -160,20 +163,22 @@ def run_tests():
 
         # 6. Additional PPT layouts (P3 pure heatmap, P4 child vs deciles 2x2, P5 Go vs FA shared cbar, P6 Stim vs Resp)
         # P3: Single-subject pure heatmap (no bottom ERP, endpoints y-ticks)
-        p3_rec = erp_image_plot.plot_erp_image({
-            "data": str(epo_path),
-            "channels": ["Cz"],
-            "query": "subject_id == 'S01'",
-            "unit": "trials",
-            "smooth_sigma": 1.5,
-            "bottom_erp": False,
-            "y_ticks_mode": "endpoints",
-            "preset": "brain-paper",
-            "width_mm": 95,
-            "height_mm": 72,
-            "title": "P3 Layout: Single Subject Pure Heatmap (Cz)",
-            "out": str(out_dir_prev / "fig_erpimage_p3_single_pure"),
-        })
+        p3_rec = erp_image_plot.plot_erp_image(
+            {
+                "data": str(epo_path),
+                "channels": ["Cz"],
+                "query": "subject_id == 'S01'",
+                "unit": "trials",
+                "smooth_sigma": 1.5,
+                "bottom_erp": False,
+                "y_ticks_mode": "endpoints",
+                "preset": "brain-paper",
+                "width_mm": 95,
+                "height_mm": 72,
+                "title": "P3 Layout: Single Subject Pure Heatmap (Cz)",
+                "out": str(out_dir_prev / "fig_erpimage_p3_single_pure"),
+            }
+        )
         assert p3_rec["qa"]["fail_count"] == 0, p3_rec["qa"]
 
         # P4: Single Child vs Group Deciles (2 channels x 2 columns)
@@ -190,17 +195,56 @@ def run_tests():
             "layout": {"rows": 2, "cols": 2},
             "datasets": {"epo": {"path": str(epo_path)}},
             "panels": [
-                {"type": "erp_image", "dataset": "epo", "channels": ["Cz"], "query": "subject_id == 'S01'",
-                 "unit": "trials", "smooth_sigma": 1.5, "bottom_erp": False, "y_ticks_mode": "endpoints",
-                 "show_xlabel": False, "ylabel": "Cz\nTrials", "title": "Single Child (n=16)", "row": 0, "col": 0},
-                {"type": "erp_image", "dataset": "epo", "channels": ["Cz"],
-                 "unit": "deciles", "bottom_erp": False, "show_xlabel": False, "show_ylabel": False,
-                 "title": "Group Deciles (N=12)", "row": 0, "col": 1},
-                {"type": "erp_image", "dataset": "epo", "channels": ["Pz"], "query": "subject_id == 'S01'",
-                 "unit": "trials", "smooth_sigma": 1.5, "bottom_erp": False, "y_ticks_mode": "endpoints",
-                 "ylabel": "Pz\nTrials", "row": 1, "col": 0},
-                {"type": "erp_image", "dataset": "epo", "channels": ["Pz"],
-                 "unit": "deciles", "bottom_erp": False, "show_ylabel": False, "row": 1, "col": 1},
+                {
+                    "type": "erp_image",
+                    "dataset": "epo",
+                    "channels": ["Cz"],
+                    "query": "subject_id == 'S01'",
+                    "unit": "trials",
+                    "smooth_sigma": 1.5,
+                    "bottom_erp": False,
+                    "y_ticks_mode": "endpoints",
+                    "show_xlabel": False,
+                    "ylabel": "Cz\nTrials",
+                    "title": "Single Child (n=16)",
+                    "row": 0,
+                    "col": 0,
+                },
+                {
+                    "type": "erp_image",
+                    "dataset": "epo",
+                    "channels": ["Cz"],
+                    "unit": "deciles",
+                    "bottom_erp": False,
+                    "show_xlabel": False,
+                    "show_ylabel": False,
+                    "title": "Group Deciles (N=12)",
+                    "row": 0,
+                    "col": 1,
+                },
+                {
+                    "type": "erp_image",
+                    "dataset": "epo",
+                    "channels": ["Pz"],
+                    "query": "subject_id == 'S01'",
+                    "unit": "trials",
+                    "smooth_sigma": 1.5,
+                    "bottom_erp": False,
+                    "y_ticks_mode": "endpoints",
+                    "ylabel": "Pz\nTrials",
+                    "row": 1,
+                    "col": 0,
+                },
+                {
+                    "type": "erp_image",
+                    "dataset": "epo",
+                    "channels": ["Pz"],
+                    "unit": "deciles",
+                    "bottom_erp": False,
+                    "show_ylabel": False,
+                    "row": 1,
+                    "col": 1,
+                },
             ],
         }
         p4_rec = brain_plot.compose_figure(p4_spec, base_dir=td)
@@ -221,20 +265,72 @@ def run_tests():
             "layout": {"rows": 2, "cols": 2},
             "datasets": {"epo": {"path": str(epo_path)}},
             "panels": [
-                {"type": "erp_image", "dataset": "epo", "channels": ["Cz"], "unit": "trials",
-                 "smooth_sigma": 6.0, "max_display_rows": 80, "bottom_erp": False, "scale_group": "p5_cz",
-                 "show_colorbar": False, "show_xlabel": False, "hide_yticks": True,
-                 "ylabel": "Central (Cz)", "title": "All Trials (n=192)", "row": 0, "col": 0},
-                {"type": "erp_image", "dataset": "epo", "channels": ["Cz"], "query": "rt_ms < 500", "unit": "trials",
-                 "smooth_sigma": 4.0, "max_display_rows": 80, "bottom_erp": False, "scale_group": "p5_cz",
-                 "show_colorbar": True, "show_xlabel": False, "show_ylabel": False, "hide_yticks": True,
-                 "title": "Fast Subset (RT < 500 ms)", "row": 0, "col": 1},
-                {"type": "erp_image", "dataset": "epo", "channels": ["Pz"], "unit": "trials",
-                 "smooth_sigma": 6.0, "max_display_rows": 80, "bottom_erp": False, "scale_group": "p5_pz",
-                 "show_colorbar": False, "hide_yticks": True, "ylabel": "Parietal (Pz)", "row": 1, "col": 0},
-                {"type": "erp_image", "dataset": "epo", "channels": ["Pz"], "query": "rt_ms < 500", "unit": "trials",
-                 "smooth_sigma": 4.0, "max_display_rows": 80, "bottom_erp": False, "scale_group": "p5_pz",
-                 "show_colorbar": True, "show_ylabel": False, "hide_yticks": True, "row": 1, "col": 1},
+                {
+                    "type": "erp_image",
+                    "dataset": "epo",
+                    "channels": ["Cz"],
+                    "unit": "trials",
+                    "smooth_sigma": 6.0,
+                    "max_display_rows": 80,
+                    "bottom_erp": False,
+                    "scale_group": "p5_cz",
+                    "show_colorbar": False,
+                    "show_xlabel": False,
+                    "hide_yticks": True,
+                    "ylabel": "Central (Cz)",
+                    "title": "All Trials (n=192)",
+                    "row": 0,
+                    "col": 0,
+                },
+                {
+                    "type": "erp_image",
+                    "dataset": "epo",
+                    "channels": ["Cz"],
+                    "query": "rt_ms < 500",
+                    "unit": "trials",
+                    "smooth_sigma": 4.0,
+                    "max_display_rows": 80,
+                    "bottom_erp": False,
+                    "scale_group": "p5_cz",
+                    "show_colorbar": True,
+                    "show_xlabel": False,
+                    "show_ylabel": False,
+                    "hide_yticks": True,
+                    "title": "Fast Subset (RT < 500 ms)",
+                    "row": 0,
+                    "col": 1,
+                },
+                {
+                    "type": "erp_image",
+                    "dataset": "epo",
+                    "channels": ["Pz"],
+                    "unit": "trials",
+                    "smooth_sigma": 6.0,
+                    "max_display_rows": 80,
+                    "bottom_erp": False,
+                    "scale_group": "p5_pz",
+                    "show_colorbar": False,
+                    "hide_yticks": True,
+                    "ylabel": "Parietal (Pz)",
+                    "row": 1,
+                    "col": 0,
+                },
+                {
+                    "type": "erp_image",
+                    "dataset": "epo",
+                    "channels": ["Pz"],
+                    "query": "rt_ms < 500",
+                    "unit": "trials",
+                    "smooth_sigma": 4.0,
+                    "max_display_rows": 80,
+                    "bottom_erp": False,
+                    "scale_group": "p5_pz",
+                    "show_colorbar": True,
+                    "show_ylabel": False,
+                    "hide_yticks": True,
+                    "row": 1,
+                    "col": 1,
+                },
             ],
         }
         p5_rec = brain_plot.compose_figure(p5_spec, base_dir=td)
@@ -249,9 +345,8 @@ def run_tests():
         rng_rl = np.random.default_rng(7)
         for i in range(len(epo_resp)):
             for c_idx in range(data_rl.shape[1]):
-                data_rl[i, c_idx] = (
-                    12e-6 * np.exp(-0.5 * ((epo_resp.times - (-0.06)) / 0.05) ** 2)
-                    + rng_rl.normal(0.0, 1.8e-6, size=len(epo_resp.times))
+                data_rl[i, c_idx] = 12e-6 * np.exp(-0.5 * ((epo_resp.times - (-0.06)) / 0.05) ** 2) + rng_rl.normal(
+                    0.0, 1.8e-6, size=len(epo_resp.times)
                 )
         epo_resp._data = data_rl
         epo_resp.save(resp_path, overwrite=True, verbose="error")
@@ -269,24 +364,79 @@ def run_tests():
             "layout": {"rows": 2, "cols": 2},
             "datasets": {"stim": {"path": str(epo_path)}, "resp": {"path": str(resp_path)}},
             "panels": [
-                {"type": "erp_image", "dataset": "stim", "channels": ["Cz"], "unit": "trials",
-                 "xlim_ms": [0, 700], "smooth_sigma": 6.0, "max_display_rows": 80, "bottom_erp": False,
-                 "scale_group": "p6_cz", "show_colorbar": False, "show_xlabel": False, "hide_yticks": True,
-                 "ylabel": "Central (Cz)", "title": "Stimulus-locked (0–700 ms)", "row": 0, "col": 0},
-                {"type": "erp_image", "dataset": "resp", "channels": ["Cz"], "unit": "trials",
-                 "xlim_ms": [-300, 400], "smooth_sigma": 6.0, "max_display_rows": 80, "bottom_erp": False,
-                 "show_rt_curve": False, "zero_line_halo": True, "scale_group": "p6_cz",
-                 "show_colorbar": True, "show_xlabel": False, "show_ylabel": False, "hide_yticks": True,
-                 "title": "Response-locked (−300–400 ms)", "row": 0, "col": 1},
-                {"type": "erp_image", "dataset": "stim", "channels": ["Pz"], "unit": "trials",
-                 "xlim_ms": [0, 700], "smooth_sigma": 6.0, "max_display_rows": 80, "bottom_erp": False,
-                 "scale_group": "p6_pz", "show_colorbar": False, "hide_yticks": True,
-                 "ylabel": "Parietal (Pz)", "row": 1, "col": 0},
-                {"type": "erp_image", "dataset": "resp", "channels": ["Pz"], "unit": "trials",
-                 "xlim_ms": [-300, 400], "smooth_sigma": 6.0, "max_display_rows": 80, "bottom_erp": False,
-                 "show_rt_curve": False, "zero_line_halo": True, "scale_group": "p6_pz",
-                 "show_colorbar": True, "show_ylabel": False, "hide_yticks": True,
-                 "xlabel": "Time relative to response (ms)", "row": 1, "col": 1},
+                {
+                    "type": "erp_image",
+                    "dataset": "stim",
+                    "channels": ["Cz"],
+                    "unit": "trials",
+                    "xlim_ms": [0, 700],
+                    "smooth_sigma": 6.0,
+                    "max_display_rows": 80,
+                    "bottom_erp": False,
+                    "scale_group": "p6_cz",
+                    "show_colorbar": False,
+                    "show_xlabel": False,
+                    "hide_yticks": True,
+                    "ylabel": "Central (Cz)",
+                    "title": "Stimulus-locked (0–700 ms)",
+                    "row": 0,
+                    "col": 0,
+                },
+                {
+                    "type": "erp_image",
+                    "dataset": "resp",
+                    "channels": ["Cz"],
+                    "unit": "trials",
+                    "xlim_ms": [-300, 400],
+                    "smooth_sigma": 6.0,
+                    "max_display_rows": 80,
+                    "bottom_erp": False,
+                    "show_rt_curve": False,
+                    "zero_line_halo": True,
+                    "scale_group": "p6_cz",
+                    "show_colorbar": True,
+                    "show_xlabel": False,
+                    "show_ylabel": False,
+                    "hide_yticks": True,
+                    "title": "Response-locked (−300–400 ms)",
+                    "row": 0,
+                    "col": 1,
+                },
+                {
+                    "type": "erp_image",
+                    "dataset": "stim",
+                    "channels": ["Pz"],
+                    "unit": "trials",
+                    "xlim_ms": [0, 700],
+                    "smooth_sigma": 6.0,
+                    "max_display_rows": 80,
+                    "bottom_erp": False,
+                    "scale_group": "p6_pz",
+                    "show_colorbar": False,
+                    "hide_yticks": True,
+                    "ylabel": "Parietal (Pz)",
+                    "row": 1,
+                    "col": 0,
+                },
+                {
+                    "type": "erp_image",
+                    "dataset": "resp",
+                    "channels": ["Pz"],
+                    "unit": "trials",
+                    "xlim_ms": [-300, 400],
+                    "smooth_sigma": 6.0,
+                    "max_display_rows": 80,
+                    "bottom_erp": False,
+                    "show_rt_curve": False,
+                    "zero_line_halo": True,
+                    "scale_group": "p6_pz",
+                    "show_colorbar": True,
+                    "show_ylabel": False,
+                    "hide_yticks": True,
+                    "xlabel": "Time relative to response (ms)",
+                    "row": 1,
+                    "col": 1,
+                },
             ],
         }
         p6_rec = brain_plot.compose_figure(p6_spec, base_dir=td)

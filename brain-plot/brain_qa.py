@@ -1,11 +1,11 @@
 """Structured QA checks, exported artifact verification, and presentation-only auto-repair for brain-plot."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, asdict
 from pathlib import Path
 import re
 import matplotlib.transforms as mtransforms
-import numpy as np
 
 from brain_style import get_preset, MM
 
@@ -59,8 +59,13 @@ def _visible_texts(fig):
     return uniq
 
 
-def evaluate_figure(fig, spec: dict | None = None, preset_name: str = "brain-paper",
-                    png_path: Path | None = None, svg_path: Path | None = None) -> dict:
+def evaluate_figure(
+    fig,
+    spec: dict | None = None,
+    preset_name: str = "brain-paper",
+    png_path: Path | None = None,
+    svg_path: Path | None = None,
+) -> dict:
     """Run geometric, artifact, and provenance QA checks on a rendered figure."""
     spec = spec or {}
     preset = get_preset(preset_name)
@@ -82,18 +87,29 @@ def evaluate_figure(fig, spec: dict | None = None, preset_name: str = "brain-pap
         boxes.append((t.get_text().strip()[:32], bb, t, owner))
 
     if clipped:
-        checks.append(QACheck(
-            check_id="canvas_clip", panel_id="figure", severity="FAIL",
-            observed=f"{len(clipped)} clipped text(s): {clipped[:3]}",
-            expected="all text inside figure canvas",
-            fix="widen margins or wrap long labels", status="needs_fix",
-        ))
+        checks.append(
+            QACheck(
+                check_id="canvas_clip",
+                panel_id="figure",
+                severity="FAIL",
+                observed=f"{len(clipped)} clipped text(s): {clipped[:3]}",
+                expected="all text inside figure canvas",
+                fix="widen margins or wrap long labels",
+                status="needs_fix",
+            )
+        )
     else:
-        checks.append(QACheck(
-            check_id="canvas_clip", panel_id="figure", severity="PASS",
-            observed="0 clipped texts", expected="0 clipped texts",
-            fix="none", status="ok",
-        ))
+        checks.append(
+            QACheck(
+                check_id="canvas_clip",
+                panel_id="figure",
+                severity="PASS",
+                observed="0 clipped texts",
+                expected="0 clipped texts",
+                fix="none",
+                status="ok",
+            )
+        )
 
     overlaps = []
     for i in range(len(boxes)):
@@ -110,89 +126,143 @@ def evaluate_figure(fig, spec: dict | None = None, preset_name: str = "brain-pap
                         continue
                 overlaps.append(f"{name_a!r} <-> {name_b!r}")
     if overlaps:
-        checks.append(QACheck(
-            check_id="text_overlap", panel_id="figure", severity="FAIL",
-            observed=f"{len(overlaps)} overlap(s): {overlaps[:3]}",
-            expected="0 text overlaps",
-            fix="increase wspace/hspace, wrap titles, or relocate legend", status="needs_fix",
-        ))
+        checks.append(
+            QACheck(
+                check_id="text_overlap",
+                panel_id="figure",
+                severity="FAIL",
+                observed=f"{len(overlaps)} overlap(s): {overlaps[:3]}",
+                expected="0 text overlaps",
+                fix="increase wspace/hspace, wrap titles, or relocate legend",
+                status="needs_fix",
+            )
+        )
     else:
-        checks.append(QACheck(
-            check_id="text_overlap", panel_id="figure", severity="PASS",
-            observed="0 text overlaps", expected="0 text overlaps",
-            fix="none", status="ok",
-        ))
+        checks.append(
+            QACheck(
+                check_id="text_overlap",
+                panel_id="figure",
+                severity="PASS",
+                observed="0 text overlaps",
+                expected="0 text overlaps",
+                fix="none",
+                status="ok",
+            )
+        )
 
     # 2. Physical size & SVG editable text verification (if artifacts already written)
     w_mm = float(spec.get("width_mm", fig.get_figwidth() / MM))
     h_mm = float(spec.get("height_mm", fig.get_figheight() / MM))
     if h_mm > preset["max_height_mm"] + 0.5:
-        checks.append(QACheck(
-            check_id="canvas_height_limit", panel_id="figure", severity="WARN",
-            observed=f"{h_mm:.1f} mm",
-            expected=f"<= {preset['max_height_mm']:.1f} mm ({preset_name})",
-            fix="split into multiple figures or reduce rows", status="needs_fix",
-        ))
+        checks.append(
+            QACheck(
+                check_id="canvas_height_limit",
+                panel_id="figure",
+                severity="WARN",
+                observed=f"{h_mm:.1f} mm",
+                expected=f"<= {preset['max_height_mm']:.1f} mm ({preset_name})",
+                fix="split into multiple figures or reduce rows",
+                status="needs_fix",
+            )
+        )
     if png_path is not None:
         if not Path(png_path).exists():
-            checks.append(QACheck(
-                check_id="physical_png_size", panel_id="export", severity="FAIL",
-                observed=f"missing {png_path}", expected="exported PNG file",
-                fix="save PNG before running artifact QA", status="needs_fix",
-            ))
+            checks.append(
+                QACheck(
+                    check_id="physical_png_size",
+                    panel_id="export",
+                    severity="FAIL",
+                    observed=f"missing {png_path}",
+                    expected="exported PNG file",
+                    fix="save PNG before running artifact QA",
+                    status="needs_fix",
+                )
+            )
         else:
             import matplotlib.image as mpimg
+
             arr = mpimg.imread(png_path)
             exp_w = round(w_mm * MM * fig.dpi)
             exp_h = round(h_mm * MM * fig.dpi)
             obs_h, obs_w = arr.shape[0], arr.shape[1]
             if abs(obs_w - exp_w) > 4 or abs(obs_h - exp_h) > 4:
-                checks.append(QACheck(
-                    check_id="physical_png_size", panel_id="export", severity="WARN",
-                    observed=f"{obs_w}x{obs_h} px", expected=f"~{exp_w}x{exp_h} px ({w_mm:.1f}x{h_mm:.1f} mm @ {fig.dpi} dpi)",
-                    fix="check savefig bbox_inches=None", status="needs_fix",
-                ))
+                checks.append(
+                    QACheck(
+                        check_id="physical_png_size",
+                        panel_id="export",
+                        severity="WARN",
+                        observed=f"{obs_w}x{obs_h} px",
+                        expected=f"~{exp_w}x{exp_h} px ({w_mm:.1f}x{h_mm:.1f} mm @ {fig.dpi} dpi)",
+                        fix="check savefig bbox_inches=None",
+                        status="needs_fix",
+                    )
+                )
             else:
-                checks.append(QACheck(
-                    check_id="physical_png_size", panel_id="export", severity="PASS",
-                    observed=f"{obs_w}x{obs_h} px", expected=f"~{exp_w}x{exp_h} px",
-                    fix="none", status="ok",
-                ))
+                checks.append(
+                    QACheck(
+                        check_id="physical_png_size",
+                        panel_id="export",
+                        severity="PASS",
+                        observed=f"{obs_w}x{obs_h} px",
+                        expected=f"~{exp_w}x{exp_h} px",
+                        fix="none",
+                        status="ok",
+                    )
+                )
     if svg_path is not None:
         if not Path(svg_path).exists():
-            checks.append(QACheck(
-                check_id="svg_editable_text", panel_id="export", severity="FAIL",
-                observed=f"missing {svg_path}", expected="exported SVG file",
-                fix="save SVG before running artifact QA", status="needs_fix",
-            ))
+            checks.append(
+                QACheck(
+                    check_id="svg_editable_text",
+                    panel_id="export",
+                    severity="FAIL",
+                    observed=f"missing {svg_path}",
+                    expected="exported SVG file",
+                    fix="save SVG before running artifact QA",
+                    status="needs_fix",
+                )
+            )
         else:
             svg_txt = Path(svg_path).read_text(encoding="utf8", errors="ignore")
             has_text = bool(re.search(r"<text\b", svg_txt))
-            checks.append(QACheck(
-                check_id="svg_editable_text", panel_id="export",
-                severity="PASS" if has_text else "WARN",
-                observed="editable <text> present" if has_text else "no <text> elements found",
-                expected="editable SVG text (svg.fonttype='none')",
-                fix="none" if has_text else "set svg.fonttype='none'",
-                status="ok" if has_text else "needs_fix",
-            ))
+            checks.append(
+                QACheck(
+                    check_id="svg_editable_text",
+                    panel_id="export",
+                    severity="PASS" if has_text else "WARN",
+                    observed="editable <text> present" if has_text else "no <text> elements found",
+                    expected="editable SVG text (svg.fonttype='none')",
+                    fix="none" if has_text else "set svg.fonttype='none'",
+                    status="ok" if has_text else "needs_fix",
+                )
+            )
 
     # 3. Provenance / scientific metadata check (advisory WARN if omitted)
     missing_prov = [k for k in ("claim", "time_locked_to") if not spec.get(k)]
     if missing_prov:
-        checks.append(QACheck(
-            check_id="provenance_metadata", panel_id="caption", severity="WARN",
-            observed=f"missing {missing_prov}",
-            expected="claim & time_locked_to documented when applicable",
-            fix="add claim / time_locked_to to spec for complete caption",
-            status="ok",
-        ))
+        checks.append(
+            QACheck(
+                check_id="provenance_metadata",
+                panel_id="caption",
+                severity="WARN",
+                observed=f"missing {missing_prov}",
+                expected="claim & time_locked_to documented when applicable",
+                fix="add claim / time_locked_to to spec for complete caption",
+                status="ok",
+            )
+        )
     else:
-        checks.append(QACheck(
-            check_id="provenance_metadata", panel_id="caption", severity="PASS",
-            observed="claim and time_locked_to present", expected="present",
-            fix="none", status="ok",
-        ))
+        checks.append(
+            QACheck(
+                check_id="provenance_metadata",
+                panel_id="caption",
+                severity="PASS",
+                observed="claim and time_locked_to present",
+                expected="present",
+                fix="none",
+                status="ok",
+            )
+        )
 
     n_fail = sum(1 for c in checks if c.severity == "FAIL")
     n_warn = sum(1 for c in checks if c.severity == "WARN")
@@ -214,6 +284,7 @@ def auto_repair_layout(render_fn, spec: dict, preset_name: str = "brain-paper", 
     for rnd in range(max_rounds):
         if fig is not None:
             import matplotlib.pyplot as plt
+
             plt.close(fig)
         fig = render_fn(overrides)
         qa = evaluate_figure(fig, spec=spec, preset_name=preset_name)

@@ -8,13 +8,17 @@ from ._house import LANCET, STYLE as HOUSE_STYLE
 
 _LANCET = tuple(LANCET)
 _CONTRAST = ("#1C2637", "#0069A6", "#B04613", "#087658", "#8A427A", "#785600", "#45678A")
-_PALETTES = {"lancet": _LANCET, "contrast": _CONTRAST,
-             "okabe_ito": ("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#000000")}
+_PALETTES = {
+    "lancet": _LANCET,
+    "contrast": _CONTRAST,
+    "okabe_ito": ("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#000000"),
+}
 
 
 @dataclass(frozen=True)
 class Style:
     """Immutable rendering parameters used by the in-memory API."""
+
     name: str
     colors: tuple
     linewidth: float
@@ -25,8 +29,9 @@ class Style:
 
 
 _PRESETS = {
-    "brain-paper": Style("brain-paper", _LANCET, HOUSE_STYLE["lines.linewidth"],
-                         HOUSE_STYLE["font.size"], "black", False),
+    "brain-paper": Style(
+        "brain-paper", _LANCET, HOUSE_STYLE["lines.linewidth"], HOUSE_STYLE["font.size"], "black", False
+    ),
     "brain-editorial": Style("brain-editorial", _LANCET, 1.0, 8.0, "#203043", False),
     "brain-accessible": Style("brain-accessible", _CONTRAST, 1.2, 8.0, "#171b21", False, True),
     "brain-talk": Style("brain-talk", _LANCET, 2.2, 11.0, "#171b21", False),
@@ -52,6 +57,7 @@ def resolve_style(style=None, palette=None):
         return base
     from dataclasses import replace
     from matplotlib.colors import is_color_like
+
     if isinstance(palette, str):
         try:
             colors = _PALETTES[palette]
@@ -113,6 +119,7 @@ def house_context(style=None, *, palette=None):
     Restores both rcParams and brainplot's active ContextVar on exit.
     """
     import matplotlib as mpl
+
     active = resolve_style(style, palette)
     token = _current.set(active)
     old_rc = mpl.rcParams.copy()

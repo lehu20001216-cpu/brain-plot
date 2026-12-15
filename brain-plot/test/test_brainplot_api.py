@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import matplotlib
 
-matplotlib.use("svg")   # Backend must remain unchanged, including on Matplotlib 3.8.
+matplotlib.use("svg")  # Backend must remain unchanged, including on Matplotlib 3.8.
 import matplotlib.pyplot as plt
 
 import brainplot as bp
@@ -41,9 +41,14 @@ class BrainplotAPITest(unittest.TestCase):
             ax.plot([0, 1], [1, 2])
             try:
                 with plt.rc_context({"font.size": 19}):
-                    for spec, match in [(bad, "JSONDecodeError"), (bad.with_name("missing.json"), "FileNotFoundError"),
-                                        (nonobject, "JSON object"), ({"data": folder}, "conditions"),
-                                        (None, "JSON path"), ([], "JSON path")]:
+                    for spec, match in [
+                        (bad, "JSONDecodeError"),
+                        (bad.with_name("missing.json"), "FileNotFoundError"),
+                        (nonobject, "JSON object"),
+                        ({"data": folder}, "conditions"),
+                        (None, "JSON path"),
+                        ([], "JSON path"),
+                    ]:
                         with self.subTest(spec=spec), self.assertRaisesRegex(bp.BrainPlotError, match):
                             bp.erp(spec, show=False)
                     self.assertTrue(plt.fignum_exists(fig.number))
@@ -93,8 +98,10 @@ class BrainplotAPITest(unittest.TestCase):
             table = root / "scores.csv"
             table.write_text("x,y\n1,2\n2,4\n3,3\n4,6\n", encoding="utf-8")
             spec = root / "compose.json"
-            spec.write_text(json.dumps({"panels": [{"type": "stats_scatter", "x": "x", "y": "y",
-                                                   "data": "scores.csv"}]}), encoding="utf-8")
+            spec.write_text(
+                json.dumps({"panels": [{"type": "stats_scatter", "x": "x", "y": "y", "data": "scores.csv"}]}),
+                encoding="utf-8",
+            )
             plt.switch_backend("agg")
             fig, ax = plt.subplots()
             ax.plot([0, 1], [1, 2])

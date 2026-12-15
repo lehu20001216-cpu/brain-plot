@@ -1,4 +1,5 @@
 """Content-bound receipts written by a figure producer, consumed by deck manifests."""
+
 import hashlib
 import json
 from pathlib import Path

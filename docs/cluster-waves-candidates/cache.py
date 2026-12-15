@@ -1,11 +1,17 @@
 """Cache per-subject cluster-ROI waveforms (GN test 01, clusters 8 and 9) and the pooled uv difference for prototyping."""
-import sys, json
+
+import sys
+import json
 from pathlib import Path
-import numpy as np, mne
+import numpy as np
+import mne
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "brain-plot"))
 import cluster_plot as cp
+
 spec = json.load(open(Path(__file__).resolve().parents[1] / "cluster-before-after" / "spec_gn.json"))
-run = cp.read_run(spec); run_dir = Path(spec["data"])
+run = cp.read_run(spec)
+run_dir = Path(spec["data"])
 t = run["tests"][0]
 rows, root = cp.read_manifest(run_dir)
 keep = [c for c in t["clusters"] if c["cluster_id"] in (8, 9)]
@@ -21,6 +27,7 @@ for g, cond in sorted({(r["group"], r["condition"]) for r in rows}):
     for cid, v in acc.items():
         out[f"{cid}|{g}|{cond}"] = np.array(v)
 uv, n, info = cp.diff_uv(run, t, run_dir)
-out["times"] = times; out["uv"] = uv
+out["times"] = times
+out["uv"] = uv
 np.savez("roi_cache.npz", **out)
 print({k: v.shape for k, v in out.items() if k != "uv"})

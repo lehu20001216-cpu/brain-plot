@@ -8,6 +8,7 @@ Supports six encodings over subject-level window topomap matrices (n_subj, n_ch)
   - bounds:             Mean / Mean - k*SE / Mean + k*SE triplet with sensor-first arithmetic
   - hops:               spatially-correlated whole-map nonparametric bootstrap (GIF/MP4 + static grid)
 """
+
 from __future__ import annotations
 
 import math
@@ -16,9 +17,7 @@ from pathlib import Path
 import matplotlib
 import matplotlib.animation as animation
 import matplotlib.pyplot as plt
-from matplotlib.collections import LineCollection
 from matplotlib.gridspec import GridSpec
-from matplotlib.patches import Rectangle
 import numpy as np
 from scipy import stats as scipy_stats
 
@@ -50,16 +49,20 @@ UNCERTAINTY_KEYS = {
 }
 
 CVD = {
-    "deutan": np.array([
-        [0.367322, 0.860646, -0.227968],
-        [0.280085, 0.672501, 0.047413],
-        [-0.011820, 0.042940, 0.968881],
-    ]),
-    "protan": np.array([
-        [0.152286, 1.052583, -0.204868],
-        [0.114503, 0.786281, 0.099216],
-        [-0.003882, -0.048116, 1.051998],
-    ]),
+    "deutan": np.array(
+        [
+            [0.367322, 0.860646, -0.227968],
+            [0.280085, 0.672501, 0.047413],
+            [-0.011820, 0.042940, 0.968881],
+        ]
+    ),
+    "protan": np.array(
+        [
+            [0.152286, 1.052583, -0.204868],
+            [0.114503, 0.786281, 0.099216],
+            [-0.003882, -0.048116, 1.051998],
+        ]
+    ),
 }
 
 
@@ -105,7 +108,9 @@ def validate_uncertainty_spec(spec: dict, die_fn) -> dict | None:
 
     if "k" in raw:
         if enc != "bounds" or metric != "sem":
-            die_fn("uncertainty.k is only supported with encoding 'bounds' and metric 'sem' (do not mix SE and CI95/SD)")
+            die_fn(
+                "uncertainty.k is only supported with encoding 'bounds' and metric 'sem' (do not mix SE and CI95/SD)"
+            )
         k = raw["k"]
         if not _is_num(k) or float(k) <= 0:
             die_fn("uncertainty.k must be a finite positive number")
@@ -306,7 +311,7 @@ def _oklab_to_linear_raw(lab: np.ndarray) -> np.ndarray:
     l_ = L + 0.3963377774 * A + 0.2158037573 * B
     m_ = L - 0.1055613458 * A - 0.0638541728 * B
     s_ = L - 0.0894841775 * A - 1.2914855480 * B
-    l, m, s = l_ ** 3, m_ ** 3, s_ ** 3
+    l, m, s = l_**3, m_**3, s_**3
     r = +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
     g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
     b = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
@@ -354,9 +359,8 @@ def eval_bivariate_palette(t_v: np.ndarray, t_u: np.ndarray, mode: str) -> np.nd
         c01 = _hex_to_oklab("#c232a8")  # high V, low U: magenta
         c10 = _hex_to_oklab("#5ae056")  # low V, high U: bright green
         c11 = _hex_to_oklab("#f77f34")  # high V, high U: coral orange
-        bilin = (
-            (1.0 - tu)[..., None] * ((1.0 - tv)[..., None] * c00 + tv[..., None] * c01)
-            + tu[..., None] * ((1.0 - tv)[..., None] * c10 + tv[..., None] * c11)
+        bilin = (1.0 - tu)[..., None] * ((1.0 - tv)[..., None] * c00 + tv[..., None] * c01) + tu[..., None] * (
+            (1.0 - tv)[..., None] * c10 + tv[..., None] * c11
         )
         # Mild lightness/chroma lift toward white near the center (tv=0.5, tu=0.5)
         w_center = np.exp(-((tv - 0.5) ** 2 + (tu - 0.5) ** 2) / 0.14)
@@ -365,9 +369,9 @@ def eval_bivariate_palette(t_v: np.ndarray, t_u: np.ndarray, mode: str) -> np.nd
         return _oklab_to_srgb_gamut_mapped(lab)
 
     if mode == "bivariate_range":
-        neg = _hex_to_oklab("#2166ac")   # -v: saturated blue
-        mid = _hex_to_oklab("#f7f5e8")   # 0:  warm cream
-        pos = _hex_to_oklab("#d94826")   # +v: saturated red-orange
+        neg = _hex_to_oklab("#2166ac")  # -v: saturated blue
+        mid = _hex_to_oklab("#f7f5e8")  # 0:  warm cream
+        pos = _hex_to_oklab("#d94826")  # +v: saturated red-orange
         left = np.where(
             (tv < 0.5)[..., None],
             (1.0 - 2.0 * tv)[..., None] * neg + (2.0 * tv)[..., None] * mid,
@@ -393,15 +397,19 @@ def build_bivariate_lut_grid(mode: str, bins: int) -> np.ndarray:
 
 
 def _cielab_from_linear(lin: np.ndarray) -> np.ndarray:
-    m = np.array([
-        [0.4124, 0.3576, 0.1805],
-        [0.2126, 0.7152, 0.0722],
-        [0.0193, 0.1192, 0.9505],
-    ])
+    m = np.array(
+        [
+            [0.4124, 0.3576, 0.1805],
+            [0.2126, 0.7152, 0.0722],
+            [0.0193, 0.1192, 0.9505],
+        ]
+    )
     xyz = lin @ m.T
     f = xyz / np.array([0.95047, 1.0, 1.08883])
     f = np.where(f > 0.008856, np.cbrt(np.maximum(f, 0.0)), 7.787 * f + 16.0 / 116.0)
-    return np.stack([116.0 * f[..., 1] - 16.0, 500.0 * (f[..., 0] - f[..., 1]), 200.0 * (f[..., 1] - f[..., 2])], axis=-1)
+    return np.stack(
+        [116.0 * f[..., 1] - 16.0, 500.0 * (f[..., 0] - f[..., 1]), 200.0 * (f[..., 1] - f[..., 2])], axis=-1
+    )
 
 
 def audit_2d_palette(rgb_grid: np.ndarray, support_mask: np.ndarray) -> dict:
@@ -415,10 +423,7 @@ def audit_2d_palette(rgb_grid: np.ndarray, support_mask: np.ndarray) -> dict:
         val_steps = np.linalg.norm(lab[:, 1:, :] - lab[:, :-1, :], axis=-1)
         unc_steps = np.linalg.norm(lab[1:, :, :] - lab[:-1, :, :], axis=-1)
         corners = [lab[0, 0], lab[0, -1], lab[-1, 0], lab[-1, -1]]
-        corner_de = [
-            float(np.linalg.norm(corners[i] - corners[j]))
-            for i in range(4) for j in range(i + 1, 4)
-        ]
+        corner_de = [float(np.linalg.norm(corners[i] - corners[j])) for i in range(4) for j in range(i + 1, 4)]
         sup_labs = lab[support_mask]
         if len(sup_labs) >= 2:
             diffs = sup_labs[:, None, :] - sup_labs[None, :, :]
@@ -481,10 +486,7 @@ def bootstrap_whole_map_samples(
         g = l if overlay == "groups" else p
         group_counts.setdefault(g, mat.shape[0])
     # Draw in sorted group order for deterministic reproducibility
-    draw_indices = {
-        g: rng.integers(0, group_counts[g], size=(n_boot, group_counts[g]))
-        for g in groups
-    }
+    draw_indices = {g: rng.integers(0, group_counts[g], size=(n_boot, group_counts[g])) for g in groups}
     frames = {key: np.empty((n_boot, mat.shape[1]), dtype=float) for key, mat in subj_mats.items()}
     for (p, l), mat in subj_mats.items():
         g = l if overlay == "groups" else p
@@ -580,11 +582,13 @@ def _draw_unc_map(ax, u_vec, info, sphere, u_lim, *, is_legacy=False):
 
 def _sensor_coords_2d(info, sphere):
     from mne.channels.layout import _find_topomap_coords
+
     return _find_topomap_coords(info, picks=np.arange(len(info.ch_names)), sphere=sphere)
 
 
-def _marker_diameters_pt(u_vec: np.ndarray, u_lo: float, u_hi: float, pos: np.ndarray,
-                         sphere, head_mm: float, cap_pt: float) -> tuple[np.ndarray, float, float, float]:
+def _marker_diameters_pt(
+    u_vec: np.ndarray, u_lo: float, u_hi: float, pos: np.ndarray, sphere, head_mm: float, cap_pt: float
+) -> tuple[np.ndarray, float, float, float]:
     """Compute bounded hollow-ring diameters in points with anti-occlusion cap."""
     # Convert 10th-percentile nearest-neighbor electrode spacing in head units to mm -> pt
     dmat = np.linalg.norm(pos[:, None, :] - pos[None, :, :], axis=-1)
@@ -625,12 +629,25 @@ def draw_topo_uncertainty(
     is_legacy = spec.get("style") == "legacy"
     cmap = spec.get("cmap", ERP_CMAP)
     W, H = canvas_size_fn(spec)
-    n, m = len(panels), len(lines)
 
     if enc == "hops":
         return _render_hops(
-            spec, comp, panels, lines, subj_topo, unc_cfg, info, sphere,
-            topo_block_fn, map_hspace_fn, W, H, cmap, is_legacy, out_path, slide,
+            spec,
+            comp,
+            panels,
+            lines,
+            subj_topo,
+            unc_cfg,
+            info,
+            sphere,
+            topo_block_fn,
+            map_hspace_fn,
+            W,
+            H,
+            cmap,
+            is_legacy,
+            out_path,
+            slide,
         )
 
     # Pre-scan sensor bounds
@@ -645,23 +662,84 @@ def draw_topo_uncertainty(
 
     if enc == "adjacent":
         return _render_adjacent(
-            spec, comp, panels, lines, mean_topo, unc_topo, unc_cfg, info, sphere,
-            topo_block_fn, map_hspace_fn, W, H, v_sensor, u_sensor_min, u_sensor_max, cmap, is_legacy,
+            spec,
+            comp,
+            panels,
+            lines,
+            mean_topo,
+            unc_topo,
+            unc_cfg,
+            info,
+            sphere,
+            topo_block_fn,
+            map_hspace_fn,
+            W,
+            H,
+            v_sensor,
+            u_sensor_min,
+            u_sensor_max,
+            cmap,
+            is_legacy,
         )
     if enc in ("bivariate_corners", "bivariate_range"):
         return _render_bivariate(
-            spec, comp, panels, lines, mean_topo, unc_topo, unc_cfg, info, sphere,
-            topo_block_fn, map_hspace_fn, W, H, v_sensor, u_sensor_min, u_sensor_max, is_legacy,
+            spec,
+            comp,
+            panels,
+            lines,
+            mean_topo,
+            unc_topo,
+            unc_cfg,
+            info,
+            sphere,
+            topo_block_fn,
+            map_hspace_fn,
+            W,
+            H,
+            v_sensor,
+            u_sensor_min,
+            u_sensor_max,
+            is_legacy,
         )
     if enc == "marker_size":
         return _render_marker_size(
-            spec, comp, panels, lines, mean_topo, unc_topo, unc_cfg, info, sphere,
-            topo_block_fn, map_hspace_fn, W, H, v_sensor, u_sensor_min, u_sensor_max, cmap, is_legacy,
+            spec,
+            comp,
+            panels,
+            lines,
+            mean_topo,
+            unc_topo,
+            unc_cfg,
+            info,
+            sphere,
+            topo_block_fn,
+            map_hspace_fn,
+            W,
+            H,
+            v_sensor,
+            u_sensor_min,
+            u_sensor_max,
+            cmap,
+            is_legacy,
         )
     if enc == "bounds":
         return _render_bounds(
-            spec, comp, panels, lines, mean_topo, unc_topo, unc_cfg, info, sphere,
-            topo_block_fn, map_hspace_fn, W, H, v_sensor, cmap, is_legacy,
+            spec,
+            comp,
+            panels,
+            lines,
+            mean_topo,
+            unc_topo,
+            unc_cfg,
+            info,
+            sphere,
+            topo_block_fn,
+            map_hspace_fn,
+            W,
+            H,
+            v_sensor,
+            cmap,
+            is_legacy,
         )
     raise ValueError(f"unsupported uncertainty encoding: {enc!r}")
 
@@ -693,8 +771,17 @@ def _finalize_panel_labels(fig, gs, r_i, plabel, comp, W, H):
     lab_ax.axis("off")
     lab_ax.set_xticks([])
     lab_ax.set_yticks([])
-    lab_ax.text(0.5, 0.5, plabel, rotation=90, ha="center", va="center", fontsize=7.5, fontweight="bold",
-                transform=lab_ax.transAxes)
+    lab_ax.text(
+        0.5,
+        0.5,
+        plabel,
+        rotation=90,
+        ha="center",
+        va="center",
+        fontsize=7.5,
+        fontweight="bold",
+        transform=lab_ax.transAxes,
+    )
     if r_i == 0:
         pos = gs[0, 1].get_position(fig)
         fig.text(
@@ -708,8 +795,24 @@ def _finalize_panel_labels(fig, gs, r_i, plabel, comp, W, H):
 
 
 def _render_adjacent(
-    spec, comp, panels, lines, mean_topo, unc_topo, unc_cfg, info, sphere,
-    topo_block_fn, map_hspace_fn, W, H, v_init, u_lo_init, u_hi_init, cmap, is_legacy,
+    spec,
+    comp,
+    panels,
+    lines,
+    mean_topo,
+    unc_topo,
+    unc_cfg,
+    info,
+    sphere,
+    topo_block_fn,
+    map_hspace_fn,
+    W,
+    H,
+    v_init,
+    u_lo_init,
+    u_hi_init,
+    cmap,
+    is_legacy,
 ):
     n, m = len(panels), len(lines)
     label_mm, top_mm, bottom_mm = 10.0, 16.5, 19.0
@@ -729,9 +832,7 @@ def _render_adjacent(
         last_im_v = last_im_u = None
         for r_i, (p, plabel) in enumerate(panels):
             cell_h_mm = gs[r_i, 1].get_position(fig).height * H
-            sub = gs[r_i, 1].subgridspec(
-                nrow_t, ncol_t, wspace=0.10, hspace=map_hspace_fn(cell_h_mm, nrow_t, 0.28)
-            )
+            sub = gs[r_i, 1].subgridspec(nrow_t, ncol_t, wspace=0.10, hspace=map_hspace_fn(cell_h_mm, nrow_t, 0.28))
             for j, (l, lab) in enumerate(lines):
                 pair = sub[j // ncol_t, j % ncol_t].subgridspec(1, 2, wspace=0.06)
                 ax_v = fig.add_subplot(pair[0, 0])
@@ -739,7 +840,9 @@ def _render_adjacent(
                 if j == 0:
                     _panel_letter(ax_v, r_i)
                 im_v, pv = _draw_mean_map(ax_v, mean_topo[p, l], info, sphere, v, cmap, levels, is_legacy=is_legacy)
-                im_u, umin, umax, cinfo = _draw_unc_map(ax_u, unc_topo[p, l], info, sphere, (u_lo, u_hi), is_legacy=is_legacy)
+                im_u, umin, umax, cinfo = _draw_unc_map(
+                    ax_u, unc_topo[p, l], info, sphere, (u_lo, u_hi), is_legacy=is_legacy
+                )
                 last_im_v, last_im_u = im_v, im_u
                 peak_v = max(peak_v, pv)
                 peak_u_min = min(peak_u_min, umin)
@@ -792,8 +895,23 @@ def _render_adjacent(
 
 
 def _render_bivariate(
-    spec, comp, panels, lines, mean_topo, unc_topo, unc_cfg, info, sphere,
-    topo_block_fn, map_hspace_fn, W, H, v_init, u_lo_init, u_hi_init, is_legacy,
+    spec,
+    comp,
+    panels,
+    lines,
+    mean_topo,
+    unc_topo,
+    unc_cfg,
+    info,
+    sphere,
+    topo_block_fn,
+    map_hspace_fn,
+    W,
+    H,
+    v_init,
+    u_lo_init,
+    u_hi_init,
+    is_legacy,
 ):
     enc = unc_cfg["encoding"]
     bins = unc_cfg["bins"]
@@ -836,9 +954,7 @@ def _render_bivariate(
     n_maps = 0
     for r_i, (p, plabel) in enumerate(panels):
         cell_h_mm = gs[r_i, 1].get_position(fig).height * H
-        sub = gs[r_i, 1].subgridspec(
-            nrow_t, ncol_t, wspace=0.06, hspace=map_hspace_fn(cell_h_mm, nrow_t, 0.3)
-        )
+        sub = gs[r_i, 1].subgridspec(nrow_t, ncol_t, wspace=0.06, hspace=map_hspace_fn(cell_h_mm, nrow_t, 0.3))
         for j, (l, lab) in enumerate(lines):
             tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
             if j == 0:
@@ -958,8 +1074,24 @@ def _render_bivariate(
 
 
 def _render_marker_size(
-    spec, comp, panels, lines, mean_topo, unc_topo, unc_cfg, info, sphere,
-    topo_block_fn, map_hspace_fn, W, H, v_init, u_lo_init, u_hi_init, cmap, is_legacy,
+    spec,
+    comp,
+    panels,
+    lines,
+    mean_topo,
+    unc_topo,
+    unc_cfg,
+    info,
+    sphere,
+    topo_block_fn,
+    map_hspace_fn,
+    W,
+    H,
+    v_init,
+    u_lo_init,
+    u_hi_init,
+    cmap,
+    is_legacy,
 ):
     n, m = len(panels), len(lines)
     label_mm, right_mm, top_mm, bottom_mm = 10.0, 5.0, 16.5, 17.0
@@ -979,15 +1111,21 @@ def _render_marker_size(
         head_mm = min(main_w / max(ncol_t, 1), avail_h / max(n * nrow_t, 1))
         for r_i, (p, plabel) in enumerate(panels):
             cell_h_mm = gs[r_i, 1].get_position(fig).height * H
-            sub = gs[r_i, 1].subgridspec(
-                nrow_t, ncol_t, wspace=0.06, hspace=map_hspace_fn(cell_h_mm, nrow_t, 0.3)
-            )
+            sub = gs[r_i, 1].subgridspec(nrow_t, ncol_t, wspace=0.06, hspace=map_hspace_fn(cell_h_mm, nrow_t, 0.3))
             for j, (l, lab) in enumerate(lines):
                 tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
                 if j == 0:
                     _panel_letter(tax, r_i)
-                im, pv = _draw_mean_map(ax=tax, vec=mean_topo[p, l], info=info, sphere=sphere,
-                                        v=v, cmap=cmap, levels=levels, is_legacy=is_legacy)
+                im, pv = _draw_mean_map(
+                    ax=tax,
+                    vec=mean_topo[p, l],
+                    info=info,
+                    sphere=sphere,
+                    v=v,
+                    cmap=cmap,
+                    levels=levels,
+                    is_legacy=is_legacy,
+                )
                 last_im = im
                 peak_v = max(peak_v, pv)
                 diams_pt, d_min_pt, d_max_pt, geom_cap_pt = _marker_diameters_pt(
@@ -997,7 +1135,7 @@ def _render_marker_size(
                 tax.scatter(
                     pos2d[:, 0],
                     pos2d[:, 1],
-                    s=diams_pt ** 2,
+                    s=diams_pt**2,
                     facecolors="none",
                     edgecolors="black",
                     linewidths=lws,
@@ -1031,7 +1169,7 @@ def _render_marker_size(
     ref_diams = d_min_pt + np.linspace(0.0, 1.0, 5) * (d_max_pt - d_min_pt)
     ref_lws = 0.7 + 0.8 * np.linspace(0.0, 1.0, 5)
     xs = np.linspace(0.28, 0.88, 5)
-    lax.scatter(xs, np.full(5, 0.5), s=ref_diams ** 2, facecolors="none", edgecolors="black", linewidths=ref_lws)
+    lax.scatter(xs, np.full(5, 0.5), s=ref_diams**2, facecolors="none", edgecolors="black", linewidths=ref_lws)
     for x0, val in zip(xs, ref_vals):
         lax.text(x0 + 0.025, 0.5, _fmt_num(float(val)), ha="left", va="center", fontsize=5.5)
 
@@ -1053,8 +1191,22 @@ def _render_marker_size(
 
 
 def _render_bounds(
-    spec, comp, panels, lines, mean_topo, unc_topo, unc_cfg, info, sphere,
-    topo_block_fn, map_hspace_fn, W, H, v_init, cmap, is_legacy,
+    spec,
+    comp,
+    panels,
+    lines,
+    mean_topo,
+    unc_topo,
+    unc_cfg,
+    info,
+    sphere,
+    topo_block_fn,
+    map_hspace_fn,
+    W,
+    H,
+    v_init,
+    cmap,
+    is_legacy,
 ):
     n, m = len(panels), len(lines)
     label_mm, right_mm, top_mm, bottom_mm = 10.0, 5.0, 16.5, 7.0
@@ -1079,9 +1231,7 @@ def _render_bounds(
         last_im = None
         for r_i, (p, plabel) in enumerate(panels):
             cell_h_mm = gs[r_i, 1].get_position(fig).height * H
-            sub = gs[r_i, 1].subgridspec(
-                nrow_t, ncol_t, wspace=0.08, hspace=map_hspace_fn(cell_h_mm, nrow_t, 0.32)
-            )
+            sub = gs[r_i, 1].subgridspec(nrow_t, ncol_t, wspace=0.08, hspace=map_hspace_fn(cell_h_mm, nrow_t, 0.32))
             for j, (l, lab) in enumerate(lines):
                 # 2 rows x 4 cols: top head spans middle columns [1:3], bottom-left [0:2], bottom-right [2:4]
                 tri = sub[j // ncol_t, j % ncol_t].subgridspec(2, 4, hspace=0.32, wspace=0.04)
@@ -1090,12 +1240,21 @@ def _render_bounds(
                 ax_hi = fig.add_subplot(tri[1, 2:4])
                 if j == 0:
                     pos_row = gs[r_i, 1].get_position(fig)
-                    fig.text(pos_row.x0, pos_row.y1, "abcdefghijklmnopqrstuvwxyz"[r_i % 26],
-                             fontsize=8, fontweight="bold", va="top", ha="right")
+                    fig.text(
+                        pos_row.x0,
+                        pos_row.y1,
+                        "abcdefghijklmnopqrstuvwxyz"[r_i % 26],
+                        fontsize=8,
+                        fontweight="bold",
+                        va="top",
+                        ha="right",
+                    )
                 m_vec, lo_vec, hi_vec = triplets[p, l]
-                for ax_t, vec, tlab in ((ax_m, m_vec, f"{lab} · {lbl_mean}" if m > 1 else lbl_mean),
-                                        (ax_lo, lo_vec, lbl_lo),
-                                        (ax_hi, hi_vec, lbl_hi)):
+                for ax_t, vec, tlab in (
+                    (ax_m, m_vec, f"{lab} · {lbl_mean}" if m > 1 else lbl_mean),
+                    (ax_lo, lo_vec, lbl_lo),
+                    (ax_hi, hi_vec, lbl_hi),
+                ):
                     im, pv = _draw_mean_map(ax_t, vec, info, sphere, v, cmap, levels, is_legacy=is_legacy)
                     last_im = im
                     peak_v = max(peak_v, pv)
@@ -1128,10 +1287,23 @@ def _render_bounds(
 
 
 def _render_hops(
-    spec, comp, panels, lines, subj_topo, unc_cfg, info, sphere,
-    topo_block_fn, map_hspace_fn, W, H, cmap, is_legacy, out_path, slide,
+    spec,
+    comp,
+    panels,
+    lines,
+    subj_topo,
+    unc_cfg,
+    info,
+    sphere,
+    topo_block_fn,
+    map_hspace_fn,
+    W,
+    H,
+    cmap,
+    is_legacy,
+    out_path,
+    slide,
 ):
-    groups = list({l if spec.get("overlay", "groups") == "groups" else p for p, _ in panels for l, _ in lines})
     # Preserve original deterministic group order from spec/data
     ordered_groups = []
     for p, _ in panels:
@@ -1184,9 +1356,7 @@ def _render_hops(
     last_im = None
     for r_i, (p, plabel) in enumerate(panels):
         cell_h_mm = gs[r_i, 1].get_position(fig).height * H
-        sub = gs[r_i, 1].subgridspec(
-            nrow_t, ncol_t, wspace=0.08, hspace=map_hspace_fn(cell_h_mm, nrow_t, 0.30)
-        )
+        sub = gs[r_i, 1].subgridspec(nrow_t, ncol_t, wspace=0.08, hspace=map_hspace_fn(cell_h_mm, nrow_t, 0.30))
         for j, (l, lab) in enumerate(lines):
             tgrid = sub[j // ncol_t, j % ncol_t].subgridspec(t_rows, t_cols, wspace=0.04, hspace=0.22)
             for k_i, b_idx in enumerate(thumb_idx):
@@ -1196,8 +1366,15 @@ def _render_hops(
                 im, _ = _draw_mean_map(tax, frames[p, l][b_idx], info, sphere, v, cmap, levels, is_legacy=is_legacy)
                 last_im = im
                 prefix = f"{lab} " if m > 1 else ""
-                tax.text(0.5, -0.04, f"{prefix}#{int(b_idx) + 1}", transform=tax.transAxes,
-                         ha="center", va="top", fontsize=5.2)
+                tax.text(
+                    0.5,
+                    -0.04,
+                    f"{prefix}#{int(b_idx) + 1}",
+                    transform=tax.transAxes,
+                    ha="center",
+                    va="top",
+                    fontsize=5.2,
+                )
                 n_maps += 1
         _finalize_panel_labels(fig, gs, r_i, plabel, comp, W, H)
 
@@ -1220,8 +1397,26 @@ def _render_hops(
     anim_files = []
     if out_path is not None:
         anim_files = _write_hops_animations(
-            comp, panels, lines, frames, info, sphere, v, cmap, levels,
-            topo_block_fn, map_hspace_fn, W, H, n_boot, fps, seed, unc_cfg, out_path, is_legacy, slide,
+            comp,
+            panels,
+            lines,
+            frames,
+            info,
+            sphere,
+            v,
+            cmap,
+            levels,
+            topo_block_fn,
+            map_hspace_fn,
+            W,
+            H,
+            n_boot,
+            fps,
+            seed,
+            unc_cfg,
+            out_path,
+            is_legacy,
+            slide,
         )
 
     extra = dict(
@@ -1243,8 +1438,26 @@ def _render_hops(
 
 
 def _write_hops_animations(
-    comp, panels, lines, frames, info, sphere, v, cmap, levels,
-    topo_block_fn, map_hspace_fn, W, H, n_boot, fps, seed, unc_cfg, out_path, is_legacy, slide,
+    comp,
+    panels,
+    lines,
+    frames,
+    info,
+    sphere,
+    v,
+    cmap,
+    levels,
+    topo_block_fn,
+    map_hspace_fn,
+    W,
+    H,
+    n_boot,
+    fps,
+    seed,
+    unc_cfg,
+    out_path,
+    is_legacy,
+    slide,
 ) -> list[Path]:
     n, m = len(panels), len(lines)
     label_mm, right_mm, top_mm, bottom_mm = 10.0, 5.0, 16.5, 9.0
@@ -1260,9 +1473,7 @@ def _write_hops_animations(
     last_im = None
     for r_i, (p, plabel) in enumerate(panels):
         cell_h_mm = gs[r_i, 1].get_position(fig).height * H
-        sub = gs[r_i, 1].subgridspec(
-            nrow_t, ncol_t, wspace=0.06, hspace=map_hspace_fn(cell_h_mm, nrow_t, 0.3)
-        )
+        sub = gs[r_i, 1].subgridspec(nrow_t, ncol_t, wspace=0.06, hspace=map_hspace_fn(cell_h_mm, nrow_t, 0.3))
         for j, (l, lab) in enumerate(lines):
             tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
             if j == 0:
@@ -1298,9 +1509,7 @@ def _write_hops_animations(
                 if pp == p and ll == lines[0][0]:
                     _panel_letter(tax, r_i)
                     break
-        footer.set_text(
-            f"HOPs: Subject-resampled mean maps; draw {frame_idx + 1}/{n_boot} (seed={seed})"
-        )
+        footer.set_text(f"HOPs: Subject-resampled mean maps; draw {frame_idx + 1}/{n_boot} (seed={seed})")
         return []
 
     ani = animation.FuncAnimation(fig, _update, frames=n_boot, interval=1000.0 / fps, blit=False)

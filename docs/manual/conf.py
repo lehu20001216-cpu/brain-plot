@@ -5,7 +5,6 @@ from pathlib import Path
 from docutils import nodes
 from sphinx_gallery.directives import imgsgnode
 
-from brainplot import __version__ as release
 
 project = "brain-plot"
 author = "brain-plot contributors"
@@ -56,8 +55,7 @@ def _pdf_gallery_images(app, doctree, docname):
         uri = str(Path(app.srcdir) / node["uri"].lstrip("/"))
         wide = any(k in node["uri"] for k in ("plot_03_", "plot_08_"))
         width = "183mm" if wide else "89mm"
-        node.replace_self(nodes.image(uri=uri, alt=node["alt"], width=width,
-                                      align="center", candidates={"*": uri}))
+        node.replace_self(nodes.image(uri=uri, alt=node["alt"], width=width, align="center", candidates={"*": uri}))
 
 
 def _pdf_docstrings(app, what, name, obj, options, lines):

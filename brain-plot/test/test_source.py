@@ -1,4 +1,5 @@
 """Fast tests for source_plot.py on synthetic data (target < 3 min)."""
+
 import json
 import sys
 import tempfile
@@ -6,7 +7,9 @@ from pathlib import Path
 
 import mne
 
-MONTAGE = "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"  # MNE ≥ 1.14 drops the old name
+MONTAGE = (
+    "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"
+)  # MNE ≥ 1.14 drops the old name
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -16,7 +19,9 @@ import source_plot as sp  # noqa: E402
 SUBJECTS_DIR = str(sp.default_subjects_dir())
 
 
-def make_synthetic_dataset(data_dir, fwd, src, st_label, info, sfreq=100.0, tmax_s=1.0, peak_s=0.3, lowpass=None, name="sub01"):
+def make_synthetic_dataset(
+    data_dir, fwd, src, st_label, info, sfreq=100.0, tmax_s=1.0, peak_s=0.3, lowpass=None, name="sub01"
+):
     info = info.copy()
     with info._unlock():
         info["sfreq"] = sfreq
@@ -26,7 +31,7 @@ def make_synthetic_dataset(data_dir, fwd, src, st_label, info, sfreq=100.0, tmax
     idx = np.where(np.isin(lh_v, st_label.vertices))[0][0]
 
     # Pulse at peak_s (250-350 ms) in left superior temporal gyrus
-    pulse = np.exp(-((times - peak_s) / 0.05) ** 2)
+    pulse = np.exp(-(((times - peak_s) / 0.05) ** 2))
     stc_data = np.zeros((len(lh_v) + len(rh_v), len(times)))
     stc_data[idx] = pulse * 1e-8
     stc = mne.SourceEstimate(stc_data, vertices=[lh_v, rh_v], tmin=times[0], tstep=1.0 / sfreq)
@@ -40,7 +45,9 @@ def make_synthetic_dataset(data_dir, fwd, src, st_label, info, sfreq=100.0, tmax
 
     event_codes = np.tile([1, 2, 3], 10)
     events = np.column_stack([np.arange(n_trials) * 200, np.zeros(n_trials, int), event_codes])
-    epochs = mne.EpochsArray(trials, info, events=events, event_id={"condA": 1, "condB": 2, "condC": 3}, tmin=times[0], baseline=None)
+    epochs = mne.EpochsArray(
+        trials, info, events=events, event_id={"condA": 1, "condB": 2, "condC": 3}, tmin=times[0], baseline=None
+    )
 
     sub_file = Path(data_dir) / f"{name}-epo.fif"
     epochs.save(sub_file, overwrite=True, verbose="error")
@@ -61,12 +68,16 @@ def test_pure_helpers():
     assert sp.pick_decim(1000, 40) == 8
     assert sp.pick_decim(512, 30) == 5
     from mne.viz._brain.colormap import calculate_lut
+
     lut = calculate_lut(sp.threshold_cmap(), 1.0, 1.0, 2.0, 3.0, transparent=False)
     assert lut[0, 3] == 0 and np.all(lut[1:, 3] > 0.99), lut[:3]
     base = {"data": ".", "conditions": {"a": "A"}}
     for bad in (
-        dict(base, figure="windows", windows=[{"name": "N4", "tmin_ms": 300, "tmax_ms": 400},
-                                             {"name": "N4", "tmin_ms": 400, "tmax_ms": 500}]),
+        dict(
+            base,
+            figure="windows",
+            windows=[{"name": "N4", "tmin_ms": 300, "tmax_ms": 400}, {"name": "N4", "tmin_ms": 400, "tmax_ms": 500}],
+        ),
         dict(base, figure="timeline", times_ms=[100, 100]),
     ):
         try:
@@ -97,16 +108,53 @@ def main():
     test_source_layout_selfcheck()
     test_pure_helpers()
     print("Setting up coarse fsaverage source space (oct4)...")
-    src = mne.setup_source_space("fsaverage", spacing="oct4", subjects_dir=SUBJECTS_DIR, add_dist=False, verbose="error")
-    labels = mne.read_labels_from_annot("fsaverage", parc="aparc", hemi="lh", subjects_dir=SUBJECTS_DIR, verbose="error")
+    src = mne.setup_source_space(
+        "fsaverage", spacing="oct4", subjects_dir=SUBJECTS_DIR, add_dist=False, verbose="error"
+    )
+    labels = mne.read_labels_from_annot(
+        "fsaverage", parc="aparc", hemi="lh", subjects_dir=SUBJECTS_DIR, verbose="error"
+    )
     st_label = [l for l in labels if l.name == "superiortemporal-lh"][0]
 
-    ch_names = ["Fp1", "Fp2", "F7", "F3", "Fz", "F4", "F8", "FC5", "FC1", "FC2", "FC6", "T7", "C3", "Cz", "C4", "T8", "CP5", "CP1", "CP2", "CP6", "P7", "P3", "Pz", "P4", "P8", "O1", "Oz", "O2"]
+    ch_names = [
+        "Fp1",
+        "Fp2",
+        "F7",
+        "F3",
+        "Fz",
+        "F4",
+        "F8",
+        "FC5",
+        "FC1",
+        "FC2",
+        "FC6",
+        "T7",
+        "C3",
+        "Cz",
+        "C4",
+        "T8",
+        "CP5",
+        "CP1",
+        "CP2",
+        "CP6",
+        "P7",
+        "P3",
+        "Pz",
+        "P4",
+        "P8",
+        "O1",
+        "Oz",
+        "O2",
+    ]
     info = mne.create_info(ch_names, 100.0, "eeg")
     info.set_montage(MONTAGE)
 
-    bem = mne.read_bem_solution(Path(SUBJECTS_DIR) / "fsaverage" / "bem" / "fsaverage-5120-5120-5120-bem-sol.fif", verbose="error")
-    fwd = mne.make_forward_solution(info, trans="fsaverage", src=src, bem=bem, eeg=True, meg=False, mindist=5.0, n_jobs=2, verbose="error")
+    bem = mne.read_bem_solution(
+        Path(SUBJECTS_DIR) / "fsaverage" / "bem" / "fsaverage-5120-5120-5120-bem-sol.fif", verbose="error"
+    )
+    fwd = mne.make_forward_solution(
+        info, trans="fsaverage", src=src, bem=bem, eeg=True, meg=False, mindist=5.0, n_jobs=2, verbose="error"
+    )
 
     with tempfile.TemporaryDirectory() as tmp_dir:
         data_dir = Path(tmp_dir) / "data"
@@ -163,7 +211,9 @@ def main():
 
         # (a) hemisphere check — count of coloured pixels larger on left than right
         # Render the map for 250-350 ms window
-        grand_avg, times_s, _, _, _, _, _, _ = sp.load_and_compute(spec_win, subjects_dir=SUBJECTS_DIR, src=src, bem=bem, fwd=fwd)
+        grand_avg, times_s, _, _, _, _, _, _ = sp.load_and_compute(
+            spec_win, subjects_dir=SUBJECTS_DIR, src=src, bem=bem, fwd=fwd
+        )
         times_ms = times_s * 1000.0
         t_mask = (times_ms >= 250) & (times_ms <= 350)
         val = grand_avg[0][:, t_mask].mean(axis=-1)
@@ -173,8 +223,8 @@ def main():
 
         renderer = sp.BrainRenderer(SUBJECTS_DIR, src)
         lh_v = src[0]["vertno"]
-        img_lh = renderer.render("lh", val[:len(lh_v)], fmin, fmid, fmax)
-        img_rh = renderer.render("rh", val[len(lh_v):], fmin, fmid, fmax)
+        img_lh = renderer.render("lh", val[: len(lh_v)], fmin, fmid, fmax)
+        img_rh = renderer.render("rh", val[len(lh_v) :], fmin, fmid, fmax)
         c_lh = count_colored(img_lh)
         c_rh = count_colored(img_rh)
         assert c_lh > c_rh, f"hemisphere check failed: lh={c_lh}, rh={c_rh}"
@@ -190,15 +240,26 @@ def main():
         ch_f3 = ep_orig.ch_names.index("F3")
         ch_f4 = ep_orig.ch_names.index("F4")
         def_data[:, ch_fz, :] = (def_data[:, ch_f3, :] + def_data[:, ch_f4, :]) / 2.0
-        ep_def = mne.EpochsArray(def_data, ep_orig.info, events=ep_orig.events, event_id=ep_orig.event_id, tmin=ep_orig.times[0], baseline=None)
+        ep_def = mne.EpochsArray(
+            def_data,
+            ep_orig.info,
+            events=ep_orig.events,
+            event_id=ep_orig.event_id,
+            tmin=ep_orig.times[0],
+            baseline=None,
+        )
         ep_def.save(data_dir_def / "sub01-epo.fif", overwrite=True, verbose="error")
 
         spec_def = dict(spec_win, data=str(data_dir_def))
-        grand_avg_def, _, _, _, _, _, _, params_def = sp.load_and_compute(spec_def, subjects_dir=SUBJECTS_DIR, src=src, bem=bem, fwd=fwd)
+        grand_avg_def, _, _, _, _, _, _, params_def = sp.load_and_compute(
+            spec_def, subjects_dir=SUBJECTS_DIR, src=src, bem=bem, fwd=fwd
+        )
         max_def = float(grand_avg_def.max())
         assert params_def["rank"]["sub01"] == 26, f"expected rank 26, got {params_def['rank']['sub01']}"
         assert max_def <= 3.0 * max_full, f"rank-deficient dSPM inflated: max_def={max_def} vs max_full={max_full}"
-        print(f"assertion (e) passed: rank-deficient dSPM not inflated (max_def={max_def:.2f} <= 3x max_full={max_full:.2f}, rank={params_def['rank']['sub01']})")
+        print(
+            f"assertion (e) passed: rank-deficient dSPM not inflated (max_def={max_def:.2f} <= 3x max_full={max_full:.2f}, rank={params_def['rank']['sub01']})"
+        )
 
         # (f) >= 3 rows x >= 2 columns figure passes render_check; monkeypatched blank stops
         spec_3x2 = dict(
@@ -240,9 +301,15 @@ def main():
         # (g) 250 Hz input, epoch to 1.5 s: real sfreq kept, no crop, peak latency right
         data_dir_250 = Path(tmp_dir) / "data_250"
         data_dir_250.mkdir()
-        make_synthetic_dataset(data_dir_250, fwd, src, st_label, info, sfreq=250.0, tmax_s=1.5, peak_s=0.4, lowpass=40.0)
-        spec_250 = dict(base_spec, data=str(data_dir_250), figure="windows",
-                        windows=[{"name": "P4", "tmin_ms": 350, "tmax_ms": 450}])
+        make_synthetic_dataset(
+            data_dir_250, fwd, src, st_label, info, sfreq=250.0, tmax_s=1.5, peak_s=0.4, lowpass=40.0
+        )
+        spec_250 = dict(
+            base_spec,
+            data=str(data_dir_250),
+            figure="windows",
+            windows=[{"name": "P4", "tmin_ms": 350, "tmax_ms": 450}],
+        )
         ga_250, t_250, *_ = sp.load_and_compute(spec_250, subjects_dir=SUBJECTS_DIR, src=src, bem=bem, fwd=fwd)
         assert np.allclose(np.diff(t_250), 1.0 / 125.0), np.diff(t_250)[:3]
         assert t_250[-1] > 1.49, t_250[-1]
@@ -253,13 +320,17 @@ def main():
         # (h) window beyond the data stops before rendering
         renders = [0]
         orig_render = sp.BrainRenderer.render
+
         def counting_render(self, *a, **k):
             renders[0] += 1
             return orig_render(self, *a, **k)
+
         sp.BrainRenderer.render = counting_render
         try:
-            for wins in ([{"name": "late", "tmin_ms": 900, "tmax_ms": 1200}],
-                         [{"name": "ok", "tmin_ms": 250, "tmax_ms": 350}, {"name": "early", "tmin_ms": -400, "tmax_ms": -100}]):
+            for wins in (
+                [{"name": "late", "tmin_ms": 900, "tmax_ms": 1200}],
+                [{"name": "ok", "tmin_ms": 250, "tmax_ms": 350}, {"name": "early", "tmin_ms": -400, "tmax_ms": -100}],
+            ):
                 try:
                     sp.plot(dict(spec_win, windows=wins), subjects_dir=SUBJECTS_DIR, src=src, bem=bem, fwd=fwd)
                     raise AssertionError(f"accepted out-of-range window {wins}")
@@ -282,7 +353,9 @@ def main():
         make_synthetic_dataset(data_dir_mix, fwd, src, st_label, info, name="sub01")
         make_synthetic_dataset(data_dir_mix, fwd, src, st_label, info, sfreq=250.0, lowpass=40.0, name="sub02")
         try:
-            sp.load_and_compute(dict(spec_win, data=str(data_dir_mix)), subjects_dir=SUBJECTS_DIR, src=src, bem=bem, fwd=fwd)
+            sp.load_and_compute(
+                dict(spec_win, data=str(data_dir_mix)), subjects_dir=SUBJECTS_DIR, src=src, bem=bem, fwd=fwd
+            )
             raise AssertionError("averaged subjects with different time grids")
         except SystemExit as e:
             assert "differs from" in str(e) or "time axis differs" in str(e), e
@@ -294,15 +367,28 @@ def main():
         e01 = mne.read_epochs(f01, proj=False, verbose="error")
         d01 = e01.get_data()
         d01[:, :, e01.times > 0] *= 0.5
-        mne.EpochsArray(d01, e01.info, events=e01.events, event_id=e01.event_id, tmin=e01.times[0],
-                        baseline=None).save(f01, overwrite=True, verbose="error")
+        mne.EpochsArray(d01, e01.info, events=e01.events, event_id=e01.event_id, tmin=e01.times[0], baseline=None).save(
+            f01, overwrite=True, verbose="error"
+        )
         ga_after = sp.load_and_compute(spec_win, subjects_dir=SUBJECTS_DIR, src=src, bem=bem, fwd=fwd)[0]
         assert not np.allclose(ga_before, ga_after), "replaced input served from cache"
         print("assertion (k) passed: replaced input file recomputed")
 
         # (l) same window name, different range / condition subset -> different names
-        o1 = sp.plot(dict(spec_win, windows=[{"name": "N", "tmin_ms": 250, "tmax_ms": 350}]), subjects_dir=SUBJECTS_DIR, src=src, bem=bem, fwd=fwd)[0]
-        o2 = sp.plot(dict(spec_win, windows=[{"name": "N", "tmin_ms": 300, "tmax_ms": 400}]), subjects_dir=SUBJECTS_DIR, src=src, bem=bem, fwd=fwd)[0]
+        o1 = sp.plot(
+            dict(spec_win, windows=[{"name": "N", "tmin_ms": 250, "tmax_ms": 350}]),
+            subjects_dir=SUBJECTS_DIR,
+            src=src,
+            bem=bem,
+            fwd=fwd,
+        )[0]
+        o2 = sp.plot(
+            dict(spec_win, windows=[{"name": "N", "tmin_ms": 300, "tmax_ms": 400}]),
+            subjects_dir=SUBJECTS_DIR,
+            src=src,
+            bem=bem,
+            fwd=fwd,
+        )[0]
         assert o1.name != o2.name and Path(f"{o1}.png").exists() and Path(f"{o2}.png").exists(), (o1, o2)
         assert "N-250-350ms" in o1.name and "_cond-condA" in o1.name, o1.name
         print(f"assertion (l) passed: distinct names {o1.name} / {o2.name}")
@@ -313,7 +399,9 @@ def main():
         make_synthetic_dataset(data_dir_bad, fwd, src, st_label, info, name="sub01")
         (data_dir_bad / "sub02-epo.fif").write_bytes(b"not a fif file")
         try:
-            sp.load_and_compute(dict(spec_win, data=str(data_dir_bad)), subjects_dir=SUBJECTS_DIR, src=src, bem=bem, fwd=fwd)
+            sp.load_and_compute(
+                dict(spec_win, data=str(data_dir_bad)), subjects_dir=SUBJECTS_DIR, src=src, bem=bem, fwd=fwd
+            )
             raise AssertionError("unreadable subject was skipped")
         except SystemExit as e:
             assert "cannot read" in str(e), e
@@ -324,7 +412,7 @@ def main():
         ga_files = list((ep.out_root(spec_win) / ".cache" / "source").glob("*/grand_avg_*.npz"))
         assert ga_files, "no grand-average cache written"
         for gf in ga_files:
-            with np.load(gf, allow_pickle=True) as z:
+            with np.load(gf, allow_pickle=False) as z:
                 old = {k: z[k] for k in z.files if k != "contract"}
             old["data"] = np.zeros_like(old["data"])
             np.savez(gf, **old)
@@ -335,7 +423,9 @@ def main():
         # (o) run record carries method facts and provenance
         out_o = sp.plot(spec_win, subjects_dir=SUBJECTS_DIR, src=src, bem=bem, fwd=fwd)[0]
         run_o = json.loads(Path(f"{out_o}_run.json").read_text(encoding="utf8"))
-        assert {"estimate", "orientation", "aggregation", "trial_counts", "colour_scale", "noise_cov"} <= set(run_o["method_facts"]), run_o.keys()
+        assert {"estimate", "orientation", "aggregation", "trial_counts", "colour_scale", "noise_cov"} <= set(
+            run_o["method_facts"]
+        ), run_o.keys()
         assert run_o["inputs"] and run_o["code_md5"] and run_o["versions"]["mne"], run_o.keys()
         assert len(list((ep.out_root(spec_win) / ".cache" / "source").iterdir())) <= ep.CACHE_KEEP
         print("assertion (o) passed: method facts, provenance, source cache pruned")
@@ -348,16 +438,17 @@ if __name__ == "__main__":
     from unittest.mock import patch
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--egl", action="store_true",
-                        help="Use MNE's notebook backend without opening its viewer; still render and check screenshots.")
+    parser.add_argument(
+        "--egl",
+        action="store_true",
+        help="Use MNE's notebook backend without opening its viewer; still render and check screenshots.",
+    )
     args = parser.parse_args()
     if args.egl:
         # The notebook backend uses a plain PyVista plotter. Disable only
         # presentation of the interactive widget in this non-notebook run.
         # Brain construction, VTK rendering and screenshot checks are real.
-        with mne.viz.use_3d_backend("notebook"), patch.object(
-            mne.viz.Brain, "show", autospec=True, return_value=None
-        ):
+        with mne.viz.use_3d_backend("notebook"), patch.object(mne.viz.Brain, "show", autospec=True, return_value=None):
             main()
     else:
         main()

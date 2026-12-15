@@ -8,6 +8,7 @@ on the right. Raster rows are grouped left / midline / right (or kept in file or
 test, threshold or p-value; the only computed number is the µV mean difference. Outputs go to
 brain_plot_<data folder>/cluster/ next to the data folder, versioned (rules O1–O3).
 """
+
 import csv
 import hashlib
 import json
@@ -17,6 +18,7 @@ import textwrap
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import mne
@@ -30,9 +32,24 @@ from brainplot._render.spectral import draw_cluster_raster as draw_raster
 from brainplot._render.topomap import draw_topomap
 
 REQUIRED = {"data", "tests"}
-OPTIONAL = {"labels", "color", "display", "topo", "topo_bin_ms", "channel_order", "width_mm", "height_mm",
-            "time_locked_to", "claim", "layout", "polarity", "waves_channels", "peak_window_ms", "waves_xlim",
-            "sig_marker"}
+OPTIONAL = {
+    "labels",
+    "color",
+    "display",
+    "topo",
+    "topo_bin_ms",
+    "channel_order",
+    "width_mm",
+    "height_mm",
+    "time_locked_to",
+    "claim",
+    "layout",
+    "polarity",
+    "waves_channels",
+    "peak_window_ms",
+    "waves_xlim",
+    "sig_marker",
+}
 SIG_SHAPES = {"dots": "white dots", "stars": "pale yellow stars"}  # sig_marker -> caption word
 
 
@@ -54,48 +71,70 @@ def check_spec(spec):
         if not (isinstance(lab, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in lab.items())):
             ep.die("labels must be a {test folder name: column title} mapping of strings")
     if spec.get("color", "stat") not in ("stat", "uv"):
-        ep.die(f"color must be 'stat' or 'uv' (got {spec['color']!r}); use 'stat' for the test statistic or 'uv' for the µV difference")
+        ep.die(
+            f"color must be 'stat' or 'uv' (got {spec['color']!r}); use 'stat' for the test statistic or 'uv' for the µV difference"
+        )
     if spec.get("display", "masked") not in ("masked", "contour"):
-        ep.die(f"display must be 'masked' or 'contour' (got {spec['display']!r}); 'masked' colours only significant samples")
+        ep.die(
+            f"display must be 'masked' or 'contour' (got {spec['display']!r}); 'masked' colours only significant samples"
+        )
     if spec.get("topo", "bins") not in ("bins", "clusters"):
         ep.die(f"topo must be 'bins' or 'clusters' (got {spec['topo']!r}); 'bins' draws fixed time bins")
     if "topo_bin_ms" in spec and not (isinstance(spec["topo_bin_ms"], (int, float)) and spec["topo_bin_ms"] > 0):
         ep.die(f"topo_bin_ms must be a positive number of ms (got {spec['topo_bin_ms']!r})")
     if spec.get("channel_order", "lmr") not in ("lmr", "file"):
-        ep.die(f"channel_order must be 'lmr' or 'file' (got {spec['channel_order']!r}); 'lmr' orders the raster rows "
-               "left / midline / right, 'file' keeps the result-file order")
+        ep.die(
+            f"channel_order must be 'lmr' or 'file' (got {spec['channel_order']!r}); 'lmr' orders the raster rows "
+            "left / midline / right, 'file' keeps the result-file order"
+        )
     layout = spec.get("layout", "columns")
     if layout not in ("columns", "waves"):
-        ep.die(f"layout must be 'columns' or 'waves' (got {spec['layout']!r}); 'columns' draws one figure with a "
-               "column per test (at most 3), 'waves' one figure per test with a condition waveform panel per significant "
-               "cluster; the 'side' and 'maps' layouts were removed")
+        ep.die(
+            f"layout must be 'columns' or 'waves' (got {spec['layout']!r}); 'columns' draws one figure with a "
+            "column per test (at most 3), 'waves' one figure per test with a condition waveform panel per significant "
+            "cluster; the 'side' and 'maps' layouts were removed"
+        )
     if spec.get("sig_marker", "dots") not in SIG_SHAPES:
-        ep.die(f"sig_marker must be 'dots' or 'stars' (got {spec['sig_marker']!r}); 'dots' white dots (default), "
-               "'stars' pale yellow stars (as in the MNE / paper reference figure)")
+        ep.die(
+            f"sig_marker must be 'dots' or 'stars' (got {spec['sig_marker']!r}); 'dots' white dots (default), "
+            "'stars' pale yellow stars (as in the MNE / paper reference figure)"
+        )
     if spec.get("polarity", "negative_up") not in ("positive_up", "negative_up"):
         ep.die("polarity must be 'positive_up' or 'negative_up'")
     if "waves_channels" in spec:
         wc = spec["waves_channels"]
         as_list = isinstance(wc, list) and wc and all(ep.text(c) for c in wc)
-        as_map = (isinstance(wc, dict) and wc
-                  and all(ep.text(k) and isinstance(v, list) and v and all(ep.text(c) for c in v)
-                          for k, v in wc.items()))
+        as_map = (
+            isinstance(wc, dict)
+            and wc
+            and all(ep.text(k) and isinstance(v, list) and v and all(ep.text(c) for c in v) for k, v in wc.items())
+        )
         if not (as_list or as_map):
-            ep.die('waves_channels must be a non-empty list of channel names (used for every cluster), or a '
-                   '{"<test slug>/<cluster id>": [names]} mapping of non-empty name lists; fix the value')
-        for names in ([wc] if as_list else list(wc.values())):
+            ep.die(
+                "waves_channels must be a non-empty list of channel names (used for every cluster), or a "
+                '{"<test slug>/<cluster id>": [names]} mapping of non-empty name lists; fix the value'
+            )
+        for names in [wc] if as_list else list(wc.values()):
             dup = [n for n in dict.fromkeys(names) if names.count(n) > 1]
             if dup:
-                ep.die(f"waves_channels lists {', '.join(dup)} more than once in one list; name each channel once, "
-                       "a repeat weights the mean and the CI")
+                ep.die(
+                    f"waves_channels lists {', '.join(dup)} more than once in one list; name each channel once, "
+                    "a repeat weights the mean and the CI"
+                )
     if "peak_window_ms" in spec:
         pw = spec["peak_window_ms"]
-        if not (isinstance(pw, (list, tuple)) and len(pw) == 2 and all(isinstance(x, (int, float)) for x in pw)
-                and pw[0] < pw[1]):
+        if not (
+            isinstance(pw, (list, tuple))
+            and len(pw) == 2
+            and all(isinstance(x, (int, float)) for x in pw)
+            and pw[0] < pw[1]
+        ):
             ep.die(f"peak_window_ms must be [lo, hi] with lo < hi in ms (got {pw!r}); give two numbers, lo first")
     if spec.get("waves_xlim", "epoch") not in ("epoch", "window"):
-        ep.die(f'waves_xlim must be "epoch" or "window" (got {spec["waves_xlim"]!r}); "epoch" draws the whole '
-               'evoked time axis, "window" only the tested range')
+        ep.die(
+            f'waves_xlim must be "epoch" or "window" (got {spec["waves_xlim"]!r}); "epoch" draws the whole '
+            'evoked time axis, "window" only the tested range'
+        )
     if layout == "columns":
         if spec.get("channel_order", "lmr") != "lmr":
             ep.die('layout "columns" splits the raster by hemisphere; set channel_order to "lmr"')
@@ -130,8 +169,10 @@ def group_for(kind, slug, groups):
         tokens = set(slug.lower().split("_"))
         matches = [g for g in groups if isinstance(g, str) and g.lower() in tokens]
         if len(matches) != 1:
-            ep.die(f"test {slug}: kind condition_group needs exactly one group from {groups} named as a '_'-separated "
-                   f"token of the slug (found {matches}); rename the test or fix run_metadata groups")
+            ep.die(
+                f"test {slug}: kind condition_group needs exactly one group from {groups} named as a '_'-separated "
+                f"token of the slug (found {matches}); rename the test or fix run_metadata groups"
+            )
         return matches[0], True
     return None, False
 
@@ -151,13 +192,17 @@ def read_run(spec):
     """Read the run folder and every named test folder into one internal form."""
     run_dir = Path(spec["data"])
     if not run_dir.is_dir():
-        ep.die(f"run folder {run_dir} does not exist; set data to the folder holding time_axis.csv, channel_order.csv "
-               "and run_metadata.json")
+        ep.die(
+            f"run folder {run_dir} does not exist; set data to the folder holding time_axis.csv, channel_order.csv "
+            "and run_metadata.json"
+        )
     ta_path, ch_path = run_dir / "time_axis.csv", run_dir / "channel_order.csv"
     for p in (ta_path, ch_path, run_dir / "run_metadata.json"):
         if not p.exists():
-            ep.die(f"{p} is missing; the run folder needs time_axis.csv, channel_order.csv, run_metadata.json and "
-                   "input_manifest.csv")
+            ep.die(
+                f"{p} is missing; the run folder needs time_axis.csv, channel_order.csv, run_metadata.json and "
+                "input_manifest.csv"
+            )
     header, rows = read_csv(ta_path)
     require_columns(ta_path, ("time_index", "time_ms"), header)
     if not rows:
@@ -191,7 +236,9 @@ def read_run(spec):
     meta = json.loads((run_dir / "run_metadata.json").read_text(encoding="utf8"))
     for key in ("groups", "conditions", "difference_definition"):
         if key not in meta:
-            ep.die(f"run_metadata.json is missing the key {key!r}; it needs groups, conditions and difference_definition")
+            ep.die(
+                f"run_metadata.json is missing the key {key!r}; it needs groups, conditions and difference_definition"
+            )
     n_t, n_ch = len(times_ms), len(ch_names)
     labels = spec.get("labels", {})
     tests = []
@@ -200,8 +247,12 @@ def read_run(spec):
         if not folder.is_dir():
             avail = sorted(p.name for p in run_dir.iterdir() if p.is_dir())
             ep.die(f"test folder {slug} not found under {run_dir}; available test folders: {avail}")
-        for name in ("observed_statistic.npy", "significant_cluster_union_mask.npy", "test_metadata.json",
-                     "cluster_summary_significant.csv"):
+        for name in (
+            "observed_statistic.npy",
+            "significant_cluster_union_mask.npy",
+            "test_metadata.json",
+            "cluster_summary_significant.csv",
+        ):
             if not (folder / name).exists():
                 ep.die(f"test {slug}: {name} is missing from {folder}")
         tmeta = json.loads((folder / "test_metadata.json").read_text(encoding="utf8"))
@@ -210,8 +261,10 @@ def read_run(spec):
         stat = np.load(folder / "observed_statistic.npy")
         raw_mask = np.load(folder / "significant_cluster_union_mask.npy")
         if stat.shape != (n_t, n_ch) or raw_mask.shape != (n_t, n_ch):
-            ep.die(f"test {slug}: observed_statistic {stat.shape} and mask {raw_mask.shape} must both be "
-                   f"(len(time_axis), len(channel_order)) = {(n_t, n_ch)}")
+            ep.die(
+                f"test {slug}: observed_statistic {stat.shape} and mask {raw_mask.shape} must both be "
+                f"(len(time_axis), len(channel_order)) = {(n_t, n_ch)}"
+            )
         if not np.isfinite(stat).all():
             ep.die(f"test {slug}: observed_statistic.npy contains NaN or Inf values")
         mask = _validate_binary_mask(raw_mask, f"test {slug}: significant_cluster_union_mask.npy")
@@ -229,21 +282,35 @@ def read_run(spec):
                         ep.die(f"test {slug}: cluster_masks.npz key {k_cm!r} must be an integer cluster_id")
                     cm_bool = _validate_binary_mask(arr_cm, f"test {slug}: cluster_masks.npz[{k_cm!r}]")
                     if np.any(cm_bool & ~mask):
-                        ep.die(f"test {slug}: cluster_masks.npz[{k_cm!r}] has True samples outside significant_cluster_union_mask.npy")
+                        ep.die(
+                            f"test {slug}: cluster_masks.npz[{k_cm!r}] has True samples outside significant_cluster_union_mask.npy"
+                        )
                     cluster_masks[cid_int] = cm_bool
         header, rows = read_csv(folder / "cluster_summary_significant.csv")
-        require_columns(folder / "cluster_summary_significant.csv",
-                        ("cluster_id", "p_cluster", "time_start_ms", "time_end_ms", "channels"), header)
-        clusters = [dict(cluster_id=int(r["cluster_id"]), p_cluster=float(r["p_cluster"]),
-                         time_start_ms=float(r["time_start_ms"]), time_end_ms=float(r["time_end_ms"]),
-                         channels=[c.strip() for c in r["channels"].split(";") if c.strip()]) for r in rows]
+        require_columns(
+            folder / "cluster_summary_significant.csv",
+            ("cluster_id", "p_cluster", "time_start_ms", "time_end_ms", "channels"),
+            header,
+        )
+        clusters = [
+            dict(
+                cluster_id=int(r["cluster_id"]),
+                p_cluster=float(r["p_cluster"]),
+                time_start_ms=float(r["time_start_ms"]),
+                time_end_ms=float(r["time_end_ms"]),
+                channels=[c.strip() for c in r["channels"].split(";") if c.strip()],
+            )
+            for r in rows
+        ]
         c_ids = {cl["cluster_id"] for cl in clusters}
         if cluster_masks:
             extra_ids = set(cluster_masks) - c_ids
             missing_ids = c_ids - set(cluster_masks)
             if extra_ids or missing_ids:
-                ep.die(f"test {slug}: cluster_masks.npz IDs {sorted(cluster_masks)} do not match "
-                       f"cluster_summary_significant.csv IDs {sorted(c_ids)}")
+                ep.die(
+                    f"test {slug}: cluster_masks.npz IDs {sorted(cluster_masks)} do not match "
+                    f"cluster_summary_significant.csv IDs {sorted(c_ids)}"
+                )
         for cl in clusters:
             if not (0.0 <= cl["p_cluster"] <= 1.0):
                 ep.die(f"test {slug}: cluster {cl['cluster_id']} has p_cluster={cl['p_cluster']} outside [0, 1]")
@@ -251,9 +318,20 @@ def read_run(spec):
                 ep.die(f"test {slug}: cluster {cl['cluster_id']} has time_start_ms > time_end_ms")
         group, has_diff = group_for(tmeta.get("kind"), slug, meta["groups"])
         mask_scope = "per_cluster" if cluster_masks else "union_across_clusters"
-        tests.append(dict(slug=slug, label=labels.get(slug, tmeta.get("name", slug)), meta=tmeta, stat=stat,
-                          mask=mask, cluster_masks=cluster_masks, mask_scope=mask_scope,
-                          clusters=clusters, group=group, has_diff=has_diff))
+        tests.append(
+            dict(
+                slug=slug,
+                label=labels.get(slug, tmeta.get("name", slug)),
+                meta=tmeta,
+                stat=stat,
+                mask=mask,
+                cluster_masks=cluster_masks,
+                mask_scope=mask_scope,
+                clusters=clusters,
+                group=group,
+                has_diff=has_diff,
+            )
+        )
     if spec.get("color", "stat") == "uv" and spec.get("layout") != "waves":
         for t in tests:
             if not t["has_diff"]:
@@ -274,8 +352,10 @@ def read_manifest(run_dir):
     first = rows[0]["file"]
     root = next((r for r in [run_dir] + list(run_dir.parents) if (r / first).exists()), None)
     if root is None:
-        ep.die(f"cannot find the manifest root: no folder from {run_dir} up to its parents holds {first!r}; the file "
-               "column must be relative to an ancestor folder of the run folder")
+        ep.die(
+            f"cannot find the manifest root: no folder from {run_dir} up to its parents holds {first!r}; the file "
+            "column must be relative to an ancestor folder of the run folder"
+        )
     return rows, root
 
 
@@ -283,8 +363,10 @@ def picked_info(info, ch_names, source):
     """Channel order of the result files; a missing channel stops."""
     missing = [c for c in ch_names if c not in info.ch_names]
     if missing:
-        ep.die(f"{source}: evoked file is missing channel(s) {missing}; the run's channel_order.csv names channels the "
-               "file does not have")
+        ep.die(
+            f"{source}: evoked file is missing channel(s) {missing}; the run's channel_order.csv names channels the "
+            "file does not have"
+        )
     return mne.pick_info(info, [info.ch_names.index(c) for c in ch_names])
 
 
@@ -295,8 +377,10 @@ def pairs_of(run, test, run_dir):
     conds = meta["conditions"]
     m = re.match(r"^\s*(\S+)\s+minus\s+(\S+)", meta.get("difference_definition") or "")
     if not m:
-        ep.die(f"cannot read run_metadata difference_definition {meta.get('difference_definition')!r}; it must read "
-               "like 'NoGO minus GO'")
+        ep.die(
+            f"cannot read run_metadata difference_definition {meta.get('difference_definition')!r}; it must read "
+            "like 'NoGO minus GO'"
+        )
     a, b = m.group(1), m.group(2)
     for c in (a, b):
         if c not in conds:
@@ -316,14 +400,18 @@ def pairs_of(run, test, run_dir):
         p_map = by_id.setdefault(pid, {})
         if cond in p_map:
             prev = p_map[cond]
-            ep.die(f"duplicate input_manifest.csv entry for participant {pid!r}, condition {cond!r}: "
-                   f"{prev['file']!r} (group {prev['group']!r}) vs {r['file']!r} (group {r['group']!r})")
+            ep.die(
+                f"duplicate input_manifest.csv entry for participant {pid!r}, condition {cond!r}: "
+                f"{prev['file']!r} (group {prev['group']!r}) vs {r['file']!r} (group {r['group']!r})"
+            )
         p_map[cond] = r
     ids = sorted(by_id)
     for pid in ids:
         if a not in by_id[pid] or b not in by_id[pid]:
-            ep.die(f"participant {pid} is missing a {a!r} or {b!r} file in input_manifest.csv; both are needed for "
-                   f"{a} minus {b}")
+            ep.die(
+                f"participant {pid} is missing a {a!r} or {b!r} file in input_manifest.csv; both are needed for "
+                f"{a} minus {b}"
+            )
     return a, b, [(by_id[pid][a]["file"], by_id[pid][b]["file"]) for pid in ids], root
 
 
@@ -349,15 +437,19 @@ def diff_uv(run, test, run_dir):
         """(n_ch, n_times) µV of `ev` at the run's channels and result times; stops on a mismatch."""
         missing = [c for c in ch_names if c not in ev.ch_names]
         if missing:
-            ep.die(f"{fname}: evoked file is missing channel(s) {missing}; the run's channel_order.csv names channels "
-                   "the file does not have")
+            ep.die(
+                f"{fname}: evoked file is missing channel(s) {missing}; the run's channel_order.csv names channels "
+                "the file does not have"
+            )
         idx = [ev.ch_names.index(c) for c in ch_names]
         d = np.abs(ev.times[None, :] * 1000.0 - times_ms[:, None])
         worst, half = float(d.min(1).max()), 0.5 / ev.info["sfreq"] * 1000.0
         if worst > half:
-            ep.die(f"{fname}: result times lie up to {worst:.3f} ms off the evoked samples (half a sample is "
-                   f"{half:.3f} ms at {ev.info['sfreq']:g} Hz); the result and the evoked files do not share a time "
-                   "base")
+            ep.die(
+                f"{fname}: result times lie up to {worst:.3f} ms off the evoked samples (half a sample is "
+                f"{half:.3f} ms at {ev.info['sfreq']:g} Hz); the result and the evoked files do not share a time "
+                "base"
+            )
         return ev.data[idx][:, d.argmin(1)] * 1e6
 
     total, n_subj, info = None, 0, None
@@ -387,13 +479,17 @@ def cluster_waves(run, test, run_dir, chans):
         for ev, fname in ((ev_a, file_a), (ev_b, file_b)):
             missing = [c for c in want if c not in ev.ch_names]
             if missing:
-                ep.die(f"{fname}: evoked file is missing channel(s) {missing}; the run's channel_order.csv names "
-                       "channels the file does not have")
+                ep.die(
+                    f"{fname}: evoked file is missing channel(s) {missing}; the run's channel_order.csv names "
+                    "channels the file does not have"
+                )
             if ref is None:
                 ref = ev.times
             elif not np.allclose(ev.times, ref):
-                ep.die(f"{fname}: its evoked time axis differs from the first file's; cluster waveforms need one "
-                       "shared time axis")
+                ep.die(
+                    f"{fname}: its evoked time axis differs from the first file's; cluster waveforms need one "
+                    "shared time axis"
+                )
         for cid, sel in chans.items():
             ia = [ev_a.ch_names.index(ch) for ch in sel]
             ib = [ev_b.ch_names.index(ch) for ch in sel]
@@ -404,8 +500,12 @@ def cluster_waves(run, test, run_dir, chans):
     waves = {}
     for cid, (va, vb) in acc.items():
         va, vb = np.array(va), np.array(vb)
-        waves[cid] = (va.mean(0), half * va.std(0, ddof=1) / np.sqrt(n),
-                      vb.mean(0), half * vb.std(0, ddof=1) / np.sqrt(n))
+        waves[cid] = (
+            va.mean(0),
+            half * va.std(0, ddof=1) / np.sqrt(n),
+            vb.mean(0),
+            half * vb.std(0, ddof=1) / np.sqrt(n),
+        )
     return ref * 1000.0, waves, n
 
 
@@ -440,6 +540,7 @@ def channel_rows(info, ch_names, mode, sphere):
         rows = [(ch_names[i] if i % 2 == 0 else None, i, None) for i in range(len(ch_names))]
         return rows
     from mne.channels.layout import _find_topomap_coords
+
     pos = _find_topomap_coords(info, picks=np.arange(len(info.ch_names)), sphere=sphere)
     x, y = pos[:, 0], pos[:, 1]
     tol = 0.1 * float(np.abs(x).max())
@@ -484,40 +585,55 @@ def write_caption(out, spec, run, tests, waves=False):
     order (the `waves` layout passes a single test). `waves`: the waves layout has no raster and its maps are the cluster
     windows."""
     display = spec.get("display", "masked")
-    mode = ("only samples in significant clusters are coloured and outlined" if display == "masked"
-            else "full map, significant samples outlined")
+    mode = (
+        "only samples in significant clusters are coloured and outlined"
+        if display == "masked"
+        else "full map, significant samples outlined"
+    )
     topo_mode = spec.get("topo", "bins")
-    topo_txt = (f"{spec.get('topo_bin_ms', 100):g} ms bins" if topo_mode == "bins"
-                else "one map per significant cluster window")
+    topo_txt = (
+        f"{spec.get('topo_bin_ms', 100):g} ms bins" if topo_mode == "bins" else "one map per significant cluster window"
+    )
     lines = [f"# Caption for {out.name}", ""]
     if waves:
         win = spec.get("peak_window_ms")
-        map_txt = (f"µV difference over the user-given window {win[0]:g}–{win[1]:g} ms" if win else
-                   "µV difference over the peak window of each cluster (peak time of the summed |t| over the channels "
-                   "of the cluster ± 25 ms, clipped to the cluster window)")
-        lines += [f"- **Topomaps**: {map_txt}",
-                  f"- **Channel marker**: {SIG_SHAPES[spec.get('sig_marker', 'dots')]}: channels significant in at least half of the samples of the map "
-                  "window; black rings: the channels the waveforms average"]
+        map_txt = (
+            f"µV difference over the user-given window {win[0]:g}–{win[1]:g} ms"
+            if win
+            else "µV difference over the peak window of each cluster (peak time of the summed |t| over the channels "
+            "of the cluster ± 25 ms, clipped to the cluster window)"
+        )
+        lines += [
+            f"- **Topomaps**: {map_txt}",
+            f"- **Channel marker**: {SIG_SHAPES[spec.get('sig_marker', 'dots')]}: channels significant in at least half of the samples of the map "
+            "window; black rings: the channels the waveforms average",
+        ]
     else:
         shape = SIG_SHAPES[spec.get("sig_marker", "dots")]
-        marker = (f"{shape}: channels significant in at least half of the samples of the map's time bin"
-                  if topo_mode == "bins"
-                  else f"{shape}: channels in a significant cluster within the map's time range")
-        lines += [f"- **Display**: {mode}", f"- **Topomaps**: {topo_txt}",
-                  f"- **Channel marker**: {marker}"]
+        marker = (
+            f"{shape}: channels significant in at least half of the samples of the map's time bin"
+            if topo_mode == "bins"
+            else f"{shape}: channels in a significant cluster within the map's time range"
+        )
+        lines += [f"- **Display**: {mode}", f"- **Topomaps**: {topo_txt}", f"- **Channel marker**: {marker}"]
     for test in tests:
         m = test["meta"]
         if test["clusters"]:
-            cl = "; ".join(f"{c['cluster_id']} (p={c['p_cluster']:g}, {c['time_start_ms']:g}–{c['time_end_ms']:g} ms)"
-                           for c in test["clusters"])
+            cl = "; ".join(
+                f"{c['cluster_id']} (p={c['p_cluster']:g}, {c['time_start_ms']:g}–{c['time_end_ms']:g} ms)"
+                for c in test["clusters"]
+            )
         else:
             cl = "no significant cluster"
-        lines.append(f"- **{test['label']}**: statistic {m['statistic']} ({m['tail']}), cluster-forming threshold "
-                     f"{m['cluster_forming_threshold']:g}, {m['n_permutations']} permutations, cluster-level alpha "
-                     f"{m['cluster_level_alpha']:g}; significant clusters: {cl}")
+        lines.append(
+            f"- **{test['label']}**: statistic {m['statistic']} ({m['tail']}), cluster-forming threshold "
+            f"{m['cluster_forming_threshold']:g}, {m['n_permutations']} permutations, cluster-level alpha "
+            f"{m['cluster_level_alpha']:g}; significant clusters: {cl}"
+        )
         if test["has_diff"]:
-            lines.append(f"- **µV maps — {test['label']}**: {run['meta']['difference_definition']} "
-                         f"(N = {test['n_subj']})")
+            lines.append(
+                f"- **µV maps — {test['label']}**: {run['meta']['difference_definition']} (N = {test['n_subj']})"
+            )
     if spec.get("claim"):
         lines.append(f"- **Claim**: {spec['claim']}")
     lines.append("")
@@ -571,8 +687,13 @@ def maps_of(t, times, ch_names, topo_mode, bins, uv):
     else:
         for c in t["clusters"]:
             m = ep.sample_mask(times, c["time_start_ms"], c["time_end_ms"])
-            out.append((q[m].mean(0), np.array([ch in c["channels"] for ch in ch_names]),
-                        f"{c['time_start_ms']:g}–{c['time_end_ms']:g} ms"))
+            out.append(
+                (
+                    q[m].mean(0),
+                    np.array([ch in c["channels"] for ch in ch_names]),
+                    f"{c['time_start_ms']:g}–{c['time_end_ms']:g} ms",
+                )
+            )
     return out
 
 
@@ -661,10 +782,12 @@ def topo_limits(maps, has_uv, info, sphere, statistic="t"):
     return vt, lo, hi, cmap, sensor, interp
 
 
-SIG_MARKS = {"dots": dict(marker="o", markerfacecolor="white", markeredgecolor="black", markeredgewidth=0.25, markersize=1.2),
-             # the star fill is the median colour of the reference figure (#F6E096); mne draws the contours at
-             # markeredgewidth / 2, so both markers keep 0.25 and the contour width does not change with the marker
-             "stars": dict(marker="*", markerfacecolor="#F6E096", markeredgecolor="black", markeredgewidth=0.25, markersize=3.6)}
+SIG_MARKS = {
+    "dots": dict(marker="o", markerfacecolor="white", markeredgecolor="black", markeredgewidth=0.25, markersize=1.2),
+    # the star fill is the median colour of the reference figure (#F6E096); mne draws the contours at
+    # markeredgewidth / 2, so both markers keep 0.25 and the contour width does not change with the marker
+    "stars": dict(marker="*", markerfacecolor="#F6E096", markeredgecolor="black", markeredgewidth=0.25, markersize=3.6),
+}
 
 
 def marker_tag(spec):
@@ -678,13 +801,32 @@ def draw_map(fig, rect_mm, vec, marked, lab, cmap, lo, hi, info, sphere, W, H, r
     Returns the image."""
     tax = fig.add_axes([rect_mm[0] / W, rect_mm[1] / H, rect_mm[2] / W, rect_mm[3] / H])
     im, _ = draw_topomap(
-        vec, info, axes=tax, show=False, cmap=cmap, vlim=(lo, hi),
-        contours=np.linspace(lo, hi, ep.TOPO["contours"] + 1), sensors=False,
-        extrapolate=ep.TOPO["extrapolate"], image_interp=ep.TOPO["image_interp"], sphere=sphere,
-        mask=marked, mask_params=SIG_MARKS[marker])
+        vec,
+        info,
+        axes=tax,
+        show=False,
+        cmap=cmap,
+        vlim=(lo, hi),
+        contours=np.linspace(lo, hi, ep.TOPO["contours"] + 1),
+        sensors=False,
+        extrapolate=ep.TOPO["extrapolate"],
+        image_interp=ep.TOPO["image_interp"],
+        sphere=sphere,
+        mask=marked,
+        mask_params=SIG_MARKS[marker],
+    )
     if ring is not None and len(ring):
-        tax.plot(ring[:, 0], ring[:, 1], linestyle="none", marker="o", markerfacecolor="none", markeredgecolor="black",
-                 markeredgewidth=0.5, markersize=2.2, zorder=5)
+        tax.plot(
+            ring[:, 0],
+            ring[:, 1],
+            linestyle="none",
+            marker="o",
+            markerfacecolor="none",
+            markeredgecolor="black",
+            markeredgewidth=0.5,
+            markersize=2.2,
+            zorder=5,
+        )
     tax.text(0.5, -0.05, lab, transform=tax.transAxes, ha="center", va="top", fontsize=5)
     return im
 
@@ -715,6 +857,7 @@ def plot(spec):
         plt.rcParams["font.sans-serif"] = ["Arial", "Helvetica", "DejaVu Sans"]
     else:
         from brainplot._house import register_bundled_fonts
+
         register_bundled_fonts()
     run = read_run(spec)
     times, ch_names, tests = run["times_ms"], run["ch_names"], run["tests"]
@@ -732,11 +875,15 @@ def plot(spec):
         if "peak_window_ms" in spec:
             lo, hi = float(spec["peak_window_ms"][0]), float(spec["peak_window_ms"][1])
             if lo < times[0] - 1e-3 or hi > times[-1] + 1e-3:
-                ep.die(f'layout "waves": peak_window_ms [{lo:g}, {hi:g}] lies outside the result time axis '
-                       f'{times[0]:g}–{times[-1]:g} ms; give a window inside it')
+                ep.die(
+                    f'layout "waves": peak_window_ms [{lo:g}, {hi:g}] lies outside the result time axis '
+                    f"{times[0]:g}–{times[-1]:g} ms; give a window inside it"
+                )
             if not ep.sample_mask(times, lo, hi).any():
-                ep.die(f'layout "waves": peak_window_ms [{lo:g}, {hi:g}] holds no time sample; give a window '
-                       'that contains at least one sample')
+                ep.die(
+                    f'layout "waves": peak_window_ms [{lo:g}, {hi:g}] holds no time sample; give a window '
+                    "that contains at least one sample"
+                )
         want = spec.get("waves_channels")
         drawable, missing = [], []
         for t in tests:
@@ -750,8 +897,10 @@ def plot(spec):
         for s in skipped:
             print(f"skipped {s['test']}: {s['reason']}")
         if not drawable:
-            ep.die('layout "waves": no test left to draw; skipped: '
-                   + "; ".join(f"{s['test']} ({s['reason']})" for s in skipped))
+            ep.die(
+                'layout "waves": no test left to draw; skipped: '
+                + "; ".join(f"{s['test']} ({s['reason']})" for s in skipped)
+            )
         for t in drawable:
             per = {}
             for c in t["clusters"]:
@@ -762,14 +911,18 @@ def plot(spec):
                     missing.append((t, c))
             chans_by_test[t["slug"]] = per
         if missing:
-            ep.die("\n".join(f'layout "waves" needs waves_channels for {t["slug"]}/{c["cluster_id"]} '
-                             f'(recommended: {", ".join(recommend_channels(t, c, times, ch_names))})'
-                             for t, c in missing))
+            ep.die(
+                "\n".join(
+                    f'layout "waves" needs waves_channels for {t["slug"]}/{c["cluster_id"]} '
+                    f"(recommended: {', '.join(recommend_channels(t, c, times, ch_names))})"
+                    for t, c in missing
+                )
+            )
         for t in drawable:
             for cid, names in chans_by_test[t["slug"]].items():
                 unknown = [n for n in names if n not in ch_names]
                 if unknown:
-                    ep.die(f'waves_channels: unknown channel(s) {unknown} for {t["slug"]}/{cid}')
+                    ep.die(f"waves_channels: unknown channel(s) {unknown} for {t['slug']}/{cid}")
         tests = drawable
 
     info = None
@@ -797,15 +950,19 @@ def plot(spec):
     return [plot_columns(spec, run, tests, rows, info, sphere, color, display, topo_part)]
 
 
-MAX_MM_PER_MS = 0.4  # a 0-1000 ms raster on a full slide is ~0.15 mm/ms; a 200 ms window at 180 mm (0.7) looked stretched
+MAX_MM_PER_MS = (
+    0.4  # a 0-1000 ms raster on a full slide is ~0.15 mm/ms; a 200 ms window at 180 mm (0.7) looked stretched
+)
 
 
 def stretch_notes(column_mm, times):
     """Advisory when a short time window is spread over a wide raster column (2026-11-15, state-window clusters)."""
     span = float(times[-1] - times[0])
     if span > 0 and column_mm / span > MAX_MM_PER_MS:
-        return [f"raster column {column_mm:.0f} mm for {span:.0f} ms ({column_mm / span:.2f} mm/ms > {MAX_MM_PER_MS}): "
-                f"rows look stretched; set width_mm near {span * MAX_MM_PER_MS + 34:.0f}"]
+        return [
+            f"raster column {column_mm:.0f} mm for {span:.0f} ms ({column_mm / span:.2f} mm/ms > {MAX_MM_PER_MS}): "
+            f"rows look stretched; set width_mm near {span * MAX_MM_PER_MS + 34:.0f}"
+        ]
     return []
 
 
@@ -835,8 +992,11 @@ def plot_columns(spec, run, tests, rows, info, sphere, color, display, topo_part
     n_maps = max((len(t["maps"]) for t in tests), default=0)
     map_mm = min(20.0, (W - left_m - right_m - (n_maps - 1) * 2.0) / n_maps) if n_maps else 0.0
 
-    H = (float(spec["height_mm"]) if spec.get("height_mm")
-         else top_m + raster_block + 10.0 + 6.0 + n * (map_mm + 11.0) + 4.0)
+    H = (
+        float(spec["height_mm"])
+        if spec.get("height_mm")
+        else top_m + raster_block + 10.0 + 6.0 + n * (map_mm + 11.0) + 4.0
+    )
     fig = plt.figure(figsize=(W * ep.MM, H * ep.MM))
 
     def rect(x, y_top, w, h):  # [x, y_top, w, h] mm from the top -> figure fractions (bottom origin)
@@ -847,8 +1007,10 @@ def plot_columns(spec, run, tests, rows, info, sphere, color, display, topo_part
         gtop.append(y)
         y += h + 2.5
 
-    axs = [[fig.add_axes(rect(left_m + c * (cw + 8.0), gtop[gi], cw, sub_h[gi])) for gi in range(len(groups))]
-           for c in range(n)]
+    axs = [
+        [fig.add_axes(rect(left_m + c * (cw + 8.0), gtop[gi], cw, sub_h[gi])) for gi in range(len(groups))]
+        for c in range(n)
+    ]
     xt, labs, _ = ep.x_ticks(axs[0][-1], fig, times[0], times[-1], zero=True)
 
     cmap_obj = plt.get_cmap(rcmap).copy()
@@ -874,37 +1036,84 @@ def plot_columns(spec, run, tests, rows, info, sphere, color, display, topo_part
                 fig.text((left_m - 12.0) / W, (H - yc) / H, gname, rotation=90, ha="center", va="center", fontsize=6)
 
     stat_disp = r"$\it{F}$" if stat_name == "F" else (r"$\it{t}$" if stat_name == "t" else stat_name)
-    colorbar(fig, [W - right_m + 3.0, H - top_m - raster_block, 2.0, raster_block], raster_im,
-             [0.0, rv] if rcmap == "Reds" else [-rv, 0.0, rv], stat_disp, W, H)
+    colorbar(
+        fig,
+        [W - right_m + 3.0, H - top_m - raster_block, 2.0, raster_block],
+        raster_im,
+        [0.0, rv] if rcmap == "Reds" else [-rv, 0.0, rv],
+        stat_disp,
+        W,
+        H,
+    )
 
     topo_top = top_m + raster_block + 10.0 + 6.0
     map_bar_im = None
     for r, t in enumerate(tests):
         y_top = topo_top + r * (map_mm + 11.0)
         if not t["maps"]:
-            fig.text(left_m / W, (H - (y_top + map_mm / 2.0)) / H, "no significant cluster",
-                     ha="left", va="center", fontsize=5)
+            fig.text(
+                left_m / W,
+                (H - (y_top + map_mm / 2.0)) / H,
+                "no significant cluster",
+                ha="left",
+                va="center",
+                fontsize=5,
+            )
             continue
-        vt, tlo, thi, tcmap = tlims[0], tlims[1], tlims[2], tlims[3]
-        fig.text((left_m - 2.0) / 2.0 / W, (H - (y_top + map_mm / 2.0)) / H, row_label(t["label"]),
-                 ha="center", va="center", multialignment="center", fontsize=6)
+        _vt, tlo, thi, tcmap = tlims[0], tlims[1], tlims[2], tlims[3]
+        fig.text(
+            (left_m - 2.0) / 2.0 / W,
+            (H - (y_top + map_mm / 2.0)) / H,
+            row_label(t["label"]),
+            ha="center",
+            va="center",
+            multialignment="center",
+            fontsize=6,
+        )
         for k, (vec, marked, lab) in enumerate(t["maps"]):
-            im = draw_map(fig, [left_m + k * (map_mm + 2.0), H - y_top - map_mm, map_mm, map_mm], vec, marked, lab,
-                          tcmap, tlo, thi, info, sphere, W, H, marker=spec.get("sig_marker", "dots"))
+            im = draw_map(
+                fig,
+                [left_m + k * (map_mm + 2.0), H - y_top - map_mm, map_mm, map_mm],
+                vec,
+                marked,
+                lab,
+                tcmap,
+                tlo,
+                thi,
+                info,
+                sphere,
+                W,
+                H,
+                marker=spec.get("sig_marker", "dots"),
+            )
             map_bar_im = im
             if k == 0:
                 ep.letter(im.axes, n + r)
     if tlims:
         map_bar_h = (n - 1) * (map_mm + 11.0) + map_mm
-        colorbar(fig, [W - right_m + 3.0, H - topo_top - map_bar_h, 2.0, map_bar_h], map_bar_im,
-                 [-tlims[0], 0.0, tlims[0]] if has_uv else [0.0, tlims[0]],
-                 "µV" if has_uv else stat_name, W, H)
+        colorbar(
+            fig,
+            [W - right_m + 3.0, H - topo_top - map_bar_h, 2.0, map_bar_h],
+            map_bar_im,
+            [-tlims[0], 0.0, tlims[0]] if has_uv else [0.0, tlims[0]],
+            "µV" if has_uv else stat_name,
+            W,
+            H,
+        )
 
-    topo_rec = (dict(v=tlims[0], vmin=tlims[1], vmax=tlims[2], cmap=tlims[3], sensor_max=tlims[4],
-                     interp_max=tlims[5]) if tlims else None)
-    records = {t["slug"]: dict(metadata=t["meta"], n_subjects=t["n_subj"],
-                               color_limits=dict(raster=dict(v=rv, vmin=rvmin, vmax=rvmax, cmap=rcmap),
-                                                 topo=topo_rec)) for t in tests}
+    topo_rec = (
+        dict(v=tlims[0], vmin=tlims[1], vmax=tlims[2], cmap=tlims[3], sensor_max=tlims[4], interp_max=tlims[5])
+        if tlims
+        else None
+    )
+    records = {
+        t["slug"]: dict(
+            metadata=t["meta"],
+            n_subjects=t["n_subj"],
+            color_limits=dict(raster=dict(v=rv, vmin=rvmin, vmax=rvmax, cmap=rcmap), topo=topo_rec),
+        )
+        for t in tests
+    }
     ids = stem_ids([t["slug"] for t in tests])
     stem = f"cluster_{color}-{display}_columns_t{'-t'.join(ids)}_topo-{topo_part}{marker_tag(spec)}"
     if spec.get("time_locked_to"):
@@ -930,6 +1139,7 @@ def plot_waves(spec, run, tests, info, sphere, chans, skipped):
     the user-chosen waveform channels) beside the two compared conditions' grand-average waveforms over `chans`
     (95 % CI bands, cluster window shaded gray). 1 block in one column, 2–6 in two; more split into `_partN` of 6."""
     from mne.channels.layout import _find_topomap_coords
+
     times = run["times_ms"]
     ch_names = run["ch_names"]
     run_dir = Path(spec["data"])
@@ -950,11 +1160,18 @@ def plot_waves(spec, run, tests, info, sphere, chans, skipped):
         pad = 0.05 * (hi - lo)
         ylo, yhi = lo - pad, hi + pad
         xlo, xhi = (tt[0], tt[-1]) if spec.get("waves_xlim", "epoch") == "epoch" else (times[0], times[-1])
-        clusters_rec = [dict(cluster_id=c["cluster_id"], channels=c["channels"],
-                             time_start_ms=c["time_start_ms"], time_end_ms=c["time_end_ms"],
-                             peak_ms=maps[i][4], window_ms=list(maps[i][3]),
-                             waves_channels=tchans[c["cluster_id"]])
-                        for i, c in enumerate(t["clusters"])]
+        clusters_rec = [
+            dict(
+                cluster_id=c["cluster_id"],
+                channels=c["channels"],
+                time_start_ms=c["time_start_ms"],
+                time_end_ms=c["time_end_ms"],
+                peak_ms=maps[i][4],
+                window_ms=list(maps[i][3]),
+                waves_channels=tchans[c["cluster_id"]],
+            )
+            for i, c in enumerate(t["clusters"])
+        ]
         parts = waves_parts(len(t["clusters"]))
         offset = 0
         for pi, (k, ncols) in enumerate(parts):
@@ -972,8 +1189,9 @@ def plot_waves(spec, run, tests, info, sphere, chans, skipped):
                 r, cc = divmod(j, ncols)
                 y_top, map_x = top_m + r * pitch, cols_x[cc]
                 wave_x = map_x + map_mm + gap_x
-                axes.append(fig.add_axes([wave_x / W, (H - y_top - map_mm) / H,
-                                          (cols_x[cc] + col_w - wave_x) / W, map_mm / H]))
+                axes.append(
+                    fig.add_axes([wave_x / W, (H - y_top - map_mm) / H, (cols_x[cc] + col_w - wave_x) / W, map_mm / H])
+                )
                 geo.append((y_top, map_x))
             for ax in axes:
                 ax.set_xlim(xlo, xhi)
@@ -1000,24 +1218,61 @@ def plot_waves(spec, run, tests, info, sphere, chans, skipped):
                 if bottom:
                     ax.set_xlabel("Time (ms)")
                 vec, marked, lab, _, _ = maps[offset + j]
-                ring = _find_topomap_coords(info, picks=[info.ch_names.index(n) for n in tchans[cid]],
-                                            sphere=sphere)
-                im = draw_map(fig, [map_x, H - y_top - map_mm, map_mm, map_mm], vec, marked, lab,
-                              tcmap, tlo, thi, info, sphere, W, H, ring=ring, marker=spec.get("sig_marker", "dots"))
+                ring = _find_topomap_coords(info, picks=[info.ch_names.index(n) for n in tchans[cid]], sphere=sphere)
+                im = draw_map(
+                    fig,
+                    [map_x, H - y_top - map_mm, map_mm, map_mm],
+                    vec,
+                    marked,
+                    lab,
+                    tcmap,
+                    tlo,
+                    thi,
+                    info,
+                    sphere,
+                    W,
+                    H,
+                    ring=ring,
+                    marker=spec.get("sig_marker", "dots"),
+                )
                 ep.letter(im.axes, j)
-                colorbar(fig, [map_x + map_mm + 1.5, H - y_top - 0.8 * map_mm, 1.6, 0.6 * map_mm], im,
-                         [-vt, 0.0, vt], "µV", W, H)
+                colorbar(
+                    fig,
+                    [map_x + map_mm + 1.5, H - y_top - 0.8 * map_mm, 1.6, 0.6 * map_mm],
+                    im,
+                    [-vt, 0.0, vt],
+                    "µV",
+                    W,
+                    H,
+                )
                 ptxt = f"p = {c['p_cluster']:.3f}" if c["p_cluster"] >= 0.001 else "p < 0.001"
-                fig.text(map_x / W, (H - (y_top - 2.0)) / H,
-                         f"Cluster {cid}: {c['time_start_ms']:g}–{c['time_end_ms']:g} ms, {ptxt}, "
-                         f"{len(c['channels'])} channels", ha="left", va="bottom", fontsize=6)
+                fig.text(
+                    map_x / W,
+                    (H - (y_top - 2.0)) / H,
+                    f"Cluster {cid}: {c['time_start_ms']:g}–{c['time_end_ms']:g} ms, {ptxt}, "
+                    f"{len(c['channels'])} channels",
+                    ha="left",
+                    va="bottom",
+                    fontsize=6,
+                )
             handles = axes[0].get_legend_handles_labels()[0]
-            fig.legend(handles, [a, b], ncol=2, frameon=False, fontsize=5, loc="upper center",
-                       bbox_to_anchor=((W - right_m + left_m) / 2 / W, (bottom_m - 8.0) / H))
+            fig.legend(
+                handles,
+                [a, b],
+                ncol=2,
+                frameon=False,
+                fontsize=5,
+                loc="upper center",
+                bbox_to_anchor=((W - right_m + left_m) / 2 / W, (bottom_m - 8.0) / H),
+            )
 
-            record = dict(metadata=t["meta"], n_subjects=t["n_subj"],
-                          topo=dict(v=vt, vmin=tlo, vmax=thi, cmap=tcmap, sensor_max=sensor, interp_max=interp),
-                          y_limits=[ylo, yhi], clusters=clusters_rec)
+            record = dict(
+                metadata=t["meta"],
+                n_subjects=t["n_subj"],
+                topo=dict(v=vt, vmin=tlo, vmax=thi, cmap=tcmap, sensor_max=sensor, interp_max=interp),
+                y_limits=[ylo, yhi],
+                clusters=clusters_rec,
+            )
             stem = f"cluster_waves_t{ids[ti]}" + (f"_part{pi + 1}" if len(parts) > 1 else "") + marker_tag(spec)
             if spec.get("time_locked_to"):
                 stem += f"_lock-{ep.safe(spec['time_locked_to'])}"
@@ -1026,16 +1281,22 @@ def plot_waves(spec, run, tests, info, sphere, chans, skipped):
             fig.savefig(f"{out}.png", dpi=600)
             fig.savefig(f"{out}.svg")
             plt.close(fig)
-            write_run_json(out, spec, {t["slug"]: record}, issues, [W, H], layout="waves",
-                           extra={"waves_skipped": skipped})
+            write_run_json(
+                out, spec, {t["slug"]: record}, issues, [W, H], layout="waves", extra={"waves_skipped": skipped}
+            )
             write_caption(out, spec, run, [t], waves=True)
             with open(f"{out}_caption.md", "a", encoding="utf8") as fh:
-                fh.write("Waveforms: mean over the user-chosen channels ("
-                         + "; ".join(f"Cluster {c['cluster_id']}: {', '.join(tchans[c['cluster_id']])}"
-                                     for c in t["clusters"])
-                         + "); bands = 95% CI across subjects (t, df = n − 1); gray = cluster window\n")
-                fh.write("The cluster is inferred as a whole (Sassenhagen & Draschkow 2019); channels, windows and "
-                         "waveforms are descriptive, not a second test\n")
+                fh.write(
+                    "Waveforms: mean over the user-chosen channels ("
+                    + "; ".join(
+                        f"Cluster {c['cluster_id']}: {', '.join(tchans[c['cluster_id']])}" for c in t["clusters"]
+                    )
+                    + "); bands = 95% CI across subjects (t, df = n − 1); gray = cluster window\n"
+                )
+                fh.write(
+                    "The cluster is inferred as a whole (Sassenhagen & Draschkow 2019); channels, windows and "
+                    "waveforms are descriptive, not a second test\n"
+                )
             ep.archive(out)
             print("wrote", f"{out}.png/.svg")
             outs.append(out)

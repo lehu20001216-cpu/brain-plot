@@ -23,7 +23,7 @@ class EEGRenderAPITest(unittest.TestCase):
         old_canvas = fig.canvas
         old_artist = right.plot([0, 1], [1, 2])[0]
         before = dict(matplotlib.rcParams)
-        t = np.linspace(-.1, .2, 31)
+        t = np.linspace(-0.1, 0.2, 31)
         values = np.vstack((np.arange(t.size), -np.arange(t.size)))
         with bp.theme("brain-accessible") as active:
             self.assertIs(bp.plot_butterfly(values, times=t, unit="µV", show_gfp=True, ax=left), left)
@@ -46,7 +46,7 @@ class EEGRenderAPITest(unittest.TestCase):
     def test_gfp_evoked_and_epochs_and_precomputed(self):
         info = mne.create_info(["Fz", "Cz"], 100, "eeg")
         values = np.vstack((np.arange(12), -np.arange(12))) * 1e-6
-        evoked = mne.EvokedArray(values, info, tmin=-.03)
+        evoked = mne.EvokedArray(values, info, tmin=-0.03)
         before = evoked.data.copy()
         expected = np.arange(12)
         ax = bp.plot_gfp(evoked)
@@ -54,7 +54,7 @@ class EEGRenderAPITest(unittest.TestCase):
         np.testing.assert_array_equal(evoked.data, before)
         self.assertIsInstance(ax, Axes)
 
-        epochs = mne.EpochsArray(np.stack([values, values * 3]), info, tmin=-.03, verbose="error")
+        epochs = mne.EpochsArray(np.stack([values, values * 3]), info, tmin=-0.03, verbose="error")
         with self.assertRaisesRegex(ValueError, "reduce"):
             bp.plot_gfp(epochs)
         got = bp.plot_gfp(epochs, reduce="mean").lines[0].get_ydata()
@@ -69,8 +69,15 @@ class EEGRenderAPITest(unittest.TestCase):
             bp.plot_butterfly(values, times=evoked.times, unit="msec")
 
     def test_public_scope(self):
-        names = {"plot_erp_waveform", "plot_topomap", "plot_topomap_row", "plot_butterfly",
-                 "plot_gfp", "plot_tfr", "plot_cluster_raster"}
+        names = {
+            "plot_erp_waveform",
+            "plot_topomap",
+            "plot_topomap_row",
+            "plot_butterfly",
+            "plot_gfp",
+            "plot_tfr",
+            "plot_cluster_raster",
+        }
         self.assertEqual({name for name in bp.__all__ if name.startswith("plot_")}, names)
         self.assertTrue(all(callable(getattr(bp, name)) for name in names))
         self.assertTrue(all(callable(getattr(bp, name)) for name in ("erp", "tfr", "cluster", "microstate", "source")))

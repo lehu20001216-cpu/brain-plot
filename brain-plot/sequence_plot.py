@@ -4,6 +4,7 @@ CSV columns: subject, state, start_ms, end_ms; optional trial. Times are aligned
 to a common origin by the caller. An uncovered interval is not a state. No
 inference, smoothing, gap filling, or group-level unit-of-analysis assumptions.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -29,7 +30,10 @@ from brain_style import MM, PALETTES, get_preset, rc_params
 MODES = {
     "transitions": ("Successive state transitions", "Within-track event pairs · percentages by origin state"),
     "scanpath": ("Event timeline by track", "Observed intervals at their recorded onset and duration"),
-    "occupancy": ("State occupancy over time", "Fraction of all track-time in each bin · uncovered time shown separately"),
+    "occupancy": (
+        "State occupancy over time",
+        "Fraction of all track-time in each bin · uncovered time shown separately",
+    ),
     "dwell": ("Dwell time by state", "Each point is an observed interval · box shows median and quartiles"),
 }
 REQUIRED = {"subject", "state", "start_ms", "end_ms"}
@@ -150,7 +154,7 @@ def occupancy(data: Dataset, bin_ms=100.0, window_ms=None):
                 continue
             j = max(np.searchsorted(edges, e.start, side="right") - 1, 0)
             k = min(np.searchsorted(edges, e.end, side="left"), len(edges) - 1)
-            matrix[indexes[e.state], j:k] += np.minimum(edges[j + 1:k + 1], e.end) - np.maximum(edges[j:k], e.start)
+            matrix[indexes[e.state], j:k] += np.minimum(edges[j + 1 : k + 1], e.end) - np.maximum(edges[j:k], e.start)
     denominators = len(data.tracks) * np.diff(edges)
     if not np.all(np.isfinite(denominators)) or np.any(denominators <= 0):
         raise ValueError("track-time denominators are outside the numeric range")
@@ -167,15 +171,22 @@ def _wrap(s, width=58):
 
 def _state_legend(ax, states, *, include_gap=False):
     from matplotlib.patches import Patch
+
     handles = [
-        Patch(label=s, facecolor=STATE_COLORS[i], edgecolor=PAPER, hatch=HATCHES[i])
-        for i, s in enumerate(states)
+        Patch(label=s, facecolor=STATE_COLORS[i], edgecolor=PAPER, hatch=HATCHES[i]) for i, s in enumerate(states)
     ]
     if include_gap:
         handles.append(Patch(label="Unobserved", facecolor=GAP, edgecolor="#798899", hatch="////"))
-    ax.legend(handles=handles, loc="lower left", bbox_to_anchor=(0, 1.012),
-              borderaxespad=0, frameon=False, ncol=min(4, len(handles)),
-              handlelength=1.6, columnspacing=1.35)
+    ax.legend(
+        handles=handles,
+        loc="lower left",
+        bbox_to_anchor=(0, 1.012),
+        borderaxespad=0,
+        frameon=False,
+        ncol=min(4, len(handles)),
+        handlelength=1.6,
+        columnspacing=1.35,
+    )
 
 
 def _frame(ax, xgrid=False, ygrid=False):
@@ -184,9 +195,9 @@ def _frame(ax, xgrid=False, ygrid=False):
     ax.tick_params(color="#A3B1BE", labelcolor=INK, length=2.5)
     ax.set_axisbelow(True)
     if xgrid:
-        ax.xaxis.grid(True, color=RULE, linewidth=.45)
+        ax.xaxis.grid(True, color=RULE, linewidth=0.45)
     if ygrid:
-        ax.yaxis.grid(True, color=RULE, linewidth=.45)
+        ax.yaxis.grid(True, color=RULE, linewidth=0.45)
 
 
 def _transitions(ax, data, max_gap_ms):
@@ -195,26 +206,34 @@ def _transitions(ax, data, max_gap_ms):
     palette.set_bad(GAP)
     im = ax.imshow(np.ma.masked_invalid(p), cmap=palette, vmin=0, vmax=1, aspect="auto")
     states = [_wrap(s, 18) for s in data.states]
-    ax.set_xticks(range(len(states)), states, rotation=35 if len(states) > 5 else 0,
-                  ha="right" if len(states) > 5 else "center")
+    ax.set_xticks(
+        range(len(states)), states, rotation=35 if len(states) > 5 else 0, ha="right" if len(states) > 5 else "center"
+    )
     ax.set_yticks(range(len(states)), [f"{s}  (n={n})" for s, n in zip(states, c.sum(axis=1))])
     ax.set(xlabel="Next state", ylabel="Origin state")
-    ax.set_xticks(np.arange(len(states) + 1) - .5, minor=True)
-    ax.set_yticks(np.arange(len(states) + 1) - .5, minor=True)
+    ax.set_xticks(np.arange(len(states) + 1) - 0.5, minor=True)
+    ax.set_yticks(np.arange(len(states) + 1) - 0.5, minor=True)
     ax.grid(which="minor", color=PAPER, linewidth=1.25)
     ax.tick_params(which="both", length=0)
     for (i, j), val in np.ndenumerate(p):
         cell = "—" if np.isnan(val) else f"{100 * val:.0f}%"
         if len(states) <= 6 and math.isfinite(val):
             cell += f"\n{c[i, j]}"
-        ax.text(j, i, cell, color="white" if val > .68 else INK, ha="center", va="center", fontsize=7)
-    bar = ax.figure.colorbar(im, ax=ax, fraction=.043, pad=.025, ticks=[0, .25, .5, .75, 1],
-                            format=PercentFormatter(1))
+        ax.text(j, i, cell, color="white" if val > 0.68 else INK, ha="center", va="center", fontsize=7)
+    bar = ax.figure.colorbar(
+        im, ax=ax, fraction=0.043, pad=0.025, ticks=[0, 0.25, 0.5, 0.75, 1], format=PercentFormatter(1)
+    )
     bar.outline.set_visible(False)
     bar.set_label("P(next | origin)")
-    return {"counts": c.tolist(), "probability": [[None if np.isnan(x) else float(x) for x in row] for row in p],
-            "n_pairs": int(c.sum()), "n_gap_pairs_excluded": skipped, "max_gap_ms": max_gap_ms,
-            "row_without_eligible_pairs": "not estimated", "self_transitions": "included"}
+    return {
+        "counts": c.tolist(),
+        "probability": [[None if np.isnan(x) else float(x) for x in row] for row in p],
+        "n_pairs": int(c.sum()),
+        "n_gap_pairs_excluded": skipped,
+        "max_gap_ms": max_gap_ms,
+        "row_without_eligible_pairs": "not estimated",
+        "self_transitions": "included",
+    }
 
 
 def _scanpath(ax, data, window_ms):
@@ -225,21 +244,26 @@ def _scanpath(ax, data, window_ms):
     polys: list[list] = [[] for _ in data.states]
     look = {s: i for i, s in enumerate(data.states)}
     for i, events in enumerate(data.tracks.values()):
-        ax.axhspan(i - .35, i + .35, color="#F1F4F7", zorder=0)
+        ax.axhspan(i - 0.35, i + 0.35, color="#F1F4F7", zorder=0)
         for e in events:
             a, b = max(e.start, lo), min(e.end, hi)
             if a < b:
-                polys[look[e.state]].append([(a, i-.35), (b, i-.35), (b, i+.35), (a, i+.35)])
+                polys[look[e.state]].append([(a, i - 0.35), (b, i - 0.35), (b, i + 0.35), (a, i + 0.35)])
     for i, polygon in enumerate(polys):
         if polygon:
-            ax.add_collection(PolyCollection(polygon, facecolors=STATE_COLORS[i], edgecolors=PAPER,
-                                              linewidths=.25, hatch=HATCHES[i]))
-    ax.set(xlim=(lo, hi), ylim=(len(tracks)-.45, -.55), xlabel="Time from supplied origin (ms)", ylabel="Track")
+            ax.add_collection(
+                PolyCollection(polygon, facecolors=STATE_COLORS[i], edgecolors=PAPER, linewidths=0.25, hatch=HATCHES[i])
+            )
+    ax.set(xlim=(lo, hi), ylim=(len(tracks) - 0.45, -0.55), xlabel="Time from supplied origin (ms)", ylabel="Track")
     ax.set_yticks(range(len(tracks)), [f"{s} · {t}" if t else s for s, t in tracks])
     ax.xaxis.set_major_locator(MaxNLocator(7))
     _frame(ax, xgrid=True)
     _state_legend(ax, data.states)
-    return {"shown_window_ms": [lo, hi], "track_order": [list(x) for x in tracks], "uncovered_intervals": "light lane background"}
+    return {
+        "shown_window_ms": [lo, hi],
+        "track_order": [list(x) for x in tracks],
+        "uncovered_intervals": "light lane background",
+    }
 
 
 def _occupancy(ax, data, bin_ms, window_ms):
@@ -249,19 +273,31 @@ def _occupancy(ax, data, bin_ms, window_ms):
     for i, part in enumerate(bands):
         gap = i == len(data.states)
         top = bottom + part
-        ax.stairs(top, edges, baseline=bottom, fill=True,
-                  facecolor=GAP if gap else STATE_COLORS[i],
-                  edgecolor="#798899" if gap else PAPER, linewidth=.36,
-                  hatch="////" if gap else HATCHES[i])
+        ax.stairs(
+            top,
+            edges,
+            baseline=bottom,
+            fill=True,
+            facecolor=GAP if gap else STATE_COLORS[i],
+            edgecolor="#798899" if gap else PAPER,
+            linewidth=0.36,
+            hatch="////" if gap else HATCHES[i],
+        )
         bottom = top
-    ax.set(xlim=(edges[0], edges[-1]), ylim=(0, 1), xlabel="Time from supplied origin (ms)", ylabel="Share of track-time")
+    ax.set(
+        xlim=(edges[0], edges[-1]), ylim=(0, 1), xlabel="Time from supplied origin (ms)", ylabel="Share of track-time"
+    )
     ax.xaxis.set_major_locator(MaxNLocator(7))
     ax.yaxis.set_major_formatter(PercentFormatter(1))
-    ax.set_yticks([0, .25, .5, .75, 1])
+    ax.set_yticks([0, 0.25, 0.5, 0.75, 1])
     _frame(ax, ygrid=True)
     _state_legend(ax, data.states, include_gap=True)
-    return {"bin_edges_ms": edges.tolist(), "fraction_by_state": frac.tolist(), "unobserved_fraction": missing.tolist(),
-            "denominator": "number of tracks × actual bin width (ms); uncovered time includes outside observed intervals"}
+    return {
+        "bin_edges_ms": edges.tolist(),
+        "fraction_by_state": frac.tolist(),
+        "unobserved_fraction": missing.tolist(),
+        "denominator": "number of tracks × actual bin width (ms); uncovered time includes outside observed intervals",
+    }
 
 
 def _dwell(ax, data):
@@ -275,21 +311,43 @@ def _dwell(ax, data):
         if not len(arr):
             summary[state] = {"n": 0}
             continue
-        p25, p50, p75 = np.quantile(arr, [.25, .5, .75])
+        p25, p50, p75 = np.quantile(arr, [0.25, 0.5, 0.75])
         summary[state] = {"n": len(arr), "q25_ms": float(p25), "median_ms": float(p50), "q75_ms": float(p75)}
-        jitter = ((np.arange(len(arr)) * .618033988749895) % 1 - .5) * .43 if len(arr) > 1 else [0]
-        ax.scatter(arr, i + np.asarray(jitter), s=10, color=STATE_COLORS[i],
-                   edgecolors="none", alpha=.50, rasterized=len(arr)>2500)
+        jitter = ((np.arange(len(arr)) * 0.618033988749895) % 1 - 0.5) * 0.43 if len(arr) > 1 else [0]
+        ax.scatter(
+            arr,
+            i + np.asarray(jitter),
+            s=10,
+            color=STATE_COLORS[i],
+            edgecolors="none",
+            alpha=0.50,
+            rasterized=len(arr) > 2500,
+        )
         ax.plot([p25, p75], [i, i], linewidth=2.8, color=STATE_COLORS[i], solid_capstyle="round")
-        ax.scatter([p50], [i], marker="D", s=23, facecolor=PAPER, edgecolor=INK, linewidth=.65, zorder=4)
-    ax.set(xlim=(0, None), ylim=(len(durations)-.45, -.55), xlabel="Recorded interval duration (ms)", ylabel="State")
-    ax.set_yticks(range(len(durations)), [f"{s}  (n={len(v)})" for s,v in durations.items()])
+        ax.scatter([p50], [i], marker="D", s=23, facecolor=PAPER, edgecolor=INK, linewidth=0.65, zorder=4)
+    ax.set(
+        xlim=(0, None), ylim=(len(durations) - 0.45, -0.55), xlabel="Recorded interval duration (ms)", ylabel="State"
+    )
+    ax.set_yticks(range(len(durations)), [f"{s}  (n={len(v)})" for s, v in durations.items()])
     _frame(ax, xgrid=True)
-    return {"by_state": summary, "sample_unit": "recorded interval (not participant)", "interval_mark": "25th and 75th percentiles"}
+    return {
+        "by_state": summary,
+        "sample_unit": "recorded interval (not participant)",
+        "interval_mark": "25th and 75th percentiles",
+    }
 
 
-def render(data: Dataset, kind: str, *, preset="brain-paper", max_gap_ms=0.0, bin_ms=100.0,
-           window_ms=None, title=None, note=None):
+def render(
+    data: Dataset,
+    kind: str,
+    *,
+    preset="brain-paper",
+    max_gap_ms=0.0,
+    bin_ms=100.0,
+    window_ms=None,
+    title=None,
+    note=None,
+):
     if kind not in MODES:
         raise ValueError(f"unknown kind: {kind!r}")
     if window_ms is not None and kind not in {"scanpath", "occupancy"}:
@@ -313,24 +371,35 @@ def render(data: Dataset, kind: str, *, preset="brain-paper", max_gap_ms=0.0, bi
     if note is not None and (len(note) > 105 or "\n" in note):
         raise ValueError("note must be a single line of at most 105 characters")
     with mpl.rc_context(rc_params(preset)):
-        fig, ax = plt.subplots(figsize=(width*MM, height*MM), facecolor=PAPER, layout="constrained")
+        fig, ax = plt.subplots(figsize=(width * MM, height * MM), facecolor=PAPER, layout="constrained")
         try:
-            chosen = {"transitions": lambda: _transitions(ax, data, max_gap_ms),
-                      "scanpath": lambda: _scanpath(ax, data, window_ms),
-                      "occupancy": lambda: _occupancy(ax, data, bin_ms, window_ms),
-                      "dwell": lambda: _dwell(ax, data)}[kind]()
+            chosen = {
+                "transitions": lambda: _transitions(ax, data, max_gap_ms),
+                "scanpath": lambda: _scanpath(ax, data, window_ms),
+                "occupancy": lambda: _occupancy(ax, data, bin_ms, window_ms),
+                "dwell": lambda: _dwell(ax, data),
+            }[kind]()
             if kind in {"scanpath", "occupancy"}:
-                fig.suptitle(_wrap(title), x=.015, ha="left", fontsize=13, fontweight="bold", color=INK)
+                fig.suptitle(_wrap(title), x=0.015, ha="left", fontsize=13, fontweight="bold", color=INK)
                 ax.set_xlabel(f"{ax.get_xlabel()}\n{caption}" + (f"\n{note}" if note else ""), labelpad=5)
             else:
-                fig.suptitle(_wrap(title), x=.015, ha="left", fontsize=13, fontweight="bold", color=INK)
+                fig.suptitle(_wrap(title), x=0.015, ha="left", fontsize=13, fontweight="bold", color=INK)
                 ax.set_title(caption + (f"\n{note}" if note else ""), loc="left", pad=6, color=MUTED, fontsize=7)
             ax.xaxis.label.set_color(INK)
             ax.yaxis.label.set_color(INK)
-            meta = {"kind": kind, "preset": preset, "title": title, "note": note, "source_sha256": data.sha256,
-                    "state_order": list(data.states), "n_tracks": len(data.tracks),
-                    "n_intervals": sum(map(len, data.tracks.values())),
-                    "figure_size_mm": [width, height], "matplotlib": mpl.__version__, "metrics": chosen}
+            meta = {
+                "kind": kind,
+                "preset": preset,
+                "title": title,
+                "note": note,
+                "source_sha256": data.sha256,
+                "state_order": list(data.states),
+                "n_tracks": len(data.tracks),
+                "n_intervals": sum(map(len, data.tracks.values())),
+                "figure_size_mm": [width, height],
+                "matplotlib": mpl.__version__,
+                "metrics": chosen,
+            }
             return fig, meta
         except Exception:
             plt.close(fig)
@@ -353,8 +422,9 @@ def export(fig, meta, out_dir, dpi=None):
     with mpl.rc_context(rc_params(meta["preset"])):
         fig.savefig(target / "figure.png", dpi=dpi)
         fig.savefig(target / "figure.svg")
-    (target / "_run.json").write_text(json.dumps({**meta, "export_dpi": dpi}, indent=2, ensure_ascii=False,
-                                                  allow_nan=False) + "\n", encoding="utf-8")
+    (target / "_run.json").write_text(
+        json.dumps({**meta, "export_dpi": dpi}, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8"
+    )
     return target
 
 
@@ -377,9 +447,16 @@ def main(argv=None):
         p.error("--bin-ms is only for occupancy")
     try:
         data = load(args.csv, args.state_order)
-        fig, meta = render(data, args.kind, preset=args.preset, title=args.title, note=args.note, window_ms=args.window_ms,
-                           max_gap_ms=0 if args.max_gap_ms is None else args.max_gap_ms,
-                           bin_ms=100 if args.bin_ms is None else args.bin_ms)
+        fig, meta = render(
+            data,
+            args.kind,
+            preset=args.preset,
+            title=args.title,
+            note=args.note,
+            window_ms=args.window_ms,
+            max_gap_ms=0 if args.max_gap_ms is None else args.max_gap_ms,
+            bin_ms=100 if args.bin_ms is None else args.bin_ms,
+        )
         try:
             print(export(fig, meta, args.out))
         finally:

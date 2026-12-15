@@ -5,8 +5,7 @@ from matplotlib.axes import Axes
 
 from .._inputs import seconds, uniform_centers
 from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO, TFR_ZERO_LEGACY
-from ._axes import (apply_style, check_time_unit, house_font, new_ax,
-                    style_colorbar, time_axis)
+from ._axes import apply_style, check_time_unit, house_font, new_ax, style_colorbar, time_axis
 
 
 def draw_tfr_mesh(ax, times, freqs, values, **kwargs):
@@ -34,7 +33,9 @@ def draw_stepped_mask_outline(ax, sig_mask, times, *, color="black", lw=0.6):
         segs_x.append([x_edges[ci], x_edges[ci], np.nan])
         segs_y.append([y_edges[ri], y_edges[ri + 1], np.nan])
     if segs_x:
-        ax.plot(np.concatenate(segs_x), np.concatenate(segs_y), color=color, lw=lw, solid_capstyle="projecting", zorder=4)
+        ax.plot(
+            np.concatenate(segs_x), np.concatenate(segs_y), color=color, lw=lw, solid_capstyle="projecting", zorder=4
+        )
 
 
 def draw_cluster_raster(ax, values, sig_mask, display, times, cmap, vmin, vmax, *, legacy=False):
@@ -43,13 +44,23 @@ def draw_cluster_raster(ax, values, sig_mask, display, times, cmap, vmin, vmax, 
     dt = float(times[1] - times[0]) if len(times) > 1 else 1.0
     extent = [times[0] - dt / 2, times[-1] + dt / 2, n_rows - 0.5, -0.5]
     image = np.ma.masked_where(~sig_mask, values) if display == "masked" else values
-    im = ax.imshow(image, aspect="auto", origin="upper", extent=extent,
-                   interpolation="nearest", cmap=cmap, vmin=vmin, vmax=vmax, rasterized=True)
+    im = ax.imshow(
+        image,
+        aspect="auto",
+        origin="upper",
+        extent=extent,
+        interpolation="nearest",
+        cmap=cmap,
+        vmin=vmin,
+        vmax=vmax,
+        rasterized=True,
+    )
     if sig_mask.any() and not sig_mask.all():
         if legacy:
             if n_rows > 1 and len(times) > 1:
-                ax.contour(times, np.arange(n_rows), sig_mask.astype(float),
-                           levels=[0.5], colors="black", linewidths=0.4)
+                ax.contour(
+                    times, np.arange(n_rows), sig_mask.astype(float), levels=[0.5], colors="black", linewidths=0.4
+                )
         else:
             draw_stepped_mask_outline(ax, sig_mask, times, color="black", lw=0.6)
     return im
@@ -116,9 +127,22 @@ def _tfr_values(data, times, freqs, picks, reduce):
     return _real_matrix(mat, "data"), obj.times, obj.freqs
 
 
-def plot_tfr(data, *, times=None, freqs=None, picks=None, reduce=None,
-             measure="power", unit=None, vlim=None, cmap=None,
-             time_unit="ms", ax=None, cax=None, style=None):
+def plot_tfr(
+    data,
+    *,
+    times=None,
+    freqs=None,
+    picks=None,
+    reduce=None,
+    measure="power",
+    unit=None,
+    vlim=None,
+    cmap=None,
+    time_unit="ms",
+    ax=None,
+    cax=None,
+    style=None,
+):
     """Draw an already computed power or inter-trial coherence map.
 
     Parameters
@@ -185,9 +209,13 @@ def plot_tfr(data, *, times=None, freqs=None, picks=None, reduce=None,
     mat, times, freqs = _tfr_values(data, times, freqs, picks, reduce)
     times = seconds(times, size=mat.shape[1])
     freqs = np.asarray(freqs, dtype=float)
-    if freqs.ndim != 1 or freqs.shape[0] != mat.shape[0] or not np.isfinite(freqs).all() or (
-        freqs <= 0
-    ).any() or (np.diff(freqs) <= 0).any():
+    if (
+        freqs.ndim != 1
+        or freqs.shape[0] != mat.shape[0]
+        or not np.isfinite(freqs).all()
+        or (freqs <= 0).any()
+        or (np.diff(freqs) <= 0).any()
+    ):
         raise ValueError("freqs must be strictly increasing positive Hz, with one value per data row")
     if measure == "itc" and (np.nanmin(mat) < -1e-12 or np.nanmax(mat) > 1 + 1e-12):
         raise ValueError("ITC values must be fractions between 0 and 1")
@@ -203,10 +231,17 @@ def plot_tfr(data, *, times=None, freqs=None, picks=None, reduce=None,
     _validate_colorbar(ax, cax)
     active = apply_style(ax, style, mode="tfr")
     is_legacy = active.name == "legacy"
-    artist = draw_tfr_mesh(ax, times, freqs, mat,
-                           shading=TFR_SHADING if min(mat.shape) > 1 else "auto",
-                           cmap=TFR_CMAP[measure] if cmap is None else cmap,
-                           vmin=low, vmax=high, rasterized=True)
+    artist = draw_tfr_mesh(
+        ax,
+        times,
+        freqs,
+        mat,
+        shading=TFR_SHADING if min(mat.shape) > 1 else "auto",
+        cmap=TFR_CMAP[measure] if cmap is None else cmap,
+        vmin=low,
+        vmax=high,
+        rasterized=True,
+    )
     from matplotlib.ticker import NullFormatter, NullLocator
 
     ax.set_yscale("log")
@@ -229,8 +264,21 @@ def plot_tfr(data, *, times=None, freqs=None, picks=None, reduce=None,
     return ax
 
 
-def plot_cluster_raster(values, *, times, channels, sig_mask=None, vlim=None,
-                        display="full", cmap=None, statistic="t", time_unit="ms", ax=None, cax=None, style=None):
+def plot_cluster_raster(
+    values,
+    *,
+    times,
+    channels,
+    sig_mask=None,
+    vlim=None,
+    display="full",
+    cmap=None,
+    statistic="t",
+    time_unit="ms",
+    ax=None,
+    cax=None,
+    style=None,
+):
     """Draw a channel by time cluster statistic and an optional significance mask.
 
     Parameters
@@ -288,8 +336,10 @@ def plot_cluster_raster(values, *, times, channels, sig_mask=None, vlim=None,
     if isinstance(channels, str):
         raise ValueError("channels must contain one unique string per matrix row")
     channels = tuple(channels)
-    if len(channels) != mat.shape[0] or not all(isinstance(ch, str) and ch for ch in channels) or (
-        len(set(channels)) != len(channels)
+    if (
+        len(channels) != mat.shape[0]
+        or not all(isinstance(ch, str) and ch for ch in channels)
+        or (len(set(channels)) != len(channels))
     ):
         raise ValueError("channels must contain one unique string per matrix row")
     if display not in ("full", "masked"):

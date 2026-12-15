@@ -3,6 +3,7 @@
 The CLI imports the same functions as the public package. Keep this module
 independent from the script entry points so importing it in notebooks is safe.
 """
+
 from __future__ import annotations
 
 import re
@@ -12,10 +13,30 @@ import numpy as np
 
 TOPO = dict(contours=8, extrapolate="head", image_interp="cubic")  # recorded in every caption; sphere: common_sphere()
 
-STATE_COLOURS = ["#00468B", "#ED0000", "#0099B4", "#925E9F", "#42B540", "#FDAF91", "#AD002A", "#7A8A8A", "#1B1919",
-                 "#D4A017"]  # v4 microstate order: K<=4 avoids red+green adjacency
-STATE_COLOURS_LEGACY = ["#00468B", "#ED0000", "#42B540", "#0099B4", "#925E9F", "#FDAF91", "#AD002A", "#7A8A8A", "#1B1919",
-                        "#D4A017"]
+STATE_COLOURS = [
+    "#00468B",
+    "#ED0000",
+    "#0099B4",
+    "#925E9F",
+    "#42B540",
+    "#FDAF91",
+    "#AD002A",
+    "#7A8A8A",
+    "#1B1919",
+    "#D4A017",
+]  # v4 microstate order: K<=4 avoids red+green adjacency
+STATE_COLOURS_LEGACY = [
+    "#00468B",
+    "#ED0000",
+    "#42B540",
+    "#0099B4",
+    "#925E9F",
+    "#FDAF91",
+    "#AD002A",
+    "#7A8A8A",
+    "#1B1919",
+    "#D4A017",
+]
 
 SOFT = "#5a626d"
 
@@ -25,6 +46,7 @@ def common_sphere(info):
     projected electrode (MNE clips the image at that radius), so the coloured disc never extends beyond the drawn
     head. (A sphere fitted to the electrodes moved the origin up ~4 cm and pushed electrodes outside the outline.)"""
     from mne.channels.layout import _find_topomap_coords
+
     pos = _find_topomap_coords(info, picks=np.arange(len(info.ch_names)), sphere=np.array([0, 0, 0, 0.095]))
     return [0.0, 0.0, 0.0, max(0.095, float(np.linalg.norm(pos, axis=1).max()) * 1.01)]
 
@@ -35,9 +57,17 @@ def interp_peak(vec, info, sphere, image_interp=None):
     from mne.viz import plot_topomap
 
     ax = Figure().subplots()
-    im, _ = plot_topomap(vec, info, axes=ax, show=False, contours=0, sensors=False,
-                                 extrapolate=TOPO["extrapolate"], image_interp=image_interp or TOPO["image_interp"],
-                                 sphere=sphere)
+    im, _ = plot_topomap(
+        vec,
+        info,
+        axes=ax,
+        show=False,
+        contours=0,
+        sensors=False,
+        extrapolate=TOPO["extrapolate"],
+        image_interp=image_interp or TOPO["image_interp"],
+        sphere=sphere,
+    )
     a = im.get_array()
     return float(np.ma.abs(a).max()) if np.ma.count(a) else 0.0
 
@@ -92,6 +122,7 @@ def _merge_legacy(lab, sim, min_samples):
             break
     return lab
 
+
 def segment(x, centers, sfreq, min_ms, sensitive, *, shortest_first=True):
     """Back-fit unit-normalized, average-referenced samples to the best template.
 
@@ -106,15 +137,39 @@ def segment(x, centers, sfreq, min_ms, sensitive, *, shortest_first=True):
     return merge(sim.argmax(1), sim, max(1, int(round(min_ms / 1000 * sfreq))))
 
 
-def topomap(ax, vec, info, sphere, vmax, colour, label="", sub="", cmap="RdBu_r", label_pt=7.0, sub_pt=5.5,
-            frame_lw=0.6, legacy=False):
+def topomap(
+    ax,
+    vec,
+    info,
+    sphere,
+    vmax,
+    colour,
+    label="",
+    sub="",
+    cmap="RdBu_r",
+    label_pt=7.0,
+    sub_pt=5.5,
+    frame_lw=0.6,
+    legacy=False,
+):
     """One template map in the house style on an existing axes: cubic, head extrapolation, common sphere,
     shared ±vmax, no electrode marks. In v4: thin neutral frame (0.6 pt) + state-colored accent bar under label."""
     from matplotlib.patches import FancyBboxPatch, Rectangle
     from mne.viz import plot_topomap
 
-    im, cn = plot_topomap(vec, info, axes=ax, show=False, cmap=cmap, vlim=(-vmax, vmax), contours=4, sensors=False,
-                          extrapolate=TOPO["extrapolate"], image_interp=TOPO["image_interp"], sphere=sphere)
+    im, cn = plot_topomap(
+        vec,
+        info,
+        axes=ax,
+        show=False,
+        cmap=cmap,
+        vlim=(-vmax, vmax),
+        contours=4,
+        sensors=False,
+        extrapolate=TOPO["extrapolate"],
+        image_interp=TOPO["image_interp"],
+        sphere=sphere,
+    )
     if not legacy and cn is not None and hasattr(cn, "levels"):
         try:
             cn.set_edgecolor("black")
@@ -127,20 +182,60 @@ def topomap(ax, vec, info, sphere, vmax, colour, label="", sub="", cmap="RdBu_r"
     ax.set_xlim(x0 - 0.08 * (x1 - x0), x1 + 0.08 * (x1 - x0))
     ax.set_ylim(y0 - 0.08 * (y1 - y0), y1 + 0.08 * (y1 - y0))
     if legacy:
-        ax.add_patch(FancyBboxPatch((0, 0), 1, 1, boxstyle="round,pad=0,rounding_size=0.08", transform=ax.transAxes,
-                                    fill=False, ec=colour, lw=1.2, clip_on=False))
+        ax.add_patch(
+            FancyBboxPatch(
+                (0, 0),
+                1,
+                1,
+                boxstyle="round,pad=0,rounding_size=0.08",
+                transform=ax.transAxes,
+                fill=False,
+                ec=colour,
+                lw=1.2,
+                clip_on=False,
+            )
+        )
         if label:
-            ax.text(0.5, 1.04, label, transform=ax.transAxes, ha="center", va="bottom", fontsize=label_pt,
-                    fontweight="bold", color=colour)
+            ax.text(
+                0.5,
+                1.04,
+                label,
+                transform=ax.transAxes,
+                ha="center",
+                va="bottom",
+                fontsize=label_pt,
+                fontweight="bold",
+                color=colour,
+            )
     else:
-        ax.add_patch(Rectangle((0, 0), 1, 1, transform=ax.transAxes, fill=False, ec="#94a3b8", lw=frame_lw, clip_on=False))
+        ax.add_patch(
+            Rectangle((0, 0), 1, 1, transform=ax.transAxes, fill=False, ec="#94a3b8", lw=frame_lw, clip_on=False)
+        )
         ax.add_patch(Rectangle((0.25, 1.01), 0.50, 0.045, transform=ax.transAxes, fc=colour, ec="none", clip_on=False))
         if label:
-            ax.text(0.5, 1.07, label, transform=ax.transAxes, ha="center", va="bottom", fontsize=label_pt,
-                    fontweight="bold", color="#171b21")
+            ax.text(
+                0.5,
+                1.07,
+                label,
+                transform=ax.transAxes,
+                ha="center",
+                va="bottom",
+                fontsize=label_pt,
+                fontweight="bold",
+                color="#171b21",
+            )
     if sub:
-        ax.text(0.5, -0.05, sub, transform=ax.transAxes, ha="center", va="top", fontsize=sub_pt, color=SOFT,
-                linespacing=1.15)
+        ax.text(
+            0.5,
+            -0.05,
+            sub,
+            transform=ax.transAxes,
+            ha="center",
+            va="top",
+            fontsize=sub_pt,
+            color=SOFT,
+            linespacing=1.15,
+        )
     return ax
 
 

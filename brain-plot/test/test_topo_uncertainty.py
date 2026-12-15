@@ -1,4 +1,5 @@
 """Integration, regression, and fault-injection tests for topo uncertainty encodings."""
+
 from __future__ import annotations
 
 import json
@@ -8,6 +9,7 @@ import tempfile
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import mne
 import numpy as np
@@ -46,9 +48,11 @@ def _make_dataset(root: Path, *, groups=("G1", "G2"), n_subj=6, conds=("Go", "Od
                 # Spatially correlated noise (stronger frontally) so bivariate empty bins also appear
                 common = rng.normal(0.0, 1.0, (1, len(times))) * 1.5e-6
                 local = rng.normal(0.0, 0.5, (len(CH), len(times))) * (0.6 + 2.2 * w_var[:, None]) * 1e-6
-                sig = np.outer(w_p3, amp * np.exp(-0.5 * ((times - 0.35) / 0.04) ** 2)) + common * w_var[:, None] + local
+                sig = (
+                    np.outer(w_p3, amp * np.exp(-0.5 * ((times - 0.35) / 0.04) ** 2)) + common * w_var[:, None] + local
+                )
                 evs.append(mne.EvokedArray(sig, info, tmin=-0.2, comment=cond, nave=25, baseline=(None, 0)))
-            mne.write_evokeds(gdir / f"{grp}s{si+1:02d}-ave.fif", evs, overwrite=True, verbose="error")
+            mne.write_evokeds(gdir / f"{grp}s{si + 1:02d}-ave.fif", evs, overwrite=True, verbose="error")
     return info
 
 
@@ -68,8 +72,14 @@ def _base_topo_spec(root: Path, **kw) -> dict:
 
 def test_brainplot_api_signature_and_loader_version_preserved():
     assert brainplot_api.__all__ == [
-        "STATE_COLOURS", "TOPO", "common_sphere", "topomap", "segment",
-        "state_colour", "to_info_order", "shared_vmax",
+        "STATE_COLOURS",
+        "TOPO",
+        "common_sphere",
+        "topomap",
+        "segment",
+        "state_colour",
+        "to_info_order",
+        "shared_vmax",
     ]
     assert ep.LOADER_VERSION == 5
 
@@ -81,15 +91,59 @@ def test_fail_closed_whitelist_and_scope_validation():
 
         bad_specs = [
             (_base_topo_spec(root, conditions={"Go": "Go"}, uncertainty="adjacent"), "JSON object"),
-            (_base_topo_spec(root, conditions={"Go": "Go"}, uncertainty={"encoding": "unknown"}), "uncertainty.encoding"),
-            (_base_topo_spec(root, conditions={"Go": "Go"}, uncertainty={"encoding": "adjacent", "metric": "iqr"}), "uncertainty.metric"),
-            (_base_topo_spec(root, conditions={"Go": "Go"}, uncertainty={"encoding": "adjacent", "extra": 1}), "unsupported uncertainty keys"),
-            (_base_topo_spec(root, conditions={"Go": "Go"}, uncertainty={"encoding": "adjacent", "bins": 5}), "uncertainty.bins"),
-            (_base_topo_spec(root, conditions={"Go": "Go"}, uncertainty={"encoding": "bounds", "metric": "ci95", "k": 2.0}), "uncertainty.k"),
-            (_base_topo_spec(root, conditions={"Go": "Go"}, uncertainty={"encoding": "hops", "n_boot": 5, "n_thumb": 6}), "uncertainty.n_thumb"),
-            (_base_topo_spec(root, conditions={"Go": "Go"}, kind="combo", uncertainty={"encoding": "adjacent"}), "kind 'topo'"),
-            (_base_topo_spec(root, conditions={"Go": "Go"}, kind="combo", map_placement="inset", uncertainty={"encoding": "adjacent"}), "kind 'topo'"),
-            (_base_topo_spec(root, conditions={"Go": "Go"}, kind="erp", channels=["Cz"], components=[], uncertainty={"encoding": "adjacent"}), "kind 'topo'"),
+            (
+                _base_topo_spec(root, conditions={"Go": "Go"}, uncertainty={"encoding": "unknown"}),
+                "uncertainty.encoding",
+            ),
+            (
+                _base_topo_spec(root, conditions={"Go": "Go"}, uncertainty={"encoding": "adjacent", "metric": "iqr"}),
+                "uncertainty.metric",
+            ),
+            (
+                _base_topo_spec(root, conditions={"Go": "Go"}, uncertainty={"encoding": "adjacent", "extra": 1}),
+                "unsupported uncertainty keys",
+            ),
+            (
+                _base_topo_spec(root, conditions={"Go": "Go"}, uncertainty={"encoding": "adjacent", "bins": 5}),
+                "uncertainty.bins",
+            ),
+            (
+                _base_topo_spec(
+                    root, conditions={"Go": "Go"}, uncertainty={"encoding": "bounds", "metric": "ci95", "k": 2.0}
+                ),
+                "uncertainty.k",
+            ),
+            (
+                _base_topo_spec(
+                    root, conditions={"Go": "Go"}, uncertainty={"encoding": "hops", "n_boot": 5, "n_thumb": 6}
+                ),
+                "uncertainty.n_thumb",
+            ),
+            (
+                _base_topo_spec(root, conditions={"Go": "Go"}, kind="combo", uncertainty={"encoding": "adjacent"}),
+                "kind 'topo'",
+            ),
+            (
+                _base_topo_spec(
+                    root,
+                    conditions={"Go": "Go"},
+                    kind="combo",
+                    map_placement="inset",
+                    uncertainty={"encoding": "adjacent"},
+                ),
+                "kind 'topo'",
+            ),
+            (
+                _base_topo_spec(
+                    root,
+                    conditions={"Go": "Go"},
+                    kind="erp",
+                    channels=["Cz"],
+                    components=[],
+                    uncertainty={"encoding": "adjacent"},
+                ),
+                "kind 'topo'",
+            ),
         ]
         for spec, msg in bad_specs:
             with pytest.raises(SystemExit) as exc:
@@ -159,7 +213,6 @@ def test_se_nonnegative_interpolation_guard_and_fault_injection():
     assert float(guarded.min()) >= 0.0
 
     # Fault injection 1: negative sensor SE rejected
-    bad_mat = np.zeros((3, len(CH)))
     with pytest.raises(ValueError, match="negative"):
         tu.guard_nonnegative_field(np.array([-0.5, 0.2, 1.0]), context="injected negative", clamp=False)
 
@@ -183,7 +236,11 @@ def test_bivariate_vsup_desaturation_and_empty_bin_masking():
 def test_topo_block_respects_composite_cell_aspect():
     # Legacy parity
     assert [ep.topo_block(m, n, 180, 120) for m, n in [(3, 2), (6, 2), (7, 2), (4, 1), (6, 4)]] == [
-        (1, 3), (2, 3), (2, 4), (2, 2), (1, 6)
+        (1, 3),
+        (2, 3),
+        (2, 4),
+        (2, 2),
+        (1, 6),
     ]
     # Wide composite cell (e.g. adjacent 2-head unit) switches from 1x4 to 2x2 on 180x120
     assert ep.topo_block(4, 1, 180, 120, cell_aspect=1.95) == (2, 2)
@@ -200,7 +257,11 @@ def test_all_six_encodings_end_to_end():
             ("bivariate_range", {"encoding": "bivariate_range", "metric": "sd", "bins": 5}, 1),
             ("marker_size", {"encoding": "marker_size", "metric": "sem", "max_marker_pt": 8.0}, 1),
             ("bounds", {"encoding": "bounds", "metric": "ci95"}, 3),
-            ("hops", {"encoding": "hops", "n_boot": 6, "n_thumb": 4, "fps": 4, "seed": 7, "formats": ["gif", "mp4"]}, 4),
+            (
+                "hops",
+                {"encoding": "hops", "n_boot": 6, "n_thumb": 4, "fps": 4, "seed": 7, "formats": ["gif", "mp4"]},
+                4,
+            ),
         ]
 
         out_dir = root.parent / "brain_plot_data" / "topo"
@@ -252,8 +313,9 @@ def test_all_six_encodings_end_to_end():
         # Verify hops seed reproducibility and cross-channel spatial correlation preservation
         base_rng = np.random.default_rng(1)
         common_subj = base_rng.normal(size=(8, 1))
-        paired_mat = np.hstack([common_subj, common_subj + base_rng.normal(0, 0.05, size=(8, 1)),
-                                base_rng.normal(size=(8, 14))])
+        paired_mat = np.hstack(
+            [common_subj, common_subj + base_rng.normal(0, 0.05, size=(8, 1)), base_rng.normal(size=(8, 14))]
+        )
         s1 = {("Go", "a"): paired_mat}
         f1, _ = tu.bootstrap_whole_map_samples(s1, n_boot=30, seed=99, overlay="groups", groups=["a"])
         f2, _ = tu.bootstrap_whole_map_samples(s1, n_boot=30, seed=99, overlay="groups", groups=["a"])

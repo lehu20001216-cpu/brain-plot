@@ -3,11 +3,21 @@
 import numpy as np
 
 from .._inputs import scale_eeg, seconds
-from .._house import (BUTTERFLY_COLOR, BUTTERFLY_GFP, BUTTERFLY_TRACE, BUTTERFLY_TRACE_LEGACY,
-                       GFP_TRACE, GFP_TRACE_LEGACY, LANCET, MICROSTATE_TRACE, MS_LANCET, STYLE)
+from .._house import (
+    BUTTERFLY_COLOR,
+    BUTTERFLY_GFP,
+    BUTTERFLY_TRACE,
+    BUTTERFLY_TRACE_LEGACY,
+    GFP_TRACE,
+    GFP_TRACE_LEGACY,
+    LANCET,
+    MICROSTATE_TRACE,
+    MS_LANCET,
+    STYLE,
+)
 from ._axes import apply_style, check_time_unit, house_font, new_ax, time_axis
 from .waveform import _array_channels, _pick_instance
-from .._slide_helpers import STATE_COLOURS
+from .._slide_helpers import STATE_COLOURS as STATE_COLOURS
 
 
 def draw_butterfly(ax, x, amplitude, **kwargs):
@@ -25,7 +35,9 @@ def _amplitudes(data, times, info, picks, unit, reduce, *, allow_trace):
 
     if isinstance(data, (Evoked, BaseEpochs)):
         if times is not None or info is not None or unit is not None:
-            raise ValueError("MNE objects provide times, info and amplitude in volts; times 单位为秒 (times are in seconds)")
+            raise ValueError(
+                "MNE objects provide times, info and amplitude in volts; times 单位为秒 (times are in seconds)"
+            )
         if isinstance(data, BaseEpochs):
             if reduce != "mean":
                 raise ValueError("Epochs require reduce='mean' to average epochs before drawing")
@@ -56,8 +68,19 @@ def _amplitudes(data, times, info, picks, unit, reduce, *, allow_trace):
     return seconds(times, size=values.shape[-1]), np.asarray(values, dtype=float) * scale_eeg(unit)
 
 
-def plot_butterfly(data, *, times=None, info=None, picks=None, unit=None, reduce=None,
-                   show_gfp=False, time_unit="ms", ax=None, style=None):
+def plot_butterfly(
+    data,
+    *,
+    times=None,
+    info=None,
+    picks=None,
+    unit=None,
+    reduce=None,
+    show_gfp=False,
+    time_unit="ms",
+    ax=None,
+    style=None,
+):
     """Draw individual EEG channel traces on one Axes.
 
     Parameters
@@ -114,16 +137,37 @@ def plot_butterfly(data, *, times=None, info=None, picks=None, unit=None, reduce
     else:
         trace_col = BUTTERFLY_COLOR if (house and active.colors == tuple(LANCET)) else active.colors[0]
         gfp_col = MICROSTATE_TRACE if (house and active.colors == tuple(LANCET)) else active.ink
-        draw_butterfly(ax, t, amplitude, color=trace_col, alpha=BUTTERFLY_TRACE["alpha"],
-                       lw=BUTTERFLY_TRACE["lw"] if house else active.linewidth * 0.5,
-                       zorder=BUTTERFLY_TRACE["zorder"])
+        draw_butterfly(
+            ax,
+            t,
+            amplitude,
+            color=trace_col,
+            alpha=BUTTERFLY_TRACE["alpha"],
+            lw=BUTTERFLY_TRACE["lw"] if house else active.linewidth * 0.5,
+            zorder=BUTTERFLY_TRACE["zorder"],
+        )
         if show_gfp:
             gfp = amplitude.std(axis=0)
-            draw_gfp(ax, t, gfp, color=gfp_col, lw=BUTTERFLY_GFP["lw"] if house else active.linewidth,
-                     zorder=BUTTERFLY_GFP["zorder"])
-            ax.annotate("GFP", (t[-1], gfp[-1]), xytext=(3, 0), textcoords="offset points",
-                        va="center", ha="left", fontsize=6, fontweight="bold", color=gfp_col,
-                        annotation_clip=False)
+            draw_gfp(
+                ax,
+                t,
+                gfp,
+                color=gfp_col,
+                lw=BUTTERFLY_GFP["lw"] if house else active.linewidth,
+                zorder=BUTTERFLY_GFP["zorder"],
+            )
+            ax.annotate(
+                "GFP",
+                (t[-1], gfp[-1]),
+                xytext=(3, 0),
+                textcoords="offset points",
+                va="center",
+                ha="left",
+                fontsize=6,
+                fontweight="bold",
+                color=gfp_col,
+                annotation_clip=False,
+            )
         raw_max = float(np.abs(amplitude).max())
         if raw_max > 0:
             amp = float(np.ceil(raw_max))
@@ -133,8 +177,9 @@ def plot_butterfly(data, *, times=None, info=None, picks=None, unit=None, reduce
     return ax
 
 
-def plot_gfp(data, *, times=None, info=None, picks=None, unit=None, reduce=None,
-             labels=None, time_unit="ms", ax=None, style=None):
+def plot_gfp(
+    data, *, times=None, info=None, picks=None, unit=None, reduce=None, labels=None, time_unit="ms", ax=None, style=None
+):
     """Draw EEG global field power (GFP), optionally colored by state.
 
     Parameters
@@ -197,11 +242,16 @@ def plot_gfp(data, *, times=None, info=None, picks=None, unit=None, reduce=None,
     palette = default_ms if active.colors == tuple(LANCET) else active.colors
     house = active.name in ("brain-paper", "nature", "cell", "legacy")
     gfp_kw = GFP_TRACE_LEGACY if is_legacy else GFP_TRACE
-    draw_gfp(ax, t, gfp, color=MICROSTATE_TRACE if house else active.ink,
-             lw=gfp_kw["lw"] if house else active.linewidth, zorder=gfp_kw["zorder"])
+    draw_gfp(
+        ax,
+        t,
+        gfp,
+        color=MICROSTATE_TRACE if house else active.ink,
+        lw=gfp_kw["lw"] if house else active.linewidth,
+        zorder=gfp_kw["zorder"],
+    )
     for i, state in enumerate(state_order):
-        fill_state(ax, t, gfp, labels == state, color=palette[i % len(palette)],
-                   lw=0, zorder=2, label=str(state))
+        fill_state(ax, t, gfp, labels == state, color=palette[i % len(palette)], lw=0, zorder=2, label=str(state))
     gmax = float(gfp.max()) * (1.10 if is_legacy else 1.05)
     if gmax:
         ax.set_ylim(0, gmax)

@@ -3,6 +3,7 @@
 D1: combo figures take `differences` (NoGo − Go maps of the meeting-9 ERP layout), computed per subject.
 D2: microstate figures take state names and order from the templates file's `state_names`.
 """
+
 import sys
 from pathlib import Path
 

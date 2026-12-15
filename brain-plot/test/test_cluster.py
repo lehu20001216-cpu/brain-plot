@@ -1,4 +1,5 @@
 """Test for the cluster-permutation result module: python test/test_cluster.py (prints OK on success)."""
+
 import csv
 import json
 import sys
@@ -7,7 +8,9 @@ from pathlib import Path
 
 import mne
 
-MONTAGE = "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"  # MNE ≥ 1.14 drops the old name
+MONTAGE = (
+    "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"
+)  # MNE ≥ 1.14 drops the old name
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -48,15 +51,21 @@ def make_synthetic_run(root):
             for cond, data in (("GO", go), ("NoGO", nogo)):
                 d = root / "ev" / cond / group
                 d.mkdir(parents=True, exist_ok=True)
-                mne.EvokedArray(data, info, tmin=-0.2, comment=cond).save(d / f"{pid}_{cond}-ave.fif",
-                                                                        overwrite=True)
+                mne.EvokedArray(data, info, tmin=-0.2, comment=cond).save(d / f"{pid}_{cond}-ave.fif", overwrite=True)
                 manifest.append([group, cond, pid, f"ev/{cond}/{group}/{pid}_{cond}-ave.fif", 30])
 
     run = root / "stats" / "run1"
     run.mkdir(parents=True)
-    (run / "run_metadata.json").write_text(json.dumps(
-        {"groups": ["TD", "MD"], "conditions": ["GO", "NoGO"],
-         "difference_definition": "NoGO minus GO within each participant"}), encoding="utf8")
+    (run / "run_metadata.json").write_text(
+        json.dumps(
+            {
+                "groups": ["TD", "MD"],
+                "conditions": ["GO", "NoGO"],
+                "difference_definition": "NoGO minus GO within each participant",
+            }
+        ),
+        encoding="utf8",
+    )
     write_csv(run / "time_axis.csv", ["time_index", "time_ms"], [[i, float(t_ms)] for i, t_ms in enumerate(TIMES_MS)])
     write_csv(run / "channel_order.csv", ["channel_index", "channel"], [[i, c] for i, c in enumerate(CH)])
     write_csv(run / "input_manifest.csv", ["group", "condition", "participant_id", "file", "nave"], manifest)
@@ -75,21 +84,66 @@ def make_synthetic_run(root):
         np.save(d / "observed_statistic.npy", s.astype(np.float32))
         np.save(d / "significant_cluster_union_mask.npy", m)
         (d / "test_metadata.json").write_text(json.dumps(meta), encoding="utf8")
-        write_csv(d / "cluster_summary_significant.csv",
-                  ["cluster_id", "p_cluster", "time_start_ms", "time_end_ms", "channels"], clusters)
+        write_csv(
+            d / "cluster_summary_significant.csv",
+            ["cluster_id", "p_cluster", "time_start_ms", "time_end_ms", "channels"],
+            clusters,
+        )
 
-    write_test(T01, {"name": "Condition main effect (all)", "kind": "condition_pooled", "statistic": "t",
-                     "tail": "two-tailed", "cluster_forming_threshold": 2.0, "cluster_level_alpha": 0.05,
-                     "n_permutations": 1000, "df1": 5, "df2": None, "n_significant_clusters": 1},
-               stat, mask, cluster)
-    write_test(T02, {"name": "Condition by group interaction", "kind": "interaction", "statistic": "F",
-                     "tail": "two-tailed", "cluster_forming_threshold": 3.0, "cluster_level_alpha": 0.05,
-                     "n_permutations": 1000, "df1": 2, "df2": 18, "n_significant_clusters": 0},
-               np.full((len(TIMES_MS), len(CH)), 0.5), np.zeros((len(TIMES_MS), len(CH)), dtype=bool), [])
-    write_test(T03, {"name": "Within-TD condition effect", "kind": "condition_group", "statistic": "t",
-                     "tail": "two-tailed", "cluster_forming_threshold": 2.0, "cluster_level_alpha": 0.05,
-                     "n_permutations": 1000, "df1": 2, "df2": None, "n_significant_clusters": 1},
-               stat, mask, cluster)
+    write_test(
+        T01,
+        {
+            "name": "Condition main effect (all)",
+            "kind": "condition_pooled",
+            "statistic": "t",
+            "tail": "two-tailed",
+            "cluster_forming_threshold": 2.0,
+            "cluster_level_alpha": 0.05,
+            "n_permutations": 1000,
+            "df1": 5,
+            "df2": None,
+            "n_significant_clusters": 1,
+        },
+        stat,
+        mask,
+        cluster,
+    )
+    write_test(
+        T02,
+        {
+            "name": "Condition by group interaction",
+            "kind": "interaction",
+            "statistic": "F",
+            "tail": "two-tailed",
+            "cluster_forming_threshold": 3.0,
+            "cluster_level_alpha": 0.05,
+            "n_permutations": 1000,
+            "df1": 2,
+            "df2": 18,
+            "n_significant_clusters": 0,
+        },
+        np.full((len(TIMES_MS), len(CH)), 0.5),
+        np.zeros((len(TIMES_MS), len(CH)), dtype=bool),
+        [],
+    )
+    write_test(
+        T03,
+        {
+            "name": "Within-TD condition effect",
+            "kind": "condition_group",
+            "statistic": "t",
+            "tail": "two-tailed",
+            "cluster_forming_threshold": 2.0,
+            "cluster_level_alpha": 0.05,
+            "n_permutations": 1000,
+            "df1": 2,
+            "df2": None,
+            "n_significant_clusters": 1,
+        },
+        stat,
+        mask,
+        cluster,
+    )
     return run
 
 
@@ -116,7 +170,9 @@ def run_tests():
         ev_go.save(go_file, overwrite=True)
         read_f = cluster_plot.read_run(spec)
         uv_f, _, _ = cluster_plot.diff_uv(read_f, {t["slug"]: t for t in read_f["tests"]}[T01], run)
-        assert abs(uv_f[i400, read_f["ch_names"].index("Cz")] - 2.0) < 0.1, "reversed B channels broke the Cz difference"
+        assert abs(uv_f[i400, read_f["ch_names"].index("Cz")] - 2.0) < 0.1, (
+            "reversed B channels broke the Cz difference"
+        )
         print("cluster reversed-GO-channel difference still 2 µV at Cz")
 
         # (b) default spec writes ONE columns figure (the house style) with a clean layout
@@ -179,7 +235,9 @@ def run_tests():
         assert set(rec_c["tests"]) == {T01, T03}, sorted(rec_c["tests"])
         assert rec_c.get("layout") == "columns", rec_c.get("layout")
         cap_c = Path(f"{oc}_caption.md").read_text(encoding="utf8")
-        assert "Condition main effect (all)" in cap_c and "Within-TD condition effect" in cap_c, "columns caption misses a test"
+        assert "Condition main effect (all)" in cap_c and "Within-TD condition effect" in cap_c, (
+            "columns caption misses a test"
+        )
         print("cluster columns render: one figure, t01-t03, clean layout, both tests recorded")
 
         # (k) layout columns with a t and an F test under colour stat stops: one shared colour scale
@@ -195,8 +253,7 @@ def run_tests():
 
         # (n) layout waves writes one figure per drawable test, skips the interaction, clean layout
         wave_ch = {f"{T01}/1": ["Cz", "Pz"], f"{T03}/1": ["Cz", "Pz"]}
-        outs_w = cluster_plot.plot({**spec, "tests": [T01, T02, T03], "layout": "waves",
-                                    "waves_channels": wave_ch})
+        outs_w = cluster_plot.plot({**spec, "tests": [T01, T02, T03], "layout": "waves", "waves_channels": wave_ch})
         assert len(outs_w) == 2, f"waves layout writes one figure per drawable test, got {outs_w}"
         for out in outs_w:
             for ext in (".png", ".svg", "_run.json", "_caption.md"):
@@ -204,8 +261,9 @@ def run_tests():
             rec_w = json.loads(Path(f"{out}_run.json").read_text(encoding="utf8"))
             assert rec_w["layout_issues"] == [], f"waves layout issues in {out.name}: {rec_w['layout_issues']}"
             assert rec_w.get("layout") == "waves", rec_w.get("layout")
-            assert any(s["test"] == T02 and "interaction" in s["reason"] for s in rec_w["waves_skipped"]), \
-                rec_w["waves_skipped"]
+            assert any(s["test"] == T02 and "interaction" in s["reason"] for s in rec_w["waves_skipped"]), rec_w[
+                "waves_skipped"
+            ]
         ow = next(o for o in outs_w if "_t01_" in o.name)
         assert "cluster_waves_t01_" in ow.name, ow.name
         print("cluster waves: one figure per drawable test, T02 skipped, clean layout")
@@ -246,31 +304,43 @@ def run_tests():
         assert len(outs_m) == 1 and "_marker-stars_v" in outs_m[0].name, outs_m
         rec_m = json.loads(Path(f"{outs_m[0]}_run.json").read_text(encoding="utf8"))
         assert rec_m["layout_issues"] == [] and rec_m["spec"]["sig_marker"] == "stars", rec_m["layout_issues"]
-        outs_wm = cluster_plot.plot({**spec, "tests": [T01, T02, T03], "layout": "waves",
-                                     "waves_channels": wave_ch, "sig_marker": "stars"})
+        outs_wm = cluster_plot.plot(
+            {**spec, "tests": [T01, T02, T03], "layout": "waves", "waves_channels": wave_ch, "sig_marker": "stars"}
+        )
         assert len(outs_wm) == 2 and all("_marker-stars_v" in o.name for o in outs_wm), outs_wm
         assert_stops({**spec, "sig_marker": "square"}, "sig_marker must be 'dots' or 'stars'")
         assert_stops({**spec, "sig_marker": "besa"}, "sig_marker must be 'dots' or 'stars'")
         print("cluster topomap markers: stars render (columns, waves); a bad or removed value stops")
 
         # (t) waves review fixes: uv colour needs no difference wave, window inside the time axis, no repeated channel
-        outs_uv = cluster_plot.plot({**spec, "tests": [T01, T02, T03], "layout": "waves",
-                                     "waves_channels": wave_ch, "color": "uv"})
+        outs_uv = cluster_plot.plot(
+            {**spec, "tests": [T01, T02, T03], "layout": "waves", "waves_channels": wave_ch, "color": "uv"}
+        )
         assert len(outs_uv) == 2, outs_uv
-        assert_stops({**spec, "layout": "waves", "waves_channels": wave_ch, "peak_window_ms": [700, 900]},
-                     "outside the result time axis")
-        assert_stops({**spec, "layout": "waves", "waves_channels": wave_ch, "peak_window_ms": [900, 1000]},
-                     "outside the result time axis")
-        assert_stops({**spec, "layout": "waves", "waves_channels": wave_ch, "peak_window_ms": [301, 301.5]},
-                     "no time sample")
+        assert_stops(
+            {**spec, "layout": "waves", "waves_channels": wave_ch, "peak_window_ms": [700, 900]},
+            "outside the result time axis",
+        )
+        assert_stops(
+            {**spec, "layout": "waves", "waves_channels": wave_ch, "peak_window_ms": [900, 1000]},
+            "outside the result time axis",
+        )
+        assert_stops(
+            {**spec, "layout": "waves", "waves_channels": wave_ch, "peak_window_ms": [301, 301.5]}, "no time sample"
+        )
         assert_stops({**spec, "layout": "waves", "waves_channels": ["Cz", "Cz"]}, "more than once")
-        assert_stops({**spec, "layout": "waves",
-                      "waves_channels": {f"{T01}/1": ["Cz", "Cz"], f"{T03}/1": ["Pz"]}}, "more than once")
-        outs_pw = cluster_plot.plot({**spec, "layout": "waves", "waves_channels": wave_ch,
-                                     "peak_window_ms": [300, 320]})
+        assert_stops(
+            {**spec, "layout": "waves", "waves_channels": {f"{T01}/1": ["Cz", "Cz"], f"{T03}/1": ["Pz"]}},
+            "more than once",
+        )
+        outs_pw = cluster_plot.plot(
+            {**spec, "layout": "waves", "waves_channels": wave_ch, "peak_window_ms": [300, 320]}
+        )
         cap_pw = Path(f"{outs_pw[0]}_caption.md").read_text(encoding="utf8")
         assert "user-given window 300–320 ms" in cap_pw and "± 25 ms" not in cap_pw, cap_pw
-        print("cluster waves review fixes: uv colour ok, window outside / no sample stops, repeated channel stops, caption window")
+        print(
+            "cluster waves review fixes: uv colour ok, window outside / no sample stops, repeated channel stops, caption window"
+        )
 
         # (p) cluster_peak, recommend_channels and waves_parts agree with the spec
         peak_ms, lo_ms, hi_ms = cluster_plot.cluster_peak(tw, c0, read_w["times_ms"], read_w["ch_names"])
@@ -306,16 +376,21 @@ def run_tests():
         # (q) the bins marker needs a channel significant in at least half of the bin's samples
         times5 = np.arange(5.0)
         m5 = np.zeros((5, 2), dtype=bool)
-        m5[:3, 0] = True   # channel A significant in 3 of the 5 samples
-        m5[:1, 1] = True   # channel B significant in 1 of the 5 samples
-        maps5 = cluster_plot.maps_of({"stat": np.zeros((5, 2)), "uv": None, "mask": m5, "clusters": []}, times5,
-                                     ["A", "B"], "bins", cluster_plot.bins_of_times(times5, 5.0), False)
+        m5[:3, 0] = True  # channel A significant in 3 of the 5 samples
+        m5[:1, 1] = True  # channel B significant in 1 of the 5 samples
+        maps5 = cluster_plot.maps_of(
+            {"stat": np.zeros((5, 2)), "uv": None, "mask": m5, "clusters": []},
+            times5,
+            ["A", "B"],
+            "bins",
+            cluster_plot.bins_of_times(times5, 5.0),
+            False,
+        )
         assert maps5[0][1].tolist() == [True, False], maps5[0][1]
         print("cluster bins marker: a channel significant in 3/5 samples is marked, 1/5 is not")
 
         # (s) the short-name rule: leading digits per test, falling back to the full slug on a clash or a missing id
-        assert cluster_plot.stem_ids(["01_condition_main_effect_all",
-                                      "03_within_td_condition_effect"]) == ["01", "03"]
+        assert cluster_plot.stem_ids(["01_condition_main_effect_all", "03_within_td_condition_effect"]) == ["01", "03"]
         assert cluster_plot.stem_ids(["01_a", "01_b"]) == ["01_a", "01_b"]
         assert cluster_plot.stem_ids(["alpha", "02_b"]) == ["alpha", "02_b"]
         print("cluster stem ids: leading digits, full-slug fallback on a clash or a missing id")
@@ -338,8 +413,11 @@ def run_tests():
         mf_path = run / "input_manifest.csv"
         _, mf_rows = cluster_plot.read_csv(mf_path)
         dup_rows = mf_rows + [mf_rows[0]]
-        write_csv(mf_path, ["group", "condition", "participant_id", "file", "nave"],
-                  [[r["group"], r["condition"], r["participant_id"], r["file"], r["nave"]] for r in dup_rows])
+        write_csv(
+            mf_path,
+            ["group", "condition", "participant_id", "file", "nave"],
+            [[r["group"], r["condition"], r["participant_id"], r["file"], r["nave"]] for r in dup_rows],
+        )
         assert_stops({**spec, "tests": [T01], "color": "uv"}, "duplicate input_manifest.csv entry")
 
         # (u) P0 regression: per-cluster mask NaN / unknown ID must stop (never silently convert NaN to True or fake per_cluster)

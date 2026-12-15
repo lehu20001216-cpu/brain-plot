@@ -6,6 +6,7 @@ Supports:
   - unit="subjects" : per-subject averages sorted ascending by subject median RT
   - bottom_erp=True : shared-x ROI ERP waveform below the heatmap (positive_up default, or negative_up)
 """
+
 from __future__ import annotations
 
 import json
@@ -13,13 +14,15 @@ import sys
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 
 from brain_qa import evaluate_figure
-from brain_style import IdentityRegistry, MM, get_preset, rc_params
+from brain_style import MM, get_preset, rc_params
+import safe_query
 
 
 def load_erp_image_data(
@@ -65,11 +68,21 @@ def load_erp_image_data(
             raise ValueError(f"{p}: data must be 2D (trials, times) or 3D (trials, ch, times), got {raw.shape}")
     else:
         import mne
+
         epochs = mne.read_epochs(p, preload=True, verbose="error")
         if condition:
             epochs = epochs[condition]
         if query:
-            epochs = epochs[query]
+            if isinstance(query, str) and query in epochs.event_id:
+                epochs = epochs[query]
+            else:
+                safe_query.validate_query(query)
+                if epochs.metadata is None:
+                    raise ValueError(f"{p}: query {query!r} requires epochs.metadata")
+                mask = safe_query.eval_query_mask(epochs.metadata, query)
+                if not mask.any():
+                    raise ValueError(f"{p}: query {query!r} leaves 0 trials")
+                epochs = epochs[mask.to_numpy(dtype=bool)]
         if epochs.metadata is None or active_col not in epochs.metadata.columns:
             raise ValueError(f"{p}: epochs.metadata missing sort/rt column {active_col!r}")
         if channels:
@@ -134,8 +147,8 @@ def prepare_erp_image(
             mat_s = gaussian_filter1d(mat_s, sigma=float(smooth_sigma), axis=0, mode="nearest")
         if max_display_rows and len(rt_s) > max_display_rows:
             edges = np.linspace(0, len(rt_s), max_display_rows + 1, dtype=int)
-            mat_disp = np.vstack([mat_s[edges[i]:edges[i + 1]].mean(axis=0) for i in range(max_display_rows)])
-            rt_disp = np.array([rt_s[edges[i]:edges[i + 1]].mean() for i in range(max_display_rows)])
+            mat_disp = np.vstack([mat_s[edges[i] : edges[i + 1]].mean(axis=0) for i in range(max_display_rows)])
+            rt_disp = np.array([rt_s[edges[i] : edges[i + 1]].mean() for i in range(max_display_rows)])
         else:
             mat_disp, rt_disp = mat_s, rt_s
         y_labels = None
@@ -147,7 +160,7 @@ def prepare_erp_image(
         q_mats = np.full((len(uniq_s), n_quantiles, len(times_ms)), np.nan)
         q_rts = np.full((len(uniq_s), n_quantiles), np.nan)
         for si, sid in enumerate(uniq_s):
-            m_s = (subj == sid)
+            m_s = subj == sid
             ord_s = np.argsort(rt_ms[m_s], kind="mergesort")
             s_mat = mat[m_s][ord_s]
             s_rt = rt_ms[m_s][ord_s]
@@ -205,15 +218,25 @@ def prepare_erp_image(
 
 
 def draw_erp_image_panel(
-    fig, slot, prep: dict,
-    bottom_erp: bool = True, erp_split: str = "all",
-    polarity: str = "positive_up", show_rt_curve: bool = True,
-    vmin: float | None = None, vmax: float | None = None,
-    cmap: str = "RdBu_r", title: str = "",
-    show_colorbar: bool = True, show_xlabel: bool = True,
-    show_ylabel: bool = True, hide_yticks: bool = False,
-    xlabel: str | None = None, ylabel: str | None = None,
-    y_ticks_mode: str = "auto", zero_line_halo: bool = False,
+    fig,
+    slot,
+    prep: dict,
+    bottom_erp: bool = True,
+    erp_split: str = "all",
+    polarity: str = "positive_up",
+    show_rt_curve: bool = True,
+    vmin: float | None = None,
+    vmax: float | None = None,
+    cmap: str = "RdBu_r",
+    title: str = "",
+    show_colorbar: bool = True,
+    show_xlabel: bool = True,
+    show_ylabel: bool = True,
+    hide_yticks: bool = False,
+    xlabel: str | None = None,
+    ylabel: str | None = None,
+    y_ticks_mode: str = "auto",
+    zero_line_halo: bool = False,
 ):
     """Draw RT-sorted ERPimage heatmap (top) with optional shared-x ERP waveform (bottom)."""
     mat = prep["mat_disp"]
@@ -291,10 +314,20 @@ def draw_erp_image_panel(
         rt_lbl = f" (RT {prep['rt_median_ms']:.0f} ms)" if (show_rt_curve and prep["rt_median_ms"] > 0) else ""
         if erp_split == "extremes":
             ax_erp.plot(times, prep["erp_all"], color="#171b21", lw=1.25, label=f"All{rt_lbl}")
-            ax_erp.plot(times, prep["erp_fast"], color="#2B5B84", lw=1.05,
-                        label=f"Fast 20% ({prep['rt_fast20_ms']:.0f} ms)" if show_rt_curve else "Low 20%")
-            ax_erp.plot(times, prep["erp_slow"], color="#C85A32", lw=1.05,
-                        label=f"Slow 20% ({prep['rt_slow20_ms']:.0f} ms)" if show_rt_curve else "High 20%")
+            ax_erp.plot(
+                times,
+                prep["erp_fast"],
+                color="#2B5B84",
+                lw=1.05,
+                label=f"Fast 20% ({prep['rt_fast20_ms']:.0f} ms)" if show_rt_curve else "Low 20%",
+            )
+            ax_erp.plot(
+                times,
+                prep["erp_slow"],
+                color="#C85A32",
+                lw=1.05,
+                label=f"Slow 20% ({prep['rt_slow20_ms']:.0f} ms)" if show_rt_curve else "High 20%",
+            )
         else:
             ax_erp.plot(times, prep["erp_all"], color="#2B5B84", lw=1.25, label=f"Mean{rt_lbl}")
         if polarity == "negative_up":
@@ -326,15 +359,22 @@ def plot_erp_image(spec: dict, base_dir: Path | None = None) -> dict:
         data_path = (base_dir / data_path).resolve()
 
     raw = load_erp_image_data(
-        data_path, channels=spec.get("channels"), rt_col=spec.get("rt_col", "rt_ms"),
+        data_path,
+        channels=spec.get("channels"),
+        rt_col=spec.get("rt_col", "rt_ms"),
         sort_col=spec.get("sort_col"),
         allow_nonpositive_sort=bool(spec.get("allow_nonpositive_sort", False)),
-        subject_col=spec.get("subject_col", "subject_id"), condition=spec.get("condition"),
-        query=spec.get("query"), rt_unit=spec.get("rt_unit", "ms"),
+        subject_col=spec.get("subject_col", "subject_id"),
+        condition=spec.get("condition"),
+        query=spec.get("query"),
+        rt_unit=spec.get("rt_unit", "ms"),
     )
     prep = prepare_erp_image(
-        raw, unit=spec.get("unit", "trials"), smooth_sigma=float(spec.get("smooth_sigma", 2.5)),
-        n_quantiles=int(spec.get("n_quantiles", 10)), max_display_rows=int(spec.get("max_display_rows", 500)),
+        raw,
+        unit=spec.get("unit", "trials"),
+        smooth_sigma=float(spec.get("smooth_sigma", 2.5)),
+        n_quantiles=int(spec.get("n_quantiles", 10)),
+        max_display_rows=int(spec.get("max_display_rows", 500)),
         xlim_ms=spec.get("xlim_ms"),
     )
 
@@ -349,7 +389,9 @@ def plot_erp_image(spec: dict, base_dir: Path | None = None) -> dict:
         fig = plt.figure(figsize=(w_mm * MM, h_mm * MM), dpi=p_cfg["dpi"], layout="constrained")
         gs = fig.add_gridspec(1, 1)
         draw_erp_image_panel(
-            fig, gs[0, 0], prep,
+            fig,
+            gs[0, 0],
+            prep,
             bottom_erp=bool(spec.get("bottom_erp", True)),
             erp_split=spec.get("erp_split", "all"),
             polarity=spec.get("polarity", "positive_up"),

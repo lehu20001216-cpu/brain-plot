@@ -6,40 +6,70 @@ Per-subject epochs -> average reference + baseline -> noise cov -> evoked -> for
 fsaverage -> inverse operator (dSPM/sLORETA/eLORETA) -> grand average stc -> publication figure
 with inflated cortical maps and horizontal colorbars.
 """
+
 import hashlib
 import json
 import pickle
 import sys
+import zipfile
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import mne
 import numpy as np
-import pyvista
-pyvista.OFF_SCREEN = True
+
+try:
+    import pyvista
+
+    pyvista.OFF_SCREEN = True
+except ImportError:
+    pyvista = None
 
 import erp_plot as ep
 
 REQUIRED = {"data", "conditions"}
 OPTIONAL = {
-    "subjects", "exclude", "query", "method", "lambda2", "loose", "depth",
-    "noise_cov_ms", "baseline_ms", "figure", "windows", "times_ms", "half_width_ms",
-    "threshold_pct", "max_pct", "width_mm", "time_locked_to",
-    "group_by", "subjects_dir", "src", "bem",
+    "subjects",
+    "exclude",
+    "query",
+    "method",
+    "lambda2",
+    "loose",
+    "depth",
+    "noise_cov_ms",
+    "baseline_ms",
+    "figure",
+    "windows",
+    "times_ms",
+    "half_width_ms",
+    "threshold_pct",
+    "max_pct",
+    "width_mm",
+    "time_locked_to",
+    "group_by",
+    "subjects_dir",
+    "src",
+    "bem",
 }
+
 
 def default_subjects_dir():
     """fsaverage parent folder: MNE's SUBJECTS_DIR config / environment, else where mne.datasets.fetch_fsaverage()
     puts it (MNE_DATA or ~/mne_data); never downloads."""
-    candidates = [mne.get_config("SUBJECTS_DIR"),
-                  Path(mne.get_config("MNE_DATA") or Path.home() / "mne_data") / "MNE-fsaverage-data"]
+    candidates = [
+        mne.get_config("SUBJECTS_DIR"),
+        Path(mne.get_config("MNE_DATA") or Path.home() / "mne_data") / "MNE-fsaverage-data",
+    ]
     for d in candidates:
         if d and (Path(d) / "fsaverage").is_dir():
             return Path(d)
-    ep.die("fsaverage not found: set 'subjects_dir' in the spec (the folder that contains fsaverage), or run "
-           "mne.datasets.fetch_fsaverage() once")
+    ep.die(
+        "fsaverage not found: set 'subjects_dir' in the spec (the folder that contains fsaverage), or run "
+        "mne.datasets.fetch_fsaverage() once"
+    )
 
 
 def check_spec(spec):
@@ -180,17 +210,28 @@ class BrainRenderer:
 
     def render(self, hemi, values, fmin, fmid, fmax, figure="figure", row="row", col="col"):
         b = mne.viz.Brain(
-            "fsaverage", hemi, "inflated",
+            "fsaverage",
+            hemi,
+            "inflated",
             subjects_dir=self.subjects_dir,
-            background="white", cortex="low_contrast",
-            show=True, size=800,
+            background="white",
+            cortex="low_contrast",
+            show=True,
+            size=800,
         )
         b.show_view("lateral")
         v = self.vertno[hemi]
         b.add_data(
-            values, fmin=fmin, fmid=fmid, fmax=fmax,
-            transparent=False, colormap=threshold_cmap(), colorbar=False,
-            vertices=v, hemi=hemi, smoothing_steps=10,
+            values,
+            fmin=fmin,
+            fmid=fmid,
+            fmax=fmax,
+            transparent=False,
+            colormap=threshold_cmap(),
+            colorbar=False,
+            vertices=v,
+            hemi=hemi,
+            smoothing_steps=10,
         )
         raw_img = b.screenshot()
         b.close()
@@ -201,7 +242,8 @@ class BrainRenderer:
 
         r0, r1 = np.where(mask.any(axis=1))[0][[0, -1]]
         c0, c1 = np.where(mask.any(axis=0))[0][[0, -1]]
-        return raw_img[r0:r1 + 1, c0:c1 + 1]
+        return raw_img[r0 : r1 + 1, c0 : c1 + 1]
+
 
 def load_and_compute(spec, subjects_dir=None, src=None, bem=None, fwd=None):
     check_spec(spec)
@@ -265,15 +307,21 @@ def load_and_compute(spec, subjects_dir=None, src=None, bem=None, fwd=None):
     try:
         first_info = ep.read_info_any(active_files[s_ids[0]])
     except Exception as e:
-        ep.die(f"cannot read subject {s_ids[0]} ({active_files[s_ids[0]].name}): {e}; fix the file or list the subject in 'exclude'")
+        ep.die(
+            f"cannot read subject {s_ids[0]} ({active_files[s_ids[0]].name}): {e}; fix the file or list the subject in 'exclude'"
+        )
     geom = geometry_key(first_info)
     for s_id in s_ids[1:]:
         try:
             info_s = ep.read_info_any(active_files[s_id])
         except Exception as e:
-            ep.die(f"cannot read subject {s_id} ({active_files[s_id].name}): {e}; fix the file or list the subject in 'exclude'")
+            ep.die(
+                f"cannot read subject {s_id} ({active_files[s_id].name}): {e}; fix the file or list the subject in 'exclude'"
+            )
         if geometry_key(info_s) != geom:
-            ep.die(f"subject {s_id} electrode positions differ from the first subject; the shared forward solution would be wrong")
+            ep.die(
+                f"subject {s_id} electrode positions differ from the first subject; the shared forward solution would be wrong"
+            )
 
     stamps = {s: json.dumps(ep.file_stamp(active_files[s])) for s in s_ids}
     ga_hash = hashlib.sha256((param_hash + geom + json.dumps(stamps, sort_keys=True)).encode()).hexdigest()[:24]
@@ -287,17 +335,20 @@ def load_and_compute(spec, subjects_dir=None, src=None, bem=None, fwd=None):
 
     # Check if grand average is already cached
     if ga_cache.exists():
-        with np.load(ga_cache, allow_pickle=True) as z:
-            # "contract": written only after every subject passed the S1 contract and finite checks
-            if "subject_p99" in z and "outlier_subjects" in z and "rank" in z and "contract" in z:
-                grand_avg = z["data"]
-                times_s = z["times"]
-                trial_counts = json.loads(str(z["trial_counts"]))
-                valid_ids = json.loads(str(z["valid_ids"]))
-                param_dict["subject_p99"] = json.loads(str(z["subject_p99"]))
-                param_dict["outlier_subjects"] = json.loads(str(z["outlier_subjects"]))
-                param_dict["rank"] = json.loads(str(z["rank"]))
-                return grand_avg, times_s, s_dir, src_obj, valid_ids, excluded, trial_counts, param_dict
+        try:
+            with np.load(ga_cache, allow_pickle=False) as z:
+                # "contract": written only after every subject passed the S1 contract and finite checks
+                if "subject_p99" in z and "outlier_subjects" in z and "rank" in z and "contract" in z:
+                    grand_avg = z["data"]
+                    times_s = z["times"]
+                    trial_counts = json.loads(str(z["trial_counts"]))
+                    valid_ids = json.loads(str(z["valid_ids"]))
+                    param_dict["subject_p99"] = json.loads(str(z["subject_p99"]))
+                    param_dict["outlier_subjects"] = json.loads(str(z["outlier_subjects"]))
+                    param_dict["rank"] = json.loads(str(z["rank"]))
+                    return grand_avg, times_s, s_dir, src_obj, valid_ids, excluded, trial_counts, param_dict
+        except (ValueError, KeyError, OSError, EOFError, zipfile.BadZipFile, json.JSONDecodeError):
+            pass
 
     # Forward solution: one per electrode geometry, never borrowed from another parameter folder
     fwd_file = cache_dir / f"fwd-{geom}.fif"
@@ -309,8 +360,15 @@ def load_and_compute(spec, subjects_dir=None, src=None, bem=None, fwd=None):
         ev_proto = mne.EvokedArray(np.zeros((len(first_info["ch_names"]), 1)), first_info, tmin=0)
         ev_proto.set_eeg_reference("average", projection=True)
         fwd_sol = mne.make_forward_solution(
-            ev_proto.info, trans="fsaverage", src=src_obj, bem=bem_obj,
-            eeg=True, meg=False, mindist=5.0, n_jobs=2, verbose="error",
+            ev_proto.info,
+            trans="fsaverage",
+            src=src_obj,
+            bem=bem_obj,
+            eeg=True,
+            meg=False,
+            mindist=5.0,
+            n_jobs=2,
+            verbose="error",
         )
         if persist_fwd:
             mne.write_forward_solution(fwd_file, fwd_sol, overwrite=True, verbose="error")
@@ -321,14 +379,20 @@ def load_and_compute(spec, subjects_dir=None, src=None, bem=None, fwd=None):
     subject_ranks = {}
 
     for i_sub, s_id in enumerate(s_ids):
-        print(f"[{i_sub+1}/{len(s_ids)}] {s_id}", flush=True)
+        print(f"[{i_sub + 1}/{len(s_ids)}] {s_id}", flush=True)
         f = active_files[s_id]
         subj_cache = cache_dir / f"{s_id}.npz"
         cache_valid = False
         if subj_cache.exists():
             try:
-                with np.load(subj_cache, allow_pickle=True) as z:
-                    if "rank" in z and "sfreq" in z and "stamp" in z and "contract" in z and str(z["stamp"]) == stamps[s_id]:
+                with np.load(subj_cache, allow_pickle=False) as z:
+                    if (
+                        "rank" in z
+                        and "sfreq" in z
+                        and "stamp" in z
+                        and "contract" in z
+                        and str(z["stamp"]) == stamps[s_id]
+                    ):
                         evoked_data = z["evoked_data"]
                         nave = [int(n) for n in z["nave"]]
                         cov_data = z["cov_data"]
@@ -356,7 +420,9 @@ def load_and_compute(spec, subjects_dir=None, src=None, bem=None, fwd=None):
             t_epoch_min = ep_sub.times[0] * 1000.0
             t_epoch_max = ep_sub.times[-1] * 1000.0
             if noise_cov_ms[0] < t_epoch_min - 1e-3 or noise_cov_ms[1] > t_epoch_max + 1e-3:
-                ep.die(f"noise_cov_ms [{noise_cov_ms[0]}, {noise_cov_ms[1]}] ms outside epoch range [{t_epoch_min:.0f}, {t_epoch_max:.0f}] ms")
+                ep.die(
+                    f"noise_cov_ms [{noise_cov_ms[0]}, {noise_cov_ms[1]}] ms outside epoch range [{t_epoch_min:.0f}, {t_epoch_max:.0f}] ms"
+                )
             if noise_cov_ms[1] > 0:
                 ep.die(f"noise_cov_ms [{noise_cov_ms[0]}, {noise_cov_ms[1]}] ms ends after 0 ms")
 
@@ -366,8 +432,12 @@ def load_and_compute(spec, subjects_dir=None, src=None, bem=None, fwd=None):
             rank = mne.compute_rank(ep_sub, tol=1e-6, tol_kind="relative")
 
             cov = mne.compute_covariance(
-                ep_sub, tmin=noise_cov_ms[0] / 1000.0, tmax=noise_cov_ms[1] / 1000.0,
-                method="shrunk", rank=rank, verbose="error",
+                ep_sub,
+                tmin=noise_cov_ms[0] / 1000.0,
+                tmax=noise_cov_ms[1] / 1000.0,
+                method="shrunk",
+                rank=rank,
+                verbose="error",
             )
             decim = pick_decim(ep_sub.info["sfreq"], ep_sub.info["lowpass"])
             evokeds = [ep_sub[c].average().decimate(decim) for c in cond_keys]
@@ -410,9 +480,11 @@ def load_and_compute(spec, subjects_dir=None, src=None, bem=None, fwd=None):
         if first_times is None:
             first_times = times_sub
         elif len(times_sub) != len(first_times) or not np.allclose(times_sub, first_times):
-            ep.die(f"subject {s_id} time axis differs from the first subject "
-                   f"({len(times_sub)} samples from {times_sub[0] * 1000:.0f} ms vs {len(first_times)} from {first_times[0] * 1000:.0f} ms); "
-                   "use the same sampling rate, lowpass and epoch window for all subjects")
+            ep.die(
+                f"subject {s_id} time axis differs from the first subject "
+                f"({len(times_sub)} samples from {times_sub[0] * 1000:.0f} ms vs {len(first_times)} from {first_times[0] * 1000:.0f} ms); "
+                "use the same sampling rate, lowpass and epoch window for all subjects"
+            )
 
         info_sub = ep.read_info_any(f)
         with info_sub._unlock():
@@ -422,7 +494,9 @@ def load_and_compute(spec, subjects_dir=None, src=None, bem=None, fwd=None):
         info_with_proj = ev_proto.info
 
         cov_sub = mne.Covariance(cov_data, ch_names, cov_bads, info_with_proj["projs"], cov_nfree)
-        inv = mne.minimum_norm.make_inverse_operator(info_with_proj, fwd_sol, cov_sub, loose=loose, depth=depth, rank=rank, verbose="error")
+        inv = mne.minimum_norm.make_inverse_operator(
+            info_with_proj, fwd_sol, cov_sub, loose=loose, depth=depth, rank=rank, verbose="error"
+        )
 
         trial_counts[s_id] = {c: int(n) for c, n in zip(cond_keys, nave)}
         valid_ids.append(s_id)
@@ -431,10 +505,14 @@ def load_and_compute(spec, subjects_dir=None, src=None, bem=None, fwd=None):
 
         for i, c in enumerate(cond_keys):
             ev_obj = mne.EvokedArray(evoked_data[i], info_with_proj, tmin=times_sub[0], nave=nave[i])
-            stc = mne.minimum_norm.apply_inverse(ev_obj, inv, lambda2=lambda2, method=method, pick_ori=None, verbose="error")
+            stc = mne.minimum_norm.apply_inverse(
+                ev_obj, inv, lambda2=lambda2, method=method, pick_ori=None, verbose="error"
+            )
             if not np.allclose(stc.times, times_sub):
-                ep.die(f"subject {s_id}: STC time axis differs from the evoked time axis "
-                       f"({len(stc.times)} vs {len(times_sub)} samples)")
+                ep.die(
+                    f"subject {s_id}: STC time axis differs from the evoked time axis "
+                    f"({len(stc.times)} vs {len(times_sub)} samples)"
+                )
             stc_arr = stc.data.astype(np.float32)
 
             if running_sum is None:
@@ -506,7 +584,11 @@ def source_layout_issues(fig, brain_axes, aspect_ratio):
 
 def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
     grand_avg, times_s, s_dir, src_obj, valid_ids, excluded, trial_counts, params = load_and_compute(
-        spec, subjects_dir=subjects_dir, src=src, bem=bem, fwd=fwd,
+        spec,
+        subjects_dir=subjects_dir,
+        src=src,
+        bem=bem,
+        fwd=fwd,
     )
     times_ms = times_s * 1000.0
     cond_keys = list(spec["conditions"])
@@ -530,8 +612,10 @@ def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
     step_ms = float(times_ms[1] - times_ms[0])
     for w in windows:
         if w["tmin_ms"] < times_ms[0] - step_ms / 2 or w["tmax_ms"] > times_ms[-1] + step_ms / 2:
-            ep.die(f"window {w['name']} [{w['tmin_ms']:g}, {w['tmax_ms']:g}] ms is not fully inside the data "
-                   f"[{times_ms[0]:.0f}, {times_ms[-1]:.0f}] ms")
+            ep.die(
+                f"window {w['name']} [{w['tmin_ms']:g}, {w['tmax_ms']:g}] ms is not fully inside the data "
+                f"[{times_ms[0]:.0f}, {times_ms[-1]:.0f}] ms"
+            )
 
     renderer = BrainRenderer(s_dir, src_obj)
     color_limits = {}
@@ -540,7 +624,9 @@ def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
     for w in windows:
         t_mask = (times_ms >= w["tmin_ms"] - 1e-3) & (times_ms <= w["tmax_ms"] + 1e-3)
         if not np.any(t_mask):
-            ep.die(f"window {w['name']} [{w['tmin_ms']}, {w['tmax_ms']}] ms has no time points in data [{times_ms[0]:.0f}, {times_ms[-1]:.0f}] ms")
+            ep.die(
+                f"window {w['name']} [{w['tmin_ms']}, {w['tmax_ms']}] ms has no time points in data [{times_ms[0]:.0f}, {times_ms[-1]:.0f}] ms"
+            )
 
         maps = [grand_avg[c][:, t_mask].mean(axis=-1) for c in range(n_cond)]
         all_vals = np.concatenate(maps)
@@ -549,7 +635,9 @@ def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
         if fmin >= fmax:
             fmax = fmin + 1e-6
         fmid = (fmin + fmax) / 2.0
-        lim = dict(fmin=fmin, fmid=fmid, fmax=fmax, samples_ms=[float(times_ms[t_mask][0]), float(times_ms[t_mask][-1])])
+        lim = dict(
+            fmin=fmin, fmid=fmid, fmax=fmax, samples_ms=[float(times_ms[t_mask][0]), float(times_ms[t_mask][-1])]
+        )
         color_limits[f"window_{w['name']}"] = lim
 
         cond_images = []
@@ -596,7 +684,7 @@ def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
     block_row_gap_mm = 6.0
     rows_h = n_cond * brain_h + (n_cond - 1) * row_gap
     section_h = header_h_mm + rows_h + cbar_space_mm
-    window_blocks = [windows[i:i + columns_per_row] for i in range(0, len(windows), columns_per_row)]
+    window_blocks = [windows[i : i + columns_per_row] for i in range(0, len(windows), columns_per_row)]
     n_block_rows = len(window_blocks)
     H = top_margin_mm + n_block_rows * section_h + (n_block_rows - 1) * block_row_gap_mm + bottom_margin_mm
     fig = plt.figure(figsize=(W * ep.MM, H * ep.MM))
@@ -608,28 +696,49 @@ def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
         for col_idx, w in enumerate(block):
             w_idx = row_idx * columns_per_row + col_idx
             px = left_mm + col_idx * (pair_w + block_gap)
-            title = (f"{w['name']} ({w['tmin_ms']:g}–{w['tmax_ms']:g} ms)"
-                     if fig_type == "windows" else w["name"])
-            fig.text((px + pair_w / 2.0) / W, (top_y + 6.0) / H, title,
-                     ha="center", va="bottom", fontsize=8, fontweight="bold")
+            title = f"{w['name']} ({w['tmin_ms']:g}–{w['tmax_ms']:g} ms)" if fig_type == "windows" else w["name"]
+            fig.text(
+                (px + pair_w / 2.0) / W,
+                (top_y + 6.0) / H,
+                title,
+                ha="center",
+                va="bottom",
+                fontsize=8,
+                fontweight="bold",
+            )
             fig.text((px + brain_w / 2.0) / W, (top_y + 1.5) / H, "L", ha="center", va="bottom", fontsize=7)
-            fig.text((px + brain_w + hemi_gap + brain_w / 2.0) / W, (top_y + 1.5) / H, "R", ha="center", va="bottom", fontsize=7)
+            fig.text(
+                (px + brain_w + hemi_gap + brain_w / 2.0) / W,
+                (top_y + 1.5) / H,
+                "R",
+                ha="center",
+                va="bottom",
+                fontsize=7,
+            )
 
             for c_idx in range(n_cond):
                 cy = top_y - (c_idx + 1) * brain_h - c_idx * row_gap
                 if col_idx == 0:
-                    fig.text((left_mm - 2.0) / W, (cy + brain_h / 2.0) / H,
-                             spec["conditions"][cond_keys[c_idx]], ha="right", va="center", fontsize=8)
+                    fig.text(
+                        (left_mm - 2.0) / W,
+                        (cy + brain_h / 2.0) / H,
+                        spec["conditions"][cond_keys[c_idx]],
+                        ha="right",
+                        va="center",
+                        fontsize=8,
+                    )
 
                 img_lh, img_rh = window_images[w_idx][c_idx]
                 ax_l = fig.add_axes([px / W, cy / H, brain_w / W, brain_h / H])
                 ax_l.imshow(img_lh)
-                ax_l.set_xticks([]); ax_l.set_yticks([])
+                ax_l.set_xticks([])
+                ax_l.set_yticks([])
                 ax_l.axis("off")
                 brain_axes.append(ax_l)
                 ax_r = fig.add_axes([(px + brain_w + hemi_gap) / W, cy / H, brain_w / W, brain_h / H])
                 ax_r.imshow(img_rh)
-                ax_r.set_xticks([]); ax_r.set_yticks([])
+                ax_r.set_xticks([])
+                ax_r.set_yticks([])
                 ax_r.axis("off")
                 brain_axes.append(ax_r)
 
@@ -645,7 +754,9 @@ def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
             cax.set_title(method, fontsize=7, pad=5)
 
     active_files, _ = select_source_files(spec)
-    subset = ep.subset_part(spec, {"conditions_all": ep.available_conditions(spec, next(iter(active_files.values())))}, ("conditions",))
+    subset = ep.subset_part(
+        spec, {"conditions_all": ep.available_conditions(spec, next(iter(active_files.values())))}, ("conditions",)
+    )
     if fig_type == "windows":
         win_part = "_" + "-".join(f"{ep.safe(w['name'])}-{w['tmin_ms']:g}-{w['tmax_ms']:g}ms" for w in windows)
         stem = f"source-windows_{method}{win_part}{subset}"
@@ -663,9 +774,11 @@ def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
     plt.close(fig)
 
     snr = "infinite" if params["lambda2"] == 0 else f"{params['lambda2'] ** -0.5:.3g}"
-    orientation = ("fixed orientation (loose=0): signed current normal to the cortex"
-                   if params["loose"] == 0 else
-                   "pick_ori=None: magnitude of the three orientations per vertex (non-negative)")
+    orientation = (
+        "fixed orientation (loose=0): signed current normal to the cortex"
+        if params["loose"] == 0
+        else "pick_ori=None: magnitude of the three orientations per vertex (non-negative)"
+    )
     run_record = {
         "spec": spec,
         "figure": fig_type,
@@ -687,16 +800,16 @@ def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
         "versions": dict(mne=mne.__version__, matplotlib=matplotlib.__version__, numpy=np.__version__),
         "method_facts": {
             "estimate": f"{method} on the fsaverage template (no individual anatomy), loose={params['loose']}, "
-                        f"depth={params['depth']}, lambda2={params['lambda2']:.4g} (SNR {snr})",
+            f"depth={params['depth']}, lambda2={params['lambda2']:.4g} (SNR {snr})",
             "orientation": orientation,
             "aggregation": "inverse per subject and condition with that subject's real trial count (nave), "
-                           "then equal-weight mean over subjects; not a group statistic",
+            "then equal-weight mean over subjects; not a group statistic",
             "trial_counts": "dSPM noise normalisation scales with nave: conditions with different trial counts are "
-                            "not directly comparable in brightness (see trials_per_subject_condition)",
+            "not directly comparable in brightness (see trials_per_subject_condition)",
             "colour_scale": "each window/time column has its own range from percentiles across its conditions "
-                            "(display threshold, not significance); compare colours only within a column",
+            "(display threshold, not significance); compare colours only within a column",
             "noise_cov": f"from {params['noise_cov_ms'][0]:g} to {params['noise_cov_ms'][1]:g} ms of each epoch "
-                         "(relative to the time-locking event; check that this interval holds no stimulus)",
+            "(relative to the time-locking event; check that this interval holds no stimulus)",
         },
     }
     Path(f"{out}_run.json").write_text(json.dumps(run_record, indent=2, ensure_ascii=False), encoding="utf8")

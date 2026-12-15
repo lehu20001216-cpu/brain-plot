@@ -1,10 +1,12 @@
 """House-style acceptance checks, using synthetic data and no notebook globals."""
+
 import unittest
 from unittest import mock
 from pathlib import Path
 import runpy
 
 import matplotlib
+
 matplotlib.use("svg")
 import matplotlib.pyplot as plt
 import mne
@@ -22,7 +24,7 @@ class HouseStyleTest(unittest.TestCase):
         bp.set_style()
 
     def test_existing_axes_and_display_only_units(self):
-        t = np.linspace(-.2, .4, 61)
+        t = np.linspace(-0.2, 0.4, 61)
         traces = np.array([4 * np.sin(12 * t), np.cos(12 * t)])
         vals = np.ones((3, t.size))
         calls = [
@@ -71,15 +73,16 @@ class HouseStyleTest(unittest.TestCase):
         info = mne.create_info(names, 250, "eeg")
         info.set_montage("biosemi64")
         data = np.linspace(-2, 4, len(names))
-        a = bp.plot_topomap(data, info=info, unit="uV", time=.12)
-        fig = bp.plot_topomap_row([data], info=info, unit="uV", times=[.12])
+        a = bp.plot_topomap(data, info=info, unit="uV", time=0.12)
+        fig = bp.plot_topomap_row([data], info=info, unit="uV", times=[0.12])
         self.assertEqual(a.images[0].get_cmap().name, "RdBu_r")
         self.assertEqual(a.images[0].get_clim(), fig.axes[0].images[0].get_clim())
         self.assertEqual(len(a.collections[0].levels), 9)  # 8 intervals
         self.assertEqual(a.title.get_fontfamily(), list(house_families()))
         with matplotlib.rc_context(STYLE):
-            self.assertEqual(findfont(FontProperties(family=[STYLE["font.family"]])),
-                             findfont(a.title.get_fontproperties()))
+            self.assertEqual(
+                findfont(FontProperties(family=[STYLE["font.family"]])), findfont(a.title.get_fontproperties())
+            )
 
     def test_public_spec_vs_primitive(self):
         example = Path(__file__).resolve().parents[2] / "docs/gallery_examples/plot_08_compare_spec.py"

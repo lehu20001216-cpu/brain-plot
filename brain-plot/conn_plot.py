@@ -1,8 +1,10 @@
 """Connectivity matrix and circular/graph plotting module for brain-plot."""
+
 from __future__ import annotations
 
 from pathlib import Path
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -11,9 +13,17 @@ from brain_adapters import load_connectivity
 from brain_style import MM, get_preset, rc_params
 
 
-def draw_matrix_panel(ax, matrix: np.ndarray, labels: list[str], mask: np.ndarray | None = None,
-                      cmap: str = "RdBu_r", vmin: float | None = None, vmax: float | None = None,
-                      title: str = "", cbar_label: str = "Connectivity"):
+def draw_matrix_panel(
+    ax,
+    matrix: np.ndarray,
+    labels: list[str],
+    mask: np.ndarray | None = None,
+    cmap: str = "RdBu_r",
+    vmin: float | None = None,
+    vmax: float | None = None,
+    title: str = "",
+    cbar_label: str = "Connectivity",
+):
     n = len(labels)
     if vmin is None or vmax is None:
         mx = float(np.nanmax(np.abs(matrix))) or 1.0
@@ -42,10 +52,19 @@ def draw_matrix_panel(ax, matrix: np.ndarray, labels: list[str], mask: np.ndarra
     return im
 
 
-def draw_circle_panel(ax, matrix: np.ndarray, labels: list[str], top_k: int = 20,
-                      threshold: float | None = None, cmap: str = "RdBu_r", title: str = ""):
+def draw_circle_panel(
+    ax,
+    matrix: np.ndarray,
+    labels: list[str],
+    top_k: int = 20,
+    threshold: float | None = None,
+    cmap: str = "RdBu_r",
+    title: str = "",
+):
     if not np.allclose(matrix, matrix.T, equal_nan=True):
-        raise ValueError("conn_circle requires a symmetric undirected matrix; asymmetric matrices would drop lower-triangle edges")
+        raise ValueError(
+            "conn_circle requires a symmetric undirected matrix; asymmetric matrices would drop lower-triangle edges"
+        )
     n = len(labels)
     angles = np.linspace(0, 2 * np.pi, n, endpoint=False) + np.pi / 2
     xs, ys = np.cos(angles), np.sin(angles)
@@ -68,8 +87,8 @@ def draw_circle_panel(ax, matrix: np.ndarray, labels: list[str], top_k: int = 20
         lw = 0.5 + 1.8 * (aval / mx)
         # Quadratic Bezier curve through origin for clean bundling feel
         t = np.linspace(0, 1, 30)
-        bx = (1 - t) ** 2 * xs[i] + 2 * (1 - t) * t * 0.0 + t ** 2 * xs[j]
-        by = (1 - t) ** 2 * ys[i] + 2 * (1 - t) * t * 0.0 + t ** 2 * ys[j]
+        bx = (1 - t) ** 2 * xs[i] + 2 * (1 - t) * t * 0.0 + t**2 * xs[j]
+        by = (1 - t) ** 2 * ys[i] + 2 * (1 - t) * t * 0.0 + t**2 * ys[j]
         ax.plot(bx, by, color=cm(np.clip(norm, 0, 1)), lw=lw, alpha=0.75, zorder=1)
 
     ax.scatter(xs, ys, s=22, color="#171b21", edgecolors="white", linewidths=0.5, zorder=3)
@@ -96,13 +115,25 @@ def plot_conn(spec: dict) -> Path:
         fig, ax = plt.subplots(figsize=(w_mm * MM, h_mm * MM), dpi=p_cfg["dpi"], constrained_layout=True)
         kind = spec.get("kind", "matrix")
         if kind == "matrix":
-            draw_matrix_panel(ax, conn["matrix"], conn["labels"], conn["mask"],
-                              cmap=spec.get("cmap", "RdBu_r"), title=spec.get("title", ""),
-                              cbar_label=spec.get("cbar_label", "Connectivity"))
+            draw_matrix_panel(
+                ax,
+                conn["matrix"],
+                conn["labels"],
+                conn["mask"],
+                cmap=spec.get("cmap", "RdBu_r"),
+                title=spec.get("title", ""),
+                cbar_label=spec.get("cbar_label", "Connectivity"),
+            )
         elif kind == "circle":
-            draw_circle_panel(ax, conn["matrix"], conn["labels"],
-                              top_k=int(spec.get("top_k", 20)), threshold=spec.get("threshold"),
-                              cmap=spec.get("cmap", "RdBu_r"), title=spec.get("title", ""))
+            draw_circle_panel(
+                ax,
+                conn["matrix"],
+                conn["labels"],
+                top_k=int(spec.get("top_k", 20)),
+                threshold=spec.get("threshold"),
+                cmap=spec.get("cmap", "RdBu_r"),
+                title=spec.get("title", ""),
+            )
         else:
             raise ValueError(f"Unsupported conn kind {kind!r}; expected 'matrix' or 'circle'")
         fig.savefig(out_path.with_suffix(".png"), dpi=p_cfg["dpi"])

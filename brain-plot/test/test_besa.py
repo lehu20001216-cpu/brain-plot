@@ -1,4 +1,5 @@
 """Test for the BESA-to-run converter: python test/test_besa.py (prints OK on success)."""
+
 import csv
 import json
 import sys
@@ -15,8 +16,9 @@ import cluster_plot  # noqa: E402
 
 mne.set_log_level("error")
 
-BESA = Path("C:/Users/ASUS/Dropbox/metaphor_production/gn_manuscript/10-ERP_stats/02_v2_cluster_three-groups/"
-            "besa_check")
+BESA = Path(
+    "C:/Users/ASUS/Dropbox/metaphor_production/gn_manuscript/10-ERP_stats/02_v2_cluster_three-groups/besa_check"
+)
 CH = ["Fz", "Cz", "Pz", "Oz"]
 ELP = ["EEG Fz 45.000 90.000", "EEG Cz 0.000 0.000", "EEG Pz 45.000 -90.000", "EEG Oz 90.000 -90.000"]
 SUBJECTS = ["0001", "0002", "0003"]
@@ -41,7 +43,9 @@ def array(values, fmt):
 
 
 def avr_text(values):
-    return AVR_HEAD + "\n" + " ".join(CH) + "\n" + "\n".join(" ".join(f"{v:8.4f}" for v in row) for row in values.T) + "\n"  # BESA .avr: one row per channel
+    return (
+        AVR_HEAD + "\n" + " ".join(CH) + "\n" + "\n".join(" ".join(f"{v:8.4f}" for v in row) for row in values.T) + "\n"
+    )  # BESA .avr: one row per channel
 
 
 def build_project(root):
@@ -62,43 +66,93 @@ def build_project(root):
                 folder.mkdir(parents=True, exist_ok=True)
                 (folder / f"{pid}_{cond}.avr").write_text(avr_text(values), encoding="utf8")
 
-    t_stat = np.array([[stats.ttest_rel(nogo[:, ti, ci], go[:, ti, ci]).statistic for ti in range(N_T)]
-                       for ci in range(len(CH))])
+    t_stat = np.array(
+        [[stats.ttest_rel(nogo[:, ti, ci], go[:, ti, ci]).statistic for ti in range(N_T)] for ci in range(len(CH))]
+    )
     ids = np.full((len(CH), N_T), -1, dtype=int)
     ids[CH.index("Cz"), 2:5] = 0
     ids[CH.index("Pz"), 2:5] = 0
     ids[CH.index("Fz"), 1] = 1
     values = [float(t_stat[ids == k].sum()) for k in (0, 1)]
     (root / "Results.dat").write_text(
-        "<StatResults>\n<WS_SetParams>\n<TValues>\n" + matrix(t_stat, "%g", f"{len(CH)};{N_T}", "float") +
-        "\n</TValues>\n<WS_RunStatistics>\n<ClusterValues>\n" + array(values, "%g") + "\n</ClusterValues>\n"
-        "<ClusterIDs>\n" + matrix(ids, "%d", f"{len(CH)};{N_T}", "int") + "\n</ClusterIDs>\n<ClusterProbabilities>\n"
-        + array([0.01, 0.5], "%g") + "\n</ClusterProbabilities>\n</StatResults>\n", encoding="utf8")
+        "<StatResults>\n<WS_SetParams>\n<TValues>\n"
+        + matrix(t_stat, "%g", f"{len(CH)};{N_T}", "float")
+        + "\n</TValues>\n<WS_RunStatistics>\n<ClusterValues>\n"
+        + array(values, "%g")
+        + "\n</ClusterValues>\n"
+        "<ClusterIDs>\n"
+        + matrix(ids, "%d", f"{len(CH)};{N_T}", "int")
+        + "\n</ClusterIDs>\n<ClusterProbabilities>\n"
+        + array([0.01, 0.5], "%g")
+        + "\n</ClusterProbabilities>\n</StatResults>\n",
+        encoding="utf8",
+    )
 
-    table = ["sep=;", "BESA Statistics cluster summary report", "", "Project settings:", "Start time = 0",
-             "End time = 10", "Neighbor Distance = 4.6", "Cluster Alpha = 0.05", "Number of Permutations = 100",
-             "Right-tail cluster threshold value = 1", "Left-tail cluster threshold value = -1",
-             "Average over Time = False", "Average over Channels = False", "",
-             "Permutation Test Results Main Effect",
-             "Cluster ID;p-value;Cluster value;Mean for NoGO;Mean for GO;Start Time;End Time;maximum t-value;"
-             "latency at maximum;channel at maximum"]
+    table = [
+        "sep=;",
+        "BESA Statistics cluster summary report",
+        "",
+        "Project settings:",
+        "Start time = 0",
+        "End time = 10",
+        "Neighbor Distance = 4.6",
+        "Cluster Alpha = 0.05",
+        "Number of Permutations = 100",
+        "Right-tail cluster threshold value = 1",
+        "Left-tail cluster threshold value = -1",
+        "Average over Time = False",
+        "Average over Channels = False",
+        "",
+        "Permutation Test Results Main Effect",
+        "Cluster ID;p-value;Cluster value;Mean for NoGO;Mean for GO;Start Time;End Time;maximum t-value;"
+        "latency at maximum;channel at maximum",
+    ]
     channels = []
     for k, p in ((1, 0.01), (2, 0.5)):
         m = ids == k - 1
         flat, where = t_stat[m], np.argwhere(m)
         peak = int(np.argmax(flat) if values[k - 1] > 0 else np.argmin(flat))
         span = TIMES[m.any(0)]
-        table.append(";".join([f"Cluster {k}", f"{p:g}", f"{values[k - 1]:g}", f"{nogo[:, m.T].mean():g}",
-                               f"{go[:, m.T].mean():g}", f"{span.min():g}", f"{span.max():g}", f"{flat[peak]:g}",
-                               f"{TIMES[where[peak][1]]:g}", CH[where[peak][0]]]))
+        table.append(
+            ";".join(
+                [
+                    f"Cluster {k}",
+                    f"{p:g}",
+                    f"{values[k - 1]:g}",
+                    f"{nogo[:, m.T].mean():g}",
+                    f"{go[:, m.T].mean():g}",
+                    f"{span.min():g}",
+                    f"{span.max():g}",
+                    f"{flat[peak]:g}",
+                    f"{TIMES[where[peak][1]]:g}",
+                    CH[where[peak][0]],
+                ]
+            )
+        )
         channels.append("Cluster %d;%s" % (k, ";".join(c for c in CH if c in set(np.array(CH)[m.any(1)]))))
     (root / "cluster_summary.csv").write_text("\n".join(table) + "\n\n" + "\n".join(channels) + "\n", encoding="utf8")
 
 
 def convert_args(root, out, **extra):
-    args = ["convert", "--results", str(root / "Results.dat"), "--summary", str(root / "cluster_summary.csv"),
-            "--avr-dir", str(root / "avr" / "paired_all"), "--elp", str(root / "avr" / "channels.elp"),
-            "--cond-a", "NoGO", "--cond-b", "GO", "--out", str(out), "--slug", SLUG]
+    args = [
+        "convert",
+        "--results",
+        str(root / "Results.dat"),
+        "--summary",
+        str(root / "cluster_summary.csv"),
+        "--avr-dir",
+        str(root / "avr" / "paired_all"),
+        "--elp",
+        str(root / "avr" / "channels.elp"),
+        "--cond-a",
+        "NoGO",
+        "--cond-b",
+        "GO",
+        "--out",
+        str(out),
+        "--slug",
+        SLUG,
+    ]
     for key, value in extra.items():
         args += [f"--{key.replace('_', '-')}", str(value)]
     return args
@@ -111,8 +165,12 @@ def part_synthetic():
         besa_to_run.main(convert_args(root, out, group_dir=root / "avr"))
         for name in ("time_axis.csv", "channel_order.csv", "run_metadata.json", "input_manifest.csv"):
             assert (out / name).is_file(), name
-        for name in ("observed_statistic.npy", "significant_cluster_union_mask.npy", "test_metadata.json",
-                     "cluster_summary_significant.csv"):
+        for name in (
+            "observed_statistic.npy",
+            "significant_cluster_union_mask.npy",
+            "test_metadata.json",
+            "cluster_summary_significant.csv",
+        ):
             assert (out / SLUG / name).is_file(), name
 
         stat = np.load(out / SLUG / "observed_statistic.npy")
@@ -133,7 +191,7 @@ def part_synthetic():
         first = manifest[0]
         ev = mne.read_evokeds(out / first["file"])[0]
         assert ev.comment == first["condition"]
-        i, cond = SUBJECTS.index(first["participant_id"]), first["condition"]
+        cond = first["condition"]
         avr = np.loadtxt(root / "avr" / "paired_all" / cond / f"{first['participant_id']}_{cond}.avr", skiprows=2)
         assert ev.data.shape == avr.shape and np.allclose(ev.data, avr * 1e-6, atol=1e-12), first  # both (n_ch, n_t)
 
@@ -157,13 +215,29 @@ def part_real():
         return
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "run"
-        besa_to_run.main(["convert",
-                          "--results", str(BESA / "besa_data_folder/StatGroup_All/StatFiles/IntermediateFiles/"
-                                                 "Stat_gn_T01_NoGO-GO_Results.dat"),
-                          "--summary", str(BESA / "besa_out/T01/T01_cluster_summary.csv"),
-                          "--avr-dir", str(BESA / "avr/paired_all"), "--elp", str(BESA / "avr/channels.elp"),
-                          "--group-dir", str(BESA / "avr"), "--cond-a", "NoGO", "--cond-b", "GO",
-                          "--out", str(out)])
+        besa_to_run.main(
+            [
+                "convert",
+                "--results",
+                str(
+                    BESA / "besa_data_folder/StatGroup_All/StatFiles/IntermediateFiles/Stat_gn_T01_NoGO-GO_Results.dat"
+                ),
+                "--summary",
+                str(BESA / "besa_out/T01/T01_cluster_summary.csv"),
+                "--avr-dir",
+                str(BESA / "avr/paired_all"),
+                "--elp",
+                str(BESA / "avr/channels.elp"),
+                "--group-dir",
+                str(BESA / "avr"),
+                "--cond-a",
+                "NoGO",
+                "--cond-b",
+                "GO",
+                "--out",
+                str(out),
+            ]
+        )
         assert np.load(out / SLUG / "significant_cluster_union_mask.npy").shape == (501, 64)
         assert np.load(out / SLUG / "observed_statistic.npy").shape == (501, 64)
         significant = rows_of(out / SLUG / "cluster_summary_significant.csv")

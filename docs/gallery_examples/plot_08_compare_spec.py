@@ -42,12 +42,19 @@ with TemporaryDirectory(prefix="brainplot-style-") as directory:
         mne.write_evokeds(data / f"sub-{i:02d}-ave.fif", list(evokeds), verbose="error")
     # The temporary paths and progress from the spec renderer aren't part of the manual.
     with redirect_stdout(io.StringIO()):
-        spec_png, = bp.erp({
-            "data": str(data), "kind": "erp", "overlay": "conditions", "error": "sem",
-            "xlim_ms": [-200, 600],
-            "channels": ["Cz", "Pz"], "conditions": {"Standard": "Standard", "Target": "Target"},
-            "components": [{"name": "P3", "tmin_ms": 250, "tmax_ms": 400, "window_source": "synthetic"}],
-        }, show=False)
+        (spec_png,) = bp.erp(
+            {
+                "data": str(data),
+                "kind": "erp",
+                "overlay": "conditions",
+                "error": "sem",
+                "xlim_ms": [-200, 600],
+                "channels": ["Cz", "Pz"],
+                "conditions": {"Standard": "Standard", "Target": "Target"},
+                "components": [{"name": "P3", "tmin_ms": 250, "tmax_ms": 400, "window_source": "synthetic"}],
+            },
+            show=False,
+        )
     spec_image = plt.imread(spec_png)
     spec_svg = spec_png.with_suffix(".svg").read_text(encoding="utf-8")
 
@@ -55,7 +62,11 @@ primitive = Figure(figsize=(180 / 25.4, 120 / 25.4), dpi=160)
 canvas = FigureCanvasAgg(primitive)
 ax = primitive.add_axes([12 / 180, 9 / 120, 148 / 180, 102 / 120])
 bp.plot_erp_waveform(
-    conditions, picks=["Cz", "Pz"], band="se", windows=[(0.25, 0.4, "P3")], ax=ax,
+    conditions,
+    picks=["Cz", "Pz"],
+    band="se",
+    windows=[(0.25, 0.4, "P3")],
+    ax=ax,
 )
 canvas.draw()
 primitive_image = np.asarray(canvas.buffer_rgba()).copy()
