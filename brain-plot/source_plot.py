@@ -21,12 +21,9 @@ import matplotlib.pyplot as plt
 import mne
 import numpy as np
 
-try:
-    import pyvista
+import pyvista
 
-    pyvista.OFF_SCREEN = True
-except ImportError:
-    pyvista = None
+pyvista.OFF_SCREEN = True
 
 import erp_plot as ep
 
