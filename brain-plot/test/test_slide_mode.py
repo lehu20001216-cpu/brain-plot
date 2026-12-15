@@ -1,10 +1,12 @@
 """python -m pytest test_slide_mode.py (ADR 0004, 2026-11-29): slide canvas = deck slot, text >= floor, one palette."""
+
 import json
 import re
 import sys
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import mne

@@ -5,10 +5,29 @@ from collections.abc import Mapping
 import numpy as np
 
 from .._inputs import require_voltage, scale_eeg, seconds
-from .._house import (ERP_BAND, ERP_LINEWIDTH, ERP_POLARITY, ERP_WINDOW, ERP_WINDOW_V4,
-                       LEGEND_KW, STYLE, cross_axes, data_ylim, journal_l_axes, legend_room)
-from ._axes import (apply_style, check_time_unit, house_families, house_font, measure_on,
-                    new_ax, set_tick_fonts, time_axis)
+from .._house import (
+    ERP_BAND,
+    ERP_LINEWIDTH,
+    ERP_POLARITY,
+    ERP_WINDOW,
+    ERP_WINDOW_V4,
+    LEGEND_KW,
+    STYLE,
+    cross_axes,
+    data_ylim,
+    journal_l_axes,
+    legend_room,
+)
+from ._axes import (
+    apply_style,
+    check_time_unit,
+    house_families,
+    house_font,
+    measure_on,
+    new_ax,
+    set_tick_fonts,
+    time_axis,
+)
 
 
 def draw_waveform_trace(ax, x, y, *, line_kw=None, band=None, fill_kw=None, band_first=True):
@@ -19,7 +38,6 @@ def draw_waveform_trace(ax, x, y, *, line_kw=None, band=None, fill_kw=None, band
     if band is not None and not band_first:
         ax.fill_between(x, band[0], band[1], **(fill_kw or {}))
     return line
-
 
 
 def _pick_instance(inst, picks):
@@ -68,9 +86,10 @@ def _evoked_groups(data, mne, picks, reduce, band):
             ts, names, curve = _evoked_trace(evoked, picks, reduce)
             if reference_times is None:
                 reference_times, reference_names = ts, names
-            elif (ts.shape != reference_times.shape or
-                  not np.allclose(ts, reference_times, rtol=0, atol=1e-12)):
-                raise ValueError("All Evoked objects must share the same sample grid; times are in seconds (times 单位为秒).")
+            elif ts.shape != reference_times.shape or not np.allclose(ts, reference_times, rtol=0, atol=1e-12):
+                raise ValueError(
+                    "All Evoked objects must share the same sample grid; times are in seconds (times 单位为秒)."
+                )
             elif names != reference_names:
                 raise ValueError("All Evoked objects must have identical ordered EEG channels after picks.")
             curves.append(curve)
@@ -85,6 +104,7 @@ def _evoked_groups(data, mne, picks, reduce, band):
             se = observations.std(axis=0, ddof=1) / np.sqrt(n)
             if band == "ci95":
                 from scipy.stats import t as student_t
+
                 se = se * student_t.ppf(0.975, df=n - 1)
             limits.append((mean - se, mean + se))
         else:
@@ -169,9 +189,23 @@ def _windows(windows, x):
     return out
 
 
-def plot_erp_waveform(data, *, times=None, info=None, picks=None, reduce=None, unit=None,
-                      labels=None, band=None, windows=None, polarity=ERP_POLARITY,
-                      time_unit="ms", roi_label=True, ax=None, style=None):
+def plot_erp_waveform(
+    data,
+    *,
+    times=None,
+    info=None,
+    picks=None,
+    reduce=None,
+    unit=None,
+    labels=None,
+    band=None,
+    windows=None,
+    polarity=ERP_POLARITY,
+    time_unit="ms",
+    roi_label=True,
+    ax=None,
+    style=None,
+):
     """Plot ERP waveform lines and optional uncertainty on one Axes.
 
     Parameters
@@ -263,7 +297,9 @@ def plot_erp_waveform(data, *, times=None, info=None, picks=None, reduce=None, u
         if times is not None or info is not None:
             raise ValueError("MNE data supply times and info; do not override the time grid (times 单位为秒).")
         if unit not in (None, "V"):
-            raise ValueError("MNE EEG data already use volts; omit unit or use 'V'; times 单位为秒 (times are in seconds).")
+            raise ValueError(
+                "MNE EEG data already use volts; omit unit or use 'V'; times 单位为秒 (times are in seconds)."
+            )
         scale = scale_eeg("V")
         if isinstance(data, Mapping):
             ts, roi_names, y, default_labels, limits = _evoked_groups(data, mne, picks, reduce, band)
@@ -288,8 +324,9 @@ def plot_erp_waveform(data, *, times=None, info=None, picks=None, reduce=None, u
             raise ValueError("Array input needs a sample grid in seconds (times 单位为秒).")
         ts = seconds(times, size=raw.shape[-1])
         if unit is None:
-            raise ValueError("Array input needs an explicit EEG unit such as 'V' or 'uV'; "
-                             "times 单位为秒 (times are in seconds).")
+            raise ValueError(
+                "Array input needs an explicit EEG unit such as 'V' or 'uV'; times 单位为秒 (times are in seconds)."
+            )
         scale = scale_eeg(unit)
         idx, default_labels = _array_channels(info, raw.shape[0], picks)
         y = raw[idx] * scale
@@ -314,33 +351,51 @@ def plot_erp_waveform(data, *, times=None, info=None, picks=None, reduce=None, u
     if roi_label and roi_names:
         if is_legacy:
             if not ax.get_title():
-                ax.set_title(", ".join(roi_names), pad=11,
-                             fontsize=STYLE["axes.titlesize"], **font)
+                ax.set_title(", ".join(roi_names), pad=11, fontsize=STYLE["axes.titlesize"], **font)
         else:
-            ax.text(0.02, 0.96, ", ".join(roi_names), transform=ax.transAxes,
-                    ha="left", va="top", fontsize=STYLE["axes.titlesize"], fontweight="bold", **font)
+            ax.text(
+                0.02,
+                0.96,
+                ", ".join(roi_names),
+                transform=ax.transAxes,
+                ha="left",
+                va="top",
+                fontsize=STYLE["axes.titlesize"],
+                fontweight="bold",
+                **font,
+            )
     negative_up = polarity == "negative_up"
     win_style = ERP_WINDOW if is_legacy else ERP_WINDOW_V4
     for start, end, label in window_list:
         ax.axvspan(start, end, **win_style)
         if label:
-            ax.text((start + end) / 2, 1.0 if is_legacy else 0.97, label,
-                    transform=ax.get_xaxis_transform(),
-                    ha="center", va="bottom" if is_legacy else "top",
-                    fontsize=6.5 if is_legacy else 6.0, fontweight="bold", **font)
+            ax.text(
+                (start + end) / 2,
+                1.0 if is_legacy else 0.97,
+                label,
+                transform=ax.get_xaxis_transform(),
+                ha="center",
+                va="bottom" if is_legacy else "top",
+                fontsize=6.5 if is_legacy else 6.0,
+                fontweight="bold",
+                **font,
+            )
     low_env, high_env, series = [], [], []
     lw_default = 0.9 if is_legacy else ERP_LINEWIDTH
     for i, curve in enumerate(y):
         color = theme.colors[i % len(theme.colors)]
-        line_kw = {"color": color, "lw": lw_default if theme.name in ("brain-paper", "nature", "cell", "legacy") else theme.linewidth,
-                   "label": labels[i] if labels else None}
+        line_kw = {
+            "color": color,
+            "lw": lw_default if theme.name in ("brain-paper", "nature", "cell", "legacy") else theme.linewidth,
+            "label": labels[i] if labels else None,
+        }
         if theme.redundant:
             dashes = ("-", "--", "-.", ":", (0, (6, 2, 1, 2)), (0, (2, 2, 6, 2)))
             markers = ("o", "s", "^", "D", "P", "X")
-            line_kw.update(ls=dashes[i % len(dashes)], marker=markers[i % len(markers)],
-                           markevery=max(1, len(ts) // 8), ms=3)
-        draw_waveform_trace(ax, ts, curve, line_kw=line_kw, band=limits[i],
-                            fill_kw={"color": color, **ERP_BAND})
+            line_kw.update(
+                ls=dashes[i % len(dashes)], marker=markers[i % len(markers)], markevery=max(1, len(ts) // 8), ms=3
+            )
+        draw_waveform_trace(ax, ts, curve, line_kw=line_kw, band=limits[i], fill_kw={"color": color, **ERP_BAND})
         low, high = limits[i] if limits[i] is not None else (curve, curve)
         low, high = np.minimum(low, curve), np.maximum(high, curve)
         low_env.append(low)
@@ -352,40 +407,64 @@ def plot_erp_waveform(data, *, times=None, info=None, picks=None, reduce=None, u
     ylim = data_ylim(dict(enumerate(series)), height_pt, negative_up)
     lo, hi = ts[0], ts[-1]
     if labels and len(labels) > 1:
-        legend = ax.legend(loc="upper right", prop=house_font(STYLE["legend.fontsize"]),
-                           frameon=STYLE["legend.frameon"], **LEGEND_KW)
+        legend = ax.legend(
+            loc="upper right", prop=house_font(STYLE["legend.fontsize"]), frameon=STYLE["legend.frameon"], **LEGEND_KW
+        )
         if hi > lo:
             box = legend.get_window_extent(renderer).transformed(ax.transAxes.inverted())
-            rooms = legend_room(series, ts, lo, hi, ylim, box.width,
-                               [w[:2] for w in window_list], 10 / height_pt)
+            rooms = legend_room(series, ts, lo, hi, ylim, box.width, [w[:2] for w in window_list], 10 / height_pt)
             # Spec refuses an overlaid window in this strip. An in-memory
             # panel remains drawable: keep the measured right corner instead.
             if np.isfinite(rooms).any():
                 high = rooms[0] >= rooms[1]
                 need = min(box.height + 0.03, 0.95)
                 for _ in range(10):
-                    free = legend_room(series, ts, lo, hi, ylim, box.width,
-                                       [w[:2] for w in window_list], 10 / height_pt)[0 if high else 1]
+                    free = legend_room(
+                        series, ts, lo, hi, ylim, box.width, [w[:2] for w in window_list], 10 / height_pt
+                    )[0 if high else 1]
                     if free >= need - 1e-3:
                         break
                     d = (need - free) * (ylim[1] - ylim[0]) / (1 - need)
                     ylim[1 if high else 0] += d if high else -d
                 legend.remove()
-                legend = ax.legend(loc=("upper" if high != negative_up else "lower") + " right",
-                                   prop=house_font(STYLE["legend.fontsize"]),
-                                   frameon=STYLE["legend.frameon"], **LEGEND_KW)
+                legend = ax.legend(
+                    loc=("upper" if high != negative_up else "lower") + " right",
+                    prop=house_font(STYLE["legend.fontsize"]),
+                    frameon=STYLE["legend.frameon"],
+                    **LEGEND_KW,
+                )
         for text in legend.get_texts():
             text.set_color(theme.ink)
 
     if is_legacy and lo <= 0 <= hi and hi > lo:
-        cross_axes(ax, ax.figure, lo, hi, ylim, negative_up, ts,
-                   np.min(low_env, axis=0), np.max(high_env, axis=0), scale=1000,
-                   ms_labels=time_unit == "ms", renderer=renderer, text_style=font)
+        cross_axes(
+            ax,
+            ax.figure,
+            lo,
+            hi,
+            ylim,
+            negative_up,
+            ts,
+            np.min(low_env, axis=0),
+            np.max(high_env, axis=0),
+            scale=1000,
+            ms_labels=time_unit == "ms",
+            renderer=renderer,
+            text_style=font,
+        )
         set_tick_fonts(ax)
     elif not is_legacy:
         journal_l_axes(
-            ax, ax.figure, lo, hi, ylim, negative_up, scale=1000,
-            ms_labels=time_unit == "ms", renderer=renderer, text_style=font,
+            ax,
+            ax.figure,
+            lo,
+            hi,
+            ylim,
+            negative_up,
+            scale=1000,
+            ms_labels=time_unit == "ms",
+            renderer=renderer,
+            text_style=font,
             ink=theme.ink,
         )
         set_tick_fonts(ax)

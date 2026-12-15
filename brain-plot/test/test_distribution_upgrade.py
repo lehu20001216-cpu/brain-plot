@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -20,10 +21,14 @@ from distribution_plot import draw_distribution, plot_distribution
 
 class DistributionUpgrade(unittest.TestCase):
     def setUp(self):
-        self.frame = pd.DataFrame({
-            "group": ["A"] * 4 + ["B"] * 4, "value": [1, 1, 2, 4, 4, 4, 5, 7],
-            "pre": np.arange(8), "post": np.arange(8) + np.array([-.25, .6, .2, 1, 2, .5, 1, .9]),
-        })
+        self.frame = pd.DataFrame(
+            {
+                "group": ["A"] * 4 + ["B"] * 4,
+                "value": [1, 1, 2, 4, 4, 4, 5, 7],
+                "pre": np.arange(8),
+                "post": np.arange(8) + np.array([-0.25, 0.6, 0.2, 1, 2, 0.5, 1, 0.9]),
+            }
+        )
 
     def spec(self, kind, **kwargs):
         return {"kind": kind, "data": "data.csv", "out": "plot", "dpi": 150, **kwargs}
@@ -38,7 +43,7 @@ class DistributionUpgrade(unittest.TestCase):
         fig, facts = self.draw(self.spec("ecdf", value="value", group="group", group_order=["B", "A"]))
         curve = fig.axes[0].lines[0]
         self.assertEqual(curve.get_drawstyle(), "steps-post")
-        np.testing.assert_array_equal(curve.get_ydata(), [0., .5, .75, 1., 1.])
+        np.testing.assert_array_equal(curve.get_ydata(), [0.0, 0.5, 0.75, 1.0, 1.0])
         self.assertEqual(list(facts["group_sizes"]), ["B", "A"])
 
     def test_paired_delta_has_no_fabricated_ci(self):
@@ -63,8 +68,11 @@ class DistributionUpgrade(unittest.TestCase):
         self.assertEqual(facts["n"], len(self.frame))
 
     def test_quantile_shift_encodes_direction(self):
-        _, facts = self.draw(self.spec("quantile-shift", value="value", group="group",
-                                       group_order=["B", "A"], probabilities=[.25, .5, .75]))
+        _, facts = self.draw(
+            self.spec(
+                "quantile-shift", value="value", group="group", group_order=["B", "A"], probabilities=[0.25, 0.5, 0.75]
+            )
+        )
         np.testing.assert_allclose(facts["differences"], [-3, -3, -3])
 
     def test_validation(self):
@@ -72,13 +80,24 @@ class DistributionUpgrade(unittest.TestCase):
             (self.spec("ecdf", value="value", group="group", group_order=["A", "A"]), "exactly once"),
             (self.spec("ecdf", value="value", group="value"), "distinct"),
             (self.spec("paired-delta", before="pre", after="pre"), "distinct"),
-            (self.spec("paired-delta", before="pre", after="post",
-                       author_interval={"low": -2, "high": -.1, "label": "Incorrect"}), "around mean"),
+            (
+                self.spec(
+                    "paired-delta",
+                    before="pre",
+                    after="post",
+                    author_interval={"low": -2, "high": -0.1, "label": "Incorrect"},
+                ),
+                "around mean",
+            ),
             (self.spec("normal-qq", value="absent"), "column not found"),
             (self.spec("ecdf", value="group"), "must contain numbers"),
             (self.spec("ecdf", value="value", unsupported=True), "unknown"),
-            (self.spec("quantile-shift", value="value", group="group", group_order=["A", "B"],
-                       probabilities=[.7, .5]), "strictly increasing"),
+            (
+                self.spec(
+                    "quantile-shift", value="value", group="group", group_order=["A", "B"], probabilities=[0.7, 0.5]
+                ),
+                "strictly increasing",
+            ),
         ]
         for spec, match in cases:
             with self.subTest(spec=spec), self.assertRaisesRegex(ValueError, match):
@@ -92,8 +111,11 @@ class DistributionUpgrade(unittest.TestCase):
             self.frame.to_csv(temp / "data.csv", index=False)
             spec = self.spec("ecdf", value="value")
             (temp / "chart.json").write_text(json.dumps(spec))
-            subprocess.run([sys.executable, str(ROOT / "distribution_plot.py"), str(temp / "chart.json")],
-                           check=True, capture_output=True)
+            subprocess.run(
+                [sys.executable, str(ROOT / "distribution_plot.py"), str(temp / "chart.json")],
+                check=True,
+                capture_output=True,
+            )
             data = (temp / "plot.png").read_bytes()
             self.assertTrue(data.startswith(b"\x89PNG"))
             self.assertIn("<text", (temp / "plot.svg").read_text())

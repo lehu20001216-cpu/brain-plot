@@ -1,4 +1,5 @@
 """Unified style tokens, publication presets, palettes, and cross-panel identity registry for brain-plot."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -7,19 +8,19 @@ from numbers import Integral
 import matplotlib
 import numpy as np
 
-from brainplot._house import FONT_ORDER, LANCET, MS_LANCET, register_bundled_fonts
+from brainplot._house import FONT_ORDER, LANCET as LANCET, MS_LANCET as MS_LANCET, register_bundled_fonts
 from brainplot._tokens import (
-    CanvasTokens,
-    ColorRoleTokens,
-    DesignTokens,
-    MM,
+    CanvasTokens as CanvasTokens,
+    ColorRoleTokens as ColorRoleTokens,
+    DesignTokens as DesignTokens,
+    MM as MM,
     PALETTE_DEFINITIONS,
-    SpacingTokens,
-    StrokeTokens,
+    SpacingTokens as SpacingTokens,
+    StrokeTokens as StrokeTokens,
     TOKEN_PRESETS,
-    TypographyTokens,
-    get_tokens,
-    resolve_journal_width_mm,
+    TypographyTokens as TypographyTokens,
+    get_tokens as get_tokens,
+    resolve_journal_width_mm as resolve_journal_width_mm,
 )
 
 register_bundled_fonts()
@@ -67,31 +68,33 @@ def rc_params(preset_name: str = "brain-paper") -> dict:
         "svg.fonttype": "none",
     }
     if "ink" in p:
-        out.update({
-            "figure.facecolor": "white",
-            "axes.facecolor": "white",
-            "savefig.facecolor": "white",
-            "text.color": p["ink"],
-            "axes.labelcolor": p["ink"],
-            "axes.titlecolor": p["ink"],
-            "axes.edgecolor": p["spine"],
-            "xtick.color": p["muted"],
-            "ytick.color": p["muted"],
-            "grid.color": p["guide"],
-            "grid.linewidth": 0.55,
-            "axes.axisbelow": True,
-            "axes.titlelocation": "left",
-            "axes.titleweight": p["title_weight"],
-            "axes.titlepad": p["title_pad"],
-            "axes.labelpad": p["label_pad"],
-            "legend.columnspacing": p["legend_columnspace"],
-            "legend.handlelength": 2.4,
-            "legend.borderaxespad": 0.5,
-            "xtick.major.size": p["tick_length"],
-            "ytick.major.size": p["tick_length"],
-            "lines.solid_capstyle": "round",
-            "svg.hashsalt": preset_name,
-        })
+        out.update(
+            {
+                "figure.facecolor": "white",
+                "axes.facecolor": "white",
+                "savefig.facecolor": "white",
+                "text.color": p["ink"],
+                "axes.labelcolor": p["ink"],
+                "axes.titlecolor": p["ink"],
+                "axes.edgecolor": p["spine"],
+                "xtick.color": p["muted"],
+                "ytick.color": p["muted"],
+                "grid.color": p["guide"],
+                "grid.linewidth": 0.55,
+                "axes.axisbelow": True,
+                "axes.titlelocation": "left",
+                "axes.titleweight": p["title_weight"],
+                "axes.titlepad": p["title_pad"],
+                "axes.labelpad": p["label_pad"],
+                "legend.columnspacing": p["legend_columnspace"],
+                "legend.handlelength": 2.4,
+                "legend.borderaxespad": 0.5,
+                "xtick.major.size": p["tick_length"],
+                "ytick.major.size": p["tick_length"],
+                "lines.solid_capstyle": "round",
+                "svg.hashsalt": preset_name,
+            }
+        )
     return out
 
 
@@ -127,21 +130,30 @@ def to_grayscale_hex(color: str) -> str:
 
 # Vienot (1999) / Brettel linear-sRGB dichromacy simulation matrices.
 _CVD_MATRICES: dict[str, np.ndarray] = {
-    "protanopia": np.array([
-        [0.152286, 1.052583, -0.204868],
-        [0.114503, 0.786281,  0.099216],
-        [-0.003882, -0.048116, 1.051998],
-    ], dtype=float),
-    "deuteranopia": np.array([
-        [0.367322, 0.860646, -0.227968],
-        [0.280085, 0.672501,  0.047413],
-        [-0.011820, 0.042940, 0.968881],
-    ], dtype=float),
-    "tritanopia": np.array([
-        [1.255528, -0.076749, -0.178779],
-        [-0.078411, 0.930809,  0.147602],
-        [0.004733,  0.691367,  0.303900],
-    ], dtype=float),
+    "protanopia": np.array(
+        [
+            [0.152286, 1.052583, -0.204868],
+            [0.114503, 0.786281, 0.099216],
+            [-0.003882, -0.048116, 1.051998],
+        ],
+        dtype=float,
+    ),
+    "deuteranopia": np.array(
+        [
+            [0.367322, 0.860646, -0.227968],
+            [0.280085, 0.672501, 0.047413],
+            [-0.011820, 0.042940, 0.968881],
+        ],
+        dtype=float,
+    ),
+    "tritanopia": np.array(
+        [
+            [1.255528, -0.076749, -0.178779],
+            [-0.078411, 0.930809, 0.147602],
+            [0.004733, 0.691367, 0.303900],
+        ],
+        dtype=float,
+    ),
 }
 
 
@@ -157,15 +169,21 @@ def simulate_cvd(color: str, deficiency: str) -> str:
 def _rgb_to_lab(color: str) -> np.ndarray:
     """Convert an sRGB colour to CIE L*a*b* (D65 illuminant)."""
     lin = linear_rgb(color)
-    xyz = np.array([
-        [0.4124564, 0.3575761, 0.1804375],
-        [0.2126729, 0.7151522, 0.0721750],
-        [0.0193339, 0.1191920, 0.9503041],
-    ], dtype=float) @ lin
+    xyz = (
+        np.array(
+            [
+                [0.4124564, 0.3575761, 0.1804375],
+                [0.2126729, 0.7151522, 0.0721750],
+                [0.0193339, 0.1191920, 0.9503041],
+            ],
+            dtype=float,
+        )
+        @ lin
+    )
     ref = np.array([0.95047, 1.00000, 1.08883], dtype=float)
     t = xyz / ref
     delta = 6.0 / 29.0
-    f = np.where(t > delta ** 3, np.cbrt(t), t / (3.0 * delta ** 2) + 4.0 / 29.0)
+    f = np.where(t > delta**3, np.cbrt(t), t / (3.0 * delta**2) + 4.0 / 29.0)
     L = 116.0 * f[1] - 16.0
     a = 500.0 * (f[0] - f[1])
     b = 200.0 * (f[1] - f[2])
@@ -221,11 +239,13 @@ def audit_palette(
                 de = perceptual_distance(mapped[i], mapped[j])
                 pair_dists.append(de)
                 if de < min_cvd_delta_e:
-                    bad_pairs.append({
-                        "pair": [i, j],
-                        "colors": [colors[i], colors[j]],
-                        "delta_e": round(de, 2),
-                    })
+                    bad_pairs.append(
+                        {
+                            "pair": [i, j],
+                            "colors": [colors[i], colors[j]],
+                            "delta_e": round(de, 2),
+                        }
+                    )
         min_delta_e[vision] = round(min(pair_dists), 2) if pair_dists else float("inf")
         confusable_pairs[vision] = bad_pairs
 
@@ -237,12 +257,16 @@ def audit_palette(
             diff = abs(lums[i] - lums[j])
             gray_diffs.append(diff)
             if diff < min_gray_diff:
-                gray_pairs.append({
-                    "pair": [i, j],
-                    "colors": [colors[i], colors[j]],
-                    "luminance_diff": round(diff, 4),
-                    "luminance_contrast": round(contrast_ratio(to_grayscale_hex(colors[i]), to_grayscale_hex(colors[j])), 3),
-                })
+                gray_pairs.append(
+                    {
+                        "pair": [i, j],
+                        "colors": [colors[i], colors[j]],
+                        "luminance_diff": round(diff, 4),
+                        "luminance_contrast": round(
+                            contrast_ratio(to_grayscale_hex(colors[i]), to_grayscale_hex(colors[j])), 3
+                        ),
+                    }
+                )
 
     background_safe = len(low_bg) == 0
     cvd_safe = all(len(confusable_pairs[d]) == 0 for d in ("deuteranopia", "protanopia", "tritanopia"))
@@ -327,6 +351,7 @@ def panel_label(index: int, preset_name: str = "brain-paper") -> str:
 @dataclass
 class IdentityRegistry:
     """Locks series colors/linestyles, microstate state colors, and scale_groups across all panels."""
+
     palette_name: str = "lancet"
     series_styles: dict[str, tuple[str, LineStyle]] = field(default_factory=dict)
     state_colors: dict[str, str] = field(default_factory=dict)
@@ -339,8 +364,10 @@ class IdentityRegistry:
     def for_preset(cls, preset_name: str, *, palette_name: str | None = None) -> IdentityRegistry:
         """Use a preset's identity defaults, retaining an explicit palette override."""
         p = get_preset(preset_name)
-        return cls(palette_name=palette_name if palette_name is not None else p.get("palette", "lancet"),
-                   redundant_series=p.get("redundant_series", False))
+        return cls(
+            palette_name=palette_name if palette_name is not None else p.get("palette", "lancet"),
+            redundant_series=p.get("redundant_series", False),
+        )
 
     def register_series_batch(self, series_ids) -> list[str]:
         """Deterministically pre-register an ordered sequence of series IDs before drawing panels/facets."""
@@ -354,21 +381,26 @@ class IdentityRegistry:
                 registered.append(key)
         return registered
 
-    def color_for_series(self, series_id: str, explicit_color: str | None = None,
-                         linestyle: LineStyle | None = None) -> tuple[str, LineStyle]:
+    def color_for_series(
+        self, series_id: str, explicit_color: str | None = None, linestyle: LineStyle | None = None
+    ) -> tuple[str, LineStyle]:
         if series_id in self.series_styles:
             return self.series_styles[series_id]
         pal = PALETTES.get(self.palette_name, PALETTES["lancet"])
         index = len(self.series_styles)
         col = explicit_color or pal[index % len(pal)]
-        style = linestyle if linestyle is not None else (
-            SERIES_DASHES[index % len(SERIES_DASHES)] if self.redundant_series else "-")
+        style = (
+            linestyle
+            if linestyle is not None
+            else (SERIES_DASHES[index % len(SERIES_DASHES)] if self.redundant_series else "-")
+        )
         self.series_styles[series_id] = (col, style)
         self._series_indices[series_id] = index
         return col, style
 
-    def series_encoding(self, series_id: str, explicit_color: str | None = None,
-                        linestyle: LineStyle | None = None) -> dict:
+    def series_encoding(
+        self, series_id: str, explicit_color: str | None = None, linestyle: LineStyle | None = None
+    ) -> dict:
         """Return Matplotlib style kwargs, with markers only when opted in."""
         color, style = self.color_for_series(series_id, explicit_color, linestyle)
         out = {"color": color, "linestyle": style}
@@ -412,8 +444,9 @@ class IdentityRegistry:
         self.state_colors[state_id] = col
         return col
 
-    def register_scale_values(self, group: str, vmin: float, vmax: float, cmap: str = "RdBu_r",
-                              symmetric: bool = True) -> dict:
+    def register_scale_values(
+        self, group: str, vmin: float, vmax: float, cmap: str = "RdBu_r", symmetric: bool = True
+    ) -> dict:
         if group not in self.scale_groups:
             self.scale_groups[group] = {
                 "vmin": float(vmin),

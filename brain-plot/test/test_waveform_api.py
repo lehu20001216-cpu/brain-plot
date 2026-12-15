@@ -14,10 +14,10 @@ from scipy.stats import t as student_t
 import brainplot as bp
 
 
-def _evoked(values, *, names=("Fz", "Cz"), tmin=-.1, nave=1):
-    return mne.EvokedArray(np.asarray(values) * 1e-6,
-                           mne.create_info(names, sfreq=10, ch_types="eeg"),
-                           tmin=tmin, nave=nave)
+def _evoked(values, *, names=("Fz", "Cz"), tmin=-0.1, nave=1):
+    return mne.EvokedArray(
+        np.asarray(values) * 1e-6, mne.create_info(names, sfreq=10, ch_types="eeg"), tmin=tmin, nave=nave
+    )
 
 
 class WaveformAPITest(unittest.TestCase):
@@ -34,11 +34,11 @@ class WaveformAPITest(unittest.TestCase):
         e1 = _evoked([[1, 2, 4], [100, 100, 100]], names=names, nave=1)
         e2 = _evoked([[3, 5, 6], [200, 200, 200]], names=names, nave=20)
         e3 = _evoked([[9, 8, 7], [300, 300, 300]], names=names, nave=100)
-        times = [-.1, 0, .1]
+        times = [-0.1, 0, 0.1]
         samples = np.array([[1, 2, 4], [3, 5, 6], [9, 8, 7]])
         mean = samples.mean(axis=0)
         se = samples.std(axis=0, ddof=1) / np.sqrt(3)
-        for option, mult in (("se", 1.0), ("ci95", student_t.ppf(.975, df=2))):
+        for option, mult in (("se", 1.0), ("ci95", student_t.ppf(0.975, df=2))):
             with self.subTest(band=option):
                 ax = bp.plot_erp_waveform({"Target": [e1, e2, e3]}, picks="Fz", band=option)
                 np.testing.assert_allclose(ax.lines[0].get_xdata(), times)
@@ -67,25 +67,23 @@ class WaveformAPITest(unittest.TestCase):
 
     def test_array_precomputed_bounds_and_symmetric_band(self):
         data = np.array([2, 4, 8]) * 1e-6
-        times = [-.1, 0., .1]
-        err = np.array([1, .5, 2]) * 1e-6
-        bounds = (data - .2e-6, data + .3e-6)
+        times = [-0.1, 0.0, 0.1]
+        err = np.array([1, 0.5, 2]) * 1e-6
+        bounds = (data - 0.2e-6, data + 0.3e-6)
         for arg, (lo, hi) in ((err, (data - err, data + err)), (bounds, bounds)):
             with self.subTest(band=arg):
-                ax = bp.plot_erp_waveform(data, times=times, unit="V", band=arg,
-                                          windows=[(-.1, -.02, "baseline")])
+                ax = bp.plot_erp_waveform(data, times=times, unit="V", band=arg, windows=[(-0.1, -0.02, "baseline")])
                 self.assert_band(ax, np.array(times), lo * 1e6, hi * 1e6)
                 np.testing.assert_allclose(ax.lines[0].get_ydata(), [2, 4, 8])
                 self.assertEqual(len(ax.patches), 1)
-        for invalid in (np.array([.5]), np.array([.5, -.5, .5]), (data, data - .1e-6)):
+        for invalid in (np.array([0.5]), np.array([0.5, -0.5, 0.5]), (data, data - 0.1e-6)):
             with self.assertRaises(ValueError):
                 bp.plot_erp_waveform(data, times=times, unit="V", band=invalid)
 
     def test_epochs_requires_explicit_aggregation_and_picks(self):
         info = mne.create_info(["Fz", "Cz", "EOG"], 10, ["eeg", "eeg", "eog"])
-        raw = np.array([[[1, 2, 3], [3, 2, 1], [7, 8, 9]],
-                        [[9, 8, 7], [6, 7, 8], [5, 4, 3]]], dtype=float)
-        epochs = mne.EpochsArray(raw * 1e-6, info, tmin=-.1, verbose="error")
+        raw = np.array([[[1, 2, 3], [3, 2, 1], [7, 8, 9]], [[9, 8, 7], [6, 7, 8], [5, 4, 3]]], dtype=float)
+        epochs = mne.EpochsArray(raw * 1e-6, info, tmin=-0.1, verbose="error")
         with self.assertRaisesRegex(ValueError, "reduce='mean'"):
             bp.plot_erp_waveform(epochs)
         with self.assertRaisesRegex(ValueError, "picks"):
@@ -95,9 +93,13 @@ class WaveformAPITest(unittest.TestCase):
 
     def test_time_errors_explicitly_state_seconds_and_alignment(self):
         a = _evoked([[1, 2, 3], [1, 2, 3]])
-        b = _evoked([[1, 2, 3], [1, 2, 3]], tmin=.1)
-        for kwargs in ({"times": None, "unit": "uV"}, {"times": [0., 0.1, 0.05], "unit": "uV"},
-                       {"times": [0., 0.1, 0.2], "unit": "nV"}, {"times": [0., 0.1, 0.2]}):
+        b = _evoked([[1, 2, 3], [1, 2, 3]], tmin=0.1)
+        for kwargs in (
+            {"times": None, "unit": "uV"},
+            {"times": [0.0, 0.1, 0.05], "unit": "uV"},
+            {"times": [0.0, 0.1, 0.2], "unit": "nV"},
+            {"times": [0.0, 0.1, 0.2]},
+        ):
             with self.subTest(**kwargs), self.assertRaisesRegex(ValueError, "times 单位为秒"):
                 bp.plot_erp_waveform([1, 2, 3], **kwargs)
         with self.assertRaisesRegex(ValueError, "times 单位为秒"):
@@ -108,14 +110,15 @@ class WaveformAPITest(unittest.TestCase):
 
     def test_existing_axes_canvas_and_style_not_global(self):
         fig, ax = plt.subplots()
-        prior_line, = ax.plot([0, 1], [1, 0])
+        (prior_line,) = ax.plot([0, 1], [1, 0])
         canvas = fig.canvas
         before_rc = dict(matplotlib.rcParams)
         before_backend = matplotlib.get_backend()
         try:
             with bp.theme("brain-accessible"):
-                result = bp.plot_erp_waveform([[0., 1., 0.], [1., 0., 1.]], times=[0., .1, .2],
-                                               labels=["one", "two"], unit="uV", ax=ax)
+                result = bp.plot_erp_waveform(
+                    [[0.0, 1.0, 0.0], [1.0, 0.0, 1.0]], times=[0.0, 0.1, 0.2], labels=["one", "two"], unit="uV", ax=ax
+                )
             self.assertIs(result, ax)
             self.assertIs(fig.canvas, canvas)
             self.assertIs(ax.lines[0], prior_line)

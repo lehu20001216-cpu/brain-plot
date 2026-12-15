@@ -9,24 +9,65 @@ Writes, next to this file:
 The data are made up: P1 (occipital, ~100 ms), N1 (occipito-temporal, ~170 ms) and P3 (parietal, ~380 ms; larger
 for targets, smaller in the "Patient" group) plus noise, 500 Hz, -200 to 800 ms, average reference.
 """
+
 from pathlib import Path
 
 import mne
 import numpy as np
 
-MONTAGE = "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"  # MNE ≥ 1.14 drops the old name
+MONTAGE = (
+    "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"
+)  # MNE ≥ 1.14 drops the old name
 
 HERE = Path(__file__).parent
 SF, TMIN, TMAX = 500.0, -0.2, 0.8
-CH = ["Fp1", "Fp2", "F7", "F3", "Fz", "F4", "F8", "FC5", "FC1", "FC2", "FC6", "T7", "C3", "Cz", "C4", "T8", "CP5",
-      "CP1", "CP2", "CP6", "P7", "P3", "Pz", "P4", "P8", "PO3", "PO4", "O1", "Oz", "O2", "CPz", "FCz"]
+CH = [
+    "Fp1",
+    "Fp2",
+    "F7",
+    "F3",
+    "Fz",
+    "F4",
+    "F8",
+    "FC5",
+    "FC1",
+    "FC2",
+    "FC6",
+    "T7",
+    "C3",
+    "Cz",
+    "C4",
+    "T8",
+    "CP5",
+    "CP1",
+    "CP2",
+    "CP6",
+    "P7",
+    "P3",
+    "Pz",
+    "P4",
+    "P8",
+    "PO3",
+    "PO4",
+    "O1",
+    "Oz",
+    "O2",
+    "CPz",
+    "FCz",
+]
 # component: (scalp centres, spatial width in m, latency s, temporal width s, amplitude µV)
-COMPONENTS = {"P1": (["O1", "O2"], 0.05, 0.100, 0.018, 3.0),
-              "N1": (["P7", "P8"], 0.05, 0.170, 0.022, -4.0),
-              "P3": (["Pz"], 0.07, 0.380, 0.080, 6.0),
-              "frontal": (["Fz"], 0.06, 0.260, 0.040, -2.0)}
-GAIN = {("Control", "standard"): {"P3": 0.35}, ("Control", "target"): {"P3": 1.0},
-        ("Patient", "standard"): {"P3": 0.30}, ("Patient", "target"): {"P3": 0.65}}
+COMPONENTS = {
+    "P1": (["O1", "O2"], 0.05, 0.100, 0.018, 3.0),
+    "N1": (["P7", "P8"], 0.05, 0.170, 0.022, -4.0),
+    "P3": (["Pz"], 0.07, 0.380, 0.080, 6.0),
+    "frontal": (["Fz"], 0.06, 0.260, 0.040, -2.0),
+}
+GAIN = {
+    ("Control", "standard"): {"P3": 0.35},
+    ("Control", "target"): {"P3": 1.0},
+    ("Patient", "standard"): {"P3": 0.30},
+    ("Patient", "target"): {"P3": 0.65},
+}
 
 
 def info():
@@ -39,7 +80,7 @@ def topography(inf, centres, width):
     pos = np.array([ch["loc"][:3] for ch in inf["chs"]])
     cen = np.array([pos[CH.index(c)] for c in centres])
     d = np.linalg.norm(pos[:, None] - cen[None], axis=2).min(1)
-    m = np.exp(-(d / width) ** 2)
+    m = np.exp(-((d / width) ** 2))
     return m - m.mean()  # average reference
 
 
@@ -58,7 +99,7 @@ def main():
                 x = np.zeros((len(CH), len(times)))
                 for k, (_, _, lat, sd, amp) in COMPONENTS.items():
                     a = amp * GAIN[g, cond].get(k, 1.0) * rng.normal(1, 0.15)
-                    x += np.outer(maps[k] / np.abs(maps[k]).max(), a * np.exp(-((times - lat - jitter) / sd) ** 2))
+                    x += np.outer(maps[k] / np.abs(maps[k]).max(), a * np.exp(-(((times - lat - jitter) / sd) ** 2)))
                 noise = rng.normal(0, 0.6, x.shape)
                 noise = np.apply_along_axis(lambda v: np.convolve(v, np.ones(9) / 9, "same"), 1, noise)
                 x = (x + noise - (x + noise).mean(0)) * 1e-6  # average reference, volts

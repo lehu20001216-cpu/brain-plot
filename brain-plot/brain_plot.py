@@ -1,9 +1,10 @@
 """Unified CLI and declarative multi-panel Figure Contract (v2.0) compositor for brain-plot.
 
-    python brain_plot.py inspect  <data_path>
-    python brain_plot.py validate <figure_spec.json>
-    python brain_plot.py plot     <figure_spec.json>
+python brain_plot.py inspect  <data_path>
+python brain_plot.py validate <figure_spec.json>
+python brain_plot.py plot     <figure_spec.json>
 """
+
 from __future__ import annotations
 
 import json
@@ -18,6 +19,7 @@ from _brainplot_runtime import add_source_checkout
 add_source_checkout()
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpec
@@ -50,6 +52,7 @@ from erp_image_plot import draw_erp_image_panel, load_erp_image_data, prepare_er
 from grammar_plot import apply_panel_overlays, draw_grammar_panel
 from neuro_map_plot import draw_neuro_map_panel, resolve_neuro_coordinate_space
 from provenance import format_coordinate_space_line, normalize_coordinate_space
+from safe_query import validate_query
 from stats_plot import draw_forest_panel, draw_paired_panel, draw_scatter_panel
 
 
@@ -133,7 +136,10 @@ def _validate_geometry(spec: dict, panels: list) -> list[str]:
 
 
 def _safe_figure_name(value) -> bool:
-    return isinstance(value, str) and bool(re.fullmatch(r"[\w][\w .-]{0,119}", value)) and not value.endswith((" ", "."))
+    return (
+        isinstance(value, str) and bool(re.fullmatch(r"[\w][\w .-]{0,119}", value)) and not value.endswith((" ", "."))
+    )
+
 
 def validate_contract(spec: dict, base_dir: Path | None = None) -> list[str]:
     """Validate Figure Contract v2.0 and return list of errors (empty if valid)."""
@@ -155,6 +161,15 @@ def validate_contract(spec: dict, base_dir: Path | None = None) -> list[str]:
     errs.extend(_validate_geometry(spec, panels))
     if not _safe_figure_name(spec.get("name", "figure")):
         errs.append("name must be a plain filename stem (no paths or glob characters)")
+    for qkey in ("query", "filter_query"):
+        if qkey in spec and spec[qkey] is not None:
+            if not isinstance(spec[qkey], str):
+                errs.append(f"Top-level {qkey} must be a string")
+            elif spec[qkey]:
+                try:
+                    validate_query(spec[qkey])
+                except ValueError as exc:
+                    errs.append(f"Top-level {qkey} is invalid: {exc}")
     datasets = spec.get("datasets", {})
     if not isinstance(datasets, dict) or any(not isinstance(d, dict) for d in datasets.values()):
         errs.append("datasets must be an object of dataset objects")
@@ -188,6 +203,15 @@ def validate_contract(spec: dict, base_dir: Path | None = None) -> list[str]:
                 sp = (base_dir / sp).resolve()
             if not sp.exists():
                 errs.append(f"Panel {idx} data path not found: {sp}")
+        for qkey in ("query", "filter_query"):
+            if qkey in p and p[qkey] is not None:
+                if not isinstance(p[qkey], str):
+                    errs.append(f"Panel {idx} {qkey} must be a string")
+                elif p[qkey]:
+                    try:
+                        validate_query(p[qkey])
+                    except ValueError as exc:
+                        errs.append(f"Panel {idx} invalid {qkey}: {exc}")
     return errs
 
 
@@ -246,15 +270,24 @@ def _draw_erp_table_panel(ax, p: dict, ds_path: Path, reg: IdentityRegistry):
                 style = {"color": col, "linestyle": ls, "linewidth": 1.1}
             col = style["color"]
             if not np.isfinite(arr).all():
-                raise ValueError(f"incomplete ERP table: group={grp}, condition={cond}, channel={ch}; "
-                                 "every subject needs all time samples")
+                raise ValueError(
+                    f"incomplete ERP table: group={grp}, condition={cond}, channel={ch}; "
+                    "every subject needs all time samples"
+                )
             mean = arr.mean(axis=0)
             band = None
             if arr.shape[0] > 1 and p.get("error", "sem") == "sem":
                 sem = arr.std(axis=0, ddof=1) / np.sqrt(arr.shape[0])
                 band = (mean - sem, mean + sem)
-            draw_waveform_trace(ax, times, mean, line_kw={"label": sid, **style}, band=band,
-                                fill_kw={"color": col, "alpha": 0.18, "lw": 0}, band_first=False)
+            draw_waveform_trace(
+                ax,
+                times,
+                mean,
+                line_kw={"label": sid, **style},
+                band=band,
+                fill_kw={"color": col, "alpha": 0.18, "lw": 0},
+                band_first=False,
+            )
     for win in p.get("windows", []):
         ax.axvspan(float(win["tmin_ms"]), float(win["tmax_ms"]), color="#d0d7de", alpha=0.35, zorder=0)
     ax.axvline(0.0, color="#555555", lw=0.6, ls=":")
@@ -290,8 +323,16 @@ def _draw_tfr_panel(ax, p: dict, ds_path: Path, reg: IdentityRegistry):
     ax.axvline(0.0, color="#171b21", lw=0.6, ls=":")
     for w in p.get("windows", []):
         from matplotlib.patches import Rectangle
-        rect = Rectangle((w["tmin_ms"], w["fmin"]), w["tmax_ms"] - w["tmin_ms"], w["fmax"] - w["fmin"],
-                         fill=False, edgecolor="#171b21", lw=0.9, ls="--")
+
+        rect = Rectangle(
+            (w["tmin_ms"], w["fmin"]),
+            w["tmax_ms"] - w["tmin_ms"],
+            w["fmax"] - w["fmin"],
+            fill=False,
+            edgecolor="#171b21",
+            lw=0.9,
+            ls="--",
+        )
         ax.add_patch(rect)
     ax.set_xlabel("Time (ms)")
     ax.set_ylabel("Frequency (Hz)")
@@ -315,15 +356,17 @@ def _draw_microstate_3in1_panel(fig, gs_slot, p: dict, ds_path: Path, reg: Ident
             raise ValueError(f"{ds_path}: supply times_ms for microstate_3in1")
         times_ms = np.array(z["times_ms"], dtype=float)
         evoked = np.array(z["evoked"], dtype=float) if "evoked" in z.files else None
-    if (times_ms.ndim != 1 or times_ms.size < 2 or not np.isfinite(times_ms).all()
-            or np.any(np.diff(times_ms) <= 0)):
+    if times_ms.ndim != 1 or times_ms.size < 2 or not np.isfinite(times_ms).all() or np.any(np.diff(times_ms) <= 0):
         raise ValueError("times_ms must be finite and strictly increasing")
-    if (centers.ndim != 2 or not centers.size or not np.isfinite(centers).all()
-            or (evoked is not None and (evoked.shape != (centers.shape[1], times_ms.size)
-                                        or not np.isfinite(evoked).all()))):
+    if (
+        centers.ndim != 2
+        or not centers.size
+        or not np.isfinite(centers).all()
+        or (evoked is not None and (evoked.shape != (centers.shape[1], times_ms.size) or not np.isfinite(evoked).all()))
+    ):
         raise ValueError("Expected finite centers and evoked with matching channels and times_ms")
     k_states = centers.shape[0]
-    state_names = p.get("state_labels") or [f"MS{i+1}" for i in range(k_states)]
+    state_names = p.get("state_labels") or [f"MS{i + 1}" for i in range(k_states)]
 
     if len(state_names) != k_states:
         raise ValueError("state_labels must match centers")
@@ -334,9 +377,19 @@ def _draw_microstate_3in1_panel(fig, gs_slot, p: dict, ds_path: Path, reg: Ident
     for si in range(k_states):
         col = reg.color_for_state(state_names[si])
         x0 = (si + 0.5) / k_states
-        ax_topo.scatter([x0], [0.55], s=180, color=col, edgecolors="#171b21", linewidths=0.7, transform=ax_topo.transAxes)
-        ax_topo.text(x0, 0.12, state_names[si], ha="center", va="center", fontsize=6, fontweight="bold",
-                     transform=ax_topo.transAxes)
+        ax_topo.scatter(
+            [x0], [0.55], s=180, color=col, edgecolors="#171b21", linewidths=0.7, transform=ax_topo.transAxes
+        )
+        ax_topo.text(
+            x0,
+            0.12,
+            state_names[si],
+            ha="center",
+            va="center",
+            fontsize=6,
+            fontweight="bold",
+            transform=ax_topo.transAxes,
+        )
     if p.get("title"):
         ax_topo.set_title(p["title"], loc="left", fontweight="bold")
 
@@ -408,15 +461,22 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
             ds_id = p.get("dataset")
             ds_path = _resolve_path(p.get("data") or datasets[ds_id]["path"], base_dir)
             raw_ei = load_erp_image_data(
-                ds_path, channels=p.get("channels"), rt_col=p.get("rt_col", "rt_ms"),
+                ds_path,
+                channels=p.get("channels"),
+                rt_col=p.get("rt_col", "rt_ms"),
                 sort_col=p.get("sort_col"),
                 allow_nonpositive_sort=bool(p.get("allow_nonpositive_sort", False)),
-                subject_col=p.get("subject_col", "subject_id"), condition=p.get("condition"),
-                query=p.get("query"), rt_unit=p.get("rt_unit", "ms"),
+                subject_col=p.get("subject_col", "subject_id"),
+                condition=p.get("condition"),
+                query=p.get("query"),
+                rt_unit=p.get("rt_unit", "ms"),
             )
             prep_ei = prepare_erp_image(
-                raw_ei, unit=p.get("unit", "trials"), smooth_sigma=float(p.get("smooth_sigma", 2.5)),
-                n_quantiles=int(p.get("n_quantiles", 10)), max_display_rows=int(p.get("max_display_rows", 500)),
+                raw_ei,
+                unit=p.get("unit", "trials"),
+                smooth_sigma=float(p.get("smooth_sigma", 2.5)),
+                n_quantiles=int(p.get("n_quantiles", 10)),
+                max_display_rows=int(p.get("max_display_rows", 500)),
                 xlim_ms=p.get("xlim_ms"),
             )
             erp_img_cache[idx_p] = prep_ei
@@ -451,7 +511,7 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                 c = int(p.get("col", idx % cols))
                 rs = int(p.get("rowspan", 1))
                 cs = int(p.get("colspan", 1))
-                slot = gs[r:r + rs, c:c + cs]
+                slot = gs[r : r + rs, c : c + cs]
                 ds_id = p.get("dataset")
                 raw_path = p.get("data") or datasets[ds_id]["path"]
                 ds_path = _resolve_path(raw_path, base_dir)
@@ -461,20 +521,30 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                     anchor_ax = _draw_microstate_3in1_panel(fig, slot, p, ds_path, reg)
                 elif ptype == "erp_image":
                     prep_ei = erp_img_cache[idx]
-                    panel_provenance.append({
-                        "panel_index": idx, "type": ptype, "unit": prep_ei["unit"],
-                        "n_trials_raw": prep_ei["n_trials_raw"], "n_trials_used": prep_ei["n_trials_used"],
-                        "n_subjects": prep_ei["n_subjects"], "smooth_sigma": prep_ei["smooth_sigma"],
-                    })
+                    panel_provenance.append(
+                        {
+                            "panel_index": idx,
+                            "type": ptype,
+                            "unit": prep_ei["unit"],
+                            "n_trials_raw": prep_ei["n_trials_raw"],
+                            "n_trials_used": prep_ei["n_trials_used"],
+                            "n_subjects": prep_ei["n_subjects"],
+                            "smooth_sigma": prep_ei["smooth_sigma"],
+                        }
+                    )
                     sg = reg.scale_groups.get(p["scale_group"]) if p.get("scale_group") else None
                     anchor_ax = draw_erp_image_panel(
-                        fig, slot, prep_ei,
+                        fig,
+                        slot,
+                        prep_ei,
                         bottom_erp=bool(p.get("bottom_erp", True)),
                         erp_split=p.get("erp_split", "all"),
                         polarity=p.get("polarity", "positive_up"),
                         show_rt_curve=bool(p.get("show_rt_curve", True)),
-                        vmin=sg["vmin"] if sg else None, vmax=sg["vmax"] if sg else None,
-                        cmap=p.get("cmap", "RdBu_r"), title=p.get("title", ""),
+                        vmin=sg["vmin"] if sg else None,
+                        vmax=sg["vmax"] if sg else None,
+                        cmap=p.get("cmap", "RdBu_r"),
+                        title=p.get("title", ""),
                         show_colorbar=bool(p.get("show_colorbar", True)),
                         show_xlabel=bool(p.get("show_xlabel", True)),
                         show_ylabel=bool(p.get("show_ylabel", True)),
@@ -490,8 +560,10 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                         p_eff["geom"] = ptype
                     if ptype == "timeseries" and ds_path.suffix.lower() in (".fif", ".edf", ".bdf", ".vhdr", ".snirf"):
                         df_g, prov_g = load_continuous_timeseries(
-                            ds_path, channels=p.get("channels"),
-                            tmin_s=float(p.get("tmin_s", 0.0)), tmax_s=p.get("tmax_s"),
+                            ds_path,
+                            channels=p.get("channels"),
+                            tmin_s=float(p.get("tmin_s", 0.0)),
+                            tmax_s=p.get("tmax_s"),
                             resample_hz=p.get("resample_hz"),
                         )
                         p_eff.setdefault("x", "time_s")
@@ -499,48 +571,79 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                         p_eff.setdefault("hue", "channel")
                     else:
                         df_g, prov_g = load_any_table(
-                            ds_path, sheet=p.get("sheet"), query=p.get("query"), mapping=p.get("mapping"),
+                            ds_path,
+                            sheet=p.get("sheet"),
+                            query=p.get("query"),
+                            mapping=p.get("mapping"),
                         )
                     panel_provenance.append({"panel_index": idx, "type": ptype, **prov_g})
                     anchor_ax = draw_grammar_panel(fig, slot, df_g, p_eff, registry=reg)
                 elif ptype in ("brain_slice", "brain_glass", "brain_surface", "brain_connectome"):
                     coord_space = resolve_neuro_coordinate_space(p, data_path=ds_path)
-                    panel_provenance.append({
-                        "panel_index": idx,
-                        "type": ptype,
-                        "source": str(ds_path),
-                        "coordinate_space": coord_space,
-                    })
+                    panel_provenance.append(
+                        {
+                            "panel_index": idx,
+                            "type": ptype,
+                            "source": str(ds_path),
+                            "coordinate_space": coord_space,
+                        }
+                    )
                     anchor_ax = draw_neuro_map_panel(fig, slot, p, data_path=ds_path)
-                elif ptype in ("behavior_raincloud", "behavior_box", "behavior_bar",
-                               "behavior_line", "behavior_density", "behavior_corr", "behavior_heatmap"):
+                elif ptype in (
+                    "behavior_raincloud",
+                    "behavior_box",
+                    "behavior_bar",
+                    "behavior_line",
+                    "behavior_density",
+                    "behavior_corr",
+                    "behavior_heatmap",
+                ):
                     if ptype == "behavior_heatmap":
                         all_cols = list(dict.fromkeys([*p["row_cols"], *(p.get("col_cols") or [])]))
                         df_b, prov = load_subject_wide_table(
-                            ds_path, all_cols, subject_col=p.get("subject_col", "subject_id"),
+                            ds_path,
+                            all_cols,
+                            subject_col=p.get("subject_col", "subject_id"),
                             filter_query=p.get("filter_query"),
                         )
                         panel_provenance.append({"panel_index": idx, "type": ptype, **prov})
                         ax = fig.add_subplot(slot)
                         anchor_ax = ax
                         draw_corr_heatmap_panel(
-                            ax, df_b, p["row_cols"], p.get("col_cols"), p.get("method", "pearson"),
-                            p.get("triangle"), p.get("cmap", "RdBu_r"),
-                            correction=p.get("correction", "fdr_bh"), title=p.get("title", ""),
+                            ax,
+                            df_b,
+                            p["row_cols"],
+                            p.get("col_cols"),
+                            p.get("method", "pearson"),
+                            p.get("triangle"),
+                            p.get("cmap", "RdBu_r"),
+                            correction=p.get("correction", "fdr_bh"),
+                            title=p.get("title", ""),
                         )
                     elif ptype == "behavior_corr":
                         need_cols = [p["x"], p["y"]] + ([p["group_col"]] if p.get("group_col") else [])
                         df_b, prov = load_subject_wide_table(
-                            ds_path, need_cols, subject_col=p.get("subject_col", "subject_id"),
-                            group_col=p.get("group_col"), filter_query=p.get("filter_query"),
+                            ds_path,
+                            need_cols,
+                            subject_col=p.get("subject_col", "subject_id"),
+                            group_col=p.get("group_col"),
+                            filter_query=p.get("filter_query"),
                         )
                         panel_provenance.append({"panel_index": idx, "type": ptype, **prov})
                         ax = fig.add_subplot(slot)
                         anchor_ax = ax
                         draw_corr_panel(
-                            ax, df_b, p["x"], p["y"], p.get("group_col"), p.get("method", "pearson"),
-                            partial=bool(p.get("partial", False)), registry=reg, title=p.get("title", ""),
-                            xlabel=p.get("xlabel", p["x"]), ylabel=p.get("ylabel", p["y"]),
+                            ax,
+                            df_b,
+                            p["x"],
+                            p["y"],
+                            p.get("group_col"),
+                            p.get("method", "pearson"),
+                            partial=bool(p.get("partial", False)),
+                            registry=reg,
+                            title=p.get("title", ""),
+                            xlabel=p.get("xlabel", p["x"]),
+                            ylabel=p.get("ylabel", p["y"]),
                         )
                     else:
                         extra = [col for col in (p.get("facet_col"), p.get("hue")) if col]
@@ -550,7 +653,8 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                             value_col=val_col,
                             subject_col=p.get("subject_col", "subject_id"),
                             group_col=p.get("group_col"),
-                            condition_col=p.get("condition_col") or (None if ptype == "behavior_density" else p.get("x")),
+                            condition_col=p.get("condition_col")
+                            or (None if ptype == "behavior_density" else p.get("x")),
                             x_col=None if ptype == "behavior_density" else p.get("x"),
                             extra_cols=extra,
                             agg=p.get("agg", "mean"),
@@ -559,10 +663,21 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                         panel_provenance.append({"panel_index": idx, "type": ptype, **prov})
                         if ptype == "behavior_line":
                             anchor_ax = draw_line_panel(
-                                fig, slot, df_b, p["x"], p["y"], p.get("hue") or p.get("group_col"),
-                                p.get("facet_col"), p.get("error", "ci95"), p.get("fit"), p.get("x_order"),
-                                registry=reg, title=p.get("title", ""), xlabel=p.get("xlabel", p["x"]),
-                                ylabel=p.get("ylabel", p["y"]), within_subject=bool(p.get("within_subject", False)),
+                                fig,
+                                slot,
+                                df_b,
+                                p["x"],
+                                p["y"],
+                                p.get("hue") or p.get("group_col"),
+                                p.get("facet_col"),
+                                p.get("error", "ci95"),
+                                p.get("fit"),
+                                p.get("x_order"),
+                                registry=reg,
+                                title=p.get("title", ""),
+                                xlabel=p.get("xlabel", p["x"]),
+                                ylabel=p.get("ylabel", p["y"]),
+                                within_subject=bool(p.get("within_subject", False)),
                                 subject_col=p.get("subject_col", "subject_id"),
                             )
                         else:
@@ -570,37 +685,72 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                             anchor_ax = ax
                             if ptype == "behavior_raincloud":
                                 draw_raincloud_panel(
-                                    ax, df_b, p["x"], p["y"], p.get("subject_col", "subject_id"),
-                                    p.get("group_col"), registry=reg, x_order=p.get("x_order"),
-                                    title=p.get("title", ""), ylabel=p.get("ylabel", p["y"]),
+                                    ax,
+                                    df_b,
+                                    p["x"],
+                                    p["y"],
+                                    p.get("subject_col", "subject_id"),
+                                    p.get("group_col"),
+                                    registry=reg,
+                                    x_order=p.get("x_order"),
+                                    title=p.get("title", ""),
+                                    ylabel=p.get("ylabel", p["y"]),
                                     paired_lines=bool(p.get("paired_lines", False)),
                                     callout_format=p.get("callout_format"),
-                                    show_n=bool(p.get("show_n", False)), x_sublabels=p.get("x_sublabels"),
-                                    ylim=p.get("ylim"), bounds=p.get("bounds"),
+                                    show_n=bool(p.get("show_n", False)),
+                                    x_sublabels=p.get("x_sublabels"),
+                                    ylim=p.get("ylim"),
+                                    bounds=p.get("bounds"),
                                     comparisons=p.get("comparisons"),
                                 )
                             elif ptype == "behavior_box":
                                 draw_boxplot_panel(
-                                    ax, df_b, p["x"], p["y"], p.get("subject_col", "subject_id"),
-                                    p.get("group_col"), registry=reg, x_order=p.get("x_order"),
+                                    ax,
+                                    df_b,
+                                    p["x"],
+                                    p["y"],
+                                    p.get("subject_col", "subject_id"),
+                                    p.get("group_col"),
+                                    registry=reg,
+                                    x_order=p.get("x_order"),
                                     paired_lines=bool(p.get("paired_lines", False)),
-                                    show_n=bool(p.get("show_n", True)), title=p.get("title", ""),
-                                    ylabel=p.get("ylabel", p["y"]), comparisons=p.get("comparisons"),
+                                    show_n=bool(p.get("show_n", True)),
+                                    title=p.get("title", ""),
+                                    ylabel=p.get("ylabel", p["y"]),
+                                    comparisons=p.get("comparisons"),
                                 )
                             elif ptype == "behavior_bar":
                                 draw_bar_panel(
-                                    ax, df_b, p["x"], p["y"], p.get("group_col"),
-                                    p.get("error", "ci95"), p.get("ymin"), p.get("chance_level"),
-                                    registry=reg, x_order=p.get("x_order"), title=p.get("title", ""),
-                                    ylabel=p.get("ylabel", p["y"]), within_subject=bool(p.get("within_subject", False)),
-                                    subject_col=p.get("subject_col", "subject_id"), comparisons=p.get("comparisons"),
+                                    ax,
+                                    df_b,
+                                    p["x"],
+                                    p["y"],
+                                    p.get("group_col"),
+                                    p.get("error", "ci95"),
+                                    p.get("ymin"),
+                                    p.get("chance_level"),
+                                    registry=reg,
+                                    x_order=p.get("x_order"),
+                                    title=p.get("title", ""),
+                                    ylabel=p.get("ylabel", p["y"]),
+                                    within_subject=bool(p.get("within_subject", False)),
+                                    subject_col=p.get("subject_col", "subject_id"),
+                                    comparisons=p.get("comparisons"),
                                 )
                             else:
                                 draw_density_panel(
-                                    ax, df_b, p["x"], p["group_col"], group_order=p.get("group_order"),
-                                    xlim=p.get("xlim"), cutoff_x=p.get("cutoff_x"), note_box=p.get("note_box"),
-                                    scale_factor=float(p.get("scale_factor", 1000.0)), registry=reg,
-                                    bounds=p.get("bounds"), title=p.get("title", ""),
+                                    ax,
+                                    df_b,
+                                    p["x"],
+                                    p["group_col"],
+                                    group_order=p.get("group_order"),
+                                    xlim=p.get("xlim"),
+                                    cutoff_x=p.get("cutoff_x"),
+                                    note_box=p.get("note_box"),
+                                    scale_factor=float(p.get("scale_factor", 1000.0)),
+                                    registry=reg,
+                                    bounds=p.get("bounds"),
+                                    title=p.get("title", ""),
                                     xlabel=p.get("xlabel", p["x"]),
                                     ylabel=p.get("ylabel", r"Density ($\mathrm{s}^{-1}$)"),
                                 )
@@ -615,40 +765,83 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                         _draw_tfr_panel(ax, p, ds_path, reg)
                     elif ptype == "stats_paired":
                         df = load_stats_table(ds_path)
-                        draw_paired_panel(ax, df, p["x"], p["y"], p.get("subject_col", "subject_id"),
-                                          p.get("group_col"), registry=reg, title=p.get("title", ""),
-                                          ylabel=p.get("ylabel", p["y"]))
+                        draw_paired_panel(
+                            ax,
+                            df,
+                            p["x"],
+                            p["y"],
+                            p.get("subject_col", "subject_id"),
+                            p.get("group_col"),
+                            registry=reg,
+                            title=p.get("title", ""),
+                            ylabel=p.get("ylabel", p["y"]),
+                        )
                     elif ptype == "stats_scatter":
                         df = load_stats_table(ds_path)
-                        draw_scatter_panel(ax, df, p["x"], p["y"], p.get("group_col"), registry=reg,
-                                           title=p.get("title", ""), xlabel=p.get("xlabel", p["x"]),
-                                           ylabel=p.get("ylabel", p["y"]))
+                        draw_scatter_panel(
+                            ax,
+                            df,
+                            p["x"],
+                            p["y"],
+                            p.get("group_col"),
+                            registry=reg,
+                            title=p.get("title", ""),
+                            xlabel=p.get("xlabel", p["x"]),
+                            ylabel=p.get("ylabel", p["y"]),
+                        )
                     elif ptype == "stats_forest":
                         df = load_stats_table(ds_path)
-                        draw_forest_panel(ax, df, p.get("label_col", "label"), p.get("est_col", "estimate"),
-                                          p.get("lo_col", "ci_low"), p.get("hi_col", "ci_high"),
-                                          p.get("p_col", "p_value"), registry=reg, title=p.get("title", ""),
-                                          xlabel=p.get("xlabel", "Effect size (95% CI)"))
+                        draw_forest_panel(
+                            ax,
+                            df,
+                            p.get("label_col", "label"),
+                            p.get("est_col", "estimate"),
+                            p.get("lo_col", "ci_low"),
+                            p.get("hi_col", "ci_high"),
+                            p.get("p_col", "p_value"),
+                            registry=reg,
+                            title=p.get("title", ""),
+                            xlabel=p.get("xlabel", "Effect size (95% CI)"),
+                        )
                     elif ptype == "conn_matrix":
                         conn = load_connectivity(ds_path)
-                        draw_matrix_panel(ax, conn["matrix"], conn["labels"], conn["mask"],
-                                          cmap=p.get("cmap", "RdBu_r"), title=p.get("title", ""),
-                                          cbar_label=p.get("cbar_label", "Connectivity"))
+                        draw_matrix_panel(
+                            ax,
+                            conn["matrix"],
+                            conn["labels"],
+                            conn["mask"],
+                            cmap=p.get("cmap", "RdBu_r"),
+                            title=p.get("title", ""),
+                            cbar_label=p.get("cbar_label", "Connectivity"),
+                        )
                     elif ptype == "conn_circle":
                         conn = load_connectivity(ds_path)
-                        draw_circle_panel(ax, conn["matrix"], conn["labels"], top_k=int(p.get("top_k", 20)),
-                                          threshold=p.get("threshold"), cmap=p.get("cmap", "RdBu_r"),
-                                          title=p.get("title", ""))
+                        draw_circle_panel(
+                            ax,
+                            conn["matrix"],
+                            conn["labels"],
+                            top_k=int(p.get("top_k", 20)),
+                            threshold=p.get("threshold"),
+                            cmap=p.get("cmap", "RdBu_r"),
+                            title=p.get("title", ""),
+                        )
                     else:
                         raise ValueError(f"Unsupported panel type {ptype!r}")
 
-                if p.get("coordinate_space") and ptype not in ("brain_slice", "brain_glass", "brain_surface", "brain_connectome"):
-                    panel_provenance.append({
-                        "panel_index": idx,
-                        "type": ptype,
-                        "source": str(ds_path),
-                        "coordinate_space": normalize_coordinate_space(p["coordinate_space"]),
-                    })
+                if p.get("coordinate_space") and ptype not in (
+                    "brain_slice",
+                    "brain_glass",
+                    "brain_surface",
+                    "brain_connectome",
+                ):
+                    panel_provenance.append(
+                        {
+                            "panel_index": idx,
+                            "type": ptype,
+                            "source": str(ds_path),
+                            "coordinate_space": normalize_coordinate_space(p["coordinate_space"]),
+                        }
+                    )
 
                 apply_panel_overlays(
                     anchor_ax,
@@ -672,13 +865,21 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                 anchor_ax._brainplot_panel_id = panel_tag
                 for fax in getattr(anchor_ax, "_brainplot_facet_axes", []):
                     fax._brainplot_panel_id = panel_tag
-                narrow_single = (cols == 1 and w_mm <= 95.0)
+                narrow_single = cols == 1 and w_mm <= 95.0
                 if ptype == "microstate_3in1":
                     lx, ly = (-0.14 if narrow_single else -0.18, 1.16)
                 else:
                     lx, ly = (-0.14 if narrow_single else -0.20, 1.10)
-                anchor_ax.text(lx, ly, lbl, transform=anchor_ax.transAxes,
-                               fontsize=p_cfg["panel_label_size"], fontweight="bold", va="top", ha="left")
+                anchor_ax.text(
+                    lx,
+                    ly,
+                    lbl,
+                    transform=anchor_ax.transAxes,
+                    fontsize=p_cfg["panel_label_size"],
+                    fontweight="bold",
+                    va="top",
+                    ha="left",
+                )
             shared_leg = spec.get("shared_legend")
             if shared_leg:
                 all_panel_axes = []
@@ -692,22 +893,46 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                 if handles:
                     loc_mode = shared_leg if isinstance(shared_leg, str) else "bottom"
                     if loc_mode == "top":
-                        fig.legend(handles, labels, loc="outside upper center", frameon=False,
-                                   ncol=min(len(labels), 6), fontsize=p_cfg["legend_size"])
+                        fig.legend(
+                            handles,
+                            labels,
+                            loc="outside upper center",
+                            frameon=False,
+                            ncol=min(len(labels), 6),
+                            fontsize=p_cfg["legend_size"],
+                        )
                     elif loc_mode == "right":
-                        fig.legend(handles, labels, loc="outside center right", frameon=False,
-                                   ncol=1, fontsize=p_cfg["legend_size"])
+                        fig.legend(
+                            handles,
+                            labels,
+                            loc="outside center right",
+                            frameon=False,
+                            ncol=1,
+                            fontsize=p_cfg["legend_size"],
+                        )
                     else:
-                        fig.legend(handles, labels, loc="outside lower center", frameon=False,
-                                   ncol=min(len(labels), 6), fontsize=p_cfg["legend_size"])
+                        fig.legend(
+                            handles,
+                            labels,
+                            loc="outside lower center",
+                            frameon=False,
+                            ncol=min(len(labels), 6),
+                            fontsize=p_cfg["legend_size"],
+                        )
             editorial = preset in {"brain-editorial", "brain-accessible", "brain-talk"}
             heading = {"x": 0.035 if editorial else 0.5, "ha": "left" if editorial else "center"}
             if spec.get("title"):
                 fig.suptitle(spec["title"], fontsize=title_size, fontweight="bold", y=0.985, **heading)
             if spec.get("subtitle"):
-                fig.text(heading["x"], subtitle_y,
-                         spec["subtitle"], ha=heading["ha"], va="top",
-                         fontsize=p_cfg["font_size"], color="#405368")
+                fig.text(
+                    heading["x"],
+                    subtitle_y,
+                    spec["subtitle"],
+                    ha=heading["ha"],
+                    va="top",
+                    fontsize=p_cfg["font_size"],
+                    color="#405368",
+                )
             return fig
 
     fig, qa = auto_repair_layout(_render, spec=spec, preset_name=preset)
@@ -760,7 +985,9 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
             plbl = panels[pidx].get("label") or panel_label(pidx, preset)
             cap_lines.append(f"- **Panel {plbl}**: {format_coordinate_space_line(cmeta)}")
     cap_lines.extend(["", "## Panels"])
-    prov_by_idx = {rec["panel_index"]: rec for rec in panel_provenance if isinstance(rec, dict) and "panel_index" in rec}
+    prov_by_idx = {
+        rec["panel_index"]: rec for rec in panel_provenance if isinstance(rec, dict) and "panel_index" in rec
+    }
     for idx, p in enumerate(panels):
         lbl = p.get("label") or panel_label(idx, preset)
         note = p.get("stats_note", "source data attached")
@@ -774,20 +1001,31 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
-    usage = ("Usage: python brain_plot.py <inspect|validate|plot|distribution> <path> "
-             "| sequence <mode> <csv> --out <dir> | list-types")
+    usage = (
+        "Usage: python brain_plot.py <inspect|validate|plot|distribution> <path> "
+        "| sequence <mode> <csv> --out <dir> | list-types"
+    )
     if args in (["--help"], ["-h"]):
         print(usage)
         return 0
     if args == ["list-types"]:
         from distribution_plot import DEFAULT_TITLES
         from sequence_plot import MODES
-        print(json.dumps({"presets": sorted(PRESETS),
-                          "panels": {k: sorted(v) for k, v in sorted(PANEL_REQUIRED_KEYS.items())},
-                          "standalone": {"distribution": sorted(DEFAULT_TITLES), "sequence": sorted(MODES)}}, indent=2))
+
+        print(
+            json.dumps(
+                {
+                    "presets": sorted(PRESETS),
+                    "panels": {k: sorted(v) for k, v in sorted(PANEL_REQUIRED_KEYS.items())},
+                    "standalone": {"distribution": sorted(DEFAULT_TITLES), "sequence": sorted(MODES)},
+                },
+                indent=2,
+            )
+        )
         return 0
     if args and args[0] == "sequence":
         from sequence_plot import main as sequence_main
+
         return sequence_main(args[1:])
     if len(args) < 2:
         print(usage, file=sys.stderr)
@@ -803,6 +1041,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if cmd == "distribution":
         from distribution_plot import plot_distribution
+
         try:
             paths = plot_distribution(spec, base_dir=target.parent)
         except (OSError, ValueError, RuntimeError) as exc:

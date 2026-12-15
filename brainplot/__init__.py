@@ -15,6 +15,7 @@ Spec calls run in an isolated Python subprocess: the notebook's backend,
 existing figures and style are not touched. Routine failures raise BrainPlotError.
 The in-memory slide helpers don't import the plotting scripts or use pyplot.
 """
+
 from __future__ import annotations
 
 import importlib.util
@@ -34,19 +35,48 @@ __version__ = "4.0.0"
 
 __all__ = [
     "BrainPlotError",
-    "erp", "erp_explore", "erp_windows", "inspect",
-    "microstate", "tfr", "cluster", "source",
-    "behavior", "erp_image", "compose",
-    "check_env", "scripts_dir",
-    "set_style", "theme", "house_context", "plot_erp_waveform", "plot_topomap", "plot_topomap_row",
-    "plot_butterfly", "plot_gfp", "plot_tfr", "plot_cluster_raster",
-    "STATE_COLOURS", "TOPO", "common_sphere", "topomap", "segment",
-    "state_colour", "to_info_order", "shared_vmax",
+    "erp",
+    "erp_explore",
+    "erp_windows",
+    "inspect",
+    "microstate",
+    "tfr",
+    "cluster",
+    "source",
+    "behavior",
+    "erp_image",
+    "compose",
+    "check_env",
+    "scripts_dir",
+    "set_style",
+    "theme",
+    "house_context",
+    "plot_erp_waveform",
+    "plot_topomap",
+    "plot_topomap_row",
+    "plot_butterfly",
+    "plot_gfp",
+    "plot_tfr",
+    "plot_cluster_raster",
+    "STATE_COLOURS",
+    "TOPO",
+    "common_sphere",
+    "topomap",
+    "segment",
+    "state_colour",
+    "to_info_order",
+    "shared_vmax",
 ]
 
 _SLIDE_EXPORTS = {
-    "STATE_COLOURS", "TOPO", "common_sphere", "topomap", "segment",
-    "state_colour", "to_info_order", "shared_vmax",
+    "STATE_COLOURS",
+    "TOPO",
+    "common_sphere",
+    "topomap",
+    "segment",
+    "state_colour",
+    "to_info_order",
+    "shared_vmax",
 }
 
 
@@ -65,12 +95,14 @@ def __getattr__(name):
     module_name = _RENDER_EXPORTS.get(name)
     if name in _SLIDE_EXPORTS:
         from . import _slide_helpers
+
         value = getattr(_slide_helpers, name)
         globals()[name] = value
         return value
     if module_name is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     from importlib import import_module
+
     value = getattr(import_module(f"._render.{module_name}", package=__name__), name)
     globals()[name] = value
     return value
@@ -79,11 +111,13 @@ def __getattr__(name):
 def __dir__():
     return sorted(set(globals()) | set(__all__))
 
+
 Spec = Union[str, os.PathLike, dict]
 Show = Union[bool, int]
 
 #: Display width (pixels) of figures shown inline in notebooks; the files on disk keep their full 600 dpi.
 SHOW_WIDTH = 800
+
 
 class BrainPlotError(RuntimeError):
     """A brainplot input, rendering or environment error."""
@@ -108,6 +142,7 @@ def scripts_dir() -> Path:
 
 def _public(func):
     """Normalize routine errors without intercepting a user interrupt."""
+
     @wraps(func)
     def checked(*args, **kwargs):
         try:
@@ -116,6 +151,7 @@ def _public(func):
             raise
         except Exception as exc:
             raise BrainPlotError(f"{type(exc).__name__}: {exc}") from exc
+
     return checked
 
 
@@ -132,15 +168,19 @@ def _worker(operation, spec=None, **options):
     with tempfile.TemporaryDirectory(prefix="brainplot-") as directory:
         root = Path(directory)
         if operation == "source":
-            for key, writer, suffix in (("src", "write_source_spaces", "-src.fif"),
-                                        ("bem", "write_bem_solution", "-bem-sol.fif"),
-                                        ("fwd", "write_forward_solution", "-fwd.fif")):
+            for key, writer, suffix in (
+                ("src", "write_source_spaces", "-src.fif"),
+                ("bem", "write_bem_solution", "-bem-sol.fif"),
+                ("fwd", "write_forward_solution", "-fwd.fif"),
+            ):
                 obj = options.get(key)
                 if obj is None or isinstance(obj, (str, os.PathLike)):
                     continue
                 import mne
+
                 if key == "fwd":
                     from mne.io.constants import FIFF
+
                     original = obj.get("_orig_source_ori")
                     if original != obj.get("source_ori") or (
                         original == FIFF.FIFFV_MNE_FREE_ORI and obj.get("surf_ori")
@@ -158,14 +198,19 @@ def _worker(operation, spec=None, **options):
         worker = Path(__file__).with_name("_worker.py").resolve()
         proc = subprocess.run(
             [sys.executable, "-X", "utf8", str(worker), str(scripts_dir()), str(response)],
-            input=payload, capture_output=True, encoding="utf-8", errors="replace", check=False,
+            input=payload,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
         )
         if proc.stdout:
             print(proc.stdout, end="")
         if proc.returncode or not response.is_file():
             detail = proc.stderr.strip().splitlines()
-            raise BrainPlotError(f"{operation} worker stopped (exit {proc.returncode})"
-                                 + (f": {detail[-1]}" if detail else ""))
+            raise BrainPlotError(
+                f"{operation} worker stopped (exit {proc.returncode})" + (f": {detail[-1]}" if detail else "")
+            )
         result = json.loads(response.read_text(encoding="utf-8"))
         if "error" in result:
             raise BrainPlotError(result["error"])
@@ -252,13 +297,11 @@ def erp_windows(spec: Spec) -> list[dict]:
     return _worker("erp_windows", spec)
 
 
-
 @_public
 def inspect(data_dir: str | os.PathLike) -> dict:
     """Facts about a data folder before writing a spec (``erp_plot.py inspect``): groups and subject counts,
     conditions and trial counts, channels, montage, time range, sampling rate, baseline, filter, metadata."""
     return _worker("inspect", Path(data_dir))
-
 
 
 @_public
@@ -292,8 +335,7 @@ def source(spec: Spec, show: Show = True, subjects_dir=None, src=None, bem=None,
     Needs ``pyvista`` (``pip install -e ".[source]"``) and local fsaverage. Precomputed
     ``src``, ``bem``, and ``fwd`` accept FIF paths or MNE objects (transported through temporary FIF files).
     To preserve custom orientation, use MNE’s original forward solution; FIF stores that solution. Spec keys: ``brain-plot/references/source.md``. Returns the PNG paths."""
-    return _plot("source", spec, show,
-                 subjects_dir=subjects_dir, src=src, bem=bem, fwd=fwd)
+    return _plot("source", spec, show, subjects_dir=subjects_dir, src=src, bem=bem, fwd=fwd)
 
 
 @_public

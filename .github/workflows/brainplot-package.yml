@@ -5,10 +5,39 @@ on:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install Ruff
+        run: python -m pip install ruff
+      - name: Run Ruff lint check
+        run: ruff check .
+      - name: Run Ruff format check
+        run: ruff format --check .
+      - name: Verify .githooks executable mode
+        run: |
+          bad_hooks=$(git ls-files --stage -- .githooks | awk '$1 != "100755" {print $1, $4}')
+          if [ -n "$bad_hooks" ]; then
+            echo "Tracked hook scripts under .githooks must have mode 100755:" >&2
+            echo "$bad_hooks" >&2
+            exit 1
+          fi
   linux:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
         include:
           - python: '3.10'
@@ -20,6 +49,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - name: Choose documented minimum stack
         if: matrix.lower
         run: python -m pip install mne==1.7.0 matplotlib==3.8.4 numpy==1.23.5 scipy==1.9.3 pandas==1.5.3
@@ -38,18 +69,56 @@ jobs:
           cd "$RUNNER_TEMP"
           python "$GITHUB_WORKSPACE/brain-plot/test/test_brainplot_api.py"
       - run: python brain-plot/erp_plot.py inspect examples/demo_data
+  synthetic-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install system dependencies (ffmpeg for HOPs mp4 animations)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Install synthetic regression dependencies
+        run: python -m pip install -e ".[eeglab,neuro,excel]" pytest eeglabio scikit-learn
+      - run: python -m pip check
+      - run: python examples/make_demo_data.py
+      - name: Run synthetic regression suite (excluding 3D EGL test_source)
+        run: python brain-plot/test/check_suite.py --exclude test_source
+      - name: Run core visual pixel parity check
+        run: python brain-plot/test/check_core_pixel_parity.py . .
   windows-conda:
     runs-on: windows-latest
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash -el {0}
     steps:
       - uses: actions/checkout@v4
+      - name: Cache conda packages
+        uses: actions/cache@v4
+        with:
+          path: ~/conda_pkgs_dir
+          key: ${{ runner.os }}-conda-pkgs-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-conda-pkgs-
+      - name: Cache pip packages
+        uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/pip/Cache
+          key: ${{ runner.os }}-pip-${{ hashFiles('pyproject.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
       - uses: conda-incubator/setup-miniconda@v3
         with:
           activate-environment: brainplot-check
           python-version: '3.12'
           auto-activate-base: false
+          use-only-tar-bz2: true
       - run: python -m pip install -e .
       - run: python -m pip check
       - run: python examples/make_demo_data.py

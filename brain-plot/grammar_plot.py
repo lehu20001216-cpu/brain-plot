@@ -7,6 +7,7 @@ M x N factorial grids, with unified stat brackets, shaded windows, and inset zoo
 CLI:
     python grammar_plot.py plot <spec.json>
 """
+
 from __future__ import annotations
 
 import json
@@ -14,6 +15,7 @@ import sys
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -49,7 +51,8 @@ def apply_panel_overlays(
     if include_structural:
         for win in spec.get("shaded_windows") or []:
             ax.axvspan(
-                float(win["x0"]), float(win["x1"]),
+                float(win["x0"]),
+                float(win["x1"]),
                 color=win.get("color", "#CBD5E1"),
                 alpha=float(win.get("alpha", 0.25)),
                 zorder=0,
@@ -58,8 +61,12 @@ def apply_panel_overlays(
         for rl in spec.get("ref_lines") or []:
             axis = rl.get("axis", "x")
             val = float(rl["value"])
-            kw = {"color": rl.get("color", "#475569"), "ls": rl.get("ls", "--"),
-                  "lw": float(rl.get("lw", 0.9)), "zorder": 1}
+            kw = {
+                "color": rl.get("color", "#475569"),
+                "ls": rl.get("ls", "--"),
+                "lw": float(rl.get("lw", 0.9)),
+                "zorder": 1,
+            }
             if rl.get("label"):
                 kw["label"] = rl["label"]
             if axis == "y":
@@ -93,8 +100,16 @@ def apply_panel_overlays(
             dh = float(br.get("dh", 0.03 * span))
             col = br.get("color", "#171b21")
             ax.plot([x0, x0, x1, x1], [y_base, y_base + dh, y_base + dh, y_base], color=col, lw=0.9, clip_on=False)
-            ax.text(0.5 * (x0 + x1), y_base + dh * 1.15, str(br.get("text", "*")),
-                    ha="center", va="bottom", fontsize=6.5, fontweight="bold", color=col)
+            ax.text(
+                0.5 * (x0 + x1),
+                y_base + dh * 1.15,
+                str(br.get("text", "*")),
+                ha="center",
+                va="bottom",
+                fontsize=6.5,
+                fontweight="bold",
+                color=col,
+            )
             max_top = max(max_top, y_base + dh * 2.4)
         if max_top > y_max:
             ax.set_ylim(y_min, max_top)
@@ -104,8 +119,10 @@ def apply_panel_overlays(
         xytext = tuple(float(v) for v in co["xytext"])
         ax.annotate(
             str(co["text"]),
-            xy=xy, xytext=xytext,
-            fontsize=5.8, color=co.get("color", "#171b21"),
+            xy=xy,
+            xytext=xytext,
+            fontsize=5.8,
+            color=co.get("color", "#171b21"),
             arrowprops={"arrowstyle": "->", "lw": 0.8, "color": co.get("color", "#171b21")},
         )
 
@@ -114,8 +131,14 @@ def apply_panel_overlays(
         bounds = iz.get("bounds", [0.56, 0.56, 0.40, 0.40])
         axins = ax.inset_axes(bounds)
         for line in ax.get_lines():
-            axins.plot(line.get_xdata(), line.get_ydata(), color=line.get_color(),
-                       lw=line.get_linewidth(), ls=line.get_linestyle(), alpha=line.get_alpha())
+            axins.plot(
+                line.get_xdata(),
+                line.get_ydata(),
+                color=line.get_color(),
+                lw=line.get_linewidth(),
+                ls=line.get_linestyle(),
+                alpha=line.get_alpha(),
+            )
         axins.set_xlim(float(iz["xlim"][0]), float(iz["xlim"][1]))
         axins.set_ylim(float(iz["ylim"][0]), float(iz["ylim"][1]))
         axins.tick_params(labelsize=4.8)
@@ -168,21 +191,50 @@ def _draw_categorical(
                     body.set_alpha(0.35)
                     body.set_edgecolor("none")
             if geom in ("raincloud", "box"):
-                ax.boxplot([vals], positions=[pos], widths=width * 0.35, showfliers=False,
-                           patch_artist=True,
-                           boxprops={"facecolor": col, "alpha": 0.55, "linewidth": 0.7},
-                           medianprops={"color": "#171b21", "linewidth": 1.0},
-                           whiskerprops={"color": "#475569", "linewidth": 0.7},
-                           capprops={"color": "#475569", "linewidth": 0.7})
+                ax.boxplot(
+                    [vals],
+                    positions=[pos],
+                    widths=width * 0.35,
+                    showfliers=False,
+                    patch_artist=True,
+                    boxprops={"facecolor": col, "alpha": 0.55, "linewidth": 0.7},
+                    medianprops={"color": "#171b21", "linewidth": 1.0},
+                    whiskerprops={"color": "#475569", "linewidth": 0.7},
+                    capprops={"color": "#475569", "linewidth": 0.7},
+                )
             if geom == "bar":
                 mean_v = float(np.mean(vals))
                 sem_v = float(np.std(vals, ddof=1) / np.sqrt(len(vals))) if len(vals) > 1 else 0.0
-                ax.bar(pos, mean_v, width=width * 0.75, color=col, alpha=0.65, edgecolor="#171b21", lw=0.6,
-                       yerr=sem_v, capsize=2.5, error_kw={"lw": 0.8, "color": "#171b21"})
+                ax.bar(
+                    pos,
+                    mean_v,
+                    width=width * 0.75,
+                    color=col,
+                    alpha=0.65,
+                    edgecolor="#171b21",
+                    lw=0.6,
+                    yerr=sem_v,
+                    capsize=2.5,
+                    error_kw={"lw": 0.8, "color": "#171b21"},
+                )
             if geom in ("raincloud", "strip", "box", "bar"):
-                dx = rng.uniform(-width * 0.16, -width * 0.03, size=len(vals)) if geom == "raincloud" else rng.uniform(-width * 0.18, width * 0.18, size=len(vals))
-                ax.scatter(pos + dx, vals, s=11, color=col, marker=marker, alpha=0.72, edgecolors="white", linewidths=0.35,
-                           label=str(hv) if (ci == 0 and hv is not None) else None, zorder=3)
+                dx = (
+                    rng.uniform(-width * 0.16, -width * 0.03, size=len(vals))
+                    if geom == "raincloud"
+                    else rng.uniform(-width * 0.18, width * 0.18, size=len(vals))
+                )
+                ax.scatter(
+                    pos + dx,
+                    vals,
+                    s=11,
+                    color=col,
+                    marker=marker,
+                    alpha=0.72,
+                    edgecolors="white",
+                    linewidths=0.35,
+                    label=str(hv) if (ci == 0 and hv is not None) else None,
+                    zorder=3,
+                )
             elif hv is not None and ci == 0:
                 ax.plot([], [], color=col, lw=4, alpha=0.6, label=str(hv))
 
@@ -223,8 +275,17 @@ def _draw_scatter(
         col = st["color"]
         ls = st["linestyle"]
         marker = st.get("marker", "o")
-        ax.scatter(xv, yv, s=15, color=col, marker=marker, alpha=0.75, edgecolors="white", lw=0.4,
-                   label=str(hv) if hv is not None else None)
+        ax.scatter(
+            xv,
+            yv,
+            s=15,
+            color=col,
+            marker=marker,
+            alpha=0.75,
+            edgecolors="white",
+            lw=0.4,
+            label=str(hv) if hv is not None else None,
+        )
         if spec.get("reg", True):
             order = int(spec.get("poly_order", 1))
             coeffs = np.polyfit(xv, yv, order)
@@ -234,9 +295,13 @@ def _draw_scatter(
             if order == 1 and len(xv) >= 4:
                 # 95% confidence band for linear fit
                 res = yv - np.polyval(coeffs, xv)
-                s_err = np.sqrt(np.sum(res ** 2) / (len(xv) - 2))
+                s_err = np.sqrt(np.sum(res**2) / (len(xv) - 2))
                 t_val = stats.t.ppf(0.975, len(xv) - 2)
-                ci = t_val * s_err * np.sqrt(1.0 / len(xv) + (x_grid - xv.mean()) ** 2 / max(np.sum((xv - xv.mean()) ** 2), 1e-12))
+                ci = (
+                    t_val
+                    * s_err
+                    * np.sqrt(1.0 / len(xv) + (x_grid - xv.mean()) ** 2 / max(np.sum((xv - xv.mean()) ** 2), 1e-12))
+                )
                 ax.fill_between(x_grid, y_hat - ci, y_hat + ci, color=col, alpha=0.15, lw=0)
 
     if spec.get("corr_stat"):
@@ -248,9 +313,17 @@ def _draw_scatter(
             r_val, p_val = fn(xv[m], yv[m])
             sym = "ρ" if spec["corr_stat"] == "spearman" else "r"
             p_txt = "p < 0.001" if p_val < 0.001 else f"p = {p_val:.3f}"
-            ax.text(0.04, 0.94, f"{sym} = {r_val:.2f}, {p_txt}", transform=ax.transAxes,
-                    va="top", ha="left", fontsize=5.8, color="#171b21",
-                    bbox={"boxstyle": "round,pad=0.25", "facecolor": "white", "alpha": 0.8, "edgecolor": "none"})
+            ax.text(
+                0.04,
+                0.94,
+                f"{sym} = {r_val:.2f}, {p_txt}",
+                transform=ax.transAxes,
+                va="top",
+                ha="left",
+                fontsize=5.8,
+                color="#171b21",
+                bbox={"boxstyle": "round,pad=0.25", "facecolor": "white", "alpha": 0.8, "edgecolor": "none"},
+            )
     if show_legend and len(hues) > 1:
         ax.legend(frameon=False, fontsize=5.5, loc="best")
 
@@ -323,8 +396,18 @@ def _draw_psychometric(
         xv = grp[x].to_numpy(dtype=float)
         yv = grp["mean"].to_numpy(dtype=float)
         sem = np.nan_to_num(grp["sem"].to_numpy(dtype=float), nan=0.0)
-        ax.errorbar(xv, yv, yerr=sem, fmt=marker, color=col, markersize=3.8, lw=0.9, capsize=2.0,
-                    label=str(hv) if hv is not None else None, zorder=4)
+        ax.errorbar(
+            xv,
+            yv,
+            yerr=sem,
+            fmt=marker,
+            color=col,
+            markersize=3.8,
+            lw=0.9,
+            capsize=2.0,
+            label=str(hv) if hv is not None else None,
+            zorder=4,
+        )
         # Fit 2-param logistic with fixed guess/lapse
         raw_x = sub[x].to_numpy(dtype=float)
         raw_y = sub[y].to_numpy(dtype=float)
@@ -332,7 +415,10 @@ def _draw_psychometric(
         try:
             popt, _ = curve_fit(
                 lambda xx, a, b: _logistic_4p(xx, a, b, guess, lapse),
-                raw_x, raw_y, p0=p0, maxfev=5000,
+                raw_x,
+                raw_y,
+                p0=p0,
+                maxfev=5000,
             )
             xg = np.linspace(xv.min(), xv.max(), 160)
             yg = _logistic_4p(xg, popt[0], popt[1], guess, lapse)
@@ -358,6 +444,7 @@ def _draw_roc(
     show_legend: bool = True,
 ) -> None:
     from sklearn.metrics import auc, roc_curve
+
     hues = list(dict.fromkeys(df[hue].astype(str))) if hue and hue in df.columns else [None]
     ax.plot([0, 1], [0, 1], color="#94a3b8", lw=0.85, ls="--", zorder=1)
     for hv in hues:
@@ -384,8 +471,10 @@ def _draw_heatmap(fig, ax, df: pd.DataFrame, x: str, y: str, spec: dict) -> None
         mat_df = num.corr()
     if spec.get("cluster") and mat_df.shape[0] >= 3 and mat_df.shape[1] >= 3:
         r_ord = leaves_list(linkage(np.nan_to_num(mat_df.to_numpy(dtype=float)), method="average"))
-        c_ord = r_ord if mat_df.shape[0] == mat_df.shape[1] and list(mat_df.index) == list(mat_df.columns) else leaves_list(
-            linkage(np.nan_to_num(mat_df.to_numpy(dtype=float).T), method="average")
+        c_ord = (
+            r_ord
+            if mat_df.shape[0] == mat_df.shape[1] and list(mat_df.index) == list(mat_df.columns)
+            else leaves_list(linkage(np.nan_to_num(mat_df.to_numpy(dtype=float).T), method="average"))
         )
         mat_df = mat_df.iloc[r_ord, c_ord]
 
@@ -427,7 +516,18 @@ def _draw_forest(
     ax.axvline(float(spec.get("null_value", 0.0)), color="#64748b", ls="--", lw=0.9, zorder=1)
     if lo_col in df_s.columns and hi_col in df_s.columns:
         xerr = np.vstack([xv - df_s[lo_col].to_numpy(dtype=float), df_s[hi_col].to_numpy(dtype=float) - xv])
-        ax.errorbar(xv, ys, xerr=xerr, fmt="o", color=col, ecolor="#334155", elinewidth=1.0, capsize=2.5, markersize=4.2, zorder=3)
+        ax.errorbar(
+            xv,
+            ys,
+            xerr=xerr,
+            fmt="o",
+            color=col,
+            ecolor="#334155",
+            elinewidth=1.0,
+            capsize=2.5,
+            markersize=4.2,
+            zorder=3,
+        )
     else:
         ax.scatter(xv, ys, color=col, s=18, zorder=3)
     ax.set_yticks(ys)
@@ -451,9 +551,13 @@ def draw_grammar_panel(
     f_row = spec.get("facet_row")
     f_col = spec.get("facet_col")
 
-    reg = registry if registry is not None else IdentityRegistry.for_preset(
-        spec.get("preset", "brain-paper"),
-        palette_name=spec.get("palette"),
+    reg = (
+        registry
+        if registry is not None
+        else IdentityRegistry.for_preset(
+            spec.get("preset", "brain-paper"),
+            palette_name=spec.get("palette"),
+        )
     )
     if hue and hue in df.columns:
         reg.register_series_batch(list(dict.fromkeys(df[hue].dropna().astype(str))))
@@ -463,7 +567,7 @@ def draw_grammar_panel(
     n_r, n_c = len(r_vals), len(c_vals)
     is_faceted = (n_r > 1) or (n_c > 1)
     facet_legends = spec.get("facet_legends", "shared" if is_faceted else "each")
-    show_each_legend = (facet_legends == "each")
+    show_each_legend = facet_legends == "each"
     overlay_all_facets = bool(spec.get("overlay_all_facets", True))
 
     if n_r == 1 and n_c == 1:
@@ -511,8 +615,18 @@ def draw_grammar_panel(
             elif ri == 0 and ci == 0 and spec.get("title") and cv is None:
                 ax.set_title(spec["title"], loc="left", fontweight="bold")
             if ci == n_c - 1 and rv is not None:
-                ax.text(1.03, 0.5, f"{rv}", transform=ax.transAxes, rotation=-90,
-                        va="center", ha="left", fontsize=6.2, fontweight="bold", color="#334155")
+                ax.text(
+                    1.03,
+                    0.5,
+                    f"{rv}",
+                    transform=ax.transAxes,
+                    rotation=-90,
+                    va="center",
+                    ha="left",
+                    fontsize=6.2,
+                    fontweight="bold",
+                    color="#334155",
+                )
 
             if ri == n_r - 1:
                 ax.set_xlabel(spec.get("xlabel", x or ""))

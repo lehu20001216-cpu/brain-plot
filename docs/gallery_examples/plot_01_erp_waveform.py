@@ -37,8 +37,11 @@ for ci, (cond, n2_uV, p3_uV) in enumerate([("Go", -3.2, 5.4), ("NoGo", -5.1, 7.6
 with bp.house_context():
     fig, ax = plt.subplots(figsize=(89 / 25.4, 60 / 25.4), dpi=300, layout="constrained")
     bp.plot_erp_waveform(
-        conditions, picks=["Fz", "Cz", "Pz"], band="ci95",
-        windows=[(0.20, 0.28, "N2"), (0.35, 0.48, "P3")], ax=ax,
+        conditions,
+        picks=["Fz", "Cz", "Pz"],
+        band="ci95",
+        windows=[(0.20, 0.28, "N2"), (0.35, 0.48, "P3")],
+        ax=ax,
     )
     ax.set_title("64-channel synthetic ERP (Go / NoGo / Oddball)", loc="left")
     plt.show()

@@ -123,7 +123,9 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask):
             if width:
                 inside = np.abs(t - center) <= width / 2 + 1e-10
                 if not inside.any():
-                    raise ValueError("An averaging window contains no samples; times 单位为秒 (times are in seconds), as is average.")
+                    raise ValueError(
+                        "An averaging window contains no samples; times 单位为秒 (times are in seconds), as is average."
+                    )
                 rows.append(selected[:, inside].mean(axis=1))
             else:
                 rows.append(selected[:, nearest])
@@ -172,8 +174,15 @@ def _house_maps(vlim, values, picked, kind, cmap):
         for row in values:
             scratch.clear()
             im, _ = draw_topomap(
-                row, picked, axes=scratch, ch_type=kind, contours=0, sensors=False,
-                extrapolate=TOPO["extrapolate"], image_interp=TOPO["image_interp"], sphere=sphere,
+                row,
+                picked,
+                axes=scratch,
+                ch_type=kind,
+                contours=0,
+                sensors=False,
+                extrapolate=TOPO["extrapolate"],
+                image_interp=TOPO["image_interp"],
+                sphere=sphere,
             )
             field = im.get_array()
             if np.ma.count(field):
@@ -182,10 +191,16 @@ def _house_maps(vlim, values, picked, kind, cmap):
         hi = max(power, 1e-6) if hi is None else hi
     if lo >= hi:
         raise ValueError("vlim must be ordered as (min, max), with min < max.")
-    return dict(vlim=(lo, hi), cmap=ERP_CMAP if cmap is None else cmap,
-                contours=np.linspace(lo, hi, TOPO["contours"] + 1), sphere=sphere,
-                extrapolate=TOPO["extrapolate"], image_interp=TOPO["image_interp"],
-                sensors=False, mask_params={"markeredgewidth": 0.3})
+    return dict(
+        vlim=(lo, hi),
+        cmap=ERP_CMAP if cmap is None else cmap,
+        contours=np.linspace(lo, hi, TOPO["contours"] + 1),
+        sphere=sphere,
+        extrapolate=TOPO["extrapolate"],
+        image_interp=TOPO["image_interp"],
+        sensors=False,
+        mask_params={"markeredgewidth": 0.3},
+    )
 
 
 def _time_centers(times):
@@ -201,8 +216,21 @@ def _time_centers(times):
     return np.array([seconds([value], size=1, name="times")[0] for value in arr], dtype=float)
 
 
-def plot_topomap(data, *, info=None, time=None, average=None, picks=None, ch_type=None,
-                 unit=None, vlim=None, mask=None, cmap=None, ax=None, style=None):
+def plot_topomap(
+    data,
+    *,
+    info=None,
+    time=None,
+    average=None,
+    picks=None,
+    ch_type=None,
+    unit=None,
+    vlim=None,
+    mask=None,
+    cmap=None,
+    ax=None,
+    style=None,
+):
     """Draw one sensor topography on a Matplotlib Axes.
 
     Parameters
@@ -304,9 +332,24 @@ def _row_axes(axes, n_maps, cax, legacy=False):
     return fig, row, cax
 
 
-def plot_topomap_row(data, *, info=None, times=None, average=None, picks=None, ch_type=None,
-                     unit=None, vlim=None, labels=None, mask=None, cmap=None, axes=None,
-                     cax=None, group_title=None, style=None):
+def plot_topomap_row(
+    data,
+    *,
+    info=None,
+    times=None,
+    average=None,
+    picks=None,
+    ch_type=None,
+    unit=None,
+    vlim=None,
+    labels=None,
+    mask=None,
+    cmap=None,
+    axes=None,
+    cax=None,
+    group_title=None,
+    style=None,
+):
     """Draw a row of sensor topographies with a common color scale.
 
     Parameters
@@ -369,6 +412,7 @@ def plot_topomap_row(data, *, info=None, times=None, average=None, picks=None, c
         raise ValueError("labels must have one title per map.")
     house = _house_maps(vlim, values, picked, kind, cmap)
     from .._style import resolve_style
+
     active_style = resolve_style(style)
     is_legacy = active_style.name == "legacy"
     fig, row, active_cax = _row_axes(axes, len(values), cax, legacy=is_legacy)

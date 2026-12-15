@@ -2,14 +2,19 @@
 
 usage: python compare_strips.py <out.png> <y0> <y1>   (y0, y1: fractions of the figure height)
 """
+
 import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-DATA = Path("C:/Users/ASUS/Dropbox/metaphor_production/gn_manuscript/03-ERP_topomap/03_cluster_inference/"
-            "brain_plot_01_cluster_based_permutation_0000_0800ms/cluster")
+DATA = Path(
+    "C:/Users/ASUS/Dropbox/metaphor_production/gn_manuscript/03-ERP_topomap/03_cluster_inference/"
+    "brain_plot_01_cluster_based_permutation_0000_0800ms/cluster"
+)
 BASE = "cluster_stat-masked_columns_t01-t03_topo-bins100ms"
+
+
 def latest(stem):
     """Newest version of one figure in the cluster folder (versions are _vNN; older ones sit in _history)."""
     return max(DATA.glob(f"{stem}_v*.png"), key=lambda p: int(p.stem.rsplit("_v", 1)[1]))

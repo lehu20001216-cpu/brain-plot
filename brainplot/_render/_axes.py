@@ -20,6 +20,7 @@ def new_ax(ax=None, *, figsize=None, mode=None, style=None):
         return ax
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
+
     is_legacy = resolve_style(style).name == "legacy"
     if figsize is None and not is_legacy and mode in PANEL_SIZE_MM:
         w_mm, h_mm = PANEL_SIZE_MM[mode]
@@ -68,21 +69,44 @@ def apply_style(ax, style=None, *, n_series=1, mode=None):
         spine.set_edgecolor(active.ink)
     small = mode in {"microstate", "tfr"}
     for axis in ("x", "y"):
-        ax.tick_params(axis=axis, which="both", direction="out", colors=active.ink,
-                       labelsize=STYLE[f"{axis}tick.labelsize"] if house else active.font_size)
+        ax.tick_params(
+            axis=axis,
+            which="both",
+            direction="out",
+            colors=active.ink,
+            labelsize=STYLE[f"{axis}tick.labelsize"] if house else active.font_size,
+        )
         if small:
-            ax.tick_params(axis=axis, which="major", length=2 if mode == "microstate" else 2.5,
-                           width=STYLE[f"{axis}tick.major.width"], pad=1.5)
+            ax.tick_params(
+                axis=axis,
+                which="major",
+                length=2 if mode == "microstate" else 2.5,
+                width=STYLE[f"{axis}tick.major.width"],
+                pad=1.5,
+            )
         else:
-            ax.tick_params(axis=axis, which="major", length=STYLE[f"{axis}tick.major.size"],
-                           width=STYLE[f"{axis}tick.major.width"], pad=3.5)
-    ax.tick_params(bottom=True, left=True, top=False, right=False, labelbottom=True,
-                   labelleft=True, labeltop=False, labelright=False)
+            ax.tick_params(
+                axis=axis,
+                which="major",
+                length=STYLE[f"{axis}tick.major.size"],
+                width=STYLE[f"{axis}tick.major.width"],
+                pad=3.5,
+            )
+    ax.tick_params(
+        bottom=True,
+        left=True,
+        top=False,
+        right=False,
+        labelbottom=True,
+        labelleft=True,
+        labeltop=False,
+        labelright=False,
+    )
     for label in (ax.xaxis.label, ax.yaxis.label, ax.title):
         label.set_color(active.ink)
         label.set_fontproperties(house_font(active.font_size, legacy=is_legacy))
     if active.grid:
-        ax.grid(True, axis="y", color="#dce4ea", lw=0.45, alpha=.7)
+        ax.grid(True, axis="y", color="#dce4ea", lw=0.45, alpha=0.7)
     if n_series > len(active.colors):
         active = replace(active, colors=tuple(islice(cycle(active.colors), n_series)))
     set_tick_fonts(ax, legacy=is_legacy)
@@ -118,16 +142,27 @@ def time_axis(ax, times, time_unit, *, mode=None, legacy: bool = False):
                 xt = np.array([lo, float(times[-1])])
             labs = [f"{v * (1000 if time_unit == 'ms' else 1):g}".replace("-", "−") for v in xt]
         else:
-            xt, labs, _ = x_ticks(ax, ax.figure, lo, hi, zero=True, scale=1000,
-                                  ms_labels=time_unit == "ms", renderer=measure_on(ax),
-                                  text_style={"fontfamily": house_families(legacy=legacy)})
+            xt, labs, _ = x_ticks(
+                ax,
+                ax.figure,
+                lo,
+                hi,
+                zero=True,
+                scale=1000,
+                ms_labels=time_unit == "ms",
+                renderer=measure_on(ax),
+                text_style={"fontfamily": house_families(legacy=legacy)},
+            )
     else:
         xt = [lo]
         labs = [f"{lo * (1000 if time_unit == 'ms' else 1):g}".replace("-", "−")]
     ax.set_xticks(xt, labs)
     size = STYLE["xtick.labelsize"] if mode == "tfr" else STYLE["axes.labelsize"]
-    ax.set_xlabel(f"Time ({time_unit})", fontproperties=house_font(size, legacy=legacy),
-                  labelpad={"microstate": 1, "tfr": 2}.get(mode, 4))
+    ax.set_xlabel(
+        f"Time ({time_unit})",
+        fontproperties=house_font(size, legacy=legacy),
+        labelpad={"microstate": 1, "tfr": 2}.get(mode, 4),
+    )
     set_tick_fonts(ax, legacy=legacy)
 
 

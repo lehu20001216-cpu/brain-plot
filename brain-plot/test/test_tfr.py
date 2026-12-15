@@ -1,9 +1,6 @@
 """Test for time-frequency module: python test/test_tfr.py (prints OK on success)."""
-import contextlib
-import io
+
 import json
-import os
-import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -11,11 +8,12 @@ from unittest.mock import patch
 
 import mne
 
-MONTAGE = "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"  # MNE ≥ 1.14 drops the old name
+MONTAGE = (
+    "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"
+)  # MNE ≥ 1.14 drops the old name
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import erp_plot as ep  # noqa: E402
 import tfr_plot  # noqa: E402
 
 mne.set_log_level("error")
@@ -33,7 +31,7 @@ def make_synthetic_dataset(root):
     rng = np.random.default_rng(42)
 
     # Time envelope for 300-600 ms (centre 450 ms, width ~100 ms)
-    env = np.exp(-((times - 0.45) / 0.08) ** 2)
+    env = np.exp(-(((times - 0.45) / 0.08) ** 2))
 
     for g in ["G1", "G2"]:
         g_dir = root / g
@@ -64,7 +62,9 @@ def make_synthetic_dataset(root):
                     trial_idx += 1
 
             epochs_data = np.array(data_trials)
-            epochs = mne.EpochsArray(epochs_data, info, events=np.array(events), event_id=event_id, tmin=-1.0, verbose=False)
+            epochs = mne.EpochsArray(
+                epochs_data, info, events=np.array(events), event_id=event_id, tmin=-1.0, verbose=False
+            )
             fpath = g_dir / f"sub-{g}s{s + 1:02d}-epo.fif"
             epochs.save(fpath, overwrite=True)
 
@@ -113,8 +113,12 @@ def run_tests():
         burst_win_mean = burst_power[f_mask, :][:, t_mask].mean()
         phase_win_mean = phase_power[f_mask, :][:, t_mask].mean()
         noise_win_mean = noise_power[f_mask, :][:, t_mask].mean()
-        assert burst_win_mean > phase_win_mean + 1.0, "burst condition should have significantly higher power in 8-12 Hz / 300-600 ms"
-        assert burst_win_mean > noise_win_mean + 1.0, "burst condition should have significantly higher power than noise"
+        assert burst_win_mean > phase_win_mean + 1.0, (
+            "burst condition should have significantly higher power in 8-12 Hz / 300-600 ms"
+        )
+        assert burst_win_mean > noise_win_mean + 1.0, (
+            "burst condition should have significantly higher power than noise"
+        )
 
         # 2. Test cache hit on second run
         with patch.object(mne.Epochs, "compute_tfr") as mock_compute:
@@ -197,8 +201,14 @@ def run_tests():
         assert_stops({**base_spec, "grid": [["burst", "phase", "noise"], []]}, "exactly once")
         assert_stops({**base_spec, "channels": ["Fz", "Fz", "Cz"]}, "must not repeat")
         assert_stops({**base_spec, "baseline_ms": [-680, -400]}, "reaches into the edge zone")  # 250 < 320 < 396 ms
-        assert_stops({**base_spec, "freqs": [4, 8, 13, 30],
-                      "windows": [{"name": "gap", "fmin": 9, "fmax": 10, "tmin_ms": 300, "tmax_ms": 600}]}, "0 frequency bins")
+        assert_stops(
+            {
+                **base_spec,
+                "freqs": [4, 8, 13, 30],
+                "windows": [{"name": "gap", "fmin": 9, "fmax": 10, "tmin_ms": 300, "tmax_ms": 600}],
+            },
+            "0 frequency bins",
+        )
         w = mne.time_frequency.morlet(250.0, [3.0], n_cycles=1.5)[0]
         assert abs((len(w) - 1) / 2 / 250.0 * 1000 - 396) < 5, len(w)
         print("TFR stops: logratio only, grid coverage, ROI repeats, real wavelet edge, empty window")
@@ -217,8 +227,9 @@ def run_tests():
         f0 = sorted(data_dir.rglob("*-epo.fif"))[0]
         orig = f0.read_bytes()
         e0 = mne.read_epochs(f0, verbose="error")
-        keep = [i for i, ev in enumerate(e0.events[:, 2]) if ev != e0.event_id["phase"]] + \
-               [int(np.where(e0.events[:, 2] == e0.event_id["phase"])[0][0])]
+        keep = [i for i, ev in enumerate(e0.events[:, 2]) if ev != e0.event_id["phase"]] + [
+            int(np.where(e0.events[:, 2] == e0.event_id["phase"])[0][0])
+        ]
         e0[sorted(keep)].save(f0, overwrite=True, verbose="error")
         assert_stops(itc_windows, "at least 2 trials")
         f0.write_bytes(orig)
@@ -231,7 +242,9 @@ def run_tests():
         e = mne.read_epochs(f, verbose="error")
         d = e.get_data()
         d[:, :, e.times > 0] *= 3.0
-        mne.EpochsArray(d, e.info, events=e.events, event_id=e.event_id, tmin=e.times[0], verbose=False).save(f, overwrite=True)
+        mne.EpochsArray(d, e.info, events=e.events, event_id=e.event_id, tmin=e.times[0], verbose=False).save(
+            f, overwrite=True
+        )
         ga2 = tfr_plot.load_and_compute(base_spec)[0]
         assert not np.allclose(ga1[g_f, "burst"], ga2[g_f, "burst"]), "replaced input served from TFR cache"
         print("TFR cache invalidated by a replaced input file")

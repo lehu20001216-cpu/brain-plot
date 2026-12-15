@@ -1,4 +1,5 @@
 """Private subprocess entry point; all legacy plotting globals live here."""
+
 import importlib
 import io
 import json
@@ -59,8 +60,10 @@ def _do(request):
         if name == "inspect":
             return json.loads(raw)
         print(raw, end="")
-        return next((json.loads(line[len("WINDOWS_JSON "):])
-                     for line in raw.splitlines() if line.startswith("WINDOWS_JSON ")), [])
+        return next(
+            (json.loads(line[len("WINDOWS_JSON ") :]) for line in raw.splitlines() if line.startswith("WINDOWS_JSON ")),
+            [],
+        )
 
     module, function, reader = _PLOTS[name]
     spec, base = _load(value, _reader(reader))
@@ -74,8 +77,8 @@ def _do(request):
             raise ValueError("invalid spec:\n  " + "\n  ".join(errors))
     if name == "source":
         import mne
-        readers = {"src": mne.read_source_spaces, "bem": mne.read_bem_solution,
-                   "fwd": mne.read_forward_solution}
+
+        readers = {"src": mne.read_source_spaces, "bem": mne.read_bem_solution, "fwd": mne.read_forward_solution}
         for key, path in request.get("source_files", {}).items():
             options[key] = readers[key](path, verbose="error")
         if isinstance(options.get("fwd"), str):
@@ -83,6 +86,7 @@ def _do(request):
 
     # Record output names only inside this disposable process.
     from matplotlib.figure import Figure
+
     original = Figure.savefig
     written = []
 
@@ -114,8 +118,13 @@ def main():
     except SystemExit as exc:
         result = {"error": str(exc.code).removeprefix("ERROR: ")}
     except ModuleNotFoundError as exc:
-        extra = {"pyvista": "source", "pymatreader": "eeglab",
-                 "nilearn": "neuro", "nibabel": "neuro", "openpyxl": "excel"}.get(exc.name)
+        extra = {
+            "pyvista": "source",
+            "pymatreader": "eeglab",
+            "nilearn": "neuro",
+            "nibabel": "neuro",
+            "openpyxl": "excel",
+        }.get(exc.name)
         hint = f" (install brainplot[{extra}])" if extra else ""
         result = {"error": f"{exc}{hint}"}
     except Exception as exc:

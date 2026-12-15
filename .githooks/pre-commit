@@ -1,12 +1,33 @@
 #!/usr/bin/env python
-"""pre-commit: run the module test for staged brain-plot/*_plot.py; block control characters in staged *.md."""
+"""pre-commit: run Ruff and mapped module tests on staged snapshot; block control characters in staged *.md."""
+
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 
 CTRL = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+EXPLICIT_TEST_MAP = {
+    "brain-plot/brain_style.py": "brain-plot/test/test_universal.py",
+    "brain-plot/brain_qa.py": "brain-plot/test/test_universal.py",
+    "brain-plot/brain_adapters.py": "brain-plot/test/test_universal.py",
+    "brain-plot/brain_plot.py": "brain-plot/test/test_universal.py",
+    "brain-plot/stats_plot.py": "brain-plot/test/test_universal.py",
+    "brain-plot/conn_plot.py": "brain-plot/test/test_universal.py",
+    "brain-plot/behavior_plot.py": "brain-plot/test/test_behavior.py",
+    "brain-plot/erp_image_plot.py": "brain-plot/test/test_erp_image.py",
+    "brain-plot/grammar_plot.py": "brain-plot/test/test_v3_universal.py",
+    "brain-plot/neuro_map_plot.py": "brain-plot/test/test_v3_universal.py",
+    "brain-plot/besa_to_run.py": "brain-plot/test/test_besa.py",
+    "brain-plot/brainplot_api.py": "brain-plot/test/test_brainplot_api.py",
+    "brain-plot/provenance.py": "brain-plot/test/check_erp_synthetic.py",
+    "brain-plot/topo_uncertainty.py": "brain-plot/test/test_topo_uncertainty.py",
+    "brain-plot/_brainplot_runtime.py": "brain-plot/test/test_brainplot_api.py",
+    "brain-plot/safe_query.py": "brain-plot/test/test_security.py",
+}
 
 
 def git(*a):
@@ -14,7 +35,7 @@ def git(*a):
 
 
 root = git("rev-parse", "--show-toplevel").decode().strip()
-staged = git("diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z").decode("utf-8").split("\0")
+staged = [f for f in git("diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z").decode("utf-8").split("\0") if f]
 fail = False
 
 for f in staged:
@@ -24,47 +45,52 @@ for f in staged:
                 print(f"pre-commit: control character in {f}:{n}", file=sys.stderr)
                 fail = True
 
-snap = tempfile.TemporaryDirectory()  # tests run on the staged snapshot, not the working tree
+snap = tempfile.TemporaryDirectory()  # checks and tests run on the staged snapshot, not the working tree
 git("checkout-index", "-a", "--prefix=" + snap.name + os.sep)
 
+staged_py = [f for f in staged if f.endswith(".py")]
+if staged_py:
+    ruff_bin = shutil.which("ruff")
+    if ruff_bin is None:
+        print(
+            "pre-commit: 'ruff' is not installed on PATH; install with `pip install -e '.[dev]'` or `pip install ruff`",
+            file=sys.stderr,
+        )
+        fail = True
+    else:
+        print(f"pre-commit: running ruff check on {len(staged_py)} staged Python file(s)")
+        if subprocess.run([ruff_bin, "check", *staged_py], cwd=snap.name).returncode:
+            print("pre-commit: ruff check failed", file=sys.stderr)
+            fail = True
+        print(f"pre-commit: running ruff format --check on {len(staged_py)} staged Python file(s)")
+        if subprocess.run([ruff_bin, "format", "--check", *staged_py], cwd=snap.name).returncode:
+            print("pre-commit: ruff format --check failed", file=sys.stderr)
+            fail = True
+
+tests_to_run = []
 for f in staged:
-    if f in ("brain-plot/brain_style.py", "brain-plot/brain_qa.py", "brain-plot/brain_adapters.py",
-             "brain-plot/brain_plot.py", "brain-plot/stats_plot.py", "brain-plot/conn_plot.py"):
-        test = "brain-plot/test/test_universal.py"
-        print(f"pre-commit: running {test}")
-        if subprocess.run([sys.executable, test], cwd=snap.name).returncode:
-            print(f"pre-commit: {test} failed", file=sys.stderr)
-            fail = True
+    if f in EXPLICIT_TEST_MAP:
+        tests_to_run.append(EXPLICIT_TEST_MAP[f])
         continue
-    if f == "brain-plot/behavior_plot.py":
-        test = "brain-plot/test/test_behavior.py"
-        print(f"pre-commit: running {test}")
-        if subprocess.run([sys.executable, test], cwd=snap.name).returncode:
-            print(f"pre-commit: {test} failed", file=sys.stderr)
-            fail = True
-        continue
-    if f == "brain-plot/erp_image_plot.py":
-        test = "brain-plot/test/test_erp_image.py"
-        print(f"pre-commit: running {test}")
-        if subprocess.run([sys.executable, test], cwd=snap.name).returncode:
-            print(f"pre-commit: {test} failed", file=sys.stderr)
-            fail = True
-        continue
-    if f in ("brain-plot/grammar_plot.py", "brain-plot/neuro_map_plot.py"):
-        test = "brain-plot/test/test_v3_universal.py"
-        print(f"pre-commit: running {test}")
-        if subprocess.run([sys.executable, test], cwd=snap.name).returncode:
-            print(f"pre-commit: {test} failed", file=sys.stderr)
-            fail = True
+    if re.match(r"^brainplot/(?:_render/)?[^/]+\.py$", f):
+        tests_to_run.append("brain-plot/test/test_brainplot_api.py")
         continue
     m = re.match(r"^brain-plot/(.+)_plot\.py$", f)
     if not m:
         continue
     mod = m.group(1)
-    test = next((t for t in (f"brain-plot/test/test_{mod}.py", f"brain-plot/test/test_{mod}_plot.py")
-                 if os.path.exists(os.path.join(root, t))), None)
-    if test is None:
-        continue
+    test = next(
+        (
+            t
+            for t in (f"brain-plot/test/test_{mod}.py", f"brain-plot/test/test_{mod}_plot.py")
+            if os.path.exists(os.path.join(root, t))
+        ),
+        None,
+    )
+    if test is not None:
+        tests_to_run.append(test)
+
+for test in dict.fromkeys(tests_to_run):
     print(f"pre-commit: running {test}")
     if subprocess.run([sys.executable, test], cwd=snap.name).returncode:
         print(f"pre-commit: {test} failed", file=sys.stderr)

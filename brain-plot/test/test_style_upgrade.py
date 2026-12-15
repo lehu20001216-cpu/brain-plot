@@ -1,4 +1,5 @@
 """Regression and rendering tests for opt-in presentation styles."""
+
 from pathlib import Path
 import sys
 import tempfile
@@ -11,8 +12,16 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from brain_style import (IdentityRegistry, PALETTES, contrast_ratio, get_preset,
-                         panel_label, quiet_grid, rc_params, readable_ink)
+from brain_style import (
+    IdentityRegistry,
+    PALETTES,
+    contrast_ratio,
+    get_preset,
+    panel_label,
+    quiet_grid,
+    rc_params,
+    readable_ink,
+)
 
 
 def check_profile_render(tmp_path, preset, width):
@@ -21,8 +30,12 @@ def check_profile_render(tmp_path, preset, width):
     with plt.rc_context(rc_params(preset)):
         fig, ax = plt.subplots(figsize=(width / 25.4, 80 / 25.4))
         for index in range(7):
-            ax.plot([0, 1, 2, 3], [index, index + 0.4, index - 0.3, index + 0.2],
-                    label=f"Response {index + 1}", **registry.series_encoding(str(index)))
+            ax.plot(
+                [0, 1, 2, 3],
+                [index, index + 0.4, index - 0.3, index + 0.2],
+                label=f"Response {index + 1}",
+                **registry.series_encoding(str(index)),
+            )
         quiet_grid(ax)
         ax.set_title("Response time and group contrasts")
         ax.set_xlabel("Time (ms)")
@@ -38,8 +51,9 @@ def check_profile_render(tmp_path, preset, width):
         assert out_png.stat().st_size >= 10_000
         root = ET.parse(out_svg).getroot()
         assert root.attrib["width"].endswith("pt")
-        assert any(node.text == "Response time and group contrasts"
-                   for node in root.iter("{http://www.w3.org/2000/svg}text"))
+        assert any(
+            node.text == "Response time and group contrasts" for node in root.iter("{http://www.w3.org/2000/svg}text")
+        )
         out_again = tmp_path / "repeat.svg"
         fig.savefig(out_again, metadata={"Date": None})
         assert out_svg.read_bytes() == out_again.read_bytes()
@@ -48,8 +62,7 @@ def check_profile_render(tmp_path, preset, width):
 
 def test_paper_identity_and_typography_preserved():
     reg = IdentityRegistry.for_preset("brain-paper")
-    assert [reg.color_for_series(name) for name in "AB"] == [
-        (PALETTES["lancet"][0], "-"), (PALETTES["lancet"][1], "-")]
+    assert [reg.color_for_series(name) for name in "AB"] == [(PALETTES["lancet"][0], "-"), (PALETTES["lancet"][1], "-")]
     assert "marker" not in reg.series_encoding("A")
     assert "axes.titlelocation" not in rc_params("brain-paper")
     assert get_preset("brain-paper")["font_size"] == 7.0
@@ -70,8 +83,7 @@ def test_accessible_colors_and_stable_secondary_encodings():
 def test_label_contrast_and_long_panel_names():
     for background in ("black", "white", "#777777", "#32646f", "#da4758"):
         assert contrast_ratio(readable_ink(background), background) >= 4.5
-    assert [panel_label(i) for i in (0, 25, 26, 51, 52, 701, 702)] == [
-        "a", "z", "aa", "az", "ba", "zz", "aaa"]
+    assert [panel_label(i) for i in (0, 25, 26, 51, 52, 701, 702)] == ["a", "z", "aa", "az", "ba", "zz", "aaa"]
     assert [panel_label(i, "legacy") for i in (0, 25)] == ["A", "Z"]
     assert panel_label(26, "nature") == "aa"
     for index in (-1, 1.5, True):

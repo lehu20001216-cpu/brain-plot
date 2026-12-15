@@ -1,4 +1,5 @@
 """Rebuild the upgrade gallery with synthetic data only."""
+
 from __future__ import annotations
 
 import argparse
@@ -8,6 +9,7 @@ import sys
 import tempfile
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -41,8 +43,9 @@ def render_all(out: Path) -> None:
         fig, _ = draw_distribution(frame, {**spec, "preset": "brain-editorial"})
         save(fig, spec["kind"])
 
-    sequence = load(ROOT / "examples" / "data" / "synthetic_eye_intervals.csv",
-                    ["Source text", "Draft", "Reference", "Other"])
+    sequence = load(
+        ROOT / "examples" / "data" / "synthetic_eye_intervals.csv", ["Source text", "Draft", "Reference", "Other"]
+    )
     for mode in ("transitions", "scanpath", "occupancy", "dwell"):
         fig, _ = render(sequence, mode, preset="brain-editorial")
         save(fig, mode)
@@ -57,23 +60,37 @@ def render_all(out: Path) -> None:
             for sub in range(12):
                 for cond, sign in (("Compatible", -1), ("Conflict", 1)):
                     signal = (
-                        (-2.0 - j * .9 - sign * .5) * np.exp(-((times - 198 - 12*j) / 51) ** 2)
-                        + (2.5 + j * 1.15 + sign * .4) * np.exp(-((times - 405 - 18*j) / 95) ** 2)
-                        + rng.normal(0, .35, times.size)
+                        (-2.0 - j * 0.9 - sign * 0.5) * np.exp(-(((times - 198 - 12 * j) / 51) ** 2))
+                        + (2.5 + j * 1.15 + sign * 0.4) * np.exp(-(((times - 405 - 18 * j) / 95) ** 2))
+                        + rng.normal(0, 0.35, times.size)
                     )
-                    rows.extend((g, f"{g[-1]}{sub:02d}", cond, t, "Cz", value)
-                                for t, value in zip(times, signal))
+                    rows.extend((g, f"{g[-1]}{sub:02d}", cond, t, "Cz", value) for t, value in zip(times, signal))
         pd.DataFrame(rows, columns=["group", "subject_id", "condition", "time_ms", "channel", "value_uv"]).to_csv(
-            base / "demo-erp.csv", index=False)
+            base / "demo-erp.csv", index=False
+        )
         for preset in ("brain-paper", "brain-editorial", "brain-accessible", "brain-talk"):
-            panel = {"type": "erp_table", "data": "demo-erp.csv", "channel": "Cz", "value_col": "value_uv",
-                     "windows": [{"tmin_ms": 180, "tmax_ms": 250}], "error": "none"}
-            panels = [{**panel, "conditions": [cond], "title": cond}
-                      for cond in ("Compatible", "Conflict")]
-            spec = {"name": preset, "preset": preset, "layout": {"cols": 2, "rows": 1},
-                    "width_mm": 180, "height_mm": 82, "panels": panels, "title": "Conflict and compatibility",
-                    "subtitle": "Synthetic ERP  |  Cz  |  negative up", "out_dir": str(base),
-                    "claim": "Style comparison on identical synthetic waveforms", "time_locked_to": "Simulated stimulus"}
+            panel = {
+                "type": "erp_table",
+                "data": "demo-erp.csv",
+                "channel": "Cz",
+                "value_col": "value_uv",
+                "windows": [{"tmin_ms": 180, "tmax_ms": 250}],
+                "error": "none",
+            }
+            panels = [{**panel, "conditions": [cond], "title": cond} for cond in ("Compatible", "Conflict")]
+            spec = {
+                "name": preset,
+                "preset": preset,
+                "layout": {"cols": 2, "rows": 1},
+                "width_mm": 180,
+                "height_mm": 82,
+                "panels": panels,
+                "title": "Conflict and compatibility",
+                "subtitle": "Synthetic ERP  |  Cz  |  negative up",
+                "out_dir": str(base),
+                "claim": "Style comparison on identical synthetic waveforms",
+                "time_locked_to": "Simulated stimulus",
+            }
             errors = validate_contract(spec, base)
             if errors:
                 raise RuntimeError(errors)

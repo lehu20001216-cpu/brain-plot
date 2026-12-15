@@ -1,8 +1,10 @@
 """python -m pytest test_layout_checks.py: missing-glyph issue and stretched-raster note (2026-11-15)."""
+
 import sys
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np

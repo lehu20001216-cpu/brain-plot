@@ -1,4 +1,5 @@
 """Unit tests for Design Tokens & CVD/grayscale audit, Grammar+IdentityRegistry, Layout QA, and Schema/Provenance."""
+
 from __future__ import annotations
 
 import json
@@ -6,6 +7,7 @@ import sys
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -30,9 +32,20 @@ from brainplot import _house, _style, _tokens
 # 1. Design Tokens & CVD-Safe Palettes
 # ---------------------------------------------------------------------------
 
+
 def test_design_tokens_unify_house_style_and_journal_presets():
-    journal_presets = ("brain-paper", "brain-slide", "nature", "cell", "neuroimage", "elife",
-                       "brain-editorial", "brain-accessible", "brain-talk", "legacy")
+    journal_presets = (
+        "brain-paper",
+        "brain-slide",
+        "nature",
+        "cell",
+        "neuroimage",
+        "elife",
+        "brain-editorial",
+        "brain-accessible",
+        "brain-talk",
+        "legacy",
+    )
     for name in journal_presets:
         tok = brain_style.get_tokens(name)
         assert isinstance(tok, _tokens.DesignTokens)
@@ -109,6 +122,7 @@ def test_cvd_simulation_and_grayscale_palette_audit():
 # 2. Declarative Grammar & Cross-Panel IdentityRegistry
 # ---------------------------------------------------------------------------
 
+
 def test_grammar_facets_and_cross_panel_identity_registry(tmp_path):
     rng = np.random.default_rng(7)
     # ERP table with two conditions: Alpha, Beta
@@ -116,10 +130,18 @@ def test_grammar_facets_and_cross_panel_identity_registry(tmp_path):
     erp_rows = []
     for cond, amp in (("Alpha", -3.0), ("Beta", -1.2)):
         for s in range(4):
-            wave = amp * np.exp(-((times - 300) ** 2) / (2 * 60 ** 2)) + 0.2 * rng.normal(size=len(times))
+            wave = amp * np.exp(-((times - 300) ** 2) / (2 * 60**2)) + 0.2 * rng.normal(size=len(times))
             for t_ms, v in zip(times, wave):
-                erp_rows.append({"group": "All", "condition": cond, "subject_id": f"S{s}",
-                                 "channel": "Cz", "time_ms": t_ms, "value": v})
+                erp_rows.append(
+                    {
+                        "group": "All",
+                        "condition": cond,
+                        "subject_id": f"S{s}",
+                        "channel": "Cz",
+                        "time_ms": t_ms,
+                        "value": v,
+                    }
+                )
     erp_csv = tmp_path / "erp.csv"
     pd.DataFrame(erp_rows).to_csv(erp_csv, index=False)
 
@@ -131,13 +153,15 @@ def test_grammar_facets_and_cross_panel_identity_registry(tmp_path):
         for cond in conds:
             for t in (0, 100, 200, 300):
                 for s in range(4):
-                    beh_rows.append({
-                        "subject_id": f"S{s}",
-                        "task": task,
-                        "condition": cond,
-                        "time_ms": t,
-                        "score": (1.0 if cond == "Alpha" else 0.5) + 0.001 * t + rng.normal(0, 0.05),
-                    })
+                    beh_rows.append(
+                        {
+                            "subject_id": f"S{s}",
+                            "task": task,
+                            "condition": cond,
+                            "time_ms": t,
+                            "score": (1.0 if cond == "Alpha" else 0.5) + 0.001 * t + rng.normal(0, 0.05),
+                        }
+                    )
     beh_csv = tmp_path / "beh_facets.csv"
     pd.DataFrame(beh_rows).to_csv(beh_csv, index=False)
 
@@ -147,10 +171,16 @@ def test_grammar_facets_and_cross_panel_identity_registry(tmp_path):
     gs = fig.add_gridspec(1, 1)
     df_beh = pd.read_csv(beh_csv)
     ax0 = grammar_plot.draw_grammar_panel(
-        fig, gs[0, 0], df_beh,
+        fig,
+        gs[0, 0],
+        df_beh,
         {
-            "geom": "timeseries", "x": "time_ms", "y": "score", "hue": "condition",
-            "facet_col": "task", "ref_lines": [{"axis": "x", "value": 100}],
+            "geom": "timeseries",
+            "x": "time_ms",
+            "y": "score",
+            "hue": "condition",
+            "facet_col": "task",
+            "ref_lines": [{"axis": "x", "value": 100}],
         },
         registry=reg,
     )
@@ -188,10 +218,16 @@ def test_grammar_facets_and_cross_panel_identity_registry(tmp_path):
         "panels": [
             {"type": "erp_table", "dataset": "erp", "channel": "Cz", "title": "ERP Cz", "row": 0, "col": 0},
             {
-                "type": "grammar", "dataset": "beh", "geom": "timeseries",
-                "x": "time_ms", "y": "score", "hue": "condition", "facet_col": "task",
+                "type": "grammar",
+                "dataset": "beh",
+                "geom": "timeseries",
+                "x": "time_ms",
+                "y": "score",
+                "hue": "condition",
+                "facet_col": "task",
                 "ref_lines": [{"axis": "x", "value": 100}],
-                "row": 0, "col": 1,
+                "row": 0,
+                "col": 1,
             },
         ],
     }
@@ -216,6 +252,7 @@ def test_grammar_facets_and_cross_panel_identity_registry(tmp_path):
 # 3. Constraint-Based Layout & QA
 # ---------------------------------------------------------------------------
 
+
 def test_qa_locatable_diagnostics_and_auto_repair():
     # (a) Clipped text & clipped legend diagnostics include panel_id, role, edges, overflow_px
     fig, ax = plt.subplots(figsize=(3.0, 2.2), dpi=100)
@@ -228,8 +265,10 @@ def test_qa_locatable_diagnostics_and_auto_repair():
 
     by_id = {c["check_id"]: c for c in qa["checks"]}
     assert by_id["canvas_clip"]["severity"] == "FAIL"
-    assert any(d["panel_id"] == "panel_a" and "right" in d["edges"] and d["overflow_px"] > 0
-               for d in by_id["canvas_clip"]["diagnostics"])
+    assert any(
+        d["panel_id"] == "panel_a" and "right" in d["edges"] and d["overflow_px"] > 0
+        for d in by_id["canvas_clip"]["diagnostics"]
+    )
     assert by_id["legend_clip"]["severity"] == "FAIL"
     assert by_id["legend_clip"]["diagnostics"][0]["panel_id"] == "panel_a"
 
@@ -254,11 +293,13 @@ def test_qa_locatable_diagnostics_and_auto_repair():
 
 def test_narrow_journal_widths_compose_cleanly(tmp_path):
     csv_path = tmp_path / "narrow.csv"
-    pd.DataFrame({
-        "x": [1, 2, 3, 4, 5, 6],
-        "y": [2.1, 3.0, 3.8, 5.2, 5.9, 7.1],
-        "group": ["Ctrl", "Ctrl", "Ctrl", "Exp", "Exp", "Exp"],
-    }).to_csv(csv_path, index=False)
+    pd.DataFrame(
+        {
+            "x": [1, 2, 3, 4, 5, 6],
+            "y": [2.1, 3.0, 3.8, 5.2, 5.9, 7.1],
+            "group": ["Ctrl", "Ctrl", "Ctrl", "Exp", "Exp", "Exp"],
+        }
+    ).to_csv(csv_path, index=False)
     for preset_name in ("cell", "nature", "brain-slide"):
         w_mm = brain_style.resolve_journal_width_mm(preset_name, "single")
         spec = {
@@ -271,8 +312,14 @@ def test_narrow_journal_widths_compose_cleanly(tmp_path):
             "time_locked_to": "response",
             "out_dir": str(tmp_path / f"out_{preset_name}"),
             "panels": [
-                {"type": "stats_scatter", "data": str(csv_path), "x": "x", "y": "y", "group_col": "group",
-                 "title": f"{preset_name} {w_mm:g}mm"},
+                {
+                    "type": "stats_scatter",
+                    "data": str(csv_path),
+                    "x": "x",
+                    "y": "y",
+                    "group_col": "group",
+                    "title": f"{preset_name} {w_mm:g}mm",
+                },
             ],
         }
         rec = brain_plot.compose_figure(spec, base_dir=tmp_path)
@@ -283,17 +330,20 @@ def test_narrow_journal_widths_compose_cleanly(tmp_path):
 # 4. Semantic Schema Inference & Coordinate Reference Space / Provenance
 # ---------------------------------------------------------------------------
 
+
 def test_semantic_schema_inference_and_validation(tmp_path):
-    df = pd.DataFrame({
-        "subject_id": ["S1", "S1", "S1", "S1", "S2", "S2", "S2", "S2"],
-        "group": ["Ctrl", "Ctrl", "Ctrl", "Ctrl", "Pat", "Pat", "Pat", "Pat"],
-        "condition": ["Go", "Go", "NoGo", "NoGo", "Go", "Go", "NoGo", "NoGo"],
-        "time_ms": [0, 100, 0, 100, 0, 100, 0, 100],
-        "rt": [410.0, 425.0, 460.0, 480.0, 430.0, 445.0, 500.0, 515.0],
-        "accuracy": [0.95, 0.90, 0.85, 0.88, 0.92, 0.91, 0.80, 0.82],
-        "n400_uv": [-2.1, -2.5, -3.4, -3.1, -1.8, -2.0, -2.9, -2.7],
-        "freq_hz": [6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0],
-    })
+    df = pd.DataFrame(
+        {
+            "subject_id": ["S1", "S1", "S1", "S1", "S2", "S2", "S2", "S2"],
+            "group": ["Ctrl", "Ctrl", "Ctrl", "Ctrl", "Pat", "Pat", "Pat", "Pat"],
+            "condition": ["Go", "Go", "NoGo", "NoGo", "Go", "Go", "NoGo", "NoGo"],
+            "time_ms": [0, 100, 0, 100, 0, 100, 0, 100],
+            "rt": [410.0, 425.0, 460.0, 480.0, 430.0, 445.0, 500.0, 515.0],
+            "accuracy": [0.95, 0.90, 0.85, 0.88, 0.92, 0.91, 0.80, 0.82],
+            "n400_uv": [-2.1, -2.5, -3.4, -3.1, -1.8, -2.0, -2.9, -2.7],
+            "freq_hz": [6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0, 6.0],
+        }
+    )
     schema = brain_adapters.infer_table_schema(df)
     assert schema["roles"]["subject"] == "subject_id"
     assert schema["roles"]["group"] == "group"
@@ -387,8 +437,12 @@ def test_coordinate_reference_space_and_provenance(tmp_path):
         "out_dir": str(tmp_path / "out"),
         "panels": [
             {
-                "type": "stats_scatter", "data": str(csv_path), "x": "x", "y": "y",
-                "title": "MNI152 ROI Summary", "coordinate_space": "MNI152",
+                "type": "stats_scatter",
+                "data": str(csv_path),
+                "x": "x",
+                "y": "y",
+                "title": "MNI152 ROI Summary",
+                "coordinate_space": "MNI152",
             }
         ],
     }

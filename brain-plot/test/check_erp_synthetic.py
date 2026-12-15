@@ -28,8 +28,7 @@ def generate(root):
     tmin = -zero / fs
     info = mne.create_info(channels, fs, "eeg")
     # Keep the fixture independent of the MNE version at the montage rename.
-    montage = ("colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages()
-               else "standard_1020")
+    montage = "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"
     info.set_montage(montage)
     xyz = np.array([ch["loc"][:3] for ch in info["chs"]])
     with (root / "counts.csv").open("w", encoding="utf-8", newline="") as fp:
@@ -47,9 +46,18 @@ def generate(root):
             # time-lock so an event-anywhere count cannot pass Part B.
             neighbors = ["square" if code == 1 else "rt" for code in events[:, 2]]
             onsets = (trial_starts + zero + 8) / fs
-            export_set(path, voltages, fs, events, tmin, tmin + (n_times - 1) / fs,
-                       channels, event_id={"rt": 1, "square": 2}, ch_locs=xyz,
-                       annotations=[neighbors, onsets, np.zeros(len(onsets))])
+            export_set(
+                path,
+                voltages,
+                fs,
+                events,
+                tmin,
+                tmin + (n_times - 1) / fs,
+                channels,
+                event_id={"rt": 1, "square": 2},
+                ch_locs=xyz,
+                annotations=[neighbors, onsets, np.zeros(len(onsets))],
+            )
             if i == 2:
                 # The MAT header points at a sibling little-endian float32
                 # FDT in EEGLAB's channels × times × trials order (Fortran order).

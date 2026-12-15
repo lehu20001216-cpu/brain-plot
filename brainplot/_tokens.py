@@ -2,6 +2,7 @@
 
 Pure data definitions — no pyplot, backend selection, or global rcParams mutation.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -14,8 +15,15 @@ LANCET: tuple[str, ...] = ("#00468B", "#ED0000", "#42B540", "#0099B4", "#925E9F"
 MS_LANCET: tuple[str, ...] = ("#00468B", "#ED0000", "#0099B4", "#925E9F", "#42B540", "#FDAF91", "#AD002A")
 
 _MICROSTATE_TAIL: tuple[str, ...] = (
-    "#7A8A8A", "#1B1919", "#D4A017", "#B8860B", "#E75480",
-    "#2E8B7A", "#6B4C9A", "#8B5A2B", "#5B8FF9",
+    "#7A8A8A",
+    "#1B1919",
+    "#D4A017",
+    "#B8860B",
+    "#E75480",
+    "#2E8B7A",
+    "#6B4C9A",
+    "#8B5A2B",
+    "#5B8FF9",
 )
 
 PALETTE_DEFINITIONS: dict[str, tuple[str, ...]] = {
@@ -36,6 +44,7 @@ PALETTE_DEFINITIONS: dict[str, tuple[str, ...]] = {
 @dataclass(frozen=True)
 class TypographyTokens:
     """Font hierarchy and label typography tokens."""
+
     font_family: str = "sans-serif"
     font_sans_serif: tuple[str, ...] = FONT_ORDER
     font_size: float = 7.0
@@ -50,6 +59,7 @@ class TypographyTokens:
 @dataclass(frozen=True)
 class StrokeTokens:
     """Linewidth and tick geometry tokens."""
+
     axes_linewidth: float = 0.6
     line_linewidth: float = 1.0
     grid_linewidth: float = 0.55
@@ -59,6 +69,7 @@ class StrokeTokens:
 @dataclass(frozen=True)
 class SpacingTokens:
     """Layout spacing, padding, and minimum subpanel geometry tokens."""
+
     title_pad: float | None = None
     label_pad: float | None = None
     legend_columnspace: float | None = None
@@ -72,6 +83,7 @@ class SpacingTokens:
 @dataclass(frozen=True)
 class CanvasTokens:
     """Physical journal canvas dimensions (mm) and export resolution."""
+
     width_mm: float = 183.0
     single_col_mm: float = 89.0
     mid_col_mm: float | None = 120.0
@@ -86,6 +98,7 @@ class CanvasTokens:
 @dataclass(frozen=True)
 class ColorRoleTokens:
     """Semantic ink, surface, guide, and series encoding role tokens."""
+
     palette: str = "lancet"
     redundant_series: bool = False
     ink: str | None = None
@@ -98,6 +111,7 @@ class ColorRoleTokens:
 @dataclass(frozen=True)
 class DesignTokens:
     """Complete orthogonal design token set for a publication or presentation preset."""
+
     name: str
     typography: TypographyTokens
     strokes: StrokeTokens
@@ -131,17 +145,19 @@ class DesignTokens:
         if self.colors.redundant_series:
             out["redundant_series"] = True
         if self.colors.ink is not None:
-            out.update({
-                "ink": self.colors.ink,
-                "muted": self.colors.muted,
-                "spine": self.colors.spine,
-                "guide": self.colors.guide,
-                "title_pad": self.spacing.title_pad,
-                "title_weight": self.typography.title_weight,
-                "label_pad": self.spacing.label_pad,
-                "tick_length": self.strokes.tick_length,
-                "legend_columnspace": self.spacing.legend_columnspace,
-            })
+            out.update(
+                {
+                    "ink": self.colors.ink,
+                    "muted": self.colors.muted,
+                    "spine": self.colors.spine,
+                    "guide": self.colors.guide,
+                    "title_pad": self.spacing.title_pad,
+                    "title_weight": self.typography.title_weight,
+                    "label_pad": self.spacing.label_pad,
+                    "tick_length": self.strokes.tick_length,
+                    "legend_columnspace": self.spacing.legend_columnspace,
+                }
+            )
         return out
 
     def to_rc_params(self) -> dict:
@@ -168,29 +184,31 @@ class DesignTokens:
             "svg.fonttype": "none",
         }
         if self.colors.ink is not None:
-            out.update({
-                "figure.facecolor": self.colors.facecolor,
-                "axes.facecolor": self.colors.facecolor,
-                "savefig.facecolor": self.colors.facecolor,
-                "text.color": self.colors.ink,
-                "axes.labelcolor": self.colors.ink,
-                "axes.titlecolor": self.colors.ink,
-                "axes.edgecolor": self.colors.spine,
-                "xtick.color": self.colors.muted,
-                "ytick.color": self.colors.muted,
-                "grid.color": self.colors.guide,
-                "grid.linewidth": self.strokes.grid_linewidth,
-                "axes.axisbelow": True,
-                "axes.titlelocation": "left",
-                "axes.titleweight": self.typography.title_weight,
-                "axes.titlepad": self.spacing.title_pad,
-                "axes.labelpad": self.spacing.label_pad,
-                "legend.columnspacing": self.spacing.legend_columnspace,
-                "legend.handlelength": 2.4,
-                "legend.borderaxespad": 0.5,
-                "lines.solid_capstyle": "round",
-                "svg.hashsalt": self.name,
-            })
+            out.update(
+                {
+                    "figure.facecolor": self.colors.facecolor,
+                    "axes.facecolor": self.colors.facecolor,
+                    "savefig.facecolor": self.colors.facecolor,
+                    "text.color": self.colors.ink,
+                    "axes.labelcolor": self.colors.ink,
+                    "axes.titlecolor": self.colors.ink,
+                    "axes.edgecolor": self.colors.spine,
+                    "xtick.color": self.colors.muted,
+                    "ytick.color": self.colors.muted,
+                    "grid.color": self.colors.guide,
+                    "grid.linewidth": self.strokes.grid_linewidth,
+                    "axes.axisbelow": True,
+                    "axes.titlelocation": "left",
+                    "axes.titleweight": self.typography.title_weight,
+                    "axes.titlepad": self.spacing.title_pad,
+                    "axes.labelpad": self.spacing.label_pad,
+                    "legend.columnspacing": self.spacing.legend_columnspace,
+                    "legend.handlelength": 2.4,
+                    "legend.borderaxespad": 0.5,
+                    "lines.solid_capstyle": "round",
+                    "svg.hashsalt": self.name,
+                }
+            )
         return out
 
 
@@ -335,8 +353,10 @@ def resolve_journal_width_mm(preset_name: str = "brain-paper", columns: str = "d
     if columns == "single":
         return tok.canvas.single_col_mm
     if columns == "mid":
-        return tok.canvas.mid_col_mm if tok.canvas.mid_col_mm is not None else round(
-            0.5 * (tok.canvas.single_col_mm + tok.canvas.double_col_mm), 1
+        return (
+            tok.canvas.mid_col_mm
+            if tok.canvas.mid_col_mm is not None
+            else round(0.5 * (tok.canvas.single_col_mm + tok.canvas.double_col_mm), 1)
         )
     if columns == "double":
         return tok.canvas.double_col_mm

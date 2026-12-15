@@ -5,6 +5,7 @@
 Prints this interpreter, the versions of the packages the scripts need, whether Arial/Helvetica is available, and
 "OK" or what to install. Run it with the Python you will use for erp_plot.py / microstate_plot.py.
 """
+
 import importlib
 import sys
 
@@ -48,12 +49,15 @@ def main():
     for f in ("Arial", "Helvetica"):
         try:
             from matplotlib import font_manager
+
             font_manager.findfont(f, fallback_to_default=False)  # raises when the family is not installed
             fonts.append(f)
         except Exception:
             pass
-    print("font        " + (fonts[0] if fonts else "no Arial/Helvetica: matplotlib uses DejaVu Sans (wider; layout "
-                             "checks still hold)"))
+    print(
+        "font        "
+        + (fonts[0] if fonts else "no Arial/Helvetica: matplotlib uses DejaVu Sans (wider; layout checks still hold)")
+    )
     print("OK" if not problems else "PROBLEMS: " + "; ".join(problems) + "  →  pip install -r requirements.txt")
     return 1 if problems else 0
 

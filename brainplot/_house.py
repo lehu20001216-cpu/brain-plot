@@ -10,22 +10,22 @@ import numpy as np
 from matplotlib import font_manager
 from matplotlib.ticker import MaxNLocator
 
-from ._slide_helpers import TOPO, common_sphere
+from ._slide_helpers import TOPO as TOPO, common_sphere as common_sphere
 from ._tokens import (
-    CanvasTokens,
-    ColorRoleTokens,
-    DesignTokens,
+    CanvasTokens as CanvasTokens,
+    ColorRoleTokens as ColorRoleTokens,
+    DesignTokens as DesignTokens,
     FONT_ORDER as _FONT_ORDER,
     LANCET as _LANCET,
-    MM,
+    MM as MM,
     MS_LANCET as _MS_LANCET,
-    PALETTE_DEFINITIONS,
-    SpacingTokens,
-    StrokeTokens,
+    PALETTE_DEFINITIONS as PALETTE_DEFINITIONS,
+    SpacingTokens as SpacingTokens,
+    StrokeTokens as StrokeTokens,
     TOKEN_PRESETS,
-    TypographyTokens,
-    get_tokens,
-    resolve_journal_width_mm,
+    TypographyTokens as TypographyTokens,
+    get_tokens as get_tokens,
+    resolve_journal_width_mm as resolve_journal_width_mm,
 )
 
 FONT_ORDER = list(_FONT_ORDER)
@@ -111,9 +111,11 @@ def path_points(xy, step=1.0):
     i = np.repeat(np.arange(len(seg)), n)
     return np.vstack([xy[i] + seg[i] * f[:, None], xy[-1:]])
 
+
 MIN_TICK_GAP_PT = 9.0  # y tick labels are 6 pt tall: at least 3 pt between neighbours (rule T1)
 
 MASK = dict(boxstyle="square,pad=0.15", fc="white", ec="none")  # behind a label that would otherwise sit on a line
+
 
 def nice_ticks(ylim, height_pt=None):
     """Rule T1: y ticks (0 excluded) with at least one tick on every side of 0 that the axis extends to by more
@@ -137,14 +139,20 @@ def nice_ticks(ylim, height_pt=None):
         first = [float(v) for v in locs if v != 0 and ylim[0] <= v <= ylim[1]], float(locs[1] - locs[0])
     return first[0], first[1], True
 
+
 def curve_points(ax):
     """Display points along every curve of ax (lines of ≥ 3 points), for label-on-line tests."""
-    pts = [path_points(ax.transData.transform(ln.get_xydata())) for ln in ax.lines
-           if ln.get_visible() and len(ln.get_xdata()) >= 3]
+    pts = [
+        path_points(ax.transData.transform(ln.get_xydata()))
+        for ln in ax.lines
+        if ln.get_visible() and len(ln.get_xdata()) >= 3
+    ]
     return np.vstack(pts) if pts else np.empty((0, 2))
+
 
 def on_curve(pts, bb):
     return bool(((pts[:, 0] > bb.x0) & (pts[:, 0] < bb.x1) & (pts[:, 1] > bb.y0) & (pts[:, 1] < bb.y1)).any())
+
 
 def _safe_renderer(fig):
     """Obtain an agg-compatible renderer even when the figure uses an SVG/PDF canvas."""
@@ -153,6 +161,7 @@ def _safe_renderer(fig):
         fig.canvas.draw()
         return get_r()
     from matplotlib.backends.backend_agg import FigureCanvasAgg
+
     return FigureCanvasAgg(fig).get_renderer()
 
 
@@ -166,8 +175,11 @@ def x_ticks(ax, fig, lo, hi, zero, *, scale=1, ms_labels=True, renderer=None, te
     pt = fig.dpi / 72
     text_style = text_style or {}
     while True:
-        xt = [float(v) / scale for v in np.arange(np.ceil(lo * scale / step) * step,
-                                                   hi * scale + 1e-9, step) if zero or v != 0]
+        xt = [
+            float(v) / scale
+            for v in np.arange(np.ceil(lo * scale / step) * step, hi * scale + 1e-9, step)
+            if zero or v != 0
+        ]
         if not xt and scale != 1 and zero:
             xt = [(lo + hi) / 2]
         labs = [f"{v * scale if ms_labels else v:g}".replace("-", "−") for v in xt]
@@ -180,8 +192,10 @@ def x_ticks(ax, fig, lo, hi, zero, *, scale=1, ms_labels=True, renderer=None, te
             return xt, labs, boxes
         step *= 2
 
-def cross_axes(ax, fig, lo, hi, ylim, negative_up, x, low_env, high_env, *,
-               scale=1, ms_labels=True, renderer=None, text_style=None):
+
+def cross_axes(
+    ax, fig, lo, hi, ylim, negative_up, x, low_env, high_env, *, scale=1, ms_labels=True, renderer=None, text_style=None
+):
     """Spines through the origin (x-axis at 0 µV, y-axis at 0 ms), rule T1. y tick labels keep MIN_TICK_GAP_PT between
     neighbours (fewer ticks on short panels). Each x tick label is measured and placed on the side of the axis where the
     visible lines (low_env/high_env) leave the most room over the label's own width, and inside the panel (clear of the
@@ -197,17 +211,38 @@ def cross_axes(ax, fig, lo, hi, ylim, negative_up, x, low_env, high_env, *,
     yt, _, _ = nice_ticks(ylim, ax.get_position().height * fig.get_figheight() * 72)
     ax.set_yticks(yt, [])
     ax.tick_params(direction="inout", length=3, pad=1.5)
-    ylabels = [ax.annotate(f"{v:g}".replace("-", "−"), (0, v), xytext=(-3, 0), textcoords="offset points",
-                           fontsize=6, ha="right", va="center", **text_style) for v in yt]  # 1.5-pt tick half + 1.5-pt pad
-    xt, labs, boxes = x_ticks(ax, fig, lo, hi, zero=False, scale=scale, ms_labels=ms_labels,
-                              renderer=renderer, text_style=text_style)
+    ylabels = [
+        ax.annotate(
+            f"{v:g}".replace("-", "−"),
+            (0, v),
+            xytext=(-3, 0),
+            textcoords="offset points",
+            fontsize=6,
+            ha="right",
+            va="center",
+            **text_style,
+        )
+        for v in yt
+    ]  # 1.5-pt tick half + 1.5-pt pad
+    xt, labs, boxes = x_ticks(
+        ax, fig, lo, hi, zero=False, scale=scale, ms_labels=ms_labels, renderer=renderer, text_style=text_style
+    )
     inv = ax.transData.inverted()
     pt = fig.dpi / 72  # display pixels per point
     if live:
         renderer = _safe_renderer(fig)
     ax.set_xticks(xt, [])
-    ax.annotate("ms" if ms_labels else "s", (hi, 0), xytext=(3, 0), textcoords="offset points", fontsize=6, ha="left", va="center",
-                annotation_clip=False, **text_style)  # unit at the end of the x-axis, like µV at the top of the y-axis
+    ax.annotate(
+        "ms" if ms_labels else "s",
+        (hi, 0),
+        xytext=(3, 0),
+        textcoords="offset points",
+        fontsize=6,
+        ha="left",
+        va="center",
+        annotation_clip=False,
+        **text_style,
+    )  # unit at the end of the x-axis, like µV at the top of the y-axis
     ab = ax.get_window_extent(renderer)
     y0 = ax.transData.transform((0, 0))[1]
     room_up, room_dn = (ab.y1 - y0) / pt, (y0 - ab.y0) / pt  # panel above / below the x-axis, in points
@@ -222,6 +257,7 @@ def cross_axes(ax, fig, lo, hi, ylim, negative_up, x, low_env, high_env, *,
 
         def offset(near, far):  # 3 pt from the axis if the lines stay clear of the label there, else just past them
             return 3.0 if far <= 0 or near > 3.0 + text_h + 1.0 else far + 1.5
+
         up, dn = b > 0, a < 0
         off_up = offset(np.maximum(a[up], 0).min() if up.any() else np.inf, b[up].max() if up.any() else 0)
         off_dn = offset(np.maximum(-b[dn], 0).min() if dn.any() else np.inf, (-a[dn]).max() if dn.any() else 0)
@@ -231,19 +267,42 @@ def cross_axes(ax, fig, lo, hi, ylim, negative_up, x, low_env, high_env, *,
             go_up = not go_up  # keep the label inside the panel
 
         def hits_ylabel(up):  # the label's box on that side against the y tick labels (they sit left of x = 0)
-            lo_, hi_ = (y0 + off_up * pt, y0 + (off_up + text_h) * pt) if up else (y0 - (off_dn + text_h) * pt,
-                                                                                    y0 - off_dn * pt)
+            lo_, hi_ = (
+                (y0 + off_up * pt, y0 + (off_up + text_h) * pt)
+                if up
+                else (y0 - (off_dn + text_h) * pt, y0 - off_dn * pt)
+            )
             g = 2 * pt  # at least 2 pt apart: touching labels read as one ("−400−5")
             return any(bb.x0 - g < yb.x1 and yb.x0 < bb.x1 + g and lo_ - g < yb.y1 and yb.y0 < hi_ + g for yb in ybox)
+
         if hits_ylabel(go_up) and not hits_ylabel(not go_up) and (fits_dn if go_up else fits_up):
             go_up = not go_up  # e.g. "−400" next to the y-axis on a whole-epoch panel would touch "−5"
         if hits_ylabel(go_up):
             continue  # no clean place on either side: keep the tick, drop its label (its neighbours are labelled)
         off = off_up if go_up else -off_dn
-        xlabels.append(ax.annotate(lab, (v, 0), xytext=(0, off), textcoords="offset points", fontsize=6,
-                                   ha="center", va="bottom" if go_up else "top", **text_style))
-    unit = ax.annotate("µV", (0, 1.0), xycoords=ax.get_xaxis_transform(), xytext=(3.5, 0), textcoords="offset points",
-                       fontsize=6, va="top", ha="left", **text_style)
+        xlabels.append(
+            ax.annotate(
+                lab,
+                (v, 0),
+                xytext=(0, off),
+                textcoords="offset points",
+                fontsize=6,
+                ha="center",
+                va="bottom" if go_up else "top",
+                **text_style,
+            )
+        )
+    unit = ax.annotate(
+        "µV",
+        (0, 1.0),
+        xycoords=ax.get_xaxis_transform(),
+        xytext=(3.5, 0),
+        textcoords="offset points",
+        fontsize=6,
+        va="top",
+        ha="left",
+        **text_style,
+    )
     if live:
         fig.canvas.draw()
     pts = curve_points(ax)
@@ -262,9 +321,11 @@ def cross_axes(ax, fig, lo, hi, ylim, negative_up, x, low_env, high_env, *,
         if on_curve(pts, t.get_window_extent(renderer).shrunk(0.9, 0.8)):
             t.set_bbox(MASK)
 
+
 LEGEND_KW = dict(handlelength=1.2, labelspacing=0.3, borderaxespad=0.3)
 
 UNIT_ROOM_PT = 10.0  # the y-axis reaches at least this far above the x-axis: room for "µV" at its top (rule T1)
+
 
 def data_ylim(stats, height_pt=None, negative_up=False):
     """Shared y-range of a figure from every visible line (mean, plus SEM only if drawn), 8 % padding, 0 inside. On a
@@ -291,6 +352,7 @@ def data_ylim(stats, height_pt=None, negative_up=False):
             ylim[1] = max(ylim[1], step)
     return ylim
 
+
 def legend_room(series, x, lo, hi, ylim, width, windows, axis_frac):
     """Single-panel legend (upper/lower right): free fraction of the axes above and below the visible lines inside
     the right strip the legend covers; the x-axis and one tick-label line on each side count as occupied. A gray
@@ -304,14 +366,27 @@ def legend_room(series, x, lo, hi, ylim, width, windows, axis_frac):
     bottom = min(min((m - (0 if e is None else e))[strip].min() for m, e in series), -axis_frac * span)
     return (ylim[1] - top) / span, (bottom - ylim[0]) / span
 
+
 def comp_overlaps(a, b):
     return a[0] < b[1] and a[1] > b[0]
 
 
 def journal_l_axes(
-    ax, fig, lo, hi, ylim, negative_up, *,
-    scale=1, ms_labels=True, renderer=None, text_style=None,
-    show_xlabel=True, show_ylabel=True, polarity_note=True, ink="black",
+    ax,
+    fig,
+    lo,
+    hi,
+    ylim,
+    negative_up,
+    *,
+    scale=1,
+    ms_labels=True,
+    renderer=None,
+    text_style=None,
+    show_xlabel=True,
+    show_ylabel=True,
+    polarity_note=True,
+    ink="black",
 ):
     """V4 default journal L-shaped axes: left+bottom spines outward, 0.5 pt grey zero refs."""
     text_style = text_style or {}
@@ -324,13 +399,15 @@ def journal_l_axes(
         ax.spines[side].set_position(("outward", 0))
         ax.spines[side].set_linewidth(STYLE["axes.linewidth"])
         ax.spines[side].set_edgecolor(ink)
-    ax.tick_params(axis="both", which="both", direction="out", length=2.5,
-                   width=STYLE["axes.linewidth"], colors=ink, pad=2.5)
+    ax.tick_params(
+        axis="both", which="both", direction="out", length=2.5, width=STYLE["axes.linewidth"], colors=ink, pad=2.5
+    )
     ax.axhline(0.0, color="0.65", lw=0.5, ls="-", zorder=1)
     if lo <= 0 <= hi:
         ax.axvline(0.0, color="0.65", lw=0.5, ls="--", zorder=1)
-    xt, labs, _ = x_ticks(ax, fig, lo, hi, zero=True, scale=scale, ms_labels=ms_labels,
-                          renderer=renderer, text_style=text_style)
+    xt, labs, _ = x_ticks(
+        ax, fig, lo, hi, zero=True, scale=scale, ms_labels=ms_labels, renderer=renderer, text_style=text_style
+    )
     ax.set_xticks(xt, labs if show_xlabel else [])
     height_pt = ax.get_window_extent(renderer or _safe_renderer(fig)).height * 72 / fig.dpi
     yt, _, _ = nice_ticks(ylim, height_pt)
@@ -346,5 +423,3 @@ def journal_l_axes(
         ax.set_ylabel(y_txt, fontsize=STYLE["axes.labelsize"], color=ink)
     else:
         ax.set_ylabel("")
-
-

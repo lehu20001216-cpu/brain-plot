@@ -1,4 +1,5 @@
 """Pixel-parity regression tests comparing style='legacy' against 5826fa3 baselines."""
+
 from __future__ import annotations
 
 import json
@@ -8,6 +9,7 @@ import tempfile
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import mne
@@ -47,7 +49,7 @@ def _make_data(root: Path) -> dict:
             ev = mne.EvokedArray(sig, info, tmin=-0.2, comment=cond, nave=30, baseline=(-0.2, 0.0), verbose="error")
             evokeds[cond].append(ev)
             evs.append(ev)
-        mne.write_evokeds(erp_dir / f"S{si+1:02d}-ave.fif", evs, overwrite=True, verbose="error")
+        mne.write_evokeds(erp_dir / f"S{si + 1:02d}-ave.fif", evs, overwrite=True, verbose="error")
 
     centers = np.vstack([w_n2, w_p3, w_n2 - 0.5 * w_p3, -w_p3])
     centers /= np.linalg.norm(centers, axis=1, keepdims=True)
@@ -67,9 +69,17 @@ def _make_data(root: Path) -> dict:
     cl_ch = ["Fp1", "Fz", "Cz", "Pz", "O1", "Oz"]
 
     return {
-        "info": info, "erp_dir": erp_dir, "evokeds": evokeds, "ms_npz": ms_npz,
-        "tfr_p": tfr_p, "tfr_f": freqs, "tfr_t": t_tfr,
-        "cl_vals": cl_vals, "cl_mask": cl_mask, "cl_times": cl_times, "cl_ch": cl_ch,
+        "info": info,
+        "erp_dir": erp_dir,
+        "evokeds": evokeds,
+        "ms_npz": ms_npz,
+        "tfr_p": tfr_p,
+        "tfr_f": freqs,
+        "tfr_t": t_tfr,
+        "cl_vals": cl_vals,
+        "cl_mask": cl_mask,
+        "cl_times": cl_times,
+        "cl_ch": cl_ch,
     }
 
 
@@ -84,6 +94,7 @@ def _assert_pixel_parity(name: str, new_png: Path, base_png: Path) -> None:
 def test_legacy_spec_and_primitives_pixel_parity() -> None:
     import pytest
     from matplotlib.font_manager import FontProperties, findfont
+
     try:
         findfont(FontProperties(family="Arial"), fallback_to_default=False)
     except ValueError:
@@ -97,37 +108,74 @@ def test_legacy_spec_and_primitives_pixel_parity() -> None:
             ax.figure.savefig(p, dpi=150)
             plt.close(ax.figure)
 
-        _save(bp.plot_erp_waveform({"Go": d["evokeds"]["Go"], "Odd": d["evokeds"]["Odd"]},
-                                    picks=["Cz", "Pz"], band="se", windows=[(0.35, 0.45, "P3")], style="legacy"),
-              td / "prim_erp_waveform.png")
+        _save(
+            bp.plot_erp_waveform(
+                {"Go": d["evokeds"]["Go"], "Odd": d["evokeds"]["Odd"]},
+                picks=["Cz", "Pz"],
+                band="se",
+                windows=[(0.35, 0.45, "P3")],
+                style="legacy",
+            ),
+            td / "prim_erp_waveform.png",
+        )
         _save(bp.plot_topomap(ev0, time=0.40, average=0.04, style="legacy"), td / "prim_topomap.png")
         fig = bp.plot_topomap_row(ev0, times=[0.24, 0.40], average=0.04, style="legacy")
         fig.savefig(td / "prim_topomap_row.png", dpi=150)
         plt.close(fig)
         _save(bp.plot_butterfly(ev0, show_gfp=True, style="legacy"), td / "prim_butterfly.png")
         _save(bp.plot_gfp(ev0, style="legacy"), td / "prim_gfp.png")
-        _save(bp.plot_tfr(d["tfr_p"], times=d["tfr_t"], freqs=d["tfr_f"], unit="dB", style="legacy"), td / "prim_tfr.png")
-        _save(bp.plot_cluster_raster(d["cl_vals"], times=d["cl_times"], channels=d["cl_ch"], sig_mask=d["cl_mask"], style="legacy"),
-              td / "prim_cluster_raster.png")
+        _save(
+            bp.plot_tfr(d["tfr_p"], times=d["tfr_t"], freqs=d["tfr_f"], unit="dB", style="legacy"), td / "prim_tfr.png"
+        )
+        _save(
+            bp.plot_cluster_raster(
+                d["cl_vals"], times=d["cl_times"], channels=d["cl_ch"], sig_mask=d["cl_mask"], style="legacy"
+            ),
+            td / "prim_cluster_raster.png",
+        )
 
         erp_spec = td / "p3_combo.json"
-        erp_spec.write_text(json.dumps({
-            "data": str(d["erp_dir"]),
-            "conditions": {"Go": "Go", "Odd": "Odd"},
-            "components": [{"name": "P3", "channels": ["Cz", "Pz"], "tmin_ms": 350, "tmax_ms": 450, "window_source": "test"}],
-            "xlim_ms": [-200, 800], "style": "legacy",
-            "claim": "test", "key_comparison": "Go vs Odd", "reference": "average", "time_locked_to": "stimulus",
-        }), encoding="utf8")
+        erp_spec.write_text(
+            json.dumps(
+                {
+                    "data": str(d["erp_dir"]),
+                    "conditions": {"Go": "Go", "Odd": "Odd"},
+                    "components": [
+                        {
+                            "name": "P3",
+                            "channels": ["Cz", "Pz"],
+                            "tmin_ms": 350,
+                            "tmax_ms": 450,
+                            "window_source": "test",
+                        }
+                    ],
+                    "xlim_ms": [-200, 800],
+                    "style": "legacy",
+                    "claim": "test",
+                    "key_comparison": "Go vs Odd",
+                    "reference": "average",
+                    "time_locked_to": "stimulus",
+                }
+            ),
+            encoding="utf8",
+        )
         subprocess.run([sys.executable, str(ROOT / "erp_plot.py"), "plot", str(erp_spec)], check=True)
         spec_p3 = sorted((td / f"brain_plot_{d['erp_dir'].name}").rglob("*.png"))[-1]
 
         ms_spec = td / "microstate_k4.json"
-        ms_spec.write_text(json.dumps({
-            "data": str(d["erp_dir"]),
-            "conditions": {"Go": "Go", "Odd": "Odd"},
-            "templates": str(d["ms_npz"]),
-            "k": 4, "templates_source": "test", "style": "legacy",
-        }), encoding="utf8")
+        ms_spec.write_text(
+            json.dumps(
+                {
+                    "data": str(d["erp_dir"]),
+                    "conditions": {"Go": "Go", "Odd": "Odd"},
+                    "templates": str(d["ms_npz"]),
+                    "k": 4,
+                    "templates_source": "test",
+                    "style": "legacy",
+                }
+            ),
+            encoding="utf8",
+        )
         subprocess.run([sys.executable, str(ROOT / "microstate_plot.py"), "plot", str(ms_spec)], check=True)
         spec_ms = sorted((td / f"brain_plot_{d['erp_dir'].name}" / "microstate").glob("*.png"))[-1]
 

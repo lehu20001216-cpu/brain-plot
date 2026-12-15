@@ -1,4 +1,5 @@
 """Content-bound receipts, coordinate reference space normalization, and provenance metadata for brain-plot."""
+
 from __future__ import annotations
 
 import hashlib
@@ -133,9 +134,7 @@ def normalize_coordinate_space(
     canonical = _SPACE_ALIASES.get(key)
     if canonical is None:
         if strict:
-            raise ValueError(
-                f"Unknown coordinate_space {raw!r}; expected one of {sorted(KNOWN_COORDINATE_SPACES)}"
-            )
+            raise ValueError(f"Unknown coordinate_space {raw!r}; expected one of {sorted(KNOWN_COORDINATE_SPACES)}")
         return {
             "space": str(raw).strip(),
             "standard": "Custom coordinate reference space",

@@ -1,4 +1,5 @@
 """Structured QA checks, exported artifact verification, and presentation-only auto-repair for brain-plot."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, asdict, field
@@ -6,7 +7,6 @@ from pathlib import Path
 import re
 import textwrap
 import matplotlib.transforms as mtransforms
-import numpy as np
 
 from brain_style import audit_palette, get_preset, MM
 
@@ -94,8 +94,13 @@ def _visible_texts(fig):
     return uniq
 
 
-def evaluate_figure(fig, spec: dict | None = None, preset_name: str = "brain-paper",
-                    png_path: Path | None = None, svg_path: Path | None = None) -> dict:
+def evaluate_figure(
+    fig,
+    spec: dict | None = None,
+    preset_name: str = "brain-paper",
+    png_path: Path | None = None,
+    svg_path: Path | None = None,
+) -> dict:
     """Run geometric, legend, artifact, palette, and provenance QA checks with locatable diagnostics."""
     spec = spec or {}
     preset = get_preset(preset_name)
@@ -119,32 +124,42 @@ def evaluate_figure(fig, spec: dict | None = None, preset_name: str = "brain-pap
         edges, ov_px = _bbox_overflow(bb, fig_box, tol=1.5)
         if edges:
             clipped.append(f"{pid}.{role}:{snippet!r}")
-            clip_diags.append({
-                "panel_id": pid,
-                "role": role,
-                "text": snippet,
-                "edges": edges,
-                "overflow_px": ov_px,
-            })
+            clip_diags.append(
+                {
+                    "panel_id": pid,
+                    "role": role,
+                    "text": snippet,
+                    "edges": edges,
+                    "overflow_px": ov_px,
+                }
+            )
         boxes.append((snippet, bb, t, owner, pid, role))
 
     if clipped:
-        checks.append(QACheck(
-            check_id="canvas_clip",
-            panel_id=clip_diags[0]["panel_id"] if len({d["panel_id"] for d in clip_diags}) == 1 else "figure",
-            severity="FAIL",
-            observed=f"{len(clipped)} clipped text(s): {clipped[:3]}",
-            expected="all text inside figure canvas",
-            fix="widen margins, wrap long titles/labels, or adjust panel label offset",
-            status="needs_fix",
-            diagnostics=clip_diags[:12],
-        ))
+        checks.append(
+            QACheck(
+                check_id="canvas_clip",
+                panel_id=clip_diags[0]["panel_id"] if len({d["panel_id"] for d in clip_diags}) == 1 else "figure",
+                severity="FAIL",
+                observed=f"{len(clipped)} clipped text(s): {clipped[:3]}",
+                expected="all text inside figure canvas",
+                fix="widen margins, wrap long titles/labels, or adjust panel label offset",
+                status="needs_fix",
+                diagnostics=clip_diags[:12],
+            )
+        )
     else:
-        checks.append(QACheck(
-            check_id="canvas_clip", panel_id="figure", severity="PASS",
-            observed="0 clipped texts", expected="0 clipped texts",
-            fix="none", status="ok",
-        ))
+        checks.append(
+            QACheck(
+                check_id="canvas_clip",
+                panel_id="figure",
+                severity="PASS",
+                observed="0 clipped texts",
+                expected="0 clipped texts",
+                fix="none",
+                status="ok",
+            )
+        )
 
     # 1b. Legend bounding-box clipping check
     legend_clips: list[dict] = []
@@ -156,40 +171,52 @@ def evaluate_figure(fig, spec: dict | None = None, preset_name: str = "brain-pap
             lbb = leg.get_window_extent(renderer=renderer)
             edges, ov_px = _bbox_overflow(lbb, fig_box, tol=1.5)
             if edges:
-                legend_clips.append({
-                    "panel_id": _panel_id_for_axis(ax, ax_index_map),
-                    "role": "legend_box",
-                    "edges": edges,
-                    "overflow_px": ov_px,
-                })
+                legend_clips.append(
+                    {
+                        "panel_id": _panel_id_for_axis(ax, ax_index_map),
+                        "role": "legend_box",
+                        "edges": edges,
+                        "overflow_px": ov_px,
+                    }
+                )
     for leg in getattr(fig, "legends", []):
         if leg.get_visible():
             lbb = leg.get_window_extent(renderer=renderer)
             edges, ov_px = _bbox_overflow(lbb, fig_box, tol=1.5)
             if edges:
-                legend_clips.append({
-                    "panel_id": "figure",
-                    "role": "legend_box",
-                    "edges": edges,
-                    "overflow_px": ov_px,
-                })
+                legend_clips.append(
+                    {
+                        "panel_id": "figure",
+                        "role": "legend_box",
+                        "edges": edges,
+                        "overflow_px": ov_px,
+                    }
+                )
     if legend_clips:
-        checks.append(QACheck(
-            check_id="legend_clip",
-            panel_id=legend_clips[0]["panel_id"],
-            severity="FAIL",
-            observed=f"{len(legend_clips)} clipped legend(s): {[d['panel_id'] for d in legend_clips[:3]]}",
-            expected="all legends inside figure canvas",
-            fix="use shared_legend or adjust legend placement/margins",
-            status="needs_fix",
-            diagnostics=legend_clips,
-        ))
+        checks.append(
+            QACheck(
+                check_id="legend_clip",
+                panel_id=legend_clips[0]["panel_id"],
+                severity="FAIL",
+                observed=f"{len(legend_clips)} clipped legend(s): {[d['panel_id'] for d in legend_clips[:3]]}",
+                expected="all legends inside figure canvas",
+                fix="use shared_legend or adjust legend placement/margins",
+                status="needs_fix",
+                diagnostics=legend_clips,
+            )
+        )
     else:
-        checks.append(QACheck(
-            check_id="legend_clip", panel_id="figure", severity="PASS",
-            observed="0 clipped legends", expected="0 clipped legends",
-            fix="none", status="ok",
-        ))
+        checks.append(
+            QACheck(
+                check_id="legend_clip",
+                panel_id="figure",
+                severity="PASS",
+                observed="0 clipped legends",
+                expected="0 clipped legends",
+                fix="none",
+                status="ok",
+            )
+        )
 
     overlaps = []
     overlap_diags: list[dict] = []
@@ -206,128 +233,191 @@ def evaluate_figure(fig, spec: dict | None = None, preset_name: str = "brain-pap
                     if abs(pa[0] - pb[0]) > 22.0 and abs(pa[1] - pb[1]) < 4.0:
                         continue
                 overlaps.append(f"{pid_a}.{role_a}:{name_a!r} <-> {pid_b}.{role_b}:{name_b!r}")
-                overlap_diags.append({
-                    "panel_a": pid_a,
-                    "role_a": role_a,
-                    "text_a": name_a,
-                    "panel_b": pid_b,
-                    "role_b": role_b,
-                    "text_b": name_b,
-                    "overlap_w_px": round(float(inter.width), 1),
-                    "overlap_h_px": round(float(inter.height), 1),
-                })
+                overlap_diags.append(
+                    {
+                        "panel_a": pid_a,
+                        "role_a": role_a,
+                        "text_a": name_a,
+                        "panel_b": pid_b,
+                        "role_b": role_b,
+                        "text_b": name_b,
+                        "overlap_w_px": round(float(inter.width), 1),
+                        "overlap_h_px": round(float(inter.height), 1),
+                    }
+                )
     if overlaps:
         panels_involved = {d["panel_a"] for d in overlap_diags} | {d["panel_b"] for d in overlap_diags}
-        checks.append(QACheck(
-            check_id="text_overlap",
-            panel_id=next(iter(panels_involved)) if len(panels_involved) == 1 else "figure",
-            severity="FAIL",
-            observed=f"{len(overlaps)} overlap(s): {overlaps[:3]}",
-            expected="0 text overlaps",
-            fix="increase wspace/hspace, wrap titles, rotate crowded x-ticks, or relocate legend",
-            status="needs_fix",
-            diagnostics=overlap_diags[:12],
-        ))
+        checks.append(
+            QACheck(
+                check_id="text_overlap",
+                panel_id=next(iter(panels_involved)) if len(panels_involved) == 1 else "figure",
+                severity="FAIL",
+                observed=f"{len(overlaps)} overlap(s): {overlaps[:3]}",
+                expected="0 text overlaps",
+                fix="increase wspace/hspace, wrap titles, rotate crowded x-ticks, or relocate legend",
+                status="needs_fix",
+                diagnostics=overlap_diags[:12],
+            )
+        )
     else:
-        checks.append(QACheck(
-            check_id="text_overlap", panel_id="figure", severity="PASS",
-            observed="0 text overlaps", expected="0 text overlaps",
-            fix="none", status="ok",
-        ))
+        checks.append(
+            QACheck(
+                check_id="text_overlap",
+                panel_id="figure",
+                severity="PASS",
+                observed="0 text overlaps",
+                expected="0 text overlaps",
+                fix="none",
+                status="ok",
+            )
+        )
 
     # 2. Physical size & SVG editable text verification (if artifacts already written)
     w_mm = float(spec.get("width_mm", fig.get_figwidth() / MM))
     h_mm = float(spec.get("height_mm", fig.get_figheight() / MM))
     if w_mm > preset["width_mm"] + 0.5:
-        checks.append(QACheck(
-            check_id="canvas_width_limit", panel_id="figure", severity="WARN",
-            observed=f"{w_mm:.1f} mm",
-            expected=f"<= {preset['width_mm']:.1f} mm ({preset_name})",
-            fix="reduce width_mm to journal double-column or single-column width", status="needs_fix",
-        ))
+        checks.append(
+            QACheck(
+                check_id="canvas_width_limit",
+                panel_id="figure",
+                severity="WARN",
+                observed=f"{w_mm:.1f} mm",
+                expected=f"<= {preset['width_mm']:.1f} mm ({preset_name})",
+                fix="reduce width_mm to journal double-column or single-column width",
+                status="needs_fix",
+            )
+        )
     if h_mm > preset["max_height_mm"] + 0.5:
-        checks.append(QACheck(
-            check_id="canvas_height_limit", panel_id="figure", severity="WARN",
-            observed=f"{h_mm:.1f} mm",
-            expected=f"<= {preset['max_height_mm']:.1f} mm ({preset_name})",
-            fix="split into multiple figures or reduce rows", status="needs_fix",
-        ))
+        checks.append(
+            QACheck(
+                check_id="canvas_height_limit",
+                panel_id="figure",
+                severity="WARN",
+                observed=f"{h_mm:.1f} mm",
+                expected=f"<= {preset['max_height_mm']:.1f} mm ({preset_name})",
+                fix="split into multiple figures or reduce rows",
+                status="needs_fix",
+            )
+        )
     if png_path is not None:
         if not Path(png_path).exists():
-            checks.append(QACheck(
-                check_id="physical_png_size", panel_id="export", severity="FAIL",
-                observed=f"missing {png_path}", expected="exported PNG file",
-                fix="save PNG before running artifact QA", status="needs_fix",
-            ))
+            checks.append(
+                QACheck(
+                    check_id="physical_png_size",
+                    panel_id="export",
+                    severity="FAIL",
+                    observed=f"missing {png_path}",
+                    expected="exported PNG file",
+                    fix="save PNG before running artifact QA",
+                    status="needs_fix",
+                )
+            )
         else:
             import matplotlib.image as mpimg
+
             arr = mpimg.imread(png_path)
             exp_w = round(w_mm * MM * fig.dpi)
             exp_h = round(h_mm * MM * fig.dpi)
             obs_h, obs_w = arr.shape[0], arr.shape[1]
             if abs(obs_w - exp_w) > 4 or abs(obs_h - exp_h) > 4:
-                checks.append(QACheck(
-                    check_id="physical_png_size", panel_id="export", severity="WARN",
-                    observed=f"{obs_w}x{obs_h} px", expected=f"~{exp_w}x{exp_h} px ({w_mm:.1f}x{h_mm:.1f} mm @ {fig.dpi} dpi)",
-                    fix="check savefig bbox_inches=None", status="needs_fix",
-                ))
+                checks.append(
+                    QACheck(
+                        check_id="physical_png_size",
+                        panel_id="export",
+                        severity="WARN",
+                        observed=f"{obs_w}x{obs_h} px",
+                        expected=f"~{exp_w}x{exp_h} px ({w_mm:.1f}x{h_mm:.1f} mm @ {fig.dpi} dpi)",
+                        fix="check savefig bbox_inches=None",
+                        status="needs_fix",
+                    )
+                )
             else:
-                checks.append(QACheck(
-                    check_id="physical_png_size", panel_id="export", severity="PASS",
-                    observed=f"{obs_w}x{obs_h} px", expected=f"~{exp_w}x{exp_h} px",
-                    fix="none", status="ok",
-                ))
+                checks.append(
+                    QACheck(
+                        check_id="physical_png_size",
+                        panel_id="export",
+                        severity="PASS",
+                        observed=f"{obs_w}x{obs_h} px",
+                        expected=f"~{exp_w}x{exp_h} px",
+                        fix="none",
+                        status="ok",
+                    )
+                )
     if svg_path is not None:
         if not Path(svg_path).exists():
-            checks.append(QACheck(
-                check_id="svg_editable_text", panel_id="export", severity="FAIL",
-                observed=f"missing {svg_path}", expected="exported SVG file",
-                fix="save SVG before running artifact QA", status="needs_fix",
-            ))
+            checks.append(
+                QACheck(
+                    check_id="svg_editable_text",
+                    panel_id="export",
+                    severity="FAIL",
+                    observed=f"missing {svg_path}",
+                    expected="exported SVG file",
+                    fix="save SVG before running artifact QA",
+                    status="needs_fix",
+                )
+            )
         else:
             svg_txt = Path(svg_path).read_text(encoding="utf8", errors="ignore")
             has_text = bool(re.search(r"<text\b", svg_txt))
-            checks.append(QACheck(
-                check_id="svg_editable_text", panel_id="export",
-                severity="PASS" if has_text else "WARN",
-                observed="editable <text> present" if has_text else "no <text> elements found",
-                expected="editable SVG text (svg.fonttype='none')",
-                fix="none" if has_text else "set svg.fonttype='none'",
-                status="ok" if has_text else "needs_fix",
-            ))
+            checks.append(
+                QACheck(
+                    check_id="svg_editable_text",
+                    panel_id="export",
+                    severity="PASS" if has_text else "WARN",
+                    observed="editable <text> present" if has_text else "no <text> elements found",
+                    expected="editable SVG text (svg.fonttype='none')",
+                    fix="none" if has_text else "set svg.fonttype='none'",
+                    status="ok" if has_text else "needs_fix",
+                )
+            )
 
     # 2b. Optional CVD / grayscale palette accessibility check
     if spec.get("check_palette"):
         pal_name = spec.get("palette") or preset.get("palette", "lancet")
-        audit = audit_palette(pal_name, n_colors=int(spec.get("n_series_hint", 4)),
-                              redundant_encoding=bool(preset.get("redundant_series", False)))
-        checks.append(QACheck(
-            check_id="palette_accessibility",
-            panel_id="figure",
-            severity="PASS" if audit["passed"] else "WARN",
-            observed=f"palette={audit['palette']} cvd_safe={audit['cvd_safe']} gray_safe={audit['grayscale_safe']}",
-            expected="CVD-safe palette or redundant linestyle/marker encoding",
-            fix="; ".join(audit["recommendations"]) if audit["recommendations"] else "none",
-            status="ok" if audit["passed"] else "needs_fix",
-            diagnostics=[{"min_delta_e": audit["min_delta_e"], "min_grayscale_diff": audit["min_grayscale_diff"]}],
-        ))
+        audit = audit_palette(
+            pal_name,
+            n_colors=int(spec.get("n_series_hint", 4)),
+            redundant_encoding=bool(preset.get("redundant_series", False)),
+        )
+        checks.append(
+            QACheck(
+                check_id="palette_accessibility",
+                panel_id="figure",
+                severity="PASS" if audit["passed"] else "WARN",
+                observed=f"palette={audit['palette']} cvd_safe={audit['cvd_safe']} gray_safe={audit['grayscale_safe']}",
+                expected="CVD-safe palette or redundant linestyle/marker encoding",
+                fix="; ".join(audit["recommendations"]) if audit["recommendations"] else "none",
+                status="ok" if audit["passed"] else "needs_fix",
+                diagnostics=[{"min_delta_e": audit["min_delta_e"], "min_grayscale_diff": audit["min_grayscale_diff"]}],
+            )
+        )
 
     # 3. Provenance / scientific metadata check (advisory WARN if omitted)
     missing_prov = [k for k in ("claim", "time_locked_to") if not spec.get(k)]
     if missing_prov:
-        checks.append(QACheck(
-            check_id="provenance_metadata", panel_id="caption", severity="WARN",
-            observed=f"missing {missing_prov}",
-            expected="claim & time_locked_to documented when applicable",
-            fix="add claim / time_locked_to to spec for complete caption",
-            status="ok",
-        ))
+        checks.append(
+            QACheck(
+                check_id="provenance_metadata",
+                panel_id="caption",
+                severity="WARN",
+                observed=f"missing {missing_prov}",
+                expected="claim & time_locked_to documented when applicable",
+                fix="add claim / time_locked_to to spec for complete caption",
+                status="ok",
+            )
+        )
     else:
-        checks.append(QACheck(
-            check_id="provenance_metadata", panel_id="caption", severity="PASS",
-            observed="claim and time_locked_to present", expected="present",
-            fix="none", status="ok",
-        ))
+        checks.append(
+            QACheck(
+                check_id="provenance_metadata",
+                panel_id="caption",
+                severity="PASS",
+                observed="claim and time_locked_to present",
+                expected="present",
+                fix="none",
+                status="ok",
+            )
+        )
 
     n_fail = sum(1 for c in checks if c.severity == "FAIL")
     n_warn = sum(1 for c in checks if c.severity == "WARN")
@@ -344,15 +434,13 @@ def _apply_targeted_figure_repairs(fig, qa: dict) -> list[str]:
     """Apply non-destructive presentation-only fixes for stubborn x-tick overlaps or clipped long titles."""
     actions: list[str] = []
     by_id = {c["check_id"]: c for c in qa.get("checks", [])}
-    ax_by_pid = {
-        (getattr(ax, "_brainplot_panel_id", None) or f"panel_{i}"): ax
-        for i, ax in enumerate(fig.axes)
-    }
+    ax_by_pid = {(getattr(ax, "_brainplot_panel_id", None) or f"panel_{i}"): ax for i, ax in enumerate(fig.axes)}
 
     ov = by_id.get("text_overlap")
     if ov and ov["severity"] == "FAIL":
         xtick_panels = {
-            d["panel_a"] for d in ov.get("diagnostics", [])
+            d["panel_a"]
+            for d in ov.get("diagnostics", [])
             if d.get("role_a") == "xtick" and d.get("role_b") == "xtick" and d.get("panel_a") == d.get("panel_b")
         }
         for pid in sorted(xtick_panels):
@@ -389,6 +477,7 @@ def auto_repair_layout(render_fn, spec: dict, preset_name: str = "brain-paper", 
     for rnd in range(max_rounds):
         if fig is not None:
             import matplotlib.pyplot as plt
+
             plt.close(fig)
         fig = render_fn(overrides)
         qa = evaluate_figure(fig, spec=spec, preset_name=preset_name)

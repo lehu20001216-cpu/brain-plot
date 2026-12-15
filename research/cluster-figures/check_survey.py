@@ -1,5 +1,6 @@
 """Check a survey table (default survey.md; arg 1 = file name, arg 2 = min rows): enough rows, every figure image present and readable.
 A file named survey-besa.md / survey-mne.md must name BESA / MNE in every row."""
+
 import re
 import sys
 from pathlib import Path

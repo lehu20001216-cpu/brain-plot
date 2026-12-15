@@ -10,6 +10,7 @@ reads unchanged: `time_axis.csv`, `channel_order.csv`, `run_metadata.json`, `inp
 computes a statistic: it copies BESA's t map, cluster ids and p-values as BESA wrote them and only converts units and
 shapes. It stops (`ep.die`) when BESA's own files disagree with each other. Developer reference: `docs/rules.md`.
 """
+
 import argparse
 import csv
 import json
@@ -45,8 +46,9 @@ def read_results(path):
     if t.shape != ids.shape:
         ep.die(f"{path}: TValues {t.shape} and ClusterIDs {ids.shape} must have the same shape")
     if len(cluster_p) != ids.max() + 1:
-        ep.die(f"{path}: ClusterProbabilities holds {len(cluster_p)} values but ClusterIDs name "
-               f"{ids.max() + 1} clusters")
+        ep.die(
+            f"{path}: ClusterProbabilities holds {len(cluster_p)} values but ClusterIDs name {ids.max() + 1} clusters"
+        )
     return dict(t=t, ids=ids, cluster_p=cluster_p, cluster_value=cluster_value)
 
 
@@ -74,11 +76,20 @@ def read_summary(path, cond_a, cond_b):
         number = re.fullmatch(r"Cluster (\d+)", row["Cluster ID"])
         if not number:
             ep.die(f"{path}: cluster row {i + 1} starts with {row['Cluster ID']!r}, expected 'Cluster <k>'")
-        rows.append(dict(number=int(number.group(1)), p_value=float(row["p-value"]),
-                         cluster_value=float(row["Cluster value"]), mean_a=float(row[f"Mean for {cond_a}"]),
-                         mean_b=float(row[f"Mean for {cond_b}"]), start=float(row["Start Time"]),
-                         end=float(row["End Time"]), max_t=float(row["maximum t-value"]),
-                         max_latency=float(row["latency at maximum"]), max_channel=row["channel at maximum"]))
+        rows.append(
+            dict(
+                number=int(number.group(1)),
+                p_value=float(row["p-value"]),
+                cluster_value=float(row["Cluster value"]),
+                mean_a=float(row[f"Mean for {cond_a}"]),
+                mean_b=float(row[f"Mean for {cond_b}"]),
+                start=float(row["Start Time"]),
+                end=float(row["End Time"]),
+                max_t=float(row["maximum t-value"]),
+                max_latency=float(row["latency at maximum"]),
+                max_channel=row["channel at maximum"],
+            )
+        )
         i += 1
     if [r["number"] for r in rows] != list(range(1, len(rows) + 1)):
         ep.die(f"{path}: the cluster table numbers {[r['number'] for r in rows]} are not 1..K in order")
@@ -92,8 +103,10 @@ def read_summary(path, cond_a, cond_b):
             ep.die(f"{path}: the channel list {fields[0]!r} does not start with 'Cluster <k>'")
         channels[int(number.group(1))] = [f for f in fields[1:] if f]
     if sorted(channels) != [r["number"] for r in rows]:
-        ep.die(f"{path}: the cluster table names clusters {[r['number'] for r in rows]} but the channel lists "
-               f"name {sorted(channels)}")
+        ep.die(
+            f"{path}: the cluster table names clusters {[r['number'] for r in rows]} but the channel lists "
+            f"name {sorted(channels)}"
+        )
     return dict(settings=settings, rows=rows, channels=channels)
 
 
@@ -107,8 +120,9 @@ def read_avr(path):
     npts, tsb, di = int(head.group(1)), float(head.group(2)), float(head.group(3))
     data = np.loadtxt(path, skiprows=2)  # BESA .avr: one row per channel, one column per time sample
     if data.shape != (int(nchan.group(1)), npts):
-        ep.die(f"{path}: holds {data.shape} values but its header names {int(nchan.group(1))} channels of "
-               f"{npts} samples")
+        ep.die(
+            f"{path}: holds {data.shape} values but its header names {int(nchan.group(1))} channels of {npts} samples"
+        )
     return data.T, text[1].split(), tsb, di
 
 
@@ -151,12 +165,19 @@ def setting(settings, key, path):
 def convert(args):
     """Turn the BESA project into the run folder `args.out` (it must not exist yet)."""
     out = Path(args.out)
-    res, summ, elp = read_results(args.results), read_summary(args.summary, args.cond_a, args.cond_b), read_elp(args.elp)
+    res, summ, elp = (
+        read_results(args.results),
+        read_summary(args.summary, args.cond_a, args.cond_b),
+        read_elp(args.elp),
+    )
     settings, rows, cluster_channels = summ["settings"], summ["rows"], summ["channels"]
     cluster_alpha = float(setting(settings, "Cluster Alpha", args.summary))
     n_permutations = int(setting(settings, "Number of Permutations", args.summary))
     neighbor_cm = float(setting(settings, "Neighbor Distance", args.summary))
-    start_ms, end_ms = float(setting(settings, "Start time", args.summary)), float(setting(settings, "End time", args.summary))
+    start_ms, end_ms = (
+        float(setting(settings, "Start time", args.summary)),
+        float(setting(settings, "End time", args.summary)),
+    )
     for tail in ("Right-tail", "Left-tail"):
         if not any(key.startswith(tail) for key in settings):
             ep.die(f"{args.summary}: no {tail} cluster threshold line; a two-sided test cannot be read off it")
@@ -171,8 +192,10 @@ def convert(args):
         found = sorted((Path(args.avr_dir) / cond).glob(f"*_{cond}.avr"))
         files[cond] = {p.name.split("_")[0]: p for p in found}
     if not files[args.cond_a] or list(files[args.cond_a]) != list(files[args.cond_b]):
-        ep.die(f"{args.avr_dir}: {args.cond_a} holds {len(files[args.cond_a])} and {args.cond_b} "
-               f"{len(files[args.cond_b])} files with different participant ids; the project must be paired")
+        ep.die(
+            f"{args.avr_dir}: {args.cond_a} holds {len(files[args.cond_a])} and {args.cond_b} "
+            f"{len(files[args.cond_b])} files with different participant ids; the project must be paired"
+        )
     pids = list(files[args.cond_a])
     n = len(pids)
     if args.group_dir:
@@ -206,8 +229,10 @@ def convert(args):
             if values.shape[0] != n_t:
                 ep.die(f"{src}: holds {values.shape[0]} time samples, the results file holds {n_t}")
             if abs(tsb - times[0]) > TOL or abs(di - (times[1] - times[0])) > TOL:
-                ep.die(f"{src}: starts at {tsb} ms with a {di} ms step, the results time axis starts at "
-                       f"{times[0]} ms with a {times[1] - times[0]} ms step")
+                ep.die(
+                    f"{src}: starts at {tsb} ms with a {di} ms step, the results time axis starts at "
+                    f"{times[0]} ms with a {times[1] - times[0]} ms step"
+                )
             data.setdefault(cond, {})[pid] = values
             if info is None:
                 info = mne.create_info(names, M_TO_MM / di, "eeg")
@@ -215,21 +240,43 @@ def convert(args):
             target = out / "evoked" / cond
             target.mkdir(parents=True, exist_ok=True)
             mne.EvokedArray(values.T * 1e-6, info, tmin=tsb / M_TO_MM, nave=1, comment=cond).save(
-                target / f"{pid}_{cond}-ave.fif")
+                target / f"{pid}_{cond}-ave.fif"
+            )
 
     write_csv(out / "time_axis.csv", ["time_index", "time_ms"], [[i, float(v)] for i, v in enumerate(times)])
     write_csv(out / "channel_order.csv", ["channel_index", "channel"], list(enumerate(names)))
-    write_csv(out / "input_manifest.csv", ["group", "condition", "participant_id", "file", "nave"],
-              [[group_of[pid], cond, pid, f"evoked/{cond}/{pid}_{cond}-ave.fif", ""]
-               for pid in pids for cond in (args.cond_a, args.cond_b)])
-    (out / "run_metadata.json").write_text(json.dumps(dict(
-        analysis="BESA Statistics 2.1 cluster-based permutation test (converted by besa_to_run.py)",
-        time_window_ms=[start_ms, end_ms], n_time_samples=n_t, sampling_frequency_hz=M_TO_MM / di, n_channels=n_ch,
-        groups=groups, conditions=sorted([args.cond_a, args.cond_b]),
-        sample_sizes={g: sum(1 for pid in pids if group_of[pid] == g) for g in groups},
-        difference_definition=f"{args.cond_a} minus {args.cond_b} within each participant",
-        cluster_forming_alpha=cluster_alpha, cluster_level_alpha=args.alpha, n_permutations=n_permutations,
-        neighbor_distance_cm=neighbor_cm, all_participants_used=True, exclusions=[]), indent=2), encoding="utf8")
+    write_csv(
+        out / "input_manifest.csv",
+        ["group", "condition", "participant_id", "file", "nave"],
+        [
+            [group_of[pid], cond, pid, f"evoked/{cond}/{pid}_{cond}-ave.fif", ""]
+            for pid in pids
+            for cond in (args.cond_a, args.cond_b)
+        ],
+    )
+    (out / "run_metadata.json").write_text(
+        json.dumps(
+            dict(
+                analysis="BESA Statistics 2.1 cluster-based permutation test (converted by besa_to_run.py)",
+                time_window_ms=[start_ms, end_ms],
+                n_time_samples=n_t,
+                sampling_frequency_hz=M_TO_MM / di,
+                n_channels=n_ch,
+                groups=groups,
+                conditions=sorted([args.cond_a, args.cond_b]),
+                sample_sizes={g: sum(1 for pid in pids if group_of[pid] == g) for g in groups},
+                difference_definition=f"{args.cond_a} minus {args.cond_b} within each participant",
+                cluster_forming_alpha=cluster_alpha,
+                cluster_level_alpha=args.alpha,
+                n_permutations=n_permutations,
+                neighbor_distance_cm=neighbor_cm,
+                all_participants_used=True,
+                exclusions=[],
+            ),
+            indent=2,
+        ),
+        encoding="utf8",
+    )
 
     significant = [r["number"] for r in rows if r["p_value"] < args.alpha]
     threshold = stats.t.ppf(1 - cluster_alpha / 2, n - 1)
@@ -242,21 +289,72 @@ def convert(args):
         if r["p_value"] >= args.alpha:
             continue
         sign = ">" if r["cluster_value"] > 0 else "<"
-        sig_rows.append([r["number"], r["p_value"], r["start"], r["end"], len(cluster_channels[r["number"]]),
-                         ";".join(cluster_channels[r["number"]]), r["cluster_value"], r["max_t"], r["max_latency"],
-                         r["max_channel"], f"{args.cond_a} {sign} {args.cond_b}"])
-    write_csv(test / "cluster_summary_significant.csv",
-              ["cluster_id", "p_cluster", "time_start_ms", "time_end_ms", "n_channels", "channels", "cluster_mass",
-               "peak_stat", "peak_time_ms", "peak_channel", "direction"], sig_rows)
-    (test / "test_metadata.json").write_text(json.dumps(dict(
-        name=f"{args.cond_a} \u2212 {args.cond_b}, all participants (N = {n})", slug=args.slug, kind="condition_pooled",
-        statistic="t", tail="two-sided", cluster_forming_alpha=cluster_alpha, cluster_forming_threshold=threshold,
-        cluster_level_alpha=args.alpha, n_permutations=n_permutations, df1=n - 1, df2=None, n_clusters=len(rows),
-        n_significant_clusters=len(significant), minimum_cluster_p=float(np.min(res["cluster_p"])),
-        source="BESA Statistics 2.1, converted by besa_to_run.py"), indent=2), encoding="utf8")
+        sig_rows.append(
+            [
+                r["number"],
+                r["p_value"],
+                r["start"],
+                r["end"],
+                len(cluster_channels[r["number"]]),
+                ";".join(cluster_channels[r["number"]]),
+                r["cluster_value"],
+                r["max_t"],
+                r["max_latency"],
+                r["max_channel"],
+                f"{args.cond_a} {sign} {args.cond_b}",
+            ]
+        )
+    write_csv(
+        test / "cluster_summary_significant.csv",
+        [
+            "cluster_id",
+            "p_cluster",
+            "time_start_ms",
+            "time_end_ms",
+            "n_channels",
+            "channels",
+            "cluster_mass",
+            "peak_stat",
+            "peak_time_ms",
+            "peak_channel",
+            "direction",
+        ],
+        sig_rows,
+    )
+    (test / "test_metadata.json").write_text(
+        json.dumps(
+            dict(
+                name=f"{args.cond_a} \u2212 {args.cond_b}, all participants (N = {n})",
+                slug=args.slug,
+                kind="condition_pooled",
+                statistic="t",
+                tail="two-sided",
+                cluster_forming_alpha=cluster_alpha,
+                cluster_forming_threshold=threshold,
+                cluster_level_alpha=args.alpha,
+                n_permutations=n_permutations,
+                df1=n - 1,
+                df2=None,
+                n_clusters=len(rows),
+                n_significant_clusters=len(significant),
+                minimum_cluster_p=float(np.min(res["cluster_p"])),
+                source="BESA Statistics 2.1, converted by besa_to_run.py",
+            ),
+            indent=2,
+        ),
+        encoding="utf8",
+    )
 
-    verify(res, summ, names, times, {c: np.stack([data[c][pid] for pid in pids]) for c in (args.cond_a, args.cond_b)},
-           args.cond_a, args.cond_b, threshold)
+    verify(
+        res,
+        summ,
+        names,
+        times,
+        {c: np.stack([data[c][pid] for pid in pids]) for c in (args.cond_a, args.cond_b)},
+        args.cond_a,
+        args.cond_b,
+        threshold,
+    )
     print(f"OK: {len(rows)} clusters, {len(significant)} significant, N = {n}, out = {out}")
 
 
@@ -267,23 +365,30 @@ def verify(res, summ, names, times, data, cond_a, cond_b, threshold):
     for row in summ["rows"]:
         k = row["number"]
         m = ids == k - 1
-        if abs(res["cluster_p"][k - 1] - row["p_value"]) > 1e-6 or \
-                not np.isclose(res["cluster_value"][k - 1], row["cluster_value"], rtol=1e-4):
-            ep.die(f"cluster {k}: the results file gives p = {res['cluster_p'][k - 1]:g}, cluster value "
-                   f"{res['cluster_value'][k - 1]:g}; the summary table gives p = {row['p_value']:g}, cluster value "
-                   f"{row['cluster_value']:g}")
+        if abs(res["cluster_p"][k - 1] - row["p_value"]) > 1e-6 or not np.isclose(
+            res["cluster_value"][k - 1], row["cluster_value"], rtol=1e-4
+        ):
+            ep.die(
+                f"cluster {k}: the results file gives p = {res['cluster_p'][k - 1]:g}, cluster value "
+                f"{res['cluster_value'][k - 1]:g}; the summary table gives p = {row['p_value']:g}, cluster value "
+                f"{row['cluster_value']:g}"
+            )
         found = set(label[m.any(1)])
         if found != set(per_cluster[k]):
             ep.die(f"cluster {k}: the channel lists disagree (t map {sorted(found)}, summary {sorted(per_cluster[k])})")
         span = times[m.any(0)]
         if span.min() != row["start"] or span.max() != row["end"]:
-            ep.die(f"cluster {k}: the t map spans {span.min()}–{span.max()} ms, the summary {row['start']}–{row['end']}")
+            ep.die(
+                f"cluster {k}: the t map spans {span.min()}–{span.max()} ms, the summary {row['start']}–{row['end']}"
+            )
         signs = np.sign(t[m])
         if not (signs == signs[0]).all() or signs[0] != np.sign(row["cluster_value"]):
             ep.die(f"cluster {k}: its t values do not share one sign matching the cluster value {row['cluster_value']}")
         if np.abs(t[m]).min() < threshold - 1e-3:
-            ep.die(f"cluster {k}: holds a sample below the cluster-forming threshold {threshold:.5f} "
-                   f"(smallest |t| {np.abs(t[m]).min():.5f})")
+            ep.die(
+                f"cluster {k}: holds a sample below the cluster-forming threshold {threshold:.5f} "
+                f"(smallest |t| {np.abs(t[m]).min():.5f})"
+            )
         for cond, key in ((cond_a, "mean_a"), (cond_b, "mean_b")):  # each side, so a shared offset is caught too
             mean = data[cond][:, m.T].mean()  # data: (subjects, n_t, n_ch), m: (n_ch, n_t)
             if abs(mean - row[key]) > 1e-3:

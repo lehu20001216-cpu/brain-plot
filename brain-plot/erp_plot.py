@@ -11,6 +11,7 @@ channel set, time grid, baseline, filter and reference); the loader stops on any
 the rules this script enforces are in references/spec.md and docs/rules.md (repository root). Outputs go to brain_plot_<data folder>/ next to
 the data folder (rules O1–O3).
 """
+
 import copy
 import hashlib
 import json
@@ -18,11 +19,14 @@ import os
 import re
 import shutil
 import sys
+import zipfile
 import provenance
+import safe_query
 import topo_uncertainty
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.transforms as mtransforms
@@ -39,11 +43,27 @@ if (_checkout / "brainplot" / "_slide_helpers.py").is_file() and str(_checkout) 
     sys.path.insert(0, str(_checkout))
 
 from brainplot import _slide_helpers
-from brainplot._slide_helpers import TOPO, common_sphere, interp_peak
-from brainplot._house import (ERP_BAND, ERP_CMAP, ERP_LINEWIDTH, ERP_POLARITY, ERP_WINDOW,
-                             ERP_WINDOW_V4, LANCET, LEGEND_KW, STYLE, cross_axes, curve_points,
-                             data_ylim, journal_l_axes, legend_room, nice_ticks, on_curve,
-                             path_points, x_ticks)
+from brainplot._slide_helpers import TOPO, common_sphere, interp_peak as interp_peak
+from brainplot._house import (
+    ERP_BAND,
+    ERP_CMAP,
+    ERP_LINEWIDTH,
+    ERP_POLARITY,
+    ERP_WINDOW,
+    ERP_WINDOW_V4,
+    LANCET,
+    LEGEND_KW,
+    STYLE,
+    cross_axes,
+    curve_points as curve_points,
+    data_ylim,
+    journal_l_axes,
+    legend_room,
+    nice_ticks as nice_ticks,
+    on_curve as on_curve,
+    path_points,
+    x_ticks as x_ticks,
+)
 from brainplot._render.topomap import draw_topomap
 from brainplot._render.waveform import draw_waveform_trace
 
@@ -52,10 +72,41 @@ CACHE_KEEP = 6  # most recently used caches kept in brain_plot_<data>/.cache/ (e
 FLAT_UV = 1e-6  # µV: a channel whose peak-to-peak range stays below this is flat (rule S10)
 MM = 1 / 25.4
 REQUIRED = {"data", "conditions"}
-OPTIONAL = {"claim", "key_comparison", "time_locked_to", "reference", "kind", "groups", "exclude", "query", "overlay", "ordered", "colors", "xlim_ms", "polarity", "width_mm",
-            "height_mm", "cmap", "stats_note", "group_by", "linestyles", "error", "components", "channels", "layout",
-            "flat_channels", "map_placement", "grid", "axes", "differences", "style", "uncertainty"} | {"slot", "deck_policy", "slide_in"}
+OPTIONAL = {
+    "claim",
+    "key_comparison",
+    "time_locked_to",
+    "reference",
+    "kind",
+    "groups",
+    "exclude",
+    "query",
+    "overlay",
+    "ordered",
+    "colors",
+    "xlim_ms",
+    "polarity",
+    "width_mm",
+    "height_mm",
+    "cmap",
+    "stats_note",
+    "group_by",
+    "linestyles",
+    "error",
+    "components",
+    "channels",
+    "layout",
+    "flat_channels",
+    "map_placement",
+    "grid",
+    "axes",
+    "differences",
+    "style",
+    "uncertainty",
+} | {"slot", "deck_policy", "slide_in"}
 COMPONENT_KEYS = {"name", "channels", "tmin_ms", "tmax_ms"}  # + optional window_source (caption only)
+
+
 def excluded(spec):
     """Caption text for spec exclude: a list of IDs, or {ID: reason} with the reason optional."""
     ex = spec["exclude"]
@@ -67,8 +118,10 @@ def die(msg):
 
 
 # ---------- colour checks (rules T7, MS7b) ----------
-CVD = {"deutan": [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]],
-       "protan": [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]]}
+CVD = {
+    "deutan": [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]],
+    "protan": [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+}
 MIN_DELTA_E = 10.0  # below this two categorical colours are hard to tell apart
 
 
@@ -93,12 +146,18 @@ def colour_check(colors, what, styles=None):
     so the script does not stop)."""
     cols = [matplotlib.colors.to_hex(c) for c in colors]
     sty = list(styles) if styles is not None else ["-"] * len(cols)
-    idx = [(i, j) for i in range(len(cols)) for j in range(i + 1, len(cols))
-           if not (cols[i] == cols[j] and sty[i] != sty[j])]
+    idx = [
+        (i, j)
+        for i in range(len(cols))
+        for j in range(i + 1, len(cols))
+        if not (cols[i] == cols[j] and sty[i] != sty[j])
+    ]
     out = {}
     for vision, m in [("normal", np.eye(3))] + list(CVD.items()):
         lab = [cielab(np.clip(np.array(m) @ linear_rgb(c), 0, 1)) for c in cols]
-        pairs = [(0.0 if cols[i] == cols[j] else float(np.linalg.norm(lab[i] - lab[j])), cols[i], cols[j]) for i, j in idx]
+        pairs = [
+            (0.0 if cols[i] == cols[j] else float(np.linalg.norm(lab[i] - lab[j])), cols[i], cols[j]) for i, j in idx
+        ]
         if not pairs:
             out[vision] = dict(min_delta_e=None, pair=None)
             continue
@@ -106,7 +165,9 @@ def colour_check(colors, what, styles=None):
         out[vision] = dict(min_delta_e=round(d, 1), pair=[a, b])
         if vision == "normal" and d < MIN_DELTA_E:
             same = " (same colour and line style)" if d == 0 else ""
-            print(f"WARNING: {what}: {a} and {b} are hard to tell apart for {vision} vision (ΔE {d:.1f}{same}; rule T7)")
+            print(
+                f"WARNING: {what}: {a} and {b} are hard to tell apart for {vision} vision (ΔE {d:.1f}{same}; rule T7)"
+            )
     return out
 
 
@@ -125,10 +186,13 @@ def drawn_texts(fig):
     for a in fig.axes:
         # Axes.texts excludes titles; Axes.title alone misses left/right.
         from matplotlib.text import Text
+
         out += [obj for obj in a.get_children() if isinstance(obj, Text)]
         out += [a.xaxis.label, a.yaxis.label]
-        for labels, locs, lim in ((a.get_xticklabels(), a.get_xticks(), a.get_xlim()),
-                                  (a.get_yticklabels(), a.get_yticks(), a.get_ylim())):
+        for labels, locs, lim in (
+            (a.get_xticklabels(), a.get_xticks(), a.get_xlim()),
+            (a.get_yticklabels(), a.get_yticks(), a.get_ylim()),
+        ):
             lo, hi = sorted(lim)
             out += [t for t, v in zip(labels, locs) if lo - 1e-9 <= v <= hi + 1e-9]
     for leg in fig.legends + [a.get_legend() for a in fig.axes if a.get_legend()]:
@@ -136,13 +200,12 @@ def drawn_texts(fig):
     return [t for t in out if t.get_visible() and t.get_text().strip()]
 
 
-
-
 def legible_over_lines(t):
     """A text drawn with a white halo or on an opaque white box stays readable where lines pass under it."""
     box = t.get_bbox_patch()
     return any(type(e).__name__ == "withStroke" for e in t.get_path_effects()) or (
-        box is not None and tuple(box.get_facecolor()) == (1.0, 1.0, 1.0, 1.0))
+        box is not None and tuple(box.get_facecolor()) == (1.0, 1.0, 1.0, 1.0)
+    )
 
 
 def renderer(fig):
@@ -158,6 +221,7 @@ def missing_glyphs(t):
     s = t.get_text()
     s = re.sub(r"(?<!\\)\$.*?(?<!\\)\$", "", s)
     from matplotlib.font_manager import findfont, get_font
+
     cmap = get_font(findfont(t.get_fontproperties())).get_charmap()
     return sorted({c for c in s if not c.isspace() and ord(c) not in cmap})
 
@@ -178,13 +242,17 @@ def layout_issues(fig):
         if b.x0 < -0.5 or b.y0 < -0.5 or b.x1 > W + 0.5 or b.y1 > H + 0.5:
             out.append(f"text outside the canvas: {t.get_text()!r}")
         if missing := missing_glyphs(t):
-            out.append(f"glyphs missing from the primary font (fallback may render them): {''.join(missing)!r} in {t.get_text()!r}")
+            out.append(
+                f"glyphs missing from the primary font (fallback may render them): {''.join(missing)!r} in {t.get_text()!r}"
+            )
     for i, (t0, b0) in enumerate(boxes):
-        for t1, b1 in boxes[i + 1:]:
+        for t1, b1 in boxes[i + 1 :]:
             if b0.overlaps(b1):
                 out.append(f"texts overlap: {t0.get_text()!r} × {t1.get_text()!r}")
-    legends = [(leg, leg.get_window_extent(R).shrunk(0.97, 0.97))
-               for leg in fig.legends + [a.get_legend() for a in fig.axes if a.get_legend()]]
+    legends = [
+        (leg, leg.get_window_extent(R).shrunk(0.97, 0.97))
+        for leg in fig.legends + [a.get_legend() for a in fig.axes if a.get_legend()]
+    ]
     for a in fig.axes:
         ab = a.get_window_extent(R)
         curves = [ln for ln in a.lines if ln.get_visible() and len(ln.get_xdata()) >= 3]
@@ -214,8 +282,10 @@ def layout_notes(fig):
     out = []
     big = [e for e in empty if e > 0.5]
     if big:
-        out.append(f"{len(big)} of {len(empty)} map cells are {round(100 * min(big))}–{round(100 * max(big))} % empty: "
-                   "check that the maps fill their area (rule L4)")
+        out.append(
+            f"{len(big)} of {len(empty)} map cells are {round(100 * min(big))}–{round(100 * max(big))} % empty: "
+            "check that the maps fill their area (rule L4)"
+        )
     w, h = fig.get_size_inches() * 25.4
     if w > 183.5:
         out.append(f"{w:.0f} mm wide: wider than a journal double column (183 mm), text prints small (SKILL.md Canvas)")
@@ -284,11 +354,20 @@ def check_spec(spec, allow_region=False):
     if "grid" in spec:
         g = spec["grid"]
         if spec.get("map_placement", "side") != "inset":
-            die("'grid' arranges the panels of map_placement 'inset' (rows × columns of condition keys, or of group "
-                "names with overlay 'conditions')")
-        if not (isinstance(g, list) and g and all(isinstance(r, list) and r and all(text(k) for k in r) for r in g)
-                and len({len(r) for r in g}) == 1 and len(sum(g, [])) == len(set(sum(g, [])))):
-            die("grid must be rows of equal length holding each panel key once, e.g. [[\"a\", \"b\", \"c\"], [\"d\", \"e\", \"f\"]]")
+            die(
+                "'grid' arranges the panels of map_placement 'inset' (rows × columns of condition keys, or of group "
+                "names with overlay 'conditions')"
+            )
+        if not (
+            isinstance(g, list)
+            and g
+            and all(isinstance(r, list) and r and all(text(k) for k in r) for r in g)
+            and len({len(r) for r in g}) == 1
+            and len(sum(g, [])) == len(set(sum(g, [])))
+        ):
+            die(
+                'grid must be rows of equal length holding each panel key once, e.g. [["a", "b", "c"], ["d", "e", "f"]]'
+            )
     if spec.get("polarity", ERP_POLARITY) not in ("positive_up", "negative_up"):
         die("polarity must be 'positive_up' or 'negative_up'")
     if not isinstance(spec["conditions"], dict) or not spec["conditions"]:
@@ -301,15 +380,23 @@ def check_spec(spec, allow_region=False):
             die("differences in plot belongs to kind 'combo' or 'topo'; explore uses its own difference maps")
         seen = set()
         for pair in differences:
-            if (not isinstance(pair, list) or len(pair) != 2 or pair[0] == pair[1]
-                    or not all(isinstance(c, str) and c in spec["conditions"] for c in pair)):
+            if (
+                not isinstance(pair, list)
+                or len(pair) != 2
+                or pair[0] == pair[1]
+                or not all(isinstance(c, str) and c in spec["conditions"] for c in pair)
+            ):
                 die('differences must list distinct condition pairs, e.g. [["NoGO", "GO"]]')
             if tuple(pair) in seen:
                 die("differences contains a repeated pair")
             seen.add(tuple(pair))
     ex = spec.get("exclude", {})
-    if not (isinstance(ex, list) and all(text(i) for i in ex)
-            or isinstance(ex, dict) and all(isinstance(r, str) for r in ex.values())):
+    if not (
+        isinstance(ex, list)
+        and all(text(i) for i in ex)
+        or isinstance(ex, dict)
+        and all(isinstance(r, str) for r in ex.values())
+    ):
         die("exclude must be a list of subject IDs or {subject_id: reason}")
     for k in ("claim", "key_comparison", "time_locked_to", "reference"):  # caption only; optional
         if k in spec and not text(spec[k]):
@@ -321,10 +408,15 @@ def check_spec(spec, allow_region=False):
         ch = spec.get("channels")
         rows = ch if spec.get("layout", "roi") == "grid" else [ch]
         if not (ch == "all" and spec.get("layout") == "single") and not (
-                isinstance(ch, list) and ch and all(isinstance(r, list) and r and all(text(x) for x in r) for r in rows)
-                and len(sum(rows, [])) == len(set(sum(rows, [])))):
-            die("kind 'erp' needs channels: a list of names (single/roi), rows of names (grid), or 'all' (single); "
-                "no repeats")
+            isinstance(ch, list)
+            and ch
+            and all(isinstance(r, list) and r and all(text(x) for x in r) for r in rows)
+            and len(sum(rows, [])) == len(set(sum(rows, [])))
+        ):
+            die(
+                "kind 'erp' needs channels: a list of names (single/roi), rows of names (grid), or 'all' (single); "
+                "no repeats"
+            )
         if spec.get("layout") == "grid" and spec.get("error", "none") == "sem":
             die("layout 'grid' draws no SEM band; use 'roi' or 'single' for error: 'sem'")
     elif "channels" in spec or "layout" in spec:
@@ -338,8 +430,9 @@ def check_spec(spec, allow_region=False):
     for c in spec.get("components", []):
         if not re.fullmatch(r"[A-Za-z0-9_\-]+", str(c.get("name", ""))):
             die(f"component name {c.get('name')!r}: use letters, digits, '_' or '-' (it becomes a file name)")
-        if not all(isinstance(x, (int, float)) and np.isfinite(x) for x in (c.get("tmin_ms"), c.get("tmax_ms"))) \
-                or not c.get("tmin_ms", 0) < c.get("tmax_ms", -1):
+        if not all(
+            isinstance(x, (int, float)) and np.isfinite(x) for x in (c.get("tmin_ms"), c.get("tmax_ms"))
+        ) or not c.get("tmin_ms", 0) < c.get("tmax_ms", -1):
             die(f"component {c.get('name')}: tmin_ms < tmax_ms, both finite numbers")
         if not lo <= c["tmin_ms"] or not c["tmax_ms"] <= hi:
             die(f"component {c.get('name')}: window must lie inside xlim_ms {lo, hi}")
@@ -354,7 +447,12 @@ def check_spec(spec, allow_region=False):
             if c.get("polarity") not in ("positive", "negative"):
                 die(f"component {c['name']}: polarity must be 'positive' or 'negative'")
             reg = c.get("region")
-            if not isinstance(reg, list) or not reg or len(set(reg)) != len(reg) or not all(isinstance(x, str) for x in reg):
+            if (
+                not isinstance(reg, list)
+                or not reg
+                or len(set(reg)) != len(reg)
+                or not all(isinstance(x, str) for x in reg)
+            ):
                 die(f"component {c['name']}: region must be a non-empty list of channel names without repeats")
         elif "channels" in c:
             need = COMPONENT_KEYS
@@ -362,7 +460,9 @@ def check_spec(spec, allow_region=False):
                 die(f"component {c.get('name')} needs exactly {sorted(need)} (+ optional window_source)")
             ch = c["channels"]
             if not isinstance(ch, list) or not ch or len(set(ch)) != len(ch) or not all(isinstance(x, str) for x in ch):
-                die(f"component {c['name']}: channels must be a non-empty list without repeats (repeats re-weight the ROI)")
+                die(
+                    f"component {c['name']}: channels must be a non-empty list without repeats (repeats re-weight the ROI)"
+                )
         elif allow_region:
             die(f"component {c.get('name')}: give 'channels' or 'region' + 'polarity'")
         else:
@@ -429,6 +529,7 @@ def eeglab_locking_types(f):
     """Per epoch of an EEGLAB `.set`, the event type at latency 0 (EEGLAB's time-locking event). MNE names an epoch
     holding several events `a/b` and its '/' tag matching then makes conditions overlap, so MNE's names are not used."""
     from pymatreader import read_mat
+
     m = read_mat(str(f))
     eeg = m["EEG"] if "EEG" in m else m
     epoch = eeg.get("epoch")
@@ -440,7 +541,9 @@ def eeglab_locking_types(f):
         lats = np.atleast_1d(np.asarray(lats, dtype=float))
         i = int(np.argmin(np.abs(lats)))
         if abs(lats[i]) > 1.0:
-            die(f"{f.name}: an epoch has no event at latency 0 (nearest {lats[i]:g} ms); the time-locking event is missing")
+            die(
+                f"{f.name}: an epoch has no event at latency 0 (nearest {lats[i]:g} ms); the time-locking event is missing"
+            )
         out.append(str(types[i]))
     return out
 
@@ -497,7 +600,9 @@ def split_layout(root, conds, groups=None):
                 slot[c] = f
     gaps = sorted(f"{g}/{i}" for g, ss in by.items() for i, fs in ss.items() if len(fs) != len(conds))
     if gaps:
-        die(f"subjects missing a condition file: {gaps} — every subject needs a file for each listed condition; groups are between-subject: for group × condition draw one figure per group (groups: [G])")
+        die(
+            f"subjects missing a condition file: {gaps} — every subject needs a file for each listed condition; groups are between-subject: for group × condition draw one figure per group (groups: [G])"
+        )
     return {g: [ss[i] for i in sorted(ss)] for g, ss in sorted(by.items())}
 
 
@@ -546,7 +651,9 @@ def select_files(spec):
     all_ids = [uid(f) for g in order for f in found[g]]
     dup = sorted({i for i in all_ids if all_ids.count(i) > 1})
     if dup:
-        die(f"subject IDs appear more than once: {dup} — groups are between-subject (each subject in one group); for group × condition draw one figure per group (groups: [G])")
+        die(
+            f"subject IDs appear more than once: {dup} — groups are between-subject (each subject in one group); for group × condition draw one figure per group (groups: [G])"
+        )
     if [i for i in excl if i not in all_ids]:
         die(f"excluded IDs not found: {[i for i in excl if i not in all_ids]}")
     groups = {g: [f for f in found[g] if uid(f) not in excl] for g in order}
@@ -556,8 +663,14 @@ def select_files(spec):
     if split and spec.get("groups"):
         # split layout read only the requested groups: rule O3 names the subset against every group folder on disk
         root = Path(spec["data"])
-        all_groups = sorted({d.name for c in spec["conditions"]
-                             for d in (root / c).iterdir() if d.is_dir() and any(d.glob("*-ave.fif"))})
+        all_groups = sorted(
+            {
+                d.name
+                for c in spec["conditions"]
+                for d in (root / c).iterdir()
+                if d.is_dir() and any(d.glob("*-ave.fif"))
+            }
+        )
     return groups, all_groups
 
 
@@ -596,24 +709,43 @@ def name_part(spec):
     styles, and figures of epoch sets locked to different events that share an output folder, never take each other's
     names (and never archive each other as versions)."""
     lock = spec.get("time_locked_to") and "time_locked_to" not in open_items(spec)
-    unc_part = topo_uncertainty.uncertainty_name_part(spec.get("uncertainty")) if isinstance(spec.get("uncertainty"), dict) else ""
+    unc_part = (
+        topo_uncertainty.uncertainty_name_part(spec.get("uncertainty"))
+        if isinstance(spec.get("uncertainty"), dict)
+        else ""
+    )
     axes_part = "_box" if spec.get("axes") == "box" else ""
     if spec.get("style") != "legacy" and spec.get("axes") == "cross":
         axes_part = "_cross"
-    return axes_part + ("_pos-up" if spec.get("polarity") == "positive_up" else "") + ("_lock-" + safe(spec["time_locked_to"]) if lock else "") + unc_part
+    return (
+        axes_part
+        + ("_pos-up" if spec.get("polarity") == "positive_up" else "")
+        + ("_lock-" + safe(spec["time_locked_to"]) if lock else "")
+        + unc_part
+    )
 
 
 def query_epochs(epochs, f, conditions, query):
-    """Epochs after `query`, with every condition still holding trials; else a stop naming the fix. (MNE raises a
-    KeyError, not an empty result, when a query or a condition matches nothing.)"""
+    """Epochs after `query`, with every condition still holding trials; else a stop naming the fix."""
     if query:
-        try:
-            epochs = epochs[query]
-        except KeyError:
-            die(f"{f.name}: query {query!r} leaves no trials; add this subject to 'exclude' or change the query")
+        if isinstance(query, str) and query in epochs.event_id:
+            try:
+                epochs = epochs[query]
+            except KeyError:
+                die(f"{f.name}: query {query!r} leaves no trials; add this subject to 'exclude' or change the query")
+        else:
+            safe_query.validate_query(query)
+            if epochs.metadata is None:
+                die(f"{f.name}: query {query!r} leaves no trials; add this subject to 'exclude' or change the query")
+            mask = safe_query.eval_query_mask(epochs.metadata, query)
+            if not mask.any():
+                die(f"{f.name}: query {query!r} leaves no trials; add this subject to 'exclude' or change the query")
+            epochs = epochs[mask.to_numpy(dtype=bool)]
     empty = [c for c in conditions if not (epochs.events[:, 2] == epochs.event_id.get(c, -1)).any()]
     if empty:
-        die(f"{f.name}: no trials left for {empty} (query={query!r}); add this subject to 'exclude' or change the query")
+        die(
+            f"{f.name}: no trials left for {empty} (query={query!r}); add this subject to 'exclude' or change the query"
+        )
     return epochs
 
 
@@ -653,14 +785,22 @@ def contract(ev, eeglab=False):
     info = ev.info
     locs = np.round(np.array([ch["loc"][:3] for ch in info["chs"]]), 5)
     dig = np.round(np.array([d["r"] for d in info["dig"] or []]).reshape(-1, 3), 5)
-    return dict(ch_names=list(info.ch_names), types=sorted(set(ev.get_channel_types())), sfreq=info["sfreq"],
-                units=sorted({int(ch["unit"]) for ch in info["chs"]}), coord_frames=sorted({int(ch["coord_frame"]) for ch in info["chs"]}),
-                baseline=None if (eeglab or ev.baseline is None) else [round(b, 4) for b in ev.baseline],
-                filter=None if eeglab else [info["highpass"], info["lowpass"]], custom_ref=bool(info["custom_ref_applied"]),
-                projs_unapplied=[p["desc"] for p in info["projs"] if not p["active"]],
-                n_times=len(ev.times), t0=round(float(ev.times[0]), 6),
-                locs=hashlib.md5(locs.tobytes()).hexdigest(), locs_finite=bool(np.isfinite(locs).all() and locs.any()),
-                dig=hashlib.md5(dig.tobytes()).hexdigest())
+    return dict(
+        ch_names=list(info.ch_names),
+        types=sorted(set(ev.get_channel_types())),
+        sfreq=info["sfreq"],
+        units=sorted({int(ch["unit"]) for ch in info["chs"]}),
+        coord_frames=sorted({int(ch["coord_frame"]) for ch in info["chs"]}),
+        baseline=None if (eeglab or ev.baseline is None) else [round(b, 4) for b in ev.baseline],
+        filter=None if eeglab else [info["highpass"], info["lowpass"]],
+        custom_ref=bool(info["custom_ref_applied"]),
+        projs_unapplied=[p["desc"] for p in info["projs"] if not p["active"]],
+        n_times=len(ev.times),
+        t0=round(float(ev.times[0]), 6),
+        locs=hashlib.md5(locs.tobytes()).hexdigest(),
+        locs_finite=bool(np.isfinite(locs).all() and locs.any()),
+        dig=hashlib.md5(dig.tobytes()).hexdigest(),
+    )
 
 
 def check_contract(label, k, ref, ref_label):
@@ -695,7 +835,9 @@ def file_stamp(f):
 
 def input_proof(spec):
     """Validate tracked spec inputs and capture the producer code for a receipt."""
-    proof = provenance.capture([Path(__file__), Path(topo_uncertainty.__file__), Path(provenance.__file__), Path(_slide_helpers.__file__)])
+    proof = provenance.capture(
+        [Path(__file__), Path(topo_uncertainty.__file__), Path(provenance.__file__), Path(_slide_helpers.__file__)]
+    )
     if hasattr(spec, "source_path"):
         if provenance.digest(spec.source_path) != spec.source_sha256:
             die("spec changed after reading; reload it before drawing")
@@ -721,14 +863,18 @@ def load(spec):
     cache = out_root(spec) / ".cache" / (hashlib.md5(key.encode()).hexdigest() + ".npz")
     if cache.exists():
         cache.touch()  # most recently used: kept by prune_cache()
-        z = np.load(cache, allow_pickle=True)
-        meta = json.loads(str(z["meta"]))
-        info = read_info_any(files[0])
-        if list(info.ch_names) == meta["contract"]["ch_names"]:
-            data = {g: z[g] for g in groups}
-            meta["provenance_inputs"] = proof
-            flat_check(spec, data, info.ch_names, meta)  # also on cached data: flat_channels may have changed
-            return data, z["times"], info, meta
+        try:
+            with np.load(cache, allow_pickle=False) as z:
+                meta = json.loads(str(z["meta"]))
+                info = read_info_any(files[0])
+                if list(info.ch_names) == meta["contract"]["ch_names"]:
+                    data = {g: z[g] for g in groups}
+                    times = z["times"]
+                    meta["provenance_inputs"] = proof
+                    flat_check(spec, data, info.ch_names, meta)  # also on cached data: flat_channels may have changed
+                    return data, times, info, meta
+        except (ValueError, KeyError, OSError, EOFError, zipfile.BadZipFile, json.JSONDecodeError):
+            pass
     data, nave, ids, ref = {}, {}, {}, None
     for g, fs in groups.items():
         arrs, counts = [], []
@@ -737,7 +883,9 @@ def load(spec):
             evs, n = read_conditions(u, conds, spec.get("query"))
             for c, ev in zip(conds, evs):
                 if ev.info["bads"]:
-                    die(f"{f.name} [{c}]: bad channels {ev.info['bads']} are still marked; resolve them before plotting")
+                    die(
+                        f"{f.name} [{c}]: bad channels {ev.info['bads']} are still marked; resolve them before plotting"
+                    )
                 k = contract(ev, eeglab=f.suffix.lower() == ".set")
                 if ref is None:
                     ref, ref_file, times, info = k, f.name, ev.times, ev.info
@@ -749,8 +897,15 @@ def load(spec):
             counts.append(n)
         data[g], nave[g], ids[g] = np.array(arrs), [list(map(int, c)) for c in counts], [uid(f) for f in fs]
         print(f"loaded {g}: {len(fs)} subjects")
-    meta = dict(contract=ref, nave=nave, ids=ids, inputs=stamp, loader_version=LOADER_VERSION, groups_all=groups_all,
-                conditions_all=available_conditions(spec, next(iter(groups.values()))[0]))
+    meta = dict(
+        contract=ref,
+        nave=nave,
+        ids=ids,
+        inputs=stamp,
+        loader_version=LOADER_VERSION,
+        groups_all=groups_all,
+        conditions_all=available_conditions(spec, next(iter(groups.values()))[0]),
+    )
     flat_check(spec, data, info.ch_names, meta)
     cache.parent.mkdir(parents=True, exist_ok=True)
     np.savez(cache, times=times, meta=json.dumps(meta), **data)
@@ -770,7 +925,9 @@ def prune_cache_dirs(root, current):
     """Rule O1 for per-parameter cache folders (TFR, source): mark `current` as just used, keep the CACHE_KEEP
     most recently used folders, delete the rest (rebuilt when needed)."""
     os.utime(current)
-    for d in sorted([p for p in root.iterdir() if p.is_dir()], key=lambda p: p.stat().st_mtime_ns, reverse=True)[CACHE_KEEP:]:
+    for d in sorted([p for p in root.iterdir() if p.is_dir()], key=lambda p: p.stat().st_mtime_ns, reverse=True)[
+        CACHE_KEEP:
+    ]:
         if d != current:
             shutil.rmtree(d, ignore_errors=True)
 
@@ -787,8 +944,10 @@ def flat_check(spec, data, ch_names, meta):
         for s, c, ch in zip(*np.nonzero(flat)):
             if ch_names[ch] not in allowed:
                 bad = [ch_names[i] for i in np.flatnonzero(flat[s, c]) if ch_names[i] not in allowed]
-                die(f"{meta['ids'][g][s]} [{conds[c]}]: channels {bad} are flat (constant over the whole epoch); fix "
-                    "them upstream (e.g. interpolate), or list them in flat_channels if they are the reference electrode")
+                die(
+                    f"{meta['ids'][g][s]} [{conds[c]}]: channels {bad} are flat (constant over the whole epoch); fix "
+                    "them upstream (e.g. interpolate), or list them in flat_channels if they are the reference electrode"
+                )
 
 
 # ---------- inspect / windows ----------
@@ -804,7 +963,9 @@ def discover(data_dir):
     conds = sorted(d.name for d in root.iterdir() if d.is_dir() and any(d.glob("*/*-ave.fif")))
     if conds:
         return split_layout(root, conds)
-    die(f"no *-epo.fif or *-ave.fif (or EEGLAB *.set epochs) in {root}, its group sub-folders, or <condition>/<group>/ folders")
+    die(
+        f"no *-epo.fif or *-ave.fif (or EEGLAB *.set epochs) in {root}, its group sub-folders, or <condition>/<group>/ folders"
+    )
 
 
 def inspect(data_dir):
@@ -840,12 +1001,15 @@ def inspect(data_dir):
     if f0.suffix.lower() == ".set":
         out["filter_hz"] = None
         out["baseline"] = None
-        out["note"] = "EEGLAB .set stores neither the baseline nor the filter settings; conditions are the time-locking event types"
+        out["note"] = (
+            "EEGLAB .set stores neither the baseline nor the filter settings; conditions are the time-locking event types"
+        )
     out["custom_reference_applied"] = bool(info["custom_ref_applied"])
     out["bads"] = info["bads"]
     if md is not None:
-        out["metadata"] = {c: (sorted(md[c].dropna().unique().tolist()) if md[c].nunique() <= 6 else "continuous")
-                           for c in md.columns}
+        out["metadata"] = {
+            c: (sorted(md[c].dropna().unique().tolist()) if md[c].nunique() <= 6 else "continuous") for c in md.columns
+        }
     print(json.dumps(out, indent=1, ensure_ascii=False, default=str))
 
 
@@ -883,15 +1047,17 @@ def windows(spec):
             peak_channel = c["region"][ch_rel_idx]
             peak_t = float(t[t_rel_idx])
 
-            print(f"\n{c['name']} · region {', '.join(c['region'])} ({c['polarity']}) · search {c['tmin_ms']}–{c['tmax_ms']} ms "
-                  f"(all {sum(len(d) for d in data.values())} subjects, all conditions, equal weights)")
+            print(
+                f"\n{c['name']} · region {', '.join(c['region'])} ({c['polarity']}) · search {c['tmin_ms']}–{c['tmax_ms']} ms "
+                f"(all {sum(len(d) for d in data.values())} subjects, all conditions, equal weights)"
+            )
 
             ch_full_idx = info.ch_names.index(peak_channel)
             y_full = sign * allsub[ch_full_idx]
             sel_indices = np.where(sel)[0]
             full_peak_idx = int(sel_indices[t_rel_idx])
 
-            is_edge = (t_rel_idx == 0 or t_rel_idx == len(t) - 1)
+            is_edge = t_rel_idx == 0 or t_rel_idx == len(t) - 1
             pks, _ = find_peaks(y_full)
 
             if is_edge or (full_peak_idx not in pks):
@@ -909,37 +1075,51 @@ def windows(spec):
             # minus its prominence), is >= 80 % of the peak's prominence; the peak channel is always included
             prom = float(peak_prominences(y_full, [full_peak_idx])[0][0])
             base = sign * peak_val - prom
-            roi = [ch for ch in c["region"] if sign * allsub[info.ch_names.index(ch), full_peak_idx] - base >= 0.8 * prom]
+            roi = [
+                ch for ch in c["region"] if sign * allsub[info.ch_names.index(ch), full_peak_idx] - base >= 0.8 * prom
+            ]
 
             # GFP (std over all channels) peak latency inside the range
             gfp = allsub[:, sel].std(axis=0)
             gfp_peak_t = float(t[np.argmax(gfp)])
 
-            print(f"  peak channel {peak_channel}, latency {peak_t:.0f} ms, amplitude {peak_val:.2f} µV   FWHP {win_tmin:.0f}–{win_tmax:.0f} ms")
-            print(f"  ROI ({len(roi)} channels, >= 80 % of the peak's prominence {prom:.2f} µV above its base): {', '.join(roi)}")
+            print(
+                f"  peak channel {peak_channel}, latency {peak_t:.0f} ms, amplitude {peak_val:.2f} µV   FWHP {win_tmin:.0f}–{win_tmax:.0f} ms"
+            )
+            print(
+                f"  ROI ({len(roi)} channels, >= 80 % of the peak's prominence {prom:.2f} µV above its base): {', '.join(roi)}"
+            )
             print(f"  GFP peak: {gfp_peak_t:.0f} ms")
             if abs(gfp_peak_t - peak_t) > 50:
-                print(f"WARNING: {c['name']}: GFP peak ({gfp_peak_t:.0f} ms) is more than 50 ms from channel peak ({peak_t:.0f} ms)")
+                print(
+                    f"WARNING: {c['name']}: GFP peak ({gfp_peak_t:.0f} ms) is more than 50 ms from channel peak ({peak_t:.0f} ms)"
+                )
 
-            win_list.append({
-                "name": c["name"],
-                "tmin_ms": int(win_tmin),
-                "tmax_ms": int(win_tmax),
-                "peak_ms": int(round(peak_t)),
-                "peak_channel": peak_channel,
-                "roi": roi,
-            })
+            win_list.append(
+                {
+                    "name": c["name"],
+                    "tmin_ms": int(win_tmin),
+                    "tmax_ms": int(win_tmax),
+                    "peak_ms": int(round(peak_t)),
+                    "peak_channel": peak_channel,
+                    "roi": roi,
+                }
+            )
         elif "channels" in c:
             sel = (ms >= c["tmin_ms"]) & (ms <= c["tmax_ms"])
             y, t = allsub[[info.ch_names.index(ch) for ch in c["channels"]]].mean(0)[sel], ms[sel]
-            print(f"\n{c['name']} · {', '.join(c['channels'])} · search {c['tmin_ms']}–{c['tmax_ms']} ms "
-                  f"(all {sum(len(d) for d in data.values())} subjects, all conditions, equal weights)")
+            print(
+                f"\n{c['name']} · {', '.join(c['channels'])} · search {c['tmin_ms']}–{c['tmax_ms']} ms "
+                f"(all {sum(len(d) for d in data.values())} subjects, all conditions, equal weights)"
+            )
             for sign, lab in ((1, "positive"), (-1, "negative")):
                 pk, _ = find_peaks(sign * y, prominence=0.1 * np.ptp(y))
                 if len(pk):
                     _, _, a, b = peak_widths(sign * y, pk, rel_height=0.5)
                     for p, lo, hi in zip(pk, a, b):
-                        print(f"  {lab:8s} peak {t[p]:5.0f} ms {y[p]:7.2f} µV   FWHP {t[int(lo)]:.0f}–{t[int(np.ceil(hi))]:.0f} ms")
+                        print(
+                            f"  {lab:8s} peak {t[p]:5.0f} ms {y[p]:7.2f} µV   FWHP {t[int(lo)]:.0f}–{t[int(np.ceil(hi))]:.0f} ms"
+                        )
         else:
             die(f"component {c.get('name')}: give 'channels' or 'region' + 'polarity'")
 
@@ -959,13 +1139,17 @@ def colors_for(n, ordered):
 
 def letter(ax, i, x=-0.02, y=None, legacy=False):
     """Panel letter; lowercase bold 8 pt (same in v3.1.0 and v4.0.0)."""
-    ax.annotate("abcdefghijklmnopqrstuvwxyz"[i % 26], (x, 1.0 if y is None else y), xycoords="axes fraction",
-                xytext=(0, 15 if y is None else 0), textcoords="offset points",
-                fontsize=8, fontweight="bold", va="bottom", ha="right")
-
-
-
-
+    ax.annotate(
+        "abcdefghijklmnopqrstuvwxyz"[i % 26],
+        (x, 1.0 if y is None else y),
+        xycoords="axes fraction",
+        xytext=(0, 15 if y is None else 0),
+        textcoords="offset points",
+        fontsize=8,
+        fontweight="bold",
+        va="bottom",
+        ha="right",
+    )
 
 
 def sample_mask(ms, lo, hi):
@@ -980,14 +1164,6 @@ def line_stats(x, idx, t, w):
     roi = x[:, idx].mean(1)[:, t]
     sem = roi.std(0, ddof=1) / np.sqrt(len(roi)) if len(roi) > 1 else None
     return roi.mean(0), sem, x[:, :, w].mean(axis=(0, 2))
-
-
-
-
-
-
-
-
 
 
 def box_axes(ax, fig, lo, hi, ylim, negative_up, *, show_xlabel=True):
@@ -1037,8 +1213,9 @@ def slide_setup(spec, min_pt):
         source = (str(path), hashlib.sha256(original).hexdigest())
     else:
         die("slide mode needs slot + deck_policy, or slide_in [w, h] in inches")
-    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v) and v > 0
-               for v in (w, h, floor)):
+    if not all(
+        isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v) and v > 0 for v in (w, h, floor)
+    ):
         die("slide sizes and deck_policy fonts.min_fig_pt must be finite positive numbers")
     s = floor / min_pt
     slide = dict(scale=s, size_in=[w, h], floor_pt=floor, drawn_mm=[w * 25.4 / s, h * 25.4 / s])
@@ -1060,11 +1237,14 @@ def save_figure(fig, out, slide=None, dpi=600):
         fig.savefig(f"{out}.svg")
         return
     from PIL import Image
+
     s = slide["scale"]
     sizes = [t.get_fontsize() for t in fig.findobj(matplotlib.text.Text) if t.get_visible() and t.get_text().strip()]
     if sizes and min(sizes) * s < slide["floor_pt"] - 1e-6:
-        die(f"slide text {min(sizes) * s:.1f} pt < floor {slide['floor_pt']:g} pt: lower the module's SLIDE_MIN_PT "
-            f"to {min(sizes):g}")
+        die(
+            f"slide text {min(sizes) * s:.1f} pt < floor {slide['floor_pt']:g} pt: lower the module's SLIDE_MIN_PT "
+            f"to {min(sizes):g}"
+        )
     slide["min_text_pt"] = min(sizes) * s if sizes else None
     fig.savefig(f"{out}.png", dpi=dpi * s)
     with Image.open(f"{out}.png") as im:
@@ -1074,18 +1254,10 @@ def save_figure(fig, out, slide=None, dpi=600):
     svg = Path(f"{out}.svg").read_text(encoding="utf8")
     root = re.search(r"<svg\b[^>]*>", svg)
     head = re.sub(r'\b(width|height)="([\d.]+)pt"', lambda m: f'{m[1]}="{float(m[2]) * s:.4f}pt"', root[0])
-    Path(f"{out}.svg").write_text(svg[:root.start()] + head + svg[root.end():], encoding="utf8")
+    Path(f"{out}.svg").write_text(svg[: root.start()] + head + svg[root.end() :], encoding="utf8")
 
 
 GAP_MM, CBAR_MM, CBAR_PAD_MM = 8.0, 4.0, 4.0  # rule L4: waveform-map gap, colour bar width and its spacer
-
-
-
-
-
-
-
-
 
 
 def line_styles(spec, n):
@@ -1157,12 +1329,20 @@ def canvas(spec, n, n_lines, gap=GAP_MM, maps=True):
     is_legacy = spec.get("style") == "legacy"
     is_box = effective_axes(spec) == "box"
     if wave_panel_mm(H, n, is_box, legacy=is_legacy) < MIN_WAVE_MM:
-        need = next((h for h in range(int(H) + 1, 1001) if wave_panel_mm(h, n, is_box, legacy=is_legacy) >= MIN_WAVE_MM), None)
+        need = next(
+            (h for h in range(int(H) + 1, 1001) if wave_panel_mm(h, n, is_box, legacy=is_legacy) >= MIN_WAVE_MM), None
+        )
         other = "conditions" if spec.get("overlay", "groups") == "groups" else "groups"
-        die(f"{n} stacked waveform panels would be {wave_panel_mm(H, n, is_box, legacy=is_legacy):.0f} mm tall each; at least {MIN_WAVE_MM:g} mm "
+        die(
+            f"{n} stacked waveform panels would be {wave_panel_mm(H, n, is_box, legacy=is_legacy):.0f} mm tall each; at least {MIN_WAVE_MM:g} mm "
             f"keep ticks and labels legible (rule L3): use height_mm {need} or more at width_mm {W:g}"
-            + (f", or overlay '{other}' ({n_lines} panel{'s' * (n_lines > 1)})"
-               if n_lines < n and wave_panel_mm(H, n_lines, is_box, legacy=is_legacy) >= MIN_WAVE_MM else "") + ", or fewer panels")
+            + (
+                f", or overlay '{other}' ({n_lines} panel{'s' * (n_lines > 1)})"
+                if n_lines < n and wave_panel_mm(H, n_lines, is_box, legacy=is_legacy) >= MIN_WAVE_MM
+                else ""
+            )
+            + ", or fewer panels"
+        )
     fig = plt.figure(figsize=(W * MM, H * MM))
     tiny = 1e-3  # kind "erp": the map and colour-bar columns collapse to nothing
     pad, bar = (CBAR_PAD_MM, CBAR_MM) if maps else (tiny, tiny)
@@ -1173,13 +1353,30 @@ def canvas(spec, n, n_lines, gap=GAP_MM, maps=True):
     usable = W - left_m - right_m - gap - pad - bar  # side margins
     nrow_t, ncol_t = topo_grid(n_lines)
     cols = ncol_t + 0.02 * (ncol_t - 1)  # columns + the subgrid's wspace 0.02 in draw()
-    head = min((wave_panel_mm(H, n, is_box, legacy=is_legacy) - (nrow_t - 1) * MAP_GAP_MM) / nrow_t,  # rows fill the panel height
-               SIDE_HEAD_MAX_MM, SIDE_MAP_SHARE * usable / cols)
+    head = min(
+        (wave_panel_mm(H, n, is_box, legacy=is_legacy) - (nrow_t - 1) * MAP_GAP_MM)
+        / nrow_t,  # rows fill the panel height
+        SIDE_HEAD_MAX_MM,
+        SIDE_MAP_SHARE * usable / cols,
+    )
     topo_mm = head * cols if maps else tiny
-    avail, need = H - top_m - bot_m, (18.0 if is_box else 13.0) if is_legacy else 11.0  # facet label + ROI title + letter need 13 mm (18 mm in box mode)
+    avail, need = (
+        H - top_m - bot_m,
+        (18.0 if is_box else 13.0) if is_legacy else 11.0,
+    )  # facet label + ROI title + letter need 13 mm (18 mm in box mode)
     hspace = 0.55 if n < 2 or 0.55 * avail / (n + 0.55 * (n - 1)) >= need else need / ((avail - (n - 1) * need) / n)
-    gs = GridSpec(n, 5, figure=fig, width_ratios=[usable - topo_mm, gap, topo_mm, pad, bar],
-                  hspace=hspace, wspace=0, left=left_m / W, right=1 - right_m / W, top=1 - top_m / H, bottom=bot_m / H)
+    gs = GridSpec(
+        n,
+        5,
+        figure=fig,
+        width_ratios=[usable - topo_mm, gap, topo_mm, pad, bar],
+        hspace=hspace,
+        wspace=0,
+        left=left_m / W,
+        right=1 - right_m / W,
+        top=1 - top_m / H,
+        bottom=bot_m / H,
+    )
     return fig, gs
 
 
@@ -1189,7 +1386,9 @@ def single_panel_corner(firsts, ylims, windows, x, lo, hi, size):
     rooms = [legend_room(f, x, lo, hi, y, size[0], w, size[2]) for f, y, w in zip(firsts, ylims, windows)]
     high, low = min(r[0] for r in rooms), min(r[1] for r in rooms)
     if max(high, low) == -np.inf:
-        die("one waveform panel: a gray band reaches into the legend's strip at the right; add a panel or change xlim_ms")
+        die(
+            "one waveform panel: a gray band reaches into the legend's strip at the right; add a panel or change xlim_ms"
+        )
     return "high" if high >= low else "low"
 
 
@@ -1199,7 +1398,9 @@ def obstacles_of(fig):
     R = fig.canvas.get_renderer()
     boxes = [t.get_window_extent(R) for t in fig.texts if t.get_text()]
     for a in fig.axes:
-        boxes.append(a.get_tightbbox(R) if a.xaxis.label.get_text() else a.get_window_extent(R))  # box axes: labels outside
+        boxes.append(
+            a.get_tightbbox(R) if a.xaxis.label.get_text() else a.get_window_extent(R)
+        )  # box axes: labels outside
         boxes += [t.get_window_extent(R) for t in a.texts + [a.title] if t.get_visible() and t.get_text()]
     return boxes
 
@@ -1208,7 +1409,9 @@ def obstacles_of(fig):
 INSET_MAX_MM, INSET_MIN_MM, INSET_MAX_SHARE = 30.0, 7.0, 0.27  # map side: at most this share of the panel width
 INSET_LABEL_MM, INSET_COL_GAP_MM = 2.2, 1.0  # line name under a map; between maps
 INSET_SHARE_W, INSET_SHARE_H = 0.72, 0.7  # the block takes at most this share of the panel's width and height
-INSET_FIG_BAR_MM = 8.0  # right edge of the figure: the one colour bar shared by every map (scale is shared) + tick labels
+INSET_FIG_BAR_MM = (
+    8.0  # right edge of the figure: the one colour bar shared by every map (scale is shared) + tick labels
+)
 INSET_RES_MM = 0.5  # raster of the free-space search
 INSET_CLEAR_MM = 0.8  # clearance kept between the block and every obstacle
 INSET_GROWTH = 2.0  # the y-range may grow to this multiple of the data range to make room; beyond that, no room
@@ -1225,7 +1428,7 @@ def inset_rows(spec, keys):
     n = len(keys)
     nrow = 1 if n <= 3 else 2 if n <= 8 else 3
     ncol = int(np.ceil(n / nrow))
-    return [keys[i:i + ncol] for i in range(0, n, ncol)]
+    return [keys[i : i + ncol] for i in range(0, n, ncol)]
 
 
 def inset_shape(n_lines):
@@ -1239,8 +1442,7 @@ def inset_group(s, shape, tw=0.0):
     """(width, height) in mm of the block: maps of side s in shape = (rows, columns), each with its label under it;
     tw = the widest map label, which can widen the columns."""
     nrow, ncol = shape
-    return (ncol * max(s, tw) + (ncol - 1) * INSET_COL_GAP_MM,
-            nrow * s + (nrow - 1) * MAP_GAP_MM + INSET_LABEL_MM)
+    return (ncol * max(s, tw) + (ncol - 1) * INSET_COL_GAP_MM, nrow * s + (nrow - 1) * MAP_GAP_MM + INSET_LABEL_MM)
 
 
 def inset_top(shape, pw, ph, tw=0.0):
@@ -1251,8 +1453,12 @@ def inset_top(shape, pw, ph, tw=0.0):
     col = (INSET_SHARE_W * pw - (ncol - 1) * INSET_COL_GAP_MM) / ncol
     if col < tw:
         return 0.0
-    return min(INSET_MAX_MM, max(INSET_MIN_MM, INSET_MAX_SHARE * pw), col,
-               (INSET_SHARE_H * ph - INSET_LABEL_MM - (nrow - 1) * MAP_GAP_MM) / nrow)
+    return min(
+        INSET_MAX_MM,
+        max(INSET_MIN_MM, INSET_MAX_SHARE * pw),
+        col,
+        (INSET_SHARE_H * ph - INSET_LABEL_MM - (nrow - 1) * MAP_GAP_MM) / nrow,
+    )
 
 
 def inset_min_block(n_lines, pw, tw=0.0):
@@ -1264,8 +1470,10 @@ def inset_min_block(n_lines, pw, tw=0.0):
 def text_widths_mm(texts, size):
     """Widths (mm) of texts at `size` pt in the figure font, measured on a throwaway figure."""
     tmp = plt.figure()
-    out = [tmp.text(0, 0, x, fontsize=size).get_window_extent(tmp.canvas.get_renderer()).width * 25.4 / tmp.dpi
-           for x in texts]
+    out = [
+        tmp.text(0, 0, x, fontsize=size).get_window_extent(tmp.canvas.get_renderer()).width * 25.4 / tmp.dpi
+        for x in texts
+    ]
     plt.close(tmp)
     return out
 
@@ -1277,7 +1485,6 @@ def inset_geometry(spec, rows, labels, tier=0):
     n_lines = len(labels)
     tw = max(text_widths_mm(labels, 5))
     W = spec.get("width_mm", 180)
-    is_legacy = spec.get("style") == "legacy"
     is_box = effective_axes(spec) == "box"
     gx, gy, mx = INSET_SPACING[tier]
     if is_box:
@@ -1287,11 +1494,21 @@ def inset_geometry(spec, rows, labels, tier=0):
     R, C = len(rows), max(len(r) for r in rows)
     top, bottom = 9.0, 10.5 + 3.6 * int(np.ceil(n_lines / 4)) + (5.0 if is_box else 0.0)
     pw = (W - 2 * mx - INSET_FIG_BAR_MM - (C - 1) * gx) / C
-    block = inset_min_block(n_lines, pw, tw)  # curves keep ~60 % of the panel height: it holds the block and its margins
+    block = inset_min_block(
+        n_lines, pw, tw
+    )  # curves keep ~60 % of the panel height: it holds the block and its margins
     ph = max(pw / INSET_ASPECT, (block + 3.2) / 0.38, 1.05 * block / INSET_SHARE_H)
     H = spec.get("height_mm") or (top + bottom + R * ph + (R - 1) * gy)
     ph = (H - top - bottom - (R - 1) * gy) / R
-    return (W, H, pw, ph, [mx + c * (pw + gx) for c in range(C)], [H - top - (r + 1) * ph - r * gy for r in range(R)], tw)
+    return (
+        W,
+        H,
+        pw,
+        ph,
+        [mx + c * (pw + gx) for c in range(C)],
+        [H - top - (r + 1) * ph - r * gy for r in range(R)],
+        tw,
+    )
 
 
 def inset_obstacles(pw, ph, x, series, lo, hi, ylim, negative_up, box=False):
@@ -1309,6 +1526,7 @@ def inset_obstacles(pw, ph, x, series, lo, hi, ylim, negative_up, box=False):
     def to_mm(v):  # µV → mm above the panel's bottom edge
         f = (np.asarray(v) - ylim[0]) / span
         return (1 - f if negative_up else f) * ph
+
     a = to_mm(np.min([np.interp(xd, x, m - e) for m, e in series], axis=0))
     b = to_mm(np.max([np.interp(xd, x, m + e) for m, e in series], axis=0))
     low, high = np.minimum(a, b), np.maximum(a, b)
@@ -1323,12 +1541,16 @@ def inset_obstacles(pw, ph, x, series, lo, hi, ylim, negative_up, box=False):
         x0 = x_of(0.0)
         occ[np.abs(xm - x0) <= INSET_CLEAR_MM, :] = True  # 0-ms line
     else:
-        step = 200 if hi - lo >= 600 else 100 if hi - lo >= 300 else 50  # the tick steps of cross_axes (before any doubling)
+        step = (
+            200 if hi - lo >= 600 else 100 if hi - lo >= 300 else 50
+        )  # the tick steps of cross_axes (before any doubling)
         near_tick = np.zeros(nx, bool)
         for v in np.arange(np.ceil(lo / step) * step, hi + 1e-9, step):
             if v != 0:
                 near_tick |= np.abs(xm - x_of(v)) <= 3.6
-        pad = INSET_CLEAR_MM + np.where(near_tick & (low <= y0) & (high >= y0), 3.2, 0.0)  # a label past lines on both sides
+        pad = INSET_CLEAR_MM + np.where(
+            near_tick & (low <= y0) & (high >= y0), 3.2, 0.0
+        )  # a label past lines on both sides
         low, high = minimum_filter1d(low - pad, k), maximum_filter1d(high + pad, k)
         occ = (ym[None, :] >= low[:, None]) & (ym[None, :] <= high[:, None])
         occ |= (np.abs(ym - y0) <= 3.4)[None, :]  # x-axis and its labels
@@ -1350,8 +1572,12 @@ def inset_slot(occ, pw, ph, gw, gh):
     I, J = np.meshgrid(np.arange(m, nx - wi - m + 1), np.arange(m, ny - hi_ - m + 1), indexing="ij")
     if I.size == 0:
         return None
-    x0, y0, x1, y1 = (np.clip(I - c, 0, nx), np.clip(J - c, 0, ny), np.clip(I + wi + c, 0, nx),
-                      np.clip(J + hi_ + c, 0, ny))
+    x0, y0, x1, y1 = (
+        np.clip(I - c, 0, nx),
+        np.clip(J - c, 0, ny),
+        np.clip(I + wi + c, 0, nx),
+        np.clip(J + hi_ + c, 0, ny),
+    )
     free = (ii[x1, y1] - ii[x0, y1] - ii[x1, y0] + ii[x0, y0]) == 0
     if not free.any():
         return None
@@ -1366,10 +1592,13 @@ def inset_plan(comp, p, lines, stats, ms_t, lo, hi, negative_up, pw, ph, lay, tw
     place while the block needs room, up to span `cap` (None: not at all). With `side` the maps have exactly that
     size, otherwise the largest that fits (down to INSET_MIN_MM). Returns (side_mm, (x0, y0) mm from the panel's
     lower-left corner)."""
-    ser = [stats[p, l] if stats[p, l][1] is not None else (stats[p, l][0], np.zeros_like(stats[p, l][0]))
-           for l, _ in lines]
+    ser = [
+        stats[p, l] if stats[p, l][1] is not None else (stats[p, l][0], np.zeros_like(stats[p, l][0])) for l, _ in lines
+    ]
     sizes = [side] if side else list(np.arange(np.floor(2 * inset_top(lay, pw, ph, tw)) / 2, INSET_MIN_MM - 1e-9, -0.5))
-    for sz in sizes:  # largest first; each size may grow the y-range up to `cap` (user, 2026-09-30: maps as big as possible)
+    for (
+        sz
+    ) in sizes:  # largest first; each size may grow the y-range up to `cap` (user, 2026-09-30: maps as big as possible)
         yl = list(ylim)
         for _ in range(30):
             occ = inset_obstacles(pw, ph, ms_t, ser, lo, hi, yl, negative_up, box=box)
@@ -1412,7 +1641,6 @@ def inset_fit(spec, comp, rows, keys, labels, lines, stats, ms_t, lo, hi, negati
     (up to 4).
     Returns (geo, shared) with shared = ylim, side, layout, spacing tier; stops with the fixes if nothing fits."""
     tried, lay = [], inset_shape(len(lines))
-    is_legacy = spec.get("style") == "legacy"
     is_box = effective_axes(spec) == "box"
     for tier in range(len(INSET_SPACING)):
         geo = inset_geometry(spec, rows, labels, tier)
@@ -1422,10 +1650,12 @@ def inset_fit(spec, comp, rows, keys, labels, lines, stats, ms_t, lo, hi, negati
         got = inset_settle(comp, keys, lines, stats, ms_t, lo, hi, negative_up, geo[2], geo[3], geo[6], lay, box=is_box)
         if got:
             return geo, dict(ylim=got[0], side=got[1], layout=lay, tier=tier)
-    die(f"no free place for {len(lines)} maps in one row inside the waveform panels (rule L12: the block must clear the "
+    die(
+        f"no free place for {len(lines)} maps in one row inside the waveform panels (rule L12: the block must clear the "
         f"curves, the axes and the gray window band, which is full height; panels tried: {', '.join(dict.fromkeys(tried))}"
         "): use fewer panels per row (grid), a larger width_mm or height_mm, fewer lines, shorter line names, or "
-        "map_placement 'side'")
+        "map_placement 'side'"
+    )
 
 
 def inset_audit(fig, ax, items, series, x):
@@ -1436,21 +1666,24 @@ def inset_audit(fig, ax, items, series, x):
     pts = np.vstack([path_points(ax.transData.transform(np.c_[x, y])) for m, e in series for y in (m - e, m, m + e)])
     fixed = {"the gray window band": p.get_window_extent(R) for p in ax.patches}
     fixed |= {f"the {n} axis": ax.spines[n].get_window_extent(R) for n in ("left", "bottom")}
-    fixed |= {f"the text {t.get_text()!r}": t.get_window_extent(R) for t in ax.texts if t.get_visible() and t.get_text()}
+    fixed |= {
+        f"the text {t.get_text()!r}": t.get_window_extent(R) for t in ax.texts if t.get_visible() and t.get_text()
+    }
     inside, out, names = ax.get_window_extent(R), [], list(items)
     for i, n in enumerate(names):
         bb = items[n]
         if ((pts[:, 0] > bb.x0) & (pts[:, 0] < bb.x1) & (pts[:, 1] > bb.y0) & (pts[:, 1] < bb.y1)).any():
             out.append(f"{n} covers a line")
         out += [f"{n} overlaps {o}" for o, ob in fixed.items() if bb.overlaps(ob)]
-        out += [f"{n} overlaps {m}" for m in names[i + 1:] if bb.overlaps(items[m])]
+        out += [f"{n} overlaps {m}" for m in names[i + 1 :] if bb.overlaps(items[m])]
         if bb.x0 < inside.x0 - 0.5 or bb.x1 > inside.x1 + 0.5 or bb.y0 < inside.y0 - 0.5 or bb.y1 > inside.y1 + 0.5:
             out.append(f"{n} leaves the panel")
     return out
 
 
-def draw_inset(spec, comp, rows, names, lines, colors, stats, topo, v, info, ms, t, lo, hi, negative_up, sphere,
-               shared, geo):
+def draw_inset(
+    spec, comp, rows, names, lines, colors, stats, topo, v, info, ms, t, lo, hi, negative_up, sphere, shared, geo
+):
     """Rule L12: one figure with the waveform panels in a grid (`rows` of panel keys, `names`: key → label), each with
     its maps and their colour bar inside it, and one legend under the grid. `shared`: the y-range and map size of the
     panels; `geo`: inset_geometry(). Returns the figure, the largest |value| of the interpolated maps, line and map
@@ -1472,35 +1705,74 @@ def draw_inset(spec, comp, rows, names, lines, colors, stats, topo, v, info, ms,
             axes.append((ax, key, ys[r], xs[c]))
             for (l, lab), col, ls in zip(lines, colors, styles):  # no gray band in this layout (user, 2026-09-30)
                 m, e = stats[key, l]
-                draw_waveform_trace(ax, ms[t], m, band=None if e is None else (m - e, m + e),
-                                    line_kw=dict(color=col, ls=ls, lw=ERP_LINEWIDTH, label=lab),
-                                    fill_kw=dict(color=col, **ERP_BAND))
+                draw_waveform_trace(
+                    ax,
+                    ms[t],
+                    m,
+                    band=None if e is None else (m - e, m + e),
+                    line_kw=dict(color=col, ls=ls, lw=ERP_LINEWIDTH, label=lab),
+                    fill_kw=dict(color=col, **ERP_BAND),
+                )
                 n_lines += 1
-            ax.set_title(f"{comp['name']} · " + ", ".join(comp["channels"]), pad=6, fontsize=7)  # L5: component, electrodes
+            ax.set_title(
+                f"{comp['name']} · " + ", ".join(comp["channels"]), pad=6, fontsize=7
+            )  # L5: component, electrodes
             if is_legacy:
                 below_pt = 20.0 if is_box else min(0.06 * ph * 72 / 25.4, 7.1)
-                ax.annotate(names[key], (0.5, 0), xycoords="axes fraction", xytext=(0, -below_pt),
-                            textcoords="offset points", ha="center", va="top", fontsize=7.5, fontweight="bold")
+                ax.annotate(
+                    names[key],
+                    (0.5, 0),
+                    xycoords="axes fraction",
+                    xytext=(0, -below_pt),
+                    textcoords="offset points",
+                    ha="center",
+                    va="top",
+                    fontsize=7.5,
+                    fontweight="bold",
+                )
             else:
-                ax.annotate(names[key], (0, 0.5), xycoords="axes fraction", xytext=(-28, 0),
-                            textcoords="offset points", ha="right", va="center", fontsize=7.0, fontweight="bold", rotation=90)
+                ax.annotate(
+                    names[key],
+                    (0, 0.5),
+                    xycoords="axes fraction",
+                    xytext=(-28, 0),
+                    textcoords="offset points",
+                    ha="right",
+                    va="center",
+                    fontsize=7.0,
+                    fontweight="bold",
+                    rotation=90,
+                )
             ax.set_xlim(lo, hi)
     for ax, key, _, _ in axes:  # ticks last: the y-range is the shared one
         if is_box:
             box_axes(ax, fig, lo, hi, shared["ylim"], negative_up)
         else:
             env = [(m, np.zeros_like(m) if e is None else e) for (pp, _), (m, e) in stats.items() if pp == key]
-            cross_axes(ax, fig, lo, hi, shared["ylim"], negative_up, ms[t],
-                       np.min([m - e for m, e in env], axis=0), np.max([m + e for m, e in env], axis=0))
+            cross_axes(
+                ax,
+                fig,
+                lo,
+                hi,
+                shared["ylim"],
+                negative_up,
+                ms[t],
+                np.min([m - e for m, e in env], axis=0),
+                np.max([m + e for m, e in env], axis=0),
+            )
     lay = shared["layout"]
     nrow_t, ncol_t = lay
     side, R = shared["side"], fig.canvas.get_renderer()
     audit = dict(panels=len(axes), parts_checked=0, clashes=[])
     for ax, key, y0, x0 in axes:  # maps, colour bar and window text, once the panel is final
-        got = inset_plan(comp, key, lines, stats, ms[t], lo, hi, negative_up, pw, ph, lay, tw, list(shared["ylim"]), side, box=is_box)
+        got = inset_plan(
+            comp, key, lines, stats, ms[t], lo, hi, negative_up, pw, ph, lay, tw, list(shared["ylim"]), side, box=is_box
+        )
         if got is None:
-            die(f"no free place for the maps inside panel {key!r} at the shared size and y-range (rule L12); "
-                "use map_placement 'side'")
+            die(
+                f"no free place for the maps inside panel {key!r} at the shared size and y-range (rule L12); "
+                "use map_placement 'side'"
+            )
         size_mm, slot = got
         left, bottom = x0 + slot[0], y0 + slot[1]
         boxes = {}
@@ -1509,10 +1781,20 @@ def draw_inset(spec, comp, rows, names, lines, colors, stats, topo, v, info, ms,
             mx = left + col * (max(size_mm, tw) + INSET_COL_GAP_MM) + (max(size_mm, tw) - size_mm) / 2
             my = bottom + INSET_LABEL_MM + (nrow_t - 1 - row) * (size_mm + MAP_GAP_MM)
             tax = fig.add_axes([mx / W, my / H, size_mm / W, size_mm / H])
-            im, _ = draw_topomap(topo[key, l], info, axes=tax, show=False, cmap=spec.get("cmap", ERP_CMAP),
-                                         vlim=(-v, v), contours=levels, sensors=False, extrapolate=TOPO["extrapolate"],
-                                         image_interp=TOPO["image_interp"], sphere=sphere,
-                                         mask_params=dict(markeredgewidth=0.3))  # rule L11: no marks
+            im, _ = draw_topomap(
+                topo[key, l],
+                info,
+                axes=tax,
+                show=False,
+                cmap=spec.get("cmap", ERP_CMAP),
+                vlim=(-v, v),
+                contours=levels,
+                sensors=False,
+                extrapolate=TOPO["extrapolate"],
+                image_interp=TOPO["image_interp"],
+                sphere=sphere,
+                mask_params=dict(markeredgewidth=0.3),
+            )  # rule L11: no marks
             a_ = im.get_array()
             if np.ma.count(a_):
                 peak = max(peak, float(np.ma.abs(a_).max()))
@@ -1523,7 +1805,9 @@ def draw_inset(spec, comp, rows, names, lines, colors, stats, topo, v, info, ms,
         clash = inset_audit(fig, ax, boxes, ser, ms[t])  # the self-check: a clash is never shipped
         audit["parts_checked"] += len(boxes)
         if clash:
-            die(f"maps inside the waveform panel {key!r} fail their own check (rule L12): {clash}; use map_placement 'side'")
+            die(
+                f"maps inside the waveform panel {key!r} fail their own check (rule L12): {clash}; use map_placement 'side'"
+            )
     top_y, bot_y = ys[0] + ph, ys[-1]  # one vertical colour bar at the figure's right edge, mid-height of the grid
     bh = min(0.45 * (top_y - bot_y), 45.0)
     cax = fig.add_axes([(xs[-1] + pw + 11.0) / W, ((top_y + bot_y) / 2 - bh / 2) / H, 2.0 / W, bh / H])
@@ -1533,8 +1817,17 @@ def draw_inset(spec, comp, rows, names, lines, colors, stats, topo, v, info, ms,
     cb.ax.tick_params(labelsize=6, width=0.4, length=2)
     cb.outline.set_linewidth(0.4)
     h, lab = axes[0][0].get_legend_handles_labels()  # one legend for the whole grid, centred under it
-    fig.legend(h, lab, loc="lower center", bbox_to_anchor=(0.5, 1.5 / H), ncol=min(len(lab), 4), columnspacing=1.5,
-               borderaxespad=0, handlelength=1.2, labelspacing=0.3)
+    fig.legend(
+        h,
+        lab,
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.5 / H),
+        ncol=min(len(lab), 4),
+        columnspacing=1.5,
+        borderaxespad=0,
+        handlelength=1.2,
+        labelspacing=0.3,
+    )
     return fig, peak, n_lines, n_maps, [W, H], audit
 
 
@@ -1544,8 +1837,16 @@ def grow_for_legend(ylim, stats, p, lines, ms_t, lo, hi, comp, leg_size, corner)
     high = corner == "high"
     need = leg_size[1] + 0.03
     for _ in range(10):
-        room = legend_room([stats[p, l] for l, _ in lines], ms_t, lo, hi, ylim, leg_size[0],
-                           [(b["tmin_ms"], b["tmax_ms"]) for b in comp["bands"]], leg_size[2])
+        room = legend_room(
+            [stats[p, l] for l, _ in lines],
+            ms_t,
+            lo,
+            hi,
+            ylim,
+            leg_size[0],
+            [(b["tmin_ms"], b["tmax_ms"]) for b in comp["bands"]],
+            leg_size[2],
+        )
         free, span = room[0 if high else 1], ylim[1] - ylim[0]
         if free >= need - 1e-3:
             break
@@ -1553,8 +1854,26 @@ def grow_for_legend(ylim, stats, p, lines, ms_t, lo, hi, comp, leg_size, corner)
         ylim[1 if high else 0] += d if high else -d
 
 
-def draw(spec, comp, panels, lines, colors, stats, topo, v, info, ms, t, lo, hi, negative_up, sphere, leg_size,
-         corner, gap_mm):
+def draw(
+    spec,
+    comp,
+    panels,
+    lines,
+    colors,
+    stats,
+    topo,
+    v,
+    info,
+    ms,
+    t,
+    lo,
+    hi,
+    negative_up,
+    sphere,
+    leg_size,
+    corner,
+    gap_mm,
+):
     """Render one component figure with colour limit v. Returns the figure, the largest |value| of the interpolated
     maps, line/map counts, the size and where the legend went ('between panels', 'widened gap', 'inside panel' or
     None when it collided between the panels)."""
@@ -1572,23 +1891,48 @@ def draw(spec, comp, panels, lines, colors, stats, topo, v, info, ms, t, lo, hi,
     win_style = ERP_WINDOW if is_legacy else ERP_WINDOW_V4
     lw_line = 0.9 if is_legacy else ERP_LINEWIDTH
     for r_i, (p, plabel) in enumerate(panels):
-        ax = fig.add_subplot(gs[r_i, 0]); letter(ax, 2 * r_i if maps else r_i, legacy=is_legacy)
+        ax = fig.add_subplot(gs[r_i, 0])
+        letter(ax, 2 * r_i if maps else r_i, legacy=is_legacy)
         axes.append((ax, p))
         for b in comp["bands"]:
             ax.axvspan(b["tmin_ms"], b["tmax_ms"], **win_style)  # translucent window band in v4
-            ax.text((b["tmin_ms"] + b["tmax_ms"]) / 2, 1.0, b["name"], transform=ax.get_xaxis_transform(),
-                    ha="center", va="bottom", fontsize=6.0 if not is_legacy else 6.5, fontweight="bold")
+            ax.text(
+                (b["tmin_ms"] + b["tmax_ms"]) / 2,
+                1.0,
+                b["name"],
+                transform=ax.get_xaxis_transform(),
+                ha="center",
+                va="bottom",
+                fontsize=6.0 if not is_legacy else 6.5,
+                fontweight="bold",
+            )
         for (l, lab), col, ls in zip(lines, colors, styles):
             m, e = stats[p, l]
-            draw_waveform_trace(ax, ms[t], m, band=None if e is None else (m - e, m + e),
-                                line_kw=dict(color=col, ls=ls, lw=lw_line, label=lab),
-                                fill_kw=dict(color=col, **ERP_BAND))
+            draw_waveform_trace(
+                ax,
+                ms[t],
+                m,
+                band=None if e is None else (m - e, m + e),
+                line_kw=dict(color=col, ls=ls, lw=lw_line, label=lab),
+                fill_kw=dict(color=col, **ERP_BAND),
+            )
             n_lines += 1
         if is_legacy:
             ax.set_title(", ".join(comp["channels"]), pad=11, fontsize=7)  # rule L5: electrodes above the panel
-            below_pt = 20.0 if is_box else min(0.06 * gs[r_i, 0].get_position(fig).height * fig.get_figheight() * 72, 7.1)
-            ax.annotate(plabel, (0.5, 0), xycoords="axes fraction", xytext=(0, -below_pt), textcoords="offset points",
-                        ha="center", va="top", fontsize=7.5, fontweight="bold")
+            below_pt = (
+                20.0 if is_box else min(0.06 * gs[r_i, 0].get_position(fig).height * fig.get_figheight() * 72, 7.1)
+            )
+            ax.annotate(
+                plabel,
+                (0.5, 0),
+                xycoords="axes fraction",
+                xytext=(0, -below_pt),
+                textcoords="offset points",
+                ha="center",
+                va="top",
+                fontsize=7.5,
+                fontweight="bold",
+            )
         else:
             title_txt = f"{plabel} · {', '.join(comp['channels'])}" if plabel else ", ".join(comp["channels"])
             panel_title = ax.set_title(title_txt, loc="left", pad=10, fontsize=7)
@@ -1615,10 +1959,21 @@ def draw(spec, comp, panels, lines, colors, stats, topo, v, info, ms, t, lo, hi,
             tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
             if j == 0 and is_legacy:
                 letter(tax, 2 * r_i + 1, x=0.0, y=0.95, legacy=True)
-            im, _ = draw_topomap(topo[p, l], info, axes=tax, show=False, cmap=spec.get("cmap", ERP_CMAP),
-                                         vlim=(-v, v), contours=levels, sensors=False, extrapolate=TOPO["extrapolate"],
-                                         image_interp=TOPO["image_interp"], sphere=sphere, legacy=is_legacy,
-                                         mask_params=dict(markeredgewidth=0.3))
+            im, _ = draw_topomap(
+                topo[p, l],
+                info,
+                axes=tax,
+                show=False,
+                cmap=spec.get("cmap", ERP_CMAP),
+                vlim=(-v, v),
+                contours=levels,
+                sensors=False,
+                extrapolate=TOPO["extrapolate"],
+                image_interp=TOPO["image_interp"],
+                sphere=sphere,
+                legacy=is_legacy,
+                mask_params=dict(markeredgewidth=0.3),
+            )
             a = im.get_array()
             if np.ma.count(a):
                 peak = max(peak, float(np.ma.abs(a).max()))
@@ -1628,27 +1983,58 @@ def draw(spec, comp, panels, lines, colors, stats, topo, v, info, ms, t, lo, hi,
         if not is_legacy:
             # Align right panel letter (b, d, f) top-flush with matching left waveform letter (a, c, e)
             ax_pos = ax.get_position()
-            fig.text(pos.x0, ax_pos.y1, "abcdefghijklmnopqrstuvwxyz"[(2 * r_i + 1) % 26],
-                     transform=mtransforms.offset_copy(fig.transFigure, fig=fig, x=-2, y=15, units="points"),
-                     fontsize=8, fontweight="bold", va="bottom", ha="right")
-        fig.text((pos.x0 + pos.x1) / 2, pos.y1, f"{comp['name']}  {comp['tmin_ms']:g}–{comp['tmax_ms']:g} ms",
-                 ha="center", va="bottom", fontsize=6.5,
-                 transform=mtransforms.offset_copy(fig.transFigure, fig=fig, y=4 if not is_legacy else 10, units="points"))
+            fig.text(
+                pos.x0,
+                ax_pos.y1,
+                "abcdefghijklmnopqrstuvwxyz"[(2 * r_i + 1) % 26],
+                transform=mtransforms.offset_copy(fig.transFigure, fig=fig, x=-2, y=15, units="points"),
+                fontsize=8,
+                fontweight="bold",
+                va="bottom",
+                ha="right",
+            )
+        fig.text(
+            (pos.x0 + pos.x1) / 2,
+            pos.y1,
+            f"{comp['name']}  {comp['tmin_ms']:g}–{comp['tmax_ms']:g} ms",
+            ha="center",
+            va="bottom",
+            fontsize=6.5,
+            transform=mtransforms.offset_copy(fig.transFigure, fig=fig, y=4 if not is_legacy else 10, units="points"),
+        )
     for r_i, (ax, p) in enumerate(axes):  # ticks last: a single-panel legend may have grown the shared y-range
         if is_box:
             box_axes(ax, fig, lo, hi, ylim, negative_up, show_xlabel=(True if is_legacy else r_i == len(axes) - 1))
         else:
             env = [(m, np.zeros_like(m) if e is None else e) for (pp, _), (m, e) in stats.items() if pp == p]
-            cross_axes(ax, fig, lo, hi, ylim, negative_up, ms[t],
-                       np.min([m - e for m, e in env], axis=0), np.max([m + e for m, e in env], axis=0))
+            cross_axes(
+                ax,
+                fig,
+                lo,
+                hi,
+                ylim,
+                negative_up,
+                ms[t],
+                np.min([m - e for m, e in env], axis=0),
+                np.max([m + e for m, e in env], axis=0),
+            )
     placed = "inside panel"
     if corner == "between":
         h, lab = axes[0][0].get_legend_handles_labels()
         if not is_legacy:
             first = axes[0][0]
-            legend = first.legend(h, lab, loc="lower right", bbox_to_anchor=(1.0, 1.06),
-                              ncol=min(len(lab), 3), columnspacing=1.0, frameon=False,
-                              handlelength=1.2, labelspacing=0.25, fontsize=6)
+            legend = first.legend(
+                h,
+                lab,
+                loc="lower right",
+                bbox_to_anchor=(1.0, 1.06),
+                ncol=min(len(lab), 3),
+                columnspacing=1.0,
+                frameon=False,
+                handlelength=1.2,
+                labelspacing=0.25,
+                fontsize=6,
+            )
             fig.canvas.draw()
             R = fig.canvas.get_renderer()
             box = legend.get_window_extent(R)
@@ -1664,8 +2050,7 @@ def draw(spec, comp, panels, lines, colors, stats, topo, v, info, ms, t, lo, hi,
                 anchor = mtransforms.offset_copy(first.transAxes, fig=fig, y=19, units="points")
                 legend.set_bbox_to_anchor((1, 1), transform=anchor)
                 box = legend.get_window_extent(R)
-            if (box.overlaps(title_box) or box.x0 < 0 or box.y1 > fig.bbox.height
-                    or title_box.x1 > fig.bbox.width):
+            if box.overlaps(title_box) or box.x0 < 0 or box.y1 > fig.bbox.height or title_box.x1 > fig.bbox.width:
                 die("Panel title and legend do not fit; shorten labels or increase width_mm")
             placed = "above panel"
         else:
@@ -1678,16 +2063,26 @@ def draw(spec, comp, panels, lines, colors, stats, topo, v, info, ms, t, lo, hi,
             fig.canvas.draw()
             boxes = obstacles_of(fig)
             for ncol in [1] if widened else range(1, len(lab) + 1):  # fewest columns whose height fits the gap
-                leg = fig.legend(h, lab, loc=loc, bbox_to_anchor=anchor, ncol=ncol, columnspacing=1.0,
-                                 borderaxespad=0, handlelength=1.2, labelspacing=0.3)
+                leg = fig.legend(
+                    h,
+                    lab,
+                    loc=loc,
+                    bbox_to_anchor=anchor,
+                    ncol=ncol,
+                    columnspacing=1.0,
+                    borderaxespad=0,
+                    handlelength=1.2,
+                    labelspacing=0.3,
+                )
                 fig.canvas.draw()
                 bb = leg.get_window_extent(fig.canvas.get_renderer())
                 if widened or bb.height <= 0.8 * (above.y0 - below.y1) * fig.bbox.height:
                     break
                 leg.remove()
             pad = 2 * fig.dpi / 72
-            clash = any(bb.x0 - pad < o.x1 and o.x0 < bb.x1 + pad and bb.y0 - pad < o.y1 and o.y0 < bb.y1 + pad
-                        for o in boxes)
+            clash = any(
+                bb.x0 - pad < o.x1 and o.x0 < bb.x1 + pad and bb.y0 - pad < o.y1 and o.y0 < bb.y1 + pad for o in boxes
+            )
             placed = None if clash else ("widened gap" if widened else "between panels")
     if not maps:
         return fig, peak, n_lines, n_maps, list(canvas_size(spec)), placed
@@ -1725,23 +2120,43 @@ def draw_topo(spec, comp, panels, lines, topo, v, info, sphere):
     W, H = canvas_size(spec)  # rule T6: fixed canvas; the maps shrink or grow to fit it
     nrow_t, ncol_t = topo_block(m, n, W, H)
     fig = plt.figure(figsize=(W * MM, H * MM))
-    gs = GridSpec(n, 4, figure=fig, width_ratios=[label_mm, W - 26 - label_mm - CBAR_PAD_MM - CBAR_MM, CBAR_PAD_MM, CBAR_MM],
-                  hspace=0.25,
-                  wspace=0, left=12 / W, right=1 - 14 / W, top=1 - top_mm / H, bottom=6 / H)
+    gs = GridSpec(
+        n,
+        4,
+        figure=fig,
+        width_ratios=[label_mm, W - 26 - label_mm - CBAR_PAD_MM - CBAR_MM, CBAR_PAD_MM, CBAR_MM],
+        hspace=0.25,
+        wspace=0,
+        left=12 / W,
+        right=1 - 14 / W,
+        top=1 - top_mm / H,
+        bottom=6 / H,
+    )
     levels = np.linspace(-v, v, TOPO["contours"] + 1)
     peak, n_maps = 0.0, 0
     for r_i, (p, plabel) in enumerate(panels):
-        sub = gs[r_i, 1].subgridspec(nrow_t, ncol_t, wspace=0.05,
-                                     hspace=map_hspace(gs[r_i, 1].get_position(fig).height * H, nrow_t, 0.3))
+        sub = gs[r_i, 1].subgridspec(
+            nrow_t, ncol_t, wspace=0.05, hspace=map_hspace(gs[r_i, 1].get_position(fig).height * H, nrow_t, 0.3)
+        )
         for j, (l, lab) in enumerate(lines):
             tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
             if j == 0:
                 letter(tax, r_i, x=0.0, y=0.95)
-            im, _ = draw_topomap(topo[p, l], info, axes=tax, show=False, cmap=spec.get("cmap", ERP_CMAP),
-                                         vlim=(-v, v), contours=levels, sensors=False, extrapolate=TOPO["extrapolate"],
-                                         image_interp=TOPO["image_interp"], sphere=sphere,
-                                         mask_params=dict(markeredgewidth=0.3))  # rule L11: no marks; MNE takes the
-                                         # contour width (0.15 pt) from this parameter even without a mask
+            im, _ = draw_topomap(
+                topo[p, l],
+                info,
+                axes=tax,
+                show=False,
+                cmap=spec.get("cmap", ERP_CMAP),
+                vlim=(-v, v),
+                contours=levels,
+                sensors=False,
+                extrapolate=TOPO["extrapolate"],
+                image_interp=TOPO["image_interp"],
+                sphere=sphere,
+                mask_params=dict(markeredgewidth=0.3),
+            )  # rule L11: no marks; MNE takes the
+            # contour width (0.15 pt) from this parameter even without a mask
             a = im.get_array()
             if np.ma.count(a):
                 peak = max(peak, float(np.ma.abs(a).max()))
@@ -1749,12 +2164,27 @@ def draw_topo(spec, comp, panels, lines, topo, v, info, sphere):
             n_maps += 1
         lab_ax = fig.add_subplot(gs[r_i, 0])
         lab_ax.axis("off")
-        lab_ax.text(0.5, 0.5, plabel, rotation=90, ha="center", va="center", fontsize=7.5, fontweight="bold",
-                    transform=lab_ax.transAxes)  # facet name at the left of its row
+        lab_ax.text(
+            0.5,
+            0.5,
+            plabel,
+            rotation=90,
+            ha="center",
+            va="center",
+            fontsize=7.5,
+            fontweight="bold",
+            transform=lab_ax.transAxes,
+        )  # facet name at the left of its row
         if r_i == 0:  # one component per figure: window title once, above the first block
             pos = gs[0, 1].get_position(fig)
-            fig.text((pos.x0 + pos.x1) / 2, pos.y1 + 0.005, f"{comp['name']}  {comp['tmin_ms']:g}–{comp['tmax_ms']:g} ms",
-                     ha="center", va="bottom", fontsize=6.5)
+            fig.text(
+                (pos.x0 + pos.x1) / 2,
+                pos.y1 + 0.005,
+                f"{comp['name']}  {comp['tmin_ms']:g}–{comp['tmax_ms']:g} ms",
+                ha="center",
+                va="bottom",
+                fontsize=6.5,
+            )
     cax = fig.add_subplot(gs[:, 3])
     cp = cax.get_position()
     h = min(0.6, cp.height)
@@ -1770,8 +2200,11 @@ def draw_topo(spec, comp, panels, lines, topo, v, info, sphere):
 def open_items(spec):
     """Spec fields still marked as unconfirmed (rule QA 4)."""
     flat = json.dumps(spec, ensure_ascii=False)
-    return sorted({k for k, x in spec.items() if re.search(r"to be confirmed|not recorded", json.dumps(x), re.I)}) \
-        if re.search(r"to be confirmed|not recorded", flat, re.I) else []
+    return (
+        sorted({k for k, x in spec.items() if re.search(r"to be confirmed|not recorded", json.dumps(x), re.I)})
+        if re.search(r"to be confirmed|not recorded", flat, re.I)
+        else []
+    )
 
 
 def paired_differences(spec, data, meta):
@@ -1791,11 +2224,14 @@ def paired_differences(spec, data, meta):
     output = {}
     for group, array in data.items():
         x = np.asarray(array)
-        if (x.ndim != 4 or x.shape[1] != len(conditions) or x.shape[0] != len(meta["ids"][group])
-                or len(set(meta["ids"][group])) != len(meta["ids"][group])):
+        if (
+            x.ndim != 4
+            or x.shape[1] != len(conditions)
+            or x.shape[0] != len(meta["ids"][group])
+            or len(set(meta["ids"][group])) != len(meta["ids"][group])
+        ):
             die(f"{group}: differences require the same identified subjects in every condition")
-        pieces = [x] + [(x[:, conditions.index(a)] - x[:, conditions.index(b)])[:, None]
-                        for a, b in differences]
+        pieces = [x] + [(x[:, conditions.index(a)] - x[:, conditions.index(b)])[:, None] for a, b in differences]
         output[group] = np.concatenate(pieces, axis=1)
     return expanded, output, dict(meta, derived_conditions=derived)
 
@@ -1811,6 +2247,7 @@ def plot(spec):
         plt.rcParams["font.sans-serif"] = ["Arial", "Helvetica", "DejaVu Sans"]
     else:
         from brainplot._house import register_bundled_fonts
+
         register_bundled_fonts()
     data, times, info, meta = load(spec)
     spec, data, meta = paired_differences(spec, data, meta)
@@ -1822,12 +2259,12 @@ def plot(spec):
         die(f"xlim_ms {lo, hi} must lie within the data ({ms[0]:g}–{ms[-1]:g} ms) and include 0")
     t = sample_mask(ms, lo, hi)
     negative_up = spec.get("polarity", ERP_POLARITY) == "negative_up"
-    if spec.get("overlay", "groups") == "groups":   # compare groups within a panel; one panel per condition
+    if spec.get("overlay", "groups") == "groups":  # compare groups within a panel; one panel per condition
         panels = [(c, spec["conditions"][c]) for c in conds]
         lines = [(g, g) for g in groups]
         get = lambda p, l: data[l][:, conds.index(p)]
         colors = spec.get("colors") or LANCET
-    else:                                            # compare conditions within a panel; one panel per group
+    else:  # compare conditions within a panel; one panel per group
         panels = [(g, g) for g in groups]
         lines = [(c, spec["conditions"][c]) for c in conds]
         get = lambda p, l: data[p][:, conds.index(l)]
@@ -1855,14 +2292,18 @@ def plot(spec):
     elif layout == "grid":
         jobs = [dict(channels=sum(spec["channels"], []), bands=comps)]
     elif layout == "single":
-        jobs = [dict(channels=[c], bands=comps) for c in (info.ch_names if spec["channels"] == "all" else spec["channels"])]
+        jobs = [
+            dict(channels=[c], bands=comps) for c in (info.ch_names if spec["channels"] == "all" else spec["channels"])
+        ]
     else:
         jobs = [dict(channels=spec["channels"], bands=comps)]
     miss = sorted({ch for j in jobs for ch in j["channels"] if ch not in info.ch_names})
     if miss:
         die(f"channels {miss} not in data")
     if kind == "erp" and layout == "grid":
-        return plot_grid(spec, data, info, meta, panels, lines, get, colors, labels, ms, t, lo, hi, negative_up, comps, slide)
+        return plot_grid(
+            spec, data, info, meta, panels, lines, get, colors, labels, ms, t, lo, hi, negative_up, comps, slide
+        )
     sphere = common_sphere(info)
     computed = []
     for comp in jobs:
@@ -1896,10 +2337,19 @@ def plot(spec):
     if kind != "topo" and not inset:
         leg_size = legend_size(spec, len(panels), labels, colors)
         above = spec.get("style") != "legacy"
-        corner = "between" if above or len(panels) >= 2 else single_panel_corner(
-            [[st[panels[0][0], l] for l, _ in lines] for _, _, st, *_ in computed],
-            [data_ylim(st) for _, _, st, *_ in computed],
-            [[(b["tmin_ms"], b["tmax_ms"]) for b in c["bands"]] for c, *_ in computed], ms[t], lo, hi, leg_size)
+        corner = (
+            "between"
+            if above or len(panels) >= 2
+            else single_panel_corner(
+                [[st[panels[0][0], l] for l, _ in lines] for _, _, st, *_ in computed],
+                [data_ylim(st) for _, _, st, *_ in computed],
+                [[(b["tmin_ms"], b["tmax_ms"]) for b in c["bands"]] for c, *_ in computed],
+                ms[t],
+                lo,
+                hi,
+                leg_size,
+            )
+        )
     outs, batch = [], None
     subset = subset_part(spec, meta)  # rule O3: a subset of groups/conditions or a trial query is part of the name
     if kind == "erp" and spec["channels"] == "all":  # rule O3: one file per channel, one versioned folder
@@ -1915,35 +2365,88 @@ def plot(spec):
             out = batch / f"{stem}{batch.name[-4:]}" if batch else versioned(out_root(spec) / "ERP", stem)
         else:
             win = f"{comp['tmin_ms']:g}-{comp['tmax_ms']:g}ms"
-            stem = {"combo": f"ERP-topo{'-inset' if inset else ''}_{comp['name']}_{chans}_{win}",
-                    "topo": f"topo_{comp['name']}_{win}"}[kind] + f"_{comparison(spec)}{subset}"
+            stem = {
+                "combo": f"ERP-topo{'-inset' if inset else ''}_{comp['name']}_{chans}_{win}",
+                "topo": f"topo_{comp['name']}_{win}",
+            }[kind] + f"_{comparison(spec)}{subset}"
             out = versioned(out_root(spec) / KIND_DIR[kind], stem)
         unc_extra = None
         if inset:  # rule L12: the panels of a figure are meant to be compared: one y-range, one map size
-            geo, shared = inset_fit(spec, comp, rows, [k for k, _ in panels], labels, lines, stats, ms[t], lo, hi,
-                                    negative_up)
+            geo, shared = inset_fit(
+                spec, comp, rows, [k for k, _ in panels], labels, lines, stats, ms[t], lo, hi, negative_up
+            )
         for _ in range(3 if kind != "topo" else 0):  # at most: widen colour limit, widen gap, final check
             if inset:
-                fig, peak, n_lines, n_maps, size, audit = draw_inset(spec, comp, rows, dict(panels), lines, colors, stats,
-                                                                     topo, v, info, ms, t, lo, hi, negative_up, sphere,
-                                                                     shared, geo)
+                fig, peak, n_lines, n_maps, size, audit = draw_inset(
+                    spec,
+                    comp,
+                    rows,
+                    dict(panels),
+                    lines,
+                    colors,
+                    stats,
+                    topo,
+                    v,
+                    info,
+                    ms,
+                    t,
+                    lo,
+                    hi,
+                    negative_up,
+                    sphere,
+                    shared,
+                    geo,
+                )
                 placed = "below the grid"
             else:
-                fig, peak, n_lines, n_maps, size, placed = draw(spec, comp, panels, lines, colors, stats, topo, v, info,
-                                                                ms, t, lo, hi, negative_up, sphere, leg_size, corner,
-                                                                gap_mm)
+                fig, peak, n_lines, n_maps, size, placed = draw(
+                    spec,
+                    comp,
+                    panels,
+                    lines,
+                    colors,
+                    stats,
+                    topo,
+                    v,
+                    info,
+                    ms,
+                    t,
+                    lo,
+                    hi,
+                    negative_up,
+                    sphere,
+                    leg_size,
+                    corner,
+                    gap_mm,
+                )
             changed = False
             if peak > v:  # interpolation overshoots the sensor range: the colour limit must cover the maps
                 v, changed = peak, True
             if placed is None and gap_mm == GAP_MM:  # rule L7: widen the waveform-map gap for the legend
-                gap_mm, changed = leg_size[3] + (10 if effective_axes(spec) == "box" else 6), True  # box: "1000" pokes into the gap
+                gap_mm, changed = (
+                    leg_size[3] + (10 if effective_axes(spec) == "box" else 6),
+                    True,
+                )  # box: "1000" pokes into the gap
             if not changed:
                 break
             plt.close(fig)
         if kind == "topo" and unc_cfg is not None:
             fig, unc_extra = topo_uncertainty.draw_topo_uncertainty(
-                spec, comp, panels, lines, topo, unc_topo, subj_topo, unc_cfg, info, sphere,
-                topo_block, map_hspace, canvas_size, out_path=out, slide=slide,
+                spec,
+                comp,
+                panels,
+                lines,
+                topo,
+                unc_topo,
+                subj_topo,
+                unc_cfg,
+                info,
+                sphere,
+                topo_block,
+                map_hspace,
+                canvas_size,
+                out_path=out,
+                slide=slide,
             )
             n_maps = unc_extra.pop("n_maps")
             size = unc_extra.pop("size_mm")
@@ -1959,12 +2462,19 @@ def plot(spec):
                 fig, peak, n_maps, size = draw_topo(spec, comp, panels, lines, topo, v, info, sphere)
             n_lines, placed = 0, "no legend (maps only)"
         if peak > v + 1e-9 or placed is None:
-            die(f"{comp.get('name', ', '.join(comp['channels']))}: the figure did not pass its own checks (colour limit {v:.2f} vs maps {peak:.2f}; "
-                f"legend {placed}); try a taller height_mm")
+            die(
+                f"{comp.get('name', ', '.join(comp['channels']))}: the figure did not pass its own checks (colour limit {v:.2f} vs maps {peak:.2f}; "
+                f"legend {placed}); try a taller height_mm"
+            )
         want = len(panels) * len(lines)
-        expected_maps = 0 if kind == "erp" else (
-            want * {"adjacent": 2, "bounds": 3, "hops": unc_cfg.get("n_thumb", 1)}.get(unc_cfg["encoding"], 1)
-            if (kind == "topo" and unc_cfg is not None) else want
+        expected_maps = (
+            0
+            if kind == "erp"
+            else (
+                want * {"adjacent": 2, "bounds": 3, "hops": unc_cfg.get("n_thumb", 1)}.get(unc_cfg["encoding"], 1)
+                if (kind == "topo" and unc_cfg is not None)
+                else want
+            )
         )
         if (n_lines, n_maps) != (0 if kind == "topo" else want, expected_maps):
             die(f"drew {n_lines} lines / {n_maps} maps for kind {kind!r}, expected {want} of each drawn element")
@@ -1972,26 +2482,62 @@ def plot(spec):
         issues = report_layout(fig, out.name, notes)  # rule QA 1, in code
         save_figure(fig, out, slide)  # rule T5
         plt.close(fig)
-        caption(spec, comp, meta, groups, conds, out, ms, v, sphere, kind,
-                unc_cfg=unc_cfg, unc_extra=unc_extra, unc_info=unc_info)
+        caption(
+            spec,
+            comp,
+            meta,
+            groups,
+            conds,
+            out,
+            ms,
+            v,
+            sphere,
+            kind,
+            unc_cfg=unc_cfg,
+            unc_extra=unc_extra,
+            unc_info=unc_info,
+        )
         extra_run = {}
         if inset:
             extra_run.update(
-                grid=rows, inset_map_side_mm=shared["side"], inset_ylim_uV=[float(y) for y in shared["ylim"]],
-                inset_layout=dict(maps_rows_columns=shared["layout"], colour_bar="figure right",
-                                  spacing_tier=shared["tier"], gaps_and_margin_mm=INSET_SPACING[shared["tier"]]),
+                grid=rows,
+                inset_map_side_mm=shared["side"],
+                inset_ylim_uV=[float(y) for y in shared["ylim"]],
+                inset_layout=dict(
+                    maps_rows_columns=shared["layout"],
+                    colour_bar="figure right",
+                    spacing_tier=shared["tier"],
+                    gaps_and_margin_mm=INSET_SPACING[shared["tier"]],
+                ),
                 inset_audit=audit,
             )
         if unc_cfg is not None:
             extra_run["uncertainty"] = dict(unc_cfg, cells=unc_info, **unc_extra)
             if "colour_distinctness_2d" in unc_extra:
                 extra_run["colour_distinctness_2d"] = unc_extra["colour_distinctness_2d"]
-        write_run(spec, meta, out, comp, ms, size, n_lines, n_maps, legend=placed, gap_mm=float(gap_mm), slide=slide,
-                  layout_issues=issues, layout_notes=notes,
-                  colour_distinctness=colour_check(colors[:len(lines)], "line colours", line_styles(spec, len(lines)))
-                  if kind != "topo" else None,
-                  colour_limit_uV=float(v), sensor_max_uV=float(v_sensor), interpolated_max_uV=float(peak),
-                  sphere_m=sphere, **extra_run)
+        write_run(
+            spec,
+            meta,
+            out,
+            comp,
+            ms,
+            size,
+            n_lines,
+            n_maps,
+            legend=placed,
+            gap_mm=float(gap_mm),
+            slide=slide,
+            layout_issues=issues,
+            layout_notes=notes,
+            colour_distinctness=colour_check(colors[: len(lines)], "line colours", line_styles(spec, len(lines)))
+            if kind != "topo"
+            else None,
+            colour_limit_uV=float(v),
+            sensor_max_uV=float(v_sensor),
+            interpolated_max_uV=float(peak),
+            sphere_m=sphere,
+            **extra_run,
+        )
         if not batch:
             archive(out)
         outs.append(out)
@@ -2007,23 +2553,47 @@ def band_part(comps):
 
 def write_run(spec, meta, out, comp, ms, size, n_lines, n_maps, **extra):
     """_run.json: everything needed to reproduce and audit the figure; `qa` is filled in by the agent."""
-    bands = [dict(name=b["name"], window_samples_ms=[float(x) for x in ms[sample_mask(ms, b["tmin_ms"], b["tmax_ms"])][[0, -1]]])
-             for b in comp["bands"]]
-    Path(f"{out}_run.json").write_text(json.dumps(dict(
-        spec=spec, axes_effective=effective_axes(spec) if n_lines else None,
-        channels=comp["channels"], bands=bands, **extra, open_items=open_items(spec),
-        inputs=meta["inputs"], ids=meta["ids"], contract=meta["contract"],
-        code_md5=hashlib.md5(Path(__file__).read_bytes()).hexdigest(), rules="docs/rules.md v1",
-        versions=dict(mne=mne.__version__, matplotlib=matplotlib.__version__, numpy=np.__version__),
-        size_mm=size, lines=n_lines, maps=n_maps,
-        qa="PENDING: the agent records the visual QA result here after checking the PNG"),
-        indent=1, ensure_ascii=False, allow_nan=False), encoding="utf8")  # strict JSON: no NaN/Infinity
+    bands = [
+        dict(
+            name=b["name"],
+            window_samples_ms=[float(x) for x in ms[sample_mask(ms, b["tmin_ms"], b["tmax_ms"])][[0, -1]]],
+        )
+        for b in comp["bands"]
+    ]
+    Path(f"{out}_run.json").write_text(
+        json.dumps(
+            dict(
+                spec=spec,
+                axes_effective=effective_axes(spec) if n_lines else None,
+                channels=comp["channels"],
+                bands=bands,
+                **extra,
+                open_items=open_items(spec),
+                inputs=meta["inputs"],
+                ids=meta["ids"],
+                contract=meta["contract"],
+                code_md5=hashlib.md5(Path(__file__).read_bytes()).hexdigest(),
+                rules="docs/rules.md v1",
+                versions=dict(mne=mne.__version__, matplotlib=matplotlib.__version__, numpy=np.__version__),
+                size_mm=size,
+                lines=n_lines,
+                maps=n_maps,
+                qa="PENDING: the agent records the visual QA result here after checking the PNG",
+            ),
+            indent=1,
+            ensure_ascii=False,
+            allow_nan=False,
+        ),
+        encoding="utf8",
+    )  # strict JSON: no NaN/Infinity
 
     if meta.get("provenance_inputs"):
         provenance.seal(out, meta["provenance_inputs"])
 
 
-def plot_grid(spec, data, info, meta, panels, lines, get, colors, labels, ms, t, lo, hi, negative_up, comps, slide=None):
+def plot_grid(
+    spec, data, info, meta, panels, lines, get, colors, labels, ms, t, lo, hi, negative_up, comps, slide=None
+):
     """kind "erp", layout "grid": one figure per facet level (group or condition), a panel per channel at its grid
     cell, the lines overlaid (rule K1)."""
     rows = spec["channels"]
@@ -2034,16 +2604,48 @@ def plot_grid(spec, data, info, meta, panels, lines, get, colors, labels, ms, t,
     outs = []
     for p, plabel in panels:
         x = np.array([get(p, l).mean(0) for l, _ in lines])  # (line, ch, t): subject mean
-        stem = (f"ERP-grid-{len(rows)}x{max(len(r) for r in rows)}_{chans}_{what}_{safe(plabel)}{band_part(comps)}"
-                + subset_part(spec, meta, (what,)))  # rule O3: the facet level is named; a subset of the lines is too
+        stem = (
+            f"ERP-grid-{len(rows)}x{max(len(r) for r in rows)}_{chans}_{what}_{safe(plabel)}{band_part(comps)}"
+            + subset_part(spec, meta, (what,))
+        )  # rule O3: the facet level is named; a subset of the lines is too
         out = versioned(out_root(spec) / "ERP", stem)
-        n, issues, notes = wave_grid(spec, "", grid, info, x, labels, colors, styles, ms, t, lo, hi, negative_up, plabel,
-                              out, bands=comps, dpi=600, slide=slide)
+        n, issues, notes = wave_grid(
+            spec,
+            "",
+            grid,
+            info,
+            x,
+            labels,
+            colors,
+            styles,
+            ms,
+            t,
+            lo,
+            hi,
+            negative_up,
+            plabel,
+            out,
+            bands=comps,
+            dpi=600,
+            slide=slide,
+        )
         comp = dict(channels=sum(rows, []), bands=comps)
         caption(spec, comp, meta, list(data), list(spec["conditions"]), out, ms, 0, None, "erp", level=p)
-        write_run(spec, meta, out, comp, ms, list(canvas_size(spec)), n, 0, legend="under the grid", slide=slide,
-                  layout_issues=issues, layout_notes=notes,
-                  colour_distinctness=colour_check(colors[:len(lines)], "line colours", styles))
+        write_run(
+            spec,
+            meta,
+            out,
+            comp,
+            ms,
+            list(canvas_size(spec)),
+            n,
+            0,
+            legend="under the grid",
+            slide=slide,
+            layout_issues=issues,
+            layout_notes=notes,
+            colour_distinctness=colour_check(colors[: len(lines)], "line colours", styles),
+        )
         archive(out)
         outs.append(out)
     print("wrote", *[f"{o}.png/.svg" for o in outs], sep="\n  ")
@@ -2055,8 +2657,9 @@ def trials(meta, g, i):
     return f"n = {len(per)}, trials per subject mean {per.mean():.1f} (range {per.min()}–{per.max()})"
 
 
-def caption(spec, comp, meta, groups, conds, out, ms, v, sphere, kind, level=None,
-            unc_cfg=None, unc_extra=None, unc_info=None):
+def caption(
+    spec, comp, meta, groups, conds, out, ms, v, sphere, kind, level=None, unc_cfg=None, unc_extra=None, unc_info=None
+):
     """Caption facts: what the whole figure shares, then one entry per panel under the letter drawn on it (the grid has
     no letters: its panels are listed by channel). Only elements that the figure of this kind actually draws are
     described. `level`: the facet level of an erp grid figure (one figure per level)."""
@@ -2079,31 +2682,50 @@ def caption(spec, comp, meta, groups, conds, out, ms, v, sphere, kind, level=Non
             continue
         if c in meta.get("derived_conditions", {}):
             a, b = meta["derived_conditions"][c]
-            L.append(f"- {spec['conditions'][c]}: {a} minus {b} within each subject before averaging; no independent trial count")
+            L.append(
+                f"- {spec['conditions'][c]}: {a} minus {b} within each subject before averaging; no independent trial count"
+            )
             continue
         per = np.array([s[i] for g in gs for s in meta["nave"][g]])
         L.append(f"- {spec['conditions'][c]}: trials per subject mean {per.mean():.1f} (range {per.min()}–{per.max()})")
     L.append(f"- Trial selection: {spec.get('query') or 'as stored in the files (no further selection)'}")
     bf = baseline_filter_text(k, "; ")
     lead = f"Time-locked to: {spec['time_locked_to']}; {bf}" if spec.get("time_locked_to") else bf[0].upper() + bf[1:]
-    L.append("- " + lead + (f"; reference: {spec['reference']}" if spec.get("reference") else "")
-             + " (identical in every panel, rule S1)")
+    L.append(
+        "- "
+        + lead
+        + (f"; reference: {spec['reference']}" if spec.get("reference") else "")
+        + " (identical in every panel, rule S1)"
+    )
     if spec.get("flat_channels"):
-        L.append(f"- Flat channels kept (spec flat_channels, e.g. the reference electrode): {', '.join(spec['flat_channels'])}")
+        L.append(
+            f"- Flat channels kept (spec flat_channels, e.g. the reference electrode): {', '.join(spec['flat_channels'])}"
+        )
     if kind == "erp":
         how = {"single": "channel", "grid": "one panel per channel:", "roi": "mean of"}[spec.get("layout", "roi")]
         L.append(f"- Waveforms: {how} {', '.join(comp['channels'])}")
     for b in comp["bands"]:
         a = ms[sample_mask(ms, b["tmin_ms"], b["tmax_ms"])]
-        band = {"combo": "; topography window" if inset_mode(spec) else "; gray band = topography window",
-                "erp": "; gray band", "topo": ""}[kind]
-        roi = {"combo": f"mean of {', '.join(comp['channels'])}; ", "topo": f"ROI {', '.join(comp['channels'])}; ",
-               "erp": ""}[kind]
-        L.append(f"- {b['name']}: {roi}window {b['tmin_ms']:g}–{b['tmax_ms']:g} ms "
-                 f"(samples {a[0]:g}–{a[-1]:g} ms){band}" + (f"; source: {b['window_source']}" if b.get("window_source") else ""))
+        band = {
+            "combo": "; topography window" if inset_mode(spec) else "; gray band = topography window",
+            "erp": "; gray band",
+            "topo": "",
+        }[kind]
+        roi = {
+            "combo": f"mean of {', '.join(comp['channels'])}; ",
+            "topo": f"ROI {', '.join(comp['channels'])}; ",
+            "erp": "",
+        }[kind]
+        L.append(
+            f"- {b['name']}: {roi}window {b['tmin_ms']:g}–{b['tmax_ms']:g} ms "
+            f"(samples {a[0]:g}–{a[-1]:g} ms){band}"
+            + (f"; source: {b['window_source']}" if b.get("window_source") else "")
+        )
     if kind != "topo" and spec.get("error", "none") == "sem":
-        L.append("- Lines: mean across subjects; shading: ± SEM across subjects at each time point (descriptive, not a test)"
-                 + ("; groups with n < 2 have no shading" if any(len(meta['ids'][g]) < 2 for g in groups) else ""))
+        L.append(
+            "- Lines: mean across subjects; shading: ± SEM across subjects at each time point (descriptive, not a test)"
+            + ("; groups with n < 2 have no shading" if any(len(meta["ids"][g]) < 2 for g in groups) else "")
+        )
     elif kind != "topo":
         L.append("- Lines: mean across subjects (no error band)")
     if kind != "erp":
@@ -2119,12 +2741,15 @@ def caption(spec, comp, meta, groups, conds, out, ms, v, sphere, kind, level=Non
             }.get(unc_cfg.get("metric"))
             marks_note = (
                 "electrode rings scaled by uncertainty (explicit exception to rule L11)"
-                if enc == "marker_size" else "no electrode marks"
+                if enc == "marker_size"
+                else "no electrode marks"
             )
-            L.append(f"- Topographies: {per}, subject-level window matrices (n_subj × n_ch); {marks_note}; shared "
-                     f"symmetric voltage scale ±{v:.1f} µV and {TOPO['contours']} shared contour intervals; interpolation "
-                     f"{TOPO['image_interp']}, extrapolation {TOPO['extrapolate']}, head sphere "
-                     f"{[round(s, 4) for s in sphere]} m, MNE {mne.__version__}")
+            L.append(
+                f"- Topographies: {per}, subject-level window matrices (n_subj × n_ch); {marks_note}; shared "
+                f"symmetric voltage scale ±{v:.1f} µV and {TOPO['contours']} shared contour intervals; interpolation "
+                f"{TOPO['image_interp']}, extrapolation {TOPO['extrapolate']}, head sphere "
+                f"{[round(s, 4) for s in sphere]} m, MNE {mne.__version__}"
+            )
             if enc == "hops":
                 L.append("- Subject-resampled mean maps; encoding=hops")
             else:
@@ -2134,33 +2759,45 @@ def caption(spec, comp, meta, groups, conds, out, ms, v, sphere, kind, level=Non
                 L.append(f"- Uncertainty range: {u0:.3f}–{u1:.3f} µV (non-negative scalp interpolation guard active)")
             if enc in ("bivariate_corners", "bivariate_range") and unc_extra and "bivariate_2d" in unc_extra:
                 b2 = unc_extra["bivariate_2d"]
-                L.append(f"- Bivariate 2D palette: {b2['palette']} in perceptual OKLab ({b2['bins']}×{b2['bins']} bins); "
-                         f"voltage [{b2['voltage_range_uV'][0]:.2f}, {b2['voltage_range_uV'][1]:.2f}] µV, "
-                         f"uncertainty [{b2['uncertainty_range_uV'][0]:.3f}, {b2['uncertainty_range_uV'][1]:.3f}] µV; "
-                         f"empirical support masking hatched {b2['n_empty_bins']}/{b2['n_total_bins']} empty bins; "
-                         f"2D CVD audit recorded in _run.json")
+                L.append(
+                    f"- Bivariate 2D palette: {b2['palette']} in perceptual OKLab ({b2['bins']}×{b2['bins']} bins); "
+                    f"voltage [{b2['voltage_range_uV'][0]:.2f}, {b2['voltage_range_uV'][1]:.2f}] µV, "
+                    f"uncertainty [{b2['uncertainty_range_uV'][0]:.3f}, {b2['uncertainty_range_uV'][1]:.3f}] µV; "
+                    f"empirical support masking hatched {b2['n_empty_bins']}/{b2['n_total_bins']} empty bins; "
+                    f"2D CVD audit recorded in _run.json"
+                )
             elif enc == "marker_size" and unc_extra and "marker_size_encoding" in unc_extra:
                 ms_e = unc_extra["marker_size_encoding"]
-                L.append(f"- Marker-size rings (rule L11 exception): ring diameter {ms_e['diameter_pt_range'][0]}–"
-                         f"{ms_e['diameter_pt_range'][1]} pt (requested cap {ms_e['requested_max_pt']} pt, "
-                         f"anti-occlusion geometric cap {ms_e['anti_occlusion_geom_cap_pt']} pt)")
+                L.append(
+                    f"- Marker-size rings (rule L11 exception): ring diameter {ms_e['diameter_pt_range'][0]}–"
+                    f"{ms_e['diameter_pt_range'][1]} pt (requested cap {ms_e['requested_max_pt']} pt, "
+                    f"anti-occlusion geometric cap {ms_e['anti_occlusion_geom_cap_pt']} pt)"
+                )
             elif enc == "bounds" and unc_extra and "bounds_labels" in unc_extra:
-                L.append(f"- Uncertainty bounds triplet: {', '.join(unc_extra['bounds_labels'])}; "
-                         f"sensor-level arithmetic before interpolation; shared_vmax ±{unc_extra['shared_vmax_uV']:.2f} µV")
+                L.append(
+                    f"- Uncertainty bounds triplet: {', '.join(unc_extra['bounds_labels'])}; "
+                    f"sensor-level arithmetic before interpolation; shared_vmax ±{unc_extra['shared_vmax_uV']:.2f} µV"
+                )
             elif enc == "hops" and unc_extra and "hops" in unc_extra:
                 hp = unc_extra["hops"]
-                L.append(f"- Hypothetical Outcome Plots (HOPs): spatially-correlated whole-map nonparametric bootstrap "
-                         f"across subjects (n_boot={hp['n_boot']}, seed={hp['seed']}, fps={hp['fps']}, "
-                         f"n_thumb={hp['n_thumb']}, no independent electrode noise); shared_vmax ±{unc_extra['shared_vmax_uV']:.2f} µV; "
-                         f"outputs: static PNG/SVG thumbnail + animated {', '.join(Path(p).suffix for p in hp['animations'])}")
+                L.append(
+                    f"- Hypothetical Outcome Plots (HOPs): spatially-correlated whole-map nonparametric bootstrap "
+                    f"across subjects (n_boot={hp['n_boot']}, seed={hp['seed']}, fps={hp['fps']}, "
+                    f"n_thumb={hp['n_thumb']}, no independent electrode noise); shared_vmax ±{unc_extra['shared_vmax_uV']:.2f} µV; "
+                    f"outputs: static PNG/SVG thumbnail + animated {', '.join(Path(p).suffix for p in hp['animations'])}"
+                )
         else:
-            L.append(f"- Topographies: {per}, mean over the window; no electrode marks; shared "
-                     f"symmetric colour scale ±{v:.1f} µV and {TOPO['contours']} shared contour intervals; interpolation "
-                     f"{TOPO['image_interp']}, extrapolation {TOPO['extrapolate']}, head sphere "
-                     f"{[round(s, 4) for s in sphere]} m, MNE {mne.__version__}")
+            L.append(
+                f"- Topographies: {per}, mean over the window; no electrode marks; shared "
+                f"symmetric colour scale ±{v:.1f} µV and {TOPO['contours']} shared contour intervals; interpolation "
+                f"{TOPO['image_interp']}, extrapolation {TOPO['extrapolate']}, head sphere "
+                f"{[round(s, 4) for s in sphere]} m, MNE {mne.__version__}"
+            )
     if kind != "topo":
         L.append(f"- Waveform axes: {effective_axes(spec)}")
-        L.append(f"- Display: {spec.get('xlim_ms', 'full epoch')} ms; polarity {spec.get('polarity', 'negative_up').replace('_', ' ')}")
+        L.append(
+            f"- Display: {spec.get('xlim_ms', 'full epoch')} ms; polarity {spec.get('polarity', 'negative_up').replace('_', ' ')}"
+        )
     if spec.get("stats_note"):
         L.append(f"- Statistics (from the author): {spec['stats_note']}")
     L += ["", "## Panels", ""]
@@ -2181,14 +2818,25 @@ def caption(spec, comp, meta, groups, conds, out, ms, v, sphere, kind, level=Non
         pairs = [(g, p, g) for g in groups] if by_groups else [(p, c, spec["conditions"][c]) for c in conds]
         return "; ".join(f"{lab} ({count_text(g, c)})" for g, c, lab in pairs)
 
-    bands = "; ".join(f"{b['name']} {b['tmin_ms']:g}–{b['tmax_ms']:g} ms" for b in comp["bands"])  # source: Whole figure
-    where = {"single": f"channel {', '.join(comp['channels'])}", "roi": f"mean of {', '.join(comp['channels'])}",
-             "grid": ""}.get(spec.get("layout", "roi")) if kind == "erp" else f"mean of {', '.join(comp['channels'])}"
+    bands = "; ".join(
+        f"{b['name']} {b['tmin_ms']:g}–{b['tmax_ms']:g} ms" for b in comp["bands"]
+    )  # source: Whole figure
+    where = (
+        {
+            "single": f"channel {', '.join(comp['channels'])}",
+            "roi": f"mean of {', '.join(comp['channels'])}",
+            "grid": "",
+        }.get(spec.get("layout", "roi"))
+        if kind == "erp"
+        else f"mean of {', '.join(comp['channels'])}"
+    )
     for r, (p, plabel) in enumerate(panels):
         if kind == "erp" and spec.get("layout") == "grid":
             rows = " / ".join(", ".join(row) for row in spec["channels"])
-            L.append(f"- (no letters) {plabel}: one panel per channel ({rows}); lines: {cells(p)}"
-                     + (f"; gray bands: {bands}" if bands else ""))
+            L.append(
+                f"- (no letters) {plabel}: one panel per channel ({rows}); lines: {cells(p)}"
+                + (f"; gray bands: {bands}" if bands else "")
+            )
             continue
         wave = f"{plabel} — waveforms, {where}; lines: {cells(p)}" + (f"; gray band: {bands}" if bands else "")
         maps = f"{plabel} — topographies, {bands}; one map per line"
@@ -2206,9 +2854,33 @@ def caption(spec, comp, meta, groups, conds, out, ms, v, sphere, kind, level=Non
 
 # ---------- explore: overview figures before windows are known (not paper figures) ----------
 EXPLORE_REQUIRED = {"data", "conditions"}
-EXPLORE_OPTIONAL = {"width_mm", "height_mm", "group_by", "groups", "exclude", "query", "colors", "linestyles", "ordered", "xlim_ms", "polarity",
-                    "channels", "components", "differences", "topo_scale", "cmap", "flat_channels", "axes", "topo_height_mm",
-                    "topo_wspace", "topo_hspace", "topo_left_mm", "topo_top_mm", "topo_bottom_mm", "time_locked_to"}
+EXPLORE_OPTIONAL = {
+    "width_mm",
+    "height_mm",
+    "group_by",
+    "groups",
+    "exclude",
+    "query",
+    "colors",
+    "linestyles",
+    "ordered",
+    "xlim_ms",
+    "polarity",
+    "channels",
+    "components",
+    "differences",
+    "topo_scale",
+    "cmap",
+    "flat_channels",
+    "axes",
+    "topo_height_mm",
+    "topo_wspace",
+    "topo_hspace",
+    "topo_left_mm",
+    "topo_top_mm",
+    "topo_bottom_mm",
+    "time_locked_to",
+}
 EXPLORE_CHANNELS = [["F3", "Fz", "F4"], ["C3", "Cz", "C4"], ["P3", "Pz", "P4"]]  # rows front to back, left to right
 
 
@@ -2226,13 +2898,34 @@ def check_explore(spec):
         if len(d) != 2 or any(c not in spec["conditions"] for c in d):
             die(f"difference {d}: two condition keys from 'conditions'")
     for c in spec.get("components", []):
-        if not {"name", "tmin_ms", "tmax_ms"} <= set(c) or not all(
-                isinstance(x, (int, float)) and np.isfinite(x) for x in (c["tmin_ms"], c["tmax_ms"]))                 or not c["tmin_ms"] < c["tmax_ms"]:
+        if (
+            not {"name", "tmin_ms", "tmax_ms"} <= set(c)
+            or not all(isinstance(x, (int, float)) and np.isfinite(x) for x in (c["tmin_ms"], c["tmax_ms"]))
+            or not c["tmin_ms"] < c["tmax_ms"]
+        ):
             die(f"component {c}: needs name, tmin_ms < tmax_ms, both finite numbers")
 
 
-def wave_grid(spec, title, grid, info, x, labels, colors, styles, ms, t, lo, hi, negative_up, facet, out, bands=(),
-              dpi=300, slide=None):
+def wave_grid(
+    spec,
+    title,
+    grid,
+    info,
+    x,
+    labels,
+    colors,
+    styles,
+    ms,
+    t,
+    lo,
+    hi,
+    negative_up,
+    facet,
+    out,
+    bands=(),
+    dpi=300,
+    slide=None,
+):
     """One figure: a panel per channel at its grid cell, every line of one facet overlaid (x: line × channel × time,
     subject means); gray bands only for given windows; one shared y-range; legend in one row centred under the grid.
     With bands, each channel name sits higher (band name under it, rule L8). Stops when the panels would be shorter
@@ -2247,27 +2940,51 @@ def wave_grid(spec, title, grid, info, x, labels, colors, styles, ms, t, lo, hi,
     cell = (H - top_mm - bottom_mm) / (nr + hs * (nr - 1))  # GridSpec rows with hspace hs
     if cell < MIN_WAVE_MM:
         need = int(np.ceil(MIN_WAVE_MM * (nr + hs * (nr - 1)) + top_mm + bottom_mm))
-        die(f"{nr} rows of channel panels would be {cell:.0f} mm tall each; at least {MIN_WAVE_MM:g} mm keep ticks and "
-            f"labels legible: use height_mm {need} or more at width_mm {W:g}, or fewer rows")
+        die(
+            f"{nr} rows of channel panels would be {cell:.0f} mm tall each; at least {MIN_WAVE_MM:g} mm keep ticks and "
+            f"labels legible: use height_mm {need} or more at width_mm {W:g}, or fewer rows"
+        )
     fig = plt.figure(figsize=(W * MM, H * MM))
-    gs = GridSpec(nr, nc, figure=fig, hspace=hs, wspace=0.45 if box else 0.35,
-                  left=(15 if box else 10) / W, right=1 - 6 / W, top=1 - top_mm / H, bottom=bottom_mm / H)  # 6 mm: "ms"
+    gs = GridSpec(
+        nr,
+        nc,
+        figure=fig,
+        hspace=hs,
+        wspace=0.45 if box else 0.35,
+        left=(15 if box else 10) / W,
+        right=1 - 6 / W,
+        top=1 - top_mm / H,
+        bottom=bottom_mm / H,
+    )  # 6 mm: "ms"
     x = x[:, :, t]
     chans = [i for r in grid for i in r]
-    ylim = data_ylim({(c, i): (x[c, i], None) for c in range(len(x)) for i in chans},
-                     gs[0, 0].get_position(fig).height * fig.get_figheight() * 72, negative_up)
+    ylim = data_ylim(
+        {(c, i): (x[c, i], None) for c in range(len(x)) for i in chans},
+        gs[0, 0].get_position(fig).height * fig.get_figheight() * 72,
+        negative_up,
+    )
     first, n = None, 0
     for r, row in enumerate(grid):
         for c, ch in enumerate(row):
             ax = fig.add_subplot(gs[r, c])
             for b in bands:  # rule L8: the component's name on its band
                 ax.axvspan(b["tmin_ms"], b["tmax_ms"], **ERP_WINDOW)
-                ax.text((b["tmin_ms"] + b["tmax_ms"]) / 2, 1.0, b["name"], transform=ax.get_xaxis_transform(),
-                        ha="center", va="bottom", fontsize=6, fontweight="bold")
+                ax.text(
+                    (b["tmin_ms"] + b["tmax_ms"]) / 2,
+                    1.0,
+                    b["name"],
+                    transform=ax.get_xaxis_transform(),
+                    ha="center",
+                    va="bottom",
+                    fontsize=6,
+                    fontweight="bold",
+                )
             for k, (col, ls, lab) in enumerate(zip(colors, styles, labels)):
                 draw_waveform_trace(ax, ms[t], x[k, ch], line_kw=dict(color=col, ls=ls, lw=0.8, label=lab))
                 n += 1
-            ax.set_title(info.ch_names[ch], pad=11 if bands else 6, fontsize=7, fontweight="bold")  # above the band name
+            ax.set_title(
+                info.ch_names[ch], pad=11 if bands else 6, fontsize=7, fontweight="bold"
+            )  # above the band name
             if box:  # axis titles on the outer panels only: y title in the first column, x title in the last row
                 box_axes(ax, fig, lo, hi, ylim, negative_up)
                 ax.set_ylabel(ax.get_ylabel() if c == 0 else "")
@@ -2279,8 +2996,9 @@ def wave_grid(spec, title, grid, info, x, labels, colors, styles, ms, t, lo, hi,
     order = [i for c in range(leg_cols) for i in range(c, len(h), leg_cols)]  # matplotlib fills columns; read rows
     h, lab = [h[i] for i in order], [lab[i] for i in order]
     fig.legend(h, lab, loc="lower center", bbox_to_anchor=(0.5, 1 / H), ncol=leg_cols, **LEGEND_KW)
-    fig.text(0.5, 1 - 3 / H, f"{title} · {facet}" if title else facet, ha="center", va="top", fontsize=8,
-             fontweight="bold")
+    fig.text(
+        0.5, 1 - 3 / H, f"{title} · {facet}" if title else facet, ha="center", va="top", fontsize=8, fontweight="bold"
+    )
     notes = []
     issues = report_layout(fig, out.name, notes)  # rule QA 1, in code
     save_figure(fig, out, slide, dpi)
@@ -2293,8 +3011,10 @@ def topo_table(spec, data, conds, labels, comps, info, ms, sphere, facet, out):
     rows get their own scale (differences are much smaller). Each scale covers its interpolated maps (rule S5)."""
     diffs = spec.get("differences", [])
     rows = [(labels[k], data[:, k]) for k in range(len(conds))]
-    rows += [(spec["conditions"][a] + "\n− " + spec["conditions"][b], data[:, conds.index(a)] - data[:, conds.index(b)])
-             for a, b in diffs]  # within-subject difference, then averaged below
+    rows += [
+        (spec["conditions"][a] + "\n− " + spec["conditions"][b], data[:, conds.index(a)] - data[:, conds.index(b)])
+        for a, b in diffs
+    ]  # within-subject difference, then averaged below
     n_main = len(conds)
     vals = [[x[:, :, sample_mask(ms, c["tmin_ms"], c["tmax_ms"])].mean(axis=(0, 2)) for c in comps] for _, x in rows]
     per_comp = spec.get("topo_scale", "global") == "component"
@@ -2316,20 +3036,38 @@ def topo_table(spec, data, conds, labels, comps, info, ms, sphere, facet, out):
 
     def render(v):
         fig = plt.figure(figsize=(W * MM, H_use * MM))
-        gs = GridSpec(nr + (1 if diffs else 0), ncmp + 1, figure=fig,
-                      height_ratios=[1] * n_main + ([0.14] if diffs else []) + [1] * len(diffs),
-                      width_ratios=[1] * ncmp + [0.12], hspace=topo_hspace, wspace=topo_wspace,
-                      left=left_mm / W, right=1 - 10 / W, top=1 - top_mm / H_use, bottom=(bottom_mm + bar_mm) / H_use)
+        gs = GridSpec(
+            nr + (1 if diffs else 0),
+            ncmp + 1,
+            figure=fig,
+            height_ratios=[1] * n_main + ([0.14] if diffs else []) + [1] * len(diffs),
+            width_ratios=[1] * ncmp + [0.12],
+            hspace=topo_hspace,
+            wspace=topo_wspace,
+            left=left_mm / W,
+            right=1 - 10 / W,
+            top=1 - top_mm / H_use,
+            bottom=(bottom_mm + bar_mm) / H_use,
+        )
         peak = dict.fromkeys(v, 0.0)
         for i, (lab, _) in enumerate(rows):
             gr = i if i < n_main else i + 1
             for j, c in enumerate(comps):
                 vk = v[key(i, j)]
                 ax = fig.add_subplot(gs[gr, j])
-                im, _ = draw_topomap(vals[i][j], info, axes=ax, show=False, cmap=spec.get("cmap", ERP_CMAP),
-                                             vlim=(-vk, vk), contours=np.linspace(-vk, vk, TOPO["contours"] + 1),
-                                             sensors=False, extrapolate=TOPO["extrapolate"],
-                                             image_interp=TOPO["image_interp"], sphere=sphere)
+                im, _ = draw_topomap(
+                    vals[i][j],
+                    info,
+                    axes=ax,
+                    show=False,
+                    cmap=spec.get("cmap", ERP_CMAP),
+                    vlim=(-vk, vk),
+                    contours=np.linspace(-vk, vk, TOPO["contours"] + 1),
+                    sensors=False,
+                    extrapolate=TOPO["extrapolate"],
+                    image_interp=TOPO["image_interp"],
+                    sphere=sphere,
+                )
                 a = im.get_array()
                 if np.ma.count(a):
                     peak[key(i, j)] = max(peak[key(i, j)], float(np.ma.abs(a).max()))
@@ -2342,7 +3080,7 @@ def topo_table(spec, data, conds, labels, comps, info, ms, sphere, facet, out):
                     ax.text(-0.06, 0.5, lab, transform=ax.transAxes, ha="right", va="center", fontsize=6.5)
             if not per_comp and i in (0, n_main):
                 vk = v[key(i, 0)]
-                cax = fig.add_subplot(gs[gr:gr + (n_main if i == 0 else len(diffs)), -1])
+                cax = fig.add_subplot(gs[gr : gr + (n_main if i == 0 else len(diffs)), -1])
                 cb = fig.colorbar(im, cax=cax, ticks=[-vk, 0, vk])
                 cb.ax.set_yticklabels([f"{-vk:.1f}".replace("-", "−"), "0", f"{vk:.1f} µV"], fontsize=5.5)
                 cb.outline.set_linewidth(0.4)
@@ -2357,8 +3095,15 @@ def topo_table(spec, data, conds, labels, comps, info, ms, sphere, facet, out):
                     cb.ax.set_xticklabels([f"{-vk:.1f}".replace("-", "−"), "0", f"{vk:.1f} µV"], fontsize=5)
                     cb.outline.set_linewidth(0.3)
                     cb.ax.tick_params(length=1.5, width=0.3, pad=1)
-        fig.text(0.5, 1 - 3 / H_use, f"Topographies by condition and component · {facet}", ha="center", va="top",
-                 fontsize=8, fontweight="bold")
+        fig.text(
+            0.5,
+            1 - 3 / H_use,
+            f"Topographies by condition and component · {facet}",
+            ha="center",
+            va="top",
+            fontsize=8,
+            fontweight="bold",
+        )
         return fig, peak
 
     fig, peak = render(v)
@@ -2381,6 +3126,7 @@ def explore(spec):
         plt.rcParams["font.sans-serif"] = ["Arial", "Helvetica", "DejaVu Sans"]
     else:
         from brainplot._house import register_bundled_fonts
+
         register_bundled_fonts()
     data, times, info, _ = load(spec)
     conds, groups = list(spec["conditions"]), list(data)
@@ -2395,7 +3141,11 @@ def explore(spec):
     if lo < ms[0] - tol or hi > ms[-1] + tol or not lo < hi:
         die(f"xlim_ms {lo, hi} must lie within the data ({ms[0]:g}–{ms[-1]:g} ms)")
     for c in spec.get("components", []):  # a window past the data would be averaged over its overlap only
-        if c["tmin_ms"] < ms[0] - tol or c["tmax_ms"] > ms[-1] + tol or not sample_mask(ms, c["tmin_ms"], c["tmax_ms"]).any():
+        if (
+            c["tmin_ms"] < ms[0] - tol
+            or c["tmax_ms"] > ms[-1] + tol
+            or not sample_mask(ms, c["tmin_ms"], c["tmax_ms"]).any()
+        ):
             die(f"{c['name']}: window {c['tmin_ms']}–{c['tmax_ms']} ms is outside the data ({ms[0]:g}–{ms[-1]:g} ms)")
     t = sample_mask(ms, lo, hi)
     neg = spec.get("polarity", ERP_POLARITY) == "negative_up"
@@ -2410,13 +3160,17 @@ def explore(spec):
     outs = []
     for g in groups:  # rule O3
         outs.append(versioned(root / "ERP", f"ERP-grid-{shape}{chan}_conditions_{safe(g)}{name_part(spec)}"))
-        wave_grid(spec, "Waveforms", grid, info, data[g].mean(0), labels, colors, styles, ms, t, lo, hi, neg, g, outs[-1])
+        wave_grid(
+            spec, "Waveforms", grid, info, data[g].mean(0), labels, colors, styles, ms, t, lo, hi, neg, g, outs[-1]
+        )
         archive(outs[-1])
         if spec.get("components"):
             if all(not c.get("name") for c in spec["components"]):
                 names = f"{spec['components'][0]['tmin_ms']:g}-{spec['components'][-1]['tmax_ms']:g}ms"
             else:
-                names = "-".join(c["name"] if c.get("name") else f"{c['tmin_ms']:g}-{c['tmax_ms']:g}ms" for c in spec["components"])
+                names = "-".join(
+                    c["name"] if c.get("name") else f"{c['tmin_ms']:g}-{c['tmax_ms']:g}ms" for c in spec["components"]
+                )
             outs.append(versioned(root / "topo", f"topo-table_{safe(names)}_{safe(g)}{name_part(spec)}"))
             topo_table(spec, data[g], conds, labels, spec["components"], info, ms, sphere, g, outs[-1])
             archive(outs[-1])
