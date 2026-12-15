@@ -1,13 +1,14 @@
 """Structured QA checks, exported artifact verification, and presentation-only auto-repair for brain-plot."""
 from __future__ import annotations
 
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from pathlib import Path
 import re
+import textwrap
 import matplotlib.transforms as mtransforms
 import numpy as np
 
-from brain_style import get_preset, MM
+from brain_style import audit_palette, get_preset, MM
 
 
 @dataclass
@@ -19,74 +20,124 @@ class QACheck:
     expected: str
     fix: str
     status: str  # "ok" | "needs_fix" | "repaired"
+    diagnostics: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
 
 
+def _panel_id_for_axis(ax, ax_index_map: dict[int, int]) -> str:
+    if ax is None:
+        return "figure"
+    tagged = getattr(ax, "_brainplot_panel_id", None)
+    if tagged:
+        return str(tagged)
+    idx = ax_index_map.get(id(ax))
+    return f"panel_{idx}" if idx is not None else "panel"
+
+
+def _bbox_overflow(bb, fig_box, tol: float = 1.5) -> tuple[list[str], float]:
+    edges: list[str] = []
+    max_ov = 0.0
+    if bb.x0 < fig_box.x0 - tol:
+        edges.append("left")
+        max_ov = max(max_ov, float(fig_box.x0 - bb.x0))
+    if bb.x1 > fig_box.x1 + tol:
+        edges.append("right")
+        max_ov = max(max_ov, float(bb.x1 - fig_box.x1))
+    if bb.y0 < fig_box.y0 - tol:
+        edges.append("bottom")
+        max_ov = max(max_ov, float(fig_box.y0 - bb.y0))
+    if bb.y1 > fig_box.y1 + tol:
+        edges.append("top")
+        max_ov = max(max_ov, float(bb.y1 - fig_box.y1))
+    return edges, round(max_ov, 1)
+
+
 def _visible_texts(fig):
-    out = [(t, None) for t in fig.texts]
+    out = [(t, None, "figure_text") for t in fig.texts]
     for ax in fig.axes:
         if not ax.get_visible():
             continue
-        for item in [ax.title, getattr(ax, "_left_title", None), getattr(ax, "_right_title", None), *ax.texts]:
-            out.append((item, ax))
-        for axis in (ax.xaxis, ax.yaxis):
+        for item in (ax.title, getattr(ax, "_left_title", None), getattr(ax, "_right_title", None)):
+            out.append((item, ax, "title"))
+        for item in ax.texts:
+            out.append((item, ax, "annotation"))
+        for axis, lbl_role, tick_role in (
+            (ax.xaxis, "xlabel", "xtick"),
+            (ax.yaxis, "ylabel", "ytick"),
+        ):
             if axis.get_visible():
-                out.append((axis.label, ax))
+                out.append((axis.label, ax, lbl_role))
                 lo, hi = sorted(axis.get_view_interval())
                 span = max(hi - lo, 1e-12)
                 for tick in axis.get_major_ticks():
                     loc = tick.get_loc()
                     if tick.label1.get_visible() and lo - 1e-6 * span <= loc <= hi + 1e-6 * span:
-                        out.append((tick.label1, ax))
+                        out.append((tick.label1, ax, tick_role))
                     if tick.label2.get_visible() and lo - 1e-6 * span <= loc <= hi + 1e-6 * span:
-                        out.append((tick.label2, ax))
+                        out.append((tick.label2, ax, tick_role))
         leg = ax.get_legend()
         if leg is not None and leg.get_visible():
-            out.extend((lt, ax) for lt in leg.get_texts())
+            out.extend((lt, ax, "legend") for lt in leg.get_texts())
     for leg in getattr(fig, "legends", []):
         if leg.get_visible():
-            out.extend((lt, None) for lt in leg.get_texts())
+            out.extend((lt, None, "legend") for lt in leg.get_texts())
     seen = set()
     uniq = []
-    for t, owner in out:
+    for t, owner, role in out:
         if t is None or id(t) in seen:
             continue
         seen.add(id(t))
         if t.get_visible() and (t.get_text() or "").strip():
-            uniq.append((t, owner))
+            uniq.append((t, owner, role))
     return uniq
 
 
 def evaluate_figure(fig, spec: dict | None = None, preset_name: str = "brain-paper",
                     png_path: Path | None = None, svg_path: Path | None = None) -> dict:
-    """Run geometric, artifact, and provenance QA checks on a rendered figure."""
+    """Run geometric, legend, artifact, palette, and provenance QA checks with locatable diagnostics."""
     spec = spec or {}
     preset = get_preset(preset_name)
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
     fig_box = mtransforms.Bbox.from_bounds(0, 0, fig.get_figwidth() * fig.dpi, fig.get_figheight() * fig.dpi)
+    ax_index_map = {id(ax): i for i, ax in enumerate(fig.axes)}
     checks: list[QACheck] = []
 
     # 1. Canvas clipping & text overlap across ALL axes (including manual-mm inset/topo axes)
     texts = _visible_texts(fig)
     boxes = []
     clipped = []
-    for t, owner in texts:
+    clip_diags: list[dict] = []
+    for t, owner, role in texts:
         bb = t.get_window_extent(renderer=renderer)
         if bb.width <= 0 or bb.height <= 0:
             continue
-        if bb.x0 < fig_box.x0 - 1.5 or bb.x1 > fig_box.x1 + 1.5 or bb.y0 < fig_box.y0 - 1.5 or bb.y1 > fig_box.y1 + 1.5:
-            clipped.append(t.get_text().strip()[:32])
-        boxes.append((t.get_text().strip()[:32], bb, t, owner))
+        pid = _panel_id_for_axis(owner, ax_index_map)
+        snippet = t.get_text().strip()[:32]
+        edges, ov_px = _bbox_overflow(bb, fig_box, tol=1.5)
+        if edges:
+            clipped.append(f"{pid}.{role}:{snippet!r}")
+            clip_diags.append({
+                "panel_id": pid,
+                "role": role,
+                "text": snippet,
+                "edges": edges,
+                "overflow_px": ov_px,
+            })
+        boxes.append((snippet, bb, t, owner, pid, role))
 
     if clipped:
         checks.append(QACheck(
-            check_id="canvas_clip", panel_id="figure", severity="FAIL",
+            check_id="canvas_clip",
+            panel_id=clip_diags[0]["panel_id"] if len({d["panel_id"] for d in clip_diags}) == 1 else "figure",
+            severity="FAIL",
             observed=f"{len(clipped)} clipped text(s): {clipped[:3]}",
             expected="all text inside figure canvas",
-            fix="widen margins or wrap long labels", status="needs_fix",
+            fix="widen margins, wrap long titles/labels, or adjust panel label offset",
+            status="needs_fix",
+            diagnostics=clip_diags[:12],
         ))
     else:
         checks.append(QACheck(
@@ -95,11 +146,57 @@ def evaluate_figure(fig, spec: dict | None = None, preset_name: str = "brain-pap
             fix="none", status="ok",
         ))
 
+    # 1b. Legend bounding-box clipping check
+    legend_clips: list[dict] = []
+    for ax in fig.axes:
+        if not ax.get_visible():
+            continue
+        leg = ax.get_legend()
+        if leg is not None and leg.get_visible():
+            lbb = leg.get_window_extent(renderer=renderer)
+            edges, ov_px = _bbox_overflow(lbb, fig_box, tol=1.5)
+            if edges:
+                legend_clips.append({
+                    "panel_id": _panel_id_for_axis(ax, ax_index_map),
+                    "role": "legend_box",
+                    "edges": edges,
+                    "overflow_px": ov_px,
+                })
+    for leg in getattr(fig, "legends", []):
+        if leg.get_visible():
+            lbb = leg.get_window_extent(renderer=renderer)
+            edges, ov_px = _bbox_overflow(lbb, fig_box, tol=1.5)
+            if edges:
+                legend_clips.append({
+                    "panel_id": "figure",
+                    "role": "legend_box",
+                    "edges": edges,
+                    "overflow_px": ov_px,
+                })
+    if legend_clips:
+        checks.append(QACheck(
+            check_id="legend_clip",
+            panel_id=legend_clips[0]["panel_id"],
+            severity="FAIL",
+            observed=f"{len(legend_clips)} clipped legend(s): {[d['panel_id'] for d in legend_clips[:3]]}",
+            expected="all legends inside figure canvas",
+            fix="use shared_legend or adjust legend placement/margins",
+            status="needs_fix",
+            diagnostics=legend_clips,
+        ))
+    else:
+        checks.append(QACheck(
+            check_id="legend_clip", panel_id="figure", severity="PASS",
+            observed="0 clipped legends", expected="0 clipped legends",
+            fix="none", status="ok",
+        ))
+
     overlaps = []
+    overlap_diags: list[dict] = []
     for i in range(len(boxes)):
-        name_a, ba, ta, oa = boxes[i]
+        name_a, ba, ta, oa, pid_a, role_a = boxes[i]
         for j in range(i + 1, len(boxes)):
-            name_b, bb, tb, ob = boxes[j]
+            name_b, bb, tb, ob, pid_b, role_b = boxes[j]
             inter = mtransforms.Bbox.intersection(ba, bb)
             if inter is not None and inter.width > 1.5 and inter.height > 1.5:
                 # Only exempt diagonal x-tick labels separated along x; never exempt overlapping rotated texts at same anchor
@@ -108,13 +205,28 @@ def evaluate_figure(fig, spec: dict | None = None, preset_name: str = "brain-pap
                     pa, pb = oa.transData.transform(ta.get_position()), ob.transData.transform(tb.get_position())
                     if abs(pa[0] - pb[0]) > 22.0 and abs(pa[1] - pb[1]) < 4.0:
                         continue
-                overlaps.append(f"{name_a!r} <-> {name_b!r}")
+                overlaps.append(f"{pid_a}.{role_a}:{name_a!r} <-> {pid_b}.{role_b}:{name_b!r}")
+                overlap_diags.append({
+                    "panel_a": pid_a,
+                    "role_a": role_a,
+                    "text_a": name_a,
+                    "panel_b": pid_b,
+                    "role_b": role_b,
+                    "text_b": name_b,
+                    "overlap_w_px": round(float(inter.width), 1),
+                    "overlap_h_px": round(float(inter.height), 1),
+                })
     if overlaps:
+        panels_involved = {d["panel_a"] for d in overlap_diags} | {d["panel_b"] for d in overlap_diags}
         checks.append(QACheck(
-            check_id="text_overlap", panel_id="figure", severity="FAIL",
+            check_id="text_overlap",
+            panel_id=next(iter(panels_involved)) if len(panels_involved) == 1 else "figure",
+            severity="FAIL",
             observed=f"{len(overlaps)} overlap(s): {overlaps[:3]}",
             expected="0 text overlaps",
-            fix="increase wspace/hspace, wrap titles, or relocate legend", status="needs_fix",
+            fix="increase wspace/hspace, wrap titles, rotate crowded x-ticks, or relocate legend",
+            status="needs_fix",
+            diagnostics=overlap_diags[:12],
         ))
     else:
         checks.append(QACheck(
@@ -126,6 +238,13 @@ def evaluate_figure(fig, spec: dict | None = None, preset_name: str = "brain-pap
     # 2. Physical size & SVG editable text verification (if artifacts already written)
     w_mm = float(spec.get("width_mm", fig.get_figwidth() / MM))
     h_mm = float(spec.get("height_mm", fig.get_figheight() / MM))
+    if w_mm > preset["width_mm"] + 0.5:
+        checks.append(QACheck(
+            check_id="canvas_width_limit", panel_id="figure", severity="WARN",
+            observed=f"{w_mm:.1f} mm",
+            expected=f"<= {preset['width_mm']:.1f} mm ({preset_name})",
+            fix="reduce width_mm to journal double-column or single-column width", status="needs_fix",
+        ))
     if h_mm > preset["max_height_mm"] + 0.5:
         checks.append(QACheck(
             check_id="canvas_height_limit", panel_id="figure", severity="WARN",
@@ -177,6 +296,22 @@ def evaluate_figure(fig, spec: dict | None = None, preset_name: str = "brain-pap
                 status="ok" if has_text else "needs_fix",
             ))
 
+    # 2b. Optional CVD / grayscale palette accessibility check
+    if spec.get("check_palette"):
+        pal_name = spec.get("palette") or preset.get("palette", "lancet")
+        audit = audit_palette(pal_name, n_colors=int(spec.get("n_series_hint", 4)),
+                              redundant_encoding=bool(preset.get("redundant_series", False)))
+        checks.append(QACheck(
+            check_id="palette_accessibility",
+            panel_id="figure",
+            severity="PASS" if audit["passed"] else "WARN",
+            observed=f"palette={audit['palette']} cvd_safe={audit['cvd_safe']} gray_safe={audit['grayscale_safe']}",
+            expected="CVD-safe palette or redundant linestyle/marker encoding",
+            fix="; ".join(audit["recommendations"]) if audit["recommendations"] else "none",
+            status="ok" if audit["passed"] else "needs_fix",
+            diagnostics=[{"min_delta_e": audit["min_delta_e"], "min_grayscale_diff": audit["min_grayscale_diff"]}],
+        ))
+
     # 3. Provenance / scientific metadata check (advisory WARN if omitted)
     missing_prov = [k for k in ("claim", "time_locked_to") if not spec.get(k)]
     if missing_prov:
@@ -205,8 +340,48 @@ def evaluate_figure(fig, spec: dict | None = None, preset_name: str = "brain-pap
     }
 
 
+def _apply_targeted_figure_repairs(fig, qa: dict) -> list[str]:
+    """Apply non-destructive presentation-only fixes for stubborn x-tick overlaps or clipped long titles."""
+    actions: list[str] = []
+    by_id = {c["check_id"]: c for c in qa.get("checks", [])}
+    ax_by_pid = {
+        (getattr(ax, "_brainplot_panel_id", None) or f"panel_{i}"): ax
+        for i, ax in enumerate(fig.axes)
+    }
+
+    ov = by_id.get("text_overlap")
+    if ov and ov["severity"] == "FAIL":
+        xtick_panels = {
+            d["panel_a"] for d in ov.get("diagnostics", [])
+            if d.get("role_a") == "xtick" and d.get("role_b") == "xtick" and d.get("panel_a") == d.get("panel_b")
+        }
+        for pid in sorted(xtick_panels):
+            ax = ax_by_pid.get(pid)
+            if ax is not None:
+                for lbl in ax.get_xticklabels():
+                    lbl.set_rotation(30)
+                    lbl.set_ha("right")
+                actions.append(f"rotated crowded x-tick labels on {pid}")
+
+    cl = by_id.get("canvas_clip")
+    if cl and cl["severity"] == "FAIL":
+        for d in cl.get("diagnostics", []):
+            if d.get("role") == "title":
+                ax = ax_by_pid.get(d.get("panel_id", ""))
+                if ax is not None:
+                    cur = ax.get_title(loc="left") or ax.get_title()
+                    if cur and "\n" not in cur and len(cur) > 22:
+                        wrapped = textwrap.fill(cur, width=max(16, len(cur) // 2 + 2))
+                        if ax.get_title(loc="left"):
+                            ax.set_title(wrapped, loc="left")
+                        else:
+                            ax.set_title(wrapped)
+                        actions.append(f"wrapped long title on {d['panel_id']}")
+    return actions
+
+
 def auto_repair_layout(render_fn, spec: dict, preset_name: str = "brain-paper", max_rounds: int = 3):
-    """Run render_fn(layout_overrides) and adjust only presentation spacing/padding if FAILs occur."""
+    """Run render_fn(layout_overrides) and adjust presentation spacing/padding and stubborn text collisions."""
     overrides = {"w_pad": 0.04, "h_pad": 0.04, "wspace": 0.06, "hspace": 0.08}
     repairs = []
     fig = None
@@ -219,9 +394,18 @@ def auto_repair_layout(render_fn, spec: dict, preset_name: str = "brain-paper", 
         qa = evaluate_figure(fig, spec=spec, preset_name=preset_name)
         if qa["fail_count"] == 0:
             break
+
+        # First try targeted in-place presentation fixes (e.g., rotating overlapping x-ticks, wrapping clipped titles)
+        targeted = _apply_targeted_figure_repairs(fig, qa)
+        if targeted:
+            qa = evaluate_figure(fig, spec=spec, preset_name=preset_name)
+            repairs.append({"round": rnd + 1, "actions": targeted, "overrides": dict(overrides)})
+            if qa["fail_count"] == 0:
+                break
+
         failed_ids = {c["check_id"] for c in qa["checks"] if c["severity"] == "FAIL"}
         step_actions = []
-        if "canvas_clip" in failed_ids or "text_overlap" in failed_ids:
+        if {"canvas_clip", "text_overlap", "legend_clip"} & failed_ids:
             overrides["w_pad"] = min(0.16, overrides["w_pad"] + 0.03)
             overrides["h_pad"] = min(0.16, overrides["h_pad"] + 0.03)
             overrides["wspace"] = min(0.24, overrides["wspace"] + 0.04)
