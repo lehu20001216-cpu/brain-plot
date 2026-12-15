@@ -49,15 +49,19 @@ from brain_qa import auto_repair_layout, evaluate_figure
 from brain_style import IdentityRegistry, MM, PRESETS, get_preset, panel_label, quiet_grid, rc_params
 from conn_plot import draw_circle_panel, draw_matrix_panel
 from erp_image_plot import draw_erp_image_panel, load_erp_image_data, prepare_erp_image
+import export_utils
 from grammar_plot import apply_panel_overlays, draw_grammar_panel
+from mvpa_plot import _load_mvpa_input
 from neuro_map_plot import draw_neuro_map_panel, resolve_neuro_coordinate_space
 from provenance import format_coordinate_space_line, normalize_coordinate_space
+from psd_plot import _load_psd_input
 from safe_query import validate_query
 from stats_plot import draw_forest_panel, draw_paired_panel, draw_scatter_panel
 
 
+from brainplot._render.decoding import plot_mvpa_generalization, plot_mvpa_timecourse
 from brainplot._render.microstate import draw_butterfly, draw_gfp
-from brainplot._render.spectral import draw_tfr_mesh
+from brainplot._render.spectral import DEFAULT_PSD_BANDS, draw_tfr_mesh, plot_psd, plot_psd_topomap
 from brainplot._render.waveform import draw_waveform_trace
 
 
@@ -89,6 +93,10 @@ PANEL_REQUIRED_KEYS: dict[str, set[str]] = {
     "brain_glass": set(),
     "brain_surface": set(),
     "brain_connectome": set(),
+    "psd_spectrum": set(),
+    "psd_band_topomaps": set(),
+    "mvpa_timecourse": set(),
+    "mvpa_generalization": set(),
 }
 
 
@@ -154,6 +162,11 @@ def validate_contract(spec: dict, base_dir: Path | None = None) -> list[str]:
         get_preset(preset)
     except ValueError as exc:
         errs.append(str(exc))
+    if "formats" in spec and spec["formats"] is not None:
+        try:
+            export_utils.validate_formats(spec["formats"])
+        except ValueError as exc:
+            errs.append(str(exc))
     panels = spec.get("panels")
     if not isinstance(panels, list) or not panels:
         errs.append("'panels' must be a non-empty list")
@@ -825,6 +838,93 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                             cmap=p.get("cmap", "RdBu_r"),
                             title=p.get("title", ""),
                         )
+                    elif ptype == "psd_spectrum":
+                        psd_data = _load_psd_input(ds_path)
+                        psd_vals = np.asarray(psd_data["psd"], dtype=float)
+                        if psd_vals.ndim == 3:
+                            psd_vals = psd_vals.mean(axis=1)
+                        plot_psd(
+                            psd_data["freqs"],
+                            psd_vals,
+                            sem=psd_data.get("sem"),
+                            labels=p.get("labels", psd_data.get("labels")),
+                            bands=p.get("bands", True),
+                            fmin=p.get("fmin"),
+                            fmax=p.get("fmax"),
+                            db=bool(p.get("db", True)),
+                            unit=p.get("unit"),
+                            ax=ax,
+                            style=preset,
+                        )
+                        if p.get("title"):
+                            ax.set_title(p["title"], pad=5)
+                    elif ptype == "psd_band_topomaps":
+                        import mne
+
+                        psd_data = _load_psd_input(ds_path)
+                        bv = np.asarray(psd_data["band_values"], dtype=float)
+                        band_idx = int(p.get("band_index", 0))
+                        vec = bv[band_idx] if bv.ndim == 2 else bv
+                        ch_names = p.get("ch_names", psd_data.get("ch_names"))
+                        if not ch_names:
+                            raise ValueError("psd_band_topomaps requires ch_names in data or panel spec")
+                        info = mne.create_info(ch_names=list(ch_names), sfreq=250.0, ch_types="eeg")
+                        info.set_montage(
+                            p.get("montage", psd_data.get("montage", "standard_1020")), on_missing="ignore"
+                        )
+                        band_labels = p.get("band_labels", psd_data.get("band_labels"))
+                        blbl = p.get("title") or (
+                            band_labels[band_idx]
+                            if band_labels and band_idx < len(band_labels)
+                            else DEFAULT_PSD_BANDS[band_idx % len(DEFAULT_PSD_BANDS)][0]
+                        )
+                        plot_psd_topomap(
+                            vec,
+                            info,
+                            band_label=blbl,
+                            vlim=p.get("vlim"),
+                            cmap=p.get("cmap"),
+                            ax=ax,
+                            style=preset,
+                        )
+                    elif ptype == "mvpa_timecourse":
+                        mvpa_data = _load_mvpa_input(ds_path)
+                        plot_mvpa_timecourse(
+                            mvpa_data["times"],
+                            mvpa_data["scores"],
+                            sem=mvpa_data.get("sem"),
+                            chance=p.get("chance", 0.5),
+                            sig_mask=mvpa_data.get("sig_mask"),
+                            metric=p.get("metric", "AUC"),
+                            labels=p.get("labels", mvpa_data.get("labels")),
+                            time_unit=p.get("time_unit", "ms"),
+                            ax=ax,
+                            style=preset,
+                        )
+                        if p.get("title"):
+                            ax.set_title(p["title"], pad=5)
+                    elif ptype == "mvpa_generalization":
+                        mvpa_data = _load_mvpa_input(ds_path)
+                        mat = mvpa_data.get("generalization", mvpa_data.get("scores"))
+                        g_sig = mvpa_data.get("gen_sig_mask")
+                        if g_sig is None and mvpa_data.get("sig_mask") is not None:
+                            cand = np.asarray(mvpa_data["sig_mask"])
+                            if cand.ndim == 2:
+                                g_sig = cand
+                        plot_mvpa_generalization(
+                            mvpa_data["times"],
+                            mat,
+                            chance=p.get("chance", 0.5),
+                            sig_mask=g_sig,
+                            vlim=p.get("vlim"),
+                            metric=p.get("metric", "AUC"),
+                            cmap=p.get("cmap"),
+                            time_unit=p.get("time_unit", "ms"),
+                            ax=ax,
+                            style=preset,
+                        )
+                        if p.get("title"):
+                            ax.set_title(p["title"], pad=5)
                     else:
                         raise ValueError(f"Unsupported panel type {ptype!r}")
 
@@ -939,19 +1039,28 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
     out_dir = _resolve_path(spec.get("out_dir", "brain_plot_out"), base_dir)
     stem = spec.get("name", "figure")
     out_stem = _next_versioned_stem(out_dir, stem)
-    png_path = out_stem.with_suffix(".png")
-    svg_path = out_stem.with_suffix(".svg")
-    outputs = {"png": str(png_path), "svg": str(svg_path)}
     with plt.rc_context(rc_params(preset)):
-        fig.savefig(png_path, dpi=p_cfg["dpi"])
-        fig.savefig(svg_path, metadata={"Date": None} if "svg.hashsalt" in rc_params(preset) else None)
-        if "pdf" in spec.get("formats", []):
-            pdf_path = out_stem.with_suffix(".pdf")
-            fig.savefig(pdf_path)
-            outputs["pdf"] = str(pdf_path)
+        export_res = export_utils.export_figure(
+            fig,
+            out_stem,
+            formats=spec.get("formats"),
+            style=preset,
+            dpi=p_cfg["dpi"],
+        )
+    written = export_res["outputs"]
+    outputs = {fmt: str(path) for fmt, path in written.items()}
 
-    # Evaluate exported artifacts (PNG physical size + SVG editable text) on the actual repaired figure
-    qa_final = evaluate_figure(fig, spec=spec, preset_name=preset, png_path=png_path, svg_path=svg_path)
+    # Evaluate exported artifacts (PNG physical size + vector/TIFF checks) on the actual repaired figure
+    qa_final = evaluate_figure(
+        fig,
+        spec=spec,
+        preset_name=preset,
+        png_path=written.get("png"),
+        svg_path=written.get("svg"),
+        pdf_path=written.get("pdf"),
+        eps_path=written.get("eps"),
+        tiff_path=written.get("tiff"),
+    )
     qa_final["repairs_applied"] = qa.get("repairs_applied", [])
     plt.close(fig)
     plt.close("all")

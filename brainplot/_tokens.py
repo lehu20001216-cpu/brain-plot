@@ -88,7 +88,8 @@ class CanvasTokens:
     single_col_mm: float = 89.0
     mid_col_mm: float | None = 120.0
     max_height_mm: float = 230.0
-    dpi: int = 300
+    dpi: int = 600
+    default_formats: tuple[str, ...] = ("png", "svg")
 
     @property
     def double_col_mm(self) -> float:
@@ -137,6 +138,7 @@ class DesignTokens:
             "line_linewidth": self.strokes.line_linewidth,
             "palette": self.colors.palette,
             "dpi": self.canvas.dpi,
+            "default_formats": list(self.canvas.default_formats),
         }
         if self.canvas.mid_col_mm is not None:
             out["mid_col_mm"] = self.canvas.mid_col_mm
@@ -181,6 +183,7 @@ class DesignTokens:
             "axes.spines.top": False,
             "axes.spines.right": False,
             "pdf.fonttype": 42,
+            "ps.fonttype": 42,
             "svg.fonttype": "none",
         }
         if self.colors.ink is not None:
@@ -218,7 +221,7 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
         typography=TypographyTokens(),
         strokes=StrokeTokens(),
         spacing=SpacingTokens(min_topo_mm=15.0),
-        canvas=CanvasTokens(width_mm=183.0, single_col_mm=89.0, mid_col_mm=120.0, max_height_mm=230.0, dpi=300),
+        canvas=CanvasTokens(width_mm=183.0, single_col_mm=89.0, mid_col_mm=120.0, max_height_mm=230.0, dpi=600),
         colors=ColorRoleTokens(palette="lancet"),
     ),
     "brain-slide": DesignTokens(
@@ -226,7 +229,7 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
         typography=TypographyTokens(),
         strokes=StrokeTokens(line_linewidth=1.1),
         spacing=SpacingTokens(min_topo_mm=12.0),
-        canvas=CanvasTokens(width_mm=180.0, single_col_mm=90.0, mid_col_mm=None, max_height_mm=100.0, dpi=300),
+        canvas=CanvasTokens(width_mm=180.0, single_col_mm=90.0, mid_col_mm=None, max_height_mm=100.0, dpi=600),
         colors=ColorRoleTokens(palette="lancet"),
     ),
     "nature": DesignTokens(
@@ -234,7 +237,14 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
         typography=TypographyTokens(),
         strokes=StrokeTokens(line_linewidth=0.95),
         spacing=SpacingTokens(min_topo_mm=15.0),
-        canvas=CanvasTokens(width_mm=183.0, single_col_mm=89.0, mid_col_mm=120.0, max_height_mm=247.0, dpi=300),
+        canvas=CanvasTokens(
+            width_mm=183.0,
+            single_col_mm=89.0,
+            mid_col_mm=120.0,
+            max_height_mm=247.0,
+            dpi=600,
+            default_formats=("png", "svg", "pdf"),
+        ),
         colors=ColorRoleTokens(palette="lancet"),
     ),
     "cell": DesignTokens(
@@ -242,7 +252,14 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
         typography=TypographyTokens(),
         strokes=StrokeTokens(line_linewidth=0.95),
         spacing=SpacingTokens(min_topo_mm=15.0),
-        canvas=CanvasTokens(width_mm=174.0, single_col_mm=85.0, mid_col_mm=114.0, max_height_mm=230.0, dpi=300),
+        canvas=CanvasTokens(
+            width_mm=174.0,
+            single_col_mm=85.0,
+            mid_col_mm=114.0,
+            max_height_mm=230.0,
+            dpi=600,
+            default_formats=("png", "svg", "pdf"),
+        ),
         colors=ColorRoleTokens(palette="lancet"),
     ),
     "neuroimage": DesignTokens(
@@ -250,7 +267,14 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
         typography=TypographyTokens(),
         strokes=StrokeTokens(line_linewidth=1.0),
         spacing=SpacingTokens(min_topo_mm=15.0),
-        canvas=CanvasTokens(width_mm=190.0, single_col_mm=90.0, mid_col_mm=None, max_height_mm=240.0, dpi=300),
+        canvas=CanvasTokens(
+            width_mm=190.0,
+            single_col_mm=90.0,
+            mid_col_mm=None,
+            max_height_mm=240.0,
+            dpi=600,
+            default_formats=("png", "svg", "eps", "tiff"),
+        ),
         colors=ColorRoleTokens(palette="lancet"),
     ),
     "elife": DesignTokens(
@@ -258,7 +282,14 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
         typography=TypographyTokens(),
         strokes=StrokeTokens(line_linewidth=1.0),
         spacing=SpacingTokens(min_topo_mm=15.0),
-        canvas=CanvasTokens(width_mm=180.0, single_col_mm=88.0, mid_col_mm=None, max_height_mm=230.0, dpi=300),
+        canvas=CanvasTokens(
+            width_mm=180.0,
+            single_col_mm=88.0,
+            mid_col_mm=None,
+            max_height_mm=230.0,
+            dpi=600,
+            default_formats=("png", "svg", "pdf"),
+        ),
         colors=ColorRoleTokens(palette="lancet"),
     ),
     "legacy": DesignTokens(
@@ -270,7 +301,7 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
         ),
         strokes=StrokeTokens(line_linewidth=0.9),
         spacing=SpacingTokens(min_topo_mm=14.0),
-        canvas=CanvasTokens(width_mm=180.0, single_col_mm=88.0, mid_col_mm=None, max_height_mm=230.0, dpi=300),
+        canvas=CanvasTokens(width_mm=180.0, single_col_mm=88.0, mid_col_mm=None, max_height_mm=230.0, dpi=600),
         colors=ColorRoleTokens(palette="lancet"),
     ),
     "brain-editorial": DesignTokens(
@@ -285,7 +316,7 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
         ),
         strokes=StrokeTokens(axes_linewidth=0.6, line_linewidth=1.1, tick_length=2.5),
         spacing=SpacingTokens(title_pad=6.0, label_pad=3.5, legend_columnspace=1.2, min_topo_mm=15.0),
-        canvas=CanvasTokens(width_mm=183.0, single_col_mm=89.0, mid_col_mm=120.0, max_height_mm=230.0, dpi=450),
+        canvas=CanvasTokens(width_mm=183.0, single_col_mm=89.0, mid_col_mm=120.0, max_height_mm=230.0, dpi=600),
         colors=ColorRoleTokens(
             palette="lancet",
             ink="#203043",
@@ -306,7 +337,7 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
         ),
         strokes=StrokeTokens(axes_linewidth=0.75, line_linewidth=1.25, tick_length=3.0),
         spacing=SpacingTokens(title_pad=6.0, label_pad=4.0, legend_columnspace=1.2, min_topo_mm=15.0),
-        canvas=CanvasTokens(width_mm=183.0, single_col_mm=89.0, mid_col_mm=120.0, max_height_mm=230.0, dpi=450),
+        canvas=CanvasTokens(width_mm=183.0, single_col_mm=89.0, mid_col_mm=120.0, max_height_mm=230.0, dpi=600),
         colors=ColorRoleTokens(
             palette="contrast",
             redundant_series=True,
@@ -326,9 +357,9 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
             panel_label_size=11.0,
             title_weight="bold",
         ),
-        strokes=StrokeTokens(axes_linewidth=0.8, line_linewidth=1.8, tick_length=3.0),
+        strokes=StrokeTokens(axes_linewidth=0.8, line_linewidth=2.2, tick_length=3.0),
         spacing=SpacingTokens(title_pad=7.0, label_pad=4.5, legend_columnspace=1.2, min_topo_mm=12.0),
-        canvas=CanvasTokens(width_mm=192.0, single_col_mm=96.0, mid_col_mm=None, max_height_mm=108.0, dpi=300),
+        canvas=CanvasTokens(width_mm=192.0, single_col_mm=96.0, mid_col_mm=None, max_height_mm=108.0, dpi=600),
         colors=ColorRoleTokens(
             palette="lancet",
             ink="#171b21",

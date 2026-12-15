@@ -4,7 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import tempfile
 from pathlib import Path
+
+_DIGEST_MEMO: dict[tuple[str, int, int, int, int], str] = {}
+_PERSISTENT_INDEX_MAX_ENTRIES = 4096
+_SEAL_EXTENSIONS = ("png", "svg", "pdf", "eps", "tiff")
+_ACTIVE_INDEX_PATH: Path | None = None
+_ACTIVE_INDEX_DATA: dict[str, dict] = {}
+_ACTIVE_INDEX_DIRTY: bool = False
 
 KNOWN_COORDINATE_SPACES: dict[str, dict[str, str]] = {
     "MNI152": {
@@ -169,30 +178,143 @@ def format_coordinate_space_line(coord_meta: dict) -> str:
     return "; ".join(parts)
 
 
-def digest(path):
+def _stat_key(path: Path) -> tuple[str, int, int, int, int]:
+    resolved = str(path.resolve())
+    st = os.stat(resolved)
+    return (resolved, int(st.st_dev), int(st.st_ino), int(st.st_size), int(st.st_mtime_ns))
+
+
+def _strict_hash_enabled() -> bool:
+    return os.environ.get("BRAIN_PLOT_STRICT_HASH", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def use_digest_index(cache_dir: str | os.PathLike | None) -> Path | None:
+    """Bind a persistent digest_index.json inside cache_dir, loading cached entries into memory."""
+    global _ACTIVE_INDEX_PATH, _ACTIVE_INDEX_DATA, _ACTIVE_INDEX_DIRTY
+    if cache_dir is None:
+        _ACTIVE_INDEX_PATH = None
+        _ACTIVE_INDEX_DATA = {}
+        _ACTIVE_INDEX_DIRTY = False
+        return None
+    idx_path = Path(cache_dir) / "digest_index.json"
+    if _ACTIVE_INDEX_PATH == idx_path:
+        return idx_path
+    flush_digest_index()
+    _ACTIVE_INDEX_PATH = idx_path
+    _ACTIVE_INDEX_DATA = {}
+    _ACTIVE_INDEX_DIRTY = False
+    if idx_path.is_file():
+        try:
+            raw = json.loads(idx_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                entries = raw.get("entries", raw)
+                if isinstance(entries, dict):
+                    for rpath, rec in entries.items():
+                        if isinstance(rec, dict) and isinstance(rec.get("sha256"), str):
+                            _ACTIVE_INDEX_DATA[str(rpath)] = rec
+                            key = (
+                                str(rpath),
+                                int(rec.get("dev", -1)),
+                                int(rec.get("ino", -1)),
+                                int(rec.get("size", -1)),
+                                int(rec.get("mtime_ns", -1)),
+                            )
+                            _DIGEST_MEMO[key] = rec["sha256"]
+        except Exception:
+            _ACTIVE_INDEX_DATA = {}
+    return idx_path
+
+
+def flush_digest_index() -> None:
+    """Atomically flush any updated entries to the active digest_index.json."""
+    global _ACTIVE_INDEX_DIRTY
+    if not _ACTIVE_INDEX_DIRTY or _ACTIVE_INDEX_PATH is None:
+        return
+    idx_path = _ACTIVE_INDEX_PATH
+    try:
+        idx_path.parent.mkdir(parents=True, exist_ok=True)
+        # Keep bounded size by trimming oldest entries if needed
+        if len(_ACTIVE_INDEX_DATA) > _PERSISTENT_INDEX_MAX_ENTRIES:
+            keys = list(_ACTIVE_INDEX_DATA.keys())[-_PERSISTENT_INDEX_MAX_ENTRIES:]
+            trimmed = {k: _ACTIVE_INDEX_DATA[k] for k in keys}
+        else:
+            trimmed = _ACTIVE_INDEX_DATA
+        payload = json.dumps({"version": 1, "entries": trimmed}, ensure_ascii=False)
+        fd, tmp_name = tempfile.mkstemp(prefix=".digest_index_", suffix=".tmp", dir=str(idx_path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+            os.replace(tmp_name, idx_path)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+        _ACTIVE_INDEX_DIRTY = False
+    except Exception:
+        # Unwritable cache directories must never fail a plot run.
+        _ACTIVE_INDEX_DIRTY = False
+
+
+def clear_digest_cache() -> None:
+    """Clear in-process digest memoization (useful for tests)."""
+    _DIGEST_MEMO.clear()
+
+
+def _stream_sha256(path: Path) -> str:
     checksum = hashlib.sha256()
-    with Path(path).open("rb") as stream:
+    with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             checksum.update(chunk)
     return checksum.hexdigest()
 
 
+def digest(path, *, force: bool = False) -> str:
+    """Return SHA-256 hex digest of path, using stat-keyed memoization unless force=True or BRAIN_PLOT_STRICT_HASH=1."""
+    global _ACTIVE_INDEX_DIRTY
+    p = Path(path)
+    if force or _strict_hash_enabled():
+        return _stream_sha256(p)
+    key = _stat_key(p)
+    cached = _DIGEST_MEMO.get(key)
+    if cached is not None:
+        return cached
+    hex_digest = _stream_sha256(Path(key[0]))
+    _DIGEST_MEMO[key] = hex_digest
+    if _ACTIVE_INDEX_PATH is not None:
+        _ACTIVE_INDEX_DATA[key[0]] = {
+            "dev": key[1],
+            "ino": key[2],
+            "size": key[3],
+            "mtime_ns": key[4],
+            "sha256": hex_digest,
+        }
+        _ACTIVE_INDEX_DIRTY = True
+    return hex_digest
+
+
 def capture(paths):
-    return {str(Path(path).resolve()): digest(path) for path in paths}
+    res = {str(Path(path).resolve()): digest(path) for path in paths}
+    flush_digest_index()
+    return res
 
 
-def seal(stem, inputs, *, metadata: dict | None = None):
+def seal(stem, inputs, *, metadata: dict | None = None, formats: list[str] | tuple[str, ...] | None = None):
     """Only seal newly drawn outputs after their captured inputs are still unchanged."""
     if not inputs:
         raise ValueError("figure receipt requires captured producer and data inputs")
     for name, expected in inputs.items():
         if digest(name) != expected:
             raise ValueError(f"figure input changed during generation: {name}")
-    images = [Path(f"{stem}.{ext}") for ext in ("png", "svg") if Path(f"{stem}.{ext}").is_file()]
+    exts = tuple(formats) if formats is not None else _SEAL_EXTENSIONS
+    images = [Path(f"{stem}.{ext}") for ext in exts if Path(f"{stem}.{ext}").is_file()]
     if not images:
         raise ValueError("figure receipt requires a generated PNG or SVG")
     for image in images:
-        receipt: dict = {"version": 1, "figure_sha256": digest(image), "inputs": inputs}
+        # Always hash newly written output images directly without stat memoization.
+        receipt: dict = {"version": 1, "figure_sha256": digest(image, force=True), "inputs": inputs}
         if metadata:
             receipt["metadata"] = metadata
         Path(str(image) + ".provenance.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+    flush_digest_index()

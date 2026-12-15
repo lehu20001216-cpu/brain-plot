@@ -9,11 +9,14 @@ Prints this interpreter, the versions of the packages the scripts need, whether 
 import importlib
 import sys
 
-NEED = {"mne": (1, 7), "matplotlib": (3, 8), "numpy": (1, 23), "scipy": (1, 9)}
+NEED = {"mne": (1, 7), "matplotlib": (3, 8), "numpy": (1, 23), "scipy": (1, 9), "pandas": (1, 5)}
 OPTIONAL = {
-    "pandas": "only for `query` / `group_by` on Epochs metadata",
-    "pymatreader": "only for epoched EEGLAB .set input",
-    "pyvista": "only for source maps (3D brain rendering); also needs the fsaverage template",
+    "pymatreader": "epoched EEGLAB .set input (brainplot[eeglab])",
+    "pyvista": "3D brain source maps (brainplot[source]); also needs fsaverage",
+    "nibabel": "NIfTI neuroimaging volumes (brainplot[neuro])",
+    "nilearn": "neuroimaging slice/glass/surface plots (brainplot[neuro])",
+    "openpyxl": ".xlsx / .xlsm Excel tables (brainplot[excel])",
+    "xlrd": "legacy .xls Excel tables (brainplot[excel])",
 }
 
 
@@ -45,8 +48,16 @@ def main():
             print(f"{name:11s} {getattr(importlib.import_module(name), '__version__', '?')}")
         except ImportError:
             print(f"{name:11s} missing ({why})")
+    bundled_arimo = False
+    try:
+        from brainplot._house import register_bundled_fonts
+
+        register_bundled_fonts()
+        bundled_arimo = True
+    except Exception:
+        pass
     fonts = []
-    for f in ("Arial", "Helvetica"):
+    for f in ("Arimo", "Arial", "Helvetica"):
         try:
             from matplotlib import font_manager
 
@@ -54,11 +65,13 @@ def main():
             fonts.append(f)
         except Exception:
             pass
-    print(
-        "font        "
-        + (fonts[0] if fonts else "no Arial/Helvetica: matplotlib uses DejaVu Sans (wider; layout checks still hold)")
+    font_msg = (
+        f"{fonts[0]}" + (" (bundled)" if fonts[0] == "Arimo" and bundled_arimo else "")
+        if fonts
+        else "no Arimo/Arial/Helvetica: matplotlib uses DejaVu Sans (wider; layout checks still hold)"
     )
-    print("OK" if not problems else "PROBLEMS: " + "; ".join(problems) + "  →  pip install -r requirements.txt")
+    print(f"font        {font_msg}")
+    print("OK" if not problems else "PROBLEMS: " + "; ".join(problems) + "  →  pip install -e .")
     return 1 if problems else 0
 
 

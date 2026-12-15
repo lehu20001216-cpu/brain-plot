@@ -9,8 +9,6 @@ Supports:
 
 from __future__ import annotations
 
-import json
-import sys
 from pathlib import Path
 
 import matplotlib
@@ -20,9 +18,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 
-from brain_qa import evaluate_figure
-from brain_style import MM, get_preset, rc_params
 import safe_query
+from standalone_runner import resolve_path, run_standalone_cli, run_standalone_plot
 
 
 def load_erp_image_data(
@@ -350,13 +347,8 @@ def draw_erp_image_panel(
 
 def plot_erp_image(spec: dict, base_dir: Path | None = None) -> dict:
     """Standalone CLI entry point for erp_image_plot.py."""
-    preset = spec.get("preset", "brain-paper")
-    p_cfg = get_preset(preset)
-    w_mm = float(spec.get("width_mm", p_cfg["single_col_mm"]))
-    h_mm = float(spec.get("height_mm", 95.0 if spec.get("bottom_erp", True) else 72.0))
-    data_path = Path(spec["data"])
-    if base_dir and not data_path.is_absolute():
-        data_path = (base_dir / data_path).resolve()
+    data_path = resolve_path(spec["data"], base_dir=base_dir)
+    assert data_path is not None
 
     raw = load_erp_image_data(
         data_path,
@@ -378,19 +370,19 @@ def plot_erp_image(spec: dict, base_dir: Path | None = None) -> dict:
         xlim_ms=spec.get("xlim_ms"),
     )
 
-    out_stem = Path(spec["out"])
-    if base_dir and not out_stem.is_absolute():
-        out_stem = (base_dir / out_stem).resolve()
-    out_stem.parent.mkdir(parents=True, exist_ok=True)
-    png_path = out_stem.with_suffix(".png")
-    svg_path = out_stem.with_suffix(".svg")
+    prov = {
+        "source": str(data_path),
+        "unit": prep["unit"],
+        "n_trials_raw": prep["n_trials_raw"],
+        "n_trials_used": prep["n_trials_used"],
+        "n_subjects": prep["n_subjects"],
+        "smooth_sigma": prep["smooth_sigma"],
+    }
 
-    with plt.rc_context(rc_params(preset)):
-        fig = plt.figure(figsize=(w_mm * MM, h_mm * MM), dpi=p_cfg["dpi"], layout="constrained")
-        gs = fig.add_gridspec(1, 1)
+    def _render(fig, slot, _preset, _p_cfg):
         draw_erp_image_panel(
             fig,
-            gs[0, 0],
+            slot,
             prep,
             bottom_erp=bool(spec.get("bottom_erp", True)),
             erp_split=spec.get("erp_split", "all"),
@@ -407,28 +399,17 @@ def plot_erp_image(spec: dict, base_dir: Path | None = None) -> dict:
             y_ticks_mode=spec.get("y_ticks_mode", "auto"),
             zero_line_halo=bool(spec.get("zero_line_halo", False)),
         )
-        fig.savefig(png_path, dpi=p_cfg["dpi"])
-        fig.savefig(svg_path)
-        qa = evaluate_figure(fig, spec=spec, preset_name=preset, png_path=png_path, svg_path=svg_path)
-        plt.close(fig)
+        return prov
 
-    prov = {
-        "source": str(data_path),
-        "unit": prep["unit"],
-        "n_trials_raw": prep["n_trials_raw"],
-        "n_trials_used": prep["n_trials_used"],
-        "n_subjects": prep["n_subjects"],
-        "smooth_sigma": prep["smooth_sigma"],
-    }
-    rec = {"outputs": {"png": str(png_path), "svg": str(svg_path)}, "provenance": prov, "qa": qa, "spec": spec}
-    Path(f"{out_stem}_run.json").write_text(json.dumps(rec, indent=2, ensure_ascii=False), encoding="utf8")
-    return rec
+    return run_standalone_plot(
+        spec,
+        base_dir=base_dir,
+        default_width_key="single_col_mm",
+        default_height_mm=95.0 if spec.get("bottom_erp", True) else 72.0,
+        layout="constrained",
+        render_fn=_render,
+    )
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 3 or sys.argv[1] != "plot":
-        print("Usage: python erp_image_plot.py plot <spec.json>", file=sys.stderr)
-        raise SystemExit(2)
-    sp = Path(sys.argv[2])
-    out = plot_erp_image(json.loads(sp.read_text(encoding="utf8")), base_dir=sp.parent)
-    print(f"wrote {out['outputs']['png']} (QA: {out['qa']['overall']})")
+    raise SystemExit(run_standalone_cli("erp_image_plot.py", plot_erp_image))

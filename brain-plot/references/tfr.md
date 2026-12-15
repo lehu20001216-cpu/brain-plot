@@ -28,7 +28,9 @@ TF computation parameters (`freqs`, `n_cycles`, `decim`, `baseline_ms`, `baselin
   event, inside the valid (non-edge) part of the epoch. (2026-09-30: a fixation cross 500 ms before the marker sat in
   the default window and showed as a broadband stripe.)
 - ITC rejects both baseline keys.
-- `baseline_mode`: only `"logratio"` (dB = 10 × log10(power / baseline); power only); other modes stop.
+- `baseline_mode`: `"logratio"` (default, dB = 10 × log10(power / baseline)), `"percent"` (% change), `"zscore"`, `"ratio"` (centered at 1.0), `"mean"`, or `"zlogratio"` (power only).
+- `differences`: optional list of paired `[cond_a, cond_b]` contrasts rendered in a dedicated difference row with its own symmetric colorbar.
+- `sig_masks`: optional path to `.npz` (or mapping) providing precomputed boolean `(n_freqs, n_times)` significance masks overlaid as stepped cell outlines.
 - `xlim_ms`: default `[-500, 1500]`.
 
 Never ask (settled by house conventions; leave out or use default):

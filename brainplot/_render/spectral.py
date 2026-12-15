@@ -19,6 +19,33 @@ def draw_stepped_mask_outline(ax, sig_mask, times, *, color="black", lw=0.6):
     dt = float(times[1] - times[0]) if len(times) > 1 else 1.0
     x_edges = np.concatenate([[times[0] - dt / 2], times[:-1] + dt / 2, [times[-1] + dt / 2]])
     y_edges = np.arange(n_rows + 1, dtype=float) - 0.5
+    _draw_edges(ax, sig_mask, x_edges, y_edges, color=color, lw=lw)
+
+
+def draw_tfr_mask_outline(ax, sig_mask, times, freqs, *, color="black", lw=0.8):
+    """Draw orthogonal stepped significance mask outlines aligned to TFR (freqs x times) cells."""
+    sig = np.asarray(sig_mask, dtype=bool)
+    if not sig.any():
+        return
+    times_arr = np.asarray(times, dtype=float)
+    freqs_arr = np.asarray(freqs, dtype=float)
+    if len(times_arr) > 1:
+        x_mid = 0.5 * (times_arr[:-1] + times_arr[1:])
+        x_edges = np.concatenate([[times_arr[0]], x_mid, [times_arr[-1]]])
+    else:
+        x_edges = np.array([times_arr[0] - 0.5, times_arr[0] + 0.5])
+    if len(freqs_arr) > 1:
+        if (freqs_arr > 0).all():
+            y_mid = np.sqrt(freqs_arr[:-1] * freqs_arr[1:])
+        else:
+            y_mid = 0.5 * (freqs_arr[:-1] + freqs_arr[1:])
+        y_edges = np.concatenate([[freqs_arr[0]], y_mid, [freqs_arr[-1]]])
+    else:
+        y_edges = np.array([freqs_arr[0] * 0.95, freqs_arr[0] * 1.05])
+    _draw_edges(ax, sig, x_edges, y_edges, color=color, lw=lw)
+
+
+def _draw_edges(ax, sig_mask, x_edges, y_edges, *, color="black", lw=0.6):
     segs_x, segs_y = [], []
     # Horizontal edges (between rows)
     pad_r = np.pad(sig_mask, ((1, 1), (0, 0)), mode="constant", constant_values=False)
@@ -138,6 +165,7 @@ def plot_tfr(
     unit=None,
     vlim=None,
     cmap=None,
+    sig_mask=None,
     time_unit="ms",
     ax=None,
     cax=None,
@@ -219,6 +247,17 @@ def plot_tfr(
         raise ValueError("freqs must be strictly increasing positive Hz, with one value per data row")
     if measure == "itc" and (np.nanmin(mat) < -1e-12 or np.nanmax(mat) > 1 + 1e-12):
         raise ValueError("ITC values must be fractions between 0 and 1")
+    sig = None
+    if sig_mask is not None:
+        raw_sig = np.asarray(sig_mask)
+        if raw_sig.shape != mat.shape:
+            raise ValueError(f"sig_mask shape {raw_sig.shape} must match data shape {mat.shape}")
+        if raw_sig.dtype.kind == "b":
+            sig = raw_sig
+        elif np.issubdtype(raw_sig.dtype, np.number) and np.isin(raw_sig, [0, 1]).all():
+            sig = raw_sig.astype(bool)
+        else:
+            raise ValueError("sig_mask must be boolean or binary (0/1)")
     if vlim is None:
         if measure == "power":
             peak = np.ceil(np.nanmax(np.abs(mat)) * 10) / 10 or 1.0
@@ -257,6 +296,8 @@ def plot_tfr(
     ax.set_ylabel("Frequency (Hz)", fontproperties=house_font(6, legacy=is_legacy), labelpad=2)
     if times[0] <= 0 <= times[-1]:
         ax.axvline(0, **(TFR_ZERO_LEGACY if active.name == "legacy" else TFR_ZERO))
+    if sig is not None and sig.any():
+        draw_tfr_mask_outline(ax, sig, times, freqs, color="black", lw=0.8)
     if cax is not None:
         label = "ITC" if measure == "itc" else (f"Power ({unit})" if unit else "Power")
         bar = ax.figure.colorbar(artist, cax=cax)
@@ -377,4 +418,217 @@ def plot_cluster_raster(
         else:
             stat_lbl = r"$\it{F}$" if statistic == "F" else r"$\it{t}$"
             style_colorbar(bar, size=6, vlim=(low, high), label=stat_lbl)
+    return ax
+
+
+DEFAULT_PSD_BANDS = (
+    ("Delta", 1.0, 4.0),
+    ("Theta", 4.0, 8.0),
+    ("Alpha", 8.0, 13.0),
+    ("Beta", 13.0, 30.0),
+    ("Gamma", 30.0, 80.0),
+)
+
+
+def plot_psd(
+    freqs,
+    psd,
+    *,
+    sem=None,
+    labels=None,
+    bands=None,
+    fmin=None,
+    fmax=None,
+    db=True,
+    unit=None,
+    ax=None,
+    style=None,
+):
+    """Draw 1-D power spectral density curve(s) with optional SEM ribbons and canonical band shading.
+
+    Parameters
+    ----------
+    freqs : array-like of float, shape (n_freqs,)
+        Strictly increasing non-negative frequencies in Hz.
+    psd : array-like of float, shape (n_freqs,) or (n_curves, n_freqs)
+        Prepared PSD values. When ``db=True`` and all finite values are strictly
+        positive, values are converted via ``10 * log10(psd)``; if negative values
+        are already present, values are treated as already in dB.
+    sem : array-like of float | None
+        Optional standard error matching ``psd`` shape for shaded uncertainty bands.
+    labels : sequence of str | None
+        Optional curve labels for the legend.
+    bands : dict[str, tuple[float, float]] | sequence[tuple[str, float, float]] | bool | None
+        Canonical frequency bands to shade. Pass ``True`` for Delta/Theta/Alpha/Beta/Gamma,
+        or a dict/sequence of ``(name, lo_hz, hi_hz)``.
+    fmin, fmax : float | None
+        Optional frequency display limits in Hz.
+    db : bool, default True
+        Whether to display power in decibels (dB) or linear units.
+    unit : str | None
+        Optional y-axis unit string (defaults to ``'dB'`` when ``db=True`` else ``'µV²/Hz'``).
+    ax : matplotlib.axes.Axes | None
+        Target axes, or None to create one.
+    style : brainplot.Style | str | None
+        Per-call style or preset.
+    """
+    freqs_arr = np.asarray(freqs, dtype=float)
+    if (
+        freqs_arr.ndim != 1
+        or freqs_arr.size < 2
+        or not np.isfinite(freqs_arr).all()
+        or (freqs_arr < 0).any()
+        or (np.diff(freqs_arr) <= 0).any()
+    ):
+        raise ValueError("freqs must be a strictly increasing 1-D array of non-negative Hz values")
+
+    psd_arr = np.asarray(psd, dtype=float)
+    if psd_arr.ndim == 1:
+        psd_2d = psd_arr[None, :]
+    elif psd_arr.ndim == 2:
+        psd_2d = psd_arr
+    else:
+        raise ValueError("psd must be 1-D (n_freqs,) or 2-D (n_curves, n_freqs)")
+    if psd_2d.shape[1] != freqs_arr.size or not np.isfinite(psd_2d).any() or np.isinf(psd_2d).any():
+        raise ValueError("psd must match freqs length and contain finite values")
+
+    sem_2d = None
+    if sem is not None:
+        sem_arr = np.asarray(sem, dtype=float)
+        sem_2d = sem_arr[None, :] if sem_arr.ndim == 1 else sem_arr
+        if sem_2d.shape != psd_2d.shape or not np.isfinite(sem_2d).all() or (sem_2d < 0).any():
+            raise ValueError("sem must be non-negative finite and match psd shape")
+
+    n_curves = psd_2d.shape[0]
+    if labels is not None:
+        if isinstance(labels, str):
+            labels = [labels]
+        labels = list(labels)
+        if len(labels) != n_curves:
+            raise ValueError(f"labels length ({len(labels)}) must match number of PSD curves ({n_curves})")
+
+    lo_f = float(freqs_arr[0]) if fmin is None else float(fmin)
+    hi_f = float(freqs_arr[-1]) if fmax is None else float(fmax)
+    if not np.isfinite([lo_f, hi_f]).all() or lo_f >= hi_f:
+        raise ValueError("fmin/fmax must be finite with fmin < fmax")
+    keep = (freqs_arr >= lo_f) & (freqs_arr <= hi_f)
+    if keep.sum() < 2:
+        raise ValueError("fmin/fmax window must contain at least 2 frequency bins")
+    f_plot = freqs_arr[keep]
+    y_raw = psd_2d[:, keep]
+    e_raw = sem_2d[:, keep] if sem_2d is not None else None
+
+    already_db = bool(db and np.nanmin(y_raw) <= 0)
+    if db and not already_db:
+        eps = 1e-30
+        y_plot = 10.0 * np.log10(np.maximum(y_raw, eps))
+        if e_raw is not None:
+            y_lo = 10.0 * np.log10(np.maximum(y_raw - e_raw, eps))
+            y_hi = 10.0 * np.log10(np.maximum(y_raw + e_raw, eps))
+        else:
+            y_lo = y_hi = None
+    else:
+        y_plot = y_raw
+        if e_raw is not None:
+            y_lo = y_raw - e_raw
+            y_hi = y_raw + e_raw
+        else:
+            y_lo = y_hi = None
+
+    ax = new_ax(ax, mode="waveform", style=style)
+    active = apply_style(ax, style)
+    is_legacy = active.name == "legacy"
+    palette = active.colors
+
+    if bands is True:
+        band_items = list(DEFAULT_PSD_BANDS)
+    elif isinstance(bands, dict):
+        band_items = [(str(k), float(v[0]), float(v[1])) for k, v in bands.items()]
+    elif bands:
+        band_items = [(str(b[0]), float(b[1]), float(b[2])) for b in bands]
+    else:
+        band_items = []
+
+    for i in range(n_curves):
+        color = palette[i % len(palette)]
+        lbl = labels[i] if labels is not None else None
+        ax.plot(f_plot, y_plot[i], color=color, lw=1.2, label=lbl, zorder=3)
+        if y_lo is not None and y_hi is not None:
+            ax.fill_between(f_plot, y_lo[i], y_hi[i], color=color, alpha=0.18, lw=0, zorder=2)
+
+    ax.set_xlim(lo_f, hi_f)
+    for b_idx, (b_name, b_lo, b_hi) in enumerate(band_items):
+        x0 = max(b_lo, lo_f)
+        x1 = min(b_hi, hi_f)
+        if x1 <= x0:
+            continue
+        shade = "#E2E8F0" if b_idx % 2 == 0 else "#CBD5E1"
+        ax.axvspan(x0, x1, color=shade, alpha=0.22, lw=0, zorder=0)
+        ax.text(
+            0.5 * (x0 + x1),
+            0.98,
+            b_name,
+            transform=ax.get_xaxis_transform(),
+            ha="center",
+            va="top",
+            fontsize=5.5,
+            color="#475569",
+            zorder=4,
+        )
+
+    y_unit = unit if unit is not None else ("dB" if db else "µV²/Hz")
+    ax.set_xlabel("Frequency (Hz)", fontproperties=house_font(legacy=is_legacy), labelpad=2)
+    ax.set_ylabel(f"PSD ({y_unit})", fontproperties=house_font(legacy=is_legacy), labelpad=2)
+    if labels is not None:
+        ax.legend(frameon=False, fontsize=5.5, loc="upper right")
+    return ax
+
+
+def plot_psd_topomap(
+    values,
+    info,
+    *,
+    band_label=None,
+    vlim=None,
+    cmap=None,
+    ax=None,
+    cax=None,
+    style=None,
+):
+    """Draw a scalp topomap for band-integrated PSD values."""
+    from .topomap import plot_topomap
+
+    vals = np.asarray(values, dtype=float)
+    if vals.ndim != 1 or not np.isfinite(vals).all():
+        raise ValueError("values must be a finite 1-D array with one value per EEG channel")
+    if vlim is None:
+        if np.min(vals) >= 0:
+            hi = float(np.max(vals)) or 1.0
+            vlim = (0.0, hi)
+            default_cmap = "viridis"
+        else:
+            peak = float(np.max(np.abs(vals))) or 1.0
+            vlim = (-peak, peak)
+            default_cmap = "RdBu_r"
+    else:
+        low, high = _limits(vlim)
+        vlim = (low, high)
+        default_cmap = "RdBu_r" if low < 0 < high else "viridis"
+
+    ax = plot_topomap(
+        vals,
+        info=info,
+        unit="µV",
+        vlim=vlim,
+        cmap=default_cmap if cmap is None else cmap,
+        ax=ax,
+        style=style,
+    )
+    if cax is not None and ax.images:
+        active = apply_style(ax, style)
+        bar = ax.figure.colorbar(ax.images[-1], cax=cax)
+        style_colorbar(bar, vlim=None if active.name == "legacy" else vlim, label=band_label or "Power")
+    if band_label:
+        active = apply_style(ax, style, mode="topomap")
+        ax.set_title(str(band_label), fontproperties=house_font(6.5, legacy=(active.name == "legacy")), pad=3)
     return ax

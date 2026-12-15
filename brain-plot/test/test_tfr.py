@@ -195,7 +195,7 @@ def run_tests():
         assert_stops({**base_spec, "query": "acc == 99"}, "leaves no trials")
 
         # review 2026-10-01: unit, grid, ROI, edge zone from real wavelets, empty windows
-        assert_stops({**base_spec, "baseline_mode": "ratio"}, "only 'logratio'")
+        assert_stops({**base_spec, "baseline_mode": "invalid_mode"}, "is not supported")
         assert_stops({**base_spec, "grid": [["burst", "phase"]]}, "exactly once")
         assert_stops({**base_spec, "grid": [["burst", "burst", "phase", "noise"]]}, "exactly once")
         assert_stops({**base_spec, "grid": [["burst", "phase", "noise"], []]}, "exactly once")

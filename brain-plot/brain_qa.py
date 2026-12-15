@@ -100,6 +100,9 @@ def evaluate_figure(
     preset_name: str = "brain-paper",
     png_path: Path | None = None,
     svg_path: Path | None = None,
+    pdf_path: Path | None = None,
+    eps_path: Path | None = None,
+    tiff_path: Path | None = None,
 ) -> dict:
     """Run geometric, legend, artifact, palette, and provenance QA checks with locatable diagnostics."""
     spec = spec or {}
@@ -218,33 +221,53 @@ def evaluate_figure(
             )
         )
 
+    coords = [(float(b[1].x0), float(b[1].y0), float(b[1].x1), float(b[1].y1)) for b in boxes]
+    order = sorted(range(len(boxes)), key=lambda idx: coords[idx][0])
+    raw_pairs: list[tuple[int, int, float, float]] = []
+    n_boxes = len(order)
+    for pos_a in range(n_boxes):
+        idx_a = order[pos_a]
+        ax0, ay0, ax1, ay1 = coords[idx_a]
+        x_limit = ax1 - 1.5
+        for pos_b in range(pos_a + 1, n_boxes):
+            idx_b = order[pos_b]
+            bx0, by0, bx1, by1 = coords[idx_b]
+            if bx0 >= x_limit:
+                break
+            ow = (ax1 if ax1 < bx1 else bx1) - (ax0 if ax0 > bx0 else bx0)
+            if ow <= 1.5:
+                continue
+            oh = (ay1 if ay1 < by1 else by1) - (ay0 if ay0 > by0 else by0)
+            if oh <= 1.5:
+                continue
+            i, j = (idx_a, idx_b) if idx_a < idx_b else (idx_b, idx_a)
+            raw_pairs.append((i, j, ow, oh))
+    raw_pairs.sort(key=lambda item: (item[0], item[1]))
+
     overlaps = []
     overlap_diags: list[dict] = []
-    for i in range(len(boxes)):
-        name_a, ba, ta, oa, pid_a, role_a = boxes[i]
-        for j in range(i + 1, len(boxes)):
-            name_b, bb, tb, ob, pid_b, role_b = boxes[j]
-            inter = mtransforms.Bbox.intersection(ba, bb)
-            if inter is not None and inter.width > 1.5 and inter.height > 1.5:
-                # Only exempt diagonal x-tick labels separated along x; never exempt overlapping rotated texts at same anchor
-                ra, rb = abs(ta.get_rotation() % 90), abs(tb.get_rotation() % 90)
-                if oa is not None and oa is ob and 15 < ra < 75 and 15 < rb < 75:
-                    pa, pb = oa.transData.transform(ta.get_position()), ob.transData.transform(tb.get_position())
-                    if abs(pa[0] - pb[0]) > 22.0 and abs(pa[1] - pb[1]) < 4.0:
-                        continue
-                overlaps.append(f"{pid_a}.{role_a}:{name_a!r} <-> {pid_b}.{role_b}:{name_b!r}")
-                overlap_diags.append(
-                    {
-                        "panel_a": pid_a,
-                        "role_a": role_a,
-                        "text_a": name_a,
-                        "panel_b": pid_b,
-                        "role_b": role_b,
-                        "text_b": name_b,
-                        "overlap_w_px": round(float(inter.width), 1),
-                        "overlap_h_px": round(float(inter.height), 1),
-                    }
-                )
+    for i, j, ow, oh in raw_pairs:
+        name_a, _ba, ta, oa, pid_a, role_a = boxes[i]
+        name_b, _bb, tb, ob, pid_b, role_b = boxes[j]
+        # Only exempt diagonal x-tick labels separated along x; never exempt overlapping rotated texts at same anchor
+        ra, rb = abs(ta.get_rotation() % 90), abs(tb.get_rotation() % 90)
+        if oa is not None and oa is ob and 15 < ra < 75 and 15 < rb < 75:
+            pa, pb = oa.transData.transform(ta.get_position()), ob.transData.transform(tb.get_position())
+            if abs(pa[0] - pb[0]) > 22.0 and abs(pa[1] - pb[1]) < 4.0:
+                continue
+        overlaps.append(f"{pid_a}.{role_a}:{name_a!r} <-> {pid_b}.{role_b}:{name_b!r}")
+        overlap_diags.append(
+            {
+                "panel_a": pid_a,
+                "role_a": role_a,
+                "text_a": name_a,
+                "panel_b": pid_b,
+                "role_b": role_b,
+                "text_b": name_b,
+                "overlap_w_px": round(float(ow), 1),
+                "overlap_h_px": round(float(oh), 1),
+            }
+        )
     if overlaps:
         panels_involved = {d["panel_a"] for d in overlap_diags} | {d["panel_b"] for d in overlap_diags}
         checks.append(
@@ -368,6 +391,96 @@ def evaluate_figure(
                     expected="editable SVG text (svg.fonttype='none')",
                     fix="none" if has_text else "set svg.fonttype='none'",
                     status="ok" if has_text else "needs_fix",
+                )
+            )
+    if pdf_path is not None:
+        p = Path(pdf_path)
+        if not p.exists():
+            checks.append(
+                QACheck(
+                    check_id="pdf_artifact",
+                    panel_id="export",
+                    severity="FAIL",
+                    observed=f"missing {p}",
+                    expected="exported PDF file with TrueType fonts",
+                    fix="save PDF before running artifact QA",
+                    status="needs_fix",
+                )
+            )
+        else:
+            raw = p.read_bytes()
+            ok_pdf = raw.startswith(b"%PDF-") and len(raw) > 100
+            checks.append(
+                QACheck(
+                    check_id="pdf_artifact",
+                    panel_id="export",
+                    severity="PASS" if ok_pdf else "FAIL",
+                    observed=f"valid PDF ({len(raw)} bytes)" if ok_pdf else "invalid PDF header",
+                    expected="valid PDF with editable TrueType fonts (pdf.fonttype=42)",
+                    fix="none" if ok_pdf else "re-export PDF with pdf.fonttype=42",
+                    status="ok" if ok_pdf else "needs_fix",
+                )
+            )
+    if eps_path is not None:
+        p = Path(eps_path)
+        if not p.exists():
+            checks.append(
+                QACheck(
+                    check_id="eps_artifact",
+                    panel_id="export",
+                    severity="FAIL",
+                    observed=f"missing {p}",
+                    expected="exported EPS file with TrueType fonts",
+                    fix="save EPS before running artifact QA",
+                    status="needs_fix",
+                )
+            )
+        else:
+            head = p.read_bytes()[:128]
+            ok_eps = head.startswith(b"%!PS-Adobe-") and b"EPSF" in head
+            checks.append(
+                QACheck(
+                    check_id="eps_artifact",
+                    panel_id="export",
+                    severity="PASS" if ok_eps else "FAIL",
+                    observed="valid EPS header" if ok_eps else "invalid EPS header",
+                    expected="valid EPS with editable TrueType fonts (ps.fonttype=42)",
+                    fix="none" if ok_eps else "re-export EPS with ps.fonttype=42",
+                    status="ok" if ok_eps else "needs_fix",
+                )
+            )
+    if tiff_path is not None:
+        p = Path(tiff_path)
+        if not p.exists():
+            checks.append(
+                QACheck(
+                    check_id="tiff_artifact",
+                    panel_id="export",
+                    severity="FAIL",
+                    observed=f"missing {p}",
+                    expected="exported LZW-compressed TIFF file",
+                    fix="save TIFF before running artifact QA",
+                    status="needs_fix",
+                )
+            )
+        else:
+            from PIL import Image
+
+            with Image.open(p) as im:
+                obs_w, obs_h = im.size
+                comp = im.info.get("compression", "")
+            exp_w = round(w_mm * MM * fig.dpi)
+            exp_h = round(h_mm * MM * fig.dpi)
+            ok_size = abs(obs_w - exp_w) <= 4 and abs(obs_h - exp_h) <= 4
+            checks.append(
+                QACheck(
+                    check_id="tiff_artifact",
+                    panel_id="export",
+                    severity="PASS" if ok_size else "WARN",
+                    observed=f"{obs_w}x{obs_h} px ({comp})",
+                    expected=f"~{exp_w}x{exp_h} px (tiff_lzw)",
+                    fix="none" if ok_size else "check savefig bbox_inches=None",
+                    status="ok" if ok_size else "needs_fix",
                 )
             )
 

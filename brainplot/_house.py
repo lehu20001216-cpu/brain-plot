@@ -107,8 +107,13 @@ def path_points(xy, step=1.0):
         return xy
     seg = np.diff(xy, axis=0)
     n = np.maximum(1, np.ceil(np.hypot(*seg.T) / step).astype(int))
-    f = np.concatenate([np.arange(k) / k for k in n])
+    total = int(n.sum())
+    starts = np.empty(len(n), dtype=int)
+    starts[0] = 0
+    if len(n) > 1:
+        np.cumsum(n[:-1], out=starts[1:])
     i = np.repeat(np.arange(len(seg)), n)
+    f = (np.arange(total, dtype=float) - np.repeat(starts, n)) / np.repeat(n, n)
     return np.vstack([xy[i] + seg[i] * f[:, None], xy[-1:]])
 
 
@@ -155,14 +160,10 @@ def on_curve(pts, bb):
 
 
 def _safe_renderer(fig):
-    """Obtain an agg-compatible renderer even when the figure uses an SVG/PDF canvas."""
-    get_r = getattr(fig.canvas, "get_renderer", None)
-    if callable(get_r):
-        fig.canvas.draw()
-        return get_r()
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    """Obtain a lightweight 1x1 Agg measurement renderer without triggering a full figure canvas draw."""
+    from matplotlib.backends.backend_agg import RendererAgg
 
-    return FigureCanvasAgg(fig).get_renderer()
+    return RendererAgg(1, 1, fig.dpi)
 
 
 def x_ticks(ax, fig, lo, hi, zero, *, scale=1, ms_labels=True, renderer=None, text_style=None):
@@ -202,7 +203,7 @@ def cross_axes(
     band name above and the facet name below); if lines reach into it on that side too, it moves just past them. "µV"
     sits right of the top of the y-axis, or left of it when lines pass there. A label that would still sit on a line
     gets a white background (MASK), so it stays legible; SVG text stays editable."""
-    live = renderer is None
+    renderer = renderer or _safe_renderer(fig)
     text_style = text_style or {}
     ax.set_xlim(lo, hi)
     ax.set_ylim(*(ylim[::-1] if negative_up else ylim))
@@ -229,8 +230,6 @@ def cross_axes(
     )
     inv = ax.transData.inverted()
     pt = fig.dpi / 72  # display pixels per point
-    if live:
-        renderer = _safe_renderer(fig)
     ax.set_xticks(xt, [])
     ax.annotate(
         "ms" if ms_labels else "s",
@@ -303,20 +302,14 @@ def cross_axes(
         ha="left",
         **text_style,
     )
-    if live:
-        fig.canvas.draw()
     pts = curve_points(ax)
     if on_curve(pts, unit.get_window_extent(renderer)):  # lines pass right of the axis top: try its left
         unit.xyann = (-3.5, 0)
         unit.set_ha("right")
-        if live:
-            fig.canvas.draw()
         ub = unit.get_window_extent(renderer)
         if on_curve(pts, ub) or any(ub.overlaps(t.get_window_extent(renderer)) for t in ylabels):
             unit.xyann = (3.5, 0)
             unit.set_ha("left")
-    if live:
-        fig.canvas.draw()
     for t in ylabels + xlabels + [unit]:
         if on_curve(pts, t.get_window_extent(renderer).shrunk(0.9, 0.8)):
             t.set_bbox(MASK)
@@ -389,6 +382,7 @@ def journal_l_axes(
     ink="black",
 ):
     """V4 default journal L-shaped axes: left+bottom spines outward, 0.5 pt grey zero refs."""
+    renderer = renderer or _safe_renderer(fig)
     text_style = text_style or {}
     ax.set_xlim(lo, hi)
     ax.set_ylim(*(ylim[::-1] if negative_up else ylim))
@@ -409,7 +403,7 @@ def journal_l_axes(
         ax, fig, lo, hi, zero=True, scale=scale, ms_labels=ms_labels, renderer=renderer, text_style=text_style
     )
     ax.set_xticks(xt, labs if show_xlabel else [])
-    height_pt = ax.get_window_extent(renderer or _safe_renderer(fig)).height * 72 / fig.dpi
+    height_pt = ax.get_window_extent(renderer).height * 72 / fig.dpi
     yt, _, _ = nice_ticks(ylim, height_pt)
     if 0.0 not in yt and ylim[0] <= 0.0 <= ylim[1]:
         yt = sorted(yt + [0.0])

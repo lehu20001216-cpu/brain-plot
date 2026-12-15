@@ -45,12 +45,15 @@ Outputs go to `brain_plot_<data folder name>/` next to the data folder (rules O1
 | `error` | `"none"` | `"sem"` adds a between-subject ± SEM band. |
 | `stats_note` | none | The author's statistical statement, copied into the caption facts. |
 | `flat_channels` | none | Channels allowed to be constant over the epoch (rule S10), e.g. `["FCz"]` for a reference electrode kept at 0 µV; any other flat channel stops the script. Also in explore and microstate specs. |
-| `differences` | none | Example: `[["A","B"]]`. Combo/topo only: subtract within subject before averaging. No group inference. See explore separately. |
+| `differences` | none | Example: `[["A","B"]]`. Supported for `combo`, `topo`, and `erp`: subtract within subject before averaging. No group inference. See explore separately. |
+| `ylim_uv` / `vlim_uv` | auto | Explicit amplitude y-limits (`[lo, hi]`, `lo < hi`) or symmetric topomap scale (`> 0` or `[lo, hi]`). Invalid/inverted limits fail closed. |
+| `formats` | preset default (`["png", "svg"]`) | Output export formats: any non-empty subset of `"png"`, `"svg"`, `"pdf"`, `"eps"`, `"tiff"` (600 dpi LZW). |
+| `style` | `"brain-paper"` | Style preset validated against `TOKEN_PRESETS` (including `"legacy"`). |
 | `uncertainty` | none | Example: `{"encoding":"hops"}`. HOPs shows subject-resampled mean maps and rejects any metric. All encodings require ≥2 subjects per cell; values are in µV. Static metrics: sample SD, SEM = SD/√n or pointwise Student-t 95% half-width, not tests of significance. `kind: "topo"` only: orthogonal uncertainty encoding object `{encoding, ...}`. `encoding`: `"adjacent"`, `"bivariate_corners"`, `"bivariate_range"`, `"marker_size"`, `"bounds"`, or `"hops"`; except for HOPs, `metric`: `"sem"` (default), `"ci95"`, or `"sd"`. Optional encoding-specific keys: `bins` (2–9, bivariate), `max_marker_pt` (`marker_size`, Rule L11 exception), `k` (`bounds` with `metric: "sem"`), `n_boot`/`n_thumb`/`fps`/`seed`/`formats` (`hops`). |
 
 ## Not supported in v1 (stop, don't approximate)
 
-Standalone `kind: "erp"` difference waves (see the paired combo/topo exception above), lateralised components (N2pc, LRP), CSD or source data, significance marks, response-locked data with no 0 in range, more than 7 overlaid lines. (Time–frequency is supported via `tfr_plot.py`, see below.)
+Lateralised components (N2pc, LRP), CSD, response-locked data with no 0 in range, more than 7 overlaid lines. (Time–frequency is supported via `tfr_plot.py`, PSD via `psd_plot.py`, and MVPA decoding via `mvpa_plot.py`.)
 
 ## Time–frequency spec (`python tfr_plot.py plot <spec.json>`)
 
@@ -69,7 +72,10 @@ Required: `data` (folder of `*-epo.fif` files), `conditions` (`{key: label}`), `
 | `n_cycles` | `"freqs/2"` | Number of cycles per wavelet, or `"freqs/2"` (~0.5 s wavelets). |
 | `decim` | to ~100 Hz | Decimation factor for time points. |
 | `baseline_ms` | `[-500, -200]` | Baseline interval in ms (measure `"power"` only). Omit both baseline keys for ITC. |
-| `baseline_mode` | `"logratio"` | Only `"logratio"` (dB); other values stop. Measure `"power"` only. |
+| `baseline_mode` | `"logratio"` | `"logratio"` (dB), `"percent"` (% change), `"zscore"` (z), `"ratio"` (ratio centered at 1.0), `"mean"` (mean-subtracted), or `"zlogratio"` (z-log). Measure `"power"` only. |
+| `differences` | none | List of paired `[cond_a, cond_b]` contrasts drawn in a dedicated bottom row with its own symmetric color scale. |
+| `sig_masks` | none | Path to `.npz` or mapping of condition/contrast key to boolean `(n_freqs, n_times)` significance mask drawn as stepped outlines. |
+| `formats` | preset default | Output formats subset of `["png", "svg", "pdf", "eps", "tiff"]`. |
 | `xlim_ms` | `[-500, 1500]` | Time range to display in ms. Must not reach into edge zone. |
 | `windows` | none | List of `{name, fmin, fmax, tmin_ms, tmax_ms}`. Adds dashed rectangle in panels and a topomap row per window. |
 | `cmap` | `"RdBu_r"` (power) / `"Reds"` (itc) | Colormap for TF panels and topomaps. |

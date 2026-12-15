@@ -27,6 +27,9 @@ pyvista.OFF_SCREEN = True
 
 
 import erp_plot as ep
+import export_utils
+import provenance
+from brainplot._tokens import TOKEN_PRESETS
 
 REQUIRED = {"data", "conditions"}
 OPTIONAL = {
@@ -51,6 +54,8 @@ OPTIONAL = {
     "subjects_dir",
     "src",
     "bem",
+    "style",
+    "formats",
 }
 
 
@@ -76,6 +81,13 @@ def check_spec(spec):
         ep.die(f"spec is missing required keys: {sorted(REQUIRED - keys)}")
     if keys - REQUIRED - OPTIONAL:
         ep.die(f"unsupported spec keys {sorted(keys - REQUIRED - OPTIONAL)} (see references/spec.md)")
+    if "style" in spec and spec["style"] != "legacy" and spec["style"] not in TOKEN_PRESETS:
+        ep.die(f"style must be 'legacy' or one of {sorted(TOKEN_PRESETS)} (got {spec['style']!r})")
+    if "formats" in spec:
+        try:
+            export_utils.validate_formats(spec["formats"])
+        except ValueError as exc:
+            ep.die(str(exc))
     if not isinstance(spec["conditions"], dict) or not spec["conditions"]:
         ep.die("conditions must be a non-empty {key: label} dictionary")
 
@@ -245,6 +257,7 @@ class BrainRenderer:
 
 def load_and_compute(spec, subjects_dir=None, src=None, bem=None, fwd=None):
     check_spec(spec)
+    provenance.use_digest_index(ep.out_root(spec) / ".cache")
     active_files, excluded = select_source_files(spec)
     s_ids = sorted(active_files)
 
@@ -767,8 +780,7 @@ def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
     issues.extend(source_layout_issues(fig, brain_axes, aspect_ratio))
     for issue in issues:
         print(f"WARNING: layout ({out.name}): {issue}")
-    fig.savefig(f"{out}.png", dpi=600)
-    fig.savefig(f"{out}.svg")
+    export_utils.export_figure(fig, out, formats=spec.get("formats"), dpi=600, style=spec.get("style"))
     plt.close(fig)
 
     snr = "infinite" if params["lambda2"] == 0 else f"{params['lambda2'] ** -0.5:.3g}"

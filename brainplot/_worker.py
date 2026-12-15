@@ -17,8 +17,81 @@ _PLOTS = {
     "source": ("source_plot", "plot", "erp"),
     "behavior": ("behavior_plot", "plot_behavior", None),
     "erp_image": ("erp_image_plot", "plot_erp_image", None),
+    "conn": ("conn_plot", "plot_conn", None),
+    "distribution": ("distribution_plot", "plot_distribution", None),
+    "grammar": ("grammar_plot", "plot_grammar", None),
+    "neuro_map": ("neuro_map_plot", "plot_neuro_map", None),
+    "sequence": ("sequence_plot", None, None),
+    "stats": ("stats_plot", "plot_stats", None),
+    "psd": ("psd_plot", "plot_psd_spec", None),
+    "mvpa": ("mvpa_plot", "plot_mvpa_spec", None),
     "compose": ("brain_plot", "compose_figure", None),
 }
+
+_MNE_STYLE_OPS = {"erp", "erp_explore", "microstate", "tfr", "cluster", "source"}
+_BASE_DIR_OPS = {
+    "compose",
+    "behavior",
+    "erp_image",
+    "conn",
+    "distribution",
+    "grammar",
+    "neuro_map",
+    "stats",
+    "psd",
+    "mvpa",
+}
+
+
+def _apply_style_context(name, spec, style_ctx):
+    """Apply forwarded brainplot.set_style() defaults when the spec omits explicit style/preset."""
+    if not isinstance(spec, dict) or not isinstance(style_ctx, dict):
+        return spec
+    spec = dict(spec)
+    ctx_style = style_ctx.get("style")
+    ctx_palette = style_ctx.get("palette")
+    if ctx_style:
+        if name in _MNE_STYLE_OPS:
+            if "style" not in spec:
+                spec["style"] = ctx_style
+        else:
+            if "preset" not in spec and "style" not in spec:
+                spec["preset"] = ctx_style
+    if ctx_palette and name not in _MNE_STYLE_OPS and "palette" not in spec:
+        spec["palette"] = ctx_palette
+    return spec
+
+
+def _run_sequence(mod, spec, base_dir):
+    import matplotlib.pyplot as plt
+
+    raw_data = spec.get("data") or spec.get("csv")
+    if not raw_data:
+        raise ValueError("sequence spec requires 'data' (or 'csv') path")
+    data_path = Path(raw_data)
+    if not data_path.is_absolute():
+        data_path = (base_dir / data_path).resolve()
+    kind = spec.get("kind", "transitions")
+    preset = spec.get("preset") or spec.get("style") or "brain-paper"
+    out_raw = spec.get("out_dir") or spec.get("out") or "brain_plot_sequence"
+    out_dir = Path(out_raw)
+    if not out_dir.is_absolute():
+        out_dir = (base_dir / out_dir).resolve()
+    dataset = mod.load(data_path, spec.get("state_order"))
+    fig, meta = mod.render(
+        dataset,
+        kind,
+        preset=preset,
+        title=spec.get("title"),
+        note=spec.get("note"),
+        window_ms=spec.get("window_ms"),
+        max_gap_ms=spec.get("max_gap_ms", 0.0),
+        bin_ms=spec.get("bin_ms", 100.0),
+    )
+    try:
+        mod.export(fig, meta, out_dir, dpi=spec.get("dpi"))
+    finally:
+        plt.close(fig)
 
 
 def _load(spec, reader=None):
@@ -67,9 +140,10 @@ def _do(request):
 
     module, function, reader = _PLOTS[name]
     spec, base = _load(value, _reader(reader))
+    spec = _apply_style_context(name, spec, request.get("style_context"))
     mod = importlib.import_module(module)
     options = dict(request.get("options", {}))
-    if name in {"compose", "behavior", "erp_image"}:
+    if name in _BASE_DIR_OPS:
         options["base_dir"] = base
     if name == "compose":
         errors = mod.validate_contract(spec, base_dir=base)
@@ -98,7 +172,10 @@ def _do(request):
 
     Figure.savefig = recording_savefig
     try:
-        getattr(mod, function)(spec, **options)
+        if name == "sequence":
+            _run_sequence(mod, spec, base)
+        else:
+            getattr(mod, function)(spec, **options)
     finally:
         Figure.savefig = original
     return list(dict.fromkeys(str(path) for path in written if path.is_file()))

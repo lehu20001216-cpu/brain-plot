@@ -21,8 +21,10 @@ Route first, then read that module's file (next to this one, in `references/`):
 | Connectivity matrix & circular/graph plots | `conn_plot.py` / `brain_plot.py` | `references/spec.md` |
 | Universal Grammar-of-Graphics (facets, psychometric, ROC, pupil/timeseries, overlays) | `grammar_plot.py` / `brain_plot.py` | `references/spec.md` |
 | Neuroimaging NIfTI slices, glass brain, cortical surface & glass connectome | `neuro_map_plot.py` / `brain_plot.py` | `references/spec.md` |
+| Power spectral density (PSD curves + band topomaps) | `psd_plot.py` / `brain_plot.py` | `references/spec.md` |
+| MVPA decoding (time-course + temporal generalization) | `mvpa_plot.py` / `brain_plot.py` | `references/spec.md` |
 
-Spec keys: `references/spec.md`. Worked specs (when running from the source repo): `examples/specs/` in the repository root (`C:\dev\brain-plot`). Statistics, preprocessing, and clustering are out of scope:
+Spec keys: `references/spec.md`. Worked specs (when running from the source repo): `examples/specs/` in the repository root. Unified CLI: `brainplot <subcommand> <spec.json>` (or `python <script> plot <spec.json>`). Statistics, preprocessing, and clustering are out of scope:
 say "not supported".
 
 ## Before the first run

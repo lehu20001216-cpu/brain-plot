@@ -26,10 +26,12 @@ import numpy as np
 from scipy import stats
 
 import erp_plot as ep
+import export_utils
 from brainplot._house import CLUSTER_CMAP
 from brainplot._inputs import uniform_centers
 from brainplot._render.spectral import draw_cluster_raster as draw_raster
 from brainplot._render.topomap import draw_topomap
+from brainplot._tokens import TOKEN_PRESETS
 
 REQUIRED = {"data", "tests"}
 OPTIONAL = {
@@ -49,6 +51,8 @@ OPTIONAL = {
     "peak_window_ms",
     "waves_xlim",
     "sig_marker",
+    "style",
+    "formats",
 }
 SIG_SHAPES = {"dots": "white dots", "stars": "pale yellow stars"}  # sig_marker -> caption word
 
@@ -59,6 +63,13 @@ def check_spec(spec):
         ep.die(f"spec is missing required keys: {sorted(REQUIRED - keys)}")
     if keys - REQUIRED - OPTIONAL:
         ep.die(f"unsupported spec keys {sorted(keys - REQUIRED - OPTIONAL)} (see references/spec.md)")
+    if "style" in spec and spec["style"] != "legacy" and spec["style"] not in TOKEN_PRESETS:
+        ep.die(f"style must be 'legacy' or one of {sorted(TOKEN_PRESETS)} (got {spec['style']!r})")
+    if "formats" in spec:
+        try:
+            export_utils.validate_formats(spec["formats"])
+        except ValueError as exc:
+            ep.die(str(exc))
     if not (isinstance(spec["data"], str) and spec["data"].strip()):
         ep.die("data must be the path of the cluster run folder (the one holding time_axis.csv); give it as a string")
     tests = spec["tests"]
@@ -415,20 +426,32 @@ def pairs_of(run, test, run_dir):
     return a, b, [(by_id[pid][a]["file"], by_id[pid][b]["file"]) for pid in ids], root
 
 
-def read_single_evoked(path, condition=None):
+def read_single_evoked(path, condition=None, cache=None):
     """Read one Evoked from `path`; if multiple Evoked objects exist, match `condition` or fail loudly."""
+    key = (str(Path(path).resolve()), condition)
+    if cache is not None and key in cache:
+        return cache[key]
     evs = mne.read_evokeds(path, verbose="error")
     if len(evs) == 1:
-        return evs[0]
-    if condition is not None:
+        ev = evs[0]
+    elif condition is not None:
         matches = [ev for ev in evs if ev.comment == condition]
         if len(matches) == 1:
-            return matches[0]
-    comments = [ev.comment for ev in evs]
-    ep.die(f"{path}: expected 1 Evoked (or unique comment matching {condition!r}), found {len(evs)}: {comments}")
+            ev = matches[0]
+        else:
+            comments = [ev.comment for ev in evs]
+            ep.die(
+                f"{path}: expected 1 Evoked (or unique comment matching {condition!r}), found {len(evs)}: {comments}"
+            )
+    else:
+        comments = [ev.comment for ev in evs]
+        ep.die(f"{path}: expected 1 Evoked (or unique comment matching {condition!r}), found {len(evs)}: {comments}")
+    if cache is not None:
+        cache[key] = ev
+    return ev
 
 
-def diff_uv(run, test, run_dir):
+def diff_uv(run, test, run_dir, cache=None):
     """Grand-average A − B µV difference (n_times, n_ch) for one test, the number of subjects and the topomap info."""
     cond_a, cond_b, pairs, root = pairs_of(run, test, run_dir)
     ch_names, times_ms = run["ch_names"], run["times_ms"]
@@ -454,8 +477,8 @@ def diff_uv(run, test, run_dir):
 
     total, n_subj, info = None, 0, None
     for file_a, file_b in pairs:
-        ev_a = read_single_evoked(root / file_a, cond_a)
-        ev_b = read_single_evoked(root / file_b, cond_b)
+        ev_a = read_single_evoked(root / file_a, cond_a, cache=cache)
+        ev_b = read_single_evoked(root / file_b, cond_b, cache=cache)
         if info is None:
             info = picked_info(ev_a.info, ch_names, file_a)
         diff = sampled(ev_a, file_a) - sampled(ev_b, file_b)  # µV
@@ -464,7 +487,7 @@ def diff_uv(run, test, run_dir):
     return (total / n_subj).T, n_subj, info
 
 
-def cluster_waves(run, test, run_dir, chans):
+def cluster_waves(run, test, run_dir, chans, cache=None):
     """Per cluster id in `chans` (the test's other clusters are not read): the grand average over subjects of condition
     A and of condition B (µV, mean over `chans[cluster id]`) on the evoked time axis, each with its 95 % CI. Returns the time axis in ms, a
     {cluster id: (mean_a, ci_a, mean_b, ci_b)} mapping (the ci values are half-widths) and the subject count."""
@@ -474,8 +497,8 @@ def cluster_waves(run, test, run_dir, chans):
     ref = None
     acc = {cid: ([], []) for cid in chans}
     for file_a, file_b in pairs:
-        ev_a = read_single_evoked(root / file_a, cond_a)
-        ev_b = read_single_evoked(root / file_b, cond_b)
+        ev_a = read_single_evoked(root / file_a, cond_a, cache=cache)
+        ev_b = read_single_evoked(root / file_b, cond_b, cache=cache)
         for ev, fname in ((ev_a, file_a), (ev_b, file_b)):
             missing = [c for c in want if c not in ev.ch_names]
             if missing:
@@ -926,9 +949,10 @@ def plot(spec):
         tests = drawable
 
     info = None
+    evoked_cache = {}
     for t in tests:
         if t["has_diff"]:
-            uv, n_subj, test_info = diff_uv(run, t, run_dir)
+            uv, n_subj, test_info = diff_uv(run, t, run_dir, cache=evoked_cache)
             t["uv"], t["n_subj"] = uv, n_subj
             if info is None:
                 info = test_info
@@ -938,7 +962,7 @@ def plot(spec):
         info = first_info(run, run_dir)
     sphere = ep.common_sphere(info)
     if layout == "waves":
-        return plot_waves(spec, run, tests, info, sphere, chans_by_test, skipped)
+        return plot_waves(spec, run, tests, info, sphere, chans_by_test, skipped, evoked_cache=evoked_cache)
     rows = channel_rows(info, ch_names, mode, sphere)
 
     bins = bins_of_times(times, step)
@@ -1123,8 +1147,7 @@ def plot_columns(spec, run, tests, rows, info, sphere, color, display, topo_part
     for x in notes:
         print(f"NOTE: layout ({out.name}): {x}")
     issues = ep.report_layout(fig, out.name, notes)
-    fig.savefig(f"{out}.png", dpi=600)
-    fig.savefig(f"{out}.svg")
+    export_utils.export_figure(fig, out, formats=spec.get("formats"), dpi=600, style=spec.get("style"))
     plt.close(fig)
     write_run_json(out, spec, records, issues, [W, H], layout="columns", extra=dict(layout_notes=notes))
     write_caption(out, spec, run, tests)
@@ -1133,7 +1156,7 @@ def plot_columns(spec, run, tests, rows, info, sphere, color, display, topo_part
     return out
 
 
-def plot_waves(spec, run, tests, info, sphere, chans, skipped):
+def plot_waves(spec, run, tests, info, sphere, chans, skipped, evoked_cache=None):
     """The waves layout (card 2026-10-11-v2): ONE figure per drawable test, one block per significant cluster — a
     µV-difference topomap at the cluster peak window (white: channels significant in >= half the samples, black rings:
     the user-chosen waveform channels) beside the two compared conditions' grand-average waveforms over `chans`
@@ -1152,7 +1175,7 @@ def plot_waves(spec, run, tests, info, sphere, chans, skipped):
     for ti, t in enumerate(tests):
         a, b, _, _ = pairs_of(run, t, run_dir)
         tchans = chans[t["slug"]]
-        tt, waves, _ = cluster_waves(run, t, run_dir, tchans)
+        tt, waves, _ = cluster_waves(run, t, run_dir, tchans, cache=evoked_cache)
         maps = [peak_map(t, c, times, ch_names, window=peak_window) for c in t["clusters"]]
         vt, tlo, thi, tcmap, sensor, interp = topo_limits(maps, True, info, sphere)
         lo = min(float((w[i] - w[i + 1]).min()) for w in waves.values() for i in (0, 2))
@@ -1278,8 +1301,7 @@ def plot_waves(spec, run, tests, info, sphere, chans, skipped):
                 stem += f"_lock-{ep.safe(spec['time_locked_to'])}"
             out = ep.versioned(ep.out_root(spec) / "cluster", stem)
             issues = ep.report_layout(fig, out.name)
-            fig.savefig(f"{out}.png", dpi=600)
-            fig.savefig(f"{out}.svg")
+            export_utils.export_figure(fig, out, formats=spec.get("formats"), dpi=600, style=spec.get("style"))
             plt.close(fig)
             write_run_json(
                 out, spec, {t["slug"]: record}, issues, [W, H], layout="waves", extra={"waves_skipped": skipped}

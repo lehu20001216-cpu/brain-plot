@@ -10,7 +10,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from brain_adapters import load_connectivity
-from brain_style import MM, get_preset, rc_params
+from brain_style import get_preset
+from standalone_runner import resolve_path, run_standalone_cli, run_standalone_plot
 
 
 def draw_matrix_panel(
@@ -103,17 +104,18 @@ def draw_circle_panel(
         ax.set_title(title, loc="left", fontweight="bold")
 
 
-def plot_conn(spec: dict) -> Path:
-    preset = spec.get("preset", "brain-paper")
+def plot_conn(spec: dict, base_dir: Path | None = None) -> dict:
+    """Standalone CLI entry point for conn_plot.py."""
+    preset = spec.get("preset") or spec.get("style") or "brain-paper"
     p_cfg = get_preset(preset)
     w_mm = float(spec.get("width_mm", p_cfg["single_col_mm"]))
-    h_mm = float(spec.get("height_mm", w_mm))
-    conn = load_connectivity(spec["data"])
-    out_path = Path(spec["out"])
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    with plt.rc_context(rc_params(preset)):
-        fig, ax = plt.subplots(figsize=(w_mm * MM, h_mm * MM), dpi=p_cfg["dpi"], constrained_layout=True)
-        kind = spec.get("kind", "matrix")
+    data_path = resolve_path(spec["data"], base_dir=base_dir)
+    assert data_path is not None
+    conn = load_connectivity(data_path)
+    kind = spec.get("kind", "matrix")
+
+    def _render(fig, slot, _preset, _p_cfg):
+        ax = fig.add_subplot(slot)
         if kind == "matrix":
             draw_matrix_panel(
                 ax,
@@ -136,7 +138,17 @@ def plot_conn(spec: dict) -> Path:
             )
         else:
             raise ValueError(f"Unsupported conn kind {kind!r}; expected 'matrix' or 'circle'")
-        fig.savefig(out_path.with_suffix(".png"), dpi=p_cfg["dpi"])
-        fig.savefig(out_path.with_suffix(".svg"))
-        plt.close(fig)
-    return out_path
+        return {"source": str(data_path), "kind": kind, "n_nodes": len(conn["labels"])}
+
+    return run_standalone_plot(
+        spec,
+        base_dir=base_dir,
+        default_width_key="single_col_mm",
+        default_height_mm=float(spec.get("height_mm", w_mm)),
+        layout="constrained",
+        render_fn=_render,
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_standalone_cli("conn_plot.py", plot_conn))
