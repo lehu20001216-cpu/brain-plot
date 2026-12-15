@@ -25,6 +25,35 @@ import numpy as np
 from brain_adapters import load_connectivity
 from brain_qa import evaluate_figure
 from brain_style import MM, get_preset, rc_params
+from provenance import format_coordinate_space_line, normalize_coordinate_space
+
+
+def resolve_neuro_coordinate_space(spec: dict, data_path: Path | None = None) -> dict:
+    """Resolve coordinate reference space metadata for neuroimaging panels without requiring nibabel when explicit."""
+    ptype = spec.get("type", "brain_slice")
+    explicit = spec.get("coordinate_space")
+    mesh = spec.get("mesh", "fsaverage5") if ptype == "brain_surface" else spec.get("mesh")
+    sform_code = None
+    qform_code = None
+    if explicit is None and ptype in ("brain_slice", "brain_glass") and data_path is not None:
+        name_low = data_path.name.lower()
+        if name_low.endswith(".nii.gz") or data_path.suffix.lower() == ".nii":
+            try:
+                import nibabel as nib
+
+                hdr = nib.load(str(data_path)).header
+                sform_code = int(hdr["sform_code"])
+                qform_code = int(hdr["qform_code"])
+            except Exception:
+                pass
+    default = "fsaverage5" if ptype == "brain_surface" else "MNI152"
+    return normalize_coordinate_space(
+        explicit,
+        default=default,
+        mesh=mesh,
+        sform_code=sform_code,
+        qform_code=qform_code,
+    )
 
 
 def draw_neuro_map_panel(fig, slot, spec: dict, data_path: Path | None = None):
@@ -143,7 +172,7 @@ def plot_neuro_map(spec: dict, base_dir: Path | None = None) -> dict:
     """Standalone CLI entry point for neuro_map_plot.py."""
     preset = spec.get("preset", "brain-paper")
     p_cfg = get_preset(preset)
-    w_mm = float(spec.get("width_mm", p_cfg["double_col_mm"]))
+    w_mm = float(spec.get("width_mm", p_cfg.get("double_col_mm", p_cfg["width_mm"])))
     h_mm = float(spec.get("height_mm", 75.0))
     data_path = Path(spec["data"]) if "data" in spec else None
     if data_path and base_dir and not data_path.is_absolute():
@@ -155,6 +184,7 @@ def plot_neuro_map(spec: dict, base_dir: Path | None = None) -> dict:
     out_stem.parent.mkdir(parents=True, exist_ok=True)
     png_path = out_stem.with_suffix(".png")
     svg_path = out_stem.with_suffix(".svg")
+    coord_space = resolve_neuro_coordinate_space(spec, data_path=data_path)
 
     with plt.rc_context(rc_params(preset)):
         fig = plt.figure(figsize=(w_mm * MM, h_mm * MM), dpi=p_cfg["dpi"])
@@ -165,9 +195,21 @@ def plot_neuro_map(spec: dict, base_dir: Path | None = None) -> dict:
         qa = evaluate_figure(fig, spec=spec, preset_name=preset, png_path=png_path, svg_path=svg_path)
         plt.close(fig)
 
-    prov = {"source": str(data_path) if data_path else None, "type": spec.get("type", "brain_slice")}
+    prov = {
+        "source": str(data_path) if data_path else None,
+        "type": spec.get("type", "brain_slice"),
+        "coordinate_space": coord_space,
+    }
     rec = {"outputs": {"png": str(png_path), "svg": str(svg_path)}, "provenance": prov, "qa": qa, "spec": spec}
     Path(f"{out_stem}_run.json").write_text(json.dumps(rec, indent=2, ensure_ascii=False), encoding="utf8")
+    cap_lines = [
+        "## Whole figure",
+        f"- Claim: {spec.get('claim', '(not specified)')}",
+        f"- Canvas: {w_mm:g} x {h_mm:g} mm ({preset})",
+        f"- Coordinate space: {format_coordinate_space_line(coord_space)}",
+        f"- Source: {data_path if data_path else '(inline)'}",
+    ]
+    Path(f"{out_stem}_caption.md").write_text("\n".join(cap_lines) + "\n", encoding="utf8")
     return rec
 
 

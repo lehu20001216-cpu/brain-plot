@@ -50,7 +50,8 @@ from brain_style import IdentityRegistry, MM, PRESETS, get_preset, panel_label, 
 from conn_plot import draw_circle_panel, draw_matrix_panel
 from erp_image_plot import draw_erp_image_panel, load_erp_image_data, prepare_erp_image
 from grammar_plot import apply_panel_overlays, draw_grammar_panel
-from neuro_map_plot import draw_neuro_map_panel
+from neuro_map_plot import draw_neuro_map_panel, resolve_neuro_coordinate_space
+from provenance import format_coordinate_space_line, normalize_coordinate_space
 from safe_query import validate_query
 from stats_plot import draw_forest_panel, draw_paired_panel, draw_scatter_panel
 
@@ -127,9 +128,10 @@ def _validate_geometry(spec: dict, panels: list) -> list[str]:
         if conflict:
             errors.append(f"Panel {idx} overlaps panel(s) {conflict}")
         used.update({cell: idx for cell in cells})
-        ref = panel.get("sharex_with")
-        if ref is not None and (type(ref) is not int or not 0 <= ref < idx):
-            errors.append(f"Panel {idx} sharex_with must point to an earlier panel index")
+        for share_key in ("sharex_with", "sharey_with"):
+            ref = panel.get(share_key)
+            if ref is not None and (type(ref) is not int or not 0 <= ref < idx):
+                errors.append(f"Panel {idx} {share_key} must point to an earlier panel index")
     return errors
 
 
@@ -575,9 +577,17 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                             mapping=p.get("mapping"),
                         )
                     panel_provenance.append({"panel_index": idx, "type": ptype, **prov_g})
-                    anchor_ax = draw_grammar_panel(fig, slot, df_g, p_eff)
+                    anchor_ax = draw_grammar_panel(fig, slot, df_g, p_eff, registry=reg)
                 elif ptype in ("brain_slice", "brain_glass", "brain_surface", "brain_connectome"):
-                    panel_provenance.append({"panel_index": idx, "type": ptype, "source": str(ds_path)})
+                    coord_space = resolve_neuro_coordinate_space(p, data_path=ds_path)
+                    panel_provenance.append(
+                        {
+                            "panel_index": idx,
+                            "type": ptype,
+                            "source": str(ds_path),
+                            "coordinate_space": coord_space,
+                        }
+                    )
                     anchor_ax = draw_neuro_map_panel(fig, slot, p, data_path=ds_path)
                 elif ptype in (
                     "behavior_raincloud",
@@ -818,15 +828,48 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                     else:
                         raise ValueError(f"Unsupported panel type {ptype!r}")
 
-                apply_panel_overlays(anchor_ax, p)
+                if p.get("coordinate_space") and ptype not in (
+                    "brain_slice",
+                    "brain_glass",
+                    "brain_surface",
+                    "brain_connectome",
+                ):
+                    panel_provenance.append(
+                        {
+                            "panel_index": idx,
+                            "type": ptype,
+                            "source": str(ds_path),
+                            "coordinate_space": normalize_coordinate_space(p["coordinate_space"]),
+                        }
+                    )
+
+                apply_panel_overlays(
+                    anchor_ax,
+                    p,
+                    include_structural=not getattr(anchor_ax, "_brainplot_structural_overlays_applied", False),
+                    include_annotations=True,
+                )
                 panel_axes.append(anchor_ax)
                 if p.get("sharex_with") is not None:
                     ref_ax = panel_axes[int(p["sharex_with"])]
                     anchor_ax.sharex(ref_ax)
                     plt.setp(ref_ax.get_xticklabels(), visible=False)
                     ref_ax.set_xlabel("")
+                if p.get("sharey_with") is not None:
+                    ref_ax = panel_axes[int(p["sharey_with"])]
+                    anchor_ax.sharey(ref_ax)
+                    plt.setp(anchor_ax.get_yticklabels(), visible=False)
+                    anchor_ax.set_ylabel("")
                 lbl = p.get("label") or panel_label(idx, preset)
-                lx, ly = (-0.18, 1.16) if ptype == "microstate_3in1" else (-0.20, 1.10)
+                panel_tag = f"panel_{lbl}"
+                anchor_ax._brainplot_panel_id = panel_tag
+                for fax in getattr(anchor_ax, "_brainplot_facet_axes", []):
+                    fax._brainplot_panel_id = panel_tag
+                narrow_single = cols == 1 and w_mm <= 95.0
+                if ptype == "microstate_3in1":
+                    lx, ly = (-0.14 if narrow_single else -0.18, 1.16)
+                else:
+                    lx, ly = (-0.14 if narrow_single else -0.20, 1.10)
                 anchor_ax.text(
                     lx,
                     ly,
@@ -837,6 +880,45 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                     va="top",
                     ha="left",
                 )
+            shared_leg = spec.get("shared_legend")
+            if shared_leg:
+                all_panel_axes = []
+                for ax_item in panel_axes:
+                    facets = getattr(ax_item, "_brainplot_facet_axes", None)
+                    if facets:
+                        all_panel_axes.extend(facets)
+                    else:
+                        all_panel_axes.append(ax_item)
+                handles, labels = reg.collect_legend_handles(all_panel_axes, remove_axis_legends=True)
+                if handles:
+                    loc_mode = shared_leg if isinstance(shared_leg, str) else "bottom"
+                    if loc_mode == "top":
+                        fig.legend(
+                            handles,
+                            labels,
+                            loc="outside upper center",
+                            frameon=False,
+                            ncol=min(len(labels), 6),
+                            fontsize=p_cfg["legend_size"],
+                        )
+                    elif loc_mode == "right":
+                        fig.legend(
+                            handles,
+                            labels,
+                            loc="outside center right",
+                            frameon=False,
+                            ncol=1,
+                            fontsize=p_cfg["legend_size"],
+                        )
+                    else:
+                        fig.legend(
+                            handles,
+                            labels,
+                            loc="outside lower center",
+                            frameon=False,
+                            ncol=min(len(labels), 6),
+                            fontsize=p_cfg["legend_size"],
+                        )
             editorial = preset in {"brain-editorial", "brain-accessible", "brain-talk"}
             heading = {"x": 0.035 if editorial else 0.5, "ha": "left" if editorial else "center"}
             if spec.get("title"):
@@ -886,16 +968,33 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
     }
     Path(f"{out_stem}_run.json").write_text(json.dumps(run_record, indent=2, ensure_ascii=False), encoding="utf8")
 
+    coord_records = [
+        (rec["panel_index"], rec["coordinate_space"])
+        for rec in panel_provenance
+        if isinstance(rec, dict) and rec.get("coordinate_space")
+    ]
     cap_lines = [
         "## Whole figure",
         f"- Claim: {spec.get('claim', '(not specified)')}",
-        f"- Canvas: {w_mm:g} x {h_mm:g} mm ({preset})",
-        "",
-        "## Panels",
+        f"- Canvas: {w_mm:g} x {h_mm:g} mm ({preset}, palette={reg.palette_name})",
     ]
+    if coord_records:
+        cap_lines.append("")
+        cap_lines.append("## Coordinate Reference Spaces")
+        for pidx, cmeta in coord_records:
+            plbl = panels[pidx].get("label") or panel_label(pidx, preset)
+            cap_lines.append(f"- **Panel {plbl}**: {format_coordinate_space_line(cmeta)}")
+    cap_lines.extend(["", "## Panels"])
+    prov_by_idx = {
+        rec["panel_index"]: rec for rec in panel_provenance if isinstance(rec, dict) and "panel_index" in rec
+    }
     for idx, p in enumerate(panels):
         lbl = p.get("label") or panel_label(idx, preset)
-        cap_lines.append(f"- **{lbl}**: {p.get('title') or p['type']} ({p.get('stats_note', 'source data attached')})")
+        note = p.get("stats_note", "source data attached")
+        p_prov = prov_by_idx.get(idx, {})
+        if p_prov.get("coordinate_space"):
+            note = f"{note}; space={p_prov['coordinate_space'].get('space', 'unknown')}"
+        cap_lines.append(f"- **{lbl}**: {p.get('title') or p['type']} ({note})")
     Path(f"{out_stem}_caption.md").write_text("\n".join(cap_lines) + "\n", encoding="utf8")
     return run_record
 

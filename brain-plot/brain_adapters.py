@@ -21,13 +21,20 @@ def inspect_path(target: str | Path) -> dict:
         name_low = p.name.lower()
         if name_low.endswith(".nii.gz") or suf == ".nii":
             import nibabel as nib
+            from provenance import normalize_coordinate_space
 
             img = nib.load(str(p))
+            coord_space = normalize_coordinate_space(
+                sform_code=int(img.header["sform_code"]),
+                qform_code=int(img.header["qform_code"]),
+                default="unknown",
+            )
             return {
                 "path": str(p),
                 "detected_kind": "nifti_volume",
                 "shape": list(img.shape),
                 "zooms": [float(z) for z in img.header.get_zooms()],
+                "coordinate_space": coord_space,
                 "recommended_modules": ["neuro_map_plot.py", "brain_plot.py (brain_slice/brain_glass/brain_surface)"],
             }
         if suf in (".csv", ".tsv", ".xlsx", ".xls", ".parquet", ".json", ".sav"):
@@ -51,11 +58,13 @@ def inspect_path(target: str | Path) -> dict:
             else:
                 kind = "stats_table"
                 mods = ["grammar_plot.py", "stats_plot.py", "brain_plot.py (grammar/stats_*)"]
+            schema = infer_table_schema(df, source=p)
             return {
                 "path": str(p),
                 "detected_kind": kind,
                 "columns": cols,
                 "n_rows_sampled": len(df),
+                "schema": schema,
                 "recommended_modules": mods,
             }
         if suf == ".npz":
@@ -77,7 +86,14 @@ def inspect_path(target: str | Path) -> dict:
                 "recommended_modules": ["tfr_plot.py", "brain_plot.py (tfr)"],
             }
         if suf == ".stc":
-            return {"path": str(p), "detected_kind": "source_stc", "recommended_modules": ["source_plot.py"]}
+            from provenance import normalize_coordinate_space
+
+            return {
+                "path": str(p),
+                "detected_kind": "source_stc",
+                "coordinate_space": normalize_coordinate_space(default="fsaverage"),
+                "recommended_modules": ["source_plot.py"],
+            }
         if suf in (".fif", ".set", ".edf", ".bdf", ".vhdr", ".snirf"):
             return {
                 "path": str(p),
@@ -490,3 +506,190 @@ def load_subject_wide_table(
         "n_subjects": int(df[subject_col].nunique()) if subject_col in df.columns else int(len(df)),
     }
     return df, prov
+
+
+def _infer_column_unit(col_name: str, series: pd.Series) -> tuple[str, str]:
+    """Infer physical unit and inference basis ('name' | 'range' | 'default') for a numeric column."""
+    low = str(col_name).strip().lower()
+    vals = pd.to_numeric(series, errors="coerce").dropna().to_numpy(dtype=float)
+    finite = vals[np.isfinite(vals)]
+
+    if low.endswith("_ms") or low in ("time_ms", "rt_ms", "latency_ms", "duration_ms"):
+        return "ms", "name"
+    if low.endswith("_s") or low.endswith("_sec") or low in ("time_s", "rt_s", "latency_s"):
+        return "s", "name"
+    if low.endswith("_uv") or "µv" in low or "microvolt" in low:
+        return "µV", "name"
+    if low.endswith("_v") or "volt" in low:
+        return "V", "name"
+    if low.endswith("_hz") or low in ("freq", "frequency", "freq_hz", "sfreq"):
+        return "Hz", "name"
+    if low.endswith("_db") or "power_db" in low:
+        return "dB", "name"
+    if low.endswith("_mm") or low in ("pupil_mm", "x_mm", "y_mm", "z_mm"):
+        return "mm", "name"
+    if low.endswith("_pct") or "percent" in low:
+        return "percent", "name"
+
+    if finite.size == 0:
+        return "unknown", "default"
+
+    span = float(np.ptp(finite))
+    max_abs = float(np.max(np.abs(finite)))
+    min_v = float(np.min(finite))
+    max_v = float(np.max(finite))
+
+    if low in ("time", "t", "latency", "rt"):
+        if span > 20.0 or max_abs > 20.0:
+            return "ms", "range"
+        return "s", "range"
+    if low in ("acc", "accuracy", "hit_rate", "p_correct", "choice", "itc"):
+        if 0.0 <= min_v and max_v <= 1.0:
+            return "proportion", "range"
+        if 0.0 <= min_v and max_v <= 100.0:
+            return "percent", "range"
+    if low in ("amp", "amplitude", "voltage", "erp"):
+        if max_abs < 1e-3:
+            return "V", "range"
+        return "µV", "range"
+    return "dimensionless", "default"
+
+
+def infer_table_schema(df: pd.DataFrame, *, source: str | Path | None = None) -> dict:
+    """Infer semantic column roles, physical units, dimensionality, and data quality warnings from a DataFrame."""
+    cols = [str(c) for c in df.columns]
+    low_map = {str(c).strip().lower(): str(c) for c in cols}
+
+    def _pick(*candidates: str) -> str | None:
+        for cand in candidates:
+            if cand in low_map:
+                return low_map[cand]
+        return None
+
+    roles: dict[str, str | list[str] | None] = {
+        "subject": _pick("subject_id", "participant_id", "subject", "subj", "sub_id", "id"),
+        "group": _pick("group", "grp", "cohort", "diagnosis"),
+        "condition": _pick("condition", "cond", "task", "task_type", "stimulus", "trial_type"),
+        "time": _pick("time_ms", "time_s", "time", "latency", "latency_ms", "t"),
+        "channel": _pick("channel", "ch", "electrode", "roi", "sensor"),
+        "trial": _pick("trial", "trial_id", "epoch", "trial_num"),
+    }
+
+    coord_cols = [c for c in ("x", "y", "z", "x_mm", "y_mm", "z_mm") if c in low_map]
+    if len(coord_cols) >= 3:
+        roles["coordinates"] = [low_map[c] for c in coord_cols[:3]]
+
+    numeric_cols: list[str] = []
+    categorical_cols: list[str] = []
+    units: dict[str, dict[str, str]] = {}
+    warnings: list[str] = []
+    missing_counts: dict[str, int] = {}
+
+    for c in cols:
+        n_miss = int(df[c].isna().sum())
+        if n_miss > 0:
+            missing_counts[c] = n_miss
+        if pd.api.types.is_numeric_dtype(df[c]):
+            numeric_cols.append(c)
+            unit, basis = _infer_column_unit(c, df[c])
+            units[c] = {"unit": unit, "basis": basis}
+            vals = df[c].to_numpy(dtype=float, copy=False)
+            finite = vals[np.isfinite(vals)]
+            if vals.size > 0 and finite.size < vals.size:
+                warnings.append(f"Column {c!r} contains {int(vals.size - finite.size)} non-finite value(s)")
+            if unit == "s" and basis == "name" and finite.size > 0 and float(np.max(np.abs(finite))) > 100.0:
+                warnings.append(
+                    f"Column {c!r} is named in seconds ('s') but has values up to {float(np.max(np.abs(finite))):.1f}; "
+                    "verify whether values are actually in ms"
+                )
+            if (
+                unit == "ms"
+                and basis == "name"
+                and finite.size > 0
+                and float(np.ptp(finite)) < 2.0
+                and float(np.max(np.abs(finite))) <= 2.0
+            ):
+                warnings.append(
+                    f"Column {c!r} is named in milliseconds ('ms') but spans <= 2.0; "
+                    "verify whether values are actually in seconds"
+                )
+        else:
+            categorical_cols.append(c)
+
+    role_values = {v for v in roles.values() if isinstance(v, str)}
+    value_cols = [c for c in numeric_cols if c not in role_values]
+    roles["values"] = value_cols
+
+    subj_col = roles["subject"]
+    cond_col = roles["condition"]
+    time_col = roles["time"]
+    n_subjects = int(df[subj_col].dropna().nunique()) if isinstance(subj_col, str) else None
+    is_trial_level = False
+    repeated_measures = False
+    if isinstance(subj_col, str) and len(df) > 0:
+        cell_keys = [subj_col]
+        if isinstance(cond_col, str):
+            cell_keys.append(cond_col)
+        if isinstance(time_col, str):
+            cell_keys.append(time_col)
+        max_per_cell = int(df.groupby(cell_keys, dropna=True).size().max())
+        is_trial_level = max_per_cell > 1
+        if isinstance(cond_col, str):
+            conds_per_subj = df.groupby(subj_col, dropna=True)[cond_col].nunique()
+            repeated_measures = bool((conds_per_subj > 1).any())
+
+    return {
+        "source": str(source) if source is not None else None,
+        "dimensions": {"n_rows": int(len(df)), "n_cols": int(len(cols))},
+        "roles": roles,
+        "numeric_columns": numeric_cols,
+        "categorical_columns": categorical_cols,
+        "units": units,
+        "n_subjects": n_subjects,
+        "is_trial_level": is_trial_level,
+        "repeated_measures": repeated_measures,
+        "missing_counts": missing_counts,
+        "warnings": warnings,
+    }
+
+
+def validate_table_schema(
+    df: pd.DataFrame,
+    *,
+    required_roles: list[str] | tuple[str, ...] | None = None,
+    expected_units: dict[str, str] | None = None,
+    require_finite: list[str] | tuple[str, ...] | None = None,
+    source: str | Path | None = None,
+) -> dict:
+    """Validate inferred semantic roles, physical units, and finiteness; raise clear ValueError on mismatch."""
+    prefix = f"{source}: " if source is not None else ""
+    if df.empty:
+        raise ValueError(f"{prefix}table is empty (0 rows)")
+    schema = infer_table_schema(df, source=source)
+    errors: list[str] = []
+
+    for role in required_roles or ():
+        val = schema["roles"].get(role)
+        if not val:
+            errors.append(f"missing required semantic role {role!r}; available columns: {list(df.columns)}")
+
+    for col, exp_unit in (expected_units or {}).items():
+        if col not in df.columns:
+            errors.append(f"expected unit check column {col!r} not found; available: {list(df.columns)}")
+            continue
+        obs = schema["units"].get(col, {}).get("unit", "unknown")
+        if obs != exp_unit:
+            errors.append(f"column {col!r} inferred unit {obs!r} does not match expected unit {exp_unit!r}")
+
+    for col in require_finite or ():
+        if col not in df.columns:
+            errors.append(f"required finite column {col!r} not found; available: {list(df.columns)}")
+            continue
+        vals = pd.to_numeric(df[col], errors="coerce").to_numpy(dtype=float)
+        if not np.isfinite(vals).all():
+            bad = int((~np.isfinite(vals)).sum())
+            errors.append(f"column {col!r} has {bad} non-finite or non-numeric value(s)")
+
+    if errors:
+        raise ValueError(prefix + "; ".join(errors))
+    return schema

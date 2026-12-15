@@ -1,0 +1,363 @@
+"""Canonical structured Design Tokens and palettes shared across brainplot and brain-plot scripts.
+
+Pure data definitions — no pyplot, backend selection, or global rcParams mutation.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+MM = 1.0 / 25.4
+FONT_ORDER: tuple[str, ...] = ("Arial", "Helvetica", "Arimo", "Liberation Sans", "DejaVu Sans")
+
+# ggsci Lancet palette (canonical order) and microstate-reordered Lancet (K<=4 avoids adjacent red/green).
+LANCET: tuple[str, ...] = ("#00468B", "#ED0000", "#42B540", "#0099B4", "#925E9F", "#FDAF91", "#AD002A")
+MS_LANCET: tuple[str, ...] = ("#00468B", "#ED0000", "#0099B4", "#925E9F", "#42B540", "#FDAF91", "#AD002A")
+
+_MICROSTATE_TAIL: tuple[str, ...] = (
+    "#7A8A8A",
+    "#1B1919",
+    "#D4A017",
+    "#B8860B",
+    "#E75480",
+    "#2E8B7A",
+    "#6B4C9A",
+    "#8B5A2B",
+    "#5B8FF9",
+)
+
+PALETTE_DEFINITIONS: dict[str, tuple[str, ...]] = {
+    "psy_eeg": ("#2B5B84", "#C85A32", "#6C7A89", "#2E8B7A", "#8E6C88", "#D4A017", "#4A6FA5"),
+    "lancet": LANCET,
+    "okabe_ito": ("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#000000"),
+    "npg": ("#E64B35", "#4DBBD5", "#00A087", "#3C5488", "#F39B7F", "#8491B4", "#91D1C2"),
+    # Darkened, print-safe colours; every swatch has at least 3:1 contrast against white.
+    "contrast": ("#1C2637", "#0069A6", "#B04613", "#087658", "#8A427A", "#785600", "#45678A"),
+    # Paul Tol CVD-safe qualitative palettes.
+    "tol_bright": ("#4477AA", "#EE6677", "#228833", "#CCBB44", "#66CCEE", "#AA3377", "#BBBBBB"),
+    "tol_muted": ("#332288", "#88CCEE", "#44AA99", "#117733", "#999933", "#DDCC77", "#CC6677", "#882255"),
+    "microstate": MS_LANCET + _MICROSTATE_TAIL,
+    "microstate_legacy": LANCET + _MICROSTATE_TAIL,
+}
+
+
+@dataclass(frozen=True)
+class TypographyTokens:
+    """Font hierarchy and label typography tokens."""
+
+    font_family: str = "sans-serif"
+    font_sans_serif: tuple[str, ...] = FONT_ORDER
+    font_size: float = 7.0
+    title_size: float = 7.0
+    tick_size: float = 6.0
+    legend_size: float = 6.0
+    panel_label_size: float = 8.0
+    panel_label_case: str = "lower"
+    title_weight: str | None = None
+
+
+@dataclass(frozen=True)
+class StrokeTokens:
+    """Linewidth and tick geometry tokens."""
+
+    axes_linewidth: float = 0.6
+    line_linewidth: float = 1.0
+    grid_linewidth: float = 0.55
+    tick_length: float = 2.5
+
+
+@dataclass(frozen=True)
+class SpacingTokens:
+    """Layout spacing, padding, and minimum subpanel geometry tokens."""
+
+    title_pad: float | None = None
+    label_pad: float | None = None
+    legend_columnspace: float | None = None
+    min_topo_mm: float = 15.0
+    w_pad: float = 0.04
+    h_pad: float = 0.04
+    wspace: float = 0.06
+    hspace: float = 0.08
+
+
+@dataclass(frozen=True)
+class CanvasTokens:
+    """Physical journal canvas dimensions (mm) and export resolution."""
+
+    width_mm: float = 183.0
+    single_col_mm: float = 89.0
+    mid_col_mm: float | None = 120.0
+    max_height_mm: float = 230.0
+    dpi: int = 300
+
+    @property
+    def double_col_mm(self) -> float:
+        return self.width_mm
+
+
+@dataclass(frozen=True)
+class ColorRoleTokens:
+    """Semantic ink, surface, guide, and series encoding role tokens."""
+
+    palette: str = "lancet"
+    redundant_series: bool = False
+    ink: str | None = None
+    muted: str | None = None
+    spine: str | None = None
+    guide: str | None = None
+    facecolor: str = "white"
+
+
+@dataclass(frozen=True)
+class DesignTokens:
+    """Complete orthogonal design token set for a publication or presentation preset."""
+
+    name: str
+    typography: TypographyTokens
+    strokes: StrokeTokens
+    spacing: SpacingTokens
+    canvas: CanvasTokens
+    colors: ColorRoleTokens
+
+    def to_preset_dict(self) -> dict:
+        """Export backwards-compatible flat preset dictionary."""
+        out: dict = {
+            "width_mm": self.canvas.width_mm,
+            "double_col_mm": self.canvas.double_col_mm,
+            "single_col_mm": self.canvas.single_col_mm,
+            "max_height_mm": self.canvas.max_height_mm,
+            "min_topo_mm": self.spacing.min_topo_mm,
+            "font_size": self.typography.font_size,
+            "title_size": self.typography.title_size,
+            "tick_size": self.typography.tick_size,
+            "legend_size": self.typography.legend_size,
+            "panel_label_size": self.typography.panel_label_size,
+            "panel_label_case": self.typography.panel_label_case,
+            "axes_linewidth": self.strokes.axes_linewidth,
+            "line_linewidth": self.strokes.line_linewidth,
+            "palette": self.colors.palette,
+            "dpi": self.canvas.dpi,
+        }
+        if self.canvas.mid_col_mm is not None:
+            out["mid_col_mm"] = self.canvas.mid_col_mm
+        if self.typography.font_sans_serif != FONT_ORDER:
+            out["font_sans_serif"] = list(self.typography.font_sans_serif)
+        if self.colors.redundant_series:
+            out["redundant_series"] = True
+        if self.colors.ink is not None:
+            out.update(
+                {
+                    "ink": self.colors.ink,
+                    "muted": self.colors.muted,
+                    "spine": self.colors.spine,
+                    "guide": self.colors.guide,
+                    "title_pad": self.spacing.title_pad,
+                    "title_weight": self.typography.title_weight,
+                    "label_pad": self.spacing.label_pad,
+                    "tick_length": self.strokes.tick_length,
+                    "legend_columnspace": self.spacing.legend_columnspace,
+                }
+            )
+        return out
+
+    def to_rc_params(self) -> dict:
+        """Build Matplotlib rcParams dict from tokens without mutating global rcParams."""
+        out: dict = {
+            "font.family": self.typography.font_family,
+            "font.sans-serif": list(self.typography.font_sans_serif),
+            "font.size": self.typography.font_size,
+            "axes.titlesize": self.typography.title_size,
+            "axes.labelsize": self.typography.font_size,
+            "xtick.labelsize": self.typography.tick_size,
+            "ytick.labelsize": self.typography.tick_size,
+            "legend.fontsize": self.typography.legend_size,
+            "legend.frameon": False,
+            "axes.linewidth": self.strokes.axes_linewidth,
+            "xtick.major.width": self.strokes.axes_linewidth,
+            "ytick.major.width": self.strokes.axes_linewidth,
+            "xtick.major.size": self.strokes.tick_length,
+            "ytick.major.size": self.strokes.tick_length,
+            "lines.linewidth": self.strokes.line_linewidth,
+            "axes.spines.top": False,
+            "axes.spines.right": False,
+            "pdf.fonttype": 42,
+            "svg.fonttype": "none",
+        }
+        if self.colors.ink is not None:
+            out.update(
+                {
+                    "figure.facecolor": self.colors.facecolor,
+                    "axes.facecolor": self.colors.facecolor,
+                    "savefig.facecolor": self.colors.facecolor,
+                    "text.color": self.colors.ink,
+                    "axes.labelcolor": self.colors.ink,
+                    "axes.titlecolor": self.colors.ink,
+                    "axes.edgecolor": self.colors.spine,
+                    "xtick.color": self.colors.muted,
+                    "ytick.color": self.colors.muted,
+                    "grid.color": self.colors.guide,
+                    "grid.linewidth": self.strokes.grid_linewidth,
+                    "axes.axisbelow": True,
+                    "axes.titlelocation": "left",
+                    "axes.titleweight": self.typography.title_weight,
+                    "axes.titlepad": self.spacing.title_pad,
+                    "axes.labelpad": self.spacing.label_pad,
+                    "legend.columnspacing": self.spacing.legend_columnspace,
+                    "legend.handlelength": 2.4,
+                    "legend.borderaxespad": 0.5,
+                    "lines.solid_capstyle": "round",
+                    "svg.hashsalt": self.name,
+                }
+            )
+        return out
+
+
+TOKEN_PRESETS: dict[str, DesignTokens] = {
+    "brain-paper": DesignTokens(
+        name="brain-paper",
+        typography=TypographyTokens(),
+        strokes=StrokeTokens(),
+        spacing=SpacingTokens(min_topo_mm=15.0),
+        canvas=CanvasTokens(width_mm=183.0, single_col_mm=89.0, mid_col_mm=120.0, max_height_mm=230.0, dpi=300),
+        colors=ColorRoleTokens(palette="lancet"),
+    ),
+    "brain-slide": DesignTokens(
+        name="brain-slide",
+        typography=TypographyTokens(),
+        strokes=StrokeTokens(line_linewidth=1.1),
+        spacing=SpacingTokens(min_topo_mm=12.0),
+        canvas=CanvasTokens(width_mm=180.0, single_col_mm=90.0, mid_col_mm=None, max_height_mm=100.0, dpi=300),
+        colors=ColorRoleTokens(palette="lancet"),
+    ),
+    "nature": DesignTokens(
+        name="nature",
+        typography=TypographyTokens(),
+        strokes=StrokeTokens(line_linewidth=0.95),
+        spacing=SpacingTokens(min_topo_mm=15.0),
+        canvas=CanvasTokens(width_mm=183.0, single_col_mm=89.0, mid_col_mm=120.0, max_height_mm=247.0, dpi=300),
+        colors=ColorRoleTokens(palette="lancet"),
+    ),
+    "cell": DesignTokens(
+        name="cell",
+        typography=TypographyTokens(),
+        strokes=StrokeTokens(line_linewidth=0.95),
+        spacing=SpacingTokens(min_topo_mm=15.0),
+        canvas=CanvasTokens(width_mm=174.0, single_col_mm=85.0, mid_col_mm=114.0, max_height_mm=230.0, dpi=300),
+        colors=ColorRoleTokens(palette="lancet"),
+    ),
+    "neuroimage": DesignTokens(
+        name="neuroimage",
+        typography=TypographyTokens(),
+        strokes=StrokeTokens(line_linewidth=1.0),
+        spacing=SpacingTokens(min_topo_mm=15.0),
+        canvas=CanvasTokens(width_mm=190.0, single_col_mm=90.0, mid_col_mm=None, max_height_mm=240.0, dpi=300),
+        colors=ColorRoleTokens(palette="lancet"),
+    ),
+    "elife": DesignTokens(
+        name="elife",
+        typography=TypographyTokens(),
+        strokes=StrokeTokens(line_linewidth=1.0),
+        spacing=SpacingTokens(min_topo_mm=15.0),
+        canvas=CanvasTokens(width_mm=180.0, single_col_mm=88.0, mid_col_mm=None, max_height_mm=230.0, dpi=300),
+        colors=ColorRoleTokens(palette="lancet"),
+    ),
+    "legacy": DesignTokens(
+        name="legacy",
+        typography=TypographyTokens(
+            font_sans_serif=("Arial", "Helvetica", "DejaVu Sans"),
+            title_size=7.5,
+            panel_label_case="upper",
+        ),
+        strokes=StrokeTokens(line_linewidth=0.9),
+        spacing=SpacingTokens(min_topo_mm=14.0),
+        canvas=CanvasTokens(width_mm=180.0, single_col_mm=88.0, mid_col_mm=None, max_height_mm=230.0, dpi=300),
+        colors=ColorRoleTokens(palette="lancet"),
+    ),
+    "brain-editorial": DesignTokens(
+        name="brain-editorial",
+        typography=TypographyTokens(
+            font_size=7.5,
+            title_size=8.0,
+            tick_size=6.5,
+            legend_size=6.5,
+            panel_label_size=8.5,
+            title_weight="semibold",
+        ),
+        strokes=StrokeTokens(axes_linewidth=0.6, line_linewidth=1.1, tick_length=2.5),
+        spacing=SpacingTokens(title_pad=6.0, label_pad=3.5, legend_columnspace=1.2, min_topo_mm=15.0),
+        canvas=CanvasTokens(width_mm=183.0, single_col_mm=89.0, mid_col_mm=120.0, max_height_mm=230.0, dpi=450),
+        colors=ColorRoleTokens(
+            palette="lancet",
+            ink="#203043",
+            muted="#435770",
+            spine="#203043",
+            guide="#E1E9F1",
+        ),
+    ),
+    "brain-accessible": DesignTokens(
+        name="brain-accessible",
+        typography=TypographyTokens(
+            font_size=8.0,
+            title_size=8.5,
+            tick_size=7.0,
+            legend_size=7.0,
+            panel_label_size=9.0,
+            title_weight="bold",
+        ),
+        strokes=StrokeTokens(axes_linewidth=0.75, line_linewidth=1.25, tick_length=3.0),
+        spacing=SpacingTokens(title_pad=6.0, label_pad=4.0, legend_columnspace=1.2, min_topo_mm=15.0),
+        canvas=CanvasTokens(width_mm=183.0, single_col_mm=89.0, mid_col_mm=120.0, max_height_mm=230.0, dpi=450),
+        colors=ColorRoleTokens(
+            palette="contrast",
+            redundant_series=True,
+            ink="#171b21",
+            muted="#243247",
+            spine="#171b21",
+            guide="#D6DFEA",
+        ),
+    ),
+    "brain-talk": DesignTokens(
+        name="brain-talk",
+        typography=TypographyTokens(
+            font_size=10.5,
+            title_size=11.5,
+            tick_size=9.0,
+            legend_size=9.0,
+            panel_label_size=11.0,
+            title_weight="bold",
+        ),
+        strokes=StrokeTokens(axes_linewidth=0.8, line_linewidth=1.8, tick_length=3.0),
+        spacing=SpacingTokens(title_pad=7.0, label_pad=4.5, legend_columnspace=1.2, min_topo_mm=12.0),
+        canvas=CanvasTokens(width_mm=192.0, single_col_mm=96.0, mid_col_mm=None, max_height_mm=108.0, dpi=300),
+        colors=ColorRoleTokens(
+            palette="lancet",
+            ink="#171b21",
+            muted="#28394E",
+            spine="#171b21",
+            guide="#DDE6EE",
+        ),
+    ),
+}
+
+
+def get_tokens(name: str = "brain-paper") -> DesignTokens:
+    """Return immutable DesignTokens for a named publication or presentation preset."""
+    if name not in TOKEN_PRESETS:
+        raise ValueError(f"Unknown preset {name!r}; expected one of {sorted(TOKEN_PRESETS)}")
+    return TOKEN_PRESETS[name]
+
+
+def resolve_journal_width_mm(preset_name: str = "brain-paper", columns: str = "double") -> float:
+    """Resolve physical width (mm) for 'single', 'mid', or 'double' column layouts."""
+    tok = get_tokens(preset_name)
+    if columns == "single":
+        return tok.canvas.single_col_mm
+    if columns == "mid":
+        return (
+            tok.canvas.mid_col_mm
+            if tok.canvas.mid_col_mm is not None
+            else round(0.5 * (tok.canvas.single_col_mm + tok.canvas.double_col_mm), 1)
+        )
+    if columns == "double":
+        return tok.canvas.double_col_mm
+    raise ValueError(f"Unknown columns {columns!r}; expected 'single', 'mid', or 'double'")

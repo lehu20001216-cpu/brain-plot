@@ -777,10 +777,18 @@ def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
         if params["loose"] == 0
         else "pick_ori=None: magnitude of the three orientations per vertex (non-negative)"
     )
+    from provenance import normalize_coordinate_space
+
+    coord_space = normalize_coordinate_space(
+        spec.get("coordinate_space"),
+        default="fsaverage",
+        mesh=spec.get("mesh", "fsaverage"),
+    )
     run_record = {
         "spec": spec,
         "figure": fig_type,
         "method": method,
+        "coordinate_space": coord_space,
         "parameters": params,
         "subjects_used": valid_ids,
         "excluded": excluded,

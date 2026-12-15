@@ -26,37 +26,56 @@ from scipy.optimize import curve_fit
 
 from brain_adapters import load_any_table
 from brain_qa import evaluate_figure
-from brain_style import MM, PALETTES, get_preset, rc_params
+from brain_style import IdentityRegistry, MM, PALETTES, get_preset, rc_params
 
 PALETTE = PALETTES["psy_eeg"]
 
 
-def apply_panel_overlays(ax, spec: dict) -> None:
+def _series_style(hv: str | None, registry: IdentityRegistry | None) -> dict:
+    if hv is None:
+        pal = PALETTES.get(registry.palette_name, PALETTE) if registry is not None else PALETTE
+        return {"color": pal[0], "linestyle": "-"}
+    if registry is not None:
+        return registry.series_encoding(str(hv))
+    return {"color": PALETTE[0], "linestyle": "-"}
+
+
+def apply_panel_overlays(
+    ax,
+    spec: dict,
+    *,
+    include_structural: bool = True,
+    include_annotations: bool = True,
+) -> None:
     """Apply universal annotations (shaded windows, ref lines, stat brackets, callouts, inset zoom) to any Axes."""
-    for win in spec.get("shaded_windows") or []:
-        ax.axvspan(
-            float(win["x0"]),
-            float(win["x1"]),
-            color=win.get("color", "#CBD5E1"),
-            alpha=float(win.get("alpha", 0.25)),
-            zorder=0,
-            label=win.get("label"),
-        )
-    for rl in spec.get("ref_lines") or []:
-        axis = rl.get("axis", "x")
-        val = float(rl["value"])
-        kw = {
-            "color": rl.get("color", "#475569"),
-            "ls": rl.get("ls", "--"),
-            "lw": float(rl.get("lw", 0.9)),
-            "zorder": 1,
-        }
-        if rl.get("label"):
-            kw["label"] = rl["label"]
-        if axis == "y":
-            ax.axhline(val, **kw)
-        else:
-            ax.axvline(val, **kw)
+    if include_structural:
+        for win in spec.get("shaded_windows") or []:
+            ax.axvspan(
+                float(win["x0"]),
+                float(win["x1"]),
+                color=win.get("color", "#CBD5E1"),
+                alpha=float(win.get("alpha", 0.25)),
+                zorder=0,
+                label=win.get("label"),
+            )
+        for rl in spec.get("ref_lines") or []:
+            axis = rl.get("axis", "x")
+            val = float(rl["value"])
+            kw = {
+                "color": rl.get("color", "#475569"),
+                "ls": rl.get("ls", "--"),
+                "lw": float(rl.get("lw", 0.9)),
+                "zorder": 1,
+            }
+            if rl.get("label"):
+                kw["label"] = rl["label"]
+            if axis == "y":
+                ax.axhline(val, **kw)
+            else:
+                ax.axvline(val, **kw)
+
+    if not include_annotations:
+        return
 
     brackets = spec.get("stat_brackets") or []
     if brackets:
@@ -126,14 +145,26 @@ def apply_panel_overlays(ax, spec: dict) -> None:
         ax.indicate_inset_zoom(axins, edgecolor="#475569", lw=0.7)
 
 
-def _hue_palette(vals: list) -> dict:
+def _hue_palette(vals: list, registry: IdentityRegistry | None = None) -> dict:
+    if registry is not None:
+        return {v: registry.color_for_series(str(v))[0] for v in vals}
     return {v: PALETTE[i % len(PALETTE)] for i, v in enumerate(vals)}
 
 
-def _draw_categorical(ax, df: pd.DataFrame, x: str, y: str, hue: str | None, geom: str, spec: dict) -> None:
+def _draw_categorical(
+    ax,
+    df: pd.DataFrame,
+    x: str,
+    y: str,
+    hue: str | None,
+    geom: str,
+    spec: dict,
+    *,
+    registry: IdentityRegistry | None = None,
+    show_legend: bool = True,
+) -> None:
     cats = list(dict.fromkeys(df[x].astype(str)))
     hues = list(dict.fromkeys(df[hue].astype(str))) if hue and hue in df.columns else [None]
-    cmap_h = _hue_palette([h for h in hues if h is not None])
     n_h = len(hues)
     rng = np.random.default_rng(42)
     paired_col = spec.get("paired_id")
@@ -141,7 +172,9 @@ def _draw_categorical(ax, df: pd.DataFrame, x: str, y: str, hue: str | None, geo
     for hi, hv in enumerate(hues):
         offset = (hi - (n_h - 1) / 2.0) * (0.72 / max(n_h, 1)) if n_h > 1 else 0.0
         width = 0.62 / max(n_h, 1)
-        col = cmap_h[hv] if hv is not None else PALETTE[0]
+        st = _series_style(hv, registry)
+        col = st["color"]
+        marker = st.get("marker", "o")
         sub_h = df[df[hue].astype(str) == hv] if hv is not None else df
         for ci, cat in enumerate(cats):
             vals = sub_h.loc[sub_h[x].astype(str) == cat, y].dropna().to_numpy(dtype=float)
@@ -195,6 +228,7 @@ def _draw_categorical(ax, df: pd.DataFrame, x: str, y: str, hue: str | None, geo
                     vals,
                     s=11,
                     color=col,
+                    marker=marker,
                     alpha=0.72,
                     edgecolors="white",
                     linewidths=0.35,
@@ -213,13 +247,22 @@ def _draw_categorical(ax, df: pd.DataFrame, x: str, y: str, hue: str | None, geo
 
     ax.set_xticks(range(len(cats)))
     ax.set_xticklabels(cats)
-    if hv is not None and len(hues) > 1:
+    if show_legend and hues != [None] and len(hues) > 1:
         ax.legend(frameon=False, fontsize=5.5, loc="best")
 
 
-def _draw_scatter(ax, df: pd.DataFrame, x: str, y: str, hue: str | None, spec: dict) -> None:
+def _draw_scatter(
+    ax,
+    df: pd.DataFrame,
+    x: str,
+    y: str,
+    hue: str | None,
+    spec: dict,
+    *,
+    registry: IdentityRegistry | None = None,
+    show_legend: bool = True,
+) -> None:
     hues = list(dict.fromkeys(df[hue].astype(str))) if hue and hue in df.columns else [None]
-    cmap_h = _hue_palette([h for h in hues if h is not None])
     for hv in hues:
         sub = df[df[hue].astype(str) == hv] if hv is not None else df
         xv = sub[x].to_numpy(dtype=float)
@@ -228,16 +271,27 @@ def _draw_scatter(ax, df: pd.DataFrame, x: str, y: str, hue: str | None, spec: d
         xv, yv = xv[m], yv[m]
         if len(xv) < 2:
             continue
-        col = cmap_h[hv] if hv is not None else PALETTE[0]
+        st = _series_style(hv, registry)
+        col = st["color"]
+        ls = st["linestyle"]
+        marker = st.get("marker", "o")
         ax.scatter(
-            xv, yv, s=15, color=col, alpha=0.75, edgecolors="white", lw=0.4, label=str(hv) if hv is not None else None
+            xv,
+            yv,
+            s=15,
+            color=col,
+            marker=marker,
+            alpha=0.75,
+            edgecolors="white",
+            lw=0.4,
+            label=str(hv) if hv is not None else None,
         )
         if spec.get("reg", True):
             order = int(spec.get("poly_order", 1))
             coeffs = np.polyfit(xv, yv, order)
             x_grid = np.linspace(xv.min(), xv.max(), 120)
             y_hat = np.polyval(coeffs, x_grid)
-            ax.plot(x_grid, y_hat, color=col, lw=1.35)
+            ax.plot(x_grid, y_hat, color=col, linestyle=ls, lw=1.35)
             if order == 1 and len(xv) >= 4:
                 # 95% confidence band for linear fit
                 res = yv - np.polyval(coeffs, xv)
@@ -270,19 +324,30 @@ def _draw_scatter(ax, df: pd.DataFrame, x: str, y: str, hue: str | None, spec: d
                 color="#171b21",
                 bbox={"boxstyle": "round,pad=0.25", "facecolor": "white", "alpha": 0.8, "edgecolor": "none"},
             )
-    if len(hues) > 1:
+    if show_legend and len(hues) > 1:
         ax.legend(frameon=False, fontsize=5.5, loc="best")
 
 
-def _draw_timeseries(ax, df: pd.DataFrame, x: str, y: str, hue: str | None, spec: dict) -> None:
+def _draw_timeseries(
+    ax,
+    df: pd.DataFrame,
+    x: str,
+    y: str,
+    hue: str | None,
+    spec: dict,
+    *,
+    registry: IdentityRegistry | None = None,
+    show_legend: bool = True,
+) -> None:
     subj_col = spec.get("subject_col")
     hues = list(dict.fromkeys(df[hue].astype(str))) if hue and hue in df.columns else [None]
-    cmap_h = _hue_palette([h for h in hues if h is not None])
     err_mode = spec.get("err", "sem")
 
     for hv in hues:
         sub = df[df[hue].astype(str) == hv] if hv is not None else df
-        col = cmap_h[hv] if hv is not None else PALETTE[0]
+        st = _series_style(hv, registry)
+        col = st["color"]
+        ls = st["linestyle"]
         if subj_col and subj_col in sub.columns:
             sub = sub.groupby([subj_col, x], as_index=False)[y].mean()
         grp = sub.groupby(x, as_index=False)[y].agg(["mean", "sem", "count"]).reset_index()
@@ -291,10 +356,13 @@ def _draw_timeseries(ax, df: pd.DataFrame, x: str, y: str, hue: str | None, spec
         mv = grp["mean"].to_numpy(dtype=float)
         sem = np.nan_to_num(grp["sem"].to_numpy(dtype=float), nan=0.0)
         band = 1.96 * sem if err_mode == "ci95" else sem
-        ax.plot(xv, mv, color=col, lw=1.4, label=str(hv) if hv is not None else None)
+        plot_kw = {"color": col, "linestyle": ls, "lw": 1.4, "label": str(hv) if hv is not None else None}
+        if "marker" in st:
+            plot_kw.update({"marker": st["marker"], "markevery": max(1, len(xv) // 9), "markersize": 2.8})
+        ax.plot(xv, mv, **plot_kw)
         if np.any(band > 0):
             ax.fill_between(xv, mv - band, mv + band, color=col, alpha=0.20, lw=0)
-    if len(hues) > 1:
+    if show_legend and len(hues) > 1:
         ax.legend(frameon=False, fontsize=5.5, loc="best")
 
 
@@ -303,15 +371,27 @@ def _logistic_4p(x, alpha, beta, gamma, lam):
     return gamma + (1.0 - gamma - lam) / (1.0 + np.exp(-z))
 
 
-def _draw_psychometric(ax, df: pd.DataFrame, x: str, y: str, hue: str | None, spec: dict) -> None:
+def _draw_psychometric(
+    ax,
+    df: pd.DataFrame,
+    x: str,
+    y: str,
+    hue: str | None,
+    spec: dict,
+    *,
+    registry: IdentityRegistry | None = None,
+    show_legend: bool = True,
+) -> None:
     hues = list(dict.fromkeys(df[hue].astype(str))) if hue and hue in df.columns else [None]
-    cmap_h = _hue_palette([h for h in hues if h is not None])
     guess = float(spec.get("guess_rate", 0.0))
     lapse = float(spec.get("lapse_rate", 0.02))
 
     for hv in hues:
         sub = df[df[hue].astype(str) == hv] if hv is not None else df
-        col = cmap_h[hv] if hv is not None else PALETTE[0]
+        st = _series_style(hv, registry)
+        col = st["color"]
+        ls = st["linestyle"]
+        marker = st.get("marker", "o")
         grp = sub.groupby(x, as_index=False)[y].agg(["mean", "sem"]).reset_index().sort_values(x)
         xv = grp[x].to_numpy(dtype=float)
         yv = grp["mean"].to_numpy(dtype=float)
@@ -320,7 +400,7 @@ def _draw_psychometric(ax, df: pd.DataFrame, x: str, y: str, hue: str | None, sp
             xv,
             yv,
             yerr=sem,
-            fmt="o",
+            fmt=marker,
             color=col,
             markersize=3.8,
             lw=0.9,
@@ -342,33 +422,44 @@ def _draw_psychometric(ax, df: pd.DataFrame, x: str, y: str, hue: str | None, sp
             )
             xg = np.linspace(xv.min(), xv.max(), 160)
             yg = _logistic_4p(xg, popt[0], popt[1], guess, lapse)
-            ax.plot(xg, yg, color=col, lw=1.45, zorder=3)
+            ax.plot(xg, yg, color=col, linestyle=ls, lw=1.45, zorder=3)
             pse_y = guess + 0.5 * (1.0 - guess - lapse)
             ax.axvline(popt[0], color=col, lw=0.8, ls=":", alpha=0.8)
             ax.axhline(pse_y, color="#94a3b8", lw=0.6, ls="--", zorder=1)
         except Exception:
-            ax.plot(xv, yv, color=col, lw=1.2)
+            ax.plot(xv, yv, color=col, linestyle=ls, lw=1.2)
     ax.set_ylim(-0.04, 1.05)
-    if len(hues) > 1:
+    if show_legend and len(hues) > 1:
         ax.legend(frameon=False, fontsize=5.5, loc="best")
 
 
-def _draw_roc(ax, df: pd.DataFrame, x: str, y: str, hue: str | None) -> None:
+def _draw_roc(
+    ax,
+    df: pd.DataFrame,
+    x: str,
+    y: str,
+    hue: str | None,
+    *,
+    registry: IdentityRegistry | None = None,
+    show_legend: bool = True,
+) -> None:
     from sklearn.metrics import auc, roc_curve
 
     hues = list(dict.fromkeys(df[hue].astype(str))) if hue and hue in df.columns else [None]
-    cmap_h = _hue_palette([h for h in hues if h is not None])
     ax.plot([0, 1], [0, 1], color="#94a3b8", lw=0.85, ls="--", zorder=1)
     for hv in hues:
         sub = df[df[hue].astype(str) == hv] if hv is not None else df
-        col = cmap_h[hv] if hv is not None else PALETTE[0]
+        st = _series_style(hv, registry)
+        col = st["color"]
+        ls = st["linestyle"]
         fpr, tpr, _ = roc_curve(sub[y].to_numpy(dtype=int), sub[x].to_numpy(dtype=float))
         roc_auc = auc(fpr, tpr)
         lbl = f"{hv} (AUC = {roc_auc:.3f})" if hv is not None else f"AUC = {roc_auc:.3f}"
-        ax.plot(fpr, tpr, color=col, lw=1.5, label=lbl, zorder=3)
+        ax.plot(fpr, tpr, color=col, linestyle=ls, lw=1.5, label=lbl, zorder=3)
     ax.set_xlim(-0.02, 1.02)
     ax.set_ylim(-0.02, 1.04)
-    ax.legend(frameon=False, fontsize=5.5, loc="lower right")
+    if show_legend:
+        ax.legend(frameon=False, fontsize=5.5, loc="lower right")
 
 
 def _draw_heatmap(fig, ax, df: pd.DataFrame, x: str, y: str, spec: dict) -> None:
@@ -406,12 +497,22 @@ def _draw_heatmap(fig, ax, df: pd.DataFrame, x: str, y: str, spec: dict) -> None
     cbar.ax.tick_params(labelsize=5.2)
 
 
-def _draw_forest(ax, df: pd.DataFrame, x: str, y: str, spec: dict) -> None:
+def _draw_forest(
+    ax,
+    df: pd.DataFrame,
+    x: str,
+    y: str,
+    spec: dict,
+    *,
+    registry: IdentityRegistry | None = None,
+) -> None:
     lo_col = spec.get("ci_low", "ci_low")
     hi_col = spec.get("ci_high", "ci_high")
     df_s = df.reset_index(drop=True)
     ys = np.arange(len(df_s))
     xv = df_s[x].to_numpy(dtype=float)
+    st = _series_style(None, registry)
+    col = st["color"]
     ax.axvline(float(spec.get("null_value", 0.0)), color="#64748b", ls="--", lw=0.9, zorder=1)
     if lo_col in df_s.columns and hi_col in df_s.columns:
         xerr = np.vstack([xv - df_s[lo_col].to_numpy(dtype=float), df_s[hi_col].to_numpy(dtype=float) - xv])
@@ -420,7 +521,7 @@ def _draw_forest(ax, df: pd.DataFrame, x: str, y: str, spec: dict) -> None:
             ys,
             xerr=xerr,
             fmt="o",
-            color=PALETTE[0],
+            color=col,
             ecolor="#334155",
             elinewidth=1.0,
             capsize=2.5,
@@ -428,14 +529,21 @@ def _draw_forest(ax, df: pd.DataFrame, x: str, y: str, spec: dict) -> None:
             zorder=3,
         )
     else:
-        ax.scatter(xv, ys, color=PALETTE[0], s=18, zorder=3)
+        ax.scatter(xv, ys, color=col, s=18, zorder=3)
     ax.set_yticks(ys)
     ax.set_yticklabels([str(v) for v in df_s[y]])
     ax.invert_yaxis()
 
 
-def draw_grammar_panel(fig, slot, df: pd.DataFrame, spec: dict):
-    """Draw a general Grammar-of-Graphics panel with optional facet_row/facet_col and universal overlays."""
+def draw_grammar_panel(
+    fig,
+    slot,
+    df: pd.DataFrame,
+    spec: dict,
+    *,
+    registry: IdentityRegistry | None = None,
+):
+    """Draw a general Grammar-of-Graphics panel with optional facet_row/facet_col, IdentityRegistry, and overlays."""
     geom = spec.get("geom", "scatter")
     x = spec.get("x")
     y = spec.get("y")
@@ -443,9 +551,24 @@ def draw_grammar_panel(fig, slot, df: pd.DataFrame, spec: dict):
     f_row = spec.get("facet_row")
     f_col = spec.get("facet_col")
 
+    reg = (
+        registry
+        if registry is not None
+        else IdentityRegistry.for_preset(
+            spec.get("preset", "brain-paper"),
+            palette_name=spec.get("palette"),
+        )
+    )
+    if hue and hue in df.columns:
+        reg.register_series_batch(list(dict.fromkeys(df[hue].dropna().astype(str))))
+
     r_vals = list(dict.fromkeys(df[f_row].astype(str))) if f_row and f_row in df.columns else [None]
     c_vals = list(dict.fromkeys(df[f_col].astype(str))) if f_col and f_col in df.columns else [None]
     n_r, n_c = len(r_vals), len(c_vals)
+    is_faceted = (n_r > 1) or (n_c > 1)
+    facet_legends = spec.get("facet_legends", "shared" if is_faceted else "each")
+    show_each_legend = facet_legends == "each"
+    overlay_all_facets = bool(spec.get("overlay_all_facets", True))
 
     if n_r == 1 and n_c == 1:
         ax_grid = np.array([[fig.add_subplot(slot)]])
@@ -468,21 +591,24 @@ def draw_grammar_panel(fig, slot, df: pd.DataFrame, spec: dict):
                 sub = sub[sub[f_col].astype(str) == cv]
 
             if geom in ("raincloud", "violin", "box", "bar", "strip"):
-                _draw_categorical(ax, sub, x, y, hue, geom, spec)
+                _draw_categorical(ax, sub, x, y, hue, geom, spec, registry=reg, show_legend=show_each_legend)
             elif geom == "scatter":
-                _draw_scatter(ax, sub, x, y, hue, spec)
+                _draw_scatter(ax, sub, x, y, hue, spec, registry=reg, show_legend=show_each_legend)
             elif geom in ("line", "timeseries"):
-                _draw_timeseries(ax, sub, x, y, hue, spec)
+                _draw_timeseries(ax, sub, x, y, hue, spec, registry=reg, show_legend=show_each_legend)
             elif geom == "psychometric":
-                _draw_psychometric(ax, sub, x, y, hue, spec)
+                _draw_psychometric(ax, sub, x, y, hue, spec, registry=reg, show_legend=show_each_legend)
             elif geom == "roc":
-                _draw_roc(ax, sub, x, y, hue)
+                _draw_roc(ax, sub, x, y, hue, registry=reg, show_legend=show_each_legend)
             elif geom == "heatmap":
                 _draw_heatmap(fig, ax, sub, x, y, spec)
             elif geom == "forest":
-                _draw_forest(ax, sub, x, y, spec)
+                _draw_forest(ax, sub, x, y, spec, registry=reg)
             else:
                 raise ValueError(f"Unsupported grammar geom {geom!r}")
+
+            if is_faceted and overlay_all_facets:
+                apply_panel_overlays(ax, spec, include_structural=True, include_annotations=False)
 
             if ri == 0 and cv is not None:
                 ax.set_title(f"{f_col} = {cv}", fontsize=6.5, fontweight="bold")
@@ -511,14 +637,23 @@ def draw_grammar_panel(fig, slot, df: pd.DataFrame, spec: dict):
             else:
                 plt.setp(ax.get_yticklabels(), visible=False)
 
-    return ax_grid[0, 0]
+    all_axes = ax_grid.ravel().tolist()
+    if is_faceted and facet_legends == "shared":
+        handles, labels = reg.collect_legend_handles(all_axes, remove_axis_legends=True)
+        if handles:
+            ax_grid[0, -1].legend(handles, labels, frameon=False, fontsize=5.5, loc=spec.get("legend_loc", "best"))
+
+    anchor = ax_grid[0, 0]
+    anchor._brainplot_facet_axes = all_axes
+    anchor._brainplot_structural_overlays_applied = bool(is_faceted and overlay_all_facets)
+    return anchor
 
 
 def plot_grammar(spec: dict, base_dir: Path | None = None) -> dict:
     """Standalone CLI entry point for grammar_plot.py."""
     preset = spec.get("preset", "brain-paper")
     p_cfg = get_preset(preset)
-    w_mm = float(spec.get("width_mm", p_cfg["double_col_mm"]))
+    w_mm = float(spec.get("width_mm", p_cfg.get("double_col_mm", p_cfg["width_mm"])))
     h_mm = float(spec.get("height_mm", 95.0))
     data_path = Path(spec["data"])
     if base_dir and not data_path.is_absolute():
@@ -536,12 +671,18 @@ def plot_grammar(spec: dict, base_dir: Path | None = None) -> dict:
     out_stem.parent.mkdir(parents=True, exist_ok=True)
     png_path = out_stem.with_suffix(".png")
     svg_path = out_stem.with_suffix(".svg")
+    reg = IdentityRegistry.for_preset(preset, palette_name=spec.get("palette"))
 
     with plt.rc_context(rc_params(preset)):
         fig = plt.figure(figsize=(w_mm * MM, h_mm * MM), dpi=p_cfg["dpi"], layout="constrained")
         gs = fig.add_gridspec(1, 1)
-        ax0 = draw_grammar_panel(fig, gs[0, 0], df, spec)
-        apply_panel_overlays(ax0, spec)
+        ax0 = draw_grammar_panel(fig, gs[0, 0], df, spec, registry=reg)
+        apply_panel_overlays(
+            ax0,
+            spec,
+            include_structural=not getattr(ax0, "_brainplot_structural_overlays_applied", False),
+            include_annotations=True,
+        )
         fig.savefig(png_path, dpi=p_cfg["dpi"])
         fig.savefig(svg_path)
         qa = evaluate_figure(fig, spec=spec, preset_name=preset, png_path=png_path, svg_path=svg_path)
