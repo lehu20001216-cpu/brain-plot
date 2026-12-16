@@ -1,24 +1,27 @@
 """brainplot: publication-ready EEG/neuroscience plotting library.
 
-Supports two seamless workflows with one house style:
+Organized into clean domain namespaces plus a polymorphic top-level
+:func:`plot` dispatcher, all sharing one house style:
 
-1. **Direct in-process MNE-style Python API** — pass ``mne.Evoked``, ``mne.Epochs``,
-   ``mne.time_frequency.AverageTFR``, ``mne.time_frequency.Spectrum``, ``numpy.ndarray``,
-   ``pandas.DataFrame``, or a condition dict to render in-process and receive a
-   lightweight :class:`Display` handle (no subprocess overhead)::
+* **Domain namespaces**: ``bp.erp``, ``bp.tfr``, ``bp.topo``, ``bp.microstate``,
+  ``bp.decoding``, ``bp.stats``, ``bp.source``, ``bp.behavior``
+* **Shared verbs**: ``bp.plot``, ``bp.explore``, ``bp.find_windows``,
+  ``bp.inspect``, ``bp.compose``
+* **Display & styling**: ``bp.Display``, ``bp.theme``, ``bp.house_context``,
+  ``bp.set_style``, ``bp.export_figure``
 
-       import brainplot as bp
+Example::
 
-       disp = bp.erp(evoked, picks=["Cz", "Pz"])
-       disp.add_window(0.25, 0.40, label="P3").caption("Grand-average P3").save("p3.png")
+    import brainplot as bp
 
-2. **Declarative publication spec mode** — pass a JSON spec path or spec ``dict`` to
-   run the full isolated publication pipeline (QA, provenance, multi-format export)::
+    disp = bp.plot(evoked, picks=["Cz", "Pz"])
+    disp = bp.erp.plot(evoked, kind="waveform", picks=["Cz", "Pz"])
+    disp = bp.tfr.plot(spectrum, kind="psd", bands=True)
+    disp = bp.topo.plot(evoked, times=[0.10, 0.25, 0.40], kind="row")
+    disp.add_window(0.25, 0.40, label="P3").save("p3.png")
 
-       pngs = bp.erp("specs/p3_combo.json")
-
-Axes-level primitives (``bp.plot_*``) accept ``ax=`` for custom multi-panel Matplotlib
-layouts without mutating global ``matplotlib.rcParams``.
+All 54 legacy flat top-level names remain available as backward-compatible
+aliases that emit :class:`DeprecationWarning` pointing to the layered API.
 """
 
 from __future__ import annotations
@@ -30,128 +33,79 @@ import os
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping
 from functools import wraps
 from pathlib import Path
 from typing import Any, Union
 
-from ._adapters import extract_spectrum, is_spec_input
-from ._display import Display
+from . import behavior, decoding, erp, microstate, source, stats, tfr, topo
+from ._adapters import is_spec_input
+from ._display import Display, _load_export_utils
+from ._namespace import deprecate_alias
 from ._style import active_style_context, house_context, set_style, theme
 
 __version__ = "4.0.0"
 
 __all__ = [
-    "BrainPlotError",
-    "Display",
+    # Domain namespaces
     "erp",
-    "erp_explore",
-    "erp_windows",
-    "inspect",
-    "microstate",
     "tfr",
-    "cluster",
+    "topo",
+    "microstate",
+    "decoding",
+    "stats",
     "source",
     "behavior",
-    "erp_image",
-    "conn",
-    "distribution",
-    "grammar",
-    "neuro_map",
-    "sequence",
-    "stats",
-    "psd",
-    "mvpa",
+    # Shared verbs
+    "plot",
+    "explore",
+    "find_windows",
+    "inspect",
     "compose",
-    "check_env",
-    "scripts_dir",
-    "set_style",
+    # Display, errors, styling & utilities
+    "Display",
+    "BrainPlotError",
     "theme",
     "house_context",
-    "plot_erp_waveform",
-    "plot_topomap",
-    "plot_topomap_row",
-    "plot_butterfly",
-    "plot_gfp",
-    "plot_tfr",
-    "plot_cluster_raster",
-    "plot_psd",
-    "plot_psd_topomap",
-    "plot_mvpa_timecourse",
-    "plot_mvpa_generalization",
-    "plot_erp_image",
-    "plot_behavior",
-    "plot_conn",
-    "plot_distribution",
-    "plot_sequence",
-    "plot_stats",
-    "plot_grammar",
-    "plot_source",
-    "plot_neuro_map",
-    "STATE_COLOURS",
-    "TOPO",
-    "common_sphere",
-    "topomap",
-    "segment",
-    "state_colour",
-    "to_info_order",
-    "shared_vmax",
+    "set_style",
+    "export_figure",
+    "check_env",
+    "scripts_dir",
 ]
 
-_SLIDE_EXPORTS = {
-    "STATE_COLOURS",
-    "TOPO",
-    "common_sphere",
-    "topomap",
-    "segment",
-    "state_colour",
-    "to_info_order",
-    "shared_vmax",
+_LEGACY_SLIDE_EXPORTS: dict[str, str] = {
+    "STATE_COLOURS": "brainplot.microstate.STATE_COLOURS",
+    "TOPO": "brainplot.topo.TOPO",
+    "common_sphere": "brainplot.topo.common_sphere",
+    "topomap": "brainplot.topo.plot",
+    "segment": "brainplot.microstate.segment",
+    "state_colour": "brainplot.microstate.state_colour",
+    "to_info_order": "brainplot.topo.to_info_order",
+    "shared_vmax": "brainplot.topo.shared_vmax",
 }
 
-_RENDER_EXPORTS = {
-    "plot_erp_waveform": "waveform",
-    "plot_topomap": "topomap",
-    "plot_topomap_row": "topomap",
-    "plot_butterfly": "microstate",
-    "plot_gfp": "microstate",
-    "plot_tfr": "spectral",
-    "plot_cluster_raster": "spectral",
-    "plot_psd": "spectral",
-    "plot_psd_topomap": "spectral",
-    "plot_mvpa_timecourse": "decoding",
-    "plot_mvpa_generalization": "decoding",
-    "plot_erp_image": "modalities",
-    "plot_behavior": "modalities",
-    "plot_conn": "modalities",
-    "plot_distribution": "modalities",
-    "plot_sequence": "modalities",
-    "plot_stats": "modalities",
-    "plot_grammar": "modalities",
-    "plot_source": "modalities",
-    "plot_neuro_map": "modalities",
+_LEGACY_RENDER_EXPORTS: dict[str, tuple[str, str]] = {
+    "plot_erp_waveform": ("waveform", "brainplot.erp.plot(..., kind='waveform', ax=...)"),
+    "plot_topomap": ("topomap", "brainplot.topo.plot(..., kind='single', ax=...)"),
+    "plot_topomap_row": ("topomap", "brainplot.topo.plot(..., kind='row')"),
+    "plot_butterfly": ("microstate", "brainplot.microstate.plot(..., kind='butterfly', ax=...)"),
+    "plot_gfp": ("microstate", "brainplot.microstate.plot(..., kind='gfp', ax=...)"),
+    "plot_tfr": ("spectral", "brainplot.tfr.plot(..., kind='power', ax=...)"),
+    "plot_cluster_raster": ("spectral", "brainplot.stats.plot(..., kind='cluster', ax=...)"),
+    "plot_psd": ("spectral", "brainplot.tfr.plot(..., kind='psd', ax=...)"),
+    "plot_psd_topomap": ("spectral", "brainplot.topo.plot(..., kind='psd', ax=...)"),
+    "plot_mvpa_timecourse": ("decoding", "brainplot.decoding.plot(..., kind='timecourse', ax=...)"),
+    "plot_mvpa_generalization": ("decoding", "brainplot.decoding.plot(..., kind='generalization', ax=...)"),
+    "plot_erp_image": ("modalities", "brainplot.erp.plot(..., kind='image', ax=...)"),
+    "plot_behavior": ("modalities", "brainplot.behavior.plot(..., ax=...)"),
+    "plot_conn": ("modalities", "brainplot.stats.plot(..., kind='conn', ax=...)"),
+    "plot_distribution": ("modalities", "brainplot.behavior.plot(..., kind='distribution', ax=...)"),
+    "plot_sequence": ("modalities", "brainplot.microstate.plot(..., kind='sequence', ax=...)"),
+    "plot_stats": ("modalities", "brainplot.stats.plot(..., ax=...)"),
+    "plot_grammar": ("modalities", "brainplot.behavior.plot(..., kind='grammar', ax=...)"),
+    "plot_source": ("modalities", "brainplot.source.plot(..., ax=...)"),
+    "plot_neuro_map": ("modalities", "brainplot.source.plot(..., kind='neuro_map', ax=...)"),
 }
-
-
-def __getattr__(name: str) -> Any:
-    module_name = _RENDER_EXPORTS.get(name)
-    if name in _SLIDE_EXPORTS:
-        from . import _slide_helpers
-
-        value = getattr(_slide_helpers, name)
-        globals()[name] = value
-        return value
-    if module_name is None:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    from importlib import import_module
-
-    value = getattr(import_module(f"._render.{module_name}", package=__name__), name)
-    globals()[name] = value
-    return value
-
-
-def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(__all__))
-
 
 Spec = Union[str, os.PathLike, dict]
 Show = Union[bool, int]
@@ -305,6 +259,13 @@ def _plot(operation: str, spec: Spec, show: Show, **options: Any) -> list[Path]:
     return pngs
 
 
+@_public
+def _run_erp_windows(spec: Spec) -> list[dict[str, Any]]:
+    if spec is None:
+        raise ValueError("spec must be a JSON path or a dict")
+    return _worker("erp_windows", spec)
+
+
 def _wrap_display(ax_or_fig: Any, *, kind: str) -> Display:
     from matplotlib.figure import Figure
 
@@ -313,78 +274,278 @@ def _wrap_display(ax_or_fig: Any, *, kind: str) -> Display:
     return Display(ax_or_fig.figure, ax_or_fig, kind=kind)
 
 
-# ---------- public API (polymorphic MNE-style direct + declarative spec) ----------
-def erp(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
-    """Plot ERP waveforms (polymorphic direct MNE/array API and declarative spec pipeline).
+# ---------- polymorphic top-level plot() dispatcher ----------
+def _dispatch_spec(spec: Any, *, kind: str | None, show: Show) -> list[Path]:
+    """Route a declarative JSON path or spec dict to the appropriate pipeline."""
+    if kind is not None:
+        mapping = {
+            "erp": "erp",
+            "waveform": "erp",
+            "combo": "erp",
+            "topo": "erp",
+            "explore": "erp_explore",
+            "image": "erp_image",
+            "erp_image": "erp_image",
+            "tfr": "tfr",
+            "power": "tfr",
+            "itc": "tfr",
+            "psd": "psd",
+            "cluster": "cluster",
+            "microstate": "microstate",
+            "sequence": "sequence",
+            "mvpa": "mvpa",
+            "decoding": "mvpa",
+            "source": "source",
+            "cortical": "source",
+            "neuro_map": "neuro_map",
+            "behavior": "behavior",
+            "distribution": "distribution",
+            "stats": "stats",
+            "grammar": "grammar",
+            "conn": "conn",
+            "compose": "compose",
+        }
+        op = mapping.get(kind)
+        if op is None:
+            raise ValueError(f"Unsupported spec kind={kind!r} in brainplot.plot().")
+        return _plot(op, spec, show)
+
+    if isinstance(spec, Mapping):
+        if "panels" in spec:
+            return _plot("compose", spec, show)
+        if "templates" in spec or "blocks" in spec:
+            return _plot("microstate", spec, show)
+        spec_kind = spec.get("kind")
+        if spec_kind in ("erp", "topo", "combo"):
+            return _plot("erp", spec, show)
+        if spec_kind in (
+            "tfr",
+            "cluster",
+            "source",
+            "behavior",
+            "erp_image",
+            "psd",
+            "mvpa",
+            "conn",
+            "distribution",
+            "stats",
+            "grammar",
+            "neuro_map",
+            "sequence",
+        ):
+            return _plot(str(spec_kind), spec, show)
+    return _plot("erp", spec, show)
+
+
+def plot(data: Any, *args: Any, kind: str | None = None, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    """Polymorphic top-level entrypoint that auto-dispatches by input type and shape.
+
+    Automatically routes MNE objects, DataFrames, mappings, NumPy arrays, and
+    declarative specs to the appropriate domain namespace:
+
+    - ``mne.Evoked`` -> :func:`brainplot.topo.plot` (when ``time``/``times`` is given)
+      or :func:`brainplot.erp.plot` (default).
+    - ``mne.BaseEpochs`` -> :func:`brainplot.erp.plot` (``kind='image'`` if
+      ``sort_by``/``sigma``/``kind='image'`` is given, else ``kind='waveform'``).
+    - ``mne.time_frequency.AverageTFR`` / ``EpochsTFR`` -> :func:`brainplot.tfr.plot`.
+    - ``mne.time_frequency.Spectrum`` / ``EpochsSpectrum`` -> :func:`brainplot.tfr.plot`
+      with ``kind='psd'``.
+    - ``mne.SourceEstimate`` -> :func:`brainplot.source.plot`.
+    - NIfTI image (``get_fdata`` + ``affine``) -> :func:`brainplot.source.plot`
+      with ``kind='neuro_map'``.
+    - ``pandas.DataFrame`` -> :func:`brainplot.behavior.plot` (or :func:`brainplot.stats.plot`
+      when ``kind`` is a stats variant).
+    - ``dict`` of MNE objects / arrays -> :func:`brainplot.erp.plot`.
+    - NumPy arrays -> inferred from keyword arguments (``freqs``, ``info``, ``channels``,
+      ``times``, ``chance``, ``labels``) and dimensionality.
+    - Declarative JSON spec path or spec ``dict`` -> dispatches to the matching
+      publication pipeline.
 
     Parameters
     ----------
-    spec_or_data : mne.Evoked | mne.BaseEpochs | Mapping | array-like | str | Path | dict
-        - **Direct in-process mode**: Pass an ``mne.Evoked``, ``mne.BaseEpochs``,
-          ``dict[str, Evoked | list[Evoked]]``, or NumPy array to render in-process
-          via :func:`plot_erp_waveform` and return a :class:`Display`.
-        - **Declarative publication mode**: Pass a JSON spec path or spec ``dict``
-          to run ``erp_plot.py plot`` in an isolated subprocess and return PNG paths.
+    data : Any
+        MNE object, NumPy array, ``pandas.DataFrame``, condition mapping, or spec.
+    *args
+        Optional extra positional arguments (e.g. ``scores`` for decoding, ``psd``
+        for PSD, or ``info``/``time`` for topomaps).
+    kind : str | None, optional
+        Optional explicit plot kind override forwarded to the target domain.
     show : bool | int, default True
-        In declarative mode, display PNGs inline in Jupyter (an ``int`` sets width in px).
+        Display PNGs inline in notebooks (declarative spec mode).
     **kwargs
-        Forwarded to :func:`plot_erp_waveform` in direct mode (e.g. ``picks``, ``times``,
-        ``unit``, ``band``, ``windows``, ``polarity``, ``ax``, ``style``).
+        Forwarded to the selected domain's ``plot()`` function.
 
     Returns
     -------
     Display | list[Path]
-        :class:`Display` in direct in-process mode; ``list[Path]`` of PNGs in spec mode.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> import brainplot as bp
-    >>> t = np.linspace(-0.2, 0.6, 81)
-    >>> disp = bp.erp(np.sin(2 * np.pi * 2 * t), times=t, unit="uV")
+        :class:`Display` in direct in-process mode; ``list[Path]`` in declarative spec mode.
     """
-    if is_spec_input(spec_or_data):
-        return _plot("erp", spec_or_data, show)
-    ax = __getattr__("plot_erp_waveform")(spec_or_data, **kwargs)
-    return _wrap_display(ax, kind="erp")
+    if is_spec_input(data):
+        return _dispatch_spec(data, kind=kind, show=show)
+
+    mod = (type(data).__module__ or "").split(".", 1)[0]
+    cls_name = type(data).__name__
+
+    # 1. NIfTI / neuroimaging volume
+    if hasattr(data, "get_fdata") and hasattr(data, "affine"):
+        return source.plot(data, kind=kind or "neuro_map", show=show, **kwargs)
+
+    # 2. MNE objects
+    if mod == "mne":
+        # Spectrum / EpochsSpectrum
+        if hasattr(data, "freqs") and hasattr(data, "get_data") and not hasattr(data, "times"):
+            return tfr.plot(data, kind=kind or "psd", show=show, **kwargs)
+        # AverageTFR / EpochsTFR
+        if hasattr(data, "freqs") and hasattr(data, "times") and hasattr(data, "data"):
+            return tfr.plot(data, kind=kind or "power", show=show, **kwargs)
+        # SourceEstimate
+        if hasattr(data, "vertices") and hasattr(data, "times") and hasattr(data, "data"):
+            return source.plot(data, kind=kind or "envelope", show=show, **kwargs)
+        # Evoked
+        if "Evoked" in cls_name:
+            if kind in ("gfp", "butterfly"):
+                return microstate.plot(data, kind=kind, show=show, **kwargs)
+            if kind in ("single", "row", "uncertainty") or "time" in kwargs or "times" in kwargs or args:
+                return topo.plot(data, *args, kind=kind or "auto", show=show, **kwargs)
+            return erp.plot(data, kind=kind or "waveform", show=show, **kwargs)
+        # Epochs
+        if "Epochs" in cls_name:
+            if kind in ("gfp", "butterfly"):
+                return microstate.plot(data, kind=kind, show=show, **kwargs)
+            if kind == "image" or "sort_by" in kwargs or "sigma" in kwargs:
+                return erp.plot(data, kind="image", show=show, **kwargs)
+            return erp.plot(data, kind=kind or "waveform", show=show, **kwargs)
+
+    # 3. pandas DataFrame
+    if mod == "pandas":
+        if cls_name == "Series":
+            import numpy as np
+
+            arr = np.asarray(data)
+            if arr.dtype.kind in ("U", "S", "O"):
+                return microstate.plot(data, kind=kind or "sequence", show=show, **kwargs)
+            return behavior.plot(data, kind=kind or "distribution", show=show, **kwargs)
+        if kind in ("paired", "scatter", "forest", "cluster", "conn"):
+            return stats.plot(data, kind=kind, show=show, **kwargs)
+        return behavior.plot(data, kind=kind or "raincloud", show=show, **kwargs)
+
+    # 4. Condition / columnar Mapping
+    if isinstance(data, Mapping):
+        if "x" in kwargs or "y" in kwargs or "value" in kwargs or "hue" in kwargs:
+            if kind in ("paired", "scatter", "forest"):
+                return stats.plot(data, kind=kind, show=show, **kwargs)
+            return behavior.plot(data, kind=kind or "raincloud", show=show, **kwargs)
+        if kind in ("gfp", "butterfly"):
+            return microstate.plot(data, kind=kind, show=show, **kwargs)
+        return erp.plot(data, kind=kind or "waveform", show=show, **kwargs)
+
+    # 5. NumPy arrays & Python sequences
+    import numpy as np
+
+    # Explicit two-argument array forms: bp.plot(freqs, psd, kind='psd') or bp.plot(times, scores, ...)
+    if args:
+        second = args[0]
+        if kind in ("psd", "psd_topomap"):
+            return tfr.plot(data, second, kind=kind, show=show, **kwargs)
+        if kind in ("timecourse", "generalization"):
+            return decoding.plot(data, second, kind=kind, show=show, **kwargs)
+        if hasattr(second, "ch_names"):  # mne.Info
+            return topo.plot(data, second, kind=kind or "auto", show=show, **kwargs)
+        if "chance" in kwargs or "metric" in kwargs:
+            return decoding.plot(data, second, kind=kind or "auto", show=show, **kwargs)
+        if "bands" in kwargs or "fmin" in kwargs or "fmax" in kwargs:
+            return tfr.plot(data, second, kind="psd", show=show, **kwargs)
+        # Default 2-positional numeric arrays -> decoding if square or 1-D with times-like first arg
+        arr2 = np.asarray(second)
+        arr1 = np.asarray(data)
+        if arr1.ndim == 1 and arr2.ndim == 2 and arr2.shape == (arr1.size, arr1.size):
+            return decoding.plot(data, second, kind=kind or "generalization", show=show, **kwargs)
+        return decoding.plot(data, second, kind=kind or "auto", show=show, **kwargs)
+
+    arr = np.asarray(data)
+    if arr.dtype.kind in ("U", "S", "O"):
+        return microstate.plot(data, kind=kind or "sequence", show=show, **kwargs)
+
+    if kind is not None:
+        if kind in ("waveform", "image", "explore", "combo"):
+            return erp.plot(data, kind=kind, show=show, **kwargs)
+        if kind in ("power", "itc", "psd", "psd_topomap"):
+            return tfr.plot(data, kind=kind, show=show, **kwargs)
+        if kind in ("single", "row", "uncertainty", "template"):
+            return topo.plot(data, kind=kind, show=show, **kwargs)
+        if kind in ("gfp", "butterfly", "sequence", "occupancy", "transitions", "ribbon"):
+            return microstate.plot(data, kind=kind, show=show, **kwargs)
+        if kind in ("timecourse", "generalization"):
+            return decoding.plot(data, kind=kind, show=show, **kwargs)
+        if kind in ("cluster", "paired", "scatter", "forest", "conn", "matrix", "circle"):
+            return stats.plot(data, kind=kind, show=show, **kwargs)
+        if kind in ("envelope", "traces", "cortical", "neuro_map", "slice"):
+            return source.plot(data, kind=kind, show=show, **kwargs)
+        if kind in ("raincloud", "box", "violin", "bar", "distribution", "ecdf", "hist", "qq", "grammar"):
+            return behavior.plot(data, kind=kind, show=show, **kwargs)
+        raise ValueError(f"Unsupported kind={kind!r} in brainplot.plot().")
+
+    # Infer from keyword arguments and array dimensionality
+    if "freqs" in kwargs:
+        if arr.ndim == 2 and "times" in kwargs:
+            return tfr.plot(data, kind="power", show=show, **kwargs)
+        return tfr.plot(data, kind="psd", show=show, **kwargs)
+    if "info" in kwargs or "uncertainty" in kwargs:
+        return topo.plot(data, kind="auto", show=show, **kwargs)
+    if "channels" in kwargs:
+        return stats.plot(data, kind="cluster", show=show, **kwargs)
+    if "chance" in kwargs or "metric" in kwargs:
+        return decoding.plot(data, kind="auto", show=show, **kwargs)
+    if arr.ndim == 3:
+        return source.plot(data, kind="neuro_map", show=show, **kwargs)
+    if arr.ndim == 2 and arr.shape[0] == arr.shape[1] and "times" not in kwargs and "unit" not in kwargs:
+        return stats.plot(data, kind="conn", show=show, **kwargs)
+    if "times" in kwargs:
+        if arr.ndim == 2 and arr.shape[0] == arr.shape[1] and "unit" not in kwargs:
+            return decoding.plot(data, kind="generalization", show=show, **kwargs)
+        return erp.plot(data, kind="waveform", show=show, **kwargs)
+    if "ci" in kwargs:
+        return stats.plot(data, kind="forest", show=show, **kwargs)
+
+    raise ValueError(
+        f"Cannot automatically infer plot domain for {type(data).__name__} with shape {arr.shape}. "
+        "Specify kind=... or call a domain namespace directly (e.g. bp.erp.plot, bp.tfr.plot, bp.topo.plot)."
+    )
 
 
-@_public
-def erp_explore(spec: Spec, show: Show = True) -> list[Path]:
-    """Overview before windows are chosen: 3 x 3 channel waveform grid and condition x component maps.
+# ---------- shared top-level verbs & utilities ----------
+def explore(spec: Spec, show: Show = True) -> list[Path]:
+    """Overview before windows are chosen: 3 × 3 waveform grid and condition × component maps.
 
     Parameters
     ----------
     spec : str | Path | dict
-        Path to a spec JSON or spec dictionary (same schema as :func:`erp`).
+        Path to an ERP spec JSON or spec dictionary.
     show : bool | int, default True
-        Show the rendered PNGs inline in notebooks.
+        Display rendered PNGs inline in notebooks.
 
     Returns
     -------
     list[Path]
         Paths to the rendered PNG files.
     """
-    return _plot("erp_explore", spec, show)
+    return erp.explore(spec, show=show)
 
 
-@_public
-def erp_windows(spec: Spec) -> list[dict[str, Any]]:
-    """Suggest heuristic candidate ERP component windows (``erp_plot.py windows``).
+def find_windows(spec: Spec) -> list[dict[str, Any]]:
+    """Suggest heuristic candidate ERP component windows from a declarative spec.
 
     Parameters
     ----------
     spec : str | Path | dict
-        Path to a spec JSON or spec dictionary.
+        Path to an ERP spec JSON or spec dictionary.
 
     Returns
     -------
     list[dict[str, Any]]
         Candidate component windows as dictionaries (suggestions only).
     """
-    if spec is None:
-        raise ValueError("spec must be a JSON path or a dict")
-    return _worker("erp_windows", spec)
+    return erp.find_windows(spec)
 
 
 @_public
@@ -402,398 +563,6 @@ def inspect(data_dir: str | os.PathLike[str]) -> dict[str, Any]:
         Summary of groups, subject counts, conditions, channels, montage, and sampling rate.
     """
     return _worker("inspect", Path(data_dir))
-
-
-def microstate(spec_or_data: Any, show: Show = True, *, kind: str = "gfp", **kwargs: Any) -> Display | list[Path]:
-    """Plot microstate GFP/butterfly traces (direct mode) or full microstate specs (declarative mode).
-
-    Parameters
-    ----------
-    spec_or_data : mne.Evoked | mne.BaseEpochs | array-like | str | Path | dict
-        MNE object or array for direct in-process rendering, or JSON spec path/dict.
-    show : bool | int, default True
-        Show PNGs inline in declarative mode.
-    kind : {'gfp', 'butterfly'}, default 'gfp'
-        Direct-mode plot type (ignored in declarative spec mode).
-    **kwargs
-        Forwarded to :func:`plot_gfp` or :func:`plot_butterfly` in direct mode.
-
-    Returns
-    -------
-    Display | list[Path]
-        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
-    """
-    if is_spec_input(spec_or_data):
-        return _plot("microstate", spec_or_data, show)
-    if kind == "gfp":
-        ax = __getattr__("plot_gfp")(spec_or_data, **kwargs)
-    elif kind == "butterfly":
-        ax = __getattr__("plot_butterfly")(spec_or_data, **kwargs)
-    else:
-        raise ValueError("Direct microstate kind must be 'gfp' or 'butterfly'.")
-    return _wrap_display(ax, kind="microstate")
-
-
-def tfr(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
-    """Plot time-frequency power or ITC (direct MNE/array mode or declarative spec mode).
-
-    Parameters
-    ----------
-    spec_or_data : mne.time_frequency.AverageTFR | EpochsTFR | array-like | str | Path | dict
-        MNE TFR object or 2-D ``(n_freqs, n_times)`` array for direct mode, or JSON spec path/dict.
-    show : bool | int, default True
-        Show PNGs inline in declarative mode.
-    **kwargs
-        Forwarded to :func:`plot_tfr` in direct mode (e.g. ``times``, ``freqs``, ``unit``, ``ax``).
-
-    Returns
-    -------
-    Display | list[Path]
-        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
-    """
-    if is_spec_input(spec_or_data):
-        return _plot("tfr", spec_or_data, show)
-    ax = __getattr__("plot_tfr")(spec_or_data, **kwargs)
-    return _wrap_display(ax, kind="tfr")
-
-
-def cluster(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
-    """Plot cluster-permutation statistics (direct raster mode or declarative spec mode).
-
-    Parameters
-    ----------
-    spec_or_data : array-like | str | Path | dict
-        2-D ``(n_channels, n_times)`` statistic matrix for direct mode, or JSON spec path/dict.
-    show : bool | int, default True
-        Show PNGs inline in declarative mode.
-    **kwargs
-        Forwarded to :func:`plot_cluster_raster` in direct mode (``times``, ``channels``, ``sig_mask``, ``ax``).
-
-    Returns
-    -------
-    Display | list[Path]
-        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
-    """
-    if is_spec_input(spec_or_data):
-        return _plot("cluster", spec_or_data, show)
-    ax = __getattr__("plot_cluster_raster")(spec_or_data, **kwargs)
-    return _wrap_display(ax, kind="cluster")
-
-
-def source(
-    spec_or_data: Any,
-    show: Show = True,
-    subjects_dir: str | os.PathLike[str] | None = None,
-    src: Any = None,
-    bem: Any = None,
-    fwd: Any = None,
-    **kwargs: Any,
-) -> Display | list[Path]:
-    """Plot source-space activations (direct 2-D time-course mode or declarative 3-D fsaverage mode).
-
-    Parameters
-    ----------
-    spec_or_data : mne.SourceEstimate | array-like | str | Path | dict
-        ``SourceEstimate`` or array for direct 2-D in-process rendering (no ``pyvista`` required),
-        or JSON spec path/dict for full 3-D cortical rendering (requires ``brainplot[source]``).
-    show : bool | int, default True
-        Show PNGs inline in declarative mode.
-    subjects_dir : str | os.PathLike | None, optional
-        FreeSurfer subjects directory in declarative mode.
-    src, bem, fwd : Any, optional
-        Precomputed MNE source space, BEM solution, or forward solution (or FIF paths) in declarative mode.
-    **kwargs
-        Forwarded to :func:`plot_source` in direct mode (e.g. ``times``, ``kind``, ``ax``, ``style``).
-
-    Returns
-    -------
-    Display | list[Path]
-        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
-    """
-    if is_spec_input(spec_or_data):
-        return _plot("source", spec_or_data, show, subjects_dir=subjects_dir, src=src, bem=bem, fwd=fwd)
-    ax = __getattr__("plot_source")(spec_or_data, **kwargs)
-    return _wrap_display(ax, kind="source")
-
-
-def behavior(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
-    """Plot behavioral data (direct DataFrame/array/dict mode or declarative spec mode).
-
-    Parameters
-    ----------
-    spec_or_data : pandas.DataFrame | Mapping | array-like | str | Path | dict
-        Behavioral dataset for direct in-process rendering, or JSON spec path/dict.
-    show : bool | int, default True
-        Show PNGs inline in declarative mode.
-    **kwargs
-        Forwarded to :func:`plot_behavior` in direct mode (e.g. ``x``, ``y``, ``kind``, ``ax``, ``style``).
-
-    Returns
-    -------
-    Display | list[Path]
-        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
-    """
-    if is_spec_input(spec_or_data):
-        return _plot("behavior", spec_or_data, show)
-    ax = __getattr__("plot_behavior")(spec_or_data, **kwargs)
-    return _wrap_display(ax, kind="behavior")
-
-
-def erp_image(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
-    """Plot a single-trial ERP image (direct Epochs/array mode or declarative spec mode).
-
-    Parameters
-    ----------
-    spec_or_data : mne.BaseEpochs | array-like | str | Path | dict
-        MNE ``Epochs`` or 2-D ``(n_trials, n_times)`` array for direct mode, or JSON spec path/dict.
-    show : bool | int, default True
-        Show PNGs inline in declarative mode.
-    **kwargs
-        Forwarded to :func:`plot_erp_image` in direct mode (``times``, ``unit``, ``sort_by``, ``sigma``, ``ax``).
-
-    Returns
-    -------
-    Display | list[Path]
-        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
-    """
-    if is_spec_input(spec_or_data):
-        return _plot("erp_image", spec_or_data, show)
-    ax = __getattr__("plot_erp_image")(spec_or_data, **kwargs)
-    return _wrap_display(ax, kind="erp_image")
-
-
-def conn(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
-    """Plot a connectivity matrix or circular connectogram (direct mode or declarative spec mode).
-
-    Parameters
-    ----------
-    spec_or_data : array-like | pandas.DataFrame | str | Path | dict
-        Square connectivity matrix or DataFrame for direct mode, or JSON spec path/dict.
-    show : bool | int, default True
-        Show PNGs inline in declarative mode.
-    **kwargs
-        Forwarded to :func:`plot_conn` in direct mode (``labels``, ``kind``, ``threshold``, ``ax``).
-
-    Returns
-    -------
-    Display | list[Path]
-        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
-    """
-    if is_spec_input(spec_or_data):
-        return _plot("conn", spec_or_data, show)
-    ax = __getattr__("plot_conn")(spec_or_data, **kwargs)
-    return _wrap_display(ax, kind="conn")
-
-
-def distribution(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
-    """Plot a distribution diagnostic (ECDF, hist, QQ, paired) in direct or declarative mode.
-
-    Parameters
-    ----------
-    spec_or_data : pandas.DataFrame | Mapping | array-like | str | Path | dict
-        Observations for direct in-process rendering, or JSON spec path/dict.
-    show : bool | int, default True
-        Show PNGs inline in declarative mode.
-    **kwargs
-        Forwarded to :func:`plot_distribution` in direct mode (``value``, ``group``, ``kind``, ``ax``).
-
-    Returns
-    -------
-    Display | list[Path]
-        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
-    """
-    if is_spec_input(spec_or_data):
-        return _plot("distribution", spec_or_data, show)
-    ax = __getattr__("plot_distribution")(spec_or_data, **kwargs)
-    return _wrap_display(ax, kind="distribution")
-
-
-def grammar(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
-    """Plot a grammar-of-graphics layer (direct DataFrame mode or declarative spec mode).
-
-    Parameters
-    ----------
-    spec_or_data : pandas.DataFrame | Mapping | str | Path | dict
-        DataFrame for direct in-process rendering, or JSON spec path/dict.
-    show : bool | int, default True
-        Show PNGs inline in declarative mode.
-    **kwargs
-        Forwarded to :func:`plot_grammar` in direct mode (``x``, ``y``, ``hue``, ``geom``, ``ax``).
-
-    Returns
-    -------
-    Display | list[Path]
-        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
-    """
-    if is_spec_input(spec_or_data):
-        return _plot("grammar", spec_or_data, show)
-    ax = __getattr__("plot_grammar")(spec_or_data, **kwargs)
-    return _wrap_display(ax, kind="grammar")
-
-
-def neuro_map(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
-    """Plot a neuroimaging slice/map (direct array/NIfTI mode or declarative spec mode).
-
-    Parameters
-    ----------
-    spec_or_data : array-like | nibabel.Nifti1Image | str | Path | dict
-        2-D/3-D array or NIfTI image for direct mode, or JSON spec path/dict.
-    show : bool | int, default True
-        Show PNGs inline in declarative mode.
-    **kwargs
-        Forwarded to :func:`plot_neuro_map` in direct mode (``axis``, ``slice_index``, ``threshold``, ``ax``).
-
-    Returns
-    -------
-    Display | list[Path]
-        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
-    """
-    if is_spec_input(spec_or_data):
-        return _plot("neuro_map", spec_or_data, show)
-    ax = __getattr__("plot_neuro_map")(spec_or_data, **kwargs)
-    return _wrap_display(ax, kind="neuro_map")
-
-
-def sequence(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
-    """Plot a state sequence summary (direct array/series mode or declarative spec mode).
-
-    Parameters
-    ----------
-    spec_or_data : array-like | pandas.Series | str | Path | dict
-        1-D sequence of state labels for direct mode, or JSON spec path/dict.
-    show : bool | int, default True
-        Show PNGs inline in declarative mode.
-    **kwargs
-        Forwarded to :func:`plot_sequence` in direct mode (``times``, ``state_order``, ``kind``, ``ax``).
-
-    Returns
-    -------
-    Display | list[Path]
-        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
-    """
-    if is_spec_input(spec_or_data):
-        return _plot("sequence", spec_or_data, show)
-    ax = __getattr__("plot_sequence")(spec_or_data, **kwargs)
-    return _wrap_display(ax, kind="sequence")
-
-
-def stats(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
-    """Plot a statistical summary (paired, scatter, forest) in direct or declarative mode.
-
-    Parameters
-    ----------
-    spec_or_data : pandas.DataFrame | Mapping | array-like | str | Path | dict
-        Tabular or array data for direct in-process rendering, or JSON spec path/dict.
-    show : bool | int, default True
-        Show PNGs inline in declarative mode.
-    **kwargs
-        Forwarded to :func:`plot_stats` in direct mode (``x``, ``y``, ``kind``, ``ci``, ``labels``, ``ax``).
-
-    Returns
-    -------
-    Display | list[Path]
-        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
-    """
-    if is_spec_input(spec_or_data):
-        return _plot("stats", spec_or_data, show)
-    ax = __getattr__("plot_stats")(spec_or_data, **kwargs)
-    return _wrap_display(ax, kind="stats")
-
-
-def psd(spec_or_data: Any, psd_values: Any = None, *, show: Show = True, **kwargs: Any) -> Display | list[Path]:
-    """Plot power spectral density (direct MNE Spectrum/array mode or declarative spec mode).
-
-    Parameters
-    ----------
-    spec_or_data : mne.time_frequency.Spectrum | EpochsSpectrum | array-like | str | Path | dict
-        - MNE ``Spectrum`` / ``EpochsSpectrum`` (extracts frequencies and PSD automatically).
-        - ``freqs`` array when ``psd_values`` is passed as the second positional argument.
-        - ``psd`` array when ``freqs=...`` is passed as a keyword argument.
-        - JSON spec path or spec ``dict`` for declarative mode.
-    psd_values : array-like | bool | int | None, optional
-        PSD values when ``spec_or_data`` is ``freqs`` (in direct mode), or ``show`` flag
-        when called positionally in declarative mode (``bp.psd(spec, False)``).
-    show : bool | int, default True
-        Show PNGs inline in declarative mode.
-    **kwargs
-        Forwarded to :func:`plot_psd` in direct mode (e.g. ``sem``, ``labels``, ``bands``, ``ax``).
-
-    Returns
-    -------
-    Display | list[Path]
-        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
-    """
-    if is_spec_input(spec_or_data):
-        use_show = show if psd_values is None else psd_values
-        return _plot("psd", spec_or_data, use_show)
-    plot_fn = __getattr__("plot_psd")
-    if hasattr(spec_or_data, "freqs") and hasattr(spec_or_data, "get_data"):
-        picks = kwargs.pop("picks", None)
-        average_channels = kwargs.pop("average_channels", True)
-        freqs, values, sem, _ = extract_spectrum(spec_or_data, picks=picks, average_channels=average_channels)
-        if sem is not None and "sem" not in kwargs:
-            kwargs["sem"] = sem
-        ax = plot_fn(freqs, values, **kwargs)
-    elif psd_values is not None and not isinstance(psd_values, bool):
-        ax = plot_fn(spec_or_data, psd_values, **kwargs)
-    elif "freqs" in kwargs:
-        freqs = kwargs.pop("freqs")
-        ax = plot_fn(freqs, spec_or_data, **kwargs)
-    else:
-        raise ValueError("Direct bp.psd() requires an MNE Spectrum, bp.psd(freqs, psd), or bp.psd(psd, freqs=freqs).")
-    return _wrap_display(ax, kind="psd")
-
-
-def mvpa(
-    spec_or_data: Any,
-    scores: Any = None,
-    *,
-    show: Show = True,
-    kind: str | None = None,
-    **kwargs: Any,
-) -> Display | list[Path]:
-    """Plot MVPA decoding time-course or temporal generalization (direct or declarative mode).
-
-    Parameters
-    ----------
-    spec_or_data : array-like | str | Path | dict
-        - ``times`` array (in seconds) when ``scores`` is passed as the second positional argument.
-        - ``scores`` array when ``times=...`` is passed as a keyword argument.
-        - JSON spec path or spec ``dict`` for declarative mode.
-    scores : array-like | bool | int | None, optional
-        Decoding scores array in direct mode, or ``show`` flag when called positionally in spec mode.
-    show : bool | int, default True
-        Show PNGs inline in declarative mode.
-    kind : {'timecourse', 'generalization'} | None, optional
-        Explicitly choose 1-D time-course or 2-D temporal generalization; inferred from
-        ``scores`` shape when None.
-    **kwargs
-        Forwarded to :func:`plot_mvpa_timecourse` or :func:`plot_mvpa_generalization`.
-
-    Returns
-    -------
-    Display | list[Path]
-        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
-    """
-    if is_spec_input(spec_or_data):
-        use_show = show if scores is None else scores
-        return _plot("mvpa", spec_or_data, use_show)
-    if scores is not None and not isinstance(scores, bool):
-        times_arg, scores_arg = spec_or_data, scores
-    elif "times" in kwargs:
-        times_arg, scores_arg = kwargs.pop("times"), spec_or_data
-    else:
-        raise ValueError("Direct bp.mvpa() requires bp.mvpa(times, scores) or bp.mvpa(scores, times=times).")
-    import numpy as np
-
-    arr = np.asarray(scores_arg)
-    t_arr = np.asarray(times_arg)
-    is_gen = kind == "generalization" or (kind is None and arr.ndim == 2 and arr.shape == (t_arr.size, t_arr.size))
-    if is_gen:
-        ax = __getattr__("plot_mvpa_generalization")(times_arg, scores_arg, **kwargs)
-    else:
-        ax = __getattr__("plot_mvpa_timecourse")(times_arg, scores_arg, **kwargs)
-    return _wrap_display(ax, kind="mvpa")
 
 
 @_public
@@ -815,7 +584,145 @@ def compose(spec: Spec, show: Show = True) -> list[Path]:
     return _plot("compose", spec, show)
 
 
+def export_figure(
+    fig: Any,
+    out_stem: str | os.PathLike[str],
+    *,
+    formats: list[str] | tuple[str, ...] = ("png", "svg"),
+    style: str | None = None,
+    dpi: int = 600,
+    savefig_kwargs: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Export a Matplotlib figure to publication formats (PNG, SVG, PDF, EPS, LZW TIFF).
+
+    Parameters
+    ----------
+    fig : matplotlib.figure.Figure
+        Rendered Matplotlib figure.
+    out_stem : str | Path
+        Output path without extension (suffixes are appended per format).
+    formats : sequence of str, default ('png', 'svg')
+        Target formats from ``('png', 'svg', 'pdf', 'eps', 'tiff')``.
+    style : str | None, optional
+        Optional house-style preset name.
+    dpi : int, default 600
+        Resolution for raster outputs.
+    savefig_kwargs : dict | None, optional
+        Extra keyword arguments forwarded to ``Figure.savefig``.
+
+    Returns
+    -------
+    dict[str, Any]
+        Export manifest with ``'outputs'`` mapping format names to written ``Path`` objects.
+    """
+    utils = _load_export_utils()
+    return utils.export_figure(
+        fig,
+        Path(out_stem),
+        formats=list(formats),
+        style=style,
+        dpi=dpi,
+        savefig_kwargs=savefig_kwargs,
+    )
+
+
 @_public
 def check_env() -> None:
     """Print Python and package versions, registered fonts, and missing optional requirements."""
     _worker("check_env")
+
+
+# ---------- backward-compatible legacy flat aliases (emit DeprecationWarning) ----------
+def _legacy_erp_explore(spec: Spec, show: Show = True) -> list[Path]:
+    return erp.explore(spec, show=show)
+
+
+def _legacy_erp_windows(spec: Spec) -> list[dict[str, Any]]:
+    return erp.find_windows(spec)
+
+
+def _legacy_cluster(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    return stats.plot(spec_or_data, kind="cluster", show=show, **kwargs)
+
+
+def _legacy_erp_image(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    return erp.plot(spec_or_data, kind="image", show=show, **kwargs)
+
+
+def _legacy_conn(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    kind = kwargs.pop("kind", "conn")
+    return stats.plot(spec_or_data, kind=kind, show=show, **kwargs)
+
+
+def _legacy_distribution(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    kind = kwargs.pop("kind", "distribution")
+    return behavior.plot(spec_or_data, kind=kind, show=show, **kwargs)
+
+
+def _legacy_grammar(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    return behavior.plot(spec_or_data, kind="grammar", show=show, **kwargs)
+
+
+def _legacy_neuro_map(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    return source.plot(spec_or_data, kind="neuro_map", show=show, **kwargs)
+
+
+def _legacy_sequence(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    kind = kwargs.pop("kind", "sequence")
+    return microstate.plot(spec_or_data, kind=kind, show=show, **kwargs)
+
+
+def _legacy_psd(spec_or_data: Any, psd_values: Any = None, *, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    return tfr.plot(spec_or_data, psd_values, kind="psd", show=show, **kwargs)
+
+
+def _legacy_mvpa(
+    spec_or_data: Any,
+    scores: Any = None,
+    *,
+    show: Show = True,
+    kind: str | None = None,
+    **kwargs: Any,
+) -> Display | list[Path]:
+    return decoding.plot(spec_or_data, scores, kind=kind or "auto", show=show, **kwargs)
+
+
+_LEGACY_VERB_EXPORTS: dict[str, tuple[Any, str]] = {
+    "erp_explore": (_legacy_erp_explore, "brainplot.erp.explore(...)"),
+    "erp_windows": (_legacy_erp_windows, "brainplot.erp.find_windows(...)"),
+    "cluster": (_legacy_cluster, "brainplot.stats.plot(..., kind='cluster')"),
+    "erp_image": (_legacy_erp_image, "brainplot.erp.plot(..., kind='image')"),
+    "conn": (_legacy_conn, "brainplot.stats.plot(..., kind='conn')"),
+    "distribution": (_legacy_distribution, "brainplot.behavior.plot(..., kind='distribution')"),
+    "grammar": (_legacy_grammar, "brainplot.behavior.plot(..., kind='grammar')"),
+    "neuro_map": (_legacy_neuro_map, "brainplot.source.plot(..., kind='neuro_map')"),
+    "sequence": (_legacy_sequence, "brainplot.microstate.plot(..., kind='sequence')"),
+    "psd": (_legacy_psd, "brainplot.tfr.plot(..., kind='psd')"),
+    "mvpa": (_legacy_mvpa, "brainplot.decoding.plot(...)"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    if name in _LEGACY_VERB_EXPORTS:
+        fn, target = _LEGACY_VERB_EXPORTS[name]
+        deprecate_alias(f"brainplot.{name}", target, stacklevel=2)
+        return fn
+
+    if name in _LEGACY_SLIDE_EXPORTS:
+        from . import _slide_helpers
+
+        deprecate_alias(f"brainplot.{name}", _LEGACY_SLIDE_EXPORTS[name], stacklevel=2)
+        return getattr(_slide_helpers, name)
+
+    if name in _LEGACY_RENDER_EXPORTS:
+        from importlib import import_module
+
+        module_name, target = _LEGACY_RENDER_EXPORTS[name]
+        deprecate_alias(f"brainplot.{name}", target, stacklevel=2)
+        return getattr(import_module(f"._render.{module_name}", package=__name__), name)
+
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

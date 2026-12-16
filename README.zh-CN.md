@@ -10,15 +10,15 @@ brain-plot 是一个 [Claude Code](https://claude.com/claude-code) 技能，外�
 
 [English](README.md)
 
-| ERP 波形 + 地形图（`combo`） | 微状态模板 + 分段 |
+| ERP 波形 + 地形图（`bp.erp` + `bp.topo`） | 微状态模板 + GFP 分段（`bp.microstate`） |
 |---|---|
 | ![ERP](docs/images/example-erp.png) | ![microstate](docs/images/example-microstate.png) |
 
-![微状态模板 + 蝴蝶图 + 分段色带](docs/images/example-microstate-butterfly.png)
+![微状态模板 + 64 通道蝴蝶图 + 分段色带](docs/images/example-microstate-butterfly.png)
 
-*示例图来自作者的隐喻产出研究（未发表数据，请勿转用）。*
+![静息态 Alpha PSD、运动想象 ERD 与时间泛化解码](docs/images/example-tfr-decoding.png)
 
-这是个人工具，目前只分享给几位同学试用，后续还会改动。
+*以上示例图均基于公开的 [PhysioNet EEG Motor Movement/Imagery 数据集（EEGBCI v1.0.0）](https://physionet.org/content/eegmmidb/1.0.0/)（Schalk et al., 2004；ODC-By 1.0 许可）真实 64 通道人类脑电数据绘制，由离线数据夹具 `examples/data/eegbci_real_fixture.npz` 与 `python examples/build_readme_figures.py` 复现。*
 
 ## 能画什么
 

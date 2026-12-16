@@ -1,39 +1,49 @@
 """
-Connectivity matrices, state sequences, and slide helpers
-=========================================================
+Real alpha-band functional connectivity and microstate transitions
+==================================================================
 
-Demonstrates ``bp.conn()`` (matrix and circular connectogram), ``bp.sequence()``
-(occupancy and transitions), and slide helpers ``bp.segment()`` and
-``bp.state_colour()``.
+Demonstrates ``bp.stats.plot(..., kind="conn")`` (matrix and circular
+connectogram) on real PhysioNet EEGBCI 8--13 Hz alpha-envelope correlations
+across 8 canonical electrodes, alongside ``bp.microstate.plot(..., kind="occupancy")``
+and ``kind="transitions"`` on real Eyes-Closed microstate sequences.
 """
 
-import matplotlib
-
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import numpy as np
 
 import brainplot as bp
+from examples.real_eeg_data import load_real_eeg_fixture
 
-rng = np.random.default_rng(505)
-labels = ["Fz", "Cz", "Pz", "Oz", "F3", "F4"]
-raw = rng.uniform(-0.7, 0.9, size=(6, 6))
-conn_mat = 0.5 * (raw + raw.T)
-np.fill_diagonal(conn_mat, 1.0)
-
-templates = np.eye(4)
-samples = np.repeat(templates.T, 15, axis=1)
-seg_idx = bp.segment(samples, templates, sfreq=100.0, min_ms=20.0, sensitive=True)
-state_seq = [f"S{i + 1}" for i in seg_idx]
+d = load_real_eeg_fixture()
+raw_labels = bp.microstate.segment(d["ev_ms_ec"].data, d["ms_templates"], d["sfreq"], min_ms=25.0, sensitive=False)
+state_names = [f"S{int(i) + 1}" for i in raw_labels]
 
 with bp.house_context():
     fig, axes = plt.subplots(1, 3, figsize=(183 / 25.4, 58 / 25.4), dpi=200, layout="constrained")
-    bp.conn(conn_mat, labels=labels, kind="matrix", threshold=0.25, ax=axes[0])
-    axes[0].set_title("A. Connectivity Matrix", loc="left")
 
-    bp.conn(conn_mat, labels=labels, kind="circle", threshold=0.35, ax=axes[1])
-    axes[1].set_title("B. Circular Connectogram", loc="left")
+    cax = axes[0].inset_axes([1.02, 0.18, 0.035, 0.64])
+    bp.stats.plot(
+        d["conn_matrix"],
+        kind="matrix",
+        labels=d["conn_roi_names"],
+        ax=axes[0],
+        cax=cax,
+    )
+    axes[0].set_title("A. Alpha-Band Connectivity (EEGBCI)", loc="left")
 
-    bp.sequence(state_seq, kind="occupancy", ax=axes[2])
-    axes[2].set_title("C. State Occupancy", loc="left")
+    bp.microstate.plot(
+        state_names,
+        kind="occupancy",
+        state_order=["S1", "S2", "S3", "S4"],
+        ax=axes[1],
+    )
+    axes[1].set_title("B. Microstate Occupancy", loc="left")
+
+    bp.microstate.plot(
+        state_names,
+        kind="transitions",
+        state_order=["S1", "S2", "S3", "S4"],
+        ax=axes[2],
+    )
+    axes[2].set_title("C. Microstate Transition Matrix", loc="left")
+
     plt.show()

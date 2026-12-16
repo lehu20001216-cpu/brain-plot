@@ -14,15 +14,15 @@ scripts also run on their own from the command line.
 
 [EEG plotting guide and build commands](docs/README.md) · [PDF](docs/brain-plot-eeg-guide.pdf)
 
-| ERP waveforms + topographies (`combo`) | Microstate templates + segmentation |
+| ERP waveforms + topographies (`bp.erp` + `bp.topo`) | Microstate templates + GFP segmentation (`bp.microstate`) |
 |---|---|
 | ![ERP](docs/images/example-erp.png) | ![microstate](docs/images/example-microstate.png) |
 
-![Microstate templates + butterfly + segmentation ribbon](docs/images/example-microstate-butterfly.png)
+![Microstate templates + 64-channel butterfly + segmentation ribbon](docs/images/example-microstate-butterfly.png)
 
-*Figures from the author's metaphor-production study (unpublished data — please don't reuse them).*
+![Resting Alpha PSD, Motor Imagery ERD, and Temporal Generalization Decoding](docs/images/example-tfr-decoding.png)
 
-This is a personal tool shared with a few colleagues for testing; expect changes.
+*All showcase figures are rendered from real open-source 64-channel human EEG data from the [PhysioNet EEG Motor Movement/Imagery Dataset (EEGBCI v1.0.0)](https://physionet.org/content/eegmmidb/1.0.0/) (Schalk et al., 2004; ODC-By 1.0 license) via the compact offline fixture `examples/data/eegbci_real_fixture.npz` (`python examples/build_readme_figures.py`).*
 
 ## What it draws
 
@@ -155,20 +155,36 @@ pip install -e .                    # + pymatreader for EEGLAB .set: pip install
                                     # + pyvista for source maps:     pip install -e ".[source]"
 ```
 
-Then, like `import mne`:
+Then, use the layered domain-namespace API (`bp.erp`, `bp.tfr`, `bp.topo`, `bp.microstate`, `bp.decoding`, `bp.stats`, `bp.source`, `bp.behavior`) or top-level polymorphic `bp.plot()`:
 
 ```python
 import brainplot as bp
 
+# Polymorphic auto-dispatch (in-process Display handle or declarative spec)
+disp = bp.plot(evoked, picks=["Cz", "Pz"])
+disp.add_window(0.30, 0.45, label="P3").caption("Cue-evoked P3").save("p3.png")
+
+# Explicit domain namespaces with kind= consolidation
+disp = bp.erp.plot(evoked, kind="waveform", picks=["Cz", "Pz"])
+disp = bp.erp.plot(epochs, kind="image", picks=["Pz"])
+disp = bp.tfr.plot(tfr_obj, kind="power", unit="dB")
+disp = bp.tfr.plot(spectrum, kind="psd", bands=True)
+disp = bp.topo.plot(evoked, times=[0.10, 0.22, 0.36, 0.50], kind="row")
+disp = bp.microstate.plot(evoked, kind="butterfly", show_gfp=True)
+disp = bp.decoding.plot(times, gen_matrix, kind="generalization", chance=0.5)
+disp = bp.stats.plot(tvals, kind="cluster", times=times, channels=ch_names)
+disp = bp.source.plot(stc, kind="timecourse")
+disp = bp.behavior.plot(df, x="Condition", y="Alpha_dB", kind="raincloud")
+
+# Declarative publication specs & shared verbs
 bp.inspect("derivatives/epochs")                 # what is in the files (dict)
-bp.erp_explore("explore.json")                   # overview figures
-bp.erp_windows("spec.json")                      # candidate windows (list of dicts)
-pngs = bp.erp("spec.json")                       # the figure; returns the PNG paths
-bp.microstate({"data": "derivatives/evoked", "templates": "templates/k{k:02d}.npz", "k": 5,
-               "conditions": {"go": "Go", "nogo": "NoGo"}, "blocks": ["topo", "gfp", "ribbon"]})
-bp.tfr("tfr.json"); bp.cluster("cluster.json"); bp.source("source.json")
-bp.behavior("behavior.json"); bp.erp_image("erp_image.json"); bp.compose("figure.json")
+bp.erp.explore("explore.json")                   # overview figures
+bp.erp.find_windows("spec.json")                 # candidate windows (list of dicts)
+pngs = bp.erp.plot("spec.json")                  # full publication spec pipeline
+bp.compose("figure.json")                        # Figure Contract v2.0 compositor
 ```
+
+All 54 legacy flat top-level names remain available as backward-compatible aliases emitting `DeprecationWarning` (see the migration table in [docs/manual/migration.rst](docs/manual/migration.rst) and the [PDF guide](docs/brain-plot-eeg-guide.pdf)).
 
 Plot functions take a JSON path (relative paths are resolved as in the corresponding CLI) or a
 JSON-compatible dict (relative to the current working directory). They write the usual output files,

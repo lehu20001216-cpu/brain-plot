@@ -1,40 +1,29 @@
 """
-Compare scalp maps on a shared scale
-====================================
+Show real topography evolution across time
+==========================================
 
-Pass one row per prepared map and match columns to the Info channel order.
-The time labels are supplied in seconds. A separate Axes holds the colorbar.
+Uses ``bp.topo.plot(..., kind="row")`` on the grand-average Left Fist Motor
+Imagery evoked response from PhysioNet EEGBCI to display four time windows
+(100, 220, 360, and 500 ms) on one shared symmetric voltage scale.
 """
 
 import matplotlib.pyplot as plt
-import mne
-import numpy as np
 
 import brainplot as bp
+from examples.real_eeg_data import load_real_eeg_fixture
 
-channels = ["Fp1", "Fp2", "F3", "Fz", "F4", "C3", "Cz", "C4", "P3", "Pz", "P4", "O1", "O2"]
-info = mne.create_info(channels, 250, "eeg")
-info.set_montage("biosemi64")
-anterior = np.array([-3.0, -2.5, -2.2, -3.1, -2.0, -0.5, -0.7, 0.1, 1.4, 0.5, 1.3, 1.0, 1.4])
-posterior = np.array([-1.5, -1.2, -0.7, -0.4, 0.2, 0.7, 1.9, 1.1, 2.6, 4.0, 3.2, 2.3, 2.7])
-values_uv = np.vstack([anterior, 0.37 * anterior + 0.55 * posterior, posterior])
+d = load_real_eeg_fixture()
 
 with bp.house_context():
-    fig, panels = plt.subplots(
-        1,
-        3,
-        figsize=(89 / 25.4, 34 / 25.4),
-        dpi=300,
-        layout="constrained",
-    )
-    cax = panels[-1].inset_axes([1.10, 0.12, 0.08, 0.76])
-    bp.plot_topomap_row(
-        values_uv,
-        info=info,
-        times=[0.12, 0.22, 0.32],
-        unit="uV",
-        axes=panels,
+    fig, axes = plt.subplots(1, 4, figsize=(183 / 25.4, 52 / 25.4), dpi=300, layout="constrained")
+    cax = axes[-1].inset_axes([1.06, 0.16, 0.05, 0.68])
+    bp.topo.plot(
+        d["grand_left"],
+        kind="row",
+        times=[0.10, 0.22, 0.36, 0.50],
+        average=0.04,
+        axes=axes,
         cax=cax,
-        group_title="Synthetic scalp topographies",
+        group_title="Left Fist Imagery (PhysioNet EEGBCI, 64 ch)",
     )
     plt.show()
