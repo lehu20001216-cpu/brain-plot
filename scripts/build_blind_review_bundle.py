@@ -29,6 +29,8 @@ if str(SCRIPT_DIR) not in sys.path:
 from _blind_review_common import (  # noqa: E402
     BOT_FOOTER_PATTERNS,
     CO_AUTHORED_BY_RE,
+    EMAIL_RE,
+    GITHUB_HANDLE_RE,
     IDENTIFYING_BRANCH_PREFIXES,
     extract_override_reason,
     find_identifying_handles,
@@ -140,15 +142,15 @@ def sanitize_prose(text: str) -> str:
     for line in text.splitlines():
         if CO_AUTHORED_BY_RE.match(line):
             continue
-        if any(pattern.search(line) for pattern in BOT_FOOTER_PATTERNS):
+        cleaned = line
+        for pattern in BOT_FOOTER_PATTERNS:
+            cleaned = pattern.sub("", cleaned)
+        cleaned = BRANCH_PREFIX_TOKEN_RE.sub("[redacted-branch]", cleaned)
+        cleaned = EMAIL_RE.sub("[redacted-email]", cleaned)
+        cleaned = GITHUB_HANDLE_RE.sub("[redacted-handle]", cleaned)
+        cleaned = re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+        if not cleaned:
             continue
-        cleaned = BRANCH_PREFIX_TOKEN_RE.sub("[redacted-branch]", line)
-        cleaned = re.sub(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b", "[redacted-email]", cleaned)
-        cleaned = re.sub(
-            r"(?:^|(?<=[\s(\[,:;]))@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\b",
-            "[redacted-handle]",
-            cleaned,
-        )
         lines.append(cleaned)
     return "\n".join(lines).strip()
 
@@ -427,6 +429,9 @@ def main(argv: list[str] | None = None) -> int:
         write_github_output({"bypassed": "true"})
         return 0
 
+    pr_author = str((pr.get("user") or {}).get("login") or "").strip()
+    forbidden_identities = [pr_author] if pr_author else None
+
     write_github_output({"bypassed": "false"})
     manifest = build_bundle(
         repo_dir=Path(args.repo_dir).resolve(),
@@ -434,6 +439,7 @@ def main(argv: list[str] | None = None) -> int:
         head_ref=head_ref,
         output_dir=Path(args.output_dir),
         pr_title=pr_title,
+        forbidden_identities=forbidden_identities,
     )
 
     if manifest["leak_check_status"] != "passed":

@@ -15,11 +15,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = REPO_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+import _blind_review_common as common_mod  # noqa: E402
 import build_blind_review_bundle as bundle_mod  # noqa: E402
 import check_hotfix_override as override_mod  # noqa: E402
 import check_pr_metadata as metadata_mod  # noqa: E402
@@ -100,7 +103,8 @@ def test_bundle_generation_determinism_and_source_preservation(tmp_path: Path) -
 
     title = (
         "feat: compute mean ERP from stitch/feat/demo and claude/work "
-        "by @alicedev (alice@personal.example.com) *Automated PR from Stitch Loop*"
+        "by @alicedev (alice@personal.example.com) "
+        "*Automated PR from [Stitch Loop](https://example.com/loop/123).*"
     )
     m1 = bundle_mod.build_bundle(
         repo_dir=repo,
@@ -131,6 +135,9 @@ def test_bundle_generation_determinism_and_source_preservation(tmp_path: Path) -
     packet_text = (out1 / "packet.md").read_text(encoding="utf-8")
     combined = diff_text + "\n" + packet_text
 
+    # Neutralized title text must be preserved in packet.md while identifying metadata is stripped.
+    assert "feat: compute mean ERP" in packet_text
+
     # Identifying metadata must not appear in generated bundle files.
     for forbidden in (
         "Alice Example",
@@ -141,7 +148,9 @@ def test_bundle_generation_determinism_and_source_preservation(tmp_path: Path) -
         "Co-Authored-By:",
         "stitch/",
         "claude/",
-        "Automated PR from Stitch Loop",
+        "Automated PR from",
+        "Stitch Loop",
+        "https://example.com/loop/123",
     ):
         assert forbidden not in combined
 
@@ -149,6 +158,70 @@ def test_bundle_generation_determinism_and_source_preservation(tmp_path: Path) -
     assert "Copyright (c) 2026 BrainPlot Contributors" in diff_text
     assert "SPDX-License-Identifier: MIT" in diff_text
     assert "def compute_erp(values):" in diff_text
+
+
+def test_bundle_strips_and_detects_markdown_linked_bot_footers() -> None:
+    stitch_footer = "*Automated PR from [Stitch Loop](https://example.com/loop/123).*"
+    claude_footer = "Generated with [Claude Code](https://example.com)"
+
+    sanitized_inline = bundle_mod.sanitize_prose(f"feat: clean title {stitch_footer}")
+    assert "feat: clean title" in sanitized_inline
+    assert "Stitch Loop" not in sanitized_inline
+    assert "example.com" not in sanitized_inline
+
+    sanitized_claude = bundle_mod.sanitize_prose(f"fix: adjust plot {claude_footer}")
+    assert "fix: adjust plot" in sanitized_claude
+    assert "Claude Code" not in sanitized_claude
+    assert "example.com" not in sanitized_claude
+
+    # Footer-only lines are dropped completely.
+    assert bundle_mod.sanitize_prose(stitch_footer) == ""
+    assert bundle_mod.sanitize_prose(claude_footer) == ""
+
+    # Leak scanner flags both Markdown-linked footers if they appear in packet.md.
+    findings_stitch = bundle_mod.scan_bundle_for_leaks("", f"# Blind Review Packet\n{stitch_footer}\n")
+    assert any("bot attribution footer" in f.lower() for f in findings_stitch)
+
+    findings_claude = bundle_mod.scan_bundle_for_leaks("", f"# Blind Review Packet\n{claude_footer}\n")
+    assert any("bot attribution footer" in f.lower() for f in findings_claude)
+
+
+def test_bundle_main_wires_pr_author_forbidden_identity(tmp_path: Path, monkeypatch) -> None:
+    repo, base_sha, head_sha = _init_sample_repo(tmp_path)
+    event_file = tmp_path / "event.json"
+    event_file.write_text(
+        json.dumps(
+            {
+                "pull_request": {
+                    "title": "feat: compute mean ERP for secretauthor99",
+                    "body": "",
+                    "labels": [],
+                    "user": {"login": "secretauthor99"},
+                    "base": {"sha": base_sha},
+                    "head": {"sha": head_sha},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "bundle_out"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output.txt"))
+
+    rc = bundle_mod.main(
+        [
+            "--repo-dir",
+            str(repo),
+            "--event-path",
+            str(event_file),
+            "--output-dir",
+            str(out_dir),
+        ]
+    )
+    assert rc == 1
+    manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["leak_check_status"] == "failed"
+    assert any("secretauthor99" in finding for finding in manifest["leak_findings"])
 
 
 def test_sanitize_diff_strips_commit_headers_only() -> None:
@@ -327,6 +400,66 @@ def test_review_signoff_changes_requested_and_dismissed_handling() -> None:
     assert res_resolved["passed"] is True
 
 
+def test_review_signoff_commented_after_decisive_reviews() -> None:
+    # COMMENTED after APPROVED on head SHA does not revoke approval.
+    res_after_approve = signoff_mod.evaluate_review_signoff(
+        reviews=[
+            {"user": {"login": "reviewer_a"}, "state": "APPROVED", "commit_id": "head222"},
+            {"user": {"login": "reviewer_a"}, "state": "COMMENTED", "commit_id": "head222"},
+        ],
+        head_sha="head222",
+        pr_author="author_user",
+        labels=[],
+        pr_body="",
+    )
+    assert res_after_approve["passed"] is True
+    assert res_after_approve["status"] == "approved"
+
+    # COMMENTED after CHANGES_REQUESTED does not clear the block.
+    res_after_cr = signoff_mod.evaluate_review_signoff(
+        reviews=[
+            {"user": {"login": "reviewer_a"}, "state": "CHANGES_REQUESTED", "commit_id": "head222"},
+            {"user": {"login": "reviewer_a"}, "state": "COMMENTED", "commit_id": "head222"},
+        ],
+        head_sha="head222",
+        pr_author="author_user",
+        labels=[],
+        pr_body="",
+    )
+    assert res_after_cr["passed"] is False
+    assert res_after_cr["status"] == "changes_requested"
+
+
+def test_upsert_override_status_comment_paginates_past_100_comments(monkeypatch) -> None:
+    page1 = [{"id": idx, "body": f"Regular comment {idx}"} for idx in range(1, 101)]
+    page2 = [{"id": 101, "body": f"{signoff_mod.SIGN_OFF_OVERRIDE_MARKER}\nold body"}]
+    calls: list[tuple[str, str, dict | None]] = []
+
+    def fake_api(method: str, url: str, token: str, payload: dict | None = None):
+        calls.append((method, url, payload))
+        if method == "GET" and url.endswith("&page=1"):
+            return page1
+        if method == "GET" and url.endswith("&page=2"):
+            return page2
+        return {"id": 101}
+
+    monkeypatch.setattr(common_mod, "github_api_request", fake_api)
+    monkeypatch.setattr(signoff_mod, "github_api_request", fake_api)
+
+    signoff_mod.upsert_override_status_comment(
+        repo="owner/repo",
+        pr_number=6,
+        token="tok",
+        body=f"{signoff_mod.SIGN_OFF_OVERRIDE_MARKER}\nupdated body",
+    )
+
+    assert any(method == "GET" and "page=2" in url for method, url, _ in calls)
+    patch_calls = [(method, url, payload) for method, url, payload in calls if method == "PATCH"]
+    assert len(patch_calls) == 1
+    assert patch_calls[0][1].endswith("/issues/comments/101")
+    assert not any(method == "POST" for method, _, _ in calls)
+
+
 def test_review_signoff_emergency_override() -> None:
     res_missing = signoff_mod.evaluate_review_signoff(
         reviews=[],
@@ -408,6 +541,72 @@ def test_pr_metadata_detects_footer_handle_email_and_co_authored_by() -> None:
     assert "bob@personal.example.com" in joined
 
 
+def test_pr_metadata_detects_markdown_linked_footers_wrapped_handles_and_signatures() -> None:
+    res = metadata_mod.evaluate_pr_metadata(
+        branch_name="feat/clean-branch",
+        pr_title="Neutral title",
+        pr_body=(
+            "- **Author**: Alice\n"
+            "**Written by:** Bob\n"
+            "Reviewed with **@alicedev**, _@bobdev_, \"@caroldev\", '@davedev', >@evedev\n"
+            "Code spans `@notahandle` and `@cached_property` and `@dataclass` are fine.\n"
+            "*Automated PR from [Stitch Loop](https://example.com/loop/123).*\n"
+            "Generated with [Claude Code](https://example.com)\n"
+        ),
+        commit_messages=["feat: neutral commit"],
+        labels=[],
+    )
+    assert res["passed"] is False
+    joined = "\n".join(res["violations"])
+    assert "bot attribution footer" in joined
+    assert "self-identifying author signature" in joined
+    assert "- **Author**: Alice" in joined
+    assert "**Written by:** Bob" in joined
+    for handle in ("@alicedev", "@bobdev", "@caroldev", "@davedev", "@evedev"):
+        assert handle in joined
+    assert "@notahandle" not in joined
+    assert "@cached_property" not in joined
+    assert "@dataclass" not in joined
+
+    # Also verify each Markdown-linked footer independently fails check_pr_metadata.
+    for footer in (
+        "*Automated PR from [Stitch Loop](https://example.com/loop/123).*",
+        "Generated with [Claude Code](https://example.com)",
+    ):
+        single = metadata_mod.evaluate_pr_metadata(
+            branch_name="feat/clean-branch",
+            pr_title="Neutral title",
+            pr_body=footer,
+            commit_messages=[],
+            labels=[],
+        )
+        assert single["passed"] is False
+        assert any("bot attribution footer" in v for v in single["violations"])
+
+
+def test_pr_metadata_read_commit_messages_fails_closed_on_invalid_refs(tmp_path: Path, monkeypatch) -> None:
+    repo, _, _ = _init_sample_repo(tmp_path)
+    with pytest.raises(RuntimeError, match="Failed to read commit messages"):
+        metadata_mod.read_commit_messages(repo, "nonexistent_base_ref", "nonexistent_head_ref")
+
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    rc = metadata_mod.main(
+        [
+            "--repo-dir",
+            str(repo),
+            "--branch",
+            "feat/clean-branch",
+            "--title",
+            "Neutral title",
+            "--base",
+            "nonexistent_base_ref",
+            "--head",
+            "nonexistent_head_ref",
+        ]
+    )
+    assert rc == 1
+
+
 def test_pr_metadata_override_label_with_reason_passes() -> None:
     res = metadata_mod.evaluate_pr_metadata(
         branch_name="stitch/hotfix-urgent",
@@ -439,6 +638,27 @@ def test_hotfix_override_missing_reason_fails() -> None:
     assert res["passed"] is False
     assert res["override_active"] is True
     assert "Override-Reason:" in res["message"]
+
+
+def test_extract_override_reason_rejects_angle_bracket_placeholders() -> None:
+    assert common_mod.extract_override_reason("Override-Reason: <concise incident justification>") is None
+    assert common_mod.extract_override_reason("Override-Reason: <reason>") is None
+    assert common_mod.extract_override_reason("Override-Reason: <anything here>") is None
+    assert (
+        common_mod.extract_override_reason("Override-Reason: Urgent production fix for incident #42")
+        == "Urgent production fix for incident #42"
+    )
+
+
+def test_hotfix_override_audit_comment_escapes_pipes_in_reason() -> None:
+    comment_body, _ = override_mod.format_audit_comment(
+        label="hotfix",
+        actor="oncall-maintainer",
+        timestamp_utc="2026-12-16T01:00:00Z",
+        head_sha="deadbeef1234",
+        reason="Fix A | B regression in pipeline",
+    )
+    assert r"| **Override-Reason** | Fix A \| B regression in pipeline |" in comment_body
 
 
 def test_hotfix_override_valid_reason_passes_and_deduplicates_audit_comment() -> None:
@@ -483,6 +703,8 @@ def test_ruleset_json_and_template_exist() -> None:
     ruleset_path = REPO_ROOT / ".github" / "rulesets" / "main-blind-review.json"
     ruleset = json.loads(ruleset_path.read_text(encoding="utf-8"))
     assert ruleset["conditions"]["ref_name"]["include"] == ["refs/heads/main"]
+    pr_rule = next(r for r in ruleset["rules"] if r["type"] == "pull_request")
+    assert pr_rule["parameters"]["required_approving_review_count"] == 0
     status_rule = next(r for r in ruleset["rules"] if r["type"] == "required_status_checks")
     contexts = {c["context"] for c in status_rule["parameters"]["required_status_checks"]}
     assert {
@@ -502,3 +724,4 @@ def test_ruleset_json_and_template_exist() -> None:
     policy = (REPO_ROOT / "docs" / "BLIND_REVIEW_POLICY.md").read_text(encoding="utf-8")
     assert "brainplot-package.yml" in policy
     assert "setup_github_blind_review.sh" in policy
+    assert "required_approving_review_count: 0" in policy

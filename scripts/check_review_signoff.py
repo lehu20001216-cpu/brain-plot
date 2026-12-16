@@ -21,6 +21,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from _blind_review_common import (  # noqa: E402
     extract_override_reason,
+    fetch_pr_comments,
     find_override_labels,
     github_api_request,
     load_github_event,
@@ -181,8 +182,7 @@ def upsert_override_status_comment(
     api_base: str = "https://api.github.com",
 ) -> None:
     """Create or update the single neutral override status comment on a pull request."""
-    comments_url = f"{api_base}/repos/{repo}/issues/{pr_number}/comments?per_page=100"
-    comments = github_api_request("GET", comments_url, token) or []
+    comments = fetch_pr_comments(repo, pr_number, token, api_base=api_base)
     existing_id: int | None = None
     for comment in comments:
         if isinstance(comment, dict) and SIGN_OFF_OVERRIDE_MARKER in str(comment.get("body") or ""):

@@ -38,8 +38,11 @@ IDENTIFYING_BRANCH_PREFIXES: tuple[str, ...] = (
 )
 
 BOT_FOOTER_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\*?\s*Automated PR from Stitch Loop\s*\*?", re.IGNORECASE),
-    re.compile(r"Generated\s+(?:with|by)\s+(?:Claude(?:\s+Code)?|Stitch|Copilot|Codex)", re.IGNORECASE),
+    re.compile(r"\*?\s*Automated PR from\s+\[?Stitch Loop\]?(?:\([^)]+\))?\.?\s*\*?", re.IGNORECASE),
+    re.compile(
+        r"Generated\s+(?:with|by)\s+\[?(?:Claude(?:\s+Code)?|Stitch|Copilot|Codex)\]?(?:\([^)]+\))?",
+        re.IGNORECASE,
+    ),
     re.compile(r"🤖\s*Generated\s+with\b", re.IGNORECASE),
 )
 
@@ -52,7 +55,9 @@ NOREPLY_EMAIL_RE = re.compile(
     re.IGNORECASE,
 )
 
-GITHUB_HANDLE_RE = re.compile(r"(?:^|(?<=[\s(\[,:;]))@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\b")
+GITHUB_HANDLE_RE = re.compile(
+    r"(?:^|(?<=[\s(\[,:;*_\"'>]))@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)(?![A-Za-z0-9-]|_[A-Za-z0-9])"
+)
 
 IGNORED_AT_TOKENS: frozenset[str] = frozenset(
     {
@@ -119,6 +124,9 @@ def find_override_labels(labels: list[Any] | None) -> list[str]:
     return matches
 
 
+ANGLE_PLACEHOLDER_RE = re.compile(r"^<.*>$")
+
+
 def extract_override_reason(pr_body: str | None) -> str | None:
     """Extract a non-empty ``Override-Reason:`` value from a PR body, or return ``None``."""
     if not pr_body:
@@ -126,7 +134,11 @@ def extract_override_reason(pr_body: str | None) -> str | None:
     cleaned_body = HTML_COMMENT_RE.sub("", pr_body)
     for match in OVERRIDE_REASON_RE.finditer(cleaned_body):
         candidate = match.group(1).strip()
-        if candidate and candidate.lower() not in {"<reason>", "tbd", "n/a", "none"}:
+        if (
+            candidate
+            and not ANGLE_PLACEHOLDER_RE.match(candidate)
+            and candidate.lower() not in {"<reason>", "tbd", "n/a", "none"}
+        ):
             return candidate
     return None
 
@@ -218,3 +230,24 @@ def github_api_request(
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"GitHub API {method} {url} failed ({exc.code}): {detail}") from exc
+
+
+def fetch_pr_comments(
+    repo: str,
+    pr_number: int,
+    token: str,
+    api_base: str = "https://api.github.com",
+) -> list[dict[str, Any]]:
+    """Fetch all issue/PR comments via paginated GitHub REST API calls."""
+    comments: list[dict[str, Any]] = []
+    page = 1
+    while True:
+        url = f"{api_base}/repos/{repo}/issues/{pr_number}/comments?per_page=100&page={page}"
+        batch = github_api_request("GET", url, token)
+        if not isinstance(batch, list) or not batch:
+            break
+        comments.extend(batch)
+        if len(batch) < 100:
+            break
+        page += 1
+    return comments

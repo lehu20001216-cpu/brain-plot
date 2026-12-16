@@ -39,13 +39,17 @@ from _blind_review_common import (  # noqa: E402
 )
 
 SELF_ID_SIGNATURE_RE = re.compile(
-    r"^\s*(?:Signed-off-by|Author|Authored\s+by|Submitted\s+by|Written\s+by)\s*[:\-]\s*\S+",
+    r"^\s*(?:[-*+>]\s+)?(?:\*\*|__|\*|_)?(?:Signed-off-by|Author|Authored\s+by|Submitted\s+by|Written\s+by)(?:\*\*|__|\*|_)?\s*[:\-]\s*(?:\*\*|__|\*|_)?\s*\S+",
     re.IGNORECASE | re.MULTILINE,
 )
 
 
 def read_commit_messages(repo_dir: Path, base_ref: str, head_ref: str) -> list[str]:
-    """Read raw commit messages in ``base...head`` without modifying Git history."""
+    """Read raw commit messages in ``base...head`` without modifying Git history.
+
+    Fails closed by raising ``RuntimeError`` if ``git log`` exits non-zero when
+    both ``base_ref`` and ``head_ref`` are provided.
+    """
     if not base_ref or not head_ref:
         return []
     proc = subprocess.run(
@@ -58,7 +62,10 @@ def read_commit_messages(repo_dir: Path, base_ref: str, head_ref: str) -> list[s
         check=False,
     )
     if proc.returncode != 0:
-        return []
+        stderr = (proc.stderr or "").strip()
+        raise RuntimeError(
+            f"Failed to read commit messages for '{base_ref}..{head_ref}' (git log exited {proc.returncode}): {stderr}"
+        )
     return [msg.strip() for msg in proc.stdout.split("\x1e") if msg.strip()]
 
 
@@ -191,7 +198,12 @@ def main(argv: list[str] | None = None) -> int:
     head_ref = args.head or str((pr.get("head") or {}).get("sha") or "")
     labels = list(args.label) if args.label else (pr.get("labels") or [])
 
-    commit_messages = read_commit_messages(Path(args.repo_dir).resolve(), base_ref, head_ref)
+    try:
+        commit_messages = read_commit_messages(Path(args.repo_dir).resolve(), base_ref, head_ref)
+    except RuntimeError as exc:
+        print(f"PR metadata leak lint FAILED:\n  - {exc}", file=sys.stderr)
+        write_step_summary(f"## PR Metadata Leak Lint — Failed\n\n- {exc}\n")
+        return 1
     result = evaluate_pr_metadata(
         branch_name=branch_name,
         pr_title=pr_title,

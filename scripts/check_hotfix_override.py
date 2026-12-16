@@ -26,6 +26,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from _blind_review_common import (  # noqa: E402
     extract_override_reason,
+    fetch_pr_comments,
     find_override_labels,
     github_api_request,
     load_github_event,
@@ -86,6 +87,7 @@ def format_audit_comment(
 ) -> tuple[str, str]:
     """Format an append-only PR audit comment and return ``(comment_body, dedupe_marker)``."""
     marker = build_dedupe_marker(head_sha=head_sha, label=label, reason=reason)
+    escaped_reason = reason.replace("|", "\\|")
     body = "\n".join(
         [
             marker,
@@ -97,7 +99,7 @@ def format_audit_comment(
             f"| **Actor** | `{actor}` |",
             f"| **Timestamp (UTC)** | `{timestamp_utc}` |",
             f"| **Head Commit SHA** | `{head_sha}` |",
-            f"| **Override-Reason** | {reason} |",
+            f"| **Override-Reason** | {escaped_reason} |",
             "",
             "_Append-only audit record. Standard CI checks (`brainplot-package.yml`) remain required and `main` Git history is never rewritten._",
         ]
@@ -111,24 +113,6 @@ def should_post_audit_comment(existing_comments: list[dict[str, Any]], dedupe_ma
         if dedupe_marker in str(comment.get("body") or ""):
             return False
     return True
-
-
-def fetch_pr_comments(
-    repo: str, pr_number: int, token: str, api_base: str = "https://api.github.com"
-) -> list[dict[str, Any]]:
-    """Fetch existing issue/PR comments with pagination."""
-    comments: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        url = f"{api_base}/repos/{repo}/issues/{pr_number}/comments?per_page=100&page={page}"
-        batch = github_api_request("GET", url, token)
-        if not isinstance(batch, list) or not batch:
-            break
-        comments.extend(batch)
-        if len(batch) < 100:
-            break
-        page += 1
-    return comments
 
 
 def post_audit_comment(

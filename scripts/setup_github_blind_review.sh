@@ -16,6 +16,10 @@ RULESET_FILE="${REPO_ROOT}/.github/rulesets/main-blind-review.json"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --repo)
+      if [[ $# -lt 2 || -z "$2" ]]; then
+        echo "Error: --repo requires an owner/repo value." >&2
+        exit 2
+      fi
       REPO="$2"
       shift 2
       ;;
@@ -85,7 +89,11 @@ if [[ "${DRY_RUN}" == "true" ]]; then
   exit 0
 fi
 
-EXISTING_ID="$(gh api "repos/${REPO}/rulesets" --jq ".[] | select(.name == \"${RULESET_NAME}\") | .id" | head -n 1 || true)"
+if ! RULESETS_JSON="$(gh api "repos/${REPO}/rulesets")"; then
+  echo "Error: Failed to query existing rulesets on ${REPO} via 'gh api'." >&2
+  exit 1
+fi
+EXISTING_ID="$(printf '%s' "${RULESETS_JSON}" | python3 -c "import json, sys; name = sys.argv[1]; items = json.load(sys.stdin); print(next((str(r['id']) for r in items if isinstance(r, dict) and r.get('name') == name), ''))" "${RULESET_NAME}")"
 
 if [[ -n "${EXISTING_ID}" ]]; then
   echo "Updating existing ruleset '${RULESET_NAME}' (id=${EXISTING_ID})..."

@@ -27,7 +27,8 @@ When an urgent production fix must land without waiting for standard blind-revie
    ```
 3. `.github/workflows/blind-review-override.yml` validates the reason and posts an **append-only** audit comment recording the label name, actor login, UTC timestamp, head commit SHA, and override reason (deduplicated per `(head_sha, label, reason)` tuple).
 4. With a valid `Override-Reason:`, `blind-review-bundle`, `pr-metadata-lint`, and `review-signoff` record the override in their job summaries (and `review-signoff` maintains a single neutral override status comment) and exit `0`.
-5. **Standard CI Is Never Skipped**: All jobs in `.github/workflows/brainplot-package.yml` (`lint`, `linux`, `synthetic-regressions`, `windows-conda`) remain mandatory and run in full even when an emergency override is active.
+5. **Ruleset Delegation (`required_approving_review_count: 0`)**: `.github/rulesets/main-blind-review.json` intentionally sets `required_approving_review_count: 0` with no `bypass_actors`, delegating the "at least one non-author `APPROVED` review on the current head SHA" requirement to the mandatory `review-signoff` status check. This ensures standard PRs still require non-author approval on the latest commit while emergency `hotfix` / `emergency-override` PRs with a documented `Override-Reason:` can merge without deadlocking repository admins.
+6. **Standard CI Is Never Skipped**: All jobs in `.github/workflows/brainplot-package.yml` (`lint`, `linux`, `synthetic-regressions`, `windows-conda`) remain mandatory and run in full even when an emergency override is active.
 
 ## 3. Strict Post-Merge Audit Boundary
 
