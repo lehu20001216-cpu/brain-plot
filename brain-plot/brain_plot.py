@@ -252,7 +252,7 @@ def _next_versioned_stem(out_dir: Path, stem: str) -> Path:
     return out_dir / f"{stem}_v{ver:02d}"
 
 
-def _draw_erp_table_panel(ax, p: dict, ds_path: Path, reg: IdentityRegistry):
+def _draw_erp_table_panel(ax, p: dict, ds_path: Path, reg: IdentityRegistry, *, default_polarity: str = "positive_up"):
     tbl = load_erp_table(
         ds_path,
         group_col=p.get("group_col", "group"),
@@ -305,7 +305,7 @@ def _draw_erp_table_panel(ax, p: dict, ds_path: Path, reg: IdentityRegistry):
         ax.axvspan(float(win["tmin_ms"]), float(win["tmax_ms"]), color="#d0d7de", alpha=0.35, zorder=0)
     ax.axvline(0.0, color="#555555", lw=0.6, ls=":")
     ax.axhline(0.0, color="#555555", lw=0.5)
-    if p.get("polarity", "negative_up") == "negative_up":
+    if p.get("polarity", default_polarity) == "negative_up":
         ax.invert_yaxis()
     ax.set_xlabel("Time (ms)")
     ax.set_ylabel(p.get("ylabel", "Amplitude (µV)"))
@@ -771,7 +771,8 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                     ax = fig.add_subplot(slot)
                     anchor_ax = ax
                     if ptype == "erp_table":
-                        _draw_erp_table_panel(ax, p, ds_path, reg)
+                        default_polarity = "negative_up" if preset == "legacy" else spec.get("polarity", "positive_up")
+                        _draw_erp_table_panel(ax, p, ds_path, reg, default_polarity=default_polarity)
                         if preset in {"brain-editorial", "brain-accessible", "brain-talk"}:
                             quiet_grid(ax, "y")
                     elif ptype == "tfr":
@@ -960,7 +961,7 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                     anchor_ax.sharey(ref_ax)
                     plt.setp(anchor_ax.get_yticklabels(), visible=False)
                     anchor_ax.set_ylabel("")
-                lbl = p.get("label") or panel_label(idx, preset)
+                lbl = p.get("label") or panel_label(idx, preset, case=spec.get("panel_label_case"))
                 panel_tag = f"panel_{lbl}"
                 anchor_ax._brainplot_panel_id = panel_tag
                 for fax in getattr(anchor_ax, "_brainplot_facet_axes", []):

@@ -44,15 +44,34 @@ multi-panel Matplotlib layouts via ``ax=`` (without mutating global
    bp.erp.plot({"Rest": d["ev_rest"], "Left": d["ev_left"]}, kind="waveform", picks=["Pz"], ax=ax1)
    bp.tfr.plot(d["tfr_right"], kind="power", picks=["C3"], unit="dB", ax=ax2)
 
-Units, axes, and dataset provenance
------------------------------------
+Units, style presets, and dataset provenance
+--------------------------------------------
 
 * Pass **seconds**, not milliseconds: 300 ms is ``0.300``. Tick labels are in
-  milliseconds by default; ``time_unit="s"`` switches display labels to seconds.
+  milliseconds by default (with no ``-0`` negative-zero ticks); ``time_unit="s"``
+  switches display labels to seconds.
 * Pass ``unit="uV"`` when supplying EEG NumPy arrays. MNE objects already store
   SI volts and seconds.
-* Use ``with bp.theme("nature", palette="contrast"):`` to isolate brainplot
-  style and palette overrides without touching ``matplotlib.rcParams``.
+* Three publication style presets are selectable via ``bp.theme(...)``,
+  ``bp.set_style(...)``, ``bp.house_context(...)``, or CLI ``--style``:
+
+  * ``brain-paper`` (alias ``default``) — print-safe Okabe-Ito 6-color palette,
+    cool charcoal ink/slate spine hierarchy (``tone="cool"``; selectable
+    ``"warm"`` or ``"black"``), Nature 170 mm max height cap, ``RdBu_r``
+    diverging colormap, bold lowercase panel labels (``panel_label_case="lower"``,
+    selectable ``"upper"``), and positive-up ERP polarity (``polarity="positive_up"``,
+    selectable ``"negative_up"`` or ``invert_y=True``).
+  * ``seaborn-paper`` (alias ``seaborn``) — Seaborn ``colorblind`` palette,
+    ``coolwarm`` diverging colormap, 8.0 / 7.5 pt typography, outward ticks,
+    and crisp ``#262626`` spines.
+  * ``fieldtrip`` (alias ``fieldtrip-classic``) — ``okabe_ito`` palette,
+    ``viridis`` TFR/topomap colormap with white dashed zero line, no topomap
+    sensor dots, and subtle gridlines on curve/statistical axes only.
+
+* Multi-condition ERP/PSD plots with ``k >= 4`` series automatically enable
+  color + dash redundancy and place an exterior top-strip legend; microstate
+  segmentation bars render as clean solid blocks by default and overlay hatches
+  when ``accessible=True`` (or ``grayscale=True`` / ``hatch=True``) is set.
 * Offline examples load ``examples/data/eegbci_real_fixture.npz`` via
   ``np.load(..., allow_pickle=False)`` (derived from PhysioNet EEGBCI v1.0.0,
   ODC-By 1.0 license; regenerate via ``python examples/build_real_eeg_fixture.py``).

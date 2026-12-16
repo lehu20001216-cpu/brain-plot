@@ -74,19 +74,19 @@ canvas.draw()
 primitive_image = np.asarray(canvas.buffer_rgba()).copy()
 
 # Compare key properties, not the full canvas: the spec owns its outer layout.
-for line, color in zip(ax.lines, ("#00468b", "#ed0000")):
+for line, color in zip(ax.lines, ("#0072b2", "#d55e00")):
     assert line.get_color().lower() == color and color in spec_svg.lower()
-    assert line.get_linewidth() == 1.0
+    assert line.get_linewidth() == 1.15
     np.testing.assert_array_equal(line.get_xdata(), conditions["Rest"][0].times)
 assert all(not ax.spines[side].get_visible() for side in ("top", "right"))
-assert ax.yaxis_inverted() and ("Arial" in spec_svg or "Arimo" in spec_svg)
+assert not ax.yaxis_inverted() and ("Arial" in spec_svg or "Arimo" in spec_svg)
 assert ax.get_xlabel() == "Time (ms)" and "Time (ms)" in spec_svg
 assert any(text.get_text() == "Cz, Pz" and text.get_fontsize() == 7 for text in ax.texts)
 tick_texts = [t.get_text() for t in ax.get_xticklabels()]
 for label in ("−200", "200", "400"):
     assert label in tick_texts
     assert f">{label}<" in spec_svg
-assert all(band.get_alpha() == 0.15 for band in ax.collections)
+assert all(band.get_alpha() == 0.13 for band in ax.collections)
 
 fig, panels = plt.subplots(1, 2, figsize=(9.0, 3.46), layout="constrained")
 for panel, title, image in zip(panels, ("High-level spec", "In-memory API"), (spec_image, primitive_image)):

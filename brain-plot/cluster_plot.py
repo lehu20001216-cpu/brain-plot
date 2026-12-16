@@ -31,7 +31,7 @@ from brainplot._house import CLUSTER_CMAP
 from brainplot._inputs import uniform_centers
 from brainplot._render.spectral import draw_cluster_raster as draw_raster
 from brainplot._render.topomap import draw_topomap
-from brainplot._tokens import TOKEN_PRESETS
+from brainplot._tokens import STYLE_ALIASES, TOKEN_PRESETS
 
 REQUIRED = {"data", "tests"}
 OPTIONAL = {
@@ -63,7 +63,12 @@ def check_spec(spec):
         ep.die(f"spec is missing required keys: {sorted(REQUIRED - keys)}")
     if keys - REQUIRED - OPTIONAL:
         ep.die(f"unsupported spec keys {sorted(keys - REQUIRED - OPTIONAL)} (see references/spec.md)")
-    if "style" in spec and spec["style"] != "legacy" and spec["style"] not in TOKEN_PRESETS:
+    if (
+        "style" in spec
+        and spec["style"] != "legacy"
+        and spec["style"] not in TOKEN_PRESETS
+        and spec["style"] not in STYLE_ALIASES
+    ):
         ep.die(f"style must be 'legacy' or one of {sorted(TOKEN_PRESETS)} (got {spec['style']!r})")
     if "formats" in spec:
         try:
@@ -110,7 +115,8 @@ def check_spec(spec):
             f"sig_marker must be 'dots' or 'stars' (got {spec['sig_marker']!r}); 'dots' white dots (default), "
             "'stars' pale yellow stars (as in the MNE / paper reference figure)"
         )
-    if spec.get("polarity", "negative_up") not in ("positive_up", "negative_up"):
+    default_polarity = "negative_up" if spec.get("style") == "legacy" else ep.ERP_POLARITY
+    if spec.get("polarity", default_polarity) not in ("positive_up", "negative_up"):
         ep.die("polarity must be 'positive_up' or 'negative_up'")
     if "waves_channels" in spec:
         wc = spec["waves_channels"]
@@ -1169,7 +1175,8 @@ def plot_waves(spec, run, tests, info, sphere, chans, skipped, evoked_cache=None
     W = float(spec.get("width_mm", 180))
     left_m, right_m, top_m, bottom_m, gap = 6.0, 6.0, 8.0, 18.0, 14.0
     peak_window = spec.get("peak_window_ms")
-    negative_up = spec.get("polarity", "negative_up") == "negative_up"
+    default_polarity = "negative_up" if spec.get("style") == "legacy" else ep.ERP_POLARITY
+    negative_up = spec.get("polarity", default_polarity) == "negative_up"
     outs = []
     ids = stem_ids([x["slug"] for x in tests])
     for ti, t in enumerate(tests):

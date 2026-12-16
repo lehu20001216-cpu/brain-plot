@@ -17,10 +17,14 @@ from . import (
     inspect as bp_inspect,
     microstate,
     scripts_dir,
+    set_style,
     source,
     stats,
     tfr,
 )
+from ._tokens import STYLE_ALIASES, TOKEN_PRESETS, VISUAL_TONES
+
+_CLI_STYLE_CHOICES = sorted(set(TOKEN_PRESETS) | set(STYLE_ALIASES))
 
 _SPEC_COMMANDS = {
     "plot": compose,
@@ -42,12 +46,49 @@ _SPEC_COMMANDS = {
 }
 
 
+def _add_style_arguments(parser: argparse.ArgumentParser, *, suppress_default: bool = False) -> None:
+    default = argparse.SUPPRESS if suppress_default else None
+    parser.add_argument(
+        "--style",
+        choices=_CLI_STYLE_CHOICES,
+        default=default,
+        help="Publication style preset (brain-paper/default, seaborn-paper/seaborn, fieldtrip/fieldtrip-classic, ...).",
+    )
+    parser.add_argument(
+        "--tone",
+        choices=sorted(VISUAL_TONES),
+        default=default,
+        help="Visual tone / ink-spine hierarchy: cool (default), warm, or black.",
+    )
+    parser.add_argument(
+        "--panel-label-case",
+        choices=("lower", "upper"),
+        default=default,
+        help="Multi-panel label case: lower (a, b, c; default) or upper (A, B, C).",
+    )
+    parser.add_argument(
+        "--polarity",
+        choices=("positive_up", "negative_up"),
+        default=default,
+        help="ERP y-axis polarity: positive_up (default) or negative_up.",
+    )
+    parser.add_argument(
+        "--accessible",
+        action="store_true",
+        default=argparse.SUPPRESS if suppress_default else False,
+        help="Enable accessibility mode (microstate bar hatching and redundant curve encoding).",
+    )
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="brainplot",
         description="Unified CLI for publication-ready neuroscience & EEG figures.",
     )
     parser.add_argument("--version", action="version", version=f"brainplot {__version__}")
+    _add_style_arguments(parser, suppress_default=False)
+    style_parent = argparse.ArgumentParser(add_help=False)
+    _add_style_arguments(style_parent, suppress_default=True)
     sub = parser.add_subparsers(dest="command", metavar="<subcommand>")
 
     sub.add_parser("version", help="Print installed brainplot version.")
@@ -60,7 +101,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_validate = sub.add_parser("validate", help="Validate a Figure Contract v2.0 JSON spec.")
     p_validate.add_argument("spec", help="Path to figure spec JSON.")
 
-    p_erp = sub.add_parser("erp", help="ERP figures (plot, explore, windows, or inspect).")
+    p_erp = sub.add_parser(
+        "erp",
+        parents=[style_parent],
+        help="ERP figures (plot, explore, windows, or inspect).",
+    )
     p_erp.add_argument(
         "args",
         nargs="+",
@@ -85,7 +130,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "psd",
         "mvpa",
     ):
-        p_cmd = sub.add_parser(cmd_name, help=f"Run the '{cmd_name}' figure generator from a JSON spec.")
+        p_cmd = sub.add_parser(
+            cmd_name,
+            parents=[style_parent],
+            help=f"Run the '{cmd_name}' figure generator from a JSON spec.",
+        )
         p_cmd.add_argument("spec", help="Path to JSON spec file.")
     return parser
 
@@ -106,6 +155,17 @@ def main(argv: list[str] | None = None) -> int:
     if not cmd:
         parser.print_help()
         return 2
+    has_style_flag = any(
+        getattr(args, attr, None) is not None for attr in ("style", "tone", "panel_label_case", "polarity")
+    ) or bool(getattr(args, "accessible", False))
+    if has_style_flag:
+        set_style(
+            getattr(args, "style", None) or "brain-paper",
+            tone=getattr(args, "tone", None),
+            panel_label_case=getattr(args, "panel_label_case", None),
+            polarity=getattr(args, "polarity", None),
+            accessible=True if getattr(args, "accessible", False) else None,
+        )
     if cmd == "version":
         print(f"brainplot {__version__}")
         return 0

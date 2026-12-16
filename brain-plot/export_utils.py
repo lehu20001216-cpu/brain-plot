@@ -48,9 +48,9 @@ def resolve_formats(
         return validate_formats(spec)
     if preset_cfg is None and style:
         try:
-            from brainplot._tokens import TOKEN_PRESETS
+            from brainplot._tokens import TOKEN_PRESETS, resolve_preset_name
 
-            tok = TOKEN_PRESETS.get(style)
+            tok = TOKEN_PRESETS.get(resolve_preset_name(style) if isinstance(style, str) else style)
             if tok is not None:
                 preset_cfg = tok.to_preset_dict()
         except Exception:

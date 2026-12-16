@@ -178,7 +178,20 @@ def plot_butterfly(
 
 
 def plot_gfp(
-    data, *, times=None, info=None, picks=None, unit=None, reduce=None, labels=None, time_unit="ms", ax=None, style=None
+    data,
+    *,
+    times=None,
+    info=None,
+    picks=None,
+    unit=None,
+    reduce=None,
+    labels=None,
+    accessible=None,
+    grayscale=False,
+    hatch=None,
+    time_unit="ms",
+    ax=None,
+    style=None,
 ):
     """Draw EEG global field power (GFP), optionally colored by state.
 
@@ -235,13 +248,20 @@ def plot_gfp(
             raise ValueError("labels must have one state per sample; times 单位为秒 (times are in seconds)")
         state_order = list(dict.fromkeys(state for state in labels if state is not None))
 
+    from .._tokens import MICROSTATE_HATCHES, OKABE_ITO_PRINT
+
     ax = new_ax(ax, mode="gfp", style=style)
     active = apply_style(ax, style, mode="microstate")
     is_legacy = active.name == "legacy"
     default_ms = tuple(MS_LANCET) if not is_legacy else tuple(LANCET)
-    palette = default_ms if active.colors == tuple(LANCET) else active.colors
+    palette = default_ms if active.colors in (tuple(LANCET), OKABE_ITO_PRINT) else active.colors
     house = active.name in ("brain-paper", "nature", "cell", "legacy")
     gfp_kw = GFP_TRACE_LEGACY if is_legacy else GFP_TRACE
+    use_hatch = (
+        bool(hatch)
+        if hatch is not None
+        else (bool(accessible) if accessible is not None else (bool(grayscale) or active.accessible))
+    )
     draw_gfp(
         ax,
         t,
@@ -251,11 +271,22 @@ def plot_gfp(
         zorder=gfp_kw["zorder"],
     )
     for i, state in enumerate(state_order):
-        fill_state(ax, t, gfp, labels == state, color=palette[i % len(palette)], lw=0, zorder=2, label=str(state))
+        if use_hatch:
+            fill_kw = dict(
+                facecolor=palette[i % len(palette)],
+                edgecolor="#FFFFFF",
+                lw=0.3,
+                hatch=MICROSTATE_HATCHES[i % len(MICROSTATE_HATCHES)],
+                zorder=2,
+                label=str(state),
+            )
+        else:
+            fill_kw = dict(color=palette[i % len(palette)], lw=0, zorder=2, label=str(state))
+        fill_state(ax, t, gfp, labels == state, **fill_kw)
     gmax = float(gfp.max()) * (1.10 if is_legacy else 1.05)
     if gmax:
         ax.set_ylim(0, gmax)
-    time_axis(ax, t, time_unit, mode="microstate", legacy=is_legacy)
+    time_axis(ax, t, time_unit, mode="microstate", legacy=is_legacy, style=active)
     ax.set_ylabel("GFP (µV)", fontproperties=house_font(STYLE["axes.labelsize"], legacy=is_legacy), labelpad=1)
     return ax
 

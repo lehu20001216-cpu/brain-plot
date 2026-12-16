@@ -282,25 +282,81 @@ def test_theme_and_house_context_isolation():
     bp.set_style("brain-paper")
     rc_before = dict(matplotlib.rcParams)
     ctx_before = bp.active_style_context()
-    assert ctx_before == {"style": "brain-paper", "palette": None}
+    assert ctx_before == {
+        "style": "brain-paper",
+        "palette": None,
+        "tone": "cool",
+        "panel_label_case": "lower",
+        "polarity": "positive_up",
+        "cmap": "RdBu_r",
+        "accessible": False,
+    }
 
-    # theme() must never touch global rcParams and must isolate palette name
-    with bp.theme("nature", palette="contrast") as st:
+    # theme() must never touch global rcParams and must isolate all style context fields
+    with bp.theme(
+        "nature",
+        palette="contrast",
+        tone="warm",
+        panel_label_case="upper",
+        polarity="negative_up",
+        cmap="coolwarm",
+        accessible=True,
+    ) as st:
         assert st.name == "nature"
-        assert bp.active_style_context() == {"style": "nature", "palette": "contrast"}
+        assert bp.active_style_context() == {
+            "style": "nature",
+            "palette": "contrast",
+            "tone": "warm",
+            "panel_label_case": "upper",
+            "polarity": "negative_up",
+            "cmap": "coolwarm",
+            "accessible": True,
+        }
         assert dict(matplotlib.rcParams) == rc_before
-        # Nested theme with style only resets palette to None inside nested block
+        # Nested theme with style only resets overrides to that preset's defaults inside nested block
         with bp.theme("cell"):
-            assert bp.active_style_context() == {"style": "cell", "palette": None}
-        assert bp.active_style_context() == {"style": "nature", "palette": "contrast"}
+            assert bp.active_style_context() == {
+                "style": "cell",
+                "palette": None,
+                "tone": "cool",
+                "panel_label_case": "lower",
+                "polarity": "positive_up",
+                "cmap": "RdBu_r",
+                "accessible": False,
+            }
+        assert bp.active_style_context() == {
+            "style": "nature",
+            "palette": "contrast",
+            "tone": "warm",
+            "panel_label_case": "upper",
+            "polarity": "negative_up",
+            "cmap": "coolwarm",
+            "accessible": True,
+        }
 
     assert bp.active_style_context() == ctx_before
     assert dict(matplotlib.rcParams) == rc_before
 
-    # house_context() must restore both rcParams AND _current_palette_name on exit (even on exception)
+    # house_context() must restore rcParams AND all style context fields on exit (even on exception)
     with pytest.raises(RuntimeError, match="boom"):
-        with bp.house_context("nature", palette="contrast"):
-            assert bp.active_style_context() == {"style": "nature", "palette": "contrast"}
+        with bp.house_context(
+            "nature",
+            palette="contrast",
+            tone="black",
+            panel_label_case="upper",
+            polarity="negative_up",
+            cmap="PuOr_r",
+            accessible=True,
+        ):
+            assert bp.active_style_context() == {
+                "style": "nature",
+                "palette": "contrast",
+                "tone": "black",
+                "panel_label_case": "upper",
+                "polarity": "negative_up",
+                "cmap": "PuOr_r",
+                "accessible": True,
+            }
             raise RuntimeError("boom")
 
     assert bp.active_style_context() == ctx_before

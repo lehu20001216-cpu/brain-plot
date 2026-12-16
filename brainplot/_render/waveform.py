@@ -7,10 +7,7 @@ import numpy as np
 from .._inputs import require_voltage, scale_eeg, seconds
 from .._house import (
     ERP_BAND,
-    ERP_LINEWIDTH,
-    ERP_POLARITY,
     ERP_WINDOW,
-    ERP_WINDOW_V4,
     LEGEND_KW,
     STYLE,
     cross_axes,
@@ -18,6 +15,7 @@ from .._house import (
     journal_l_axes,
     legend_room,
 )
+from .._tokens import MULTI_CONDITION_DASHES
 from ._axes import (
     apply_style,
     check_time_unit,
@@ -200,7 +198,11 @@ def plot_erp_waveform(
     labels=None,
     band=None,
     windows=None,
-    polarity=ERP_POLARITY,
+    polarity=None,
+    invert_y=None,
+    dash_redundancy=None,
+    linestyles=None,
+    legend_loc=None,
     time_unit="ms",
     roi_label=True,
     ax=None,
@@ -289,8 +291,10 @@ def plot_erp_waveform(
 
     if reduce not in (None, "mean"):
         raise ValueError("reduce must be None or 'mean'.")
-    if polarity not in ("negative_up", "positive_up"):
+    if polarity is not None and polarity not in ("negative_up", "positive_up"):
         raise ValueError("polarity must be 'negative_up' or 'positive_up'.")
+    if invert_y is not None and not isinstance(invert_y, bool):
+        raise ValueError("invert_y must be a boolean or None.")
 
     limits = default_labels = roi_names = None
     if isinstance(data, (Mapping, mne.Evoked, mne.BaseEpochs)):
@@ -360,12 +364,18 @@ def plot_erp_waveform(
                 transform=ax.transAxes,
                 ha="left",
                 va="top",
-                fontsize=STYLE["axes.titlesize"],
+                fontsize=theme.title_size,
                 fontweight="bold",
                 **font,
             )
-    negative_up = polarity == "negative_up"
-    win_style = ERP_WINDOW if is_legacy else ERP_WINDOW_V4
+    if invert_y is not None:
+        negative_up = bool(invert_y)
+    elif polarity is not None:
+        negative_up = polarity == "negative_up"
+    else:
+        negative_up = theme.polarity == "negative_up"
+
+    win_style = ERP_WINDOW if is_legacy else dict(color=theme.window_color, alpha=theme.window_alpha, lw=0, zorder=0)
     for start, end, label in window_list:
         ax.axvspan(start, end, **win_style)
         if label:
@@ -376,26 +386,38 @@ def plot_erp_waveform(
                 transform=ax.get_xaxis_transform(),
                 ha="center",
                 va="bottom" if is_legacy else "top",
-                fontsize=6.5 if is_legacy else 6.0,
+                fontsize=6.5 if is_legacy else max(6.0, theme.tick_size),
                 fontweight="bold",
                 **font,
             )
     low_env, high_env, series = [], [], []
-    lw_default = 0.9 if is_legacy else ERP_LINEWIDTH
+    lw_use = 0.9 if is_legacy else theme.linewidth
+    sem_alpha = ERP_BAND["alpha"] if is_legacy else theme.sem_alpha
+    auto_dash = (not is_legacy) and (dash_redundancy is True or (dash_redundancy is None and len(y) >= 4))
     for i, curve in enumerate(y):
         color = theme.colors[i % len(theme.colors)]
         line_kw = {
             "color": color,
-            "lw": lw_default if theme.name in ("brain-paper", "nature", "cell", "legacy") else theme.linewidth,
+            "lw": lw_use,
             "label": labels[i] if labels else None,
         }
-        if theme.redundant:
-            dashes = ("-", "--", "-.", ":", (0, (6, 2, 1, 2)), (0, (2, 2, 6, 2)))
+        if not is_legacy:
+            line_kw["solid_capstyle"] = "round"
+        if linestyles is not None:
+            line_kw["ls"] = linestyles[i % len(linestyles)]
+        elif theme.redundant:
             markers = ("o", "s", "^", "D", "P", "X")
             line_kw.update(
-                ls=dashes[i % len(dashes)], marker=markers[i % len(markers)], markevery=max(1, len(ts) // 8), ms=3
+                ls=MULTI_CONDITION_DASHES[i % len(MULTI_CONDITION_DASHES)],
+                marker=markers[i % len(markers)],
+                markevery=max(1, len(ts) // 8),
+                ms=3,
             )
-        draw_waveform_trace(ax, ts, curve, line_kw=line_kw, band=limits[i], fill_kw={"color": color, **ERP_BAND})
+        elif auto_dash:
+            line_kw["ls"] = MULTI_CONDITION_DASHES[i % len(MULTI_CONDITION_DASHES)]
+        draw_waveform_trace(
+            ax, ts, curve, line_kw=line_kw, band=limits[i], fill_kw={"color": color, "alpha": sem_alpha, "lw": 0}
+        )
         low, high = limits[i] if limits[i] is not None else (curve, curve)
         low, high = np.minimum(low, curve), np.maximum(high, curve)
         low_env.append(low)
@@ -407,32 +429,58 @@ def plot_erp_waveform(
     ylim = data_ylim(dict(enumerate(series)), height_pt, negative_up)
     lo, hi = ts[0], ts[-1]
     if labels and len(labels) > 1:
-        legend = ax.legend(
-            loc="upper right", prop=house_font(STYLE["legend.fontsize"]), frameon=STYLE["legend.frameon"], **LEGEND_KW
+        use_top_strip = (not is_legacy) and (
+            legend_loc == "top_strip" or (legend_loc is None and (len(labels) >= 4 or bool(window_list)))
         )
-        if hi > lo:
-            box = legend.get_window_extent(renderer).transformed(ax.transAxes.inverted())
-            rooms = legend_room(series, ts, lo, hi, ylim, box.width, [w[:2] for w in window_list], 10 / height_pt)
-            # Spec refuses an overlaid window in this strip. An in-memory
-            # panel remains drawable: keep the measured right corner instead.
-            if np.isfinite(rooms).any():
-                high = rooms[0] >= rooms[1]
-                need = min(box.height + 0.03, 0.95)
-                for _ in range(10):
-                    free = legend_room(
-                        series, ts, lo, hi, ylim, box.width, [w[:2] for w in window_list], 10 / height_pt
-                    )[0 if high else 1]
-                    if free >= need - 1e-3:
-                        break
-                    d = (need - free) * (ylim[1] - ylim[0]) / (1 - need)
-                    ylim[1 if high else 0] += d if high else -d
-                legend.remove()
-                legend = ax.legend(
-                    loc=("upper" if high != negative_up else "lower") + " right",
-                    prop=house_font(STYLE["legend.fontsize"]),
-                    frameon=STYLE["legend.frameon"],
-                    **LEGEND_KW,
-                )
+        if use_top_strip:
+            legend = ax.legend(
+                loc="lower left",
+                bbox_to_anchor=(0.0, 1.02),
+                ncol=min(len(labels), 4),
+                prop=house_font(theme.legend_size),
+                frameon=False,
+                borderaxespad=0.0,
+                handlelength=2.0,
+                columnspacing=1.2,
+                labelspacing=0.3,
+            )
+        elif legend_loc is not None:
+            legend = ax.legend(
+                loc=legend_loc,
+                prop=house_font(theme.legend_size if not is_legacy else STYLE["legend.fontsize"]),
+                frameon=False,
+                **LEGEND_KW,
+            )
+        else:
+            legend = ax.legend(
+                loc="upper right",
+                prop=house_font(theme.legend_size if not is_legacy else STYLE["legend.fontsize"]),
+                frameon=STYLE["legend.frameon"],
+                **LEGEND_KW,
+            )
+            if hi > lo:
+                box = legend.get_window_extent(renderer).transformed(ax.transAxes.inverted())
+                rooms = legend_room(series, ts, lo, hi, ylim, box.width, [w[:2] for w in window_list], 10 / height_pt)
+                # Spec refuses an overlaid window in this strip. An in-memory
+                # panel remains drawable: keep the measured right corner instead.
+                if np.isfinite(rooms).any():
+                    high = rooms[0] >= rooms[1]
+                    need = min(box.height + 0.03, 0.95)
+                    for _ in range(10):
+                        free = legend_room(
+                            series, ts, lo, hi, ylim, box.width, [w[:2] for w in window_list], 10 / height_pt
+                        )[0 if high else 1]
+                        if free >= need - 1e-3:
+                            break
+                        d = (need - free) * (ylim[1] - ylim[0]) / (1 - need)
+                        ylim[1 if high else 0] += d if high else -d
+                    legend.remove()
+                    legend = ax.legend(
+                        loc=("upper" if high != negative_up else "lower") + " right",
+                        prop=house_font(theme.legend_size if not is_legacy else STYLE["legend.fontsize"]),
+                        frameon=STYLE["legend.frameon"],
+                        **LEGEND_KW,
+                    )
         for text in legend.get_texts():
             text.set_color(theme.ink)
 
@@ -466,11 +514,20 @@ def plot_erp_waveform(
             renderer=renderer,
             text_style=font,
             ink=theme.ink,
+            spine=theme.spine,
+            muted=theme.muted,
+            axes_linewidth=theme.axes_linewidth,
+            tick_length=theme.tick_length,
+            font_size=theme.font_size,
+            zero_v_color=theme.zero_v_color,
+            zero_v_lw=theme.zero_v_lw,
+            zero_h_color=theme.zero_h_color,
+            zero_h_lw=theme.zero_h_lw,
         )
         set_tick_fonts(ax)
     else:
         # Legacy windows that exclude the event cannot show a vertical axis at zero.
         ax.set_ylim(*(ylim[::-1] if negative_up else ylim))
-        time_axis(ax, ts, time_unit, mode="tfr")
-        ax.set_ylabel("Amplitude (µV)", fontproperties=house_font(6), labelpad=2)
+        time_axis(ax, ts, time_unit, mode="tfr", legacy=True)
+        ax.set_ylabel("Amplitude (µV)", fontproperties=house_font(6, legacy=True), labelpad=2)
     return ax

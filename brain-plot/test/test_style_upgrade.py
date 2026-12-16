@@ -62,7 +62,10 @@ def check_profile_render(tmp_path, preset, width):
 
 def test_paper_identity_and_typography_preserved():
     reg = IdentityRegistry.for_preset("brain-paper")
-    assert [reg.color_for_series(name) for name in "AB"] == [(PALETTES["lancet"][0], "-"), (PALETTES["lancet"][1], "-")]
+    assert [reg.color_for_series(name) for name in "AB"] == [
+        (PALETTES["okabe_ito_print"][0], "-"),
+        (PALETTES["okabe_ito_print"][1], "-"),
+    ]
     assert "marker" not in reg.series_encoding("A")
     assert "axes.titlelocation" not in rc_params("brain-paper")
     assert get_preset("brain-paper")["font_size"] == 7.0

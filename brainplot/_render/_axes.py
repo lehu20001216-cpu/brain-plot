@@ -9,7 +9,15 @@ from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import RendererAgg
 from matplotlib.font_manager import FontProperties, findfont
 
-from .._house import MM, PANEL_SIZE_MM, STYLE, register_bundled_fonts, x_ticks
+from .._house import (
+    MM,
+    PANEL_SIZE_MM,
+    STYLE,
+    format_tick_value,
+    normalize_zero,
+    register_bundled_fonts,
+    x_ticks,
+)
 from .._style import resolve_style
 
 
@@ -61,35 +69,42 @@ def measure_on(ax):
 def apply_style(ax, style=None, *, n_series=1, mode=None):
     active = resolve_style(style)
     is_legacy = active.name == "legacy"
-    house = active.name in ("brain-paper", "legacy")
+    spine_lw = 0.6 if is_legacy else active.axes_linewidth
+    spine_col = active.ink if is_legacy else active.spine
+    tick_col = active.ink if is_legacy else active.muted
+    tick_size = 6.0 if is_legacy else active.tick_size
+    tick_len = 2.5 if is_legacy else active.tick_length
+    if not is_legacy:
+        ax.set_facecolor(active.facecolor)
     for side in ("left", "bottom", "top", "right"):
         spine = ax.spines[side]
         spine.set_visible(STYLE.get(f"axes.spines.{side}", True))
-        spine.set_linewidth(STYLE["axes.linewidth"])
-        spine.set_edgecolor(active.ink)
+        spine.set_linewidth(spine_lw)
+        spine.set_edgecolor(spine_col)
     small = mode in {"microstate", "tfr"}
     for axis in ("x", "y"):
         ax.tick_params(
             axis=axis,
             which="both",
             direction="out",
-            colors=active.ink,
-            labelsize=STYLE[f"{axis}tick.labelsize"] if house else active.font_size,
+            color=tick_col,
+            labelcolor=tick_col,
+            labelsize=tick_size,
         )
         if small:
             ax.tick_params(
                 axis=axis,
                 which="major",
-                length=2 if mode == "microstate" else 2.5,
-                width=STYLE[f"{axis}tick.major.width"],
+                length=2.0 if mode == "microstate" else tick_len,
+                width=spine_lw,
                 pad=1.5,
             )
         else:
             ax.tick_params(
                 axis=axis,
                 which="major",
-                length=STYLE[f"{axis}tick.major.size"],
-                width=STYLE[f"{axis}tick.major.width"],
+                length=tick_len,
+                width=spine_lw,
                 pad=3.5,
             )
     ax.tick_params(
@@ -102,11 +117,18 @@ def apply_style(ax, style=None, *, n_series=1, mode=None):
         labeltop=False,
         labelright=False,
     )
-    for label in (ax.xaxis.label, ax.yaxis.label, ax.title):
+    for label in (ax.xaxis.label, ax.yaxis.label):
         label.set_color(active.ink)
         label.set_fontproperties(house_font(active.font_size, legacy=is_legacy))
-    if active.grid:
-        ax.grid(True, axis="y", color="#dce4ea", lw=0.45, alpha=0.7)
+    ax.title.set_color(active.ink)
+    ax.title.set_fontproperties(house_font(active.title_size, legacy=is_legacy))
+    if mode in {"topomap", "tfr"}:
+        ax.grid(False)
+    elif active.grid:
+        ax.set_axisbelow(True)
+        ax.grid(True, axis="both", color=active.guide, lw=active.grid_linewidth, alpha=1.0)
+    else:
+        ax.grid(False)
     if n_series > len(active.colors):
         active = replace(active, colors=tuple(islice(cycle(active.colors), n_series)))
     set_tick_fonts(ax, legacy=is_legacy)
@@ -128,7 +150,8 @@ def check_time_unit(time_unit):
         raise ValueError("time_unit must be 'ms' or 's' (display only); times 单位为秒 (input is in seconds).")
 
 
-def time_axis(ax, times, time_unit, *, mode=None, legacy: bool = False):
+def time_axis(ax, times, time_unit, *, mode=None, legacy: bool = False, style=None):
+    active = resolve_style(style)
     lo, hi = float(times[0]), float(times[-1])
     if mode == "microstate" and len(times) > 1:
         hi += float(times[1] - times[0])
@@ -140,9 +163,9 @@ def time_axis(ax, times, time_unit, *, mode=None, legacy: bool = False):
             xt = np.arange(np.ceil((lo * 1000 - 1e-9) / step) * step, hi * 1000 + 1e-9, step) / 1000
             if len(xt) < 2:
                 xt = np.array([lo, float(times[-1])])
-            xt = np.where(np.abs(xt) < 1e-12, 0.0, xt)
+            xt = [normalize_zero(v) for v in xt]
             scale = 1000 if time_unit == "ms" else 1
-            labs = [f"{(0.0 if abs(v * scale) < 1e-12 else v * scale):g}".replace("-", "−") for v in xt]
+            labs = [format_tick_value(v * scale) for v in xt]
         else:
             xt, labs, _ = x_ticks(
                 ax,
@@ -156,13 +179,14 @@ def time_axis(ax, times, time_unit, *, mode=None, legacy: bool = False):
                 text_style={"fontfamily": house_families(legacy=legacy)},
             )
     else:
-        xt = [lo]
-        labs = [f"{lo * (1000 if time_unit == 'ms' else 1):g}".replace("-", "−")]
+        xt = [normalize_zero(lo)]
+        labs = [format_tick_value(lo * (1000 if time_unit == "ms" else 1))]
     ax.set_xticks(xt, labs)
-    size = STYLE["xtick.labelsize"] if mode == "tfr" else STYLE["axes.labelsize"]
+    size = (6.0 if legacy else active.tick_size) if mode == "tfr" else (7.0 if legacy else active.font_size)
     ax.set_xlabel(
         f"Time ({time_unit})",
         fontproperties=house_font(size, legacy=legacy),
+        color=active.ink,
         labelpad={"microstate": 1, "tfr": 2}.get(mode, 4),
     )
     set_tick_fonts(ax, legacy=legacy)
@@ -183,8 +207,9 @@ def style_colorbar(bar, *, size=6, vlim=None, label=None):
         else:
             mid = 0.5 * (lo + hi)
             ticks = [round(lo, 2), round(mid, 2), round(hi, 2)]
+        ticks = [normalize_zero(t) for t in ticks]
         bar.set_ticks(ticks)
-        bar.set_ticklabels([f"{t:g}".replace("-", "−") for t in ticks])
+        bar.set_ticklabels([format_tick_value(t) for t in ticks])
     if label is not None:
         bar.set_label(label)
     for axis in (bar.ax.xaxis, bar.ax.yaxis):

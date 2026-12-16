@@ -4,8 +4,9 @@ import numpy as np
 from matplotlib.axes import Axes
 
 from .._inputs import seconds, uniform_centers
-from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO, TFR_ZERO_LEGACY
+from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO_LEGACY
 from .._style import resolve_style
+from .._tokens import MULTI_CONDITION_DASHES
 from ._axes import apply_style, check_time_unit, house_font, new_ax, style_colorbar, time_axis
 
 
@@ -271,13 +272,14 @@ def plot_tfr(
     _validate_colorbar(ax, cax)
     active = apply_style(ax, style, mode="tfr")
     is_legacy = active.name == "legacy"
+    default_tfr_cmap = TFR_CMAP["itc"] if measure == "itc" else (TFR_CMAP["power"] if is_legacy else active.cmap)
     artist = draw_tfr_mesh(
         ax,
         times,
         freqs,
         mat,
         shading=TFR_SHADING if min(mat.shape) > 1 else "auto",
-        cmap=TFR_CMAP[measure] if cmap is None else cmap,
+        cmap=default_tfr_cmap if cmap is None else cmap,
         vmin=low,
         vmax=high,
         rasterized=True,
@@ -293,10 +295,20 @@ def plot_tfr(
     ax.yaxis.set_minor_locator(NullLocator())
     ax.yaxis.set_minor_formatter(NullFormatter())
     ax.set_yticks(y_ticks, [f"{f:g}" for f in y_ticks])
-    time_axis(ax, times, time_unit, mode="tfr", legacy=is_legacy)
-    ax.set_ylabel("Frequency (Hz)", fontproperties=house_font(6, legacy=is_legacy), labelpad=2)
+    time_axis(ax, times, time_unit, mode="tfr", legacy=is_legacy, style=active)
+    ax.set_ylabel(
+        "Frequency (Hz)",
+        fontproperties=house_font(6 if is_legacy else active.tick_size, legacy=is_legacy),
+        color=active.ink,
+        labelpad=2,
+    )
     if times[0] <= 0 <= times[-1]:
-        ax.axvline(0, **(TFR_ZERO_LEGACY if active.name == "legacy" else TFR_ZERO))
+        zero_kw = (
+            TFR_ZERO_LEGACY
+            if is_legacy
+            else dict(color=active.tfr_zero_color, lw=active.tfr_zero_lw, ls="--", zorder=2)
+        )
+        ax.axvline(0, **zero_kw)
     if sig is not None and sig.any():
         draw_tfr_mask_outline(ax, sig, times, freqs, color="black", lw=0.8)
     if cax is not None:
@@ -405,13 +417,17 @@ def plot_cluster_raster(
     active = apply_style(ax, style)
     from matplotlib import colormaps
 
-    palette = colormaps.get_cmap(CLUSTER_CMAP["F" if statistic == "F" else "signed"] if cmap is None else cmap)
-    palette = palette.with_extremes(bad="white")
     is_legacy = active.name == "legacy"
+    default_cluster_cmap = (
+        CLUSTER_CMAP["F"] if statistic == "F" else (CLUSTER_CMAP["signed"] if is_legacy else active.cmap)
+    )
+    palette = colormaps.get_cmap(default_cluster_cmap if cmap is None else cmap)
+    palette = palette.with_extremes(bad="white")
     artist = draw_cluster_raster(ax, mat, sig, display, times, palette, low, high, legacy=is_legacy)
-    ax.set_yticks(np.arange(len(channels)), labels=channels, fontsize=5)
-    time_axis(ax, times, time_unit, mode="cluster", legacy=is_legacy)
-    ax.set_ylabel("Channel", fontproperties=house_font(legacy=is_legacy))
+    ytick_size = 5.0 if is_legacy else max(5.5, active.tick_size)
+    ax.set_yticks(np.arange(len(channels)), labels=channels, fontsize=ytick_size)
+    time_axis(ax, times, time_unit, mode="cluster", legacy=is_legacy, style=active)
+    ax.set_ylabel("Channel", fontproperties=house_font(active.font_size, legacy=is_legacy), color=active.ink)
     if cax is not None:
         bar = ax.figure.colorbar(artist, cax=cax)
         if is_legacy:
@@ -553,9 +569,12 @@ def plot_psd(
     for i in range(n_curves):
         color = palette[i % len(palette)]
         lbl = labels[i] if labels is not None else None
-        ax.plot(f_plot, y_plot[i], color=color, lw=1.2, label=lbl, zorder=3)
+        ls = MULTI_CONDITION_DASHES[i % len(MULTI_CONDITION_DASHES)] if (not is_legacy and n_curves >= 4) else "-"
+        ax.plot(f_plot, y_plot[i], color=color, lw=1.2 if is_legacy else active.linewidth, ls=ls, label=lbl, zorder=3)
         if y_lo is not None and y_hi is not None:
-            ax.fill_between(f_plot, y_lo[i], y_hi[i], color=color, alpha=0.18, lw=0, zorder=2)
+            ax.fill_between(
+                f_plot, y_lo[i], y_hi[i], color=color, alpha=0.18 if is_legacy else active.sem_alpha, lw=0, zorder=2
+            )
 
     ax.set_xlim(lo_f, hi_f)
     for b_idx, (b_name, b_lo, b_hi) in enumerate(band_items):
