@@ -7,10 +7,19 @@ real PhysioNet EEGBCI Motor Imagery vs. Rest across 12 canonical EEG channels,
 outlining significant channel-by-time clusters (p < 0.05).
 """
 
+import sys
+from pathlib import Path
+
 import matplotlib.pyplot as plt
 
 import brainplot as bp
-from examples.real_eeg_data import load_real_eeg_fixture
+
+if "__file__" in globals():
+    _REPO_ROOT = Path(__file__).resolve().parents[2]
+    if str(_REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(_REPO_ROOT))
+
+from examples.real_eeg_data import load_real_eeg_fixture  # noqa: E402
 
 d = load_real_eeg_fixture()
 sig_mask = d["cluster_pvals"] < 0.05

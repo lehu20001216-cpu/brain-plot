@@ -210,7 +210,13 @@ def build_example_tfr_decoding(d: dict) -> Path:
             np.vstack([psd_ec, psd_eo]),
             kind="psd",
             labels=["Eyes Closed", "Eyes Open"],
-            bands=True,
+            bands=[
+                ("δ", 1.0, 4.0),
+                ("θ", 4.0, 8.0),
+                ("α", 8.0, 13.0),
+                ("β", 13.0, 30.0),
+                ("γ", 30.0, 40.0),
+            ],
             ax=axes[0],
         )
         y0, y1 = axes[0].get_ylim()

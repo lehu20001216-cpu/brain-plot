@@ -463,8 +463,24 @@ def plot(data: Any, *args: Any, kind: str | None = None, show: Show = True, **kw
         return decoding.plot(data, second, kind=kind or "auto", show=show, **kwargs)
 
     arr = np.asarray(data)
-    if arr.dtype.kind in ("U", "S", "O"):
+    if (
+        arr.ndim == 1
+        and arr.size > 0
+        and (
+            arr.dtype.kind in ("U", "S")
+            or (
+                arr.dtype.kind == "O"
+                and all(v is None or isinstance(v, (str, bytes)) for v in arr)
+                and any(isinstance(v, (str, bytes)) for v in arr)
+            )
+        )
+    ):
         return microstate.plot(data, kind=kind or "sequence", show=show, **kwargs)
+    if arr.dtype.kind == "O":
+        raise TypeError(
+            f"Unsupported data type {type(data).__name__!r} for brainplot.plot(). "
+            "Expected an MNE object, DataFrame, Mapping, numeric array, 1-D sequence of state labels, or spec path/dict."
+        )
 
     if kind is not None:
         if kind in ("waveform", "image", "explore", "combo"):

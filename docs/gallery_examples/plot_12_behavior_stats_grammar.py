@@ -7,12 +7,21 @@ Demonstrates ``bp.behavior.plot()`` (raincloud, ECDF distribution, grammar) and
 motor-imagery ERD metrics extracted from PhysioNet EEGBCI subjects S001--S004.
 """
 
+import sys
+from pathlib import Path
+
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
 import brainplot as bp
-from examples.real_eeg_data import load_real_eeg_fixture
+
+if "__file__" in globals():
+    _REPO_ROOT = Path(__file__).resolve().parents[2]
+    if str(_REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(_REPO_ROOT))
+
+from examples.real_eeg_data import load_real_eeg_fixture  # noqa: E402
 
 d = load_real_eeg_fixture()
 # Per-channel resting alpha power (dB) across 64 real electrodes for Eyes Closed vs Eyes Open

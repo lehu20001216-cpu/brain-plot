@@ -266,6 +266,15 @@ def test_polymorphic_bp_plot_auto_dispatch(real_eeg: dict):
         r10.close()
 
 
+def test_polymorphic_bp_plot_rejects_arbitrary_objects():
+    with pytest.raises((TypeError, ValueError)):
+        bp.plot(object())
+    with pytest.raises((TypeError, ValueError)):
+        bp.plot([object(), object()])
+    with pytest.raises((TypeError, ValueError)):
+        bp.plot(np.array([object()], dtype=object))
+
+
 # ---------------------------------------------------------------------------
 # 4. Backward-compatibility DeprecationWarning tests for ALL legacy flat names
 # ---------------------------------------------------------------------------
