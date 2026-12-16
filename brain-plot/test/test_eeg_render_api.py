@@ -81,6 +81,15 @@ class EEGRenderAPITest(unittest.TestCase):
             "plot_psd_topomap",
             "plot_mvpa_timecourse",
             "plot_mvpa_generalization",
+            "plot_erp_image",
+            "plot_behavior",
+            "plot_conn",
+            "plot_distribution",
+            "plot_sequence",
+            "plot_stats",
+            "plot_grammar",
+            "plot_source",
+            "plot_neuro_map",
         }
         self.assertEqual({name for name in bp.__all__ if name.startswith("plot_")}, names)
         self.assertTrue(all(callable(getattr(bp, name)) for name in names))

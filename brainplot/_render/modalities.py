@@ -1,0 +1,914 @@
+"""Axes-level renderers for ERP image, behavior, connectivity, distribution,
+sequence, stats, grammar, source, and neuroimaging map modalities.
+
+All functions accept ``ax=`` and ``style=``, return ``matplotlib.axes.Axes``,
+and never mutate global Matplotlib rcParams or import heavy optional dependencies
+(``pyvista``, ``nilearn``, ``nibabel``) at import time.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+from matplotlib.axes import Axes
+
+from .._adapters import (
+    extract_epochs_matrix,
+    extract_source_data,
+    normalize_2d_array,
+    normalize_dataframe,
+    validate_times,
+)
+from .._house import ERP_CMAP, STYLE
+from .._slide_helpers import STATE_COLOURS
+from ._axes import apply_style, check_time_unit, house_font, new_ax, style_colorbar, time_axis
+
+if TYPE_CHECKING:
+    from .._style import Style
+
+
+def _validate_cax(ax: Axes, cax: Axes | None) -> None:
+    if cax is not None and (not isinstance(cax, Axes) or cax is ax or cax.figure is not ax.figure):
+        raise ValueError("cax must be a separate Matplotlib Axes in the same Figure as ax.")
+
+
+def _grouped_arrays(
+    data: Any,
+    *,
+    x: str | None = None,
+    y: str | None = None,
+    order: Sequence[str] | None = None,
+    name: str = "data",
+) -> tuple[list[str], list[np.ndarray], str, str]:
+    """Normalize DataFrame, dict of arrays, or 1D/2D array into (group_names, arrays, x_label, y_label)."""
+    if isinstance(data, Mapping) and not any(hasattr(v, "dtype") and getattr(v, "ndim", 0) > 1 for v in data.values()):
+        if not data:
+            raise ValueError(f"{name} mapping must not be empty.")
+        # Check if this is a columnar DataFrame dict with explicit x/y
+        if x is not None and y is not None and x in data and y in data:
+            df = normalize_dataframe(data, required_cols=[x, y], name=name)
+            groups = list(order) if order is not None else list(dict.fromkeys(df[x].astype(str)))
+            arrays = [np.asarray(df.loc[df[x].astype(str) == g, y], dtype=float) for g in groups]
+            return groups, arrays, str(x), str(y)
+        groups = list(order) if order is not None else [str(k) for k in data.keys()]
+        arrays = []
+        for g in groups:
+            if g not in data:
+                raise ValueError(f"Group {g!r} not found in {name}.")
+            arr = np.asarray(data[g], dtype=float).ravel()
+            arr = arr[np.isfinite(arr)]
+            if arr.size == 0:
+                raise ValueError(f"Group {g!r} has no finite observations.")
+            arrays.append(arr)
+        return groups, arrays, x or "Group", y or "Value"
+
+    mod = (type(data).__module__ or "").split(".", 1)[0]
+    if mod == "pandas":
+        import pandas as pd
+
+        if isinstance(data, pd.DataFrame):
+            if data.empty:
+                raise ValueError(f"{name} DataFrame must not be empty.")
+            num_cols = list(data.select_dtypes(include=[np.number]).columns)
+            if y is None:
+                if not num_cols:
+                    raise ValueError(f"{name} DataFrame has no numeric columns.")
+                y = str(num_cols[0])
+            elif y not in data.columns:
+                raise ValueError(f"Column {y!r} not found in {name}; available: {list(data.columns)}.")
+            if x is None:
+                non_num = [c for c in data.columns if c != y]
+                if non_num and not np.issubdtype(data[non_num[0]].dtype, np.number):
+                    x = str(non_num[0])
+            if x is not None:
+                if x not in data.columns:
+                    raise ValueError(f"Column {x!r} not found in {name}; available: {list(data.columns)}.")
+                groups = list(order) if order is not None else list(dict.fromkeys(data[x].astype(str)))
+                arrays = []
+                for g in groups:
+                    vals = np.asarray(data.loc[data[x].astype(str) == str(g), y], dtype=float)
+                    vals = vals[np.isfinite(vals)]
+                    if vals.size == 0:
+                        raise ValueError(f"Group {g!r} has no finite values in column {y!r}.")
+                    arrays.append(vals)
+                return groups, arrays, str(x), str(y)
+            vals = np.asarray(data[y], dtype=float)
+            vals = vals[np.isfinite(vals)]
+            return [str(y)], [vals], "", str(y)
+
+    arr = normalize_2d_array(data, name=name, allow_1d=True, finite=True)
+    if arr.ndim == 1:
+        return [y or "Series 1"], [arr], x or "", y or "Value"
+    groups = list(order) if order is not None else [f"Group {i + 1}" for i in range(arr.shape[0])]
+    if len(groups) != arr.shape[0]:
+        raise ValueError(f"order length ({len(groups)}) must match number of rows ({arr.shape[0]}).")
+    return groups, [arr[i] for i in range(arr.shape[0])], x or "Group", y or "Value"
+
+
+def plot_erp_image(
+    data: Any,
+    *,
+    times: Any = None,
+    picks: Any = None,
+    unit: str | None = None,
+    sort_by: Sequence[float] | np.ndarray | None = None,
+    sigma: float = 0.0,
+    vlim: tuple[float, float] | None = None,
+    cmap: str | Any | None = None,
+    time_unit: str = "ms",
+    ax: Axes | None = None,
+    cax: Axes | None = None,
+    style: str | Style | None = None,
+) -> Axes:
+    """Draw a single-trial ERP image (trials × time) on one Axes.
+
+    Parameters
+    ----------
+    data : mne.BaseEpochs | array-like
+        Epoched MNE object or 2-D array of shape ``(n_trials, n_times)``.
+    times : array-like of float | None, optional
+        Strictly increasing sample times in seconds (required for arrays).
+    picks : str | sequence | None, optional
+        Channel selection for MNE ``Epochs`` (defaults to all EEG channels).
+    unit : {'V', 'mV', 'uV', 'µV'} | None, optional
+        Amplitude unit for array input; MNE ``Epochs`` default to volts.
+    sort_by : array-like of float | None, optional
+        Optional 1-D vector of length ``n_trials`` used to sort trials in ascending order.
+    sigma : float, default 0.0
+        Optional Gaussian smoothing kernel standard deviation along the trial axis.
+    vlim : tuple[float, float] | None, optional
+        Explicit symmetric or custom color limits ``(vmin, vmax)`` in µV.
+    cmap : str | Colormap | None, optional
+        Colormap override (defaults to ``'RdBu_r'``).
+    time_unit : {'ms', 's'}, default 'ms'
+        Display unit for time ticks (input ``times`` is always in seconds).
+    ax, cax : matplotlib.axes.Axes | None, optional
+        Target plotting Axes and optional colorbar Axes in the same Figure.
+    style : str | Style | None, optional
+        Per-call brainplot style preset override.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        The Axes containing the ERP image.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import brainplot as bp
+    >>> t = np.linspace(-0.2, 0.6, 81)
+    >>> trials = np.sin(2 * np.pi * 2 * t)[None, :] + np.zeros((20, 1))
+    >>> ax = bp.plot_erp_image(trials, times=t, unit="uV")
+    """
+    check_time_unit(time_unit)
+    mat, t_sec = extract_epochs_matrix(data, times=times, picks=picks, unit=unit)
+    if sort_by is not None:
+        order_vals = np.asarray(sort_by, dtype=float).ravel()
+        if order_vals.shape != (mat.shape[0],) or not np.isfinite(order_vals).all():
+            raise ValueError(f"sort_by must be a finite 1-D array of length {mat.shape[0]}.")
+        mat = mat[np.argsort(order_vals)]
+    if sigma < 0 or not np.isfinite(sigma):
+        raise ValueError("sigma must be a finite non-negative float.")
+    if sigma > 0 and mat.shape[0] > 1:
+        from scipy.ndimage import gaussian_filter1d
+
+        mat = gaussian_filter1d(mat, sigma=float(sigma), axis=0, mode="nearest")
+
+    if vlim is None:
+        peak = float(np.ceil(np.max(np.abs(mat)) * 10.0) / 10.0) or 1.0
+        lo, hi = -peak, peak
+    else:
+        lo, hi = map(float, vlim)
+        if not np.isfinite([lo, hi]).all() or lo >= hi:
+            raise ValueError("vlim must be a pair of finite increasing limits (vmin, vmax).")
+
+    ax = new_ax(ax, mode="tfr", style=style)
+    _validate_cax(ax, cax)
+    active = apply_style(ax, style, mode="tfr")
+    is_legacy = active.name == "legacy"
+
+    dt = float(t_sec[1] - t_sec[0]) if len(t_sec) > 1 else 0.01
+    extent = [t_sec[0] - dt / 2, t_sec[-1] + dt / 2, 0.5, mat.shape[0] + 0.5]
+    im = ax.imshow(
+        mat,
+        aspect="auto",
+        origin="lower",
+        extent=extent,
+        interpolation="nearest",
+        cmap=ERP_CMAP if cmap is None else cmap,
+        vmin=lo,
+        vmax=hi,
+        rasterized=True,
+    )
+    if t_sec[0] <= 0.0 <= t_sec[-1]:
+        ax.axvline(0.0, color="0.45", lw=0.6, ls="--", zorder=3)
+    time_axis(ax, t_sec, time_unit, mode="tfr", legacy=is_legacy)
+    ax.set_ylabel("Trials" + (" (sorted)" if sort_by is not None else ""), fontproperties=house_font(legacy=is_legacy))
+    if cax is not None:
+        bar = ax.figure.colorbar(im, cax=cax)
+        style_colorbar(bar, vlim=(lo, hi), label="µV")
+    return ax
+
+
+def plot_behavior(
+    data: Any,
+    *,
+    x: str | None = None,
+    y: str | None = None,
+    kind: str = "raincloud",
+    order: Sequence[str] | None = None,
+    ax: Axes | None = None,
+    style: str | Style | None = None,
+) -> Axes:
+    """Draw a behavioral summary plot (raincloud, box, bar, line, violin, scatter) on one Axes.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame | Mapping[str, array-like] | array-like
+        Tabular behavioral measurements, dict of group arrays, or 1-D/2-D numeric array.
+    x : str | None, optional
+        Grouping column name (for DataFrame) or x-axis label.
+    y : str | None, optional
+        Value column name (for DataFrame) or y-axis label.
+    kind : {'raincloud', 'box', 'bar', 'line', 'violin', 'scatter'}, default 'raincloud'
+        Plot geometry.
+    order : sequence of str | None, optional
+        Explicit group display order.
+    ax : matplotlib.axes.Axes | None, optional
+        Target Axes; created automatically if None.
+    style : str | Style | None, optional
+        Per-call brainplot style override.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        The Axes containing the behavioral plot.
+    """
+    valid_kinds = ("raincloud", "box", "bar", "line", "violin", "scatter")
+    if kind not in valid_kinds:
+        raise ValueError(f"kind must be one of {valid_kinds}; got {kind!r}.")
+
+    groups, arrays, x_lbl, y_lbl = _grouped_arrays(data, x=x, y=y, order=order, name="behavior data")
+    ax = new_ax(ax, mode="erp", style=style)
+    active = apply_style(ax, style, n_series=len(groups))
+    is_legacy = active.name == "legacy"
+    pos = np.arange(len(groups), dtype=float)
+    rng = np.random.default_rng(0)
+
+    if kind == "raincloud":
+        for i, vals in enumerate(arrays):
+            col = active.colors[i % len(active.colors)]
+            jitter = rng.uniform(-0.12, 0.12, size=vals.size)
+            ax.scatter(np.full(vals.size, pos[i] - 0.16) + jitter, vals, s=10, color=col, alpha=0.55, lw=0, zorder=3)
+            q25, med, q75 = np.percentile(vals, [25, 50, 75])
+            ax.plot([pos[i] + 0.10, pos[i] + 0.10], [q25, q75], color=col, lw=3.0, solid_capstyle="round", zorder=4)
+            ax.scatter([pos[i] + 0.10], [med], s=18, color="white", edgecolor=col, lw=1.0, zorder=5)
+    elif kind == "box":
+        bp_art = ax.boxplot(arrays, positions=pos, widths=0.45, patch_artist=True, showfliers=False)
+        for i, patch in enumerate(bp_art["boxes"]):
+            col = active.colors[i % len(active.colors)]
+            patch.set_facecolor(col)
+            patch.set_alpha(0.35)
+            patch.set_edgecolor(col)
+            patch.set_linewidth(0.9)
+        for med in bp_art["medians"]:
+            med.set_color(active.ink)
+            med.set_linewidth(1.1)
+    elif kind == "bar":
+        means = [float(np.mean(v)) for v in arrays]
+        sems = [float(np.std(v, ddof=1) / np.sqrt(len(v))) if len(v) > 1 else 0.0 for v in arrays]
+        cols = [active.colors[i % len(active.colors)] for i in range(len(groups))]
+        ax.bar(pos, means, yerr=sems, width=0.55, color=cols, alpha=0.82, capsize=2.5, edgecolor=active.ink, lw=0.6)
+    elif kind == "line":
+        means = [float(np.mean(v)) for v in arrays]
+        sems = [float(np.std(v, ddof=1) / np.sqrt(len(v))) if len(v) > 1 else 0.0 for v in arrays]
+        ax.errorbar(pos, means, yerr=sems, color=active.colors[0], marker="o", ms=4, lw=1.2, capsize=2.5)
+    elif kind == "violin":
+        parts = ax.violinplot(arrays, positions=pos, widths=0.55, showmedians=True, showextrema=False)
+        for i, body in enumerate(parts["bodies"]):
+            col = active.colors[i % len(active.colors)]
+            body.set_facecolor(col)
+            body.set_alpha(0.45)
+            body.set_edgecolor(col)
+    else:  # scatter
+        for i, vals in enumerate(arrays):
+            col = active.colors[i % len(active.colors)]
+            jitter = rng.uniform(-0.15, 0.15, size=vals.size)
+            ax.scatter(np.full(vals.size, pos[i]) + jitter, vals, s=14, color=col, alpha=0.75, lw=0, zorder=3)
+
+    ax.set_xticks(pos, groups)
+    ax.set_xlabel(x_lbl, fontproperties=house_font(legacy=is_legacy))
+    ax.set_ylabel(y_lbl, fontproperties=house_font(legacy=is_legacy))
+    return ax
+
+
+def plot_conn(
+    matrix: Any,
+    *,
+    labels: Sequence[str] | None = None,
+    kind: str = "matrix",
+    vlim: tuple[float, float] | None = None,
+    cmap: str | Any | None = None,
+    threshold: float | None = None,
+    ax: Axes | None = None,
+    cax: Axes | None = None,
+    style: str | Style | None = None,
+) -> Axes:
+    """Draw a functional connectivity matrix or circular connectogram on one Axes.
+
+    Parameters
+    ----------
+    matrix : array-like | pandas.DataFrame
+        Square ``(n_nodes, n_nodes)`` connectivity matrix.
+    labels : sequence of str | None, optional
+        Node labels (inferred from DataFrame columns/index when available).
+    kind : {'matrix', 'circle'}, default 'matrix'
+        Heatmap matrix or circular node-and-edge layout.
+    vlim : tuple[float, float] | None, optional
+        Explicit color limits ``(vmin, vmax)``.
+    cmap : str | Colormap | None, optional
+        Colormap override (default ``'RdBu_r'`` for signed or ``'viridis'`` for non-negative).
+    threshold : float | None, optional
+        Optional absolute threshold below which connections are masked/hidden.
+    ax, cax : matplotlib.axes.Axes | None, optional
+        Target plotting Axes and optional colorbar Axes in the same Figure.
+    style : str | Style | None, optional
+        Per-call brainplot style override.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        The Axes containing the connectivity plot.
+    """
+    if kind not in ("matrix", "circle"):
+        raise ValueError("kind must be 'matrix' or 'circle'.")
+    mod = (type(matrix).__module__ or "").split(".", 1)[0]
+    if mod == "pandas" and hasattr(matrix, "to_numpy"):
+        if labels is None:
+            labels = [str(c) for c in matrix.columns]
+        mat = normalize_2d_array(matrix.to_numpy(), name="matrix", allow_1d=False, finite=True)
+    else:
+        mat = normalize_2d_array(matrix, name="matrix", allow_1d=False, finite=True)
+    if mat.shape[0] != mat.shape[1] or mat.shape[0] < 2:
+        raise ValueError(f"Connectivity matrix must be square (n >= 2); got shape {mat.shape}.")
+    n = mat.shape[0]
+    node_labels = [f"N{i + 1}" for i in range(n)] if labels is None else [str(s) for s in labels]
+    if len(node_labels) != n:
+        raise ValueError(f"labels length ({len(node_labels)}) must match matrix size ({n}).")
+
+    if vlim is None:
+        if np.min(mat) >= 0:
+            lo, hi = 0.0, float(np.max(mat)) or 1.0
+            default_cmap = "viridis"
+        else:
+            peak = float(np.max(np.abs(mat))) or 1.0
+            lo, hi = -peak, peak
+            default_cmap = ERP_CMAP
+    else:
+        lo, hi = map(float, vlim)
+        if not np.isfinite([lo, hi]).all() or lo >= hi:
+            raise ValueError("vlim must be a pair of finite increasing limits.")
+        default_cmap = ERP_CMAP if lo < 0 < hi else "viridis"
+    use_cmap = default_cmap if cmap is None else cmap
+
+    ax = new_ax(ax, mode="tfr", style=style)
+    _validate_cax(ax, cax)
+    active = apply_style(ax, style)
+    is_legacy = active.name == "legacy"
+
+    if kind == "matrix":
+        shown = np.ma.masked_where(np.abs(mat) < float(threshold), mat) if threshold is not None else mat
+        im = ax.imshow(shown, cmap=use_cmap, vmin=lo, vmax=hi, aspect="equal", interpolation="nearest")
+        ax.set_xticks(np.arange(n), node_labels, rotation=45, ha="right", fontsize=5.5)
+        ax.set_yticks(np.arange(n), node_labels, fontsize=5.5)
+        if cax is not None:
+            bar = ax.figure.colorbar(im, cax=cax)
+            style_colorbar(bar, vlim=(lo, hi), label="Connectivity")
+        return ax
+
+    # Circular connectogram
+    from matplotlib import colormaps
+    from matplotlib.colors import Normalize
+
+    angles = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    xs, ys = np.cos(angles), np.sin(angles)
+    cm = colormaps.get_cmap(use_cmap)
+    norm = Normalize(vmin=lo, vmax=hi)
+    thresh = 0.0 if threshold is None else float(threshold)
+    for i in range(n):
+        for j in range(i + 1, n):
+            val = float(mat[i, j])
+            if abs(val) < thresh:
+                continue
+            strength = min(1.0, abs(val) / max(abs(lo), abs(hi), 1e-9))
+            ax.plot([xs[i], xs[j]], [ys[i], ys[j]], color=cm(norm(val)), lw=0.6 + 2.0 * strength, alpha=0.8, zorder=2)
+    ax.scatter(xs, ys, s=26, color=active.colors[0], edgecolor="white", lw=0.6, zorder=4)
+    for x0, y0, lbl in zip(xs, ys, node_labels):
+        ax.text(
+            1.15 * x0,
+            1.15 * y0,
+            lbl,
+            ha="center",
+            va="center",
+            fontsize=5.5,
+            color=active.ink,
+            fontproperties=house_font(5.5, legacy=is_legacy),
+        )
+    ax.set_xlim(-1.35, 1.35)
+    ax.set_ylim(-1.35, 1.35)
+    ax.set_aspect("equal", adjustable="box")
+    ax.axis("off")
+    return ax
+
+
+def plot_distribution(
+    data: Any,
+    *,
+    value: str | None = None,
+    group: str | None = None,
+    kind: str = "ecdf",
+    ax: Axes | None = None,
+    style: str | Style | None = None,
+) -> Axes:
+    """Draw a distribution diagnostic plot (ECDF, histogram, QQ, or paired) on one Axes.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame | Mapping[str, array-like] | array-like
+        Observations as a DataFrame, mapping of group -> values, or 1-D/2-D numeric array.
+    value : str | None, optional
+        Numeric value column (for DataFrame input).
+    group : str | None, optional
+        Optional grouping column (for DataFrame input).
+    kind : {'ecdf', 'hist', 'qq', 'paired'}, default 'ecdf'
+        Distribution plot type.
+    ax : matplotlib.axes.Axes | None, optional
+        Target Axes; created automatically if None.
+    style : str | Style | None, optional
+        Per-call brainplot style override.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        The Axes containing the distribution plot.
+    """
+    valid_kinds = ("ecdf", "hist", "qq", "paired")
+    if kind not in valid_kinds:
+        raise ValueError(f"kind must be one of {valid_kinds}; got {kind!r}.")
+
+    groups, arrays, _, val_lbl = _grouped_arrays(data, x=group, y=value, name="distribution data")
+    ax = new_ax(ax, mode="erp", style=style)
+    active = apply_style(ax, style, n_series=len(groups))
+    is_legacy = active.name == "legacy"
+
+    if kind == "ecdf":
+        for i, (g, vals) in enumerate(zip(groups, arrays)):
+            s = np.sort(vals)
+            p = np.arange(1, s.size + 1, dtype=float) / s.size
+            col = active.colors[i % len(active.colors)]
+            ax.step(s, p, where="post", color=col, lw=1.2, label=g if len(groups) > 1 else None)
+        ax.set_xlabel(val_lbl, fontproperties=house_font(legacy=is_legacy))
+        ax.set_ylabel("Cumulative probability", fontproperties=house_font(legacy=is_legacy))
+        ax.set_ylim(0.0, 1.02)
+    elif kind == "hist":
+        for i, (g, vals) in enumerate(zip(groups, arrays)):
+            col = active.colors[i % len(active.colors)]
+            ax.hist(
+                vals, bins="auto", color=col, alpha=0.45, edgecolor=col, lw=0.7, label=g if len(groups) > 1 else None
+            )
+        ax.set_xlabel(val_lbl, fontproperties=house_font(legacy=is_legacy))
+        ax.set_ylabel("Count", fontproperties=house_font(legacy=is_legacy))
+    elif kind == "qq":
+        from scipy.stats import norm
+
+        vals = np.sort(arrays[0])
+        probs = (np.arange(1, vals.size + 1) - 0.5) / vals.size
+        theo = norm.ppf(probs)
+        ax.scatter(theo, vals, s=12, color=active.colors[0], alpha=0.8, lw=0)
+        slope, intercept = np.polyfit(theo, vals, 1) if vals.size >= 2 else (1.0, 0.0)
+        ax.plot(theo, slope * theo + intercept, color=active.ink, lw=0.8, ls="--")
+        ax.set_xlabel("Theoretical quantiles", fontproperties=house_font(legacy=is_legacy))
+        ax.set_ylabel(f"Sample quantiles ({val_lbl})", fontproperties=house_font(legacy=is_legacy))
+    else:  # paired
+        if len(arrays) < 2 or arrays[0].size != arrays[1].size:
+            raise ValueError("kind='paired' requires two equal-length groups.")
+        a, b = arrays[0], arrays[1]
+        for x0, x1 in zip(a, b):
+            ax.plot([0, 1], [x0, x1], color="0.72", lw=0.7, zorder=1)
+        ax.scatter(np.zeros(a.size), a, s=16, color=active.colors[0], zorder=3)
+        ax.scatter(np.ones(b.size), b, s=16, color=active.colors[1 % len(active.colors)], zorder=3)
+        ax.set_xticks([0, 1], groups[:2])
+        ax.set_xlim(-0.35, 1.35)
+        ax.set_ylabel(val_lbl, fontproperties=house_font(legacy=is_legacy))
+
+    if len(groups) > 1 and kind in ("ecdf", "hist"):
+        ax.legend(frameon=False, fontsize=STYLE["legend.fontsize"], loc="best")
+    return ax
+
+
+def plot_sequence(
+    states: Any,
+    *,
+    times: Any = None,
+    state_order: Sequence[Any] | None = None,
+    kind: str = "occupancy",
+    ax: Axes | None = None,
+    style: str | Style | None = None,
+) -> Axes:
+    """Draw a state sequence summary (occupancy, transitions, or ribbon) on one Axes.
+
+    Parameters
+    ----------
+    states : array-like | pandas.Series
+        1-D sequence of discrete state labels.
+    times : array-like of float | None, optional
+        Optional 1-D time vector in seconds (used when ``kind='ribbon'``).
+    state_order : sequence | None, optional
+        Explicit ordered list of states.
+    kind : {'occupancy', 'transitions', 'ribbon'}, default 'occupancy'
+        Sequence visualization type.
+    ax : matplotlib.axes.Axes | None, optional
+        Target Axes; created automatically if None.
+    style : str | Style | None, optional
+        Per-call brainplot style override.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        The Axes containing the sequence plot.
+    """
+    if kind not in ("occupancy", "transitions", "ribbon"):
+        raise ValueError("kind must be 'occupancy', 'transitions', or 'ribbon'.")
+    seq = np.asarray(states, dtype=object).ravel()
+    if seq.size == 0:
+        raise ValueError("states sequence must be non-empty.")
+    order = list(state_order) if state_order is not None else list(dict.fromkeys(s for s in seq if s is not None))
+    if not order:
+        raise ValueError("states sequence contains no non-null state labels.")
+
+    ax = new_ax(ax, mode="erp", style=style)
+    active = apply_style(ax, style, n_series=len(order))
+    is_legacy = active.name == "legacy"
+    palette = STATE_COLOURS if active.name in ("brain-paper", "nature", "cell", "legacy") else active.colors
+
+    if kind == "occupancy":
+        counts = np.array([np.sum(seq == s) for s in order], dtype=float)
+        fracs = 100.0 * counts / max(counts.sum(), 1.0)
+        cols = [palette[i % len(palette)] for i in range(len(order))]
+        pos = np.arange(len(order))
+        ax.bar(pos, fracs, color=cols, width=0.6, edgecolor=active.ink, lw=0.6)
+        ax.set_xticks(pos, [str(s) for s in order])
+        ax.set_ylabel("Occupancy (%)", fontproperties=house_font(legacy=is_legacy))
+        ax.set_xlabel("State", fontproperties=house_font(legacy=is_legacy))
+    elif kind == "transitions":
+        idx_map = {s: i for i, s in enumerate(order)}
+        k = len(order)
+        mat = np.zeros((k, k), dtype=float)
+        for a, b in zip(seq[:-1], seq[1:]):
+            if a in idx_map and b in idx_map:
+                mat[idx_map[a], idx_map[b]] += 1.0
+        row_sums = mat.sum(axis=1, keepdims=True)
+        probs = np.divide(mat, row_sums, out=np.zeros_like(mat), where=row_sums > 0)
+        ax.imshow(probs, cmap="Blues", vmin=0.0, vmax=max(float(probs.max()), 1e-6), aspect="equal")
+        ax.set_xticks(np.arange(k), [str(s) for s in order])
+        ax.set_yticks(np.arange(k), [str(s) for s in order])
+        ax.set_xlabel("To state", fontproperties=house_font(legacy=is_legacy))
+        ax.set_ylabel("From state", fontproperties=house_font(legacy=is_legacy))
+    else:  # ribbon
+        t = validate_times(times, size=seq.size) if times is not None else np.arange(seq.size, dtype=float)
+        dt = float(t[1] - t[0]) if t.size > 1 else 1.0
+        idx_map = {s: i for i, s in enumerate(order)}
+        for i, s in enumerate(seq):
+            if s in idx_map:
+                col = palette[idx_map[s] % len(palette)]
+                ax.axvspan(t[i] - 0.5 * dt, t[i] + 0.5 * dt, color=col, lw=0)
+        ax.set_xlim(t[0] - 0.5 * dt, t[-1] + 0.5 * dt)
+        ax.set_yticks([])
+        ax.set_xlabel("Time (s)" if times is not None else "Sample", fontproperties=house_font(legacy=is_legacy))
+    return ax
+
+
+def plot_stats(
+    data: Any,
+    *,
+    x: str | None = None,
+    y: str | None = None,
+    kind: str = "paired",
+    ci: Sequence[float] | np.ndarray | None = None,
+    labels: Sequence[str] | None = None,
+    ax: Axes | None = None,
+    style: str | Style | None = None,
+) -> Axes:
+    """Draw a statistical summary figure (paired, scatter, or forest) on one Axes.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame | Mapping[str, array-like] | array-like
+        Statistical observations or effect sizes.
+    x, y : str | None, optional
+        Column names for DataFrame input.
+    kind : {'paired', 'scatter', 'forest'}, default 'paired'
+        Statistical plot layout.
+    ci : array-like | None, optional
+        Optional symmetric half-width confidence intervals for ``kind='forest'``.
+    labels : sequence of str | None, optional
+        Optional row/effect labels for ``kind='forest'``.
+    ax : matplotlib.axes.Axes | None, optional
+        Target Axes; created automatically if None.
+    style : str | Style | None, optional
+        Per-call brainplot style override.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        The Axes containing the statistical plot.
+    """
+    valid_kinds = ("paired", "scatter", "forest")
+    if kind not in valid_kinds:
+        raise ValueError(f"kind must be one of {valid_kinds}; got {kind!r}.")
+
+    if kind == "paired":
+        return plot_distribution(data, value=y, group=x, kind="paired", ax=ax, style=style)
+
+    ax = new_ax(ax, mode="erp", style=style)
+    active = apply_style(ax, style)
+    is_legacy = active.name == "legacy"
+
+    if kind == "scatter":
+        df = normalize_dataframe(data, required_cols=[x, y] if (x and y) else None, name="stats data")
+        num_cols = list(df.select_dtypes(include=[np.number]).columns)
+        xc = x or (num_cols[0] if len(num_cols) >= 2 else None)
+        yc = y or (num_cols[1] if len(num_cols) >= 2 else None)
+        if xc is None or yc is None:
+            raise ValueError("kind='scatter' requires at least two numeric columns (x and y).")
+        xv = np.asarray(df[xc], dtype=float)
+        yv = np.asarray(df[yc], dtype=float)
+        ok = np.isfinite(xv) & np.isfinite(yv)
+        xv, yv = xv[ok], yv[ok]
+        ax.scatter(xv, yv, s=16, color=active.colors[0], alpha=0.8, lw=0)
+        if xv.size >= 2:
+            slope, intercept = np.polyfit(xv, yv, 1)
+            xs = np.linspace(xv.min(), xv.max(), 50)
+            ax.plot(xs, slope * xs + intercept, color=active.ink, lw=1.0, ls="--")
+        ax.set_xlabel(str(xc), fontproperties=house_font(legacy=is_legacy))
+        ax.set_ylabel(str(yc), fontproperties=house_font(legacy=is_legacy))
+        return ax
+
+    # forest
+    if isinstance(data, Mapping) and "effect" in data:
+        eff = np.asarray(data["effect"], dtype=float).ravel()
+        err = (
+            np.asarray(data.get("ci", np.zeros_like(eff)), dtype=float).ravel()
+            if ci is None
+            else np.asarray(ci, dtype=float).ravel()
+        )
+        lbls = list(data.get("label", [f"Effect {i + 1}" for i in range(eff.size)])) if labels is None else list(labels)
+    else:
+        eff = np.asarray(data, dtype=float).ravel()
+        err = np.zeros_like(eff) if ci is None else np.asarray(ci, dtype=float).ravel()
+        lbls = [f"Effect {i + 1}" for i in range(eff.size)] if labels is None else list(labels)
+    if eff.size == 0 or not np.isfinite(eff).all():
+        raise ValueError("forest plot requires non-empty finite effect sizes.")
+    if err.shape != eff.shape:
+        raise ValueError("ci must match effect size length.")
+    y_pos = np.arange(eff.size, dtype=float)
+    ax.axvline(0.0, color="0.6", lw=0.7, ls="--", zorder=1)
+    ax.errorbar(eff, y_pos, xerr=err, fmt="o", color=active.colors[0], ms=4, lw=1.1, capsize=2.5, zorder=3)
+    ax.set_yticks(y_pos, [str(s) for s in lbls])
+    ax.set_xlabel("Effect size", fontproperties=house_font(legacy=is_legacy))
+    return ax
+
+
+def plot_grammar(
+    data: Any,
+    *,
+    x: str | None = None,
+    y: str | None = None,
+    hue: str | None = None,
+    geom: str = "point",
+    ax: Axes | None = None,
+    style: str | Style | None = None,
+) -> Axes:
+    """Draw a lightweight grammar-of-graphics layer (point, line, bar, box) on one Axes.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame | Mapping[str, array-like]
+        Tabular dataset.
+    x, y : str | None, optional
+        Column names mapped to x and y aesthetics.
+    hue : str | None, optional
+        Optional grouping column mapped to color.
+    geom : {'point', 'line', 'bar', 'box'}, default 'point'
+        Geometric layer to draw.
+    ax : matplotlib.axes.Axes | None, optional
+        Target Axes; created automatically if None.
+    style : str | Style | None, optional
+        Per-call brainplot style override.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        The Axes containing the grammar layer.
+    """
+    valid_geoms = ("point", "line", "bar", "box")
+    if geom not in valid_geoms:
+        raise ValueError(f"geom must be one of {valid_geoms}; got {geom!r}.")
+    df = normalize_dataframe(data, name="grammar data")
+    cols = list(df.columns)
+    xc = x or cols[0]
+    yc = y or (cols[1] if len(cols) > 1 else cols[0])
+    for col in (xc, yc, *([hue] if hue else [])):
+        if col not in df.columns:
+            raise ValueError(f"Column {col!r} not found in grammar data; available: {cols}.")
+
+    if geom in ("bar", "box") and hue is None:
+        return plot_behavior(df, x=xc, y=yc, kind=geom, ax=ax, style=style)
+
+    ax = new_ax(ax, mode="erp", style=style)
+    groups = list(dict.fromkeys(df[hue])) if hue else [None]
+    active = apply_style(ax, style, n_series=len(groups))
+    is_legacy = active.name == "legacy"
+
+    for i, g in enumerate(groups):
+        sub = df if g is None else df.loc[df[hue] == g]
+        col = active.colors[i % len(active.colors)]
+        lbl = str(g) if g is not None else None
+        if geom == "point":
+            ax.scatter(sub[xc], sub[yc], s=16, color=col, alpha=0.8, lw=0, label=lbl)
+        elif geom == "line":
+            ax.plot(sub[xc], sub[yc], color=col, lw=1.2, marker="o", ms=3, label=lbl)
+        else:
+            ax.bar(sub[xc].astype(str), sub[yc], color=col, alpha=0.75, label=lbl)
+
+    ax.set_xlabel(str(xc), fontproperties=house_font(legacy=is_legacy))
+    ax.set_ylabel(str(yc), fontproperties=house_font(legacy=is_legacy))
+    if hue is not None:
+        ax.legend(frameon=False, fontsize=STYLE["legend.fontsize"], loc="best")
+    return ax
+
+
+def plot_source(
+    data: Any,
+    *,
+    times: Any = None,
+    labels: Sequence[str] | None = None,
+    kind: str = "timecourse",
+    time_unit: str = "ms",
+    ax: Axes | None = None,
+    style: str | Style | None = None,
+) -> Axes:
+    """Draw a 2-D source-space activation time course or envelope on one Axes.
+
+    Accepts ``mne.SourceEstimate`` or 1-D/2-D arrays without requiring ``pyvista``.
+    If ``kind='3d'`` is requested, ``pyvista`` is imported lazily.
+
+    Parameters
+    ----------
+    data : mne.SourceEstimate | array-like
+        Source estimate or array of shape ``(n_times,)`` or ``(n_sources, n_times)``.
+    times : array-like of float | None, optional
+        Strictly increasing sample times in seconds (required for arrays).
+    labels : sequence of str | None, optional
+        Optional labels when plotting individual ROI traces.
+    kind : {'timecourse', 'envelope', '3d'}, default 'timecourse'
+        ``'timecourse'`` draws up to 6 ROI traces (or mean ± SD when many vertices);
+        ``'envelope'`` draws the mean and min/max envelope across vertices.
+    time_unit : {'ms', 's'}, default 'ms'
+        Display unit for time ticks.
+    ax : matplotlib.axes.Axes | None, optional
+        Target Axes; created automatically if None.
+    style : str | Style | None, optional
+        Per-call brainplot style override.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        The Axes containing the source time course.
+    """
+    if kind == "3d":
+        try:
+            import pyvista  # noqa: F401
+        except ModuleNotFoundError as exc:
+            raise ImportError("3-D cortical surface plotting requires pyvista (install brainplot[source]).") from exc
+        raise ValueError("For full 3-D fsaverage source rendering, pass a declarative spec dict to bp.source(spec).")
+    if kind not in ("timecourse", "envelope"):
+        raise ValueError("kind must be 'timecourse', 'envelope', or '3d'.")
+
+    check_time_unit(time_unit)
+    mat, t_sec = extract_source_data(data, times=times)
+    ax = new_ax(ax, mode="erp", style=style)
+    n_series = min(mat.shape[0], 6) if kind == "timecourse" and mat.shape[0] <= 6 else 1
+    active = apply_style(ax, style, n_series=n_series)
+    is_legacy = active.name == "legacy"
+
+    if kind == "envelope" or mat.shape[0] > 6:
+        mean = mat.mean(axis=0)
+        lo, hi = mat.min(axis=0), mat.max(axis=0)
+        col = active.colors[0]
+        ax.fill_between(t_sec, lo, hi, color=col, alpha=0.18, lw=0, label="Min–Max")
+        ax.plot(t_sec, mean, color=col, lw=1.2, label="Mean")
+        ax.legend(frameon=False, fontsize=STYLE["legend.fontsize"], loc="upper right")
+    else:
+        for i in range(mat.shape[0]):
+            col = active.colors[i % len(active.colors)]
+            lbl = (
+                labels[i] if labels is not None and i < len(labels) else (f"ROI {i + 1}" if mat.shape[0] > 1 else None)
+            )
+            ax.plot(t_sec, mat[i], color=col, lw=1.1, label=lbl)
+        if mat.shape[0] > 1 or labels is not None:
+            ax.legend(frameon=False, fontsize=STYLE["legend.fontsize"], loc="upper right")
+
+    if t_sec[0] <= 0.0 <= t_sec[-1]:
+        ax.axvline(0.0, color="0.65", lw=0.6, ls="--", zorder=1)
+    time_axis(ax, t_sec, time_unit, mode="waveform", legacy=is_legacy)
+    ax.set_ylabel("Source amplitude", fontproperties=house_font(legacy=is_legacy))
+    return ax
+
+
+def plot_neuro_map(
+    data: Any,
+    *,
+    axis: int = 2,
+    slice_index: int | None = None,
+    threshold: float | None = None,
+    cmap: str | Any | None = None,
+    vlim: tuple[float, float] | None = None,
+    ax: Axes | None = None,
+    cax: Axes | None = None,
+    style: str | Style | None = None,
+) -> Axes:
+    """Draw a 2-D neuroimaging slice from a 2-D/3-D NumPy array or NIfTI image on one Axes.
+
+    Parameters
+    ----------
+    data : array-like | nibabel.Nifti1Image
+        2-D slice ``(H, W)``, 3-D volume ``(X, Y, Z)``, or NIfTI image with ``get_fdata()``.
+    axis : {0, 1, 2}, default 2
+        Slice axis when *data* is a 3-D volume (0=sagittal, 1=coronal, 2=axial).
+    slice_index : int | None, optional
+        Slice index along *axis* (defaults to the mid-slice).
+    threshold : float | None, optional
+        Optional absolute threshold masking sub-threshold voxels.
+    cmap : str | Colormap | None, optional
+        Colormap override.
+    vlim : tuple[float, float] | None, optional
+        Explicit color limits ``(vmin, vmax)``.
+    ax, cax : matplotlib.axes.Axes | None, optional
+        Target plotting Axes and optional colorbar Axes in the same Figure.
+    style : str | Style | None, optional
+        Per-call brainplot style override.
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        The Axes containing the slice map.
+    """
+    raw = data.get_fdata() if hasattr(data, "get_fdata") else data
+    arr = np.asarray(raw, dtype=float)
+    if arr.ndim == 3:
+        if axis not in (0, 1, 2):
+            raise ValueError("axis must be 0, 1, or 2 for 3-D volume input.")
+        idx = arr.shape[axis] // 2 if slice_index is None else int(slice_index)
+        if not 0 <= idx < arr.shape[axis]:
+            raise ValueError(f"slice_index {idx} is out of bounds for axis {axis} with size {arr.shape[axis]}.")
+        slc = np.take(arr, idx, axis=axis)
+    elif arr.ndim == 2:
+        slc = arr
+    else:
+        raise ValueError(f"neuro_map data must be 2-D or 3-D; got shape {arr.shape}.")
+    if not np.isfinite(slc).any():
+        raise ValueError("neuro_map slice contains no finite values.")
+
+    if vlim is None:
+        finite = slc[np.isfinite(slc)]
+        if finite.min() >= 0:
+            lo, hi = 0.0, float(finite.max()) or 1.0
+            default_cmap = "magma"
+        else:
+            peak = float(np.max(np.abs(finite))) or 1.0
+            lo, hi = -peak, peak
+            default_cmap = ERP_CMAP
+    else:
+        lo, hi = map(float, vlim)
+        if not np.isfinite([lo, hi]).all() or lo >= hi:
+            raise ValueError("vlim must be a pair of finite increasing limits.")
+        default_cmap = ERP_CMAP if lo < 0 < hi else "magma"
+
+    shown = np.ma.masked_where(np.abs(slc) < float(threshold), slc) if threshold is not None else slc
+    ax = new_ax(ax, mode="tfr", style=style)
+    _validate_cax(ax, cax)
+    apply_style(ax, style)
+    im = ax.imshow(
+        shown.T, origin="lower", cmap=default_cmap if cmap is None else cmap, vmin=lo, vmax=hi, aspect="equal"
+    )
+    ax.set_xticks([])
+    ax.set_yticks([])
+    for side in ("left", "bottom", "top", "right"):
+        ax.spines[side].set_visible(False)
+    if cax is not None:
+        bar = ax.figure.colorbar(im, cax=cax)
+        style_colorbar(bar, vlim=(lo, hi), label="Intensity")
+    return ax

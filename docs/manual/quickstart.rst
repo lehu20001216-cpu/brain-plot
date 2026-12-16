@@ -4,52 +4,50 @@ Quickstart
 Install from the repository root with ``python -m pip install -e .`` using the
 same environment as your notebook kernel.
 
-Create and save an ERP figure
------------------------------
+Direct MNE-style plotting with ``Display``
+------------------------------------------
 
-Pass a NumPy array or an MNE object directly. This example creates a synthetic
-waveform without downloading EEG recordings:
+Pass an MNE object (``Evoked``, ``Epochs``, ``AverageTFR``, ``Spectrum``,
+``SourceEstimate``), NumPy array, or ``pandas.DataFrame`` directly to top-level
+functions. They render in-process and return a lightweight :class:`brainplot.Display`
+object supporting fluent chaining and multi-format export:
 
 .. code-block:: python
 
    import numpy as np
-   import matplotlib.pyplot as plt
    import brainplot as bp
 
    times = np.linspace(-0.2, 0.6, 201)  # seconds
-   erp_uv = 4 * np.exp(-0.5 * ((times - 0.32) / 0.065) ** 2)
+   erp_uv = 4.0 * np.exp(-0.5 * ((times - 0.32) / 0.065) ** 2)
 
-   fig, ax = plt.subplots(figsize=(6, 2.7), layout="constrained")
-   bp.plot_erp_waveform(
-       erp_uv, times=times, unit="uV", ax=ax,
-       windows=[(0.25, 0.40, "P3")],
-   )
-   ax.set_title("Synthetic P3")
-   fig.savefig("synthetic-p3.png", dpi=300)
+   with bp.theme("nature", palette="contrast"):
+       disp = bp.erp(erp_uv, times=times, unit="uV")
+       disp.add_window(0.25, 0.40, label="P3").caption("Synthetic P3 response")
+       disp.save("synthetic-p3.png", dpi=600)
+
+Axes-level composition (``ax=``)
+--------------------------------
+
+Every modality also provides an Axes-level primitive (``bp.plot_*``) that draws
+into an existing Matplotlib ``Axes`` without mutating global ``rcParams``:
+
+.. code-block:: python
+
+   import matplotlib.pyplot as plt
+   import brainplot as bp
+
+   fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.2, 2.7), layout="constrained")
+   bp.plot_erp_waveform(erp_uv, times=times, unit="uV", ax=ax1, windows=[(0.25, 0.40, "P3")])
+   bp.plot_psd(np.linspace(1, 40, 80), np.exp(-np.linspace(1, 40, 80) / 10), bands=True, ax=ax2)
 
 Units, axes, and inputs
 -----------------------
 
-* Pass **seconds**, not milliseconds: 300 ms is ``0.300``. This includes time
-  vectors, topomap centers, and time-window widths. Tick labels are in
-  milliseconds by default; ``time_unit="s"`` changes the time-series display
-  to seconds. The plotted coordinates stay in seconds. An ERP trace that
-  spans zero uses the spec's cross-axis convention.
-* Pass ``unit="uV"`` if your EEG arrays are already in microvolts. MNE EEG
-  objects provide seconds and volts; do not pass an overriding time vector.
-  No resampling or preprocessing is performed.
-* Use ``ax=`` for an existing panel. The functions return the target Axes,
-  except ``plot_topomap_row``, which accepts ``axes=`` and returns a Figure.
-  For topomap rows, TFR maps and cluster rasters, pass a separate ``cax=`` if
-  you want a colorbar. The plotters do not change the global Matplotlib
-  backend or rcParams.
-* Power and ITC values must be computed before calling ``plot_tfr``. Likewise,
-  a cluster raster visualizes existing statistics and an optional supplied
-  Boolean mask; it does not determine significance.
-
-Pick an example
----------------
-
-Start with the :doc:`synthetic examples <gallery/index>` for all seven plotters.
-For complete figures from JSON or a dict, see
-:doc:`the high-level spec interface <high_level>`.
+* Pass **seconds**, not milliseconds: 300 ms is ``0.300``. Tick labels are in
+  milliseconds by default; ``time_unit="s"`` switches display labels to seconds.
+* Pass ``unit="uV"`` when supplying EEG NumPy arrays. MNE objects already use
+  SI volts and seconds.
+* Use ``with bp.theme("nature", palette="contrast"):`` to isolate brainplot
+  style and palette overrides without touching ``matplotlib.rcParams``.
+* For complete publication figures from a JSON spec or spec ``dict``, see
+  :doc:`the high-level spec interface <high_level>`.

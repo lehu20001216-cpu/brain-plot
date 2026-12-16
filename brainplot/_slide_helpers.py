@@ -219,12 +219,12 @@ def segment(x, centers, sfreq, min_ms, sensitive, *, shortest_first=True):
 
 
 def topomap(
-    ax,
-    vec,
-    info,
-    sphere,
-    vmax,
-    colour,
+    ax_or_data,
+    vec=None,
+    info=None,
+    sphere=None,
+    vmax=None,
+    colour=None,
     label="",
     sub="",
     cmap="RdBu_r",
@@ -232,9 +232,36 @@ def topomap(
     sub_pt=5.5,
     frame_lw=0.6,
     legacy=False,
+    **kwargs,
 ):
-    """One template map in the house style on an existing axes: cubic, head extrapolation, common sphere,
-    shared ±vmax, no electrode marks. In v4: thin neutral frame (0.6 pt) + state-colored accent bar under label."""
+    """Draw a scalp topography (polymorphic MNE-style entry point and slide helper).
+
+    Dual-mode dispatch:
+    - **Slide-helper mode** (first argument is a ``matplotlib.axes.Axes``):
+      ``topomap(ax, vec, info, sphere, vmax, colour, label="", sub="", ...)``
+      draws one framed template map on ``ax`` and returns ``ax``.
+    - **MNE-style direct mode** (first argument is ``mne.Evoked`` or an array):
+      draws a single topomap (via :func:`plot_topomap`) or a row of topomaps
+      (when ``times=...`` is passed, via :func:`plot_topomap_row`) in-process
+      and returns a :class:`brainplot.Display`.
+    """
+    from matplotlib.axes import Axes
+
+    if not isinstance(ax_or_data, Axes):
+        from ._display import Display
+        from ._render.topomap import plot_topomap, plot_topomap_row
+
+        if info is not None and "info" not in kwargs:
+            kwargs["info"] = info
+        if cmap != "RdBu_r" and "cmap" not in kwargs:
+            kwargs["cmap"] = cmap
+        if "times" in kwargs and kwargs["times"] is not None:
+            fig = plot_topomap_row(ax_or_data, **kwargs)
+            return Display(fig, list(fig.axes), kind="topomap")
+        target_ax = plot_topomap(ax_or_data, **kwargs)
+        return Display(target_ax.figure, target_ax, kind="topomap")
+
+    ax = ax_or_data
     from matplotlib.patches import FancyBboxPatch, Rectangle
     from mne.viz import plot_topomap
 

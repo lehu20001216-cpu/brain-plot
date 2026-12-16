@@ -51,9 +51,10 @@ def _pdf_gallery_images(app, doctree, docname):
     # Embed at true printed physical width (89 mm single column / 183 mm double column).
     if app.builder.name != "rinoh":
         return
+    wide_keys = ("plot_03_", "plot_08_", "plot_09_", "plot_10_", "plot_11_", "plot_12_", "plot_13_")
     for node in list(doctree.findall(imgsgnode)):
         uri = str(Path(app.srcdir) / node["uri"].lstrip("/"))
-        wide = any(k in node["uri"] for k in ("plot_03_", "plot_08_"))
+        wide = any(k in node["uri"] for k in wide_keys)
         width = "183mm" if wide else "89mm"
         node.replace_self(nodes.image(uri=uri, alt=node["alt"], width=width, align="center", candidates={"*": uri}))
 
@@ -61,9 +62,9 @@ def _pdf_gallery_images(app, doctree, docname):
 def _pdf_docstrings(app, what, name, obj, options, lines):
     # The PDF's bundled fonts do not cover CJK. The English unit reminder
     # already precedes this duplicate; keep the bilingual form in help/HTML.
-    if app.builder.name == "rinoh" and name.startswith("brainplot.plot_"):
+    if app.builder.name == "rinoh" and name.startswith("brainplot."):
         for i, line in enumerate(lines):
-            lines[i] = line.replace(" (times 单位为秒)", "")
+            lines[i] = line.replace(" (times 单位为秒)", "").replace("times 单位为秒", "times in seconds")
 
 
 def setup(app):

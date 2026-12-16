@@ -26,15 +26,20 @@ spec file's folder. For a dict, relative paths are based on your current working
 directory. The example paths are placeholders for a matching dataset and spec.
 Do not convert existing fields such as ``tmin_ms`` or ``tmax_ms`` to seconds.
 
-Existing entry points:
+Existing declarative entry points:
 
 * ``bp.erp(spec)``, ``bp.erp_explore(spec)``, ``bp.microstate(spec)``,
   ``bp.tfr(spec)``, ``bp.cluster(spec)``, ``bp.source(spec)``,
-  ``bp.behavior(spec)``, ``bp.erp_image(spec)`` and ``bp.compose(spec)``
-  write figures and return a list of absolute PNG paths. In notebooks they
-  can also show the images inline: use ``show=False`` to suppress the preview.
+  ``bp.behavior(spec)``, ``bp.erp_image(spec)``, ``bp.psd(spec)``,
+  ``bp.mvpa(spec)``, ``bp.conn(spec)``, ``bp.distribution(spec)``,
+  ``bp.grammar(spec)``, ``bp.neuro_map(spec)``, ``bp.sequence(spec)``,
+  ``bp.stats(spec)``, and ``bp.compose(spec)``
+  write publication figures and return a list of absolute PNG paths. In notebooks
+  they can also show the images inline: use ``show=False`` to suppress the preview.
 * ``bp.inspect(path)`` describes existing data and returns a dict.
   ``bp.erp_windows(spec)`` returns a list of candidate-window dicts.
+  ``bp.check_env()`` reports package versions and fonts; ``bp.scripts_dir()``
+  returns the bundled CLI scripts directory.
 * The wrappers run the existing scripts in a separate Python process and raise
   ``bp.BrainPlotError`` on routine input or rendering failures. The CLI remains
   available, for example ``python brain-plot/erp_plot.py plot spec.json``.
