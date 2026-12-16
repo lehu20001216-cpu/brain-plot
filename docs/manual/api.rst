@@ -143,3 +143,34 @@ Domain namespaces
    :align: center
 
 .. autofunction:: brainplot.behavior.plot
+
+Plugin registry & PPT presentation mode
+---------------------------------------
+
+``bp.plugins`` — Unified plot plugin registry & composite figures
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. autoclass:: brainplot.plugins.PlotPlugin
+.. autoclass:: brainplot.plugins.PluginDataSpec
+.. autoclass:: brainplot.plugins.PluginQARule
+.. autofunction:: brainplot.plugins.register_plugin
+.. autofunction:: brainplot.plugins.unregister_plugin
+.. autofunction:: brainplot.plugins.get_plugin
+.. autofunction:: brainplot.plugins.list_plugins
+.. autofunction:: brainplot.plugins.match_plugins
+.. autofunction:: brainplot.plugins.render_plugin
+.. autofunction:: brainplot.plugins.run_plugin_qa_checks
+
+``bp.ppt`` — Free-aspect PPT presentation mode
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. autoclass:: brainplot.ppt.PPTLayout
+.. autofunction:: brainplot.ppt.resolve_ppt_size
+.. autofunction:: brainplot.ppt.compute_ppt_layout
+.. autofunction:: brainplot.ppt.resolve_ppt_ink
+.. autofunction:: brainplot.ppt.ppt_context
+.. autofunction:: brainplot.ppt.apply_ppt_figure
+.. autofunction:: brainplot.ppt.declutter_axes
+.. autofunction:: brainplot.ppt.lock_topomap_aspect
+.. autofunction:: brainplot.ppt.save_ppt_figure
+
