@@ -219,12 +219,12 @@ def segment(x, centers, sfreq, min_ms, sensitive, *, shortest_first=True):
 
 
 def topomap(
-    ax,
-    vec,
-    info,
-    sphere,
-    vmax,
-    colour,
+    ax_or_data,
+    vec=None,
+    info=None,
+    sphere=None,
+    vmax=None,
+    colour=None,
     label="",
     sub="",
     cmap="RdBu_r",
@@ -232,9 +232,87 @@ def topomap(
     sub_pt=5.5,
     frame_lw=0.6,
     legacy=False,
+    **kwargs,
 ):
-    """One template map in the house style on an existing axes: cubic, head extrapolation, common sphere,
-    shared ±vmax, no electrode marks. In v4: thin neutral frame (0.6 pt) + state-colored accent bar under label."""
+    """Draw a scalp topography (polymorphic MNE-style entry point and slide helper).
+
+    Dual-mode dispatch:
+    - **Slide-helper mode** (first argument is a ``matplotlib.axes.Axes``):
+      ``topomap(ax, vec, info, sphere, vmax, colour, label="", sub="", ...)``
+      draws one framed template map on ``ax`` and returns ``ax``.
+    - **MNE-style direct mode** (first argument is ``mne.Evoked`` or an array):
+      draws a single topomap (via :func:`plot_topomap`) or a row of topomaps
+      (when ``times=...`` is passed, via :func:`plot_topomap_row`) in-process
+      and returns a :class:`brainplot.Display`.
+    """
+    from matplotlib.axes import Axes
+
+    if not isinstance(ax_or_data, Axes):
+        import mne
+
+        from ._display import Display
+        from ._render.topomap import plot_topomap, plot_topomap_row
+
+        unsupported = []
+        if colour is not None:
+            unsupported.append("colour")
+        if sub not in ("", None):
+            unsupported.append("sub")
+        if legacy:
+            unsupported.append("legacy")
+        if sphere is not None:
+            unsupported.append("sphere")
+        if label not in ("", None):
+            unsupported.append("label")
+        if label_pt != 7.0:
+            unsupported.append("label_pt")
+        if sub_pt != 5.5:
+            unsupported.append("sub_pt")
+        if frame_lw != 0.6:
+            unsupported.append("frame_lw")
+        if unsupported:
+            args_str = ", ".join(repr(name) for name in unsupported)
+            raise TypeError(
+                f"Slide-helper-only argument(s) {args_str} are not supported in direct topomap() mode; "
+                "pass a matplotlib Axes as the first argument to use slide-helper mode."
+            )
+
+        if vec is not None:
+            if isinstance(vec, mne.Info):
+                if info is not None or "info" in kwargs:
+                    raise TypeError("Cannot specify 'info' both positionally and by keyword in topomap().")
+                kwargs["info"] = vec
+            elif isinstance(vec, (int, float, np.integer, np.floating)) and not isinstance(vec, (bool, np.bool_)):
+                if "time" in kwargs:
+                    raise TypeError("Cannot specify 'time' both positionally and by keyword in topomap().")
+                kwargs["time"] = float(vec)
+            else:
+                raise TypeError(
+                    f"Unexpected second positional argument {vec!r} in direct topomap(); "
+                    "pass an mne.Info (for array data) or a scalar time in seconds (for Evoked)."
+                )
+
+        if info is not None and "info" not in kwargs:
+            kwargs["info"] = info
+        if vmax is not None:
+            if "vlim" in kwargs and kwargs["vlim"] is not None:
+                raise ValueError("Cannot specify both 'vmax' and 'vlim'")
+            if isinstance(vmax, (bool, np.bool_)):
+                raise TypeError("vmax must be a real number.")
+            v = float(vmax)
+            kwargs["vlim"] = (-v, v)
+        if cmap != "RdBu_r" and "cmap" not in kwargs:
+            kwargs["cmap"] = cmap
+        if "times" in kwargs and kwargs["times"] is not None:
+            if "time" in kwargs and kwargs["time"] is not None:
+                raise ValueError("Cannot specify both 'time' and 'times'")
+            kwargs.pop("time", None)
+            fig = plot_topomap_row(ax_or_data, **kwargs)
+            return Display(fig, list(fig.axes), kind="topomap")
+        target_ax = plot_topomap(ax_or_data, **kwargs)
+        return Display(target_ax.figure, target_ax, kind="topomap")
+
+    ax = ax_or_data
     from matplotlib.patches import FancyBboxPatch, Rectangle
     from mne.viz import plot_topomap
 

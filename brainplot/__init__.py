@@ -1,19 +1,24 @@
-"""brainplot: import the brain-plot figure scripts like a library.
+"""brainplot: publication-ready EEG/neuroscience plotting library.
 
-    import brainplot as bp
+Supports two seamless workflows with one house style:
 
-    bp.erp("specs/p3_combo.json")            # ERP waveforms + topographies
-    bp.microstate(spec_dict)                 # templates + butterfly/GFP + segmentation
-    bp.tfr(...), bp.cluster(...), bp.source(...), bp.behavior(...), bp.erp_image(...), bp.compose(...)
+1. **Direct in-process MNE-style Python API** — pass ``mne.Evoked``, ``mne.Epochs``,
+   ``mne.time_frequency.AverageTFR``, ``mne.time_frequency.Spectrum``, ``numpy.ndarray``,
+   ``pandas.DataFrame``, or a condition dict to render in-process and receive a
+   lightweight :class:`Display` handle (no subprocess overhead)::
 
-Each high-level spec function takes the same JSON spec as the matching command-line script
-(``python brain-plot/erp_plot.py plot spec.json``), either as a path to the JSON file or as a dict.
-It writes the usual PNG/SVG + ``_caption.md`` + ``_run.json`` files, shows the PNGs inline when called
-from Jupyter / VS Code notebooks, and returns the list of PNG paths it wrote.
+       import brainplot as bp
 
-Spec calls run in an isolated Python subprocess: the notebook's backend,
-existing figures and style are not touched. Routine failures raise BrainPlotError.
-The in-memory slide helpers don't import the plotting scripts or use pyplot.
+       disp = bp.erp(evoked, picks=["Cz", "Pz"])
+       disp.add_window(0.25, 0.40, label="P3").caption("Grand-average P3").save("p3.png")
+
+2. **Declarative publication spec mode** — pass a JSON spec path or spec ``dict`` to
+   run the full isolated publication pipeline (QA, provenance, multi-format export)::
+
+       pngs = bp.erp("specs/p3_combo.json")
+
+Axes-level primitives (``bp.plot_*``) accept ``ax=`` for custom multi-panel Matplotlib
+layouts without mutating global ``matplotlib.rcParams``.
 """
 
 from __future__ import annotations
@@ -27,14 +32,17 @@ import sys
 import tempfile
 from functools import wraps
 from pathlib import Path
-from typing import Union
+from typing import Any, Union
 
+from ._adapters import extract_spectrum, is_spec_input
+from ._display import Display
 from ._style import active_style_context, house_context, set_style, theme
 
 __version__ = "4.0.0"
 
 __all__ = [
     "BrainPlotError",
+    "Display",
     "erp",
     "erp_explore",
     "erp_windows",
@@ -70,6 +78,15 @@ __all__ = [
     "plot_psd_topomap",
     "plot_mvpa_timecourse",
     "plot_mvpa_generalization",
+    "plot_erp_image",
+    "plot_behavior",
+    "plot_conn",
+    "plot_distribution",
+    "plot_sequence",
+    "plot_stats",
+    "plot_grammar",
+    "plot_source",
+    "plot_neuro_map",
     "STATE_COLOURS",
     "TOPO",
     "common_sphere",
@@ -91,7 +108,6 @@ _SLIDE_EXPORTS = {
     "shared_vmax",
 }
 
-
 _RENDER_EXPORTS = {
     "plot_erp_waveform": "waveform",
     "plot_topomap": "topomap",
@@ -104,10 +120,19 @@ _RENDER_EXPORTS = {
     "plot_psd_topomap": "spectral",
     "plot_mvpa_timecourse": "decoding",
     "plot_mvpa_generalization": "decoding",
+    "plot_erp_image": "modalities",
+    "plot_behavior": "modalities",
+    "plot_conn": "modalities",
+    "plot_distribution": "modalities",
+    "plot_sequence": "modalities",
+    "plot_stats": "modalities",
+    "plot_grammar": "modalities",
+    "plot_source": "modalities",
+    "plot_neuro_map": "modalities",
 }
 
 
-def __getattr__(name):
+def __getattr__(name: str) -> Any:
     module_name = _RENDER_EXPORTS.get(name)
     if name in _SLIDE_EXPORTS:
         from . import _slide_helpers
@@ -124,7 +149,7 @@ def __getattr__(name):
     return value
 
 
-def __dir__():
+def __dir__() -> list[str]:
     return sorted(set(globals()) | set(__all__))
 
 
@@ -141,7 +166,13 @@ class BrainPlotError(RuntimeError):
 
 # ---------- locating and importing the scripts ----------
 def scripts_dir() -> Path:
-    """Folder holding the brain-plot scripts (``brain-plot/`` in the repository)."""
+    """Return the folder holding the brain-plot CLI scripts (``brain-plot/`` in the repository).
+
+    Returns
+    -------
+    Path
+        Absolute path to the directory containing ``erp_plot.py`` and companion scripts.
+    """
     try:
         spec = importlib.util.find_spec("brainplot._scripts")
     except ImportError:
@@ -157,7 +188,7 @@ def scripts_dir() -> Path:
 
 
 def _public(func):
-    """Normalize routine errors without intercepting a user interrupt."""
+    """Normalize routine errors in declarative spec calls without intercepting KeyboardInterrupt."""
 
     @wraps(func)
     def checked(*args, **kwargs):
@@ -171,13 +202,13 @@ def _public(func):
     return checked
 
 
-def _encode(obj):
+def _encode(obj: Any) -> str:
     if isinstance(obj, os.PathLike):
         return os.fsdecode(obj)
     raise TypeError(f"expected a JSON-compatible spec, got {type(obj).__name__}")
 
 
-def _worker(operation, spec=None, **options):
+def _worker(operation: str, spec: Any = None, **options: Any) -> Any:
     if spec is not None and not isinstance(spec, (dict, str, os.PathLike)):
         raise BrainPlotError("spec must be a JSON path or a dict")
     request = {
@@ -255,7 +286,6 @@ def _show(pngs: list[Path], show: Show) -> None:
 
     width = SHOW_WIDTH if show is True else int(show)
     for p in pngs:
-        # a 2x-width preview keeps it sharp on HiDPI screens without embedding the 600 dpi file in the notebook
         with PILImage.open(p) as im:
             if im.width > 2 * width:
                 im = im.resize((2 * width, round(im.height * 2 * width / im.width)), PILImage.LANCZOS)
@@ -264,7 +294,8 @@ def _show(pngs: list[Path], show: Show) -> None:
         display(Image(data=buf.getvalue(), format="png", width=width))
 
 
-def _plot(operation: str, spec: Spec, show: Show, **options) -> list[Path]:
+@_public
+def _plot(operation: str, spec: Spec, show: Show, **options: Any) -> list[Path]:
     if not isinstance(show, (bool, int)) or (type(show) is int and show <= 0):
         raise ValueError("show must be a bool or a positive integer width")
     if spec is None:
@@ -274,161 +305,517 @@ def _plot(operation: str, spec: Spec, show: Show, **options) -> list[Path]:
     return pngs
 
 
-# ---------- public API ----------
-@_public
-def erp(spec: Spec, show: Show = True) -> list[Path]:
-    """ERP figures: waveforms + scalp topographies (``erp_plot.py plot``).
+def _wrap_display(ax_or_fig: Any, *, kind: str) -> Display:
+    from matplotlib.figure import Figure
+
+    if isinstance(ax_or_fig, Figure):
+        return Display(ax_or_fig, list(ax_or_fig.axes), kind=kind)
+    return Display(ax_or_fig.figure, ax_or_fig, kind=kind)
+
+
+# ---------- public API (polymorphic MNE-style direct + declarative spec) ----------
+def erp(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    """Plot ERP waveforms (polymorphic direct MNE/array API and declarative spec pipeline).
 
     Parameters
     ----------
-    spec : str | Path | dict
-        Path to a spec JSON or the spec as a dict. Keys as in ``brain-plot/references/spec.md``
-        (``data``, ``conditions``, ``components``, ``kind`` = "combo" | "topo" | "erp", ``layout``, ...).
-        Relative ``data`` paths: relative to the JSON file, or to the working directory for a dict.
-    show : bool | int
-        Show the PNGs inline in a notebook (an int sets the display width in pixels).
+    spec_or_data : mne.Evoked | mne.BaseEpochs | Mapping | array-like | str | Path | dict
+        - **Direct in-process mode**: Pass an ``mne.Evoked``, ``mne.BaseEpochs``,
+          ``dict[str, Evoked | list[Evoked]]``, or NumPy array to render in-process
+          via :func:`plot_erp_waveform` and return a :class:`Display`.
+        - **Declarative publication mode**: Pass a JSON spec path or spec ``dict``
+          to run ``erp_plot.py plot`` in an isolated subprocess and return PNG paths.
+    show : bool | int, default True
+        In declarative mode, display PNGs inline in Jupyter (an ``int`` sets width in px).
+    **kwargs
+        Forwarded to :func:`plot_erp_waveform` in direct mode (e.g. ``picks``, ``times``,
+        ``unit``, ``band``, ``windows``, ``polarity``, ``ax``, ``style``).
 
     Returns
     -------
-    list of Path
-        The PNG files written (SVG, ``_caption.md`` and ``_run.json`` sit next to each).
+    Display | list[Path]
+        :class:`Display` in direct in-process mode; ``list[Path]`` of PNGs in spec mode.
 
     Examples
     --------
+    >>> import numpy as np
     >>> import brainplot as bp
-    >>> bp.erp({"data": "derivatives/epochs", "conditions": {"go": "Go", "nogo": "NoGo"},
-    ...         "components": [{"name": "N2", "tmin_ms": 200, "tmax_ms": 300, "channels": ["FCz", "Cz"]}]})
+    >>> t = np.linspace(-0.2, 0.6, 81)
+    >>> disp = bp.erp(np.sin(2 * np.pi * 2 * t), times=t, unit="uV")
     """
-    return _plot("erp", spec, show)
+    if is_spec_input(spec_or_data):
+        return _plot("erp", spec_or_data, show)
+    ax = __getattr__("plot_erp_waveform")(spec_or_data, **kwargs)
+    return _wrap_display(ax, kind="erp")
 
 
 @_public
 def erp_explore(spec: Spec, show: Show = True) -> list[Path]:
-    """Overview before windows are chosen: 3 x 3 channel waveform grid and condition x component maps
-    (``erp_plot.py explore``). Same spec as :func:`erp`. Returns the PNG paths."""
+    """Overview before windows are chosen: 3 x 3 channel waveform grid and condition x component maps.
+
+    Parameters
+    ----------
+    spec : str | Path | dict
+        Path to a spec JSON or spec dictionary (same schema as :func:`erp`).
+    show : bool | int, default True
+        Show the rendered PNGs inline in notebooks.
+
+    Returns
+    -------
+    list[Path]
+        Paths to the rendered PNG files.
+    """
     return _plot("erp_explore", spec, show)
 
 
 @_public
-def erp_windows(spec: Spec) -> list[dict]:
-    """Heuristic candidate component windows (``erp_plot.py windows``); prints the report and returns the
-    candidates as a list of dicts. Suggestions only: you choose the final windows."""
+def erp_windows(spec: Spec) -> list[dict[str, Any]]:
+    """Suggest heuristic candidate ERP component windows (``erp_plot.py windows``).
+
+    Parameters
+    ----------
+    spec : str | Path | dict
+        Path to a spec JSON or spec dictionary.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Candidate component windows as dictionaries (suggestions only).
+    """
     if spec is None:
         raise ValueError("spec must be a JSON path or a dict")
     return _worker("erp_windows", spec)
 
 
 @_public
-def inspect(data_dir: str | os.PathLike) -> dict:
-    """Facts about a data folder before writing a spec (``erp_plot.py inspect``): groups and subject counts,
-    conditions and trial counts, channels, montage, time range, sampling rate, baseline, filter, metadata."""
+def inspect(data_dir: str | os.PathLike[str]) -> dict[str, Any]:
+    """Inspect a data folder before writing a spec (``erp_plot.py inspect``).
+
+    Parameters
+    ----------
+    data_dir : str | os.PathLike
+        Directory containing subject ``*-epo.fif``, ``*-ave.fif``, or ``*.set`` files.
+
+    Returns
+    -------
+    dict[str, Any]
+        Summary of groups, subject counts, conditions, channels, montage, and sampling rate.
+    """
     return _worker("inspect", Path(data_dir))
 
 
-@_public
-def microstate(spec: Spec, show: Show = True) -> list[Path]:
-    """Microstate figures from saved templates (``microstate_plot.py plot``).
+def microstate(spec_or_data: Any, show: Show = True, *, kind: str = "gfp", **kwargs: Any) -> Display | list[Path]:
+    """Plot microstate GFP/butterfly traces (direct mode) or full microstate specs (declarative mode).
 
-    ``figure``: "states" (template maps + butterfly/GFP + segmentation ribbon per condition),
-    "by-K" (one template row per K) or "compare" (same-K template rows). Draws only: templates are read,
-    never re-fitted. Spec keys: ``brain-plot/references/microstate.md``. Returns the PNG paths.
+    Parameters
+    ----------
+    spec_or_data : mne.Evoked | mne.BaseEpochs | array-like | str | Path | dict
+        MNE object or array for direct in-process rendering, or JSON spec path/dict.
+    show : bool | int, default True
+        Show PNGs inline in declarative mode.
+    kind : {'gfp', 'butterfly'}, default 'gfp'
+        Direct-mode plot type (ignored in declarative spec mode).
+    **kwargs
+        Forwarded to :func:`plot_gfp` or :func:`plot_butterfly` in direct mode.
+
+    Returns
+    -------
+    Display | list[Path]
+        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
     """
-    return _plot("microstate", spec, show)
+    if is_spec_input(spec_or_data):
+        return _plot("microstate", spec_or_data, show)
+    if kind == "gfp":
+        ax = __getattr__("plot_gfp")(spec_or_data, **kwargs)
+    elif kind == "butterfly":
+        ax = __getattr__("plot_butterfly")(spec_or_data, **kwargs)
+    else:
+        raise ValueError("Direct microstate kind must be 'gfp' or 'butterfly'.")
+    return _wrap_display(ax, kind="microstate")
 
 
-@_public
-def tfr(spec: Spec, show: Show = True) -> list[Path]:
-    """Time-frequency figures: power (dB) or ITC per condition over an ROI (``tfr_plot.py plot``).
-    Spec keys: ``brain-plot/references/tfr.md``. Returns the PNG paths."""
-    return _plot("tfr", spec, show)
+def tfr(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    """Plot time-frequency power or ITC (direct MNE/array mode or declarative spec mode).
+
+    Parameters
+    ----------
+    spec_or_data : mne.time_frequency.AverageTFR | EpochsTFR | array-like | str | Path | dict
+        MNE TFR object or 2-D ``(n_freqs, n_times)`` array for direct mode, or JSON spec path/dict.
+    show : bool | int, default True
+        Show PNGs inline in declarative mode.
+    **kwargs
+        Forwarded to :func:`plot_tfr` in direct mode (e.g. ``times``, ``freqs``, ``unit``, ``ax``).
+
+    Returns
+    -------
+    Display | list[Path]
+        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
+    """
+    if is_spec_input(spec_or_data):
+        return _plot("tfr", spec_or_data, show)
+    ax = __getattr__("plot_tfr")(spec_or_data, **kwargs)
+    return _wrap_display(ax, kind="tfr")
 
 
-@_public
-def cluster(spec: Spec, show: Show = True) -> list[Path]:
-    """Figures of a saved cluster-permutation run (``cluster_plot.py plot``), ``layout`` "columns" or "waves".
-    Computes no statistics. Spec keys: ``brain-plot/references/cluster.md``. Returns the PNG paths."""
-    return _plot("cluster", spec, show)
+def cluster(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    """Plot cluster-permutation statistics (direct raster mode or declarative spec mode).
+
+    Parameters
+    ----------
+    spec_or_data : array-like | str | Path | dict
+        2-D ``(n_channels, n_times)`` statistic matrix for direct mode, or JSON spec path/dict.
+    show : bool | int, default True
+        Show PNGs inline in declarative mode.
+    **kwargs
+        Forwarded to :func:`plot_cluster_raster` in direct mode (``times``, ``channels``, ``sig_mask``, ``ax``).
+
+    Returns
+    -------
+    Display | list[Path]
+        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
+    """
+    if is_spec_input(spec_or_data):
+        return _plot("cluster", spec_or_data, show)
+    ax = __getattr__("plot_cluster_raster")(spec_or_data, **kwargs)
+    return _wrap_display(ax, kind="cluster")
 
 
-@_public
-def source(spec: Spec, show: Show = True, subjects_dir=None, src=None, bem=None, fwd=None) -> list[Path]:
-    """Source maps (dSPM / sLORETA / eLORETA on fsaverage) per window or time point (``source_plot.py plot``).
-    Needs ``pyvista`` (``pip install -e ".[source]"``) and local fsaverage. Precomputed
-    ``src``, ``bem``, and ``fwd`` accept FIF paths or MNE objects (transported through temporary FIF files).
-    To preserve custom orientation, use MNE’s original forward solution; FIF stores that solution. Spec keys: ``brain-plot/references/source.md``. Returns the PNG paths."""
-    return _plot("source", spec, show, subjects_dir=subjects_dir, src=src, bem=bem, fwd=fwd)
+def source(
+    spec_or_data: Any,
+    show: Show = True,
+    subjects_dir: str | os.PathLike[str] | None = None,
+    src: Any = None,
+    bem: Any = None,
+    fwd: Any = None,
+    **kwargs: Any,
+) -> Display | list[Path]:
+    """Plot source-space activations (direct 2-D time-course mode or declarative 3-D fsaverage mode).
+
+    Parameters
+    ----------
+    spec_or_data : mne.SourceEstimate | array-like | str | Path | dict
+        ``SourceEstimate`` or array for direct 2-D in-process rendering (no ``pyvista`` required),
+        or JSON spec path/dict for full 3-D cortical rendering (requires ``brainplot[source]``).
+    show : bool | int, default True
+        Show PNGs inline in declarative mode.
+    subjects_dir : str | os.PathLike | None, optional
+        FreeSurfer subjects directory in declarative mode.
+    src, bem, fwd : Any, optional
+        Precomputed MNE source space, BEM solution, or forward solution (or FIF paths) in declarative mode.
+    **kwargs
+        Forwarded to :func:`plot_source` in direct mode (e.g. ``times``, ``kind``, ``ax``, ``style``).
+
+    Returns
+    -------
+    Display | list[Path]
+        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
+    """
+    if is_spec_input(spec_or_data):
+        return _plot("source", spec_or_data, show, subjects_dir=subjects_dir, src=src, bem=bem, fwd=fwd)
+    ax = __getattr__("plot_source")(spec_or_data, **kwargs)
+    return _wrap_display(ax, kind="source")
 
 
-@_public
-def behavior(spec: Spec, show: Show = True) -> list[Path]:
-    """Behaviour figures from a table (raincloud, box, bar, line, density, correlation)
-    (``behavior_plot.py plot``). Returns the PNG paths."""
-    return _plot("behavior", spec, show)
+def behavior(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    """Plot behavioral data (direct DataFrame/array/dict mode or declarative spec mode).
+
+    Parameters
+    ----------
+    spec_or_data : pandas.DataFrame | Mapping | array-like | str | Path | dict
+        Behavioral dataset for direct in-process rendering, or JSON spec path/dict.
+    show : bool | int, default True
+        Show PNGs inline in declarative mode.
+    **kwargs
+        Forwarded to :func:`plot_behavior` in direct mode (e.g. ``x``, ``y``, ``kind``, ``ax``, ``style``).
+
+    Returns
+    -------
+    Display | list[Path]
+        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
+    """
+    if is_spec_input(spec_or_data):
+        return _plot("behavior", spec_or_data, show)
+    ax = __getattr__("plot_behavior")(spec_or_data, **kwargs)
+    return _wrap_display(ax, kind="behavior")
 
 
-@_public
-def erp_image(spec: Spec, show: Show = True) -> list[Path]:
-    """Single-trial ERP image (trials x time, optional sorting and bottom ERP) (``erp_image_plot.py plot``).
-    Returns the PNG paths."""
-    return _plot("erp_image", spec, show)
+def erp_image(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    """Plot a single-trial ERP image (direct Epochs/array mode or declarative spec mode).
+
+    Parameters
+    ----------
+    spec_or_data : mne.BaseEpochs | array-like | str | Path | dict
+        MNE ``Epochs`` or 2-D ``(n_trials, n_times)`` array for direct mode, or JSON spec path/dict.
+    show : bool | int, default True
+        Show PNGs inline in declarative mode.
+    **kwargs
+        Forwarded to :func:`plot_erp_image` in direct mode (``times``, ``unit``, ``sort_by``, ``sigma``, ``ax``).
+
+    Returns
+    -------
+    Display | list[Path]
+        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
+    """
+    if is_spec_input(spec_or_data):
+        return _plot("erp_image", spec_or_data, show)
+    ax = __getattr__("plot_erp_image")(spec_or_data, **kwargs)
+    return _wrap_display(ax, kind="erp_image")
 
 
-@_public
-def conn(spec: Spec, show: Show = True) -> list[Path]:
-    """Connectivity matrix or circle plot (``conn_plot.py plot``). Returns the PNG paths."""
-    return _plot("conn", spec, show)
+def conn(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    """Plot a connectivity matrix or circular connectogram (direct mode or declarative spec mode).
+
+    Parameters
+    ----------
+    spec_or_data : array-like | pandas.DataFrame | str | Path | dict
+        Square connectivity matrix or DataFrame for direct mode, or JSON spec path/dict.
+    show : bool | int, default True
+        Show PNGs inline in declarative mode.
+    **kwargs
+        Forwarded to :func:`plot_conn` in direct mode (``labels``, ``kind``, ``threshold``, ``ax``).
+
+    Returns
+    -------
+    Display | list[Path]
+        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
+    """
+    if is_spec_input(spec_or_data):
+        return _plot("conn", spec_or_data, show)
+    ax = __getattr__("plot_conn")(spec_or_data, **kwargs)
+    return _wrap_display(ax, kind="conn")
 
 
-@_public
-def distribution(spec: Spec, show: Show = True) -> list[Path]:
-    """Distribution figure (ECDF, paired, agreement, QQ, quantile shift) (``distribution_plot.py``). Returns the PNG paths."""
-    return _plot("distribution", spec, show)
+def distribution(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    """Plot a distribution diagnostic (ECDF, hist, QQ, paired) in direct or declarative mode.
+
+    Parameters
+    ----------
+    spec_or_data : pandas.DataFrame | Mapping | array-like | str | Path | dict
+        Observations for direct in-process rendering, or JSON spec path/dict.
+    show : bool | int, default True
+        Show PNGs inline in declarative mode.
+    **kwargs
+        Forwarded to :func:`plot_distribution` in direct mode (``value``, ``group``, ``kind``, ``ax``).
+
+    Returns
+    -------
+    Display | list[Path]
+        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
+    """
+    if is_spec_input(spec_or_data):
+        return _plot("distribution", spec_or_data, show)
+    ax = __getattr__("plot_distribution")(spec_or_data, **kwargs)
+    return _wrap_display(ax, kind="distribution")
 
 
-@_public
-def grammar(spec: Spec, show: Show = True) -> list[Path]:
-    """Declarative grammar-of-graphics figure (``grammar_plot.py plot``). Returns the PNG paths."""
-    return _plot("grammar", spec, show)
+def grammar(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    """Plot a grammar-of-graphics layer (direct DataFrame mode or declarative spec mode).
+
+    Parameters
+    ----------
+    spec_or_data : pandas.DataFrame | Mapping | str | Path | dict
+        DataFrame for direct in-process rendering, or JSON spec path/dict.
+    show : bool | int, default True
+        Show PNGs inline in declarative mode.
+    **kwargs
+        Forwarded to :func:`plot_grammar` in direct mode (``x``, ``y``, ``hue``, ``geom``, ``ax``).
+
+    Returns
+    -------
+    Display | list[Path]
+        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
+    """
+    if is_spec_input(spec_or_data):
+        return _plot("grammar", spec_or_data, show)
+    ax = __getattr__("plot_grammar")(spec_or_data, **kwargs)
+    return _wrap_display(ax, kind="grammar")
 
 
-@_public
-def neuro_map(spec: Spec, show: Show = True) -> list[Path]:
-    """Neuroimaging map figure (slice, glass brain, surface, connectome) (``neuro_map_plot.py plot``). Returns the PNG paths."""
-    return _plot("neuro_map", spec, show)
+def neuro_map(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    """Plot a neuroimaging slice/map (direct array/NIfTI mode or declarative spec mode).
+
+    Parameters
+    ----------
+    spec_or_data : array-like | nibabel.Nifti1Image | str | Path | dict
+        2-D/3-D array or NIfTI image for direct mode, or JSON spec path/dict.
+    show : bool | int, default True
+        Show PNGs inline in declarative mode.
+    **kwargs
+        Forwarded to :func:`plot_neuro_map` in direct mode (``axis``, ``slice_index``, ``threshold``, ``ax``).
+
+    Returns
+    -------
+    Display | list[Path]
+        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
+    """
+    if is_spec_input(spec_or_data):
+        return _plot("neuro_map", spec_or_data, show)
+    ax = __getattr__("plot_neuro_map")(spec_or_data, **kwargs)
+    return _wrap_display(ax, kind="neuro_map")
 
 
-@_public
-def sequence(spec: Spec, show: Show = True) -> list[Path]:
-    """State sequence figure (transitions, scanpath, occupancy, dwell) (``sequence_plot.py``). Returns the PNG paths."""
-    return _plot("sequence", spec, show)
+def sequence(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    """Plot a state sequence summary (direct array/series mode or declarative spec mode).
+
+    Parameters
+    ----------
+    spec_or_data : array-like | pandas.Series | str | Path | dict
+        1-D sequence of state labels for direct mode, or JSON spec path/dict.
+    show : bool | int, default True
+        Show PNGs inline in declarative mode.
+    **kwargs
+        Forwarded to :func:`plot_sequence` in direct mode (``times``, ``state_order``, ``kind``, ``ax``).
+
+    Returns
+    -------
+    Display | list[Path]
+        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
+    """
+    if is_spec_input(spec_or_data):
+        return _plot("sequence", spec_or_data, show)
+    ax = __getattr__("plot_sequence")(spec_or_data, **kwargs)
+    return _wrap_display(ax, kind="sequence")
 
 
-@_public
-def stats(spec: Spec, show: Show = True) -> list[Path]:
-    """Statistical summary figure (paired, scatter, forest) (``stats_plot.py plot``). Returns the PNG paths."""
-    return _plot("stats", spec, show)
+def stats(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    """Plot a statistical summary (paired, scatter, forest) in direct or declarative mode.
+
+    Parameters
+    ----------
+    spec_or_data : pandas.DataFrame | Mapping | array-like | str | Path | dict
+        Tabular or array data for direct in-process rendering, or JSON spec path/dict.
+    show : bool | int, default True
+        Show PNGs inline in declarative mode.
+    **kwargs
+        Forwarded to :func:`plot_stats` in direct mode (``x``, ``y``, ``kind``, ``ci``, ``labels``, ``ax``).
+
+    Returns
+    -------
+    Display | list[Path]
+        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
+    """
+    if is_spec_input(spec_or_data):
+        return _plot("stats", spec_or_data, show)
+    ax = __getattr__("plot_stats")(spec_or_data, **kwargs)
+    return _wrap_display(ax, kind="stats")
 
 
-@_public
-def psd(spec: Spec, show: Show = True) -> list[Path]:
-    """Power spectral density figure with optional band topomaps (``psd_plot.py plot``). Returns the PNG paths."""
-    return _plot("psd", spec, show)
+def psd(spec_or_data: Any, psd_values: Any = None, *, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    """Plot power spectral density (direct MNE Spectrum/array mode or declarative spec mode).
+
+    Parameters
+    ----------
+    spec_or_data : mne.time_frequency.Spectrum | EpochsSpectrum | array-like | str | Path | dict
+        - MNE ``Spectrum`` / ``EpochsSpectrum`` (extracts frequencies and PSD automatically).
+        - ``freqs`` array when ``psd_values`` is passed as the second positional argument.
+        - ``psd`` array when ``freqs=...`` is passed as a keyword argument.
+        - JSON spec path or spec ``dict`` for declarative mode.
+    psd_values : array-like | bool | int | None, optional
+        PSD values when ``spec_or_data`` is ``freqs`` (in direct mode), or ``show`` flag
+        when called positionally in declarative mode (``bp.psd(spec, False)``).
+    show : bool | int, default True
+        Show PNGs inline in declarative mode.
+    **kwargs
+        Forwarded to :func:`plot_psd` in direct mode (e.g. ``sem``, ``labels``, ``bands``, ``ax``).
+
+    Returns
+    -------
+    Display | list[Path]
+        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
+    """
+    if is_spec_input(spec_or_data):
+        use_show = show if psd_values is None else psd_values
+        return _plot("psd", spec_or_data, use_show)
+    plot_fn = __getattr__("plot_psd")
+    if hasattr(spec_or_data, "freqs") and hasattr(spec_or_data, "get_data"):
+        picks = kwargs.pop("picks", None)
+        average_channels = kwargs.pop("average_channels", True)
+        freqs, values, sem, _ = extract_spectrum(spec_or_data, picks=picks, average_channels=average_channels)
+        if sem is not None and "sem" not in kwargs:
+            kwargs["sem"] = sem
+        ax = plot_fn(freqs, values, **kwargs)
+    elif psd_values is not None and not isinstance(psd_values, bool):
+        ax = plot_fn(spec_or_data, psd_values, **kwargs)
+    elif "freqs" in kwargs:
+        freqs = kwargs.pop("freqs")
+        ax = plot_fn(freqs, spec_or_data, **kwargs)
+    else:
+        raise ValueError("Direct bp.psd() requires an MNE Spectrum, bp.psd(freqs, psd), or bp.psd(psd, freqs=freqs).")
+    return _wrap_display(ax, kind="psd")
 
 
-@_public
-def mvpa(spec: Spec, show: Show = True) -> list[Path]:
-    """MVPA decoding time-course and/or temporal generalization figure (``mvpa_plot.py plot``). Returns the PNG paths."""
-    return _plot("mvpa", spec, show)
+def mvpa(
+    spec_or_data: Any,
+    scores: Any = None,
+    *,
+    show: Show = True,
+    kind: str | None = None,
+    **kwargs: Any,
+) -> Display | list[Path]:
+    """Plot MVPA decoding time-course or temporal generalization (direct or declarative mode).
+
+    Parameters
+    ----------
+    spec_or_data : array-like | str | Path | dict
+        - ``times`` array (in seconds) when ``scores`` is passed as the second positional argument.
+        - ``scores`` array when ``times=...`` is passed as a keyword argument.
+        - JSON spec path or spec ``dict`` for declarative mode.
+    scores : array-like | bool | int | None, optional
+        Decoding scores array in direct mode, or ``show`` flag when called positionally in spec mode.
+    show : bool | int, default True
+        Show PNGs inline in declarative mode.
+    kind : {'timecourse', 'generalization'} | None, optional
+        Explicitly choose 1-D time-course or 2-D temporal generalization; inferred from
+        ``scores`` shape when None.
+    **kwargs
+        Forwarded to :func:`plot_mvpa_timecourse` or :func:`plot_mvpa_generalization`.
+
+    Returns
+    -------
+    Display | list[Path]
+        :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
+    """
+    if is_spec_input(spec_or_data):
+        use_show = show if scores is None else scores
+        return _plot("mvpa", spec_or_data, use_show)
+    if scores is not None and not isinstance(scores, bool):
+        times_arg, scores_arg = spec_or_data, scores
+    elif "times" in kwargs:
+        times_arg, scores_arg = kwargs.pop("times"), spec_or_data
+    else:
+        raise ValueError("Direct bp.mvpa() requires bp.mvpa(times, scores) or bp.mvpa(scores, times=times).")
+    import numpy as np
+
+    arr = np.asarray(scores_arg)
+    t_arr = np.asarray(times_arg)
+    is_gen = kind == "generalization" or (kind is None and arr.ndim == 2 and arr.shape == (t_arr.size, t_arr.size))
+    if is_gen:
+        ax = __getattr__("plot_mvpa_generalization")(times_arg, scores_arg, **kwargs)
+    else:
+        ax = __getattr__("plot_mvpa_timecourse")(times_arg, scores_arg, **kwargs)
+    return _wrap_display(ax, kind="mvpa")
 
 
 @_public
 def compose(spec: Spec, show: Show = True) -> list[Path]:
-    """Multi-panel figure from a Figure Contract v2.0 spec (``brain_plot.py plot``). The spec is validated
-    first; problems raise :class:`BrainPlotError` listing every error. Returns the PNG paths."""
+    """Compose a multi-panel publication figure from a Figure Contract v2.0 spec (``brain_plot.py plot``).
+
+    Parameters
+    ----------
+    spec : str | Path | dict
+        Path to a Figure Contract JSON file or spec dictionary.
+    show : bool | int, default True
+        Show rendered PNGs inline in notebooks.
+
+    Returns
+    -------
+    list[Path]
+        Paths to the rendered PNG files.
+    """
     return _plot("compose", spec, show)
 
 
 @_public
 def check_env() -> None:
-    """Print Python and package versions, fonts and missing requirements."""
+    """Print Python and package versions, registered fonts, and missing optional requirements."""
     _worker("check_env")

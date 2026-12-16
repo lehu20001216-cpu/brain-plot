@@ -1,0 +1,291 @@
+"""Lightweight Display return object for in-process MNE-style brainplot figures."""
+
+from __future__ import annotations
+
+import base64
+import html
+import importlib.util
+import io
+import os
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Iterable
+
+import numpy as np
+
+from ._house import ERP_WINDOW_V4, STYLE
+from ._render._axes import house_families
+
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes
+    from matplotlib.figure import Figure
+
+
+def _load_export_utils():
+    """Lazily load export_utils from the installed package or checkout without mutating sys.path."""
+    try:
+        from brainplot._scripts import export_utils  # type: ignore[import-not-found]
+
+        return export_utils
+    except ImportError:
+        pass
+    from . import scripts_dir
+
+    path = scripts_dir() / "export_utils.py"
+    spec = importlib.util.spec_from_file_location("_brainplot_export_utils", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Cannot load export_utils from {path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class Display:
+    """Lightweight handle returned by in-process ``brainplot`` plotting calls.
+
+    Provides fluent post-plot annotations (``add_window``, ``caption``),
+    multi-format publication export (``save`` via ``export_utils``), and
+    rich Jupyter display (``_repr_png_`` and ``_repr_html_``) without
+    mutating global Matplotlib state.
+
+    Parameters
+    ----------
+    fig : matplotlib.figure.Figure
+        The rendered Matplotlib Figure.
+    axes : matplotlib.axes.Axes | list[matplotlib.axes.Axes] | dict[str, matplotlib.axes.Axes]
+        Primary plotting Axes, or a list/dict of Axes for multi-panel plots.
+    kind : str, optional
+        Modality identifier (e.g. ``"erp"``, ``"tfr"``, ``"topomap"``).
+    caption : str | None, optional
+        Optional initial figure caption.
+    meta : dict[str, Any] | None, optional
+        Optional metadata dictionary describing the rendered figure.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import brainplot as bp
+    >>> times = np.linspace(-0.2, 0.6, 81)
+    >>> disp = bp.erp(np.sin(2 * np.pi * 2 * times), times=times, unit="uV")
+    >>> disp.add_window(0.25, 0.40, label="P3").caption("Synthetic P3 response")
+    Display(kind='erp', ...)
+    """
+
+    def __init__(
+        self,
+        fig: Figure,
+        axes: Axes | list[Axes] | dict[str, Axes],
+        *,
+        kind: str = "figure",
+        caption: str | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> None:
+        self.fig: Figure = fig
+        self.axes: Axes | list[Axes] | dict[str, Axes] = axes
+        self.kind: str = kind
+        self._caption: str | None = caption
+        self.meta: dict[str, Any] = dict(meta or {})
+
+    @property
+    def ax(self) -> Axes:
+        """Return the primary ``matplotlib.axes.Axes``."""
+        if isinstance(self.axes, dict):
+            return next(iter(self.axes.values()))
+        if isinstance(self.axes, (list, tuple)):
+            return self.axes[0]
+        return self.axes
+
+    def add_window(
+        self,
+        tmin: float,
+        tmax: float,
+        label: str | None = None,
+        *,
+        color: str = ERP_WINDOW_V4["color"],
+        alpha: float = ERP_WINDOW_V4["alpha"],
+        ax: Axes | None = None,
+        **kwargs: Any,
+    ) -> Display:
+        """Shade and optionally label a time window ``[tmin, tmax]`` in seconds.
+
+        Parameters
+        ----------
+        tmin, tmax : float
+            Window start and end in seconds (``tmin < tmax``).
+        label : str | None, optional
+            Optional window label placed near the top of the shaded span.
+        color : str, optional
+            Fill color for the shaded span.
+        alpha : float, optional
+            Opacity of the shaded span.
+        ax : matplotlib.axes.Axes | None, optional
+            Target axes; defaults to :attr:`ax`.
+        **kwargs
+            Additional keyword arguments forwarded to ``ax.axvspan``.
+
+        Returns
+        -------
+        Display
+            Returns ``self`` for fluent method chaining.
+        """
+        try:
+            a, b = float(tmin), float(tmax)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("tmin and tmax must be finite numbers in seconds.") from exc
+        if not (np.isfinite(a) and np.isfinite(b)) or a >= b:
+            raise ValueError(f"Window requires finite tmin < tmax in seconds; got ({tmin!r}, {tmax!r}).")
+        from matplotlib.collections import QuadMesh
+
+        target = self.ax if ax is None else ax
+        has_heatmap = bool(target.images) or any(isinstance(c, QuadMesh) for c in target.collections)
+        default_zorder = 3 if has_heatmap else 0
+        span_kw = {"color": color, "alpha": alpha, "lw": 0, "zorder": default_zorder}
+        span_kw.update(kwargs)
+        target.axvspan(a, b, **span_kw)
+        if label:
+            target.text(
+                0.5 * (a + b),
+                0.97,
+                str(label),
+                transform=target.get_xaxis_transform(),
+                ha="center",
+                va="top",
+                fontsize=6.0,
+                fontweight="bold",
+                fontfamily=house_families(),
+                color=STYLE.get("text.color", "black"),
+                zorder=max(float(span_kw.get("zorder", default_zorder)), 3.0) + 1.0,
+            )
+        return self
+
+    def caption(self, text: str | None = None) -> str | None | Display:
+        """Get or set the figure caption.
+
+        Parameters
+        ----------
+        text : str | None, optional
+            When omitted (``None``), returns the current caption string.
+            When provided, sets the caption and returns ``self`` for chaining.
+
+        Returns
+        -------
+        str | None | Display
+            Current caption when called with no arguments, or ``self`` when setting.
+        """
+        if text is None:
+            return self._caption
+        self._caption = str(text)
+        return self
+
+    def save(
+        self,
+        path: str | os.PathLike[str],
+        *,
+        dpi: int = 600,
+        formats: str | Iterable[str] | None = None,
+        style: str | None = None,
+        bbox_inches: str | None = "tight",
+        **savefig_kwargs: Any,
+    ) -> Path | dict[str, Path]:
+        """Save the figure to disk in PNG, SVG, PDF, EPS, or LZW TIFF format.
+
+        Parameters
+        ----------
+        path : str | os.PathLike
+            Output file path (format inferred from suffix when ``formats`` is None)
+            or stem path when ``formats`` specifies multiple formats.
+        dpi : int, default 600
+            Resolution for raster formats (PNG, TIFF, EPS rasterized artists).
+        formats : str | Iterable[str] | None, optional
+            Optional explicit format name or sequence of formats from
+            ``("png", "svg", "pdf", "eps", "tiff")``. When provided, returns a
+            ``dict[str, Path]`` mapping each format to its file.
+        style : str | None, optional
+            Optional style preset name forwarded to ``export_utils.export_figure``.
+        bbox_inches : str | None, default "tight"
+            Bounding box option forwarded to ``Figure.savefig``.
+        **savefig_kwargs
+            Additional keyword arguments forwarded to ``Figure.savefig``.
+
+        Returns
+        -------
+        Path | dict[str, Path]
+            The written ``Path`` when saving a single path, or a mapping of
+            ``{format: Path}`` when ``formats`` is specified.
+        """
+        export_utils = _load_export_utils()
+        extra = dict(savefig_kwargs)
+        if bbox_inches is not None and "bbox_inches" not in extra:
+            extra["bbox_inches"] = bbox_inches
+
+        dest = Path(path)
+        if formats is not None:
+            fmt_list = [formats] if isinstance(formats, str) else list(formats)
+            stem = (
+                dest.with_suffix("")
+                if dest.suffix.lstrip(".").lower() in (*export_utils.SUPPORTED_FORMATS, "tif")
+                else dest
+            )
+            res = export_utils.export_figure(
+                self.fig,
+                stem,
+                formats=fmt_list,
+                style=style,
+                dpi=dpi,
+                savefig_kwargs=extra,
+            )
+            return res["outputs"]
+
+        suffix = dest.suffix.lstrip(".").lower()
+        fmt = "tiff" if suffix == "tif" else (suffix or "png")
+        export_utils.validate_formats([fmt])
+        stem = dest.with_suffix("") if suffix else dest
+        res = export_utils.export_figure(
+            self.fig,
+            stem,
+            formats=[fmt],
+            style=style,
+            dpi=dpi,
+            savefig_kwargs=extra,
+        )
+        out_path = res["outputs"][fmt]
+        if suffix == "tif" and out_path != dest:
+            out_path.replace(dest)
+            return dest
+        return out_path
+
+    def close(self) -> None:
+        """Release figure resources cleanly."""
+        import sys
+
+        if "matplotlib.pyplot" in sys.modules:
+            sys.modules["matplotlib.pyplot"].close(self.fig)
+        else:
+            self.fig.clf()
+
+    def _repr_png_(self) -> bytes:
+        """Render a PNG byte buffer for Jupyter rich display."""
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+        if self.fig.canvas is None:
+            FigureCanvasAgg(self.fig)
+        buf = io.BytesIO()
+        self.fig.savefig(buf, format="png", dpi=150, bbox_inches="tight")
+        return buf.getvalue()
+
+    def _repr_html_(self) -> str:
+        """Render an HTML ``<figure>`` block with optional caption for Jupyter."""
+        b64 = base64.b64encode(self._repr_png_()).decode("ascii")
+        parts = [
+            '<figure style="margin:0;">',
+            f'<img src="data:image/png;base64,{b64}" alt="{html.escape(self.kind)}" style="max-width:100%;height:auto;"/>',
+        ]
+        if self._caption:
+            parts.append(
+                f'<figcaption style="font-size:0.9em;color:#475569;margin-top:4px;">{html.escape(self._caption)}</figcaption>'
+            )
+        parts.append("</figure>")
+        return "".join(parts)
+
+    def __repr__(self) -> str:
+        cap = f", caption={self._caption!r}" if self._caption else ""
+        return f"Display(kind={self.kind!r}, fig={self.fig!r}{cap})"

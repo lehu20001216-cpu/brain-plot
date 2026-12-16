@@ -41,7 +41,7 @@ _current = ContextVar("brainplot_style", default=_PRESETS["brain-paper"])
 _current_palette_name: ContextVar[str | None] = ContextVar("brainplot_palette_name", default=None)
 
 
-def active_style_context() -> dict:
+def active_style_context() -> dict[str, str | None]:
     """Return serializable active style and palette override for subprocess worker propagation."""
     st = _current.get()
     return {
@@ -50,7 +50,8 @@ def active_style_context() -> dict:
     }
 
 
-def resolve_style(style=None, palette=None):
+def resolve_style(style: str | Style | None = None, palette: str | tuple[str, ...] | list[str] | None = None) -> Style:
+    """Resolve a style preset or ``Style`` object with an optional palette override."""
     if style is None:
         base = _current.get()
     elif isinstance(style, Style):
@@ -77,15 +78,15 @@ def resolve_style(style=None, palette=None):
     return replace(base, colors=colors)
 
 
-def set_style(style=None, *, palette=None):
+def set_style(style: str | Style | None = None, *, palette: str | tuple[str, ...] | list[str] | None = None) -> None:
     """Set the default brainplot style for both in-memory primitives and declarative spec functions.
 
     Parameters
     ----------
-    style : str or None
+    style : str, Style, or None
         A brainplot preset. None resets to brain-paper.
     palette : str or sequence of colors, optional
-        Override the preset's categorical palette, e.g. 'lancet'.
+        Override the preset's categorical palette, e.g. 'lancet' or 'contrast'.
 
     Returns
     -------
@@ -98,12 +99,15 @@ def set_style(style=None, *, palette=None):
 
 
 @contextmanager
-def theme(style=None, *, palette=None):
+def theme(style: str | Style | None = None, *, palette: str | tuple[str, ...] | list[str] | None = None):
     """Temporarily override the brainplot style for in-memory primitives and declarative spec calls.
+
+    Never mutates global ``matplotlib.rcParams`` and cleanly restores both the active
+    style preset and palette name on exit.
 
     Parameters
     ----------
-    style : str or None
+    style : str, Style, or None
         Preset name; None retains the current preset.
     palette : str or sequence of colors, optional
         Categorical color override.
@@ -111,11 +115,12 @@ def theme(style=None, *, palette=None):
     Yields
     ------
     Style
-        The active style. Nested themes restore the previous style on exit.
+        The active style. Nested themes restore the previous style and palette on exit.
     """
     active = resolve_style(style, palette)
     token = _current.set(active)
-    pal_token = _current_palette_name.set(palette if isinstance(palette, str) else _current_palette_name.get())
+    next_pal = palette if isinstance(palette, str) else (None if style is not None else _current_palette_name.get())
+    pal_token = _current_palette_name.set(next_pal)
     try:
         yield active
     finally:
@@ -124,15 +129,29 @@ def theme(style=None, *, palette=None):
 
 
 @contextmanager
-def house_context(style=None, *, palette=None):
+def house_context(style: str | Style | None = None, *, palette: str | tuple[str, ...] | list[str] | None = None):
     """Temporarily configure Matplotlib rcParams and brainplot style for user text (suptitle, set_title, legends).
 
-    Restores both rcParams and brainplot's active ContextVar on exit.
+    Restores ``matplotlib.rcParams``, active style, and active palette name cleanly on exit.
+
+    Parameters
+    ----------
+    style : str, Style, or None
+        Preset name; None retains the current preset.
+    palette : str or sequence of colors, optional
+        Categorical color override.
+
+    Yields
+    ------
+    Style
+        The active style inside the context.
     """
     import matplotlib as mpl
 
     active = resolve_style(style, palette)
     token = _current.set(active)
+    next_pal = palette if isinstance(palette, str) else (None if style is not None else _current_palette_name.get())
+    pal_token = _current_palette_name.set(next_pal)
     old_rc = mpl.rcParams.copy()
     try:
         mpl.rcParams.update(HOUSE_STYLE)
@@ -149,3 +168,4 @@ def house_context(style=None, *, palette=None):
         mpl.rcParams.clear()
         mpl.rcParams.update(old_rc)
         _current.reset(token)
+        _current_palette_name.reset(pal_token)
