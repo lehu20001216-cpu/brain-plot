@@ -30,6 +30,8 @@ _PLOTS = {
 
 _MNE_STYLE_OPS = {"erp", "erp_explore", "microstate", "tfr", "cluster", "source"}
 _PALETTE_OPS = {"compose", "behavior", "grammar", "stats"}
+_STRICT_SPEC_OPS = {"distribution", "erp", "erp_explore", "microstate", "cluster", "tfr", "source"}
+_CMAP_OPS = {"erp", "microstate", "tfr", "erp_image", "conn", "grammar", "mvpa", "behavior"}
 _BASE_DIR_OPS = {
     "compose",
     "behavior",
@@ -51,8 +53,12 @@ def _apply_style_context(name, spec, style_ctx):
     spec = dict(spec)
     ctx_style = style_ctx.get("style")
     ctx_palette = style_ctx.get("palette")
+    ctx_tone = style_ctx.get("tone")
     ctx_polarity = style_ctx.get("polarity")
     ctx_panel_case = style_ctx.get("panel_label_case")
+    ctx_cmap = style_ctx.get("cmap")
+    ctx_accessible = style_ctx.get("accessible")
+    ctx_hatch = style_ctx.get("hatch")
     if ctx_style:
         if name in _MNE_STYLE_OPS:
             if "style" not in spec:
@@ -62,10 +68,22 @@ def _apply_style_context(name, spec, style_ctx):
                 spec["preset"] = ctx_style
     if ctx_palette and name in _PALETTE_OPS and "palette" not in spec:
         spec["palette"] = ctx_palette
-    if ctx_polarity and name in {"erp", "cluster", "erp_image"} and "polarity" not in spec:
+    if ctx_tone and name not in _STRICT_SPEC_OPS and "tone" not in spec:
+        spec["tone"] = ctx_tone
+    if ctx_polarity and name in {"erp", "cluster", "erp_image", "compose"} and "polarity" not in spec:
         spec["polarity"] = ctx_polarity
     if ctx_panel_case and name == "compose" and "panel_label_case" not in spec:
         spec["panel_label_case"] = ctx_panel_case
+    if ctx_cmap and name in _CMAP_OPS and "cmap" not in spec:
+        if name != "tfr" or spec.get("measure", "power") == "power" or ctx_cmap != "RdBu_r":
+            spec["cmap"] = ctx_cmap
+    if ctx_accessible and name not in _STRICT_SPEC_OPS and "accessible" not in spec:
+        spec["accessible"] = True
+    if name in {"sequence", "microstate"} and "hatch" not in spec:
+        if ctx_hatch is not None:
+            spec["hatch"] = bool(ctx_hatch)
+        elif ctx_accessible:
+            spec["hatch"] = True
     return spec
 
 
@@ -94,6 +112,8 @@ def _run_sequence(mod, spec, base_dir):
         window_ms=spec.get("window_ms"),
         max_gap_ms=spec.get("max_gap_ms", 0.0),
         bin_ms=spec.get("bin_ms", 100.0),
+        accessible=bool(spec.get("accessible", False)),
+        hatch=spec.get("hatch"),
     )
     try:
         mod.export(fig, meta, out_dir, dpi=spec.get("dpi"))
@@ -146,8 +166,21 @@ def _do(request):
         )
 
     module, function, reader = _PLOTS[name]
+    style_ctx = request.get("style_context")
+    if isinstance(style_ctx, dict) and style_ctx.get("style"):
+        from brainplot._style import set_style
+
+        set_style(
+            style_ctx["style"],
+            palette=style_ctx.get("palette"),
+            tone=style_ctx.get("tone"),
+            panel_label_case=style_ctx.get("panel_label_case"),
+            polarity=style_ctx.get("polarity"),
+            cmap=style_ctx.get("cmap"),
+            accessible=style_ctx.get("accessible"),
+        )
     spec, base = _load(value, _reader(reader))
-    spec = _apply_style_context(name, spec, request.get("style_context"))
+    spec = _apply_style_context(name, spec, style_ctx)
     mod = importlib.import_module(module)
     options = dict(request.get("options", {}))
     if name in _BASE_DIR_OPS:

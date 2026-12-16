@@ -72,6 +72,12 @@ def _add_style_arguments(parser: argparse.ArgumentParser, *, suppress_default: b
         default=default,
         help="ERP y-axis polarity: positive_up (default) or negative_up.",
     )
+    parser.add_argument(
+        "--accessible",
+        action="store_true",
+        default=argparse.SUPPRESS if suppress_default else False,
+        help="Enable accessibility mode (microstate bar hatching and redundant curve encoding).",
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -149,12 +155,16 @@ def main(argv: list[str] | None = None) -> int:
     if not cmd:
         parser.print_help()
         return 2
-    if any(getattr(args, attr, None) is not None for attr in ("style", "tone", "panel_label_case", "polarity")):
+    has_style_flag = any(
+        getattr(args, attr, None) is not None for attr in ("style", "tone", "panel_label_case", "polarity")
+    ) or bool(getattr(args, "accessible", False))
+    if has_style_flag:
         set_style(
             getattr(args, "style", None) or "brain-paper",
             tone=getattr(args, "tone", None),
             panel_label_case=getattr(args, "panel_label_case", None),
             polarity=getattr(args, "polarity", None),
+            accessible=True if getattr(args, "accessible", False) else None,
         )
     if cmd == "version":
         print(f"brainplot {__version__}")

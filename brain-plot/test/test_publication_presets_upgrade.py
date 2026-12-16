@@ -356,6 +356,7 @@ def test_cli_style_flags_parsing():
             "upper",
             "--polarity",
             "negative_up",
+            "--accessible",
             "version",
         ]
     )
@@ -363,9 +364,182 @@ def test_cli_style_flags_parsing():
     assert args.tone == "warm"
     assert args.panel_label_case == "upper"
     assert args.polarity == "negative_up"
+    assert args.accessible is True
 
-    args2 = parser.parse_args(["erp", "--style", "fieldtrip", "spec.json"])
+    args2 = parser.parse_args(["erp", "--style", "fieldtrip", "--accessible", "spec.json"])
     assert args2.style == "fieldtrip"
+    assert args2.accessible is True
+
+    args3 = parser.parse_args(["--accessible", "sequence", "spec.json"])
+    assert args3.accessible is True
+
+    args4 = parser.parse_args(["sequence", "spec.json"])
+    assert args4.accessible is False
 
     with pytest.raises(SystemExit):
         parser.parse_args(["--style", "mne", "version"])
+
+
+def test_worker_and_cli_style_propagation_end_to_end(tmp_path):
+    import importlib.util
+    import json
+
+    from brainplot.cli import main as cli_main
+
+    worker_path = Path(bp.__file__).resolve().with_name("_worker.py")
+    spec = importlib.util.spec_from_file_location("_brainplot_worker_test", worker_path)
+    worker_mod = importlib.util.module_from_spec(spec)
+    assert spec is not None and spec.loader is not None
+    spec.loader.exec_module(worker_mod)
+
+    style_ctx = {
+        "style": "seaborn-paper",
+        "palette": "colorblind",
+        "tone": "warm",
+        "panel_label_case": "upper",
+        "polarity": "negative_up",
+        "cmap": "coolwarm",
+        "accessible": True,
+    }
+
+    # Unit-level propagation checks across operation categories
+    erp_spec = worker_mod._apply_style_context("erp", {}, style_ctx)
+    assert erp_spec["style"] == "seaborn-paper"
+    assert erp_spec["polarity"] == "negative_up"
+    assert erp_spec["cmap"] == "coolwarm"
+    assert "tone" not in erp_spec
+    assert "accessible" not in erp_spec
+
+    compose_spec = worker_mod._apply_style_context("compose", {}, style_ctx)
+    assert compose_spec["preset"] == "seaborn-paper"
+    assert compose_spec["palette"] == "colorblind"
+    assert compose_spec["tone"] == "warm"
+    assert compose_spec["panel_label_case"] == "upper"
+    assert compose_spec["polarity"] == "negative_up"
+    assert compose_spec["accessible"] is True
+
+    seq_spec = worker_mod._apply_style_context("sequence", {}, style_ctx)
+    assert seq_spec["preset"] == "seaborn-paper"
+    assert seq_spec["tone"] == "warm"
+    assert seq_spec["accessible"] is True
+    assert seq_spec["hatch"] is True
+
+    # Strict-schema operations (distribution) must not receive unknown keys
+    dist_spec = worker_mod._apply_style_context("distribution", {"kind": "ecdf"}, style_ctx)
+    assert dist_spec["preset"] == "seaborn-paper"
+    assert "tone" not in dist_spec
+    assert "accessible" not in dist_spec
+    assert "cmap" not in dist_spec
+
+    # Real subprocess + CLI end-to-end check using sequence plot (exercises _do + _run_sequence + CLI --accessible)
+    csv_path = tmp_path / "states.csv"
+    csv_path.write_text(
+        "subject,trial,state,start_ms,end_ms\n"
+        "S01,T1,A,0,120\n"
+        "S01,T1,B,120,260\n"
+        "S01,T1,C,260,400\n"
+        "S02,T1,A,0,150\n"
+        "S02,T1,C,150,300\n"
+        "S02,T1,B,300,400\n",
+        encoding="utf-8",
+    )
+    out_theme = tmp_path / "out_theme"
+    spec_theme = {
+        "data": str(csv_path),
+        "kind": "occupancy",
+        "out_dir": str(out_theme),
+        "title": "Subprocess Theme Propagation",
+    }
+    with bp.theme(
+        "seaborn-paper",
+        tone="warm",
+        panel_label_case="upper",
+        polarity="negative_up",
+        cmap="coolwarm",
+        accessible=True,
+    ):
+        paths = bp.microstate.plot(spec_theme, kind="sequence", show=False)
+    assert paths and any(Path(p).is_file() for p in paths)
+
+    out_cli = tmp_path / "out_cli"
+    spec_cli_path = tmp_path / "seq_spec.json"
+    spec_cli_path.write_text(
+        json.dumps(
+            {
+                "data": str(csv_path),
+                "kind": "scanpath",
+                "out_dir": str(out_cli),
+                "title": "CLI Accessible Propagation",
+            }
+        ),
+        encoding="utf-8",
+    )
+    try:
+        rc = cli_main(
+            [
+                "--style",
+                "seaborn-paper",
+                "--tone",
+                "warm",
+                "--panel-label-case",
+                "upper",
+                "--polarity",
+                "negative_up",
+                "--accessible",
+                "sequence",
+                str(spec_cli_path),
+            ]
+        )
+        assert rc == 0
+        ctx = bp.active_style_context()
+        assert ctx["style"] == "seaborn-paper"
+        assert ctx["tone"] == "warm"
+        assert ctx["panel_label_case"] == "upper"
+        assert ctx["polarity"] == "negative_up"
+        assert ctx["cmap"] == "coolwarm"
+        assert ctx["accessible"] is True
+        assert any(out_cli.rglob("*.png"))
+    finally:
+        bp.set_style("brain-paper")
+
+
+def test_residual_polarity_defaults_in_brain_plot(tmp_path):
+    import sys
+
+    sdir = str(bp.scripts_dir())
+    if sdir not in sys.path:
+        sys.path.insert(0, sdir)
+    import brain_plot
+    from brain_style import IdentityRegistry
+
+    erp_csv = tmp_path / "erp_table.csv"
+    erp_csv.write_text(
+        "group,condition,subject_id,time_ms,channel,value\n"
+        "Ctrl,Std,S1,-100,Cz,0.1\n"
+        "Ctrl,Std,S1,100,Cz,2.5\n"
+        "Ctrl,Std,S1,300,Cz,4.2\n"
+        "Ctrl,Std,S2,-100,Cz,-0.2\n"
+        "Ctrl,Std,S2,100,Cz,2.1\n"
+        "Ctrl,Std,S2,300,Cz,3.8\n",
+        encoding="utf-8",
+    )
+    panel_spec = {"type": "erp_table", "channel": "Cz"}
+    reg = IdentityRegistry("brain-paper")
+
+    # Default polarity is positive_up (not inverted)
+    fig, ax = plt.subplots()
+    brain_plot._draw_erp_table_panel(ax, panel_spec, erp_csv, reg)
+    assert not ax.yaxis_inverted()
+    plt.close(fig)
+
+    # Legacy default polarity preserves negative_up (inverted)
+    fig, ax = plt.subplots()
+    brain_plot._draw_erp_table_panel(ax, panel_spec, erp_csv, reg, default_polarity="negative_up")
+    assert ax.yaxis_inverted()
+    plt.close(fig)
+
+    # Explicit negative_up overrides positive_up default
+    fig, ax = plt.subplots()
+    brain_plot._draw_erp_table_panel(ax, {**panel_spec, "polarity": "negative_up"}, erp_csv, reg)
+    assert ax.yaxis_inverted()
+    plt.close(fig)

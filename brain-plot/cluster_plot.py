@@ -115,7 +115,8 @@ def check_spec(spec):
             f"sig_marker must be 'dots' or 'stars' (got {spec['sig_marker']!r}); 'dots' white dots (default), "
             "'stars' pale yellow stars (as in the MNE / paper reference figure)"
         )
-    if spec.get("polarity", "negative_up") not in ("positive_up", "negative_up"):
+    default_polarity = "negative_up" if spec.get("style") == "legacy" else ep.ERP_POLARITY
+    if spec.get("polarity", default_polarity) not in ("positive_up", "negative_up"):
         ep.die("polarity must be 'positive_up' or 'negative_up'")
     if "waves_channels" in spec:
         wc = spec["waves_channels"]
@@ -1174,7 +1175,8 @@ def plot_waves(spec, run, tests, info, sphere, chans, skipped, evoked_cache=None
     W = float(spec.get("width_mm", 180))
     left_m, right_m, top_m, bottom_m, gap = 6.0, 6.0, 8.0, 18.0, 14.0
     peak_window = spec.get("peak_window_ms")
-    negative_up = spec.get("polarity", "negative_up") == "negative_up"
+    default_polarity = "negative_up" if spec.get("style") == "legacy" else ep.ERP_POLARITY
+    negative_up = spec.get("polarity", default_polarity) == "negative_up"
     outs = []
     ids = stem_ids([x["slug"] for x in tests])
     for ti, t in enumerate(tests):

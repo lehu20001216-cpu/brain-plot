@@ -3005,9 +3005,10 @@ def caption(
                 f"{[round(s, 4) for s in sphere]} m, MNE {mne.__version__}"
             )
     if kind != "topo":
+        default_polarity = "negative_up" if spec.get("style") == "legacy" else ERP_POLARITY
         L.append(f"- Waveform axes: {effective_axes(spec)}")
         L.append(
-            f"- Display: {spec.get('xlim_ms', 'full epoch')} ms; polarity {spec.get('polarity', 'negative_up').replace('_', ' ')}"
+            f"- Display: {spec.get('xlim_ms', 'full epoch')} ms; polarity {spec.get('polarity', default_polarity).replace('_', ' ')}"
         )
     if spec.get("stats_note"):
         L.append(f"- Statistics (from the author): {spec['stats_note']}")
