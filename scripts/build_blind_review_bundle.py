@@ -392,7 +392,57 @@ def _write_step_summary(markdown: str) -> None:
         handle.write(markdown.rstrip() + "\n")
 
 
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
+def validate_bundle(output_dir: Path, manifest: dict[str, Any]) -> list[str]:
+    """Verify bundle integrity on disk: valid SHAs, required files, non-empty outputs, matching checksums."""
+    errors: list[str] = []
+    for key in ("base_sha", "head_sha"):
+        sha = str(manifest.get(key, ""))
+        if not SHA_RE.match(sha):
+            errors.append(f"invalid {key}: {sha!r}")
+
+    diff_path = output_dir / "diff.patch"
+    packet_path = output_dir / "packet.md"
+    manifest_path = output_dir / "manifest.json"
+    for p in (diff_path, packet_path, manifest_path):
+        if not p.is_file():
+            errors.append(f"missing required bundle artifact: {p.name}")
+    if errors:
+        return errors
+
+    diff_bytes = diff_path.read_bytes()
+    packet_bytes = packet_path.read_bytes()
+    manifest_bytes = manifest_path.read_bytes()
+
+    if not packet_bytes.strip():
+        errors.append("packet.md is empty")
+    if not manifest_bytes.strip():
+        errors.append("manifest.json is empty")
+    if int(manifest.get("files_changed", 0)) > 0 and not diff_bytes.strip():
+        errors.append("diff.patch is empty despite non-zero files_changed")
+
+    actual_diff_sha = hashlib.sha256(diff_bytes).hexdigest()
+    actual_packet_sha = hashlib.sha256(packet_bytes).hexdigest()
+    if actual_diff_sha != manifest.get("diff_sha256"):
+        errors.append("diff.patch SHA-256 mismatch against manifest.json")
+    if actual_packet_sha != manifest.get("packet_sha256"):
+        errors.append("packet.md SHA-256 mismatch against manifest.json")
+
+    try:
+        parsed = json.loads(manifest_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        errors.append(f"manifest.json is not valid JSON: {exc}")
+    else:
+        if parsed != manifest:
+            errors.append("manifest.json content does not match in-memory manifest")
+    return errors
+
+
 def main(argv: list[str] | None = None) -> int:
+    import sys
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-dir", default=".", help="Path to git repository root.")
     parser.add_argument("--base", default="", help="Base commit SHA or ref.")
@@ -403,7 +453,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--body", default="", help="Optional PR body (sanitized before inclusion).")
     args = parser.parse_args(argv)
 
-    event = _load_github_event(args.event_path)
+    repo_dir = Path(args.repo_dir).resolve()
+    if not repo_dir.is_dir():
+        print(f"ERROR: repo directory does not exist: {repo_dir}", file=sys.stderr)
+        return 1
+
+    try:
+        event = _load_github_event(args.event_path)
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"ERROR: failed to read GitHub event JSON: {exc}", file=sys.stderr)
+        return 1
     pr = event.get("pull_request") if isinstance(event, dict) else None
     pr = pr if isinstance(pr, dict) else {}
 
@@ -411,15 +470,26 @@ def main(argv: list[str] | None = None) -> int:
     pr_body = args.body if args.body else (pr.get("body") or "")
     base_ref = args.base or ((pr.get("base") or {}).get("sha") or "origin/main")
     head_ref = args.head or ((pr.get("head") or {}).get("sha") or "HEAD")
+    output_dir = Path(args.output_dir)
 
-    manifest = build_bundle(
-        repo_dir=Path(args.repo_dir).resolve(),
-        base_ref=base_ref,
-        head_ref=head_ref,
-        output_dir=Path(args.output_dir),
-        pr_title=pr_title,
-        pr_body=pr_body,
-    )
+    try:
+        manifest = build_bundle(
+            repo_dir=repo_dir,
+            base_ref=base_ref,
+            head_ref=head_ref,
+            output_dir=output_dir,
+            pr_title=pr_title,
+            pr_body=pr_body,
+        )
+    except (subprocess.CalledProcessError, OSError, ValueError) as exc:
+        print(f"ERROR: failed to build blind review bundle ({base_ref}..{head_ref}): {exc}", file=sys.stderr)
+        return 1
+
+    errors = validate_bundle(output_dir, manifest)
+    if errors:
+        for err in errors:
+            print(f"ERROR: bundle validation failed: {err}", file=sys.stderr)
+        return 1
 
     summary = (
         "## Blind Review Bundle\n\n"

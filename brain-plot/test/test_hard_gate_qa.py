@@ -145,17 +145,37 @@ def test_hard_defects_fail_and_advisory_warns(tmp_path: Path) -> None:
     assert by_id["svg_editable_text"]["severity"] == "FAIL", qa_svg
     plt.close(fig)
 
-    # (e) Severe palette accessibility failure when check_palette=True -> FAIL
+    # (e) Severe palette accessibility failure runs BY DEFAULT (no check_palette=True opt-in needed) -> FAIL
     fig = Figure(figsize=(4.0, 3.0), dpi=100)
     FigureCanvasAgg(fig)
     ax = fig.add_subplot(111)
-    ax.plot([0, 1], [0, 1])
-    qa_pal = brain_qa.evaluate_figure(
-        fig,
-        spec={"check_palette": True, "palette": ["#778877", "#7A8678"], "n_series_hint": 2},
-    )
+    ax.plot([0, 1], [0, 1], color="#778877", label="Series A")
+    ax.plot([0, 1], [1, 0], color="#7A8678", label="Series B")
+    ax.legend()
+    qa_pal = brain_qa.evaluate_figure(fig)
     by_id = {c["check_id"]: c for c in qa_pal["checks"]}
     assert by_id["palette_accessibility"]["severity"] == "FAIL", qa_pal
+    plt.close(fig)
+
+    # (f) Scalar-mapped heatmap (QuadMesh / AxesImage) without any colorbar -> FAIL
+    fig = Figure(figsize=(4.0, 3.0), dpi=100)
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot(111)
+    ax.imshow(np.arange(16, dtype=float).reshape(4, 4), cmap="viridis")
+    qa_cbar = brain_qa.evaluate_figure(fig)
+    by_id = {c["check_id"]: c for c in qa_cbar["checks"]}
+    assert by_id["missing_colorbar"]["severity"] == "FAIL", qa_cbar
+    plt.close(fig)
+
+    # (g) Unreadable low-contrast text (light grey on white, WCAG < 3.0) -> FAIL
+    fig = Figure(figsize=(4.0, 3.0), dpi=100, facecolor="#FFFFFF")
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    ax.plot([0, 1], [0, 1])
+    ax.set_title("Unreadable Title", color="#E5E7EB")
+    qa_contrast = brain_qa.evaluate_figure(fig)
+    by_id = {c["check_id"]: c for c in qa_contrast["checks"]}
+    assert by_id["text_contrast"]["severity"] == "FAIL", qa_contrast
     plt.close(fig)
 
 
@@ -168,8 +188,8 @@ def test_hard_gate_qa_across_domain_and_polymorphic_entrypoints(tmp_path: Path) 
     d = _load_eegbci()
     info = d["info"]
     times = np.linspace(float(d["erp_times"][0]), float(d["erp_times"][-1]), len(d["erp_times"]))
-    ev_l = mne.EvokedArray(d["ev_left"].mean(axis=0) * 1e-6, info, tmin=float(times[0]), verbose=False)
-    ev_r = mne.EvokedArray(d["ev_right"].mean(axis=0) * 1e-6, info, tmin=float(times[0]), verbose=False)
+    ev_l = mne.EvokedArray(d["ev_left"].mean(axis=0), info, tmin=float(times[0]), verbose=False)
+    ev_r = mne.EvokedArray(d["ev_right"].mean(axis=0), info, tmin=float(times[0]), verbose=False)
     df_beh = pd.DataFrame(
         {
             "condition": ["Eyes Closed"] * len(d["subj_ec"]) + ["Eyes Open"] * len(d["subj_eo"]),

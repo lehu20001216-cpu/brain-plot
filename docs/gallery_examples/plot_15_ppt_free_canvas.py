@@ -5,6 +5,14 @@ Free-aspect PPT presentation mode (light & dark transparent slides)
 Demonstrates ``bp.ppt`` Strategy B dynamic scaling, tick decluttering,
 circular topomap locking, and transparent slide export on real PhysioNet
 EEGBCI motor-imagery recordings for both **light** and **dark** slide decks.
+
+.. note::
+   When exporting directly for PowerPoint, call
+   ``ppt.save_ppt_figure(fig, "slide.png", transparent=True)`` so the figure
+   carries a transparent alpha channel over your deck's slide master. In this
+   Sphinx gallery preview, the dark-slide example paints an explicit
+   ``#0F172A`` fill behind the axes so light ink remains legible on white
+   HTML/PDF manual pages.
 """
 
 from pathlib import Path
@@ -62,8 +70,16 @@ def _render_ppt_slide(*, dark_slide: bool, label: str):
             bp.topo.plot(topo_vec, info=d["info"], unit="µV", ax=ax_topo)
             ppt.lock_topomap_aspect(ax_topo)
             ax_topo.set_title("Left − Right (300 ms)", fontsize=layout.title_pt)
+            if ax_topo.images:
+                cbar = fig.colorbar(ax_topo.images[0], ax=ax_topo, shrink=0.72, fraction=0.055, pad=0.04)
+                cbar.set_label("µV", fontsize=layout.tick_pt)
+                cbar.ax.tick_params(labelsize=layout.tick_pt)
+                if dark_slide:
+                    cbar.ax.yaxis.label.set_color("#F8FAFC")
+                    cbar.ax.tick_params(colors="#F8FAFC", labelcolor="#F8FAFC")
+                    cbar.outline.set_edgecolor("#94A3B8")
 
-            fig.subplots_adjust(left=0.09, right=0.97, top=0.86, bottom=0.18, wspace=0.26)
+            fig.subplots_adjust(left=0.09, right=0.94, top=0.86, bottom=0.18, wspace=0.26)
             ppt.apply_ppt_figure(fig, layout)
             if dark_slide:
                 fig.patch.set_facecolor("#0F172A")

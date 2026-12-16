@@ -305,3 +305,53 @@ def test_workflow_template_and_cleanup_sanity() -> None:
     assert "## Risk Notes" in template_text
     assert "Override-Reason" not in template_text
     assert "Blind-Review Checklist" not in template_text
+
+
+def test_main_returns_nonzero_on_invalid_refs_and_validate_bundle_catches_tampering(tmp_path: Path) -> None:
+    repo, base_sha, head_sha = _init_sample_repo(tmp_path)
+    out_dir = tmp_path / "out_bad"
+
+    # Invalid base/head ref must return non-zero
+    rc_bad_ref = bundle_mod.main(
+        [
+            "--repo-dir",
+            str(repo),
+            "--base",
+            "refs/does/not/exist",
+            "--head",
+            head_sha,
+            "--output-dir",
+            str(out_dir),
+        ]
+    )
+    assert rc_bad_ref != 0
+
+    # Non-existent repo directory must return non-zero
+    rc_bad_dir = bundle_mod.main(
+        [
+            "--repo-dir",
+            str(tmp_path / "no_such_repo"),
+            "--base",
+            base_sha,
+            "--head",
+            head_sha,
+            "--output-dir",
+            str(out_dir),
+        ]
+    )
+    assert rc_bad_dir != 0
+
+    # Valid bundle passes validate_bundle(); tampered diff fails validate_bundle()
+    good_dir = tmp_path / "out_good"
+    manifest = bundle_mod.build_bundle(
+        repo_dir=repo,
+        base_ref=base_sha,
+        head_ref=head_sha,
+        output_dir=good_dir,
+        pr_title="test",
+    )
+    assert bundle_mod.validate_bundle(good_dir, manifest) == []
+
+    (good_dir / "diff.patch").write_text("tampered\n", encoding="utf-8")
+    errs = bundle_mod.validate_bundle(good_dir, manifest)
+    assert any("SHA-256 mismatch" in e for e in errs), errs

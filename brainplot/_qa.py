@@ -6,9 +6,13 @@ from dataclasses import dataclass, asdict, field
 from pathlib import Path
 import re
 import textwrap
+import matplotlib.collections as mcollections
+import matplotlib.colors as mcolors
+import matplotlib.contour as mcontour
 import matplotlib.transforms as mtransforms
+import numpy as np
 
-from brainplot._preset_style import audit_palette, get_preset, MM
+from brainplot._preset_style import audit_palette, contrast_ratio, get_preset, MM
 
 #: Hard-gate QA checks whose violations produce ``severity="FAIL"`` (publication/presentation-breaking).
 HARD_GATE_CHECKS: frozenset[str] = frozenset(
@@ -16,8 +20,10 @@ HARD_GATE_CHECKS: frozenset[str] = frozenset(
         "canvas_clip",
         "legend_clip",
         "text_overlap",
+        "text_contrast",
         "topomap_circularity",
         "missing_legend",
+        "missing_colorbar",
         "physical_png_size",
         "svg_editable_text",
         "pdf_artifact",
@@ -118,6 +124,163 @@ def _visible_texts(fig):
         if t.get_visible() and (t.get_text() or "").strip():
             uniq.append((t, owner, role))
     return uniq
+
+
+def _blend_rgb(
+    fg_rgba: tuple[float, float, float, float], bg_rgb: tuple[float, float, float]
+) -> tuple[float, float, float]:
+    a = float(max(0.0, min(1.0, fg_rgba[3])))
+    return (
+        a * fg_rgba[0] + (1.0 - a) * bg_rgb[0],
+        a * fg_rgba[1] + (1.0 - a) * bg_rgb[1],
+        a * fg_rgba[2] + (1.0 - a) * bg_rgb[2],
+    )
+
+
+def _canvas_base_rgb(fig, spec: dict) -> tuple[float, float, float]:
+    fig_fc = mcolors.to_rgba(fig.get_facecolor())
+    if fig_fc[3] < 0.05:
+        is_dark = bool(getattr(fig, "_brainplot_ppt_dark_slide", False) or spec.get("dark_slide", False))
+        return mcolors.to_rgb("#0F172A" if is_dark else "#FFFFFF")
+    return _blend_rgb(fig_fc, (1.0, 1.0, 1.0))
+
+
+def _effective_text_bg_hex(
+    fig, owner, text_artist, text_bb, renderer, spec: dict, rgba_buf: np.ndarray | None = None
+) -> str:
+    bg_rgb = _canvas_base_rgb(fig, spec)
+    bbox_patch = text_artist.get_bbox_patch()
+    if bbox_patch is not None and bbox_patch.get_visible():
+        bp_fc = mcolors.to_rgba(bbox_patch.get_facecolor())
+        if bp_fc[3] > 0.01:
+            return mcolors.to_hex(_blend_rgb(bp_fc, bg_rgb))
+
+    if rgba_buf is not None and rgba_buf.ndim == 3 and rgba_buf.shape[0] > 2 and rgba_buf.shape[1] > 2:
+        h_px, w_px = rgba_buf.shape[:2]
+        x0 = max(0, min(w_px - 1, int(np.floor(text_bb.x0)) - 1))
+        x1 = max(0, min(w_px - 1, int(np.ceil(text_bb.x1)) + 1))
+        y_top = max(0, min(h_px - 1, h_px - 1 - int(np.ceil(text_bb.y1)) - 1))
+        y_bot = max(0, min(h_px - 1, h_px - 1 - int(np.floor(text_bb.y0)) + 1))
+        xs = np.linspace(x0, x1, num=min(12, max(2, x1 - x0 + 1)), dtype=int)
+        ys = np.linspace(min(y_top, y_bot), max(y_top, y_bot), num=min(8, max(2, abs(y_bot - y_top) + 1)), dtype=int)
+        samples = np.concatenate(
+            [
+                rgba_buf[y_top, xs, :],
+                rgba_buf[y_bot, xs, :],
+                rgba_buf[ys, x0, :],
+                rgba_buf[ys, x1, :],
+            ],
+            axis=0,
+        )
+        med = np.median(samples, axis=0) / 255.0
+        if med[3] > 0.05:
+            return mcolors.to_hex(_blend_rgb((float(med[0]), float(med[1]), float(med[2]), float(med[3])), bg_rgb))
+
+    cx = 0.5 * (text_bb.x0 + text_bb.x1)
+    cy = 0.5 * (text_bb.y0 + text_bb.y1)
+    for ax in sorted(fig.axes, key=lambda a: a.get_zorder()):
+        if not ax.get_visible() or not ax.patch.get_visible():
+            continue
+        ax_bb = ax.get_window_extent(renderer=renderer)
+        if ax_bb.contains(cx, cy):
+            ax_fc = mcolors.to_rgba(ax.get_facecolor())
+            if ax_fc[3] > 0.01:
+                bg_rgb = _blend_rgb(ax_fc, bg_rgb)
+    return mcolors.to_hex(bg_rgb)
+
+
+def _colorbar_axis_ids(fig) -> set[int]:
+    cbar_ids: set[int] = set()
+    all_axes = list(fig.axes)
+    for ax in list(fig.axes):
+        all_axes.extend(getattr(ax, "child_axes", ()))
+    for ax in all_axes:
+        if ax.get_label() == "<colorbar>" or getattr(ax, "_colorbar", None) is not None:
+            cbar_ids.add(id(ax))
+        for m in (*ax.collections, *ax.images):
+            cb = getattr(m, "colorbar", None)
+            if cb is not None and getattr(cb, "ax", None) is not None:
+                cbar_ids.add(id(cb.ax))
+    return cbar_ids
+
+
+def _axis_has_scalar_mappable(ax) -> bool:
+    for coll in ax.collections:
+        if not coll.get_visible():
+            continue
+        if isinstance(coll, (mcollections.QuadMesh, mcontour.ContourSet)):
+            return True
+    for im in ax.images:
+        if not im.get_visible():
+            continue
+        arr = im.get_array()
+        # Exclude 3D RGB/RGBA raster images (e.g. 3D brain screenshots) that are not scalar-mapped
+        if arr is not None and getattr(arr, "ndim", 0) == 2:
+            return True
+    return False
+
+
+def _extract_panel_series_palettes(
+    fig, cbar_ids: set[int], bg_hex: str, ax_index_map: dict[int, str]
+) -> list[tuple[str, list[str], bool]]:
+    """Extract per-panel distinct categorical series hex colors and redundant-encoding status."""
+    bg_rgb = mcolors.to_rgb(bg_hex)
+    panel_palettes: list[tuple[str, list[str], bool]] = []
+
+    for ax in fig.axes:
+        if not ax.get_visible() or id(ax) in cbar_ids:
+            continue
+        seen_hex: list[str] = []
+        style_sigs: list[tuple[str, str]] = []
+
+        def _record(color_obj, ls: str = "-", marker: str = "None") -> None:
+            if color_obj is None:
+                return
+            try:
+                rgba = mcolors.to_rgba(color_obj)
+            except (TypeError, ValueError):
+                return
+            if rgba[3] < 0.05:
+                return
+            rgb = rgba[:3] if rgba[3] >= 0.3 else _blend_rgb(rgba, bg_rgb)
+            hx = mcolors.to_hex(rgb).lower()
+            if hx == bg_hex.lower():
+                return
+            if hx not in seen_hex:
+                seen_hex.append(hx)
+                style_sigs.append((str(ls or "-"), str(marker or "None")))
+
+        handles, labels = ax.get_legend_handles_labels()
+        for h, lbl in zip(handles, labels):
+            if not lbl or str(lbl).startswith("_"):
+                continue
+            if hasattr(h, "get_color"):
+                ls = h.get_linestyle() if hasattr(h, "get_linestyle") else "-"
+                mk = h.get_marker() if hasattr(h, "get_marker") else "None"
+                _record(h.get_color(), ls=ls, marker=mk)
+            elif hasattr(h, "get_facecolor"):
+                fc = h.get_facecolor()
+                if hasattr(fc, "ndim") and fc.ndim == 2 and len(fc) > 0:
+                    fc = fc[0]
+                elif isinstance(fc, list) and fc:
+                    fc = fc[0]
+                try:
+                    fc_rgba = mcolors.to_rgba(fc)
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(h, mcollections.PolyCollection) and fc_rgba[3] < 0.35:
+                    continue
+                _record(fc)
+            elif hasattr(h, "patches") and h.patches:
+                _record(h.patches[0].get_facecolor())
+
+        if len(seen_hex) >= 2:
+            has_redundant = len(set(style_sigs)) == len(seen_hex) and any(
+                ls not in ("-", "solid", "None", "") or mk not in ("None", "", " ") for ls, mk in style_sigs
+            )
+            panel_palettes.append((_panel_id_for_axis(ax, ax_index_map), seen_hex, has_redundant))
+
+    return panel_palettes
 
 
 def evaluate_figure(
@@ -429,6 +592,107 @@ def evaluate_figure(
             )
         )
 
+    # 1e. Required colorbar check for scalar-mappable axes (QuadMesh, 2D AxesImage, ContourSet)
+    cbar_ids = _colorbar_axis_ids(fig)
+    all_fig_axes = list(fig.axes)
+    for ax in list(fig.axes):
+        all_fig_axes.extend(getattr(ax, "child_axes", ()))
+    has_figure_colorbar = any(ax.get_visible() and id(ax) in cbar_ids for ax in all_fig_axes)
+    missing_cbar_panels: list[dict] = []
+    if not has_figure_colorbar:
+        for ax in fig.axes:
+            if not ax.get_visible() or id(ax) in cbar_ids:
+                continue
+            if getattr(ax, "_brainplot_colorbar_optional", False):
+                continue
+            if _axis_has_scalar_mappable(ax):
+                missing_cbar_panels.append({"panel_id": _panel_id_for_axis(ax, ax_index_map)})
+    if missing_cbar_panels:
+        checks.append(
+            QACheck(
+                check_id="missing_colorbar",
+                panel_id=missing_cbar_panels[0]["panel_id"] if len(missing_cbar_panels) == 1 else "figure",
+                severity="FAIL",
+                observed=f"{len(missing_cbar_panels)} scalar-mapped panel(s) without colorbar",
+                expected="colorbar present for scalar-mapped QuadMesh/AxesImage/ContourSet panels",
+                fix="attach a colorbar via fig.colorbar(...) or colorbar=True",
+                status="needs_fix",
+                diagnostics=missing_cbar_panels[:12],
+            )
+        )
+    else:
+        checks.append(
+            QACheck(
+                check_id="missing_colorbar",
+                panel_id="figure",
+                severity="PASS",
+                observed="all scalar-mapped panels have a colorbar (or none present)",
+                expected="colorbar present for scalar-mapped QuadMesh/AxesImage/ContourSet panels",
+                fix="none",
+                status="ok",
+            )
+        )
+
+    # 1f. Text-vs-background WCAG contrast check (hard gate < 3.0)
+    rgba_buf = None
+    buf_fn = getattr(fig.canvas, "buffer_rgba", None) or getattr(renderer, "buffer_rgba", None)
+    if callable(buf_fn):
+        try:
+            rgba_buf = np.asarray(buf_fn())
+        except (AttributeError, RuntimeError, ValueError):
+            rgba_buf = None
+    low_contrast_texts: list[dict] = []
+    for snippet, bb, t, owner, pid, role in boxes:
+        try:
+            fg_rgba = mcolors.to_rgba(t.get_color())
+        except (TypeError, ValueError):
+            continue
+        t_alpha = t.get_alpha()
+        eff_alpha = fg_rgba[3] * (float(t_alpha) if t_alpha is not None else 1.0)
+        if eff_alpha <= 0.01:
+            continue
+        bg_hex = _effective_text_bg_hex(fig, owner, t, bb, renderer, spec, rgba_buf=rgba_buf)
+        fg_hex = mcolors.to_hex(_blend_rgb((fg_rgba[0], fg_rgba[1], fg_rgba[2], eff_alpha), mcolors.to_rgb(bg_hex)))
+        ratio = contrast_ratio(fg_hex, bg_hex)
+        if ratio < 3.0:
+            low_contrast_texts.append(
+                {
+                    "panel_id": pid,
+                    "role": role,
+                    "text": snippet,
+                    "fg": fg_hex,
+                    "bg": bg_hex,
+                    "contrast_ratio": round(ratio, 2),
+                }
+            )
+    if low_contrast_texts:
+        checks.append(
+            QACheck(
+                check_id="text_contrast",
+                panel_id=low_contrast_texts[0]["panel_id"]
+                if len({d["panel_id"] for d in low_contrast_texts}) == 1
+                else "figure",
+                severity="FAIL",
+                observed=f"{len(low_contrast_texts)} low-contrast text(s) (< 3.0:1)",
+                expected="all visible text WCAG contrast ratio >= 3.0",
+                fix="use darker ink on light backgrounds or light ink (dark_slide=True) on dark backgrounds",
+                status="needs_fix",
+                diagnostics=low_contrast_texts[:12],
+            )
+        )
+    else:
+        checks.append(
+            QACheck(
+                check_id="text_contrast",
+                panel_id="figure",
+                severity="PASS",
+                observed="all visible text contrast >= 3.0:1",
+                expected="all visible text WCAG contrast ratio >= 3.0",
+                fix="none",
+                status="ok",
+            )
+        )
+
     # 2. Physical size & SVG editable text verification (if artifacts already written)
     tight_export = bool(spec.get("tight_export", False))
     w_mm = float(spec.get("width_mm", fig.get_figwidth() / MM))
@@ -636,26 +900,157 @@ def evaluate_figure(
                 )
             )
 
-    # 2b. Optional CVD / grayscale palette accessibility check (hard gate when enabled)
-    if spec.get("check_palette"):
-        pal_name = spec.get("palette") or preset.get("palette", "lancet")
-        audit = audit_palette(
-            pal_name,
-            n_colors=int(spec.get("n_series_hint", 4)),
-            redundant_encoding=bool(preset.get("redundant_series", False)),
-        )
-        checks.append(
-            QACheck(
-                check_id="palette_accessibility",
-                panel_id="figure",
-                severity="PASS" if audit["passed"] else "FAIL",
-                observed=f"palette={audit['palette']} cvd_safe={audit['cvd_safe']} gray_safe={audit['grayscale_safe']}",
-                expected="CVD-safe palette or redundant linestyle/marker encoding",
-                fix="; ".join(audit["recommendations"]) if audit["recommendations"] else "none",
-                status="ok" if audit["passed"] else "needs_fix",
-                diagnostics=[{"min_delta_e": audit["min_delta_e"], "min_grayscale_diff": audit["min_grayscale_diff"]}],
+    # 2b. Default CVD / grayscale palette accessibility check (runs automatically unless disabled)
+    if spec.get("check_palette", True):
+        bg_hex = mcolors.to_hex(_canvas_base_rgb(fig, spec))
+        explicit_pal = spec.get("palette")
+        if explicit_pal is not None and (spec.get("check_palette") is True or not isinstance(explicit_pal, str)):
+            audit = audit_palette(
+                explicit_pal,
+                n_colors=int(spec.get("n_series_hint", 4)),
+                background=bg_hex,
+                redundant_encoding=bool(preset.get("redundant_series", False)),
             )
-        )
+            checks.append(
+                QACheck(
+                    check_id="palette_accessibility",
+                    panel_id="figure",
+                    severity="PASS" if audit["passed"] else "FAIL",
+                    observed=f"palette={audit['palette']} cvd_safe={audit['cvd_safe']} gray_safe={audit['grayscale_safe']}",
+                    expected="CVD-safe palette or redundant linestyle/marker encoding",
+                    fix="; ".join(audit["recommendations"]) if audit["recommendations"] else "none",
+                    status="ok" if audit["passed"] else "needs_fix",
+                    diagnostics=[
+                        {"min_delta_e": audit["min_delta_e"], "min_grayscale_diff": audit["min_grayscale_diff"]}
+                    ],
+                )
+            )
+        else:
+            strict_palette = spec.get("check_palette") is True
+            panel_palettes = _extract_panel_series_palettes(fig, cbar_ids, bg_hex, ax_index_map)
+            if panel_palettes:
+                failed_panels: list[dict] = []
+                warn_panels: list[dict] = []
+                last_audit = None
+                total_series = 0
+                for pid, colors, has_redundant in panel_palettes:
+                    total_series = max(total_series, len(colors))
+                    redundant = bool(preset.get("redundant_series", False) or has_redundant)
+                    audit = audit_palette(
+                        colors,
+                        background=bg_hex,
+                        redundant_encoding=redundant,
+                    )
+                    last_audit = audit
+                    if not audit["passed"]:
+                        entry = {
+                            "panel_id": pid,
+                            "colors": colors,
+                            "cvd_safe": audit["cvd_safe"],
+                            "grayscale_safe": audit["grayscale_safe"],
+                            "min_delta_e": audit["min_delta_e"],
+                            "min_grayscale_diff": audit["min_grayscale_diff"],
+                            "recommendations": audit["recommendations"],
+                        }
+                        low_bg = any(c < 3.0 for c in audit.get("bg_contrasts", []))
+                        severe_rg = (
+                            not redundant
+                            and min(
+                                audit["min_delta_e"].get("deuteranopia", 99.0),
+                                audit["min_delta_e"].get("protanopia", 99.0),
+                            )
+                            < 7.4
+                        )
+                        if strict_palette or low_bg or severe_rg:
+                            failed_panels.append(entry)
+                        else:
+                            warn_panels.append(entry)
+                if failed_panels:
+                    recs = []
+                    for fp in failed_panels:
+                        recs.extend(fp["recommendations"])
+                    checks.append(
+                        QACheck(
+                            check_id="palette_accessibility",
+                            panel_id=failed_panels[0]["panel_id"] if len(failed_panels) == 1 else "figure",
+                            severity="FAIL",
+                            observed=f"{len(failed_panels)} panel(s) failed palette accessibility (max {total_series} series)",
+                            expected="CVD-safe palette or redundant linestyle/marker encoding",
+                            fix="; ".join(dict.fromkeys(recs)) if recs else "use a CVD-safe palette",
+                            status="needs_fix",
+                            diagnostics=failed_panels[:8],
+                        )
+                    )
+                elif warn_panels:
+                    recs = []
+                    for wp in warn_panels:
+                        recs.extend(wp["recommendations"])
+                    checks.append(
+                        QACheck(
+                            check_id="palette_accessibility",
+                            panel_id=warn_panels[0]["panel_id"] if len(warn_panels) == 1 else "figure",
+                            severity="WARN",
+                            observed=f"{len(warn_panels)} panel(s) have mild CVD/grayscale similarity (max {total_series} series)",
+                            expected="CVD-safe palette or redundant linestyle/marker encoding",
+                            fix="; ".join(dict.fromkeys(recs)) if recs else "enable redundant_series=True",
+                            status="ok",
+                            diagnostics=warn_panels[:8],
+                        )
+                    )
+                else:
+                    checks.append(
+                        QACheck(
+                            check_id="palette_accessibility",
+                            panel_id="figure",
+                            severity="PASS",
+                            observed=f"checked {len(panel_palettes)} panel(s) cvd_safe=True gray_safe=True",
+                            expected="CVD-safe palette or redundant linestyle/marker encoding",
+                            fix="none",
+                            status="ok",
+                            diagnostics=[
+                                {
+                                    "min_delta_e": last_audit["min_delta_e"],
+                                    "min_grayscale_diff": last_audit["min_grayscale_diff"],
+                                }
+                            ]
+                            if last_audit
+                            else [],
+                        )
+                    )
+            elif spec.get("check_palette") is True:
+                pal_name = preset.get("palette", "lancet")
+                audit = audit_palette(
+                    pal_name,
+                    n_colors=int(spec.get("n_series_hint", 4)),
+                    background=bg_hex,
+                    redundant_encoding=bool(preset.get("redundant_series", False)),
+                )
+                checks.append(
+                    QACheck(
+                        check_id="palette_accessibility",
+                        panel_id="figure",
+                        severity="PASS" if audit["passed"] else "FAIL",
+                        observed=f"palette={audit['palette']} cvd_safe={audit['cvd_safe']} gray_safe={audit['grayscale_safe']}",
+                        expected="CVD-safe palette or redundant linestyle/marker encoding",
+                        fix="; ".join(audit["recommendations"]) if audit["recommendations"] else "none",
+                        status="ok" if audit["passed"] else "needs_fix",
+                        diagnostics=[
+                            {"min_delta_e": audit["min_delta_e"], "min_grayscale_diff": audit["min_grayscale_diff"]}
+                        ],
+                    )
+                )
+            else:
+                checks.append(
+                    QACheck(
+                        check_id="palette_accessibility",
+                        panel_id="figure",
+                        severity="PASS",
+                        observed="< 2 categorical series (N/A)",
+                        expected="CVD-safe palette or redundant linestyle/marker encoding",
+                        fix="none",
+                        status="ok",
+                    )
+                )
 
     # 3. Provenance / scientific metadata check (advisory WARN if omitted in journal spec mode)
     missing_prov = [k for k in ("claim", "time_locked_to") if not spec.get(k)]

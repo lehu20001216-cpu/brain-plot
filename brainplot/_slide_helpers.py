@@ -354,6 +354,7 @@ def topomap(
         sphere=sphere,
     )
     ax._brainplot_is_topomap = True
+    ax._brainplot_colorbar_optional = True
     if not legacy and cn is not None and hasattr(cn, "levels"):
         try:
             cn.set_edgecolor("black")

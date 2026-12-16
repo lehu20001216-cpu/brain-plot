@@ -115,7 +115,17 @@ def plot(
                 if ch_a is not None and "channels" not in kwargs:
                     kwargs["channels"] = ch_a
 
+        own_fig = kwargs.get("ax") is None and kwargs.get("cax") is None
         ax = plot_cluster_raster(plot_vals, **kwargs)
+        from ._style import resolve_style
+
+        active_style = resolve_style(kwargs.get("style"))
+        if own_fig and active_style.name != "legacy" and ax.images:
+            from ._render._axes import style_colorbar
+
+            stat_lbl = kwargs.get("statistic", "t")
+            cb = ax.figure.colorbar(ax.images[0], ax=ax, fraction=0.055, pad=0.04)
+            style_colorbar(cb, vlim=ax.images[0].get_clim(), label=str(stat_lbl))
         if stat_res is not None:
             ax._brainplot_stats = stat_res
             ax.figure._brainplot_provenance = {
