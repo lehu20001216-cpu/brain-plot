@@ -273,8 +273,9 @@ def test_builtin_plugin_slide15_microstate_approach_share_real_eegbci(tmp_path):
     assert fixture.is_file()
 
     data = build_demo_approach_data_from_eegbci(fixture, kind="share", n_approaches=8)
-    # Verify Slide 15's historically colliding titles are present
+    # Verify all 8 approach titles are distinct and include Slide 15's historically colliding titles
     titles = [a["title"] for a in data["approaches"]]
+    assert len(set(titles)) == len(titles) == 8, f"Duplicate approach titles found: {titles}"
     assert "ERP · 1-level · GFP², children equal" in titles
     assert "ERP · 2-level · equal weight" in titles
 
@@ -287,6 +288,14 @@ def test_builtin_plugin_slide15_microstate_approach_share_real_eegbci(tmp_path):
         ppt={"size": "16:9", "transparent": True},
     )
     _assert_all_topomaps_circular(fig, expected_min_count=8 * 5)
+
+    # Ensure wrapped cell titles never strand a single orphan word like 'equal' on line 2
+    for txt in fig.texts:
+        s = txt.get_text()
+        if "\n" in s and "ERP" in s:
+            lines = [ln.strip() for ln in s.splitlines() if ln.strip()]
+            assert len(lines) == 2
+            assert len(lines[1].split()) >= 2, f"Orphan word on line 2: {s!r}"
 
     qa = brain_qa.evaluate_figure(fig)
     by_id = {c["check_id"]: c for c in qa["checks"]}
@@ -302,3 +311,56 @@ def test_builtin_plugin_slide15_microstate_approach_share_real_eegbci(tmp_path):
     ppt.save_ppt_figure(fig, out_png, transparent=True, dpi=150)
     assert out_png.is_file()
     plt.close(fig)
+
+
+@pytest.mark.parametrize(
+    ("plugin_name", "demo_kind"),
+    [
+        ("microstate_approach_gfp", "gfp"),
+        ("microstate_approach_share", "share"),
+    ],
+)
+def test_non_ppt_mode_does_not_bypass_qa_size_warnings(plugin_name, demo_kind):
+    fixture = REPO_ROOT / "examples" / "data" / "eegbci_real_fixture.npz"
+    data = build_demo_approach_data_from_eegbci(fixture, kind=demo_kind, n_approaches=4)
+
+    # Non-PPT mode with oversized figsize must NOT set _brainplot_ppt_free_aspect
+    # and MUST still trigger brain_qa.evaluate_figure size warnings.
+    fig_non_ppt = plugins.render_plugin(plugin_name, data, ppt=False, figsize=(14.0, 11.0))
+    try:
+        assert not getattr(fig_non_ppt, "_brainplot_ppt_free_aspect", False)
+        qa_non_ppt = brain_qa.evaluate_figure(fig_non_ppt)
+        by_id_non_ppt = {c["check_id"]: c for c in qa_non_ppt["checks"]}
+        assert "canvas_free_aspect" not in by_id_non_ppt
+        assert "canvas_width_limit" in by_id_non_ppt
+        assert by_id_non_ppt["canvas_width_limit"]["severity"] == "WARN"
+        assert "canvas_height_limit" in by_id_non_ppt
+        assert by_id_non_ppt["canvas_height_limit"]["severity"] == "WARN"
+        assert qa_non_ppt["warn_count"] >= 2
+    finally:
+        plt.close(fig_non_ppt)
+
+    # PPT mode (ppt=True) sets _brainplot_ppt_free_aspect and suppresses fixed size-limit warnings.
+    fig_ppt = plugins.render_plugin(plugin_name, data, ppt=True)
+    try:
+        assert getattr(fig_ppt, "_brainplot_ppt_free_aspect", False) is True
+        qa_ppt = brain_qa.evaluate_figure(fig_ppt)
+        by_id_ppt = {c["check_id"]: c for c in qa_ppt["checks"]}
+        assert "canvas_free_aspect" in by_id_ppt
+        assert "canvas_width_limit" not in by_id_ppt
+        assert "canvas_height_limit" not in by_id_ppt
+        assert qa_ppt["warn_count"] == 0, qa_ppt
+    finally:
+        plt.close(fig_ppt)
+
+
+def test_wrap_cell_title_avoids_orphan_second_line():
+    from brainplot._render.microstate_comparison import _wrap_cell_title
+
+    title = "ERP · 1-level · GFP², children equal"
+    for cell_w_pt in (150.0, 175.0, 195.0, 205.0, 220.0, 235.0):
+        wrapped, _pt = _wrap_cell_title(title, cell_w_pt, 10.9, max_lines=2)
+        lines = [ln.strip() for ln in wrapped.splitlines() if ln.strip()]
+        assert len(lines) <= 2
+        if len(lines) == 2:
+            assert len(lines[1].split()) >= 2, f"Orphan word at cell_w_pt={cell_w_pt}: {wrapped!r}"

@@ -156,6 +156,28 @@ def _resolve_state_palette(
     return cols[:n_states]
 
 
+def _balance_two_lines(clean: str, max_chars: int) -> list[str] | None:
+    """Re-balance a 2-line wrap so no single orphan word is stranded on line 2."""
+    words = clean.split()
+    if len(words) < 3:
+        return None
+    best: tuple[float, list[str]] | None = None
+    for idx in range(1, len(words) - 1):  # ensures >=2 words on line 2
+        ln1 = " ".join(words[:idx])
+        ln2 = " ".join(words[idx:])
+        if len(ln1) > max_chars or len(ln2) > max_chars:
+            continue
+        # Avoid dangling separator at the end of line 1 or start of line 2
+        if words[idx - 1] in ("·", "-", "/", "|") or words[idx] in ("·", "-", "/", "|"):
+            continue
+        score = float(abs(len(ln1) - len(ln2)))
+        if ln1.endswith((",", ";", ":")):
+            score -= 4.0
+        if best is None or score < best[0]:
+            best = (score, [ln1, ln2])
+    return best[1] if best is not None else None
+
+
 def _wrap_cell_title(text: str, cell_w_pt: float, font_pt: float, *, max_lines: int = 2) -> tuple[str, float]:
     """Wrap ``text`` to fit within ``cell_w_pt`` in at most ``max_lines``, scaling font if needed."""
     clean = " ".join(str(text).split())
@@ -168,6 +190,14 @@ def _wrap_cell_title(text: str, cell_w_pt: float, font_pt: float, *, max_lines: 
         char_w = 0.58 * cur_pt
         max_chars = max(12, int((cell_w_pt * 0.92) / max(char_w, 1.0)))
         lines = textwrap.wrap(clean, width=max_chars, break_long_words=False, break_on_hyphens=False)
+        if len(lines) == 2 and max_lines == 2:
+            # Prevent single-word orphan on line 2 or dangling separator at end of line 1
+            ln1_words = lines[0].split()
+            ln2_words = lines[1].split()
+            if len(ln2_words) == 1 or (ln1_words and ln1_words[-1] in ("·", "-", "/", "|")):
+                balanced = _balance_two_lines(clean, max_chars)
+                if balanced is not None:
+                    lines = balanced
         if len(lines) <= max_lines and all(len(ln) * char_w <= cell_w_pt * 0.94 for ln in lines):
             return "\n".join(lines), round(cur_pt, 1)
         cur_pt = max(5.4, cur_pt - 0.5)
@@ -303,6 +333,7 @@ def render_microstate_approach_gfp(
     ax: Any = None,
     fig: Figure | None = None,
     ppt: bool | Mapping[str, Any] | PPTLayout | None = None,
+    figsize: tuple[float, float] | None = None,
     nrows: int | None = None,
     ncols: int | None = None,
     style: str | Style | None = None,
@@ -323,7 +354,14 @@ def render_microstate_approach_gfp(
         raise ValueError("'times_ms' must be a 1-D array with at least 2 time points.")
 
     n_rows, n_cols = _grid_dims(len(approaches), nrows, ncols)
-    layout, is_ppt = _resolve_ppt_config(ppt, nrows=n_rows, ncols=n_cols, density="dense")
+    if figsize is not None:
+        default_size = (float(figsize[0]), float(figsize[1]))
+    elif fig is not None and not ppt:
+        w_in, h_in = fig.get_size_inches()
+        default_size = (float(w_in), float(h_in))
+    else:
+        default_size = (13.333, 7.5)
+    layout, is_ppt = _resolve_ppt_config(ppt, nrows=n_rows, ncols=n_cols, default_size=default_size, density="dense")
     primary_ink, muted_ink, frame_color, active_style = resolve_ppt_ink(
         dark_slide=layout.dark_slide,
         style=style,
@@ -566,8 +604,6 @@ def render_microstate_approach_gfp(
     }
     if is_ppt:
         apply_ppt_figure(fig, layout, style=style, palette=palette)
-    else:
-        fig._brainplot_ppt_free_aspect = True
     return fig
 
 
@@ -577,6 +613,7 @@ def render_microstate_approach_share(
     ax: Any = None,
     fig: Figure | None = None,
     ppt: bool | Mapping[str, Any] | PPTLayout | None = None,
+    figsize: tuple[float, float] | None = None,
     nrows: int | None = None,
     ncols: int | None = None,
     style: str | Style | None = None,
@@ -596,7 +633,14 @@ def render_microstate_approach_share(
         raise ValueError("'times_ms' must be a 1-D array with at least 2 time points.")
 
     n_rows, n_cols = _grid_dims(len(approaches), nrows, ncols)
-    layout, is_ppt = _resolve_ppt_config(ppt, nrows=n_rows, ncols=n_cols, density="dense")
+    if figsize is not None:
+        default_size = (float(figsize[0]), float(figsize[1]))
+    elif fig is not None and not ppt:
+        w_in, h_in = fig.get_size_inches()
+        default_size = (float(w_in), float(h_in))
+    else:
+        default_size = (13.333, 7.5)
+    layout, is_ppt = _resolve_ppt_config(ppt, nrows=n_rows, ncols=n_cols, default_size=default_size, density="dense")
     primary_ink, muted_ink, frame_color, active_style = resolve_ppt_ink(
         dark_slide=layout.dark_slide,
         style=style,
@@ -806,8 +850,6 @@ def render_microstate_approach_share(
     }
     if is_ppt:
         apply_ppt_figure(fig, layout, style=style, palette=palette)
-    else:
-        fig._brainplot_ppt_free_aspect = True
     return fig
 
 
@@ -1097,8 +1139,8 @@ def build_demo_approach_data_from_eegbci(
     specs = [
         ("Group GAs · pooled", "equal weight · Cartool", "ref"),
         ("Group GAs · GFP-weighted", "GFP² peaks · polarity", "gfp_weighted"),
-        ("Subject GAs · 2-level", "equal weight · k-means", "subj_2level"),
-        ("Subject GAs · 2-level", "GFP-weighted · k-means", "subj_2level_gfp"),
+        ("Subject GAs · 2-level · equal", "equal weight · k-means", "subj_2level"),
+        ("Subject GAs · 2-level · GFP²", "GFP-weighted · k-means", "subj_2level_gfp"),
         ("ERP · 1-level · GFP², children equal", "pooled epochs · 1-stage", "erp_1level"),
         ("ERP · 2-level · equal weight", "subject-first · 2-stage", "erp_2level"),
         ("PCA-init · polarity-inv", "SVD + modified k-means", "pca_init"),
