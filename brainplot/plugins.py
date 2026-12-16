@@ -308,7 +308,9 @@ def _register_builtin_plugins() -> None:
             alt_required_fields=(("subjects_data", "times_ms"),),
             optional_fields=(
                 "subjects_data",
-                "corr_threshold",
+                "smooth_window",
+                "smooth_lambda",
+                "min_ms",
                 "k_states",
                 "state_names",
                 "state_colors",
@@ -358,7 +360,10 @@ def _register_builtin_plugins() -> None:
             alt_required_fields=(("subjects_data", "times_ms"),),
             optional_fields=(
                 "subjects_data",
-                "corr_threshold",
+                "smooth_window",
+                "smooth_lambda",
+                "min_ms",
+                "subject_order",
                 "k_states",
                 "state_names",
                 "state_colors",

@@ -27,7 +27,7 @@ import numpy as np
 from .._house import ERP_CMAP, MICROSTATE_TRACE, register_bundled_fonts
 from .._slide_helpers import STATE_COLOURS, TOPO, UNASSIGNED_COLOUR, common_sphere
 from .._style import Style
-from ..compute import compare_microstate_approaches
+from ..compute import compare_microstate_approaches, order_subject_sequences
 from ..ppt import (
     PPTLayout,
     apply_ppt_figure,
@@ -354,8 +354,10 @@ def _maybe_compute_approaches(data: Mapping[str, Any], *, mode: str, kwargs: dic
         approaches=kwargs.get("approaches_spec", data.get("approaches_spec")),
         sfreq=kwargs.get("sfreq", data.get("sfreq")),
         k_states=int(kwargs.get("k_states", data.get("k_states", 4 if mode == "gfp" else 5))),
-        corr_threshold=kwargs.get("corr_threshold", data.get("corr_threshold")),
         min_ms=float(kwargs.get("min_ms", data.get("min_ms", 20.0))),
+        smooth_window=int(kwargs.get("smooth_window", data.get("smooth_window", 3))),
+        smooth_lambda=float(kwargs.get("smooth_lambda", data.get("smooth_lambda", 5.0))),
+        subject_order=str(kwargs.get("subject_order", data.get("subject_order", "original"))),
         seed=int(kwargs.get("seed", data.get("seed", 42))),
         mode=mode,
         state_names=data.get("state_names"),
@@ -662,6 +664,16 @@ def render_microstate_approach_gfp(
         "gev_values": gev_values,
         "corr_values": corr_values,
     }
+    base_prov = data.get("provenance")
+    prov_steps = list(base_prov.get("steps", [])) if isinstance(base_prov, Mapping) else []
+    prov_steps.append(
+        {
+            "step": "render_microstate_approach_gfp",
+            "status": "applied",
+            "params": {"n_approaches": len(approaches), "n_states": n_states},
+        }
+    )
+    fig._brainplot_provenance = {"steps": prov_steps}
     if is_ppt:
         apply_ppt_figure(fig, layout, style=style, palette=palette)
     return fig
@@ -679,13 +691,23 @@ def render_microstate_approach_share(
     style: str | Style | None = None,
     palette: str | Sequence[str] | None = None,
     sphere: Any = None,
+    subject_order: str | None = None,
     dpi: int = 150,
     **kwargs: Any,
 ) -> Figure:
     """Render Slide 15: Multi-approach templates + subject sequence ribbon + stacked state share."""
     del ax
     register_bundled_fonts()
+    if subject_order is not None:
+        kwargs["subject_order"] = subject_order
     data = _maybe_compute_approaches(data, mode="share", kwargs=kwargs)
+    resolved_subject_order = (
+        str(subject_order if subject_order is not None else data.get("subject_order", "original")).strip().lower()
+    )
+    if resolved_subject_order not in ("original", "dominant_state", "cluster"):
+        raise ValueError(
+            f"Unsupported subject_order {resolved_subject_order!r}; expected 'original', 'dominant_state', or 'cluster'."
+        )
     approaches = list(data["approaches"])
     if not approaches:
         raise ValueError("'approaches' must be a non-empty sequence.")
@@ -784,6 +806,10 @@ def render_microstate_approach_share(
 
         templates = np.asarray(app["templates"], dtype=float)
         seq_mat = np.asarray(app["subject_sequences"], dtype=int)
+        if subject_order is not None and resolved_subject_order != "original":
+            seq_mat, _ = order_subject_sequences(seq_mat, subject_order=resolved_subject_order)
+        elif subject_order is None and resolved_subject_order != "original" and "subject_order_indices" not in app:
+            seq_mat, _ = order_subject_sequences(seq_mat, subject_order=resolved_subject_order)
         share = np.asarray(app["share"], dtype=float)
         share_arrays.append(share)
         k_here = templates.shape[0]
@@ -925,7 +951,22 @@ def render_microstate_approach_share(
         "n_approaches": len(approaches),
         "n_states": n_states,
         "share_arrays": share_arrays,
+        "subject_order": resolved_subject_order,
     }
+    base_prov = data.get("provenance")
+    prov_steps = list(base_prov.get("steps", [])) if isinstance(base_prov, Mapping) else []
+    prov_steps.append(
+        {
+            "step": "render_microstate_approach_share",
+            "status": "applied",
+            "params": {
+                "n_approaches": len(approaches),
+                "n_states": n_states,
+                "subject_order": resolved_subject_order,
+            },
+        }
+    )
+    fig._brainplot_provenance = {"steps": prov_steps}
     if is_ppt:
         apply_ppt_figure(fig, layout, style=style, palette=palette)
     return fig
@@ -1158,14 +1199,16 @@ def build_demo_approach_data_from_eegbci(
     *,
     kind: str = "gfp",
     n_approaches: int = 8,
-    corr_threshold: float | None = None,
+    smooth_window: int = 3,
+    smooth_lambda: float = 5.0,
+    subject_order: str = "original",
 ) -> dict[str, Any]:
     """Derive deterministic 8-approach microstate data from real EEGBCI fixture data.
 
     Reads ``examples/data/eegbci_real_fixture.npz`` with ``allow_pickle=False``
     and runs :func:`brainplot.compute.compare_microstate_approaches` on the real
-    post-stimulus ``[0, 800 ms]`` multi-subject recordings so every approach is
-    evaluated on the exact same grand-average GFP and subject recordings.
+    post-stimulus ``[0, 800 ms]`` multi-subject recordings using Cartool
+    full-time-point backfitting (zero unassigned ``-1`` gaps).
     """
     from ..compute import _default_microstate_approaches
 
@@ -1207,8 +1250,10 @@ def build_demo_approach_data_from_eegbci(
         approaches=specs,
         sfreq=sfreq,
         k_states=k_states,
-        corr_threshold=corr_threshold,
         min_ms=20.0,
+        smooth_window=smooth_window,
+        smooth_lambda=smooth_lambda,
+        subject_order=subject_order,
         seed=42,
         mode=kind_key,
         state_names=state_names,

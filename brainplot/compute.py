@@ -13,7 +13,9 @@ from typing import Any
 
 import numpy as np
 from scipy import signal, stats
+from scipy.cluster.hierarchy import leaves_list, linkage, optimal_leaf_ordering
 from scipy.optimize import linear_sum_assignment
+from scipy.spatial.distance import pdist
 
 from ._slide_helpers import runs as _label_runs
 
@@ -72,6 +74,15 @@ def _benjamini_hochberg(pvals: np.ndarray) -> np.ndarray:
 # ---------------------------------------------------------------------------
 
 
+def _is_zero_mean_across_channels(arr: np.ndarray, *, tol: float = 1e-12) -> bool:
+    """Return True if ``arr`` (..., n_ch, n_times) already has zero channel mean."""
+    scale = float(np.max(np.abs(arr))) if arr.size else 0.0
+    if scale == 0.0:
+        return True
+    max_mean = float(np.max(np.abs(arr.mean(axis=-2))))
+    return max_mean <= tol * scale
+
+
 def preprocess_eeg(
     data: Any,
     sfreq: float | None = None,
@@ -79,11 +90,14 @@ def preprocess_eeg(
     average_ref: bool = True,
     baseline: tuple[float | None, float | None] | None = None,
     times: np.ndarray | Sequence[float] | None = None,
+    force: bool = False,
+    guard_double_process: bool = True,
+    return_provenance: bool = False,
 ) -> Any:
-    """Apply average referencing and/or baseline subtraction without mutating input.
+    """Apply average referencing and/or baseline subtraction with double-processing guards.
 
     Supports ``mne.Evoked``, ``mne.BaseEpochs``, and 2-D ``(n_ch, n_times)`` or
-    3-D ``(n_subj, n_ch, n_times)`` NumPy arrays.
+    3-D ``(n_subj, n_ch, n_times)`` NumPy arrays without mutating the input.
 
     Parameters
     ----------
@@ -98,12 +112,22 @@ def preprocess_eeg(
         Baseline interval ``(tmin, tmax)`` in seconds to subtract from each channel.
     times : array-like | None, optional
         Time vector in seconds for array inputs when ``baseline`` is specified.
+    force : bool, default False
+        If True, apply requested steps even when double-processing guards detect
+        that they were already applied.
+    guard_double_process : bool, default True
+        If True (default), skip average referencing or baseline correction when
+        already applied to the input data (unless ``force=True``).
+    return_provenance : bool, default False
+        If True, return ``(preprocessed_data, provenance_dict)``.
 
     Returns
     -------
-    mne.Evoked | mne.BaseEpochs | np.ndarray
-        Preprocessed copy of the input data with the same type and shape.
+    mne.Evoked | mne.BaseEpochs | np.ndarray | tuple[Any, dict[str, Any]]
+        Preprocessed copy of the input data (and provenance dict if requested).
     """
+    steps: list[dict[str, Any]] = []
+
     if _is_mne_evoked(data) or _is_mne_epochs(data):
         import mne
 
@@ -113,22 +137,95 @@ def preprocess_eeg(
             if len(eeg_picks) == 0:
                 eeg_picks = np.arange(len(inst.ch_names))
             if _is_mne_evoked(inst):
-                inst.data[eeg_picks] = inst.data[eeg_picks] - inst.data[eeg_picks].mean(axis=0, keepdims=True)
+                eeg_view = inst.data[eeg_picks]
             else:
                 inst.load_data()
-                inst._data[:, eeg_picks, :] = inst._data[:, eeg_picks, :] - inst._data[:, eeg_picks, :].mean(
-                    axis=1, keepdims=True
+                eeg_view = inst._data[:, eeg_picks, :]
+
+            has_custom_ref = bool(inst.info.get("custom_ref_applied"))
+            already_ref = has_custom_ref or _is_zero_mean_across_channels(eeg_view)
+            if guard_double_process and not force and already_ref:
+                steps.append(
+                    {
+                        "step": "average_ref",
+                        "status": "skipped_already_applied",
+                        "params": {"force": bool(force)},
+                    }
                 )
+            else:
+                if _is_mne_evoked(inst):
+                    inst.data[eeg_picks] = inst.data[eeg_picks] - inst.data[eeg_picks].mean(axis=0, keepdims=True)
+                else:
+                    inst._data[:, eeg_picks, :] = inst._data[:, eeg_picks, :] - inst._data[:, eeg_picks, :].mean(
+                        axis=1, keepdims=True
+                    )
+                try:
+                    with inst.info._unlock():
+                        inst.info["custom_ref_applied"] = 1
+                except Exception:
+                    try:
+                        inst.info["custom_ref_applied"] = 1
+                    except Exception:
+                        pass
+                steps.append(
+                    {
+                        "step": "average_ref",
+                        "status": "applied",
+                        "params": {"force": bool(force)},
+                    }
+                )
+
         if baseline is not None:
-            inst.apply_baseline(baseline, verbose=False)
-        return inst
+            existing_bl = getattr(inst, "baseline", None)
+            if guard_double_process and not force and existing_bl is not None:
+                steps.append(
+                    {
+                        "step": "baseline",
+                        "status": "skipped_already_applied",
+                        "params": {
+                            "baseline": tuple(baseline),
+                            "existing_baseline": tuple(existing_bl)
+                            if isinstance(existing_bl, (tuple, list))
+                            else existing_bl,
+                            "force": bool(force),
+                        },
+                    }
+                )
+            else:
+                inst.apply_baseline(baseline, verbose=False)
+                steps.append(
+                    {
+                        "step": "baseline",
+                        "status": "applied",
+                        "params": {"baseline": tuple(baseline), "force": bool(force)},
+                    }
+                )
+
+        prov = {"steps": steps}
+        return (inst, prov) if return_provenance else inst
 
     arr = np.asarray(data, dtype=float).copy()
     if arr.ndim not in (2, 3):
         raise ValueError(f"preprocess_eeg expects 2-D (n_ch, n_times) or 3-D (n_subj, n_ch, n_times); got {arr.shape}.")
 
     if average_ref:
-        arr = arr - arr.mean(axis=-2, keepdims=True)
+        if guard_double_process and not force and _is_zero_mean_across_channels(arr):
+            steps.append(
+                {
+                    "step": "average_ref",
+                    "status": "skipped_already_applied",
+                    "params": {"force": bool(force)},
+                }
+            )
+        else:
+            arr = arr - arr.mean(axis=-2, keepdims=True)
+            steps.append(
+                {
+                    "step": "average_ref",
+                    "status": "applied",
+                    "params": {"force": bool(force)},
+                }
+            )
 
     if baseline is not None:
         if len(baseline) != 2:
@@ -148,9 +245,29 @@ def preprocess_eeg(
         mask = (t_arr >= lo - 1e-12) & (t_arr <= hi + 1e-12)
         if not np.any(mask):
             raise ValueError(f"baseline window ({lo}, {hi}) contains no samples in times [{t_arr[0]}, {t_arr[-1]}].")
-        arr = arr - arr[..., mask].mean(axis=-1, keepdims=True)
+        b_mean = arr[..., mask].mean(axis=-1, keepdims=True)
+        scale = float(np.max(np.abs(arr))) if arr.size else 0.0
+        already_bl = scale == 0.0 or float(np.max(np.abs(b_mean))) <= 1e-12 * scale
+        if guard_double_process and not force and already_bl:
+            steps.append(
+                {
+                    "step": "baseline",
+                    "status": "skipped_already_applied",
+                    "params": {"baseline": (tmin, tmax), "force": bool(force)},
+                }
+            )
+        else:
+            arr = arr - b_mean
+            steps.append(
+                {
+                    "step": "baseline",
+                    "status": "applied",
+                    "params": {"baseline": (tmin, tmax), "force": bool(force)},
+                }
+            )
 
-    return arr
+    prov = {"steps": steps}
+    return (arr, prov) if return_provenance else arr
 
 
 # ---------------------------------------------------------------------------
@@ -655,59 +772,76 @@ def align_templates(
     return aligned, corrs, perm
 
 
-def _smooth_labels_preserving_unassigned(
+def _cartool_window_smooth(
+    labels: np.ndarray,
+    sim: np.ndarray,
+    smooth_window: int,
+    smooth_lambda: float,
+    *,
+    max_iter: int = 50,
+) -> tuple[np.ndarray, int]:
+    """Cartool / Besag (Pascual-Marqui 1995) iterative spatial-temporal smoothing.
+
+    Maximizes ``fit_k(t) - smooth_lambda * (1 - n_neighbors_k(t) / n_window(t))``
+    over the symmetric window ``[t - b, t + b] \\ {t}`` until convergence.
+    """
+    cur = np.asarray(labels, dtype=int).copy()
+    b = int(smooth_window)
+    lam = float(smooth_lambda)
+    n_t, n_states = sim.shape
+    if b <= 0 or lam <= 0.0 or n_t <= 1 or n_states <= 1:
+        return cur, 0
+
+    idx = np.arange(n_t)
+    lo = np.maximum(0, idx - b)
+    hi = np.minimum(n_t, idx + b + 1)
+    n_win = np.maximum((hi - lo - 1), 1).astype(float)[:, None]
+
+    prev: np.ndarray | None = None
+    n_iters = 0
+    for it in range(1, max(1, int(max_iter)) + 1):
+        onehot = np.zeros((n_t, n_states), dtype=float)
+        onehot[idx, cur] = 1.0
+        cs = np.vstack([np.zeros((1, n_states), dtype=float), np.cumsum(onehot, axis=0)])
+        win_counts = cs[hi] - cs[lo] - onehot
+        scores = sim - lam * (1.0 - win_counts / n_win)
+        nxt = scores.argmax(axis=1).astype(int)
+        n_iters = it
+        if np.array_equal(nxt, cur):
+            break
+        if prev is not None and np.array_equal(nxt, prev):
+            break
+        prev, cur = cur, nxt
+    return cur, n_iters
+
+
+def _eliminate_short_segments(
     labels: np.ndarray,
     sim: np.ndarray,
     min_samples: int,
-    *,
-    shortest_first: bool = True,
-) -> np.ndarray:
-    """Smooth short assigned runs without overwriting ``-1`` (unassigned) segments."""
+) -> tuple[np.ndarray, int]:
+    """Cartool shortest-segment elimination: reassign runs < ``min_samples`` to best neighbor."""
     lab = np.asarray(labels, dtype=int).copy()
     if min_samples <= 1 or lab.size <= 1:
-        return lab
+        return lab, 0
 
-    if shortest_first:
-        while True:
-            rs = _label_runs(lab)
-            if len(rs) <= 1:
-                break
-            # Only smooth assigned states (>= 0); keep -1 unassigned segments intact
-            short = [(b - a, i, a, b, s) for i, (a, b, s) in enumerate(rs) if s >= 0 and (b - a) < min_samples]
-            if not short:
-                break
-            short.sort(key=lambda item: (item[0], item[2]))
-            merged_any = False
-            for _, i, a, b, _ in short:
-                nb_valid = [rs[j][2] for j in (i - 1, i + 1) if 0 <= j < len(rs) and rs[j][2] >= 0]
-                if nb_valid:
-                    lab[a:b] = max(nb_valid, key=lambda t: float(sim[a:b, t].mean()))
-                    merged_any = True
-                    break
-            if not merged_any:
-                break
-        return lab
-
-    # Chronological fallback preserving -1
-    for _ in range(max(10, lab.size)):
+    n_merged = 0
+    while True:
         rs = _label_runs(lab)
-        short = [r for r in rs if r[2] >= 0 and (r[1] - r[0]) < min_samples]
+        if len(rs) <= 1:
+            break
+        short = [(b - a, i, a, b) for i, (a, b, _) in enumerate(rs) if (b - a) < min_samples]
         if not short:
             break
-        changed = False
-        for a, _, s in short:
-            rs = _label_runs(lab)
-            i = next((idx for idx, r in enumerate(rs) if r[0] == a and r[2] == s), None)
-            if i is None or rs[i][1] - rs[i][0] >= min_samples:
-                continue
-            nb_valid = [rs[j][2] for j in (i - 1, i + 1) if 0 <= j < len(rs) and rs[j][2] >= 0]
-            if nb_valid:
-                ra, rb = rs[i][:2]
-                lab[ra:rb] = max(nb_valid, key=lambda t: float(sim[ra:rb, t].mean()))
-                changed = True
-        if not changed:
+        short.sort(key=lambda item: (item[0], item[2]))
+        _, i, a, b = short[0]
+        neighbors = [rs[j][2] for j in (i - 1, i + 1) if 0 <= j < len(rs)]
+        if not neighbors:
             break
-    return lab
+        best_nb = max(neighbors, key=lambda t: float(sim[a:b, t].mean()))
+        lab[a:b] = best_nb
+        n_merged += 1
+    return lab, n_merged
 
 
 def backfit_microstates(
@@ -717,11 +851,20 @@ def backfit_microstates(
     *,
     min_ms: float = 20.0,
     polarity_sensitive: bool = False,
-    corr_threshold: float | None = None,
+    smooth_window: int = 3,
+    smooth_lambda: float = 5.0,
     average_ref: bool = True,
-    shortest_first: bool = True,
+    force_ref: bool = False,
 ) -> dict[str, Any]:
-    """Back-fit microstate templates onto EEG time-series and compute summary metrics.
+    """Back-fit microstate templates onto ALL time points using Cartool smoothing.
+
+    Implements full-time-point Cartool backfitting with **no unassigned ``-1`` gaps**:
+    1. Assign every time point ``t`` to the template with maximum spatial correlation
+       (``|r|`` if polarity-insensitive, signed ``r`` if polarity-sensitive).
+    2. Apply Besag / Pascual-Marqui (1995) iterative window smoothing with half-window
+       ``smooth_window`` and smoothness factor ``smooth_lambda``.
+    3. Iteratively eliminate segments shorter than ``min_ms`` by reassigning the
+       shortest segment to the neighboring state with higher spatial correlation.
 
     Parameters
     ----------
@@ -732,62 +875,104 @@ def backfit_microstates(
     sfreq : float
         Sampling frequency in Hz.
     min_ms : float, default 20.0
-        Minimum segment duration in milliseconds for temporal smoothing.
+        Minimum segment duration in milliseconds for short-segment elimination.
     polarity_sensitive : bool, default False
         Use signed correlation if True, else ``|corr|``.
-    corr_threshold : float | None, optional
-        If provided, samples whose maximum spatial correlation is below
-        ``corr_threshold`` are labeled ``-1`` (Unassigned / Unclassified).
+    smooth_window : int, default 3
+        Cartool/Besag smoothing half-window ``b`` in samples (``0`` skips window smoothing).
+    smooth_lambda : float, default 5.0
+        Besag spatial-temporal smoothness penalty factor ``lambda``.
     average_ref : bool, default True
-        Average-reference ``data`` before computing spatial correlations.
-    shortest_first : bool, default True
-        Use shortest-first temporal smoothing for short assigned runs.
+        Average-reference ``data`` (with double-processing guard) before computing
+        spatial correlations.
+    force_ref : bool, default False
+        Force re-referencing even when data is already average-referenced.
 
     Returns
     -------
     dict[str, Any]
-        Dictionary containing ``labels``, ``correlations``, ``gfp``, ``gev``,
-        ``gev_per_state``, ``coverage``, ``unassigned_fraction``,
-        ``mean_duration_ms``, and ``occurrence_per_s``.
+        Dictionary containing ``labels`` (all in ``0..K-1``), ``correlations``,
+        ``gfp``, ``gev``, ``gev_per_state``, ``coverage``, ``mean_duration_ms``,
+        ``occurrence_per_s``, and ``provenance``.
     """
-    eeg = np.asarray(data.data, dtype=float) if _is_mne_evoked(data) else np.asarray(data, dtype=float)
-    if eeg.ndim != 2:
-        raise ValueError(f"backfit_microstates expects 2-D (n_ch, n_times) data; got {eeg.shape}.")
+    eeg_raw = np.asarray(data.data, dtype=float) if _is_mne_evoked(data) else np.asarray(data, dtype=float)
+    if eeg_raw.ndim != 2:
+        raise ValueError(f"backfit_microstates expects 2-D (n_ch, n_times) data; got {eeg_raw.shape}.")
     tpls = np.asarray(templates, dtype=float)
-    if tpls.ndim != 2 or tpls.shape[1] != eeg.shape[0]:
-        raise ValueError(f"templates shape {tpls.shape} incompatible with data channels {eeg.shape[0]}.")
+    if tpls.ndim != 2 or tpls.shape[1] != eeg_raw.shape[0]:
+        raise ValueError(f"templates shape {tpls.shape} incompatible with data channels {eeg_raw.shape[0]}.")
     if float(sfreq) <= 0:
         raise ValueError("sfreq must be positive.")
 
     n_states = tpls.shape[0]
-    n_t = eeg.shape[1]
+    n_t = eeg_raw.shape[1]
+    prov_steps: list[dict[str, Any]] = []
 
-    x_ref = eeg - eeg.mean(axis=0, keepdims=True) if average_ref else eeg
+    if average_ref:
+        x_ref, ref_prov = preprocess_eeg(
+            eeg_raw,
+            sfreq=sfreq,
+            average_ref=True,
+            force=force_ref,
+            return_provenance=True,
+        )
+        prov_steps.extend(ref_prov["steps"])
+    else:
+        x_ref = eeg_raw
+        prov_steps.append(
+            {
+                "step": "average_ref",
+                "status": "skipped_disabled",
+                "params": {"average_ref": False},
+            }
+        )
+
+    # Step 1: Full-time-point spatial correlation assignment
     u = x_ref.T
     u = u / np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-12)
     t_unit = _unit_average_ref(tpls)
 
     raw_sim = u @ t_unit.T
     sim = raw_sim if polarity_sensitive else np.abs(raw_sim)
-    best_idx = sim.argmax(axis=1).astype(int)
-    best_corr = sim[np.arange(n_t), best_idx]
+    raw_labels = sim.argmax(axis=1).astype(int)
 
-    if corr_threshold is not None:
-        raw_labels = np.where(best_corr >= float(corr_threshold), best_idx, -1)
-    else:
-        raw_labels = best_idx
+    # Step 2: Cartool / Besag iterative window smoothing
+    smoothed_labels, n_smooth_iters = _cartool_window_smooth(
+        raw_labels,
+        sim,
+        smooth_window=smooth_window,
+        smooth_lambda=smooth_lambda,
+    )
+    prov_steps.append(
+        {
+            "step": "cartool_window_smoothing",
+            "status": "applied" if (int(smooth_window) > 0 and float(smooth_lambda) > 0.0) else "skipped_disabled",
+            "params": {
+                "smooth_window": int(smooth_window),
+                "smooth_lambda": float(smooth_lambda),
+                "iterations": n_smooth_iters,
+            },
+        }
+    )
 
+    # Step 3: Short-segment elimination (< min_ms)
     min_samples = max(1, int(round(float(min_ms) * float(sfreq) / 1000.0)))
-    labels = _smooth_labels_preserving_unassigned(raw_labels, sim, min_samples, shortest_first=shortest_first)
+    labels, n_merged = _eliminate_short_segments(smoothed_labels, sim, min_samples)
+    prov_steps.append(
+        {
+            "step": "short_segment_elimination",
+            "status": "applied" if min_samples > 1 else "skipped_disabled",
+            "params": {
+                "min_ms": float(min_ms),
+                "min_samples": int(min_samples),
+                "segments_merged": int(n_merged),
+            },
+        }
+    )
 
-    # Assigned-sample correlation (0.0 for unassigned -1 samples)
-    assigned_corr = np.zeros(n_t, dtype=float)
-    valid_mask = labels >= 0
-    if np.any(valid_mask):
-        valid_idx = np.flatnonzero(valid_mask)
-        assigned_corr[valid_idx] = sim[valid_idx, labels[valid_idx]]
+    assigned_corr = sim[np.arange(n_t), labels]
 
-    gfp = np.std(eeg, axis=0)
+    gfp = np.std(x_ref, axis=0)
     gfp2 = gfp**2
     denom = float(np.sum(gfp2))
     gev_per_state = np.zeros(n_states, dtype=float)
@@ -799,7 +984,6 @@ def backfit_microstates(
     gev = float(np.clip(np.sum(gev_per_state), 0.0, 1.0))
 
     coverage = np.array([float(np.mean(labels == k_i)) for k_i in range(n_states)], dtype=float)
-    unassigned_fraction = float(np.mean(labels < 0))
 
     total_sec = max(n_t / float(sfreq), 1e-12)
     mean_duration_ms = np.zeros(n_states, dtype=float)
@@ -818,10 +1002,75 @@ def backfit_microstates(
         "gev": gev,
         "gev_per_state": gev_per_state,
         "coverage": coverage,
-        "unassigned_fraction": unassigned_fraction,
         "mean_duration_ms": mean_duration_ms,
         "occurrence_per_s": occurrence_per_s,
+        "provenance": {"steps": prov_steps},
     }
+
+
+def order_subject_sequences(
+    seq_rows: np.ndarray,
+    subject_order: str = "original",
+) -> tuple[np.ndarray, np.ndarray]:
+    """Order subject microstate sequence rows for Slide 15 ribbon visualization.
+
+    Parameters
+    ----------
+    seq_rows : array-like, shape (n_subj, n_times)
+        Integer microstate label sequences per subject.
+    subject_order : {'original', 'dominant_state', 'cluster'}, default 'original'
+        - ``'original'``: preserve input subject ordering.
+        - ``'dominant_state'``: sort subjects by their dominant/modal state and onset time.
+        - ``'cluster'``: sort subjects by sequence similarity via hierarchical
+          average-linkage clustering with optimal leaf ordering (Hamming distance).
+
+    Returns
+    -------
+    ordered_rows : np.ndarray, shape (n_subj, n_times)
+        Reordered subject sequence matrix.
+    row_indices : np.ndarray, shape (n_subj,)
+        Permutation indices applied to axis 0.
+    """
+    mat = np.asarray(seq_rows, dtype=int)
+    if mat.ndim != 2:
+        raise ValueError(f"seq_rows must be 2-D (n_subj, n_times); got {mat.shape}.")
+    n_subj, n_t = mat.shape
+    mode = str(subject_order).strip().lower()
+    if mode not in ("original", "dominant_state", "cluster"):
+        raise ValueError(
+            f"Unsupported subject_order {subject_order!r}; expected 'original', 'dominant_state', or 'cluster'."
+        )
+
+    if mode == "original" or n_subj <= 1:
+        idx = np.arange(n_subj, dtype=int)
+        return mat.copy(), idx
+
+    if mode == "dominant_state":
+        keys: list[tuple[int, int, float, int]] = []
+        for s in range(n_subj):
+            row = mat[s]
+            vals, counts = np.unique(row, return_counts=True)
+            dom_state = int(vals[int(np.argmax(counts))])
+            hits = np.flatnonzero(row == dom_state)
+            onset = int(hits[0]) if hits.size else n_t
+            mean_pos = float(np.mean(hits)) if hits.size else float(n_t)
+            keys.append((dom_state, onset, mean_pos, s))
+        keys.sort()
+        idx = np.array([k[3] for k in keys], dtype=int)
+        return mat[idx], idx
+
+    # mode == "cluster"
+    if n_subj <= 2:
+        idx = np.arange(n_subj, dtype=int)
+        return mat.copy(), idx
+    dists = pdist(mat, metric="hamming")
+    if float(np.max(dists)) <= 1e-12:
+        idx = np.arange(n_subj, dtype=int)
+        return mat.copy(), idx
+    Z = linkage(dists, method="average")
+    Z_opt = optimal_leaf_ordering(Z, dists)
+    idx = np.asarray(leaves_list(Z_opt), dtype=int)
+    return mat[idx], idx
 
 
 def _default_microstate_approaches() -> list[dict[str, Any]]:
@@ -918,8 +1167,10 @@ def compare_microstate_approaches(
     *,
     sfreq: float | None = None,
     k_states: int = 4,
-    corr_threshold: float | None = None,
     min_ms: float = 20.0,
+    smooth_window: int = 3,
+    smooth_lambda: float = 5.0,
+    subject_order: str = "original",
     seed: int = 42,
     mode: str = "gfp",
     state_names: Sequence[str] | None = None,
@@ -929,9 +1180,9 @@ def compare_microstate_approaches(
     """Run an authentic multi-approach microstate comparison on the exact same dataset.
 
     All approaches are fitted from ``subjects_data`` / ``grand_avg`` and
-    back-fitted onto the **same** grand-average GFP curve and the **same**
-    multi-subject recordings so GEV, correlations ``r``, subject sequence
-    ribbons, and stacked state shares are directly comparable across approaches.
+    back-fitted onto ALL time points of the **same** grand-average GFP curve and
+    the **same** multi-subject recordings using Cartool window smoothing +
+    short-segment elimination (zero unassigned ``-1`` gaps).
 
     Parameters
     ----------
@@ -948,17 +1199,18 @@ def compare_microstate_approaches(
         Sampling frequency in Hz (inferred from ``info`` or ``times_ms`` if None).
     k_states : int, default 4
         Number of microstate templates per approach.
-    corr_threshold : float | None, optional
-        Optional correlation threshold below which samples are labeled ``-1``
-        (Unassigned).
     min_ms : float, default 20.0
-        Minimum microstate segment duration in ms for backfitting.
+        Minimum microstate segment duration in ms for Cartool short-segment elimination.
+    smooth_window : int, default 3
+        Cartool/Besag smoothing half-window ``b`` in samples (``0`` to skip).
+    smooth_lambda : float, default 5.0
+        Cartool/Besag spatial-temporal smoothness factor ``lambda``.
+    subject_order : {'original', 'dominant_state', 'cluster'}, default 'original'
+        Row ordering for subject sequence ribbons in ``mode='share'``.
     seed : int, default 42
         Base random seed for deterministic clustering.
     mode : {'gfp', 'share'}, default 'gfp'
-        Output mode (``'gfp'`` for Slide 14 or ``'share'`` for Slide 15; both
-        include GFP/GEV, and ``'share'`` also guarantees ``subject_sequences``
-        and ``share``).
+        Output mode (``'gfp'`` for Slide 14 or ``'share'`` for Slide 15).
     state_names : sequence of str | None, optional
         Optional canonical state labels of length ``k_states``.
     n_init : int, default 6
@@ -970,8 +1222,14 @@ def compare_microstate_approaches(
     -------
     dict[str, Any]
         Structured dataset ready for ``microstate_approach_gfp`` or
-        ``microstate_approach_share``.
+        ``microstate_approach_share``, including ``provenance``.
     """
+    order_key = str(subject_order).strip().lower()
+    if order_key not in ("original", "dominant_state", "cluster"):
+        raise ValueError(
+            f"Unsupported subject_order {subject_order!r}; expected 'original', 'dominant_state', or 'cluster'."
+        )
+
     if isinstance(subjects_data, (list, tuple)):
         subj_arr = np.stack(
             [
@@ -1001,8 +1259,8 @@ def compare_microstate_approaches(
         else:
             sfreq = 160.0
 
-    # Average-reference once for consistent microstate analysis
-    subj_ref = preprocess_eeg(subj_arr, sfreq=sfreq, average_ref=True)
+    # Average-reference once with double-processing guard & provenance
+    subj_ref, ref_prov = preprocess_eeg(subj_arr, sfreq=sfreq, average_ref=True, return_provenance=True)
     grand_avg = subj_ref.mean(axis=0)  # (n_ch, n_times)
     n_subj, _, n_t = subj_ref.shape
     k = int(k_states)
@@ -1013,7 +1271,6 @@ def compare_microstate_approaches(
 
     ref_templates: np.ndarray | None = None
     results: list[dict[str, Any]] = []
-    any_unassigned = False
 
     for idx, spec in enumerate(specs):
         level = str(spec.get("level", "1level_ga"))
@@ -1073,18 +1330,18 @@ def compare_microstate_approaches(
         else:
             aligned_tpls, corrs, _ = align_templates(raw_tpls, ref_templates, polarity_sensitive=pol_sens)
 
-        # Backfit onto the EXACT SAME grand-average signal for every approach
+        # Cartool full-time-point backfit onto the EXACT SAME grand-average signal
         bf_ga = backfit_microstates(
             grand_avg,
             aligned_tpls,
             sfreq=sfreq,
             min_ms=min_ms,
             polarity_sensitive=pol_sens,
-            corr_threshold=corr_threshold,
+            smooth_window=smooth_window,
+            smooth_lambda=smooth_lambda,
             average_ref=True,
+            force_ref=False,
         )
-        if np.any(bf_ga["labels"] < 0):
-            any_unassigned = True
 
         entry: dict[str, Any] = {
             "title": str(spec.get("title", f"Approach {idx + 1}")),
@@ -1096,7 +1353,7 @@ def compare_microstate_approaches(
             "gev": bf_ga["gev"],
             "gev_per_state": bf_ga["gev_per_state"],
             "coverage": bf_ga["coverage"],
-            "unassigned_fraction": bf_ga["unassigned_fraction"],
+            "provenance": bf_ga["provenance"],
         }
 
         if mode == "share":
@@ -1108,30 +1365,47 @@ def compare_microstate_approaches(
                         sfreq=sfreq,
                         min_ms=min_ms,
                         polarity_sensitive=pol_sens,
-                        corr_threshold=corr_threshold,
+                        smooth_window=smooth_window,
+                        smooth_lambda=smooth_lambda,
                         average_ref=True,
+                        force_ref=False,
                     )["labels"]
                     for s in range(n_subj)
                 ]
             )
-            has_unass_here = bool(np.any(seq_rows < 0))
-            if has_unass_here:
-                any_unassigned = True
-            n_rows_share = k + 1 if (corr_threshold is not None or has_unass_here) else k
-            share_mat = np.zeros((n_rows_share, n_t), dtype=float)
+            ordered_seq, row_idx = order_subject_sequences(seq_rows, subject_order=order_key)
+            share_mat = np.zeros((k, n_t), dtype=float)
             for k_i in range(k):
-                share_mat[k_i] = np.mean(seq_rows == k_i, axis=0)
-            if n_rows_share == k + 1:
-                share_mat[k] = np.mean(seq_rows < 0, axis=0)
+                share_mat[k_i] = np.mean(ordered_seq == k_i, axis=0)
             col_sum = np.maximum(share_mat.sum(axis=0, keepdims=True), 1e-12)
             share_mat = share_mat / col_sum
-            entry["subject_sequences"] = seq_rows
+            entry["subject_sequences"] = ordered_seq
+            entry["subject_order_indices"] = row_idx
             entry["share"] = share_mat
 
         results.append(entry)
 
     resolved_names = [str(s) for s in state_names] if state_names is not None else [f"S{i + 1}" for i in range(k)]
     ch_names = [str(c) for c in info["ch_names"]] if info is not None and "ch_names" in info else None
+    provenance = {
+        "steps": [
+            *ref_prov["steps"],
+            {
+                "step": "compare_microstate_approaches",
+                "status": "applied",
+                "params": {
+                    "n_approaches": len(results),
+                    "k_states": k,
+                    "min_ms": float(min_ms),
+                    "smooth_window": int(smooth_window),
+                    "smooth_lambda": float(smooth_lambda),
+                    "subject_order": order_key,
+                    "mode": str(mode),
+                    "backfit_algorithm": "cartool_full_timepoint",
+                },
+            },
+        ]
+    }
     return {
         "approaches": results,
         "times_ms": t_ms,
@@ -1139,8 +1413,8 @@ def compare_microstate_approaches(
         "info": info,
         "ch_names": ch_names,
         "sfreq": float(sfreq),
-        "corr_threshold": corr_threshold,
-        "has_unassigned": any_unassigned,
+        "subject_order": order_key,
+        "provenance": provenance,
     }
 
 
@@ -1218,8 +1492,15 @@ def apply_tfr_baseline(
     baseline: tuple[float | None, float | None] = (None, 0.0),
     *,
     mode: str = "logratio",
+    force: bool = False,
+    guard_double_process: bool = True,
+    return_provenance: bool = False,
 ) -> Any:
     """Apply baseline correction to an ``AverageTFR`` or 2-D ``(n_freqs, n_times)`` array.
+
+    Includes a double-baseline guard: if ``power`` is an MNE TFR object whose
+    ``.baseline`` attribute is already set (or an array whose baseline window
+    is already normalized), skips re-applying baseline unless ``force=True``.
 
     Parameters
     ----------
@@ -1231,17 +1512,56 @@ def apply_tfr_baseline(
         Baseline interval ``(tmin, tmax)`` in seconds.
     mode : {'mean', 'ratio', 'logratio', 'percent', 'zscore'}, default 'logratio'
         Baseline normalization mode.
+    force : bool, default False
+        Force baseline correction even when already applied.
+    guard_double_process : bool, default True
+        Skip re-applying baseline when already applied (unless ``force=True``).
+    return_provenance : bool, default False
+        If True, return ``(result, provenance_dict)``.
 
     Returns
     -------
-    mne.time_frequency.AverageTFR | np.ndarray
-        Baseline-corrected copy.
+    mne.time_frequency.AverageTFR | np.ndarray | tuple[Any, dict[str, Any]]
+        Baseline-corrected copy (and provenance dict if requested).
     """
+    mode_key = str(mode).strip().lower()
+    if mode_key not in ("mean", "ratio", "logratio", "percent", "zscore"):
+        raise ValueError(f"Unsupported baseline mode {mode!r}; expected mean, ratio, logratio, percent, or zscore.")
+
     mod = (type(power).__module__ or "").split(".", 1)[0]
     if mod == "mne" and hasattr(power, "apply_baseline"):
         out = power.copy()
-        out.apply_baseline(baseline=baseline, mode=mode, verbose=False)
-        return out
+        existing_bl = getattr(out, "baseline", None)
+        if guard_double_process and not force and existing_bl is not None:
+            prov = {
+                "steps": [
+                    {
+                        "step": "tfr_baseline",
+                        "status": "skipped_already_applied",
+                        "params": {
+                            "baseline": tuple(baseline),
+                            "mode": mode_key,
+                            "existing_baseline": tuple(existing_bl)
+                            if isinstance(existing_bl, (tuple, list))
+                            else existing_bl,
+                            "force": bool(force),
+                        },
+                    }
+                ]
+            }
+            return (out, prov) if return_provenance else out
+
+        out.apply_baseline(baseline=baseline, mode=mode_key, verbose=False)
+        prov = {
+            "steps": [
+                {
+                    "step": "tfr_baseline",
+                    "status": "applied",
+                    "params": {"baseline": tuple(baseline), "mode": mode_key, "force": bool(force)},
+                }
+            ]
+        }
+        return (out, prov) if return_provenance else out
 
     arr = np.asarray(power, dtype=float).copy()
     if arr.ndim < 2:
@@ -1260,19 +1580,51 @@ def apply_tfr_baseline(
         raise ValueError(f"baseline window ({lo}, {hi}) contains no samples.")
 
     b_mean = arr[..., mask].mean(axis=-1, keepdims=True)
-    mode_key = str(mode).strip().lower()
+    scale = float(np.max(np.abs(arr))) if arr.size else 0.0
+    already_bl = False
+    if guard_double_process and not force:
+        if mode_key in ("mean", "percent", "zscore"):
+            already_bl = scale == 0.0 or float(np.max(np.abs(b_mean))) <= 1e-12 * max(scale, 1.0)
+        elif mode_key == "ratio":
+            already_bl = float(np.max(np.abs(b_mean - 1.0))) <= 1e-12
+        elif mode_key == "logratio":
+            # Raw power is strictly positive; negative values or near-zero baseline mean indicate prior logratio
+            already_bl = bool(np.any(arr <= 0.0)) or float(np.max(np.abs(b_mean))) <= 1e-12
+
+    if already_bl:
+        prov = {
+            "steps": [
+                {
+                    "step": "tfr_baseline",
+                    "status": "skipped_already_applied",
+                    "params": {"baseline": (tmin, tmax), "mode": mode_key, "force": bool(force)},
+                }
+            ]
+        }
+        return (arr, prov) if return_provenance else arr
+
     if mode_key == "mean":
-        return arr - b_mean
-    if mode_key == "ratio":
-        return arr / np.maximum(b_mean, 1e-30)
-    if mode_key == "logratio":
-        return np.log10(np.maximum(arr, 1e-30) / np.maximum(b_mean, 1e-30))
-    if mode_key == "percent":
-        return (arr - b_mean) / np.maximum(b_mean, 1e-30)
-    if mode_key == "zscore":
+        out_arr = arr - b_mean
+    elif mode_key == "ratio":
+        out_arr = arr / np.maximum(b_mean, 1e-30)
+    elif mode_key == "logratio":
+        out_arr = np.log10(np.maximum(arr, 1e-30) / np.maximum(b_mean, 1e-30))
+    elif mode_key == "percent":
+        out_arr = (arr - b_mean) / np.maximum(b_mean, 1e-30)
+    else:  # zscore
         b_std = np.maximum(arr[..., mask].std(axis=-1, keepdims=True), 1e-30)
-        return (arr - b_mean) / b_std
-    raise ValueError(f"Unsupported baseline mode {mode!r}; expected mean, ratio, logratio, percent, or zscore.")
+        out_arr = (arr - b_mean) / b_std
+
+    prov = {
+        "steps": [
+            {
+                "step": "tfr_baseline",
+                "status": "applied",
+                "params": {"baseline": (tmin, tmax), "mode": mode_key, "force": bool(force)},
+            }
+        ]
+    }
+    return (out_arr, prov) if return_provenance else out_arr
 
 
 def compute_tfr_from_epochs(
@@ -1578,5 +1930,6 @@ __all__ = [
     "extract_gfp_peaks",
     "fit_microstate_templates",
     "fit_microstate_templates_2level",
+    "order_subject_sequences",
     "preprocess_eeg",
 ]

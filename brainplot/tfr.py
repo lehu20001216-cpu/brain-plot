@@ -77,7 +77,21 @@ def _plot_psd_direct(data: Any, psd_values: Any = None, **kwargs: Any) -> Any:
             values = pxx
         if sem is not None and "sem" not in kwargs:
             kwargs["sem"] = sem
-        return plot_psd(freqs, values, **kwargs)
+        ax = plot_psd(freqs, values, **kwargs)
+        ax.figure._brainplot_provenance = {
+            "steps": [
+                {
+                    "step": "compute_psd_welch",
+                    "status": "applied",
+                    "params": {
+                        "fmin": 1.0 if fmin_req is None else float(fmin_req),
+                        "fmax": 40.0 if fmax_req is None else float(fmax_req),
+                        "n_fft": n_fft,
+                    },
+                }
+            ]
+        }
+        return ax
 
     raise ValueError(
         "Direct bp.tfr.plot(..., kind='psd') requires an MNE Spectrum, MNE Raw/Epochs, "
@@ -157,8 +171,10 @@ def plot(
 
     baseline = kwargs.pop("baseline", None)
     baseline_mode = kwargs.pop("baseline_mode", "logratio")
+    force = bool(kwargs.pop("force", False))
     n_cycles = kwargs.pop("n_cycles", None)
     tfr_method = kwargs.pop("tfr_method", "morlet")
+    prov_steps: list[dict[str, Any]] = []
 
     plot_data = data
     mod = (type(data).__module__ or "").split(".", 1)[0]
@@ -172,19 +188,45 @@ def plot(
             freqs,
             n_cycles=n_cycles,
             method=tfr_method,
-            baseline=baseline if kind == "power" else None,
+            baseline=None,
             baseline_mode=baseline_mode,
             picks=picks,
             return_itc=(kind == "itc"),
         )
+        prov_steps.append(
+            {
+                "step": "compute_tfr_from_epochs",
+                "status": "applied",
+                "params": {"method": tfr_method, "kind": kind},
+            }
+        )
         plot_data = res[1] if kind == "itc" else res
+        if baseline is not None and kind == "power":
+            plot_data, bl_prov = apply_tfr_baseline(
+                plot_data,
+                baseline=baseline,
+                mode=baseline_mode,
+                force=force,
+                return_provenance=True,
+            )
+            prov_steps.extend(bl_prov["steps"])
         if "reduce" not in kwargs and hasattr(plot_data, "data") and plot_data.data.shape[0] > 1:
             kwargs["reduce"] = "mean"
     elif baseline is not None and kind == "power":
-        plot_data = apply_tfr_baseline(plot_data, times=kwargs.get("times"), baseline=baseline, mode=baseline_mode)
+        plot_data, bl_prov = apply_tfr_baseline(
+            plot_data,
+            times=kwargs.get("times"),
+            baseline=baseline,
+            mode=baseline_mode,
+            force=force,
+            return_provenance=True,
+        )
+        prov_steps.extend(bl_prov["steps"])
 
     kwargs.setdefault("measure", kind)
     ax = plot_tfr(plot_data, **kwargs)
+    if prov_steps:
+        ax.figure._brainplot_provenance = {"steps": prov_steps}
     return _bp._wrap_display(ax, kind="tfr")
 
 

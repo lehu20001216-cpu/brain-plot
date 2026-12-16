@@ -118,6 +118,15 @@ def plot(
         ax = plot_cluster_raster(plot_vals, **kwargs)
         if stat_res is not None:
             ax._brainplot_stats = stat_res
+            ax.figure._brainplot_provenance = {
+                "steps": [
+                    {
+                        "step": "cluster_stat_test",
+                        "status": "applied",
+                        "params": {"method": stat_method, "alpha": alpha},
+                    }
+                ]
+            }
         return _bp._wrap_display(ax, kind="cluster")
 
     if kind in ("conn", "matrix", "circle"):
@@ -138,6 +147,16 @@ def plot(
 
         conn_kind = "matrix" if kind == "conn" else kind
         ax = plot_conn(plot_mat, kind=conn_kind, **kwargs)
+        if compute_method is not None:
+            ax.figure._brainplot_provenance = {
+                "steps": [
+                    {
+                        "step": "compute_connectivity",
+                        "status": "applied",
+                        "params": {"method": compute_method, "fmin": fmin, "fmax": fmax},
+                    }
+                ]
+            }
         return _bp._wrap_display(ax, kind="conn")
 
     if kind in ("distribution", "ecdf", "hist", "qq"):
@@ -215,6 +234,15 @@ def plot(
                 color="#1E293B",
             )
             ax._brainplot_stats = stat_res
+            ax.figure._brainplot_provenance = {
+                "steps": [
+                    {
+                        "step": "compute_summary_stats",
+                        "status": "applied",
+                        "params": {"kind": kind, "test": stat_res["test"], "nonparametric": nonparametric},
+                    }
+                ]
+            }
 
     return _bp._wrap_display(ax, kind="stats")
 

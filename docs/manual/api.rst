@@ -191,6 +191,7 @@ Scientific computation engine
 .. autofunction:: brainplot.compute.fit_microstate_templates_2level
 .. autofunction:: brainplot.compute.align_templates
 .. autofunction:: brainplot.compute.backfit_microstates
+.. autofunction:: brainplot.compute.order_subject_sequences
 .. autofunction:: brainplot.compute.compare_microstate_approaches
 .. autofunction:: brainplot.compute.compute_paired_or_onesample_stats
 .. autofunction:: brainplot.compute.compute_tfr_from_epochs

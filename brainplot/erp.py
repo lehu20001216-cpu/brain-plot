@@ -90,13 +90,24 @@ def plot(
 
     baseline = kwargs.pop("baseline", None)
     average_ref = bool(kwargs.pop("average_ref", False))
+    force = bool(kwargs.pop("force", False))
     stat_test = kwargs.pop("stat_test", None)
     alpha = float(kwargs.pop("alpha", 0.05))
+    prov_steps: list[dict[str, Any]] = []
 
     def _preprocess_item(item: Any) -> Any:
         if isinstance(item, list):
             return [_preprocess_item(sub) for sub in item]
-        return preprocess_eeg(item, average_ref=average_ref, baseline=baseline, times=kwargs.get("times"))
+        out, prov = preprocess_eeg(
+            item,
+            average_ref=average_ref,
+            baseline=baseline,
+            times=kwargs.get("times"),
+            force=force,
+            return_provenance=True,
+        )
+        prov_steps.extend(prov["steps"])
+        return out
 
     plot_data = data
     if baseline is not None or average_ref:
@@ -138,6 +149,13 @@ def plot(
         stat_times = ts_a
         method_key = "fdr" if str(stat_test).strip().lower() == "fdr" else "none"
         stat_result = compute_paired_or_onesample_stats(arr_a, arr_b, method=method_key, alpha=alpha)
+        prov_steps.append(
+            {
+                "step": "erp_stat_test",
+                "status": "applied",
+                "params": {"method": method_key, "alpha": alpha},
+            }
+        )
 
         # If input was a dict of 2-D arrays (not MNE Evoked lists), convert to means + SE for plot_erp_waveform
         if not (
@@ -178,6 +196,8 @@ def plot(
                     zorder=5,
                 )
         ax._brainplot_stats = stat_result
+    if prov_steps:
+        ax.figure._brainplot_provenance = {"steps": prov_steps}
     return _bp._wrap_display(ax, kind="erp")
 
 

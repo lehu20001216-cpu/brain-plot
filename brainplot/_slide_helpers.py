@@ -213,16 +213,16 @@ def segment(
     sensitive,
     *,
     shortest_first=True,
-    corr_threshold: float | None = None,
+    smooth_window: int = 0,
+    smooth_lambda: float = 5.0,
     average_ref: bool = False,
 ):
     """Back-fit unit-normalized, average-referenced samples to the best template.
 
-    The helper defaults to the slide workflow's shortest-first merge.
-    Untouched high-level specs can retain the legacy chronological pass.
-    When ``corr_threshold`` is provided, samples whose best spatial correlation
-    falls below ``corr_threshold`` are marked ``-1`` (Unassigned) and preserved
-    during temporal smoothing.
+    The helper defaults to the slide workflow's shortest-first merge with
+    ``smooth_window=0`` for backwards compatibility. Pass ``smooth_window > 0``
+    (e.g., ``3``) and ``smooth_lambda`` (e.g., ``5.0``) to enable Cartool/Besag
+    iterative window smoothing prior to short-segment elimination.
     """
     u = x.T - x.T.mean(1, keepdims=True)
     u = u / np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-12)
@@ -233,55 +233,13 @@ def segment(
     sim = u @ c.T
     sim = sim if sensitive else np.abs(sim)
     min_samples = max(1, int(round(min_ms / 1000 * sfreq)))
-    if corr_threshold is None:
-        merge = merge_short if shortest_first else _merge_legacy
-        return merge(sim.argmax(1), sim, min_samples)
+    lab = sim.argmax(1).astype(int)
+    if int(smooth_window) > 0 and float(smooth_lambda) > 0.0:
+        from .compute import _cartool_window_smooth
 
-    best_idx = sim.argmax(1).astype(int)
-    best_corr = sim[np.arange(sim.shape[0]), best_idx]
-    raw_labels = np.where(best_corr >= float(corr_threshold), best_idx, -1)
-    if min_samples <= 1 or raw_labels.size <= 1:
-        return raw_labels
-
-    lab = raw_labels.copy()
-    if shortest_first:
-        while True:
-            rs = runs(lab)
-            if len(rs) <= 1:
-                break
-            short = [(b - a, i, a, b, s) for i, (a, b, s) in enumerate(rs) if s >= 0 and (b - a) < min_samples]
-            if not short:
-                break
-            short.sort(key=lambda item: (item[0], item[2]))
-            merged_any = False
-            for _, i, a, b, _ in short:
-                nb_valid = [rs[j][2] for j in (i - 1, i + 1) if 0 <= j < len(rs) and rs[j][2] >= 0]
-                if nb_valid:
-                    lab[a:b] = max(nb_valid, key=lambda t: float(sim[a:b, t].mean()))
-                    merged_any = True
-                    break
-            if not merged_any:
-                break
-        return lab
-
-    for _ in range(max(10, len(lab))):
-        short = [r for r in runs(lab) if r[2] >= 0 and r[1] - r[0] < min_samples]
-        if not short:
-            break
-        changed = False
-        for a, _, s in short:
-            rs = runs(lab)
-            i = next((idx for idx, r in enumerate(rs) if r[0] == a and r[2] == s), None)
-            if i is None or rs[i][1] - rs[i][0] >= min_samples:
-                continue
-            nb_valid = [rs[j][2] for j in (i - 1, i + 1) if 0 <= j < len(rs) and rs[j][2] >= 0]
-            if nb_valid:
-                ra, rb = rs[i][:2]
-                lab[ra:rb] = max(nb_valid, key=lambda t: float(sim[ra:rb, t].mean()))
-                changed = True
-        if not changed:
-            break
-    return lab
+        lab, _ = _cartool_window_smooth(lab, sim, smooth_window=int(smooth_window), smooth_lambda=float(smooth_lambda))
+    merge = merge_short if shortest_first else _merge_legacy
+    return merge(lab, sim, min_samples)
 
 
 def topomap(

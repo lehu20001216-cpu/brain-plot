@@ -21,7 +21,7 @@ from typing import Any
 from ._adapters import is_spec_input
 from ._display import Display
 from ._namespace import make_callable_namespace, validate_kind
-from ._slide_helpers import STATE_COLOURS, UNASSIGNED_COLOUR, segment, state_colour
+from ._slide_helpers import STATE_COLOURS, segment, state_colour
 from .compute import (
     align_templates,
     backfit_microstates as backfit,
@@ -94,24 +94,31 @@ def plot(
     if kind == "gfp":
         import numpy as np
 
-        from ._render.microstate import fill_state, plot_gfp
+        from ._render.microstate import plot_gfp
 
         templates = kwargs.pop("templates", None)
         n_states = kwargs.pop("n_states", None)
-        corr_threshold = kwargs.pop("corr_threshold", None)
         average_ref = bool(kwargs.pop("average_ref", False))
+        force_ref = bool(kwargs.pop("force_ref", False))
         min_ms = float(kwargs.pop("min_ms", 20.0))
+        smooth_window = int(kwargs.pop("smooth_window", 3))
+        smooth_lambda = float(kwargs.pop("smooth_lambda", 5.0))
         polarity_sensitive = bool(kwargs.pop("polarity_sensitive", False))
         sfreq_arg = kwargs.pop("sfreq", None)
 
-        plot_data = preprocess_eeg(data, average_ref=True) if average_ref else data
+        prov_steps: list[dict[str, Any]] = []
+        if average_ref:
+            plot_data, ref_prov = preprocess_eeg(data, average_ref=True, force=force_ref, return_provenance=True)
+            prov_steps.extend(ref_prov["steps"])
+        else:
+            plot_data = data
+
         bf_res = None
         if templates is not None or n_states is not None:
             mod = (type(plot_data).__module__ or "").split(".", 1)[0]
             if mod == "mne" and hasattr(plot_data, "data") and hasattr(plot_data, "info"):
                 eeg_arr = np.asarray(plot_data.data, dtype=float)
                 sf = float(sfreq_arg if sfreq_arg is not None else plot_data.info["sfreq"])
-                t_sec = np.asarray(plot_data.times, dtype=float)
             else:
                 eeg_arr = np.asarray(plot_data, dtype=float)
                 t_arg = kwargs.get("times")
@@ -122,11 +129,6 @@ def plot(
                     sf = 1.0 / max(float(np.median(np.diff(t_sec))), 1e-6)
                 else:
                     sf = 160.0
-                t_sec = (
-                    np.asarray(t_arg, dtype=float)
-                    if t_arg is not None
-                    else np.arange(eeg_arr.shape[-1], dtype=float) / sf
-                )
             if templates is None:
                 templates = fit_templates(
                     eeg_arr,
@@ -140,23 +142,20 @@ def plot(
                 sfreq=sf,
                 min_ms=min_ms,
                 polarity_sensitive=polarity_sensitive,
-                corr_threshold=corr_threshold,
+                smooth_window=smooth_window,
+                smooth_lambda=smooth_lambda,
                 average_ref=True,
+                force_ref=force_ref,
             )
-            labels_arr = np.array(
-                [None if int(v) < 0 else f"S{int(v) + 1}" for v in bf_res["labels"]],
-                dtype=object,
-            )
+            prov_steps.extend(bf_res["provenance"]["steps"])
+            labels_arr = np.array([f"S{int(v) + 1}" for v in bf_res["labels"]], dtype=object)
             kwargs["labels"] = labels_arr
 
         ax = plot_gfp(plot_data, **kwargs)
-        if bf_res is not None and np.any(bf_res["labels"] < 0):
-            # Shade unassigned (-1) segments in subtle neutral gray
-            unass_mask = bf_res["labels"] < 0
-            gfp_uv = bf_res["gfp"] * (1e6 if (type(plot_data).__module__ or "").startswith("mne") else 1.0)
-            fill_state(ax, t_sec, gfp_uv, unass_mask, color=UNASSIGNED_COLOUR, alpha=0.55, lw=0.0, zorder=1)
         if bf_res is not None:
             ax._brainplot_backfit = bf_res
+        if prov_steps:
+            ax.figure._brainplot_provenance = {"steps": prov_steps}
         return _bp._wrap_display(ax, kind="microstate")
     if kind == "butterfly":
         from ._render.microstate import plot_butterfly

@@ -181,6 +181,7 @@ def plot(
         if error_mode not in ("se", "sd"):
             raise ValueError(f"error must be 'se' or 'sd'; got {error_mode!r}.")
 
+        prov_steps: list[dict[str, Any]] = []
         if uncertainty is None:
             if (
                 isinstance(data, (list, tuple))
@@ -209,6 +210,13 @@ def plot(
                 uncertainty = sd / np.sqrt(mat.shape[0]) if error_mode == "se" else sd
                 kwargs.setdefault("unit", "uV")
                 kwargs.setdefault("uncertainty_label", error_mode.upper())
+                prov_steps.append(
+                    {
+                        "step": "topo_uncertainty_from_evoked",
+                        "status": "applied",
+                        "params": {"n_subjects": int(mat.shape[0]), "error": error_mode},
+                    }
+                )
                 del info_obj
             else:
                 arr = np.asarray(data, dtype=float)
@@ -217,8 +225,18 @@ def plot(
                     sd = arr.std(axis=0, ddof=1)
                     uncertainty = sd / np.sqrt(arr.shape[0]) if error_mode == "se" else sd
                     kwargs.setdefault("uncertainty_label", error_mode.upper())
+                    prov_steps.append(
+                        {
+                            "step": "topo_uncertainty_from_array",
+                            "status": "applied",
+                            "params": {"n_subjects": int(arr.shape[0]), "error": error_mode},
+                        }
+                    )
 
-        return _plot_uncertainty_direct(data, uncertainty, **kwargs)
+        disp = _plot_uncertainty_direct(data, uncertainty, **kwargs)
+        if prov_steps:
+            disp.fig._brainplot_provenance = {"steps": prov_steps}
+        return disp
 
     if resolved == "psd":
         import numpy as np
@@ -242,6 +260,15 @@ def plot(
             if "band_label" not in kwargs and (fmin is not None or fmax is not None):
                 kwargs["band_label"] = f"{lo_f:g}–{hi_f:g} Hz"
             ax = plot_psd_topomap(band_power, info, **kwargs)
+            ax.figure._brainplot_provenance = {
+                "steps": [
+                    {
+                        "step": "topo_psd_band_integration",
+                        "status": "applied",
+                        "params": {"fmin": lo_f, "fmax": hi_f},
+                    }
+                ]
+            }
             return _bp._wrap_display(ax, kind="psd_topomap")
 
         info = kwargs.pop("info", second)
