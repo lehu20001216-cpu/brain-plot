@@ -150,9 +150,8 @@ bp.behavior("behavior.json"); bp.erp_image("erp_image.json"); bp.compose("figure
 输出文件与脚本相同，返回 PNG 绝对路径。在 Jupyter / VS Code 中可预览（`show=False` 不预览，`show=600` 指定宽度）。
 请在 Notebook 内核对应的 conda 或其他环境中用 `python -m pip` 安装。
 
-每次调用都在独立 Python 进程运行原脚本，不会更改 Notebook 的 matplotlib 后端、rcParams 或已打开的图。
-输入、依赖或绘图错误抛 `bp.BrainPlotError`，手动中断仍然生效。高级用法请用原命令行，或通过
-`bp.scripts_dir()` 找到脚本，不要在 Notebook 里直接 import 底层绘图脚本。原命令行和技能用法不变。
+每次调用都在独立 Python 进程运行渲染器，不会更改 Notebook 的 matplotlib 后端、rcParams 或已打开的图。
+输入、依赖或绘图错误抛 `bp.BrainPlotError`，手动中断仍然生效。高级用法请用统一命令行 `brainplot <subcommand>` 或 `brainplot.*` 包 API。
 
 可选安装：`.[eeglab]` 用于 EEGLAB，`.[source]` 用于 PyVista 源定位（另备本地 fsaverage），
 `.[neuro]` 用于 NIfTI／脑表面面板，`.[excel]` 用于 Excel。源定位的预计算输入可传 FIF 路径，
@@ -183,7 +182,7 @@ bp.behavior("behavior.json"); bp.erp_image("erp_image.json"); bp.compose("figure
   `tfr`、`cluster`、`source`；`test_layout` 接近真实规模：64 导、7 个条件、3 组；都应输出 `OK`）。
 - pre-commit hook 会跑本次提交涉及模块的测试：`git config core.hooksPath .githooks`。
 - 各模块说明在 [`brain-plot/references/`](brain-plot/references/)（`tfr.md`、`cluster.md`、`source.md` 等）。
-- `docs/`、`HANDOFF.md`、`research/` 是开发笔记和审查记录。
+- `docs/` 与 `HANDOFF.md` 包含项目指南、规则与交接记录。
 
 ## 许可
 

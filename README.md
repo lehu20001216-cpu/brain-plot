@@ -260,7 +260,7 @@ recently used, each can be tens of MB) makes later runs fast and is rebuilt when
   each prints `OK`; tested with MNE 1.13 and matplotlib 3.10/3.11). `test_brainplot_api.py` checks the
   installed API; run it after `python examples/make_demo_data.py` (drawing tests are not silently skipped).
 - A pre-commit hook runs the tests of the modules a commit touches: `git config core.hooksPath .githooks`.
-- `docs/`, `HANDOFF.md` and `research/` are the project's development notes and review history.
+- `docs/` and `HANDOFF.md` hold the project's active guides, rules, and handoff notes.
 
 ## License
 

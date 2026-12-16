@@ -1,8 +1,8 @@
 """Unified Plot Plugin Registry for brainplot.
 
 Provides a lightweight, extensible registry for domain-specific and composite
-figure plugins, automatically integrated with ``brain_adapters.inspect_path``
-and ``brain_qa.evaluate_figure``.
+figure plugins, automatically integrated with ``brainplot.ingest.inspect_path``
+and ``brainplot._qa.evaluate_figure``.
 """
 
 from __future__ import annotations

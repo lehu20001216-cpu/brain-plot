@@ -2,7 +2,7 @@
 
 Use Python 3.10+ and run these commands from the repository root (a fresh virtual
 environment is recommended). The documentation dependencies are separate from
-the runtime package. All seven gallery scripts run during the build and require
+the runtime package. All 13 gallery scripts run during the build and require
 no recordings or dataset downloads.
 
 ```sh

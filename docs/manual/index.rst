@@ -2,10 +2,15 @@ brain-plot: EEG Plotting Guide
 ==============================
 
 ``brainplot`` is a publication-ready EEG and cognitive neuroscience plotting
-library organized into clean domain namespaces (``bp.erp``, ``bp.tfr``,
-``bp.topo``, ``bp.microstate``, ``bp.decoding``, ``bp.stats``, ``bp.source``,
-``bp.behavior``) plus a polymorphic top-level ``bp.plot()`` dispatcher, all
-sharing one house style.
+library built around a 3-line universal researcher workflow (``bp.load``,
+``bp.inspect``, ``bp.plot(bundle)``) across six analysis ecosystems (**Cartool**,
+**FieldTrip**, **EEGLAB**, **BESA**, **MNE**, and tidy **tabular** exports),
+eight clean domain namespaces (``bp.erp``, ``bp.tfr``, ``bp.topo``,
+``bp.microstate``, ``bp.decoding``, ``bp.stats``, ``bp.source``,
+``bp.behavior``), a trimmed last-mile derived compute layer (``bp.compute``),
+three publication style presets (``brain-paper``, ``seaborn-paper``,
+``fieldtrip``), free-aspect PPT presentation mode (``bp.ppt``) with Slide 14 /
+Slide 15 microstate plugins (``bp.plugins``), and a unified ``brainplot`` CLI.
 
 All figures in this guide are generated from real open-source 64-channel human
 EEG recordings from the **PhysioNet EEG Motor Movement/Imagery Dataset

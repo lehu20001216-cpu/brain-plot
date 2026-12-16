@@ -38,7 +38,23 @@ Declarative domain entrypoints:
 * ``bp.source.plot(spec)`` (3-D fsaverage rendering requires ``brainplot[source]``)
 * ``bp.behavior.plot(spec, kind="raincloud"|"distribution"|"grammar")``
 * ``bp.compose(spec)`` (Figure Contract v2.0 multi-panel compositor)
-* ``bp.inspect(path)``, ``bp.check_env()``, ``bp.scripts_dir()``
+* ``bp.inspect(path)``, ``bp.check_env()``
+
+Unified ``brainplot`` CLI
+-------------------------
+
+Every declarative spec pipeline is also exposed via the unified ``brainplot``
+console script (``brainplot <subcommand> ...``) with optional ``--style``,
+``--tone``, ``--panel-label-case``, ``--polarity``, and ``--accessible`` flags:
+
+.. code-block:: sh
+
+   brainplot check-env
+   brainplot list-types
+   brainplot inspect <data_path>
+   brainplot validate <figure_spec.json>
+   brainplot erp [plot|explore|windows|inspect] <path>
+   brainplot <compose|plot|tfr|microstate|cluster|source|behavior|erp-image|conn|distribution|grammar|neuro-map|sequence|stats|psd|mvpa> <spec.json>
 
 Each declarative call runs in an isolated worker subprocess so notebook
 backends, ``rcParams``, and open figures remain untouched. Routine input or

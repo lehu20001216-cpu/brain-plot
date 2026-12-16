@@ -27,7 +27,7 @@ disp.save("figure.png")
 | **FieldTrip** | `.mat` (v5 via SciPy; v7.3 HDF5 via `h5py`) | `waveforms` (`timelock`), `epochs`, `tfr` (`freq`), `source`, `stats`, `montage` (`elec`/`grad`) | Separate `elec.mat` |
 | **EEGLAB** | `.set` (+ `.fdt`), `.study`, `.daterp`, `.datersp`, `.datspec` | `waveforms`, `epochs`, `tfr` | `.fdt` (float32 Fortran binary), `.daterp`/`.datersp` |
 | **BESA** | `.avr`, `.mul`, `.tfc`, `.elp`, `*_Results.dat` / `.bsa` + cluster summary CSV | `waveforms`, `tfr`, `stats`, `montage` | `.elp`, `cluster_summary.csv` |
-| **Legacy / Generic** | `.fif`, `.npz`, `.csv`, `.tsv`, `.nii`, `.stc`, BIDS / cluster folders | Delegated lazily to `brain_adapters.inspect_path` | — |
+| **Legacy / Generic** | `.fif`, `.npz`, `.csv`, `.tsv`, `.nii`, `.stc`, BIDS / cluster folders | Delegated lazily to `brainplot._readers.tabular.inspect_path` | — |
 
 ## Standardized Internal Container (`AnalysisBundle`)
 

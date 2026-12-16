@@ -1,6 +1,6 @@
 # Reference-to-Plugin Guide
 
-This guide describes the 4-step workflow for turning any reference figure (journal panel or PowerPoint slide) into a reusable, QA-verified `brain-plot` plugin that integrates automatically with `brain_adapters.inspect_path` and `brain_qa.evaluate_figure`.
+This guide describes the 4-step workflow for turning any reference figure (journal panel or PowerPoint slide) into a reusable, QA-verified `brain-plot` plugin that integrates automatically with `brainplot.ingest.inspect_path` and `brainplot._qa.evaluate_figure`.
 
 ---
 
@@ -20,11 +20,11 @@ List every visual element:
 Specify the minimal, self-documenting contract in `PlotPlugin`:
 - `data_formats`: supported file/in-memory formats, e.g. `(".npz", ".json", "dict")` or `(".csv", ".tsv", "dict")`.
 - `required_fields`: keys or column names for precomputed inputs (e.g. `("approaches", "times_ms", "gfp")`).
-- `alt_required_fields`: optional alternative key sets for **preprocessed subject-level compute-to-plot inputs** (e.g. `(("subjects_data", "times_ms"),)`). Inputs to `brain-plot` are assumed to be already preprocessed clean data (no raw band-pass filtering, bad-channel/ICA artifact removal, or epoching). When subject-level data are supplied, the plugin invokes post-preprocessing scientific pipelines from `brainplot.compute` (e.g. guarded average referencing with provenance, GFP-peak clustering, Hungarian template alignment, Cartool full-time-point backfitting with Besag window smoothing + short-segment elimination, and statistical testing) automatically before rendering, while remaining 100% backwards-compatible with precomputed inputs.
+- `alt_required_fields`: optional alternative key sets for **preprocessed subject-level compute-to-plot inputs** (e.g. `(("subjects_data", "times_ms"),)`). Inputs to `brain-plot` are assumed to be already preprocessed clean data (no raw band-pass filtering, bad-channel/ICA artifact removal, or epoching). When subject-level data and pre-fitted templates are supplied, the plugin invokes deterministic last-mile derived steps from `brainplot.compute` (e.g. guarded average referencing with provenance, Hungarian template alignment, Cartool full-time-point backfitting with Besag window smoothing + short-segment elimination, and statistical testing) automatically before rendering, while remaining 100% backwards-compatible with precomputed inputs.
 - `optional_fields`: optional metadata or compute/override fields (e.g. `("subjects_data", "smooth_window", "smooth_lambda", "min_ms", "subject_order", "k_states", "state_names", "state_colors", "sphere", "title", "footnote")`).
 - Every compute-connected renderer stamps an inspectable `fig._brainplot_provenance` dictionary listing each guarded reference/baseline and computation step and whether it was `"applied"` or `"skipped_already_applied"`.
 
-Once registered, `brainplot.plugins.match_plugins(...)` and `brain_adapters.inspect_path(...)` match both precomputed and preprocessed subject-level datasets automatically.
+Once registered, `brainplot.plugins.match_plugins(...)` and `brainplot.ingest.inspect_path(...)` match both precomputed and preprocessed subject-level datasets automatically.
 
 ### Step 3 — Implement the Renderer & Plugin QA Checks
 Follow three non-negotiable engineering rules:
@@ -39,9 +39,9 @@ Follow three non-negotiable engineering rules:
 
 ### Step 4 — Register the Plugin
 Call `brainplot.plugins.register_plugin(PlotPlugin(...))`.
-- `brain_adapters.inspect_path(path)` will automatically list matching plugins under `"matched_plugins"` and `"recommended_modules"`.
+- `brainplot.ingest.inspect_path(path)` will automatically list matching plugins under `"matched_plugins"` and `"recommended_modules"`.
 - `brainplot.plugins.render_plugin(name, data, ppt=...)` stamps `fig._brainplot_plugin = name` onto the returned figure.
-- `brain_qa.evaluate_figure(fig)` automatically detects `fig._brainplot_plugin` (or an explicit `plugin=name` argument) and executes your plugin's `qa_checks`, merging them into the unified QA report.
+- `brainplot._qa.evaluate_figure(fig)` automatically detects `fig._brainplot_plugin` (or an explicit `plugin=name` argument) and executes your plugin's `qa_checks`, merging them into the unified QA report.
 
 ---
 
