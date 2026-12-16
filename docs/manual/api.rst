@@ -181,8 +181,14 @@ Plugin registry & PPT presentation mode
 Scientific computation engine
 -----------------------------
 
-``bp.compute`` — EEG preprocessing, microstate clustering, spectral & stats helpers
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``bp.compute`` — Post-preprocessing scientific compute helpers (microstate, TFR/PSD, connectivity & stats)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Inputs to ``brain-plot`` are already preprocessed clean data; ``bp.compute``
+does not perform raw continuous EEG preprocessing (no band-pass filtering,
+bad-channel/ICA artifact removal, or epoching). It focuses strictly on
+post-preprocessing calculations required before plotting, with double-processing
+guards and provenance tracking.
 
 .. autofunction:: brainplot.compute.preprocess_eeg
 .. autofunction:: brainplot.compute.compute_gfp

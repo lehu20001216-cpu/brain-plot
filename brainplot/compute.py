@@ -1,9 +1,15 @@
-"""Scientific EEG/neuroscience computation engine for ``brainplot``.
+"""Post-preprocessing scientific computation engine for ``brainplot``.
 
-Provides deterministic, NumPy/SciPy/MNE-based preprocessing, authentic
-Cartool/Koenig/MNE-style microstate clustering, template alignment, backfitting,
-multi-approach comparison, spectral/time-frequency transforms, connectivity,
-and statistical testing helpers that connect directly to ``brainplot`` renderers.
+Inputs to ``brain-plot`` are assumed to be already preprocessed clean data —
+this module intentionally does **not** perform raw continuous EEG preprocessing
+(no band-pass filtering, bad-channel/ICA artifact removal, or epoching).
+Instead, it focuses strictly on deterministic, NumPy/SciPy/MNE-based
+post-preprocessing calculations required before plotting: guarded
+average-reference/baseline checks with provenance, Cartool/Koenig/MNE-style
+microstate clustering, template alignment, Cartool full-time-point backfitting
+(Besag temporal smoothing & short-segment elimination, GEV/share/coverage/
+duration/occurrence), cross-subject aggregation, TFR/PSD, connectivity, and
+statistical testing helpers that connect directly to ``brainplot`` renderers.
 """
 
 from __future__ import annotations
@@ -70,7 +76,7 @@ def _benjamini_hochberg(pvals: np.ndarray) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# 1. EEG Preprocessing
+# 1. Post-Preprocessing Reference & Baseline Guards (with Provenance)
 # ---------------------------------------------------------------------------
 
 
