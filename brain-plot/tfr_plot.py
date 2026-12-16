@@ -793,24 +793,31 @@ def plot(spec):
             wt_mask = (times >= w["tmin_ms"] - 1e-3) & (times <= w["tmax_ms"] + 1e-3)
 
             row_topos = [grand_avg[g, c][:, f_mask, :][:, :, wt_mask].mean(axis=(1, 2)) for c in reading_conds]
-            max_topo = max(np.max(np.abs(val)) for val in row_topos)
             itc_interp = (
                 "linear" if measure == "itc" else ep.TOPO["image_interp"]
             )  # linear stays within the data range (0–1)
-            interp_max = max(ep.interp_peak(val, info, sphere, itc_interp) for val in row_topos)
             dec = 10 if measure == "power" else 100  # labels show 1 / 2 decimals
-            v_row = float(np.ceil(max(max_topo, interp_max) * dec) / dec) or 1.0
-            lo_row = -v_row if measure == "power" else 0.0  # ITC is 0…1: no negative half
+            if measure == "power" and b_mode == "ratio":
+                max_topo = max(float(np.max(np.abs(val - 1.0))) for val in row_topos)
+                interp_max = max(ep.interp_peak(val - 1.0, info, sphere, itc_interp) for val in row_topos)
+                v_row = float(np.ceil(max(max_topo, interp_max) * dec) / dec) or 0.5
+                lo_row, hi_row = max(0.0, 1.0 - v_row), 1.0 + v_row
+            else:
+                max_topo = max(float(np.max(np.abs(val))) for val in row_topos)
+                interp_max = max(ep.interp_peak(val, info, sphere, itc_interp) for val in row_topos)
+                v_row = float(np.ceil(max(max_topo, interp_max) * dec) / dec) or 1.0
+                lo_row = -v_row if measure == "power" else 0.0  # ITC is 0…1: no negative half
+                hi_row = v_row
             color_limits[f"window_{w['name']}"] = dict(
                 v=v_row,
                 vmin=lo_row,
-                vmax=v_row,
+                vmax=hi_row,
                 sensor_max=float(max_topo),
                 interp_max=interp_max,
                 image_interp=itc_interp,
             )
 
-            levels = np.linspace(lo_row, v_row, ep.TOPO["contours"] + 1)
+            levels = np.linspace(lo_row, hi_row, ep.TOPO["contours"] + 1)
             fig.text(
                 left_mm / W,
                 (row_top - 1.0) / H,
@@ -835,7 +842,7 @@ def plot(spec):
                     axes=tax,
                     show=False,
                     cmap=cmap,
-                    vlim=(lo_row, v_row),
+                    vlim=(lo_row, hi_row),
                     contours=levels,
                     sensors=False,
                     extrapolate=ep.TOPO["extrapolate"],
@@ -848,11 +855,15 @@ def plot(spec):
                 )
 
             cax_row = fig.add_axes([cbar_x / W, map_y / H, 2.0 / W, map_size_mm / H])
-            cb_row = fig.colorbar(last_im, cax=cax_row, ticks=[lo_row, 0, v_row] if lo_row else [0, v_row])
-            cb_row.ax.set_yticklabels(
-                ([f"{-v_row:.1f}".replace("-", "−")] if lo_row else [])
-                + ["0", f"{v_row:.1f}" if lo_row else f"{v_row:.2f}"]
-            )
+            if measure == "power" and b_mode == "ratio":
+                cb_row = fig.colorbar(last_im, cax=cax_row, ticks=[lo_row, 1.0, hi_row])
+                cb_row.ax.set_yticklabels([f"{lo_row:.1f}", "1.0", f"{hi_row:.1f}"])
+            elif lo_row:
+                cb_row = fig.colorbar(last_im, cax=cax_row, ticks=[lo_row, 0, hi_row])
+                cb_row.ax.set_yticklabels([f"{lo_row:.1f}".replace("-", "−"), "0", f"{hi_row:.1f}"])
+            else:
+                cb_row = fig.colorbar(last_im, cax=cax_row, ticks=[0, hi_row])
+                cb_row.ax.set_yticklabels(["0", f"{hi_row:.2f}"])
             cb_row.ax.set_title(unit, fontsize=6, pad=2)
             cb_row.ax.tick_params(labelsize=6, width=0.4, length=2)
             cb_row.outline.set_linewidth(0.4)
@@ -886,6 +897,10 @@ def plot(spec):
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    if len(sys.argv) < 3 or sys.argv[1] != "plot":
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print("usage: python tfr_plot.py plot <spec.json>")
+        sys.exit(0 if args else 2)
+    if len(args) != 2 or args[0] != "plot":
         ep.die("usage: python tfr_plot.py plot <spec.json>")
-    plot(ep.read_spec(sys.argv[2]))
+    plot(ep.read_spec(args[1]))

@@ -122,6 +122,8 @@ class TopomapGridInterpolator:
         xi = np.linspace(extent[0], extent[1], grid.shape[1])
         yi = np.linspace(extent[2], extent[3], grid.shape[0])
         Xi, Yi = np.meshgrid(xi, yi)
+        self.extent = extent
+        self.Xi, self.Yi = Xi, Yi
         return grid, extent, Xi, Yi
 
     def grid(self, vec):

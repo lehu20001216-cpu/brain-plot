@@ -29,6 +29,7 @@ _PLOTS = {
 }
 
 _MNE_STYLE_OPS = {"erp", "erp_explore", "microstate", "tfr", "cluster", "source"}
+_PALETTE_OPS = {"compose", "behavior", "grammar", "stats"}
 _BASE_DIR_OPS = {
     "compose",
     "behavior",
@@ -57,7 +58,7 @@ def _apply_style_context(name, spec, style_ctx):
         else:
             if "preset" not in spec and "style" not in spec:
                 spec["preset"] = ctx_style
-    if ctx_palette and name not in _MNE_STYLE_OPS and "palette" not in spec:
+    if ctx_palette and name in _PALETTE_OPS and "palette" not in spec:
         spec["palette"] = ctx_palette
     return spec
 

@@ -5,6 +5,7 @@ from matplotlib.axes import Axes
 
 from .._inputs import seconds, uniform_centers
 from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO, TFR_ZERO_LEGACY
+from .._style import resolve_style
 from ._axes import apply_style, check_time_unit, house_font, new_ax, style_colorbar, time_axis
 
 
@@ -624,11 +625,15 @@ def plot_psd_topomap(
         ax=ax,
         style=style,
     )
+    active = resolve_style(style)
     if cax is not None and ax.images:
-        active = apply_style(ax, style)
         bar = ax.figure.colorbar(ax.images[-1], cax=cax)
         style_colorbar(bar, vlim=None if active.name == "legacy" else vlim, label=band_label or "Power")
     if band_label:
-        active = apply_style(ax, style, mode="topomap")
-        ax.set_title(str(band_label), fontproperties=house_font(6.5, legacy=(active.name == "legacy")), pad=3)
+        ax.set_title(
+            str(band_label),
+            color=active.ink,
+            fontproperties=house_font(6.5, legacy=(active.name == "legacy")),
+            pad=3,
+        )
     return ax

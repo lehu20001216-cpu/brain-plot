@@ -51,6 +51,18 @@ import topo_uncertainty  # noqa: E402
 MONTAGE_NAME = "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"
 
 
+@pytest.fixture(autouse=True)
+def _agg_backend():
+    prev = matplotlib.get_backend()
+    if prev.lower() != "agg":
+        plt.switch_backend("Agg")
+    try:
+        yield
+    finally:
+        if prev.lower() != "agg":
+            plt.switch_backend(prev)
+
+
 def _make_info(n_ch: int = 16) -> mne.Info:
     montage = mne.channels.make_standard_montage(MONTAGE_NAME)
     ch_names = montage.ch_names[:n_ch]
@@ -109,8 +121,9 @@ def test_provenance_stat_keyed_digest_and_index(tmp_path: Path, monkeypatch):
     sample.write_bytes(b"wave2-provenance-test")
     index_path = tmp_path / "digest_index.json"
 
+    prev_dir = provenance._ACTIVE_INDEX_PATH.parent if provenance._ACTIVE_INDEX_PATH is not None else None
     provenance.clear_digest_cache()
-    prev = provenance.use_digest_index(tmp_path)
+    provenance.use_digest_index(tmp_path)
     try:
         d1 = provenance.digest(sample)
         assert d1 == provenance.digest(sample)
@@ -136,7 +149,7 @@ def test_provenance_stat_keyed_digest_and_index(tmp_path: Path, monkeypatch):
         # Force recompute works
         assert provenance.digest(sample, force=True) == d3
     finally:
-        provenance.use_digest_index(prev)
+        provenance.use_digest_index(prev_dir)
 
 
 def test_topomap_grid_interpolator_matches_mne():
@@ -154,6 +167,17 @@ def test_topomap_grid_interpolator_matches_mne():
 
     vmax = topo_uncertainty.shared_vmax([values], info, sphere, interpolator=interp)
     assert vmax >= float(np.max(np.abs(values))) * 0.9
+
+    # Fallback path must also populate self.Xi, self.Yi, and self.extent
+    fb = topo_uncertainty.TopomapGridInterpolator(info, sphere=sphere, res=32)
+    fb._fallback = True
+    fb._interp = None
+    fb.Xi = None
+    fb.Yi = None
+    fb.extent = None
+    fb_grid, fb_extent, fb_xi, fb_yi = fb.evaluate(values)
+    assert fb.Xi is fb_xi and fb.Yi is fb_yi and fb.extent == fb_extent
+    assert fb_grid.shape == fb_xi.shape == fb_yi.shape
 
 
 def test_cluster_plot_evoked_cache(tmp_path: Path, monkeypatch):
@@ -202,12 +226,28 @@ def test_export_utils_all_formats(tmp_path: Path):
         export_utils.validate_formats(["png", "bmp"])
 
 
-def test_style_validation_and_worker_propagation():
+def test_style_validation_and_worker_propagation(tmp_path: Path):
     with pytest.raises(ValueError):
         bp.set_style("not-a-real-preset")
     with bp.house_context("nature"):
         ctx = bp.active_style_context()
         assert ctx["style"] == "nature"
+
+    # Calling brainplot.distribution() inside theme(..., palette=...) must not inject unknown 'palette' key
+    csv_path = tmp_path / "dist_sample.csv"
+    csv_path.write_text("value\n1.0\n2.5\n3.0\n4.2\n5.1\n6.0\n", encoding="utf-8")
+    out_stem = tmp_path / "dist_theme_ok"
+    with bp.theme("nature", palette="contrast"):
+        bp.distribution(
+            {
+                "kind": "ecdf",
+                "data": str(csv_path),
+                "value": "value",
+                "out": str(out_stem),
+                "dpi": 150,
+            }
+        )
+    assert Path(f"{out_stem}.png").is_file()
 
 
 # ---------------------------------------------------------------------------
@@ -372,6 +412,22 @@ def test_tfr_multi_baseline_differences_and_sig_masks(tmp_path: Path):
     assert outs
     assert any(Path(f"{p}.png").is_file() for p in outs)
 
+    # Ratio baseline with windows topomap row centers around 1.0 rather than 0
+    ratio_spec = dict(
+        base_spec,
+        baseline_mode="ratio",
+        windows=[{"name": "Alpha", "fmin": 8.0, "fmax": 12.0, "tmin_ms": 150.0, "tmax_ms": 450.0}],
+    )
+    ratio_outs = tfr_plot.plot(ratio_spec)
+    assert ratio_outs
+    import json
+
+    run_meta = json.loads(Path(f"{ratio_outs[0]}_run.json").read_text(encoding="utf-8"))
+    win_lim = run_meta["color_limits"]["window_Alpha"]
+    assert win_lim["vmin"] >= 0.0
+    assert win_lim["vmax"] > 1.0
+    assert win_lim["vmax"] == pytest.approx(1.0 + win_lim["v"])
+
 
 # ---------------------------------------------------------------------------
 # 7. PSD & MVPA renderers, standalone scripts, compositor panels & adapters
@@ -404,6 +460,8 @@ def test_psd_and_mvpa_end_to_end(tmp_path: Path):
 
     fig, ax = plt.subplots()
     bp.plot_psd_topomap(psd_a.mean(axis=1), info, ax=ax, band_label="Alpha")
+    assert not ax.get_frame_on()
+    assert len(ax.get_xticks()) == 0 and len(ax.get_yticks()) == 0
     plt.close(fig)
 
     # Save PSD .npz and verify adapter inspection + standalone psd_plot.py
@@ -542,6 +600,7 @@ def test_standalone_script_cli_help():
         "grammar_plot.py",
         "neuro_map_plot.py",
         "erp_image_plot.py",
+        "tfr_plot.py",
     ]
     for script in scripts:
         proc = subprocess.run(
