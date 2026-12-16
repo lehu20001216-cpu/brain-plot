@@ -376,6 +376,28 @@ def _inspect_single_file(p: Path) -> InspectionReport:
     return _delegate_legacy_inspect(p)
 
 
+def _select_fieldtrip_directory_files(mats: list[Path]) -> tuple[Path, Path | None, list[Path]]:
+    """Prioritize data structs (timelock/freq/stat/source) over montage structs (elec/grad/layout)."""
+    data_mats: list[Path] = []
+    elec_mats: list[Path] = []
+    other_mats: list[Path] = []
+    for cand in mats:
+        try:
+            ft_type = sniff_fieldtrip_mat(cand).get("ft_type")
+        except Exception:
+            ft_type = "unknown"
+        if ft_type in ("timelock", "freq", "stat", "source"):
+            data_mats.append(cand)
+        elif ft_type == "elec":
+            elec_mats.append(cand)
+        else:
+            other_mats.append(cand)
+    primary = data_mats[0] if data_mats else (other_mats[0] if other_mats else elec_mats[0])
+    coords = elec_mats[0] if (elec_mats and elec_mats[0] != primary) else None
+    companions = [m for m in mats if m != primary]
+    return primary, coords, companions
+
+
 def _inspect_directory(p: Path) -> InspectionReport:
     # BESA Statistics cluster project
     besa_results = sorted(p.rglob("*Results.dat")) + sorted(p.rglob("*.bsa"))
@@ -425,11 +447,12 @@ def _inspect_directory(p: Path) -> InspectionReport:
     # FieldTrip directory
     mats = sorted(p.glob("*.mat"))
     if mats:
-        primary_report = _inspect_single_file(mats[0])
+        primary, _, companions = _select_fieldtrip_directory_files(mats)
+        primary_report = _inspect_single_file(primary)
         primary_report.path = str(p)
-        primary_report.details["primary_file"] = str(mats[0])
-        if len(mats) > 1:
-            primary_report.companion_files = [str(m) for m in mats[1:]]
+        primary_report.details["primary_file"] = str(primary)
+        if companions:
+            primary_report.companion_files = [str(m) for m in companions]
         return primary_report
 
     return _delegate_legacy_inspect(p)
@@ -467,12 +490,9 @@ def load_analysis(
             mats = sorted(p.glob("*.mat"))
             if not mats:
                 raise IngestionValidationError(f"{p}: no .mat files found for FieldTrip directory load.")
-            target = mats[0]
-            if coords_path is None and len(mats) > 1:
-                for cand in mats[1:]:
-                    if sniff_fieldtrip_mat(cand).get("ft_type") == "elec":
-                        coords_path = cand
-                        break
+            target, auto_coords, _ = _select_fieldtrip_directory_files(mats)
+            if coords_path is None and auto_coords is not None:
+                coords_path = auto_coords
             return read_fieldtrip(target, coords_path=coords_path, **kwargs)
         return read_fieldtrip(p, coords_path=coords_path, **kwargs)
     if resolved_sw == "eeglab":
@@ -489,10 +509,16 @@ def load_analysis(
 def _apply_ppt_sizing(disp: Any, ppt: bool) -> Any:
     if not ppt:
         return disp
-    # Dynamically hook into brainplot.ppt if available on this branch
+    # Dynamically hook into brainplot.ppt if available on this branch (PR #8 exports apply_ppt_figure)
     try:
         from . import ppt as ppt_mod  # type: ignore[attr-defined]
 
+        if hasattr(ppt_mod, "apply_ppt_figure"):
+            fig = getattr(disp, "fig", None)
+            if fig is not None:
+                res = ppt_mod.apply_ppt_figure(fig)
+                return res if isinstance(res, Display) else disp
+            return ppt_mod.apply_ppt_figure(disp)
         if hasattr(ppt_mod, "apply_ppt_style"):
             return ppt_mod.apply_ppt_style(disp)
     except Exception:
@@ -563,12 +589,13 @@ def plot_loaded(
     """Route a loaded :class:`AnalysisBundle` directly into ``brainplot``'s plotting modules or plugins."""
     import brainplot as bp
 
-    # Optional plugin dispatch (Slide 14 / Slide 15 comparison plugins)
+    # Optional plugin dispatch (Slide 14 / Slide 15 comparison plugins; PR #8 exports render_plugin)
     if plugin is not None:
         try:
             from . import plugins as plugins_mod  # type: ignore[attr-defined]
 
-            if hasattr(plugins_mod, "run_plugin"):
+            plugin_fn = getattr(plugins_mod, "render_plugin", None) or getattr(plugins_mod, "run_plugin", None)
+            if plugin_fn is not None:
                 payload = (
                     bundle.to_slide14_payload()
                     if plugin == "microstate_approach_gfp"
@@ -576,7 +603,7 @@ def plot_loaded(
                     if plugin == "microstate_approach_share"
                     else bundle.to_microstate_payload()
                 )
-                return _apply_ppt_sizing(plugins_mod.run_plugin(plugin, payload, **kwargs), ppt)
+                return _apply_ppt_sizing(plugin_fn(plugin, payload, **kwargs), ppt)
         except Exception:
             pass
         if plugin == "microstate_approach_gfp":
@@ -589,6 +616,11 @@ def plot_loaded(
 
     if art == "waveforms":
         payload = bundle.to_erp_payload()
+        if payload["times"] is None:
+            raise IngestionValidationError(
+                "Cannot plot waveforms without a time axis (times_ms is missing). "
+                "Pass sfreq= when loading (e.g. load_analysis(path, sfreq=250.0)) or pair a header file such as .eph."
+            )
         chosen = kind or "waveform"
         if chosen in ("gfp", "butterfly"):
             disp = bp.microstate.plot(

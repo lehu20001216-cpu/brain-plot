@@ -51,6 +51,14 @@ def _is_hdf5_mat(path: Path) -> bool:
     return head.startswith(_HDF5_MAGIC) or b"MATLAB 7.3 MAT-file" in head
 
 
+def _normalize_matlab_class(raw: Any) -> str:
+    if isinstance(raw, (bytes, np.bytes_)):
+        return raw.decode("utf8", errors="replace").strip()
+    if isinstance(raw, np.ndarray) and raw.size == 1:
+        return _normalize_matlab_class(raw.item())
+    return str(raw).strip() if raw is not None else ""
+
+
 def _h5_to_python(obj: Any, root: Any) -> Any:
     """Recursively convert an h5py Group/Dataset into plain dicts/arrays/strings."""
     import h5py
@@ -62,7 +70,7 @@ def _h5_to_python(obj: Any, root: Any) -> Any:
         if obj.dtype == h5py.ref_dtype:
             flat = np.asarray(val).ravel()
             return [_h5_to_python(root[ref], root) for ref in flat]
-        if obj.attrs.get("MATLAB_class") == b"char":
+        if _normalize_matlab_class(obj.attrs.get("MATLAB_class")) == "char":
             arr = np.asarray(val)
             if arr.ndim == 2:
                 return "".join(chr(int(c)) for c in arr.T.ravel() if int(c) != 0).strip()
@@ -198,6 +206,8 @@ def _parse_elec_struct(
         )
     labels = _mat_str_list(_get_field(elec, "label"), context="FieldTrip elec.label", path=path)
     pos = np.asarray(_get_field(elec, pos_key), dtype=np.float64)
+    if len(labels) == 1 and pos.ndim == 1 and pos.shape[0] in (2, 3):
+        pos = pos.reshape(1, -1)
     if pos.ndim != 2 or pos.shape[1] not in (2, 3):
         raise IngestionValidationError(
             f"{path}: FieldTrip {pos_key} must have shape (n_channels, 2|3), got {tuple(pos.shape)}."
@@ -243,6 +253,29 @@ def _extract_clusters(raw_clusters: Any) -> list[dict[str, Any]]:
         if entry:
             out.append(entry)
     return out
+
+
+def _restore_squeezed_dimord_axes(
+    arr: np.ndarray,
+    dims: list[str],
+    dim_sizes: dict[str, int],
+) -> np.ndarray:
+    """Restore singleton axes dropped by scipy.io.loadmat(squeeze_me=True) when metadata is exact."""
+    if arr.ndim >= len(dims):
+        return arr
+    singleton_indices = [i for i, d in enumerate(dims) if dim_sizes.get(d) == 1]
+    if not singleton_indices:
+        return arr
+    kept_dims = [d for i, d in enumerate(dims) if i not in singleton_indices]
+    if arr.ndim != len(kept_dims):
+        return arr
+    for axis_len, d in zip(arr.shape, kept_dims):
+        if d in dim_sizes and axis_len != dim_sizes[d]:
+            return arr
+    restored = arr
+    for idx in singleton_indices:
+        restored = np.expand_dims(restored, axis=idx)
+    return restored
 
 
 def _align_axes(
@@ -438,26 +471,32 @@ def read_fieldtrip(
             ),
         )
 
-    # All remaining types (timelock, freq, stat) require `label` and `time`
+    # All remaining types (timelock, freq, stat) require `label`
     ch_names = _mat_str_list(_get_field(struct, "label"), context="FieldTrip label", path=p)
     if montage is not None:
         validate_channel_alignment(ch_names, montage.ch_names, p, coords_path or p)
 
-    t_sec = _mat_1d_float(_get_field(struct, "time"), "FieldTrip time", p)
-    times_ms, t_tr = convert_time_to_ms(t_sec, "s")
-    if t_tr:
-        transforms.append(t_tr)
+    has_time = _has_field(struct, "time") and _get_field(struct, "time") is not None
+    times_ms: np.ndarray | None = None
+    if has_time:
+        t_sec = _mat_1d_float(_get_field(struct, "time"), "FieldTrip time", p)
+        times_ms, t_tr = convert_time_to_ms(t_sec, "s")
+        if t_tr:
+            transforms.append(t_tr)
+    elif ft_type != "freq":
+        raise IngestionValidationError(f"{p}: FieldTrip {ft_type} struct is missing required 'time' field.")
 
     sfreq: float | None = None
     if _has_field(struct, "fsample"):
         sfreq = validate_sfreq(float(np.asarray(_get_field(struct, "fsample")).item()), p)
-    elif times_ms.size >= 2:
+    elif times_ms is not None and times_ms.size >= 2:
         dt = float(np.median(np.diff(times_ms)))
         if dt > 0:
             sfreq = 1000.0 / dt
 
     # --- 3. Timelock / ERP ---
     if ft_type == "timelock":
+        assert times_ms is not None
         use_trial = (prefer_trial and _has_field(struct, "trial")) or not _has_field(struct, "avg")
         field_key = "trial" if use_trial else "avg"
         arr = np.asarray(_get_field(struct, field_key), dtype=np.float64)
@@ -468,7 +507,21 @@ def read_fieldtrip(
             if _has_field(struct, "dimord")
             else ("rpt_chan_time" if arr.ndim == 3 else "chan_time")
         )
-        dims = validate_dimord(arr, dimord, p)
+        raw_dims = [d.strip().lower() for d in dimord.strip().split("_") if d.strip()]
+        effective_dimord = dimord
+        effective_dims = raw_dims
+        # Standard ft_timelockanalysis(keeptrials='yes') stores both 2-D `avg` and 3-D `trial`
+        # with dimord='rpt_chan_time' (or subj/rpttap). Strip the repetition axis for `avg` only
+        # when `trial` is actually present in the struct.
+        if field_key == "avg" and _has_field(struct, "trial") and len(raw_dims) == 3 and arr.ndim <= 2:
+            rep_dims = [d for d in raw_dims if d in ("rpt", "subj", "rpttap")]
+            if len(rep_dims) == 1:
+                effective_dims = [d for d in raw_dims if d not in ("rpt", "subj", "rpttap")]
+                effective_dimord = "_".join(effective_dims)
+
+        arr = _restore_squeezed_dimord_axes(arr, effective_dims, {"chan": len(ch_names), "time": times_ms.size})
+        pre_transpose_shape = arr.shape
+        dims = validate_dimord(arr, effective_dimord, p)
         target = ["rpt", "chan", "time"] if arr.ndim == 3 else ["chan", "time"]
         aligned, tr = _align_axes(arr, dims, target, path=p)
         if tr:
@@ -484,10 +537,28 @@ def read_fieldtrip(
             transforms.append(v_tr)
 
         aux: dict[str, Any] = {}
-        if _has_field(struct, "var"):
-            aux["var"] = np.asarray(_get_field(struct, "var"), dtype=np.float64)
-        if _has_field(struct, "dof"):
-            aux["dof"] = np.asarray(_get_field(struct, "dof"), dtype=np.float64)
+        for aux_key in ("var", "dof"):
+            if _has_field(struct, aux_key):
+                aux_arr = np.asarray(_get_field(struct, aux_key), dtype=np.float64)
+                if aligned.ndim == 2:
+                    aux_arr = _restore_squeezed_dimord_axes(
+                        aux_arr, dims, {"chan": len(ch_names), "time": times_ms.size}
+                    )
+                    if aux_arr.shape == pre_transpose_shape and tr is not None:
+                        aux_arr, _ = _align_axes(aux_arr, dims, target, path=p)
+                else:
+                    dims_2d = [d for d in dims if d not in ("rpt", "subj", "rpttap")]
+                    if len(dims_2d) == 2:
+                        aux_arr = _restore_squeezed_dimord_axes(
+                            aux_arr, dims_2d, {"chan": len(ch_names), "time": times_ms.size}
+                        )
+                        if (
+                            aux_arr.ndim == 2
+                            and dims_2d == ["time", "chan"]
+                            and aux_arr.shape == (times_ms.size, len(ch_names))
+                        ):
+                            aux_arr, _ = _align_axes(aux_arr, dims_2d, ["chan", "time"], path=p)
+                aux[aux_key] = aux_arr
 
         return AnalysisBundle(
             data=scaled,
@@ -510,7 +581,7 @@ def read_fieldtrip(
             ),
         )
 
-    # --- 4. Freq / TFR ---
+    # --- 4. Freq / TFR or PSD ---
     if ft_type == "freq":
         arr = np.asarray(_get_field(struct, "powspctrm"), dtype=np.float64)
         validate_finite(arr, "freq.powspctrm", p, allow_nan=True)
@@ -519,6 +590,54 @@ def read_fieldtrip(
         if not _has_field(struct, "dimord"):
             raise IngestionValidationError(f"{p}: FieldTrip freq struct requires explicit 'dimord'.")
         dimord = _mat_str(_get_field(struct, "dimord"))
+        raw_dims = [d.strip().lower() for d in dimord.strip().split("_") if d.strip()]
+
+        # PSD without time axis (e.g., chan_freq, freq_chan, rpt_chan_freq)
+        if "time" not in raw_dims:
+            arr = _restore_squeezed_dimord_axes(arr, raw_dims, {"chan": len(ch_names), "freq": freqs_hz.size})
+            dims = validate_dimord(arr, dimord, p)
+            target = ["rpt", "chan", "freq"] if arr.ndim == 3 else ["chan", "freq"]
+            aligned, tr = _align_axes(arr, dims, target, path=p)
+            if tr:
+                transforms.append(tr)
+            ch_axis = 1 if aligned.ndim == 3 else 0
+            f_axis = 2 if aligned.ndim == 3 else 1
+            validate_channel_count(aligned.shape[ch_axis], len(ch_names), "freq.powspctrm vs label", p)
+            if aligned.shape[f_axis] != freqs_hz.size:
+                raise IngestionValidationError(
+                    f"{p}: freq.powspctrm frequency axis ({aligned.shape[f_axis]}) "
+                    f"disagrees with freq ({freqs_hz.size})."
+                )
+            psd_2d = aligned.mean(axis=0) if aligned.ndim == 3 else aligned
+            return AnalysisBundle(
+                data=aligned[..., np.newaxis],
+                ch_names=ch_names,
+                times_ms=np.array([0.0]),
+                freqs_hz=freqs_hz,
+                sfreq=sfreq,
+                units=PhysicalUnits(voltage_unit=voltage_unit, time_unit="ms", coord_unit="m", power_unit="power"),
+                montage=montage,
+                aux={"measure": "psd", "psd_2d": psd_2d},
+                provenance=Provenance(
+                    source_software="fieldtrip",
+                    artifact_type="tfr",
+                    source_files=make_source_list(p),
+                    companion_files=companions,
+                    transforms=transforms,
+                    recomputed=False,
+                    original_shape=orig_shape,
+                    original_dimord=dimord,
+                    extra={"var_name": vname, "ft_type": ft_type},
+                ),
+            )
+
+        if times_ms is None:
+            raise IngestionValidationError(
+                f"{p}: FieldTrip freq struct with dimord {dimord!r} is missing required 'time' field."
+            )
+        arr = _restore_squeezed_dimord_axes(
+            arr, raw_dims, {"chan": len(ch_names), "freq": freqs_hz.size, "time": times_ms.size}
+        )
         dims = validate_dimord(arr, dimord, p)
         target = ["rpt", "chan", "freq", "time"] if arr.ndim == 4 else ["chan", "freq", "time"]
         aligned, tr = _align_axes(arr, dims, target, path=p)
@@ -558,10 +677,14 @@ def read_fieldtrip(
         )
 
     # --- 5. Stat (cluster permutation / t-map / F-map) ---
+    assert times_ms is not None
     arr = np.asarray(_get_field(struct, "stat"), dtype=np.float64)
     validate_finite(arr, "stat.stat", p, allow_nan=True)
     orig_shape = arr.shape
     dimord = _mat_str(_get_field(struct, "dimord")) if _has_field(struct, "dimord") else "chan_time"
+    raw_dims = [d.strip().lower() for d in dimord.strip().split("_") if d.strip()]
+    arr = _restore_squeezed_dimord_axes(arr, raw_dims, {"chan": len(ch_names), "time": times_ms.size})
+    pre_transpose_shape = arr.shape
     dims = validate_dimord(arr, dimord, p)
     aligned, tr = _align_axes(arr, dims, ["chan", "time"], path=p)
     if tr:
@@ -573,7 +696,8 @@ def read_fieldtrip(
         if not _has_field(struct, key):
             return None
         val = np.asarray(_get_field(struct, key), dtype=dtype)
-        if val.shape == orig_shape and tr is not None:
+        val = _restore_squeezed_dimord_axes(val, dims, {"chan": len(ch_names), "time": times_ms.size})
+        if val.shape == pre_transpose_shape and tr is not None:
             val, _ = _align_axes(val, dims, ["chan", "time"], path=p)
         if val.shape != aligned.shape:
             raise IngestionValidationError(

@@ -171,6 +171,21 @@ def _parse_chanlocs(
     return ch_names, None, transforms
 
 
+def _resolve_fdt_path(set_path: Path, ref_name: str, fdt_path: str | Path | None) -> Path:
+    """Resolve companion .fdt path, falling back to sibling basename for stale absolute paths."""
+    if fdt_path is not None:
+        return Path(fdt_path)
+    direct = set_path.parent / ref_name
+    if direct.is_file():
+        return direct
+    basename = ref_name.replace("\\", "/").rsplit("/", 1)[-1]
+    if basename:
+        sibling = set_path.parent / basename
+        if sibling.is_file():
+            return sibling
+    return direct
+
+
 def _read_set(
     path: Path,
     *,
@@ -200,9 +215,15 @@ def _read_set(
     )
     transforms.extend(ch_tr)
 
-    # Time axis: EEGLAB `times` is in ms; `xmin` is in seconds
-    if _has_field(eeg, "times") and _get_field(eeg, "times") is not None:
-        raw_t = np.asarray(_get_field(eeg, "times"), dtype=np.float64).ravel()
+    # Time axis: EEGLAB `times` is in ms; `xmin` is in seconds.
+    # Continuous EEGLAB .set files routinely store empty `EEG.times = []`.
+    raw_times_field = _get_field(eeg, "times") if _has_field(eeg, "times") else None
+    raw_t = (
+        np.asarray(raw_times_field, dtype=np.float64).ravel()
+        if raw_times_field is not None
+        else np.array([], dtype=np.float64)
+    )
+    if raw_t.size > 0:
         if raw_t.size == pnts:
             times_ms = validate_time_axis(raw_t, pnts, sfreq=sfreq, path=path)
         else:
@@ -222,7 +243,7 @@ def _read_set(
 
     if isinstance(raw_data, (str, bytes)) or (isinstance(raw_data, np.ndarray) and raw_data.dtype.kind in ("U", "S")):
         ref_name = _mat_str(raw_data)
-        resolved_fdt = Path(fdt_path) if fdt_path is not None else (path.parent / ref_name)
+        resolved_fdt = _resolve_fdt_path(path, ref_name, fdt_path)
         validate_fdt_size(resolved_fdt, nbchan, pnts, trials)
         companions.append(str(resolved_fdt))
         flat = np.fromfile(resolved_fdt, dtype="<f4")
@@ -237,14 +258,24 @@ def _read_set(
         arr = np.asarray(raw_data, dtype=np.float64)
         orig_shape = arr.shape
         if trials == 1:
-            if arr.ndim == 1 and nbchan == 1 and arr.size == pnts:
-                arr = arr.reshape(1, pnts)
-            elif arr.shape != (nbchan, pnts):
+            expected_2d = (nbchan, pnts)
+            squeezed_2d = tuple(d for d in expected_2d if d != 1)
+            if arr.shape == expected_2d:
+                pass
+            elif arr.shape == squeezed_2d:
+                arr = arr.reshape(expected_2d)
+            else:
                 raise IngestionValidationError(
                     f"{path}: embedded EEGLAB data shape {arr.shape} disagrees with (nbchan={nbchan}, pnts={pnts})."
                 )
         else:
-            if arr.shape != (nbchan, pnts, trials):
+            expected_3d = (nbchan, pnts, trials)
+            squeezed_3d = tuple(d for d in expected_3d if d != 1)
+            if arr.shape == expected_3d:
+                pass
+            elif arr.shape == squeezed_3d:
+                arr = arr.reshape(expected_3d)
+            else:
                 raise IngestionValidationError(
                     f"{path}: embedded EEGLAB epoched data shape {arr.shape} disagrees with "
                     f"(nbchan={nbchan}, pnts={pnts}, trials={trials})."

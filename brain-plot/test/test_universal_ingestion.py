@@ -855,3 +855,387 @@ class TestEndToEndPlotting:
         d_stat = plot_loaded(load_analysis(besa_dir))
         assert d_stat.fig is not None
         plt.close(d_stat.fig)
+
+
+# ===========================================================================
+# 8. Round 1 Review Regression Tests (5 Blockers + 6 Edge-Case Improvements)
+# ===========================================================================
+
+
+class TestRound1ReviewRegressions:
+    def test_blocker1_pyproject_includes_readers_package(self) -> None:
+        import tomllib
+
+        import brainplot._readers  # noqa: F401
+
+        repo_root = Path(__file__).resolve().parents[2]
+        pyproject = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf8"))
+        packages = pyproject["tool"]["setuptools"]["packages"]
+        assert "brainplot._readers" in packages
+
+    def test_blocker2_fieldtrip_timelock_keeptrials_yes(self, tmp_path: Path) -> None:
+        rng = np.random.default_rng(101)
+        trial = rng.normal(0.0, 2.0, (6, 4, 20))
+        avg = trial.mean(axis=0)
+        time_s = np.linspace(0.0, 0.19, 20)
+        p = tmp_path / "keeptrials.mat"
+        savemat(
+            p,
+            {
+                "tl": {
+                    "avg": avg,
+                    "trial": trial,
+                    "time": time_s,
+                    "label": np.array(CH_4, dtype=object),
+                    "fsample": 100.0,
+                    "dimord": "rpt_chan_time",
+                }
+            },
+        )
+
+        # prefer_trial=False must load 2-D avg cleanly
+        b_avg = read_fieldtrip(p, prefer_trial=False)
+        assert b_avg.artifact_type == "waveforms"
+        assert b_avg.data.shape == (4, 20)
+        assert np.allclose(b_avg.data, avg)
+        assert b_avg.provenance.original_dimord == "rpt_chan_time"
+
+        # prefer_trial=True must load 3-D trial cleanly
+        b_trl = read_fieldtrip(p, prefer_trial=True)
+        assert b_trl.artifact_type == "epochs"
+        assert b_trl.data.shape == (6, 4, 20)
+        assert np.allclose(b_trl.data, trial)
+
+    def test_blocker3_fieldtrip_v73_hdf5_char_roundtrip(self, tmp_path: Path) -> None:
+        h5py = pytest.importorskip("h5py")
+
+        rng = np.random.default_rng(102)
+        avg = rng.normal(0.0, 3.0, (4, 15))
+        time_s = np.linspace(-0.05, 0.09, 15)
+        p = tmp_path / "timelock_v73.mat"
+
+        with h5py.File(p, "w") as fh:
+            refs_grp = fh.create_group("#refs#")
+            tl = fh.create_group("tl")
+            # MATLAB HDF5 stores column-major (reversed axes)
+            tl.create_dataset("avg", data=avg.T)
+            tl.create_dataset("time", data=time_s.reshape(-1, 1))
+            tl.create_dataset("fsample", data=np.array([[100.0]]))
+
+            # dimord stored as uint16 with MATLAB_class as Python str "char"
+            dim_codes = np.array([ord(c) for c in "chan_time"], dtype=np.uint16).reshape(-1, 1)
+            ds_dim = tl.create_dataset("dimord", data=dim_codes)
+            ds_dim.attrs["MATLAB_class"] = "char"
+
+            # label cell array via HDF5 object references (mix str "char" and bytes b"char")
+            ref_arr = np.empty((1, len(CH_4)), dtype=h5py.ref_dtype)
+            for idx, name in enumerate(CH_4):
+                codes = np.array([ord(c) for c in name], dtype=np.uint16).reshape(-1, 1)
+                ds_lbl = refs_grp.create_dataset(f"ch_{idx}", data=codes)
+                ds_lbl.attrs["MATLAB_class"] = "char" if idx % 2 == 0 else b"char"
+                ref_arr[0, idx] = ds_lbl.ref
+            tl.create_dataset("label", data=ref_arr, dtype=h5py.ref_dtype)
+
+        bundle = read_fieldtrip(p)
+        assert bundle.software == "fieldtrip"
+        assert bundle.artifact_type == "waveforms"
+        assert bundle.ch_names == CH_4
+        assert bundle.data.shape == (4, 15)
+        assert np.allclose(bundle.data, avg)
+        assert np.allclose(bundle.times_ms, time_s * 1000.0)
+        assert bundle.provenance.original_dimord == "chan_time"
+
+    def test_blocker4_eeglab_continuous_empty_times(self, tmp_path: Path) -> None:
+        rng = np.random.default_rng(103)
+        data = rng.normal(0.0, 2.0, (4, 20))
+        p = tmp_path / "continuous_empty_times.set"
+        savemat(
+            p,
+            {
+                "EEG": {
+                    "nbchan": 4,
+                    "pnts": 20,
+                    "trials": 1,
+                    "srate": 250.0,
+                    "xmin": 0.0,
+                    "xmax": 0.076,
+                    "times": np.array([], dtype=np.float64),
+                    "data": data,
+                }
+            },
+        )
+        bundle = read_eeglab(p)
+        assert bundle.artifact_type == "waveforms"
+        assert bundle.data.shape == (4, 20)
+        assert np.allclose(bundle.data, data)
+        assert np.allclose(bundle.times_ms, np.arange(20, dtype=np.float64) * 4.0)
+
+        # Non-empty mismatched times must still raise IngestionValidationError
+        p_bad = tmp_path / "bad_times.set"
+        savemat(
+            p_bad,
+            {
+                "EEG": {
+                    "nbchan": 4,
+                    "pnts": 20,
+                    "trials": 1,
+                    "srate": 250.0,
+                    "times": np.array([0.0, 4.0, 8.0, 12.0, 16.0]),
+                    "data": data,
+                }
+            },
+        )
+        with pytest.raises(IngestionValidationError, match="times length"):
+            read_eeglab(p_bad)
+
+    def test_blocker5_single_channel_squeezed_fieldtrip_and_eeglab(self, tmp_path: Path) -> None:
+        rng = np.random.default_rng(104)
+
+        # 1. Single-channel FieldTrip timelock (chan_time and time_chan)
+        avg_1ch = rng.normal(0.0, 2.0, (1, 11))
+        t_11 = np.linspace(0.0, 0.1, 11)
+        p_ft = tmp_path / "ft_1ch.mat"
+        savemat(
+            p_ft,
+            {
+                "tl": {
+                    "avg": avg_1ch,
+                    "time": t_11,
+                    "label": np.array(["Cz"], dtype=object),
+                    "dimord": "chan_time",
+                }
+            },
+        )
+        b_ft = read_fieldtrip(p_ft)
+        assert b_ft.data.shape == (1, 11)
+        assert b_ft.ch_names == ["Cz"]
+        assert np.allclose(b_ft.data, avg_1ch)
+
+        p_ft_tc = tmp_path / "ft_1ch_tc.mat"
+        savemat(
+            p_ft_tc,
+            {
+                "tl": {
+                    "avg": avg_1ch.T,
+                    "time": t_11,
+                    "label": np.array(["Cz"], dtype=object),
+                    "dimord": "time_chan",
+                }
+            },
+        )
+        b_ft_tc = read_fieldtrip(p_ft_tc)
+        assert b_ft_tc.data.shape == (1, 11)
+        assert np.allclose(b_ft_tc.data, avg_1ch)
+
+        # 2. Single-channel epoched EEGLAB .set: (1, 10, 4) squeezed to (10, 4) by loadmat
+        raw_1ch_ep = rng.normal(0.0, 1.5, (1, 10, 4))
+        ch1 = np.empty((1,), dtype=[("labels", "O"), ("X", "f8"), ("Y", "f8"), ("Z", "f8")])
+        ch1[0] = ("Cz", 0.0, 0.0, 95.0)
+        p_eeg = tmp_path / "eeg_1ch_ep.set"
+        savemat(
+            p_eeg,
+            {
+                "EEG": {
+                    "nbchan": 1,
+                    "pnts": 10,
+                    "trials": 4,
+                    "srate": 100.0,
+                    "xmin": 0.0,
+                    "chanlocs": ch1,
+                    "data": raw_1ch_ep,
+                }
+            },
+        )
+        b_eeg = read_eeglab(p_eeg)
+        assert b_eeg.artifact_type == "epochs"
+        assert b_eeg.data.shape == (4, 1, 10)
+        assert b_eeg.ch_names == ["Cz"]
+        assert np.allclose(b_eeg.data, np.transpose(raw_1ch_ep, (2, 0, 1)))
+
+        # Wrong transposed shape (4, 10) must still fail validation
+        p_eeg_bad = tmp_path / "eeg_1ch_bad.set"
+        savemat(
+            p_eeg_bad,
+            {
+                "EEG": {
+                    "nbchan": 1,
+                    "pnts": 10,
+                    "trials": 4,
+                    "srate": 100.0,
+                    "xmin": 0.0,
+                    "data": rng.normal(0.0, 1.0, (4, 10)),
+                }
+            },
+        )
+        with pytest.raises(IngestionValidationError, match="disagrees"):
+            read_eeglab(p_eeg_bad)
+
+    def test_improvement1_fieldtrip_directory_auto_pairing_priority(self, tmp_path: Path) -> None:
+        ft_dir = tmp_path / "ft_alphabetical"
+        ft_dir.mkdir()
+        # Alphabetically, a_elec.mat comes BEFORE z_timelock.mat
+        savemat(
+            ft_dir / "a_elec.mat",
+            {"elec": {"elecpos": XYZ_MM_4, "label": np.array(CH_4, dtype=object), "unit": "mm"}},
+        )
+        avg = np.linspace(-1.0, 2.0, 4 * 12).reshape(4, 12)
+        savemat(
+            ft_dir / "z_timelock.mat",
+            {
+                "tl": {
+                    "avg": avg,
+                    "time": np.linspace(0.0, 0.11, 12),
+                    "label": np.array(CH_4, dtype=object),
+                    "dimord": "chan_time",
+                }
+            },
+        )
+
+        rep = inspect_path(ft_dir)
+        assert rep.software == "fieldtrip"
+        assert rep.artifact_type == "waveforms"
+        assert rep.details["primary_file"].endswith("z_timelock.mat")
+        assert any(c.endswith("a_elec.mat") for c in rep.companion_files)
+
+        bundle = load_analysis(ft_dir)
+        assert bundle.artifact_type == "waveforms"
+        assert np.allclose(bundle.data, avg)
+        assert bundle.montage is not None
+        assert np.allclose(bundle.montage.positions, XYZ_MM_4 * 0.001)
+
+    def test_improvement2_eeglab_stale_absolute_fdt_path(self, tmp_path: Path) -> None:
+        rng = np.random.default_rng(105)
+        raw_ct = rng.normal(0.0, 2.0, (4, 16)).astype(np.float32)
+        fdt_file = tmp_path / "subj01.fdt"
+        raw_ct.ravel(order="F").tofile(fdt_file)
+
+        for tag, stale_ref in (
+            ("posix", "/Users/other/machine/subj01.fdt"),
+            ("win", r"C:\Users\other\machine\subj01.fdt"),
+        ):
+            p_set = tmp_path / f"stale_{tag}.set"
+            savemat(
+                p_set,
+                {
+                    "EEG": {
+                        "nbchan": 4,
+                        "pnts": 16,
+                        "trials": 1,
+                        "srate": 100.0,
+                        "xmin": 0.0,
+                        "data": stale_ref,
+                    }
+                },
+            )
+            bundle = read_eeglab(p_set)
+            assert np.allclose(bundle.data, raw_ct, atol=1e-6)
+            assert str(fdt_file) in bundle.provenance.companion_files
+
+    def test_improvement3_pr8_dynamic_ppt_and_plugin_hooks(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import types
+
+        from brainplot._display import Display
+
+        calls: list[str] = []
+
+        def fake_apply_ppt_figure(fig: Any) -> Any:
+            calls.append("apply_ppt_figure")
+            fig.set_size_inches(13.333, 7.5, forward=True)
+            return fig
+
+        def fake_render_plugin(name: str, payload: dict[str, Any], **kwargs: Any) -> Display:
+            calls.append(f"render_plugin:{name}")
+            fig, ax = plt.subplots()
+            return Display(fig, ax, kind=name)
+
+        monkeypatch.setattr(bp, "ppt", types.SimpleNamespace(apply_ppt_figure=fake_apply_ppt_figure), raising=False)
+        monkeypatch.setattr(bp, "plugins", types.SimpleNamespace(render_plugin=fake_render_plugin), raising=False)
+
+        seg_path = _write_cartool_seg(
+            tmp_path / "hook.seg",
+            np.linspace(1.0, 3.0, 20),
+            np.linspace(0.1, 0.5, 20),
+            np.array([(i // 5) + 1 for i in range(20)]),
+            np.full(20, 0.75),
+        )
+        bundle = read_cartool(seg_path, sfreq=100.0)
+        disp = plot_loaded(bundle, plugin="microstate_approach_gfp", ppt=True)
+        assert "render_plugin:microstate_approach_gfp" in calls
+        assert "apply_ppt_figure" in calls
+        plt.close(disp.fig)
+
+    def test_improvement4_fieldtrip_var_dof_transposed_under_time_chan(self, tmp_path: Path) -> None:
+        rng = np.random.default_rng(106)
+        avg_tc = rng.normal(0.0, 2.0, (20, 4))
+        var_tc = np.abs(rng.normal(0.5, 0.1, (20, 4)))
+        dof_tc = np.full((20, 4), 18.0)
+        p = tmp_path / "timelock_tc.mat"
+        savemat(
+            p,
+            {
+                "tl": {
+                    "avg": avg_tc,
+                    "var": var_tc,
+                    "dof": dof_tc,
+                    "time": np.linspace(0.0, 0.19, 20),
+                    "label": np.array(CH_4, dtype=object),
+                    "dimord": "time_chan",
+                }
+            },
+        )
+        bundle = read_fieldtrip(p)
+        assert bundle.data.shape == (4, 20)
+        assert np.allclose(bundle.data, avg_tc.T)
+        assert bundle.aux["var"].shape == (4, 20)
+        assert np.allclose(bundle.aux["var"], var_tc.T)
+        assert bundle.aux["dof"].shape == (4, 20)
+        assert np.allclose(bundle.aux["dof"], dof_tc.T)
+
+    def test_improvement5_fieldtrip_freq_psd_without_time(self, tmp_path: Path) -> None:
+        rng = np.random.default_rng(107)
+        psd = np.abs(rng.normal(1.0, 0.3, (4, 12)))
+        freqs = np.linspace(2.0, 24.0, 12)
+        p = tmp_path / "freq_psd.mat"
+        savemat(
+            p,
+            {
+                "freq": {
+                    "powspctrm": psd,
+                    "freq": freqs,
+                    "label": np.array(CH_4, dtype=object),
+                    "dimord": "chan_freq",
+                }
+            },
+        )
+        bundle = read_fieldtrip(p)
+        assert bundle.artifact_type == "tfr"
+        assert bundle.aux["measure"] == "psd"
+        assert np.allclose(bundle.aux["psd_2d"], psd)
+        disp = plot_loaded(bundle)
+        assert disp.fig is not None
+        plt.close(disp.fig)
+
+        # Missing time when dimord explicitly requires time must raise clear IngestionValidationError
+        p_missing = tmp_path / "freq_missing_time.mat"
+        savemat(
+            p_missing,
+            {
+                "freq": {
+                    "powspctrm": np.ones((4, 12, 10)),
+                    "freq": freqs,
+                    "label": np.array(CH_4, dtype=object),
+                    "dimord": "chan_freq_time",
+                }
+            },
+        )
+        with pytest.raises(IngestionValidationError, match="missing required 'time'"):
+            read_fieldtrip(p_missing)
+
+    def test_improvement6_plot_loaded_cartool_ep_without_sfreq_raises_clear_error(self, tmp_path: Path) -> None:
+        ep_path = _write_cartool_ep(tmp_path / "no_sfreq.ep", np.ones((20, 4)))
+        bundle = read_cartool(ep_path)
+        assert bundle.times_ms is None
+        with pytest.raises(IngestionValidationError, match="sfreq="):
+            plot_loaded(bundle)
