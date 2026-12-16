@@ -11,7 +11,16 @@ _add_checkout = (Path(_checkout) / "brainplot" / "_slide_helpers.py").is_file() 
 if _add_checkout:
     sys.path.insert(0, _checkout)
 try:
-    from brainplot import STATE_COLOURS, TOPO, common_sphere, segment, shared_vmax, state_colour, to_info_order, topomap
+    from brainplot._slide_helpers import (
+        STATE_COLOURS,
+        TOPO,
+        common_sphere,
+        segment,
+        shared_vmax,
+        state_colour,
+        to_info_order,
+        topomap,
+    )
 finally:
     if _add_checkout:
         sys.path.remove(_checkout)

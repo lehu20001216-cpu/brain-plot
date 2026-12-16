@@ -1,25 +1,32 @@
 """
-Visualize global field power (GFP)
-==================================
+Shade Global Field Power by real EEG microstates
+================================================
 
-GFP is the population standard deviation across selected channels at each
-sample. This uses synthetic channel data rather than a precomputed GFP trace.
+Back-fits k=4 polarity-invariant microstate templates (fitted on GFP peaks of
+real Eyes-Closed PhysioNet EEGBCI S001 EEG) using ``bp.microstate.segment()``
+and renders the color-coded GFP envelope with ``bp.microstate.plot(..., kind="gfp")``.
 """
 
+import sys
+from pathlib import Path
+
 import matplotlib.pyplot as plt
-import numpy as np
 
 import brainplot as bp
 
-times = np.linspace(-0.2, 0.6, 201)  # seconds
-early = 2.1 * np.exp(-0.5 * ((times - 0.14) / 0.04) ** 2)
-late = 3.9 * np.exp(-0.5 * ((times - 0.34) / 0.075) ** 2)
-weights = np.linspace(-1, 1, 8)
-eeg_uv = weights[:, None] * (early + late)
-eeg_uv += 0.10 * np.cos(2 * np.pi * 9 * times + weights[:, None])
+if "__file__" in globals():
+    _REPO_ROOT = Path(__file__).resolve().parents[2]
+    if str(_REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(_REPO_ROOT))
+
+from examples.real_eeg_data import load_real_eeg_fixture  # noqa: E402
+
+d = load_real_eeg_fixture()
+ev_ec = d["ev_ms_ec"]
+labels = bp.microstate.segment(ev_ec.data, d["ms_templates"], d["sfreq"], min_ms=25.0, sensitive=False)
 
 with bp.house_context():
-    fig, ax = plt.subplots(figsize=(89 / 25.4, 44 / 25.4), dpi=300, layout="constrained")
-    bp.plot_gfp(eeg_uv, times=times, unit="uV", ax=ax)
-    ax.set_title("Synthetic global field power", loc="left")
+    fig, ax = plt.subplots(figsize=(89 / 25.4, 58 / 25.4), dpi=300, layout="constrained")
+    bp.microstate.plot(ev_ec, kind="gfp", labels=labels, ax=ax)
+    ax.set_title("Resting-state GFP microstates (EEGBCI S001)", loc="left")
     plt.show()

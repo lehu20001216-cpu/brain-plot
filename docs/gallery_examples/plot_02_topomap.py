@@ -1,27 +1,39 @@
 """
-Map one scalp window
-====================
+Plot a real scalp topography and uncertainty map
+================================================
 
-Pick a center and a window width in seconds. Here 0.32 s and a 0.08 s
-width average the available samples from 280 to 360 ms.
+Uses ``bp.topo.plot()`` on real PhysioNet EEGBCI 64-channel EEG to render both
+a single time-window scalp topography (360 ms cue-evoked response) and an
+across-subject uncertainty map (mean Imagery - Rest amplitude alongside
+per-channel standard error).
 """
 
+import sys
+from pathlib import Path
+
 import matplotlib.pyplot as plt
-import mne
-import numpy as np
 
 import brainplot as bp
 
-channels = ["Fp1", "Fp2", "F3", "Fz", "F4", "C3", "Cz", "C4", "P3", "Pz", "P4", "O1", "O2"]
-info = mne.create_info(channels, 250, "eeg")
-info.set_montage("biosemi64")
-times = np.arange(-50, 151) / 250
-weights = np.array([-1.5, -1.2, -0.7, -0.4, 0.2, 0.7, 1.9, 1.1, 2.6, 4.0, 3.2, 2.3, 2.7])
-p3 = np.exp(-0.5 * ((times - 0.32) / 0.075) ** 2)
-evoked = mne.EvokedArray(weights[:, None] * p3 * 1e-6, info, tmin=times[0], verbose=False)
+if "__file__" in globals():
+    _REPO_ROOT = Path(__file__).resolve().parents[2]
+    if str(_REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(_REPO_ROOT))
+
+from examples.real_eeg_data import load_real_eeg_fixture  # noqa: E402
+
+d = load_real_eeg_fixture()
 
 with bp.house_context():
-    fig, ax = plt.subplots(figsize=(42 / 25.4, 42 / 25.4), dpi=300, layout="constrained")
-    bp.plot_topomap(evoked, time=0.32, average=0.08, ax=ax)
-    ax.set_title("Synthetic P3 scalp window", loc="left")
+    fig, axes = plt.subplots(1, 2, figsize=(130 / 25.4, 62 / 25.4), dpi=300, layout="constrained")
+    bp.topo.plot(
+        d["topo_diff_mean_uv"],
+        info=d["info"],
+        uncertainty=d["topo_diff_se_uv"],
+        kind="uncertainty",
+        unit="uV",
+        uncertainty_label="SE, N=4",
+        axes=axes,
+    )
+    fig.suptitle("Imagery - Rest (300-450 ms) · PhysioNet EEGBCI", fontsize=8.5)
     plt.show()

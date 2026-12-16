@@ -6,26 +6,17 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import __version__, BrainPlotError
 from . import (
+    BrainPlotError,
+    __version__,
     behavior,
     check_env,
-    cluster,
     compose,
-    conn,
-    distribution,
+    decoding,
     erp,
-    erp_explore,
-    erp_image,
-    erp_windows,
-    grammar,
     inspect as bp_inspect,
     microstate,
-    mvpa,
-    neuro_map,
-    psd,
     scripts_dir,
-    sequence,
     source,
     stats,
     tfr,
@@ -34,20 +25,20 @@ from . import (
 _SPEC_COMMANDS = {
     "plot": compose,
     "compose": compose,
-    "tfr": tfr,
-    "microstate": microstate,
-    "cluster": cluster,
-    "source": source,
-    "behavior": behavior,
-    "erp-image": erp_image,
-    "conn": conn,
-    "distribution": distribution,
-    "grammar": grammar,
-    "neuro-map": neuro_map,
-    "sequence": sequence,
-    "stats": stats,
-    "psd": psd,
-    "mvpa": mvpa,
+    "tfr": tfr.plot,
+    "microstate": microstate.plot,
+    "cluster": stats.cluster,
+    "source": source.plot,
+    "behavior": behavior.plot,
+    "erp-image": erp.image,
+    "conn": lambda spec, show=True: stats.plot(spec, kind="conn", show=show),
+    "distribution": lambda spec, show=True: behavior.plot(spec, kind="distribution", show=show),
+    "grammar": lambda spec, show=True: behavior.plot(spec, kind="grammar", show=show),
+    "neuro-map": lambda spec, show=True: source.plot(spec, kind="neuro_map", show=show),
+    "sequence": lambda spec, show=True: microstate.plot(spec, kind="sequence", show=show),
+    "stats": stats.plot,
+    "psd": tfr.psd,
+    "mvpa": decoding.plot,
 }
 
 
@@ -135,15 +126,15 @@ def main(argv: list[str] | None = None) -> int:
         raw = args.args
         try:
             if len(raw) == 1:
-                erp(Path(raw[0]), show=False)
+                erp.plot(Path(raw[0]), show=False)
             elif len(raw) == 2 and raw[0] in ("plot", "explore", "windows", "inspect"):
                 subcmd, target = raw[0], Path(raw[1])
                 if subcmd == "plot":
-                    erp(target, show=False)
+                    erp.plot(target, show=False)
                 elif subcmd == "explore":
-                    erp_explore(target, show=False)
+                    erp.explore(target, show=False)
                 elif subcmd == "windows":
-                    erp_windows(target)
+                    erp.find_windows(target)
                 elif subcmd == "inspect":
                     import json
 

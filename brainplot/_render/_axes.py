@@ -140,7 +140,9 @@ def time_axis(ax, times, time_unit, *, mode=None, legacy: bool = False):
             xt = np.arange(np.ceil((lo * 1000 - 1e-9) / step) * step, hi * 1000 + 1e-9, step) / 1000
             if len(xt) < 2:
                 xt = np.array([lo, float(times[-1])])
-            labs = [f"{v * (1000 if time_unit == 'ms' else 1):g}".replace("-", "−") for v in xt]
+            xt = np.where(np.abs(xt) < 1e-12, 0.0, xt)
+            scale = 1000 if time_unit == "ms" else 1
+            labs = [f"{(0.0 if abs(v * scale) < 1e-12 else v * scale):g}".replace("-", "−") for v in xt]
         else:
             xt, labs, _ = x_ticks(
                 ax,

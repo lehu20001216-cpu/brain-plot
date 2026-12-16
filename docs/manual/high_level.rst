@@ -1,16 +1,17 @@
-High-level interface
-====================
+Declarative spec interface
+==========================
 
-Keep using the existing spec interface when you want the complete layout and
-file output instead of Matplotlib axes. This section documents existing calls
-only. The snippets illustrate their signatures; they do not run in the gallery.
+Use the declarative spec interface when you want complete multi-panel layouts,
+automated QA layout checks, provenance receipts (``_run.json``), and 600 dpi
+PNG + editable SVG file outputs. Every domain ``plot()`` entrypoint supports
+both direct in-process data and declarative JSON specs:
 
 .. code-block:: python
 
    import brainplot as bp
 
-   pngs = bp.erp("specs/p3_combo.json", show=False)
-   pngs = bp.erp({
+   pngs = bp.erp.plot("specs/p3_combo.json", show=False)
+   pngs = bp.erp.plot({
        "data": "examples/demo_data",
        "kind": "erp",
        "conditions": {"standard": "Standard", "target": "Target"},
@@ -20,30 +21,25 @@ only. The snippets illustrate their signatures; they do not run in the gallery.
        }],
    }, show=False)
 
-A JSON path and a JSON-compatible dict use the same schema. The original CLI
-resolves paths in a JSON spec; for ERP, relative input paths are based on the
-spec file's folder. For a dict, relative paths are based on your current working
-directory. The example paths are placeholders for a matching dataset and spec.
-Do not convert existing fields such as ``tmin_ms`` or ``tmax_ms`` to seconds.
+A JSON path and a JSON-compatible ``dict`` share the same schema. Relative
+input paths inside a JSON file resolve from the spec file's folder; relative
+paths inside a ``dict`` resolve from the current working directory.
 
-Existing declarative entry points:
+Declarative domain entrypoints:
 
-* ``bp.erp(spec)``, ``bp.erp_explore(spec)``, ``bp.microstate(spec)``,
-  ``bp.tfr(spec)``, ``bp.cluster(spec)``, ``bp.source(spec)``,
-  ``bp.behavior(spec)``, ``bp.erp_image(spec)``, ``bp.psd(spec)``,
-  ``bp.mvpa(spec)``, ``bp.conn(spec)``, ``bp.distribution(spec)``,
-  ``bp.grammar(spec)``, ``bp.neuro_map(spec)``, ``bp.sequence(spec)``,
-  ``bp.stats(spec)``, and ``bp.compose(spec)``
-  write publication figures and return a list of absolute PNG paths. In notebooks
-  they can also show the images inline: use ``show=False`` to suppress the preview.
-* ``bp.inspect(path)`` describes existing data and returns a dict.
-  ``bp.erp_windows(spec)`` returns a list of candidate-window dicts.
-  ``bp.check_env()`` reports package versions and fonts; ``bp.scripts_dir()``
-  returns the bundled CLI scripts directory.
-* The wrappers run the existing scripts in a separate Python process and raise
-  ``bp.BrainPlotError`` on routine input or rendering failures. The CLI remains
-  available, for example ``python brain-plot/erp_plot.py plot spec.json``.
+* ``bp.erp.plot(spec)``, ``bp.erp.explore(spec)``, ``bp.erp.find_windows(spec)``,
+  ``bp.erp.plot(spec, kind="image")``
+* ``bp.tfr.plot(spec, kind="power"|"itc"|"psd"|"cluster")``
+* ``bp.topo.plot(spec)`` (supports ``uncertainty`` encodings: ``adjacent``,
+  ``bounds``, ``bivariate``, ``hops``)
+* ``bp.microstate.plot(spec)``, ``bp.microstate.plot(spec, kind="sequence")``
+* ``bp.decoding.plot(spec)``
+* ``bp.stats.plot(spec, kind="cluster"|"conn"|"paired"|"scatter"|"forest")``
+* ``bp.source.plot(spec)`` (3-D fsaverage rendering requires ``brainplot[source]``)
+* ``bp.behavior.plot(spec, kind="raincloud"|"distribution"|"grammar")``
+* ``bp.compose(spec)`` (Figure Contract v2.0 multi-panel compositor)
+* ``bp.inspect(path)``, ``bp.check_env()``, ``bp.scripts_dir()``
 
-See the repository's `spec guide
-<https://github.com/kyrieove/brain-plot/blob/main/brain-plot/references/spec.md>`_
-for the full schema.
+Each declarative call runs in an isolated worker subprocess so notebook
+backends, ``rcParams``, and open figures remain untouched. Routine input or
+rendering errors raise :class:`brainplot.BrainPlotError`.

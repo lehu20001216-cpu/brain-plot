@@ -69,7 +69,7 @@ class EEGRenderAPITest(unittest.TestCase):
             bp.plot_butterfly(values, times=evoked.times, unit="msec")
 
     def test_public_scope(self):
-        names = {
+        legacy_plot_names = {
             "plot_erp_waveform",
             "plot_topomap",
             "plot_topomap_row",
@@ -91,8 +91,10 @@ class EEGRenderAPITest(unittest.TestCase):
             "plot_source",
             "plot_neuro_map",
         }
-        self.assertEqual({name for name in bp.__all__ if name.startswith("plot_")}, names)
-        self.assertTrue(all(callable(getattr(bp, name)) for name in names))
+        expected_namespaces = {"erp", "tfr", "topo", "microstate", "decoding", "stats", "source", "behavior"}
+        self.assertTrue(expected_namespaces.issubset(set(bp.__all__)))
+        self.assertIn("plot", bp.__all__)
+        self.assertTrue(all(callable(getattr(bp, name)) for name in legacy_plot_names))
         self.assertTrue(all(callable(getattr(bp, name)) for name in ("erp", "tfr", "cluster", "microstate", "source")))
 
 

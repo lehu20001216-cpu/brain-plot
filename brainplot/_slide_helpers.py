@@ -416,7 +416,7 @@ def to_info_order(maps: np.ndarray, ch_names, info) -> np.ndarray:
 
 
 def shared_vmax(maps, info, sphere, image_interp=None, *, interpolator=None) -> float:
-    """One symmetric colour limit for every map drawn together: the largest |value| of the interpolated images."""
+    """One symmetric colour limit for every map drawn together: the largest ``|value|`` of the interpolated images."""
     maps_list = list(maps)
     if not maps_list:
         return 0.0
