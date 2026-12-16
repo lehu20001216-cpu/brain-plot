@@ -1,0 +1,43 @@
+name: blind-review-bundle
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  blind-review-bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build anonymized blind review bundle
+        id: bundle
+        run: |
+          python scripts/build_blind_review_bundle.py \
+            --repo-dir . \
+            --base "${{ github.event.pull_request.base.sha }}" \
+            --head "${{ github.event.pull_request.head.sha }}" \
+            --output-dir blind-review-bundle
+      - name: Upload blind-review-bundle artifact
+        if: steps.bundle.outputs.bypassed != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: blind-review-bundle
+          path: |
+            blind-review-bundle/diff.patch
+            blind-review-bundle/packet.md
+            blind-review-bundle/manifest.json
+          if-no-files-found: error
+          retention-days: 14

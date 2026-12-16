@@ -9,6 +9,8 @@ import sys
 import tempfile
 
 CTRL = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+IDENTIFYING_BRANCH_PREFIXES = ("stitch/", "claude/", "antigravity/", "cloud/")
+CO_AUTHORED_BY_RE = re.compile(r"^\s*Co-Authored-By\s*:", re.IGNORECASE | re.MULTILINE)
 
 EXPLICIT_TEST_MAP = {
     "brain-plot/brain_style.py": "brain-plot/test/test_universal.py",
@@ -37,6 +39,24 @@ def git(*a):
 root = git("rev-parse", "--show-toplevel").decode().strip()
 staged = [f for f in git("diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z").decode("utf-8").split("\0") if f]
 fail = False
+
+branch_proc = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True, check=False)
+if branch_proc.returncode == 0:
+    branch_name = branch_proc.stdout.strip()
+    if branch_name.lower().startswith(IDENTIFYING_BRANCH_PREFIXES):
+        print(
+            f"pre-commit warning: branch '{branch_name}' uses an identifying prefix; "
+            "use a neutral prefix (feat/, fix/, chore/, refactor/, docs/, perf/, test/) per docs/BLIND_REVIEW_POLICY.md",
+            file=sys.stderr,
+        )
+
+head_msg_proc = subprocess.run(["git", "log", "-1", "--pretty=%B"], capture_output=True, text=True, check=False)
+if head_msg_proc.returncode == 0 and CO_AUTHORED_BY_RE.search(head_msg_proc.stdout):
+    print(
+        "pre-commit warning: latest commit message contains a 'Co-Authored-By:' trailer; "
+        "omit identifying trailers before opening a blind-review PR (see docs/BLIND_REVIEW_POLICY.md)",
+        file=sys.stderr,
+    )
 
 for f in staged:
     if f.endswith(".md"):
