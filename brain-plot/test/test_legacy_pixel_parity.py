@@ -95,10 +95,25 @@ def test_legacy_spec_and_primitives_pixel_parity() -> None:
     import pytest
     from matplotlib.font_manager import FontProperties, findfont
 
+    has_arial = True
     try:
         findfont(FontProperties(family="Arial"), fallback_to_default=False)
     except ValueError:
-        pytest.skip("Arial font not installed; legacy parity requires Arial")
+        has_arial = False
+
+    if not has_arial:
+        fallback_font = None
+        for candidate in ("Liberation Sans", "DejaVu Sans"):
+            try:
+                findfont(FontProperties(family=candidate), fallback_to_default=False)
+                fallback_font = candidate
+                break
+            except ValueError:
+                continue
+        if fallback_font is None:
+            pytest.skip("Neither Arial nor metric-compatible Liberation Sans / DejaVu Sans is installed")
+        matplotlib.rcParams["font.sans-serif"] = [fallback_font, "DejaVu Sans"]
+
     with tempfile.TemporaryDirectory() as tmp:
         td = Path(tmp)
         d = _make_data(td)
@@ -198,6 +213,14 @@ def test_legacy_spec_and_primitives_pixel_parity() -> None:
                 diffs.append(f"{stem}: shape {a.shape} != {b.shape}")
             else:
                 pct = 100.0 * float(np.any(a != b, axis=-1).mean())
-                if pct > 0.0:
-                    diffs.append(f"{stem}: pixel diff {pct:.4f}%")
+                if has_arial:
+                    if pct > 0.0:
+                        diffs.append(f"{stem}: pixel diff {pct:.4f}%")
+                else:
+                    # Metric-compatible sans-serif fallback (e.g. Liberation Sans on Linux CI):
+                    # glyph hinting/rasterization differs slightly on text pixels while all plot
+                    # geometry, dimensions, and colours remain identical.
+                    mae = float(np.abs(a.astype(np.float64) - b.astype(np.float64)).mean())
+                    if pct > 5.0 or mae > 5.0:
+                        diffs.append(f"{stem}: fallback parity exceeded (diff={pct:.4f}%, mae={mae:.4f})")
         assert not diffs, "Legacy pixel parity mismatches:\n" + "\n".join(diffs)

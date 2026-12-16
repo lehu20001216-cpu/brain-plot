@@ -24,7 +24,7 @@
 
 ## Hard rules
 - Reuse existing helpers in the module; never copy a block that already exists. Keep the house style
-  (`docs/rules.md`) — e.g. ERP default negative up, left/bottom axes in v4 (explicit cross axes supported).
+  (`docs/rules.md`) — e.g. ERP default `positive_up` (`negative_up` opt-in), left/bottom axes in v4 (explicit cross axes supported).
 - Subject data (`D:\…\derivatives\…`) is read-only. Outputs go to `brain_plot_<data folder>/` next to the data,
   never over an existing file (re-renders get `_vNN+1`).
 - Leave no junk: temp profiles, caches and scratch files go to the system temp dir, not the repo root.

@@ -135,7 +135,7 @@ Known pitfalls: (a) `TaskStop` on a run-card does NOT kill the wb child — orph
 - Latest GN render: `gn_manuscript/03-ERP_topomap/03_cluster_inference/brain_plot_01_cluster_based_permutation_0000_0800ms/cluster/cluster_stat-masked_columns_t01-t03_topo-bins100ms_v06.png` (tests 01 + 03) — user-approved house style (8 maps × 100 ms, centred labels; recorded in references/cluster.md round 2).
 - New `layout: "waves"` (card `docs/orch/2026-10-11-cluster-waves`, committed): per test one figure, per significant
   cluster a µV topomap (window mean, cluster channels white) + NoGO/GO waveforms over the cluster channels with 95% CI
-  (t, df = n − 1), window shaded gray, negative up; legend under the figure. GN: `cluster_waves_t01_v02.png`, `_t03_v02.png`.
+  (t, df = n − 1), window shaded gray, negative up *(historical 2026-10-11 setting; current default is `positive_up`)*; legend under the figure. GN: `cluster_waves_t01_v02.png`, `_t03_v02.png`.
 - (Old note, superseded: waves was approved 2026-10-12.) Waves figure was paused 2026-10-11. When resumed — open question: GN test 01 cluster 5 (63 ch × 52–800 ms) draws a flat line (average reference → mean over ~all
   channels ≈ 0). Options: keep, drop that row (caption note), or plot its peak channel instead.
 - Acceptance check for every cluster card: Oz 702–800 ms, GN test 01 µV difference = 7.765 µV (plain numpy; script
@@ -188,8 +188,7 @@ against sub1 metadata. Anything below that says "subject noun" means the verb.
   650–850 ms window) in `_superseded_2026-09-30\`.
 - ERP specs: N1 O1/Oz/O2 120–200 ms, N400 Pz/CPz 300–500 ms (both after the verb), `query: "acc == 1"`, sub27
   excluded (acc = 3 on every trial), group_by WM, xlim −200…1000 ms.
-- ERP defaults (user): **negative up**, cross axes, side maps; optional `polarity: "positive_up"` (name `_pos-up`),
-  `axes: "box"` (`_box`), `grid` (inset).
+- ERP defaults *(historical 2026-09-30 note; superseded — current `brainplot` default is `polarity: "positive_up"`, with `polarity: "negative_up"` opt-in)*: cross axes, side maps; optional `axes: "box"` (`_box`), `grid` (inset).
 
 **Waiting on the user**
 1. TFR windows — placeholders theta 4–8 Hz × 300–500 ms, alpha 8–13 / beta 13–30 Hz × 500–1000 ms; ROIs Fz, Cz and

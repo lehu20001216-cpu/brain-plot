@@ -574,6 +574,105 @@ def read_seg(
     )
 
 
+def read_sef(
+    path: str | Path,
+    *,
+    coords_path: str | Path | None = None,
+    tmin_ms: float = 0.0,
+    voltage_unit: str = "uV",
+    coord_unit: str | None = None,
+) -> AnalysisBundle:
+    """Read a Cartool binary Simple EEG Format (``.sef``, magic ``SE01``) file."""
+    import struct
+
+    p = Path(path)
+    if not p.is_file():
+        raise IngestionValidationError(f"{p}: Cartool .sef file not found.")
+    raw = p.read_bytes()
+    header_size = 34  # 4s + 3i + f + 7h
+    if len(raw) < header_size:
+        raise IngestionValidationError(f"{p}: Cartool .sef file is truncated ({len(raw)} bytes < 34-byte header).")
+    magic, n_ch, n_aux, n_tf, sfreq_raw, yr, mo, dy, hr, mn, sec, ms = struct.unpack_from("<4siiif7h", raw, 0)
+    if magic != b"SE01":
+        raise IngestionValidationError(f"{p}: invalid Cartool .sef magic {magic!r}; expected b'SE01'.")
+    if n_ch <= 0 or n_tf <= 0:
+        raise IngestionValidationError(f"{p}: invalid Cartool .sef dimensions n_ch={n_ch}, n_tf={n_tf}.")
+    if n_aux < 0 or n_aux > n_ch:
+        raise IngestionValidationError(f"{p}: invalid Cartool .sef n_aux={n_aux} for n_ch={n_ch}.")
+
+    sfreq_val = validate_sfreq(float(sfreq_raw), p)
+    names_offset = header_size
+    names_bytes = n_ch * 8
+    data_offset = names_offset + names_bytes
+    expected_bytes = data_offset + n_tf * n_ch * 4
+    if len(raw) < expected_bytes:
+        raise IngestionValidationError(
+            f"{p}: Cartool .sef truncated; expected at least {expected_bytes} bytes, got {len(raw)}."
+        )
+
+    raw_names = [
+        raw[names_offset + i * 8 : names_offset + (i + 1) * 8]
+        .split(b"\x00", 1)[0]
+        .decode("ascii", errors="replace")
+        .strip()
+        or f"E{i + 1}"
+        for i in range(n_ch)
+    ]
+    ch_names = validate_channel_names(raw_names, expected_count=n_ch, context=".sef channel names", path=p)
+
+    # Cartool .sef stores float32 samples in (n_timeframes, n_channels) order
+    mat_tc = (
+        np.frombuffer(raw, dtype="<f4", count=n_tf * n_ch, offset=data_offset).reshape((n_tf, n_ch)).astype(np.float64)
+    )
+    validate_finite(mat_tc, ".sef signal matrix", p)
+
+    transforms: list[str] = ["transpose:time_chan->chan_time"]
+    data_ct = mat_tc.T
+    data_uv, v_tr = convert_voltage(data_ct, voltage_unit, "uV")
+    if v_tr:
+        transforms.append(v_tr)
+
+    montage: ElectrodeMontage | None = None
+    companions: list[str] = []
+    if coords_path is not None:
+        cp = Path(coords_path)
+        montage, c_tr = (
+            read_els(cp, coord_unit=coord_unit) if cp.suffix.lower() == ".els" else read_xyz(cp, coord_unit=coord_unit)
+        )
+        validate_channel_count(len(montage.ch_names), n_ch, context=".sef vs coords", path=p)
+        transforms.extend(c_tr)
+        companions.append(str(cp.resolve()))
+
+    times_ms = validate_time_axis(
+        float(tmin_ms) + np.arange(n_tf, dtype=np.float64) * (1000.0 / sfreq_val),
+        n_tf,
+        sfreq=sfreq_val,
+        path=p,
+    )
+    return AnalysisBundle(
+        data=data_uv,
+        ch_names=ch_names,
+        times_ms=times_ms,
+        sfreq=sfreq_val,
+        units=PhysicalUnits(voltage_unit="uV", time_unit="ms", coord_unit="m"),
+        montage=montage,
+        provenance=Provenance(
+            source_software="cartool",
+            artifact_type="waveforms",
+            source_files=make_source_list(p),
+            companion_files=companions,
+            transforms=transforms,
+            recomputed=False,
+            original_shape=mat_tc.shape,
+            original_dimord="time_chan",
+        ),
+        aux={
+            "n_aux_channels": int(n_aux),
+            "timestamp": (int(yr), int(mo), int(dy), int(hr), int(mn), int(sec), int(ms)),
+        },
+    )
+
+
 def _auto_find_cartool_coords(directory: Path, stem: str) -> Path | None:
     for ext in (".xyz", ".els"):
         exact = directory / f"{stem}{ext}"
@@ -597,13 +696,14 @@ def read_cartool(
     is_templates: bool | None = None,
     file_index: int = 0,
 ) -> AnalysisBundle:
-    """Unified Cartool reader for ``.ep``, ``.eph``, ``.seg``, ``.xyz``, ``.els``, or a directory."""
+    """Unified Cartool reader for ``.ep``, ``.eph``, ``.sef``, ``.seg``, ``.xyz``, ``.els``, or a directory."""
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(f"Cartool path does not exist: {p}")
 
     if p.is_dir():
         ephs = sorted(p.glob("*.eph"))
+        sefs = sorted(p.glob("*.sef"))
         eps = sorted(p.glob("*.ep"))
         segs = sorted(p.glob("*.seg"))
         coords = coords_path or _auto_find_cartool_coords(p, "")
@@ -616,6 +716,14 @@ def read_cartool(
                 voltage_unit=voltage_unit,
                 coord_unit=coord_unit,
                 is_templates=is_templates,
+            )
+        if sefs:
+            return read_sef(
+                sefs[0],
+                coords_path=coords,
+                tmin_ms=tmin_ms,
+                voltage_unit=voltage_unit,
+                coord_unit=coord_unit,
             )
         if eps:
             primary = eps[0]
@@ -636,10 +744,19 @@ def read_cartool(
             p = xyzs[0]
         else:
             raise IngestionValidationError(
-                f"{p}: directory contains no recognized Cartool files (.eph/.ep/.seg/.xyz/.els)."
+                f"{p}: directory contains no recognized Cartool files (.eph/.sef/.ep/.seg/.xyz/.els)."
             )
 
     suf = p.suffix.lower()
+    if suf == ".sef":
+        resolved_coords = coords_path if coords_path is not None else _auto_find_cartool_coords(p.parent, p.stem)
+        return read_sef(
+            p,
+            coords_path=resolved_coords,
+            tmin_ms=tmin_ms,
+            voltage_unit=voltage_unit,
+            coord_unit=coord_unit,
+        )
     if suf == ".ep":
         resolved_coords = coords_path if coords_path is not None else _auto_find_cartool_coords(p.parent, p.stem)
         return read_ep(

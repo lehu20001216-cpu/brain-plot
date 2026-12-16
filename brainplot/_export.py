@@ -99,6 +99,10 @@ def export_figure(
     outputs: dict[str, Path] = {}
     warnings: list[str] = []
 
+    import matplotlib as mpl
+
+    vector_rc = {"svg.fonttype": "none", "pdf.fonttype": 42, "ps.fonttype": 42}
+
     for fmt in fmt_list:
         dest = Path(f"{stem_path}.{fmt}")
         if fmt == "png":
@@ -110,17 +114,20 @@ def export_figure(
                     im.save(dest, dpi=png_metadata_dpi)
             outputs["png"] = dest
         elif fmt == "svg":
-            fig.savefig(dest, **extra_kw)
+            with mpl.rc_context(vector_rc):
+                fig.savefig(dest, **extra_kw)
             outputs["svg"] = dest
         elif fmt == "pdf":
-            fig.savefig(dest, **extra_kw)
+            with mpl.rc_context(vector_rc):
+                fig.savefig(dest, **extra_kw)
             outputs["pdf"] = dest
         elif fmt == "eps":
             if _figure_has_transparency(fig):
                 warnings.append(
                     "EPS does not support native transparency; semi-transparent artists were flattened/opaque in EPS."
                 )
-            fig.savefig(dest, format="eps", dpi=dpi, **extra_kw)
+            with mpl.rc_context(vector_rc):
+                fig.savefig(dest, format="eps", dpi=dpi, **extra_kw)
             outputs["eps"] = dest
         elif fmt == "tiff":
             from PIL import Image

@@ -286,6 +286,7 @@ def _draw_boxed_topomap(
     ax.set_xlim(cx - half, cx + half)
     ax.set_ylim(cy - half, cy + half)
     lock_topomap_aspect(ax)
+    ax._brainplot_colorbar_optional = True
 
     ax.add_patch(
         Rectangle(
@@ -879,6 +880,7 @@ def render_microstate_approach_share(
         # 3. Multi-subject microstate sequence ribbon matrix
         ax_rib = fig.add_axes([cx0, ribbon_y0, cell_w, ribbon_h])
         ax_rib._brainplot_panel_id = f"app_{idx}_ribbon"
+        ax_rib._brainplot_colorbar_optional = True
         if has_unassigned:
             rib_data = np.where(seq_mat < 0, 0, np.clip(seq_mat, 0, n_states - 1) + 1)
             rib_vmax = n_states

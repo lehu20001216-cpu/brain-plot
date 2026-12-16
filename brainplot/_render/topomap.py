@@ -28,6 +28,7 @@ def draw_topomap(values, pos, *, axes, show=False, legacy=False, **kwargs):
     from mne.viz import plot_topomap
 
     im, cn = plot_topomap(values, pos, axes=axes, show=show, **kwargs)
+    axes._brainplot_is_topomap = True
     if not legacy:
         _style_topomap_contours(cn)
         # Align top edge of aspect='equal' topomaps with adjacent rectangular subplots so row titles align.
@@ -292,9 +293,20 @@ def plot_topomap(
     use_cmap = active_style.cmap if cmap is None else cmap
     house = _house_maps(vlim, values, picked, kind, use_cmap)
     house["sensors"] = active_style.topomap_sensors
+    own_fig = ax is None
     ax = new_ax(ax, mode="topomap", style=style)
     spec = apply_style(ax, style, mode="topomap")
-    draw_topomap(values[0], picked, axes=ax, ch_type=kind, mask=masks[0], legacy=(spec.name == "legacy"), **house)
+    im, _cn = draw_topomap(
+        values[0], picked, axes=ax, ch_type=kind, mask=masks[0], legacy=(spec.name == "legacy"), **house
+    )
+    if own_fig and spec.name != "legacy":
+        from .._house import MM
+
+        ax.figure.set_size_inches(54.0 * MM, 40.0 * MM, forward=True)
+        ax.figure.set_layout_engine("constrained")
+        cbar_unit = {"eeg": "µV", "ecog": "µV", "seeg": "µV", "dbs": "µV", "mag": "T", "grad": "T/m"}.get(kind, "")
+        cb = ax.figure.colorbar(im, ax=ax, shrink=0.72, fraction=0.06, pad=0.04)
+        style_colorbar(cb, vlim=house["vlim"], label=cbar_unit)
     if centers is not None:
         lbl = f"{centers[0] * 1000:g} ms"
         if spec.name == "legacy":

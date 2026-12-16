@@ -147,9 +147,17 @@ def render(tree, dest):
         print("CASE compose", preset, flush=True)
 
 
-def compare(baseline, candidate):
+def compare(baseline, candidate, *, allow_self=False):
     import numpy as np
     from PIL import Image
+
+    baseline = Path(baseline).resolve()
+    candidate = Path(candidate).resolve()
+    if baseline == candidate and not allow_self:
+        raise SystemExit(
+            f"Refusing no-op self-comparison ({baseline} == {candidate}). "
+            "Pass two distinct checkouts, --git-base <ref>, or --allow-self."
+        )
 
     with tempfile.TemporaryDirectory(prefix="brainplot-pixel-parity-") as directory:
         root = Path(directory)
@@ -190,11 +198,35 @@ def compare(baseline, candidate):
         print(f"{len(a)} of {len(a)} images exactly identical (RGBA)")
 
 
+def compare_git_base(base_ref, repo_dir=None):
+    repo = Path(repo_dir or Path(__file__).resolve().parents[2]).resolve()
+    base_sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "--verify", base_ref], text=True).strip()
+    head_sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+    print(f"Comparing baseline {base_ref} ({base_sha[:12]}) vs working tree at {head_sha[:12]}", flush=True)
+    with tempfile.TemporaryDirectory(prefix="brainplot-parity-base-") as tmp:
+        worktree = Path(tmp) / "baseline"
+        subprocess.run(
+            ["git", "-C", str(repo), "worktree", "add", "--detach", str(worktree), base_sha],
+            check=True,
+        )
+        try:
+            compare(worktree, repo)
+        finally:
+            subprocess.run(
+                ["git", "-C", str(repo), "worktree", "remove", "--force", str(worktree)],
+                check=False,
+            )
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     if len(args) == 3 and args[0] == "--render":
         render(*map(Path, args[1:]))
+    elif len(args) in (2, 3) and args[0] == "--git-base":
+        compare_git_base(args[1], args[2] if len(args) == 3 else None)
+    elif len(args) == 3 and args[0] == "--allow-self":
+        compare(Path(args[1]), Path(args[2]), allow_self=True)
     elif len(args) == 2:
-        compare(*(Path(p).resolve() for p in args))
+        compare(Path(args[0]), Path(args[1]))
     else:
         raise SystemExit(__doc__)

@@ -600,31 +600,33 @@ def draw_density_panel(
     peak_y_max = 0.0
     peaks_info = []
 
-    for grp in groups:
+    density_dashes = ["-", "--", ":", "-."]
+    for gi, grp in enumerate(groups):
         vals = df.loc[df[group_col].astype(str) == grp, x_col].dropna().to_numpy(dtype=float)
         if len(vals) < 3 or np.std(vals) <= 1e-12:
             continue
-        col, _ = reg.color_for_series(grp)
+        col, ls = reg.color_for_series(grp)
+        curve_ls = ls if (ls and ls != "-") else (density_dashes[gi % len(density_dashes)] if len(groups) >= 3 else "-")
         ys = _reflected_kde(vals, xs, bounds=bounds) * scale_factor
         peak_y_max = max(peak_y_max, float(ys.max()))
         ax.fill_between(xs, 0.0, ys, color=col, alpha=0.14, zorder=1)
-        ax.plot(xs, ys, color=col, lw=1.5, zorder=2)
+        ax.plot(xs, ys, color=col, ls=curve_ls, lw=1.5, zorder=2)
 
         med_x = float(np.median(vals))
         med_y = float(_reflected_kde(vals, np.array([med_x]), bounds=bounds)[0] * scale_factor)
         ax.plot([med_x, med_x], [0.0, med_y], color=col, lw=0.9, ls="--", zorder=3)
         ax.scatter([med_x], [med_y], color=col, s=16, edgecolors="white", linewidths=0.5, zorder=4)
-        peaks_info.append((grp, med_x, med_y, col))
+        peaks_info.append((grp, med_x, med_y, col, curve_ls))
 
     ax.set_xlim(x_lo, x_hi)
     y_top = peak_y_max * 1.28 if peak_y_max > 0 else 1.0
     ax.set_ylim(0.0, y_top)
 
-    for idx, (grp, mx, my, col) in enumerate(peaks_info):
-        ax.plot([], [], color=col, lw=1.5, label=f"{grp} ({mx:.0f} ms)")
+    for idx, (grp, mx, my, col, curve_ls) in enumerate(peaks_info):
+        ax.plot([], [], color=col, ls=curve_ls, lw=1.5, label=f"{grp} ({mx:.0f} ms)")
 
     if len(peaks_info) <= 2:
-        for idx, (grp, mx, my, col) in enumerate(peaks_info):
+        for idx, (grp, mx, my, col, _curve_ls) in enumerate(peaks_info):
             ha = "right" if idx == 0 and len(peaks_info) > 1 and mx < (x_lo + x_hi) * 0.45 else "left"
             dx = -0.02 * span if ha == "right" else 0.02 * span
             ax.text(

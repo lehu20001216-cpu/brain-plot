@@ -1,4 +1,4 @@
-"""Rebuild the upgrade gallery with synthetic data only."""
+"""Rebuild the upgrade gallery using real EEGBCI EEG data and example specs."""
 
 from __future__ import annotations
 
@@ -51,34 +51,40 @@ def render_all(out: Path) -> None:
         fig, _ = render(sequence, mode, preset="brain-editorial")
         save(fig, mode)
 
-    # Same waveforms and geometry for all presets. No participant recordings.
-    rng = np.random.default_rng(42)
-    times = np.arange(-150, 601, 10)
+    # Real 64-ch human EEG waveforms from PhysioNet EEGBCI v1.0.0 fixture (ODC-By 1.0).
+    with np.load(ROOT / "examples" / "data" / "eegbci_real_fixture.npz", allow_pickle=False) as z:
+        ch_names = [str(c) for c in z["ch_names"]]
+        times_ms = np.asarray(z["erp_times"], dtype=np.float64) * 1000.0
+        cz = ch_names.index("Cz")
+        ev_rest = np.asarray(z["ev_rest"], dtype=np.float64)[:, cz, :] * 1e6
+        ev_left = np.asarray(z["ev_left"], dtype=np.float64)[:, cz, :] * 1e6
+        ev_right = np.asarray(z["ev_right"], dtype=np.float64)[:, cz, :] * 1e6
+        subjects = [int(s) for s in z["subjects"]]
+
     with tempfile.TemporaryDirectory() as temp_dir:
         base = Path(temp_dir)
         rows = []
-        for g, j in zip(("Group A", "Group B", "Group C"), range(3)):
-            for sub in range(12):
-                for cond, sign in (("Compatible", -1), ("Conflict", 1)):
-                    signal = (
-                        (-2.0 - j * 0.9 - sign * 0.5) * np.exp(-(((times - 198 - 12 * j) / 51) ** 2))
-                        + (2.5 + j * 1.15 + sign * 0.4) * np.exp(-(((times - 405 - 18 * j) / 95) ** 2))
-                        + rng.normal(0, 0.35, times.size)
-                    )
-                    rows.extend((g, f"{g[-1]}{sub:02d}", cond, t, "Cz", value) for t, value in zip(times, signal))
+        for task_label, cond_map in (
+            ("Left-hand MI", (("Rest", ev_rest), ("Motor Imagery", ev_left))),
+            ("Right-hand MI", (("Rest", ev_rest), ("Motor Imagery", ev_right))),
+        ):
+            for grp_name, arr in cond_map:
+                for sub_idx, sub_id in enumerate(subjects):
+                    for t_ms, val in zip(times_ms, arr[sub_idx]):
+                        rows.append((grp_name, f"S{sub_id:03d}", task_label, float(t_ms), "Cz", float(val)))
         pd.DataFrame(rows, columns=["group", "subject_id", "condition", "time_ms", "channel", "value_uv"]).to_csv(
-            base / "demo-erp.csv", index=False
+            base / "eegbci-erp.csv", index=False
         )
         for preset in ("brain-paper", "brain-editorial", "brain-accessible", "brain-talk"):
             panel = {
                 "type": "erp_table",
-                "data": "demo-erp.csv",
+                "data": "eegbci-erp.csv",
                 "channel": "Cz",
                 "value_col": "value_uv",
-                "windows": [{"tmin_ms": 180, "tmax_ms": 250}],
+                "windows": [{"tmin_ms": 200, "tmax_ms": 400}],
                 "error": "none",
             }
-            panels = [{**panel, "conditions": [cond], "title": cond} for cond in ("Compatible", "Conflict")]
+            panels = [{**panel, "conditions": [cond], "title": cond} for cond in ("Left-hand MI", "Right-hand MI")]
             spec = {
                 "name": preset,
                 "preset": preset,
@@ -86,11 +92,11 @@ def render_all(out: Path) -> None:
                 "width_mm": 180,
                 "height_mm": 82,
                 "panels": panels,
-                "title": "Conflict and compatibility",
-                "subtitle": "Synthetic ERP  |  Cz  |  negative up",
+                "title": "Motor Imagery ERP (PhysioNet EEGBCI)",
+                "subtitle": "Real EEGBCI ERP  |  Cz  |  positive up",
                 "out_dir": str(base),
-                "claim": "Style comparison on identical synthetic waveforms",
-                "time_locked_to": "Simulated stimulus",
+                "claim": "Style comparison on real EEGBCI human EEG waveforms",
+                "time_locked_to": "Motor imagery cue onset",
             }
             errors = validate_contract(spec, base)
             if errors:
@@ -101,7 +107,7 @@ def render_all(out: Path) -> None:
             with Image.open(record["outputs"]["png"]) as im:
                 im.thumbnail((1400, 1000))
                 im.convert("RGB").save(out / f"{preset}.webp", "WEBP", quality=88, method=6)
-    print(f"Rendered 13 synthetic previews in {out}")
+    print(f"Rendered 13 previews (with real EEGBCI ERP presets) in {out}")
 
 
 if __name__ == "__main__":

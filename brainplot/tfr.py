@@ -104,7 +104,17 @@ def plot(
             return _bp._plot("cluster", data, use_show)
         from ._render.spectral import plot_cluster_raster
 
+        own_fig = kwargs.get("ax") is None and kwargs.get("cax") is None
         ax = plot_cluster_raster(data, **kwargs)
+        from ._style import resolve_style
+
+        active_style = resolve_style(kwargs.get("style"))
+        if own_fig and active_style.name != "legacy" and ax.images:
+            from ._render._axes import style_colorbar
+
+            stat_lbl = kwargs.get("statistic", "t")
+            cb = ax.figure.colorbar(ax.images[0], ax=ax, fraction=0.055, pad=0.04)
+            style_colorbar(cb, vlim=ax.images[0].get_clim(), label=str(stat_lbl))
         return _bp._wrap_display(ax, kind="cluster")
 
     # kind in ("power", "itc")
@@ -139,7 +149,22 @@ def plot(
         prov_steps.extend(bl_prov["steps"])
 
     kwargs.setdefault("measure", kind)
+    own_fig = kwargs.get("ax") is None and kwargs.get("cax") is None
     ax = plot_tfr(plot_data, **kwargs)
+    from ._style import resolve_style
+
+    active_style = resolve_style(kwargs.get("style"))
+    if own_fig and active_style.name != "legacy" and ax.collections:
+        from ._house import MM
+        from ._render._axes import style_colorbar
+
+        w_in, h_in = ax.figure.get_size_inches()
+        ax.figure.set_size_inches(max(w_in, 82.0 * MM), max(h_in, 54.0 * MM), forward=True)
+        ax.figure.set_layout_engine("constrained")
+        unit = kwargs.get("unit")
+        label = "ITC" if kwargs.get("measure") == "itc" else (f"Power ({unit})" if unit else "Power")
+        cb = ax.figure.colorbar(ax.collections[0], ax=ax, fraction=0.055, pad=0.04)
+        style_colorbar(cb, vlim=ax.collections[0].get_clim(), label=label)
     if prov_steps:
         ax.figure._brainplot_provenance = {"steps": prov_steps}
     return _bp._wrap_display(ax, kind="tfr")

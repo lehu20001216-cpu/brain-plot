@@ -27,7 +27,7 @@ Display handle, styling & export
    :align: center
 
 .. autoclass:: brainplot.Display
-   :members: ax, add_window, caption, save, close
+   :members: ax, add_window, caption, qa, save, close
 
 .. autoclass:: brainplot.BrainPlotError
 
@@ -155,6 +155,14 @@ Plugin registry & PPT presentation mode
 ``bp.plugins`` — Unified plot plugin registry & composite figures
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+.. image:: gallery/images/sphx_glr_plot_16_microstate_comparison_plugins_001.png
+   :width: 183mm
+   :align: center
+
+.. image:: gallery/images/sphx_glr_plot_16_microstate_comparison_plugins_002.png
+   :width: 183mm
+   :align: center
+
 Built-in composite plugins registered automatically at import time:
 
 * ``microstate_approach_gfp`` (**Slide 14**): 2 × 4 multi-approach microstate
@@ -180,6 +188,14 @@ Built-in composite plugins registered automatically at import time:
 ``bp.ppt`` — Free-aspect PPT presentation mode
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+.. image:: gallery/images/sphx_glr_plot_15_ppt_free_canvas_001.png
+   :width: 183mm
+   :align: center
+
+.. image:: gallery/images/sphx_glr_plot_15_ppt_free_canvas_002.png
+   :width: 183mm
+   :align: center
+
 .. autoclass:: brainplot.ppt.PPTLayout
 .. autofunction:: brainplot.ppt.resolve_ppt_size
 .. autofunction:: brainplot.ppt.compute_ppt_layout
@@ -195,6 +211,10 @@ Universal ingestion
 
 ``bp.ingest`` / ``bp.load`` — Universal multi-software analysis output reader
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. image:: gallery/images/sphx_glr_plot_14_universal_ingestion_pipeline_001.png
+   :width: 183mm
+   :align: center
 
 Single ingestion entry point supporting Cartool, FieldTrip, EEGLAB, BESA, MNE,
 and standard tabular exports with lossless pass-through (``recomputed=False``)

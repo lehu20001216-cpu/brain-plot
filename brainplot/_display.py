@@ -163,6 +163,67 @@ class Display:
         self._caption = str(text)
         return self
 
+    def qa(
+        self,
+        *,
+        preset_name: str = "brain-paper",
+        spec: dict[str, Any] | None = None,
+        mode: str | None = None,
+        free_aspect: bool | None = None,
+        plugin: str | None = None,
+        strict: bool = False,
+        png_path: Path | None = None,
+        svg_path: Path | None = None,
+        pdf_path: Path | None = None,
+        eps_path: Path | None = None,
+        tiff_path: Path | None = None,
+    ) -> dict[str, Any]:
+        """Run hard-gate geometry, visual, and artifact QA checks on this figure.
+
+        Parameters
+        ----------
+        preset_name : str, default 'brain-paper'
+            Publication preset used for QA evaluation.
+        spec : dict | None, optional
+            Optional spec dict forwarded to :func:`brainplot._qa.evaluate_figure`.
+        mode : str | None, optional
+            Optional mode override (e.g. ``'ppt'``).
+        free_aspect : bool | None, optional
+            Optional free-aspect override for PPT slides.
+        plugin : str | None, optional
+            Optional plugin name for plugin-specific QA checks.
+        strict : bool, default False
+            If ``True``, raise ``ValueError`` when any hard-gate check fails.
+        png_path, svg_path, pdf_path, eps_path, tiff_path : Path | None, optional
+            Optional exported artifact paths to verify.
+
+        Returns
+        -------
+        dict
+            Structured QA report from :func:`brainplot._qa.evaluate_figure`.
+        """
+        from ._qa import evaluate_figure
+
+        report = evaluate_figure(
+            self.fig,
+            spec=spec,
+            preset_name=preset_name,
+            png_path=png_path,
+            svg_path=svg_path,
+            pdf_path=pdf_path,
+            eps_path=eps_path,
+            tiff_path=tiff_path,
+            plugin=plugin,
+            free_aspect=free_aspect,
+            mode=mode,
+        )
+        self.meta["qa"] = report
+        self.fig._brainplot_qa = report
+        if strict and report["fail_count"] > 0:
+            failed = [f"{c['check_id']}: {c['observed']}" for c in report["checks"] if c["severity"] == "FAIL"]
+            raise ValueError(f"Hard-gate QA failed ({report['fail_count']} failure(s)): {'; '.join(failed)}")
+        return report
+
     def save(
         self,
         path: str | os.PathLike[str],
@@ -171,6 +232,7 @@ class Display:
         formats: str | Iterable[str] | None = None,
         style: str | None = None,
         bbox_inches: str | None = "tight",
+        validate_qa: bool = False,
         **savefig_kwargs: Any,
     ) -> Path | dict[str, Path]:
         """Save the figure to disk in PNG, SVG, PDF, EPS, or LZW TIFF format.
@@ -190,6 +252,8 @@ class Display:
             Optional style preset name forwarded to ``export_utils.export_figure``.
         bbox_inches : str | None, default "tight"
             Bounding box option forwarded to ``Figure.savefig``.
+        validate_qa : bool, default False
+            If ``True``, raise ``ValueError`` when hard-gate QA fails on the saved figure.
         **savefig_kwargs
             Additional keyword arguments forwarded to ``Figure.savefig``.
 
@@ -203,6 +267,7 @@ class Display:
         extra = dict(savefig_kwargs)
         if bbox_inches is not None and "bbox_inches" not in extra:
             extra["bbox_inches"] = bbox_inches
+        qa_spec = {"tight_export": extra.get("bbox_inches") == "tight"}
 
         dest = Path(path)
         if formats is not None:
@@ -220,7 +285,17 @@ class Display:
                 dpi=dpi,
                 savefig_kwargs=extra,
             )
-            return res["outputs"]
+            outputs = res["outputs"]
+            self.qa(
+                spec=qa_spec,
+                strict=validate_qa,
+                png_path=outputs.get("png"),
+                svg_path=outputs.get("svg"),
+                pdf_path=outputs.get("pdf"),
+                eps_path=outputs.get("eps"),
+                tiff_path=outputs.get("tiff"),
+            )
+            return outputs
 
         suffix = dest.suffix.lstrip(".").lower()
         fmt = "tiff" if suffix == "tif" else (suffix or "png")
@@ -237,7 +312,12 @@ class Display:
         out_path = res["outputs"][fmt]
         if suffix == "tif" and out_path != dest:
             out_path.replace(dest)
-            return dest
+            out_path = dest
+        self.qa(
+            spec=qa_spec,
+            strict=validate_qa,
+            **{f"{fmt}_path": out_path},
+        )
         return out_path
 
     def close(self) -> None:
