@@ -7,20 +7,64 @@ same environment as your notebook kernel.
 3-line universal researcher workflow
 ------------------------------------
 
-Load analysis outputs from Cartool, FieldTrip, EEGLAB, BESA, MNE, or tidy
-tables through the single universal ingestion entry point (:func:`brainplot.load`
-/ :func:`brainplot.ingest`), optionally run idempotent last-mile derived
-compute (:mod:`brainplot.compute`), and plot directly:
+Inspect and load analysis outputs from all six supported ecosystems
+(**Cartool**, **FieldTrip**, **EEGLAB**, **BESA**, **MNE**, and tidy
+**tabular** CSV/TSV/Excel exports) through the single universal ingestion entry
+point (:func:`brainplot.inspect` and :func:`brainplot.load` /
+:func:`brainplot.ingest`), optionally run deterministic, idempotent last-mile
+derived compute (:mod:`brainplot.compute`), and plot directly with
+:func:`brainplot.plot`:
 
 .. code-block:: python
 
    import brainplot as bp
 
+   info = bp.inspect("path/to/cartool_or_fieldtrip_or_eeglab_or_besa_or_mne_or_csv")
    bundle = bp.load("path/to/cartool_or_fieldtrip_or_eeglab_or_besa_or_mne_or_csv")
    # Optional last-mile compute (idempotent with provenance):
    # templates = bp.load("path/to/templates.eph")
    # res = bp.compute.backfit_microstates(bundle.waveforms, templates.data, sfreq=bundle.sfreq)
    bp.plot(bundle).save("figure.png", dpi=600)
+
+Unified ``brainplot`` CLI
+-------------------------
+
+All declarative publication specs, data inspection, validation, and environment
+checks run through the single ``brainplot`` command-line interface with global
+style flags (``--style``, ``--tone``, ``--panel-label-case``, ``--polarity``,
+``--accessible``):
+
+.. code-block:: sh
+
+   brainplot check-env
+   brainplot list-types
+   brainplot inspect examples/demo_data
+   brainplot validate specs/figure.json
+   brainplot erp specs/p3_combo.json --style brain-paper --tone cool
+   brainplot compose specs/figure.json --style seaborn-paper
+
+PPT presentation mode & Slide 14 / 15 plugins
+---------------------------------------------
+
+Switch any figure or composite plugin to free-aspect PowerPoint presentation
+mode via :mod:`brainplot.ppt` (named presets ``"16:9"``, ``"4:3"``,
+``"half_slide"``, ``"wide_banner"``, ``"square_card"``, or custom dimensions
+with automatic Strategy B typography/stroke scaling and transparent or
+dark-slide ink). Two built-in multi-approach microstate comparison plugins
+implement Slide 14 (``microstate_approach_gfp``) and Slide 15
+(``microstate_approach_share``) via :mod:`brainplot.plugins`:
+
+.. code-block:: python
+
+   import brainplot as bp
+
+   data = bp.plugins.build_demo_approach_data_from_eegbci()
+   fig = bp.plugins.render_plugin(
+       "microstate_approach_gfp",  # Slide 14; or "microstate_approach_share" (Slide 15)
+       data,
+       ppt={"size": "16:9", "transparent": True},
+   )
+   bp.ppt.save_ppt_figure(fig, "slide14_microstates.png", dpi=300)
 
 Polymorphic ``bp.plot()`` and domain namespaces
 -----------------------------------------------

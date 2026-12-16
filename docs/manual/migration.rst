@@ -1,10 +1,15 @@
 Backward-Compatibility & Migration Reference
 ============================================
 
-All 54 flat top-level symbols from earlier ``brainplot`` releases remain
-available for full backward compatibility. Deprecated flat aliases emit a
+Legacy flat top-level symbols from earlier ``brainplot`` releases remain
+available for backward compatibility. Deprecated flat aliases emit a
 ``DeprecationWarning`` pointing to their replacement in the layered
-domain-namespace API.
+domain-namespace API. Standalone legacy CLI scripts have been retired in favor
+of the unified ``brainplot`` CLI and ``brainplot.*`` package API; raw EEG
+preprocessing and from-scratch recomputation have likewise been retired from
+``brainplot.compute`` in favor of upstream analysis software (Cartool,
+FieldTrip, EEGLAB, BESA, MNE) paired with deterministic last-mile derived
+helpers.
 
 .. list-table:: Migration from flat top-level exports to the layered API
    :header-rows: 1
@@ -36,9 +41,6 @@ domain-namespace API.
      - Retained (styling)
    * - ``bp.check_env()``
      - ``bp.check_env()``
-     - Retained (utility)
-   * - ``bp.scripts_dir()``
-     - ``bp.scripts_dir()``
      - Retained (utility)
    * - ``bp.erp(...)``
      - ``bp.erp.plot(...)``

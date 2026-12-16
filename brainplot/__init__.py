@@ -592,7 +592,7 @@ def inspect(data_path: str | os.PathLike[str]) -> dict[str, Any]:
 
 @_public
 def compose(spec: Spec, show: Show = True) -> list[Path]:
-    """Compose a multi-panel publication figure from a Figure Contract v2.0 spec (``brain_plot.py plot``).
+    """Compose a multi-panel publication figure from a Figure Contract v2.0 spec (``brainplot compose`` / ``brainplot plot``).
 
     Parameters
     ----------

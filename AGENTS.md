@@ -4,7 +4,7 @@
   commit messages stay English.
 - When a prompt hands you a task card or plan file, do exactly that and write only the files it names (code only
   when the file allows it). Do not commit, push or switch branches, and do not start other work.
-- Otherwise, start of a session: read `HANDOFF.md` (the Next section), then the newest entries of `docs/review-log.md`.
+- Otherwise, start of a session: read `HANDOFF.md` (the Next section).
 - Every new figure: open it in the chat for the user; give its full path as a footnote.
 
 ## Map

@@ -1,4 +1,4 @@
-"""Sphinx settings for the seven in-memory EEG plotters."""
+"""Sphinx settings for the brain-plot EEG plotting guide."""
 
 from pathlib import Path
 import sys

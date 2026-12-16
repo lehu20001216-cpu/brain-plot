@@ -1,4 +1,4 @@
-"""Microstate figures from saved templates and per-subject MNE files (plan: docs/plan-microstate.md).
+"""Microstate figures from saved templates and per-subject MNE files.
 
     brainplot microstate <spec.json>
 

@@ -39,7 +39,6 @@ Display handle, styling & export
 .. autodata:: brainplot.VISUAL_TONES
 .. autofunction:: brainplot.export_figure
 .. autofunction:: brainplot.check_env
-.. autofunction:: brainplot.scripts_dir
 
 Domain namespaces
 -----------------
@@ -102,7 +101,6 @@ Domain namespaces
 .. autofunction:: brainplot.microstate.segment
 .. autofunction:: brainplot.microstate.state_colour
 .. autofunction:: brainplot.microstate.inspect
-.. autofunction:: brainplot.microstate.fit_templates
 .. autofunction:: brainplot.microstate.align_templates
 .. autofunction:: brainplot.microstate.backfit
 .. autofunction:: brainplot.microstate.compare_approaches
@@ -157,6 +155,16 @@ Plugin registry & PPT presentation mode
 ``bp.plugins`` — Unified plot plugin registry & composite figures
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+Built-in composite plugins registered automatically at import time:
+
+* ``microstate_approach_gfp`` (**Slide 14**): 2 × 4 multi-approach microstate
+  comparison grid with circular framed scalp topomaps, spatial correlation
+  warnings, back-fitted state-colored GFP curves, GEV annotations, and shared
+  legend.
+* ``microstate_approach_share`` (**Slide 15**): 2 × 4 multi-approach microstate
+  comparison grid with shared top legend, circular scalp topomaps,
+  multi-subject sequence ribbon matrices, and stacked state-share trajectories.
+
 .. autoclass:: brainplot.plugins.PlotPlugin
 .. autoclass:: brainplot.plugins.PluginDataSpec
 .. autoclass:: brainplot.plugins.PluginQARule
@@ -167,6 +175,7 @@ Plugin registry & PPT presentation mode
 .. autofunction:: brainplot.plugins.match_plugins
 .. autofunction:: brainplot.plugins.render_plugin
 .. autofunction:: brainplot.plugins.run_plugin_qa_checks
+.. autofunction:: brainplot.plugins.build_demo_approach_data_from_eegbci
 
 ``bp.ppt`` — Free-aspect PPT presentation mode
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -399,6 +399,7 @@ def backfit_microstates(
     """Back-fit microstate templates onto ALL time points using Cartool smoothing.
 
     Implements full-time-point Cartool backfitting with **no unassigned ``-1`` gaps**:
+
     1. Assign every time point ``t`` to the template with maximum spatial correlation
        (``|r|`` if polarity-insensitive, signed ``r`` if polarity-sensitive).
     2. Apply Besag / Pascual-Marqui (1995) iterative window smoothing with half-window

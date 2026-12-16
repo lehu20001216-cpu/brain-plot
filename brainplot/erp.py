@@ -228,7 +228,7 @@ def explore(spec: str | os.PathLike[str] | dict[str, Any], show: bool | int = Tr
 
 
 def find_windows(spec: str | os.PathLike[str] | dict[str, Any]) -> list[dict[str, Any]]:
-    """Suggest heuristic candidate ERP component windows (``erp_plot.py windows``).
+    """Suggest heuristic candidate ERP component windows (``brainplot erp windows``).
 
     Parameters
     ----------
@@ -246,7 +246,7 @@ def find_windows(spec: str | os.PathLike[str] | dict[str, Any]) -> list[dict[str
 
 
 def inspect(data_dir: str | os.PathLike[str]) -> dict[str, Any]:
-    """Inspect an EEG data folder before writing a spec (``erp_plot.py inspect``).
+    """Inspect an EEG data folder before writing a spec (``brainplot erp inspect``).
 
     Parameters
     ----------
