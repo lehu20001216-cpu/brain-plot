@@ -20,16 +20,6 @@ OVERRIDE_LABELS: frozenset[str] = frozenset(
     }
 )
 
-ALLOWED_BRANCH_PREFIXES: tuple[str, ...] = (
-    "feat/",
-    "fix/",
-    "chore/",
-    "refactor/",
-    "docs/",
-    "perf/",
-    "test/",
-)
-
 IDENTIFYING_BRANCH_PREFIXES: tuple[str, ...] = (
     "stitch/",
     "claude/",
@@ -49,11 +39,6 @@ BOT_FOOTER_PATTERNS: tuple[re.Pattern[str], ...] = (
 CO_AUTHORED_BY_RE = re.compile(r"^\s*Co-Authored-By\s*:", re.IGNORECASE | re.MULTILINE)
 
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-
-NOREPLY_EMAIL_RE = re.compile(
-    r"^(?:(?:\d+\+)?[A-Za-z0-9._%+-]+@users\.noreply\.github\.com|noreply@[A-Za-z0-9.-]+\.[A-Za-z]{2,})$",
-    re.IGNORECASE,
-)
 
 GITHUB_HANDLE_RE = re.compile(
     r"(?:^|(?<=[\s(\[,:;*_\"'>]))@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)(?![A-Za-z0-9-]|_[A-Za-z0-9])"
@@ -143,11 +128,6 @@ def extract_override_reason(pr_body: str | None) -> str | None:
     return None
 
 
-def is_noreply_email(email: str) -> bool:
-    """Return True if an email address is a GitHub noreply or generic noreply address."""
-    return bool(NOREPLY_EMAIL_RE.match(email.strip()))
-
-
 def find_identifying_handles(text: str) -> list[str]:
     """Find GitHub @handle mentions outside code blocks, ignoring common code decorators."""
     cleaned = strip_markdown_code(text)
@@ -160,16 +140,10 @@ def find_identifying_handles(text: str) -> list[str]:
     return handles
 
 
-def find_personal_emails(text: str, *, allow_noreply: bool = False) -> list[str]:
-    """Find email addresses outside code blocks, optionally allowing noreply addresses."""
+def find_personal_emails(text: str) -> list[str]:
+    """Find email addresses outside code blocks."""
     cleaned = strip_markdown_code(text)
-    emails: list[str] = []
-    for match in EMAIL_RE.finditer(cleaned):
-        email = match.group(0)
-        if allow_noreply and is_noreply_email(email):
-            continue
-        emails.append(email)
-    return emails
+    return [match.group(0) for match in EMAIL_RE.finditer(cleaned)]
 
 
 def load_github_event(event_path: str | Path | None = None) -> dict[str, Any]:

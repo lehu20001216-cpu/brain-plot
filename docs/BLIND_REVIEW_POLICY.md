@@ -4,21 +4,19 @@ This policy defines how `lehu20001216-cpu/brain-plot` separates **pre-merge anon
 
 ## 1. Pre-Merge Anonymization Scope
 
-Before a pull request is approved and merged, contributors and automated workflows keep pre-merge review surfaces neutral:
+Before a pull request is merged, CI automatically produces a clean, anonymized review packet without blocking automated PR workflows (`stitch/...` branches, `*Automated PR from ...*` footers) or single-maintainer repositories:
 
-- **Branch Names**: Use neutral prefixes (`feat/`, `fix/`, `chore/`, `refactor/`, `docs/`, `perf/`, `test/`). Identifying prefixes (`stitch/`, `claude/`, `antigravity/`, `cloud/`) are rejected by `.github/workflows/pr-metadata-lint.yml`.
-- **PR Titles & Descriptions**: Follow `.github/pull_request_template.md`. Omit contributor names, GitHub `@handles`, personal email addresses, self-identifying signatures, and bot/agent footers (such as `*Automated PR from Stitch Loop*`).
-- **Commit Messages & Trailers**: Omit `Co-Authored-By:` trailers and non-noreply personal email addresses in commit messages.
 - **Anonymized Review Bundles**: Every non-override PR runs `.github/workflows/blind-review-bundle.yml` (read-only `contents: read`) and publishes a downloadable `blind-review-bundle` artifact containing:
   1. `diff.patch` — deterministic stripped unified diff (`base...head`)
-  2. `packet.md` — neutral change summary, changed files, test scope, and clean-room reviewer checklist
+  2. `packet.md` — neutral change summary, changed files, test scope, and clean-room reviewer checklist (with author handles, personal emails, identifying branch prefixes, and bot footers stripped automatically)
   3. `manifest.json` — base SHA, head SHA, file count, diff hash, and leak-check status
-- **Source Code Preservation**: Automated stripping applies **only** to commit metadata, branch names, and PR descriptions. Source code identifiers, license headers, and copyright notices inside code diff lines are never modified.
-- **Review Sign-Off Gate**: `.github/workflows/review-signoff.yml` requires at least one `APPROVED` review from a non-author reviewer on the current PR head commit SHA (with no unresolved `CHANGES_REQUESTED` reviews). Pushing a new commit invalidates prior approvals until re-approved.
+- **Source Code Preservation**: Automated stripping applies **only** to commit metadata, branch names, and PR descriptions inside the generated review packet. Source code identifiers, license headers, and copyright notices inside code diff lines are never modified.
+- **Neutral PR Template**: `.github/pull_request_template.md` provides a concise technical template for Change Scope, Test Verification, Risk Notes, and optional Emergency Override documentation without blocking branch names or automated PR footers.
+- **No Mandatory Human Approval Gate**: `.github/rulesets/main-blind-review.json` sets `required_approving_review_count: 0` and does not enforce a separate human `APPROVED` status check, so single-maintainer and automated workflows are never blocked from merging once CI passes.
 
 ## 2. Emergency Hotfix Override Rules
 
-When an urgent production fix must land without waiting for standard blind-review gating:
+When an urgent production fix must bypass pre-merge bundle generation:
 
 1. Apply one of the override labels to the pull request: `hotfix` or `emergency-override` (aliases `emergency-hotfix` and `hotfix-override` are also recognized).
 2. Add a non-empty `Override-Reason:` line in the pull request body, for example:
@@ -26,9 +24,8 @@ When an urgent production fix must land without waiting for standard blind-revie
    Override-Reason: Urgent production regression fix for incident #1234
    ```
 3. `.github/workflows/blind-review-override.yml` validates the reason and posts an **append-only** audit comment recording the label name, actor login, UTC timestamp, head commit SHA, and override reason (deduplicated per `(head_sha, label, reason)` tuple).
-4. With a valid `Override-Reason:`, `blind-review-bundle`, `pr-metadata-lint`, and `review-signoff` record the override in their job summaries (and `review-signoff` maintains a single neutral override status comment) and exit `0`.
-5. **Ruleset Delegation (`required_approving_review_count: 0`)**: `.github/rulesets/main-blind-review.json` intentionally sets `required_approving_review_count: 0` with no `bypass_actors`, delegating the "at least one non-author `APPROVED` review on the current head SHA" requirement to the mandatory `review-signoff` status check. This ensures standard PRs still require non-author approval on the latest commit while emergency `hotfix` / `emergency-override` PRs with a documented `Override-Reason:` can merge without deadlocking repository admins.
-6. **Standard CI Is Never Skipped**: All jobs in `.github/workflows/brainplot-package.yml` (`lint`, `linux`, `synthetic-regressions`, `windows-conda`) remain mandatory and run in full even when an emergency override is active.
+4. With a valid `Override-Reason:`, `blind-review-bundle` records the override in its job summary and exits `0` without uploading a review bundle.
+5. **Standard CI Is Never Skipped**: All jobs in `.github/workflows/brainplot-package.yml` (`lint`, `linux (3.10, true)`, `linux (3.12, false)`, `synthetic-regressions`, `windows-conda`) remain mandatory and run in full even when an emergency override is active.
 
 ## 3. Strict Post-Merge Audit Boundary
 

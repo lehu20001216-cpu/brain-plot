@@ -13,9 +13,9 @@
 
 ## Blind-Review Checklist
 
-- [ ] Branch uses a neutral prefix (`feat/`, `fix/`, `chore/`, `refactor/`, `docs/`, `perf/`, `test/`) rather than an identifying prefix (`stitch/`, `claude/`, `antigravity/`, `cloud/`).
-- [ ] PR title and description omit contributor names, GitHub `@handles`, email addresses, and bot/agent attribution footers.
-- [ ] Commit messages omit `Co-Authored-By:` trailers and personal email addresses (without rewriting Git author headers).
+- [ ] Describe changes in neutral, technical terms; CI automatically generates an anonymized `blind-review-bundle` artifact (`diff.patch`, `packet.md`, `manifest.json`) for pre-merge review.
+- [ ] Verify automated test coverage and lint checks match the changed files.
+- [ ] Post-merge Git commit history and author attribution on `main` are preserved without rewriting.
 
 ## Emergency Override (Optional)
 

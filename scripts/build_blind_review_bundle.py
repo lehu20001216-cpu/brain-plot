@@ -242,7 +242,7 @@ def _scan_text_for_leaks(text: str, source_label: str) -> list[str]:
             findings.append(f"{source_label}: bot attribution footer detected ({pattern.pattern})")
     if CO_AUTHORED_BY_RE.search(text):
         findings.append(f"{source_label}: Co-Authored-By trailer detected")
-    for email in find_personal_emails(text, allow_noreply=False):
+    for email in find_personal_emails(text):
         findings.append(f"{source_label}: email address detected ({email})")
     for handle in find_identifying_handles(text):
         findings.append(f"{source_label}: GitHub handle detected ({handle})")
