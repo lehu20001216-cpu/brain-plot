@@ -17,7 +17,7 @@ MONTAGE = (
 )  # MNE ≥ 1.14 drops the old name
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import erp_plot as ep  # noqa: E402
+import brainplot._spec.erp as ep  # noqa: E402
 
 CH = ["Fz", "Cz", "Pz", "Oz", "F3", "F4", "C3", "C4", "P3", "P4", "O1", "O2", "T7", "T8", "Fp1", "Fp2"]
 

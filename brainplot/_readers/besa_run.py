@@ -1,9 +1,9 @@
-"""Convert a BESA Statistics paired-t cluster project into the run folder cluster_plot.py reads.
+"""Convert a BESA Statistics paired-t cluster project into the run folder brainplot cluster reads.
 
-    python besa_to_run.py convert --results R --summary S --avr-dir A --elp E --cond-a NoGO --cond-b GO --out O
+    python -m brainplot._readers.besa_run convert --results R --summary S --avr-dir A --elp E --cond-a NoGO --cond-b GO --out O
 
 Reads one BESA Statistics project — the `*_Results.dat` of its `IntermediateFiles`, the exported "Summary of Cluster
-Statistics" csv, the per-subject .avr files and `channels.elp` — and writes a NEW run folder that `cluster_plot.py`
+Statistics" csv, the per-subject .avr files and `channels.elp` — and writes a NEW run folder that `brainplot cluster`
 reads unchanged: `time_axis.csv`, `channel_order.csv`, `run_metadata.json`, `input_manifest.csv`,
 `evoked/<cond>/<id>_<cond>-ave.fif` and one test folder `<slug>/` with `observed_statistic.npy`,
 `significant_cluster_union_mask.npy`, `test_metadata.json` and `cluster_summary_significant.csv`. The module never
@@ -21,7 +21,7 @@ import mne
 import numpy as np
 from scipy import stats
 
-import erp_plot as ep
+import brainplot._spec.erp as ep
 
 M_TO_MM = 1000.0
 SPHERE_RADIUS_M = 0.095  # channels.elp positions scaled to the 9.5 cm head of the MNE head frame
@@ -398,7 +398,7 @@ def verify(res, summ, names, times, data, cond_a, cond_b, threshold):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Convert a BESA Statistics cluster project into a run folder.")
     sub = parser.add_subparsers(dest="command", required=True)
-    conv = sub.add_parser("convert", help="write the run folder cluster_plot.py reads")
+    conv = sub.add_parser("convert", help="write the run folder brainplot cluster reads")
     conv.add_argument("--results", required=True, help="the *_Results.dat of the project's IntermediateFiles")
     conv.add_argument("--summary", required=True, help="the exported cluster summary csv")
     conv.add_argument("--avr-dir", required=True, help="folder holding <cond>/<id>_<cond>.avr")

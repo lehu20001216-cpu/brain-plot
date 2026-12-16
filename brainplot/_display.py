@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import html
-import importlib.util
 import io
 import os
 from pathlib import Path
@@ -21,22 +20,10 @@ if TYPE_CHECKING:
 
 
 def _load_export_utils():
-    """Lazily load export_utils from the installed package or checkout without mutating sys.path."""
-    try:
-        from brainplot._scripts import export_utils  # type: ignore[import-not-found]
+    """Return the internal publication export module ``brainplot._export``."""
+    from . import _export
 
-        return export_utils
-    except ImportError:
-        pass
-    from . import scripts_dir
-
-    path = scripts_dir() / "export_utils.py"
-    spec = importlib.util.spec_from_file_location("_brainplot_export_utils", path)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"Cannot load export_utils from {path}")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+    return _export
 
 
 class Display:

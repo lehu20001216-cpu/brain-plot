@@ -25,7 +25,7 @@ from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 import numpy as np
 
-from brain_style import MM, PALETTES, get_preset, rc_params
+from brainplot._preset_style import MM, PALETTES, get_preset, rc_params
 
 MODES = {
     "transitions": ("Successive state transitions", "Within-track event pairs · percentages by origin state"),

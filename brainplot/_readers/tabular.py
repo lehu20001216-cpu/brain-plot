@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from safe_query import filter_dataframe
+from brainplot._safe_query import filter_dataframe
 
 
 def _match_registered_plugins(data_or_fields, *, data_format: str | None = None) -> list[str]:
@@ -42,7 +42,7 @@ def inspect_path(target: str | Path) -> dict:
         name_low = p.name.lower()
         if name_low.endswith(".nii.gz") or suf == ".nii":
             import nibabel as nib
-            from provenance import normalize_coordinate_space
+            from brainplot._provenance import normalize_coordinate_space
 
             img = nib.load(str(p))
             coord_space = normalize_coordinate_space(
@@ -56,7 +56,10 @@ def inspect_path(target: str | Path) -> dict:
                 "shape": list(img.shape),
                 "zooms": [float(z) for z in img.header.get_zooms()],
                 "coordinate_space": coord_space,
-                "recommended_modules": ["neuro_map_plot.py", "brain_plot.py (brain_slice/brain_glass/brain_surface)"],
+                "recommended_modules": [
+                    "brainplot.source",
+                    "brainplot.compose (brain_slice/brain_glass/brain_surface)",
+                ],
             }
         if suf in (".csv", ".tsv", ".xlsx", ".xls", ".parquet", ".json", ".sav"):
             if suf == ".json":
@@ -72,14 +75,14 @@ def inspect_path(target: str | Path) -> dict:
                             "detected_kind": "json_object",
                             "keys": list(raw_obj.keys()),
                             "matched_plugins": matched_obj,
-                            "recommended_modules": _append_plugin_recommendations(["brain_plot.py"], matched_obj),
+                            "recommended_modules": _append_plugin_recommendations(["brainplot.compose"], matched_obj),
                         }
             df = load_stats_table(p, nrows=200)
             cols = list(df.columns)
             low = {str(c).lower() for c in cols}
             if {"time_ms", "value"} & low and ({"channel", "roi"} & low or "condition" in low):
                 kind = "erp_table"
-                mods = ["brain_plot.py (erp)", "erp_plot.py", "grammar_plot.py"]
+                mods = ["brainplot.erp", "brainplot.compose (erp)", "brainplot.behavior"]
             elif ({"subject_id", "participant_id"} & low) and (
                 {"rt", "rt_ms", "acc", "accuracy", "trial", "score"} & low
             ):
@@ -87,13 +90,13 @@ def inspect_path(target: str | Path) -> dict:
                 cond_c = next((c for c in cols if str(c).lower() in ("condition", "cond", "task")), None)
                 is_trial = (df.groupby([subj_c] + ([cond_c] if cond_c else [])).size().max() > 1) if len(df) else False
                 kind = "behavior_trial_table" if is_trial else "behavior_subject_table"
-                mods = ["behavior_plot.py", "grammar_plot.py", "brain_plot.py (grammar/behavior_*)"]
+                mods = ["brainplot.behavior", "brainplot.compose (grammar/behavior_*)"]
             elif len(cols) >= 3 and str(cols[0]).lower() in ("", "unnamed: 0", "label", "channel", "roi", "node"):
                 kind = "connectivity_matrix"
-                mods = ["conn_plot.py", "brain_plot.py (conn_matrix/conn_circle)"]
+                mods = ["brainplot.stats", "brainplot.compose (conn_matrix/conn_circle)"]
             else:
                 kind = "stats_table"
-                mods = ["grammar_plot.py", "stats_plot.py", "brain_plot.py (grammar/stats_*)"]
+                mods = ["brainplot.stats", "brainplot.behavior", "brainplot.compose (grammar/stats_*)"]
             schema = infer_table_schema(df, source=p)
             matched = _match_registered_plugins(cols, data_format=suf)
             return {
@@ -109,17 +112,20 @@ def inspect_path(target: str | Path) -> dict:
             with np.load(p, allow_pickle=False) as z:
                 keys = list(z.files)
             if "centers" in keys:
-                kind, mods = "microstate_templates", ["microstate_plot.py", "brain_plot.py (microstate_3in1)"]
+                kind, mods = "microstate_templates", ["brainplot.microstate", "brainplot.compose (microstate_3in1)"]
             elif "matrix" in keys:
-                kind, mods = "connectivity_matrix", ["conn_plot.py", "brain_plot.py (conn_matrix)"]
+                kind, mods = "connectivity_matrix", ["brainplot.stats", "brainplot.compose (conn_matrix)"]
             elif "psd" in keys and "freqs" in keys:
-                kind, mods = "psd_npz", ["psd_plot.py", "brain_plot.py (psd_spectrum/psd_band_topomaps)"]
+                kind, mods = "psd_npz", ["brainplot.tfr", "brainplot.compose (psd_spectrum/psd_band_topomaps)"]
             elif ("scores" in keys or "generalization" in keys) and ("times" in keys or "times_ms" in keys):
-                kind, mods = "mvpa_npz", ["mvpa_plot.py", "brain_plot.py (mvpa_timecourse/mvpa_generalization)"]
+                kind, mods = (
+                    "mvpa_npz",
+                    ["brainplot.decoding", "brainplot.compose (mvpa_timecourse/mvpa_generalization)"],
+                )
             elif "freqs" in keys:
-                kind, mods = "tfr_npz", ["tfr_plot.py", "brain_plot.py (tfr)"]
+                kind, mods = "tfr_npz", ["brainplot.tfr", "brainplot.compose (tfr)"]
             else:
-                kind, mods = "npz_generic", ["brain_plot.py"]
+                kind, mods = "npz_generic", ["brainplot.compose"]
             matched = _match_registered_plugins(keys, data_format=".npz")
             return {
                 "path": str(p),
@@ -132,26 +138,26 @@ def inspect_path(target: str | Path) -> dict:
             return {
                 "path": str(p),
                 "detected_kind": "tfr_h5",
-                "recommended_modules": ["tfr_plot.py", "brain_plot.py (tfr)"],
+                "recommended_modules": ["brainplot.tfr", "brainplot.compose (tfr)"],
             }
         if suf == ".stc":
-            from provenance import normalize_coordinate_space
+            from brainplot._provenance import normalize_coordinate_space
 
             return {
                 "path": str(p),
                 "detected_kind": "source_stc",
                 "coordinate_space": normalize_coordinate_space(default="fsaverage"),
-                "recommended_modules": ["source_plot.py"],
+                "recommended_modules": ["brainplot.source"],
             }
         if suf in (".fif", ".set", ".edf", ".bdf", ".vhdr", ".snirf"):
             return {
                 "path": str(p),
                 "detected_kind": "mne_or_neuro_recording",
                 "recommended_modules": [
-                    "erp_plot.py",
-                    "erp_image_plot.py",
-                    "tfr_plot.py",
-                    "grammar_plot.py (timeseries)",
+                    "brainplot.erp",
+                    "brainplot.tfr",
+                    "brainplot.topo",
+                    "brainplot.behavior (timeseries)",
                 ],
             }
         return {"path": str(p), "detected_kind": "unknown", "recommended_modules": []}
@@ -174,7 +180,7 @@ def inspect_path(target: str | Path) -> dict:
             "sample_subjects": subs[:10],
             "modalities": modalities,
             "has_participants_tsv": (p / "participants.tsv").exists(),
-            "recommended_modules": ["brain_plot.py", "grammar_plot.py", "neuro_map_plot.py", "erp_plot.py"],
+            "recommended_modules": ["brainplot.compose", "brainplot.behavior", "brainplot.source", "brainplot.erp"],
         }
     if (p / "run_metadata.json").exists() and (p / "time_axis.csv").exists():
         meta = json.loads((p / "run_metadata.json").read_text(encoding="utf8"))
@@ -185,7 +191,7 @@ def inspect_path(target: str | Path) -> dict:
             "groups": meta.get("groups", []),
             "conditions": meta.get("conditions", []),
             "tests": tests,
-            "recommended_modules": ["cluster_plot.py"],
+            "recommended_modules": ["brainplot.stats"],
         }
 
     epo = sorted(p.rglob("*-epo.fif"))
@@ -197,15 +203,15 @@ def inspect_path(target: str | Path) -> dict:
     npzs = sorted(p.rglob("*.npz"))
     mods = []
     if epo or ave or sets:
-        mods.append("erp_plot.py")
+        mods.append("brainplot.erp")
     if epo or tfrs:
-        mods.append("tfr_plot.py")
+        mods.append("brainplot.tfr")
     if epo or stcs:
-        mods.append("source_plot.py")
+        mods.append("brainplot.source")
     if npzs:
-        mods.append("microstate_plot.py / conn_plot.py")
+        mods.append("brainplot.microstate / brainplot.stats")
     if csvs:
-        mods.append("stats_plot.py / conn_plot.py")
+        mods.append("brainplot.stats / brainplot.behavior")
     return {
         "path": str(p),
         "detected_kind": "directory",

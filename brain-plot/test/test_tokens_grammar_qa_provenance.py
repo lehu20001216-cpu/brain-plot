@@ -17,13 +17,13 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-import brain_adapters
-import brain_plot
-import brain_qa
-import brain_style
-import grammar_plot
-import neuro_map_plot
-import provenance
+from brainplot._readers import tabular as brain_adapters
+from brainplot._spec import compose as brain_plot
+from brainplot import _qa as brain_qa
+from brainplot import _preset_style as brain_style
+from brainplot._spec import grammar as grammar_plot
+from brainplot._spec import neuro_map as neuro_map_plot
+from brainplot import _provenance as provenance
 import brainplot
 from brainplot import _house, _style, _tokens
 

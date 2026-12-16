@@ -1,4 +1,4 @@
-# Microstate figures (`microstate_plot.py`)
+# Microstate figures (`brainplot microstate`)
 
 Read after `SKILL.md` when the request is a microstate figure drawn from saved templates. Spec keys: `spec.md`,
 section "Microstate spec". The script enforces layout, style, naming and the data contract itself (developer

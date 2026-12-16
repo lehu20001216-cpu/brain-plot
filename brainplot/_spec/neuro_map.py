@@ -19,10 +19,10 @@ import matplotlib
 matplotlib.use("Agg")
 import numpy as np
 
-from brain_adapters import load_connectivity
-from brain_style import get_preset
-from provenance import format_coordinate_space_line, normalize_coordinate_space
-from standalone_runner import resolve_path, run_standalone_cli, run_standalone_plot
+from brainplot._readers.tabular import load_connectivity
+from brainplot._preset_style import get_preset
+from brainplot._provenance import format_coordinate_space_line, normalize_coordinate_space
+from brainplot._spec.standalone import resolve_path, run_standalone_cli, run_standalone_plot
 
 
 def resolve_neuro_coordinate_space(spec: dict, data_path: Path | None = None) -> dict:

@@ -17,10 +17,11 @@ import pandas as pd
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "brain-plot"))
-from brain_plot import compose_figure, validate_contract
-from distribution_plot import draw_distribution
-from sequence_plot import load, render
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from brainplot._spec.compose import compose_figure, validate_contract
+from brainplot._spec.distribution import draw_distribution
+from brainplot._spec.sequence import load, render
 
 
 def render_all(out: Path) -> None:

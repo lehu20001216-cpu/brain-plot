@@ -1,6 +1,6 @@
 """Source reconstruction module for brain-plot (dSPM on fsaverage; docs/rules.md SRC1-SRC6).
 
-    python source_plot.py plot <spec.json>
+    brainplot source <spec.json>
 
 Per-subject epochs -> average reference + baseline -> noise cov -> evoked -> forward solution on
 fsaverage -> inverse operator (dSPM/sLORETA/eLORETA) -> grand average stc -> publication figure
@@ -26,9 +26,9 @@ import pyvista
 pyvista.OFF_SCREEN = True
 
 
-import erp_plot as ep
-import export_utils
-import provenance
+import brainplot._spec.erp as ep
+from brainplot import _export as export_utils
+from brainplot import _provenance as provenance
 from brainplot._tokens import TOKEN_PRESETS
 
 REQUIRED = {"data", "conditions"}
@@ -789,7 +789,7 @@ def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
         if params["loose"] == 0
         else "pick_ori=None: magnitude of the three orientations per vertex (non-negative)"
     )
-    from provenance import normalize_coordinate_space
+    from brainplot._provenance import normalize_coordinate_space
 
     coord_space = normalize_coordinate_space(
         spec.get("coordinate_space"),
@@ -839,5 +839,5 @@ def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     if len(sys.argv) < 3 or sys.argv[1] != "plot":
-        ep.die("usage: python source_plot.py plot <spec.json>")
+        ep.die("usage: brainplot source <spec.json>")
     plot(ep.read_spec(sys.argv[2]))

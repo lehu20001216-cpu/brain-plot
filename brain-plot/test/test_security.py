@@ -20,11 +20,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import brain_adapters as ba
-import brain_plot as bp_cli
-import erp_image_plot as eip
-import erp_plot as ep
-import safe_query as sq
+import brainplot._readers.tabular as ba
+import brainplot._spec.compose as bp_cli
+import brainplot._spec.erp_image as eip
+import brainplot._spec.erp as ep
+import brainplot._safe_query as sq
 
 
 class _PickleSentinel:
@@ -234,21 +234,27 @@ def test_brain_plot_cli_validate_and_plot_reject_canary_query() -> None:
         assert any("query" in e.lower() for e in errs), errs
 
         res_val = subprocess.run(
-            [sys.executable, str(ROOT / "brain_plot.py"), "validate", str(spec_path)],
+            [sys.executable, "-m", "brainplot.cli", "validate", str(spec_path)],
             capture_output=True,
             text=True,
             check=False,
         )
-        assert res_val.returncode != 0, res_val.stdout + res_val.stderr
+        val_out = res_val.stdout + res_val.stderr
+        assert res_val.returncode != 0, val_out
+        assert "no such file or directory" not in val_out.lower(), val_out
+        assert "query" in val_out.lower(), val_out
         assert not canary.exists()
 
         res_plot = subprocess.run(
-            [sys.executable, str(ROOT / "brain_plot.py"), "plot", str(spec_path)],
+            [sys.executable, "-m", "brainplot.cli", "plot", str(spec_path)],
             capture_output=True,
             text=True,
             check=False,
         )
-        assert res_plot.returncode != 0, res_plot.stdout + res_plot.stderr
+        plot_out = res_plot.stdout + res_plot.stderr
+        assert res_plot.returncode != 0, plot_out
+        assert "no such file or directory" not in plot_out.lower(), plot_out
+        assert "query" in plot_out.lower(), plot_out
         assert not canary.exists()
 
 
@@ -281,7 +287,7 @@ def test_erp_load_blocks_pickled_npz_cache() -> None:
         spec_path = td / "erp_spec.json"
         spec_path.write_text(json.dumps(spec), encoding="utf-8")
         proc = subprocess.run(
-            [sys.executable, str(ROOT / "erp_plot.py"), "windows", str(spec_path)],
+            [sys.executable, "-m", "brainplot.cli", "erp", "windows", str(spec_path)],
             capture_output=True,
             text=True,
             check=True,
@@ -298,7 +304,7 @@ def test_erp_load_blocks_pickled_npz_cache() -> None:
 def test_source_load_and_compute_blocks_pickled_npz_cache(capsys: pytest.CaptureFixture[str]) -> None:
     """Verify source_plot.load_and_compute refuses pickled ga_cache and subj_cache without executing __reduce__."""
     with patch.dict(sys.modules, {"pyvista": types.SimpleNamespace(OFF_SCREEN=True)}):
-        import source_plot as sp
+        import brainplot._spec.source as sp
 
     with tempfile.TemporaryDirectory() as tmp:
         td = Path(tmp)

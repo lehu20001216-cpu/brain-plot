@@ -237,6 +237,17 @@ class AnalysisBundle:
     def n_times(self) -> int:
         return 0 if self.times_ms is None else int(self.times_ms.size)
 
+    @property
+    def waveforms(self) -> np.ndarray:
+        """Return 2-D ``(n_channels, n_times)`` waveforms for waveform or epoch bundles."""
+        if self.artifact_type == "waveforms":
+            return np.asarray(self.data, dtype=np.float64)
+        if self.artifact_type == "epochs":
+            return np.asarray(self.data, dtype=np.float64).mean(axis=0)
+        raise IngestionValidationError(
+            f"waveforms property requires artifact_type 'waveforms' or 'epochs', got {self.artifact_type!r}."
+        )
+
     def _build_mne_info(self) -> Any | None:
         if self.montage is not None:
             try:

@@ -15,8 +15,8 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-import brain_adapters  # noqa: E402
-import brain_plot  # noqa: E402
+from brainplot._readers import tabular as brain_adapters  # noqa: E402
+from brainplot._spec import compose as brain_plot  # noqa: E402
 
 
 def _make_nifti(path: Path) -> None:

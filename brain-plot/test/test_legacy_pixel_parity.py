@@ -159,7 +159,7 @@ def test_legacy_spec_and_primitives_pixel_parity() -> None:
             ),
             encoding="utf8",
         )
-        subprocess.run([sys.executable, str(ROOT / "erp_plot.py"), "plot", str(erp_spec)], check=True)
+        subprocess.run([sys.executable, "-m", "brainplot.cli", "erp", "plot", str(erp_spec)], check=True)
         spec_p3 = sorted((td / f"brain_plot_{d['erp_dir'].name}").rglob("*.png"))[-1]
 
         ms_spec = td / "microstate_k4.json"
@@ -176,7 +176,7 @@ def test_legacy_spec_and_primitives_pixel_parity() -> None:
             ),
             encoding="utf8",
         )
-        subprocess.run([sys.executable, str(ROOT / "microstate_plot.py"), "plot", str(ms_spec)], check=True)
+        subprocess.run([sys.executable, "-m", "brainplot.cli", "microstate", str(ms_spec)], check=True)
         spec_ms = sorted((td / f"brain_plot_{d['erp_dir'].name}" / "microstate").glob("*.png"))[-1]
 
         checks = [

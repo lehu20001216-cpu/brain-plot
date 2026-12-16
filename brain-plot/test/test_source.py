@@ -13,8 +13,8 @@ MONTAGE = (
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import erp_plot as ep  # noqa: E402
-import source_plot as sp  # noqa: E402
+import brainplot._spec.erp as ep  # noqa: E402
+import brainplot._spec.source as sp  # noqa: E402
 
 SUBJECTS_DIR = str(sp.default_subjects_dir())
 

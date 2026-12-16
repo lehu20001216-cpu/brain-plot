@@ -16,7 +16,7 @@ MONTAGE = (
 )  # MNE ≥ 1.14 drops the old name
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import microstate_plot as msp  # noqa: E402
+import brainplot._spec.microstate as msp  # noqa: E402
 
 CH = ["Fz", "Cz", "Pz", "Oz", "F3", "F4", "C3", "C4", "P3", "P4", "O1", "O2", "T7", "T8", "Fp1", "Fp2"]
 SF = 250.0
@@ -194,7 +194,7 @@ with tempfile.TemporaryDirectory() as d:
         run["templates_meta"][0]["channel_order"].startswith("by name (explicit")
         and len(run["templates_meta"][0]["md5"]) == 32
     )
-    assert set(run["code_md5"]) == {"microstate_plot.py", "erp_plot.py"}
+    assert set(run["code_md5"]) == {"microstate.py", "erp.py"}
     assert "Infinity" not in Path(f"{out}_run.json").read_text(encoding="utf8")
 
     # 2. templates named by channel are aligned by name; the result is identical

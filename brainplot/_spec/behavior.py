@@ -22,9 +22,9 @@ import numpy as np
 import pandas as pd
 from scipy import optimize, stats as sp_stats
 
-from brain_adapters import aggregate_behavior_table
-from brain_style import IdentityRegistry, ink
-from standalone_runner import resolve_path, run_standalone_cli, run_standalone_plot
+from brainplot._readers.tabular import aggregate_behavior_table
+from brainplot._preset_style import IdentityRegistry, ink
+from brainplot._spec.standalone import resolve_path, run_standalone_cli, run_standalone_plot
 
 
 def _ordered_levels(values, explicit: list[str] | None = None) -> list[str]:
@@ -902,7 +902,7 @@ def plot_behavior(spec: dict, base_dir: Path | None = None) -> dict:
 
     if kind == "behavior_heatmap":
         all_cols = list(dict.fromkeys([*spec["row_cols"], *(spec.get("col_cols") or [])]))
-        from brain_adapters import load_subject_wide_table
+        from brainplot._readers.tabular import load_subject_wide_table
 
         df, prov = load_subject_wide_table(
             data_path,
@@ -912,7 +912,7 @@ def plot_behavior(spec: dict, base_dir: Path | None = None) -> dict:
         )
     elif kind == "behavior_corr":
         need_cols = [spec["x"], spec["y"]] + ([spec["group_col"]] if spec.get("group_col") else [])
-        from brain_adapters import load_subject_wide_table
+        from brainplot._readers.tabular import load_subject_wide_table
 
         df, prov = load_subject_wide_table(
             data_path,

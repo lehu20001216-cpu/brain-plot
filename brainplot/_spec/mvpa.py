@@ -8,15 +8,13 @@ generalization matrices (``kind: "generalization"``), or side-by-side panels
 """
 
 from pathlib import Path
-import sys
 
 import matplotlib
 
 matplotlib.use("Agg")
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import standalone_runner
+from brainplot._spec import standalone as standalone_runner
 from brainplot._render.decoding import plot_mvpa_generalization, plot_mvpa_timecourse
 
 

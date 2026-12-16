@@ -68,7 +68,7 @@ jobs:
           python -m pip install --no-deps "$RUNNER_TEMP"/wheels/*.whl
           cd "$RUNNER_TEMP"
           python "$GITHUB_WORKSPACE/brain-plot/test/test_brainplot_api.py"
-      - run: python brain-plot/erp_plot.py inspect examples/demo_data
+      - run: brainplot inspect examples/demo_data
   synthetic-regressions:
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -13,9 +13,7 @@ without manual conversion or recomputation::
 
 from __future__ import annotations
 
-import importlib.util
 import re
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -27,8 +25,21 @@ from ._readers.besa import read_besa
 from ._readers.cartool import read_cartool
 from ._readers.eeglab import read_eeglab
 from ._readers.fieldtrip import read_fieldtrip, sniff_fieldtrip_mat
-from ._readers.schema import AnalysisBundle, ElectrodeMontage, PhysicalUnits, Provenance
-from ._readers.validation import IngestionValidationError
+from ._readers.schema import (
+    AnalysisBundle,
+    ElectrodeMontage,
+    PhysicalUnits,
+    Provenance,
+    convert_voltage,
+    make_source_list,
+)
+from ._readers.validation import (
+    IngestionValidationError,
+    validate_channel_names,
+    validate_finite,
+    validate_sfreq,
+    validate_time_axis,
+)
 
 __all__ = [
     "AnalysisBundle",
@@ -44,6 +55,8 @@ __all__ = [
     "read_cartool",
     "read_eeglab",
     "read_fieldtrip",
+    "read_mne",
+    "read_tabular",
 ]
 
 
@@ -104,26 +117,13 @@ def _recommendations_for(artifact_type: str) -> tuple[list[str], list[str]]:
 
 
 def _delegate_legacy_inspect(p: Path) -> InspectionReport:
-    """Lazily delegate non-multi-software formats to ``brain-plot/brain_adapters.py``."""
-    scripts_dir = Path(__file__).resolve().parents[1] / "brain-plot"
-    adapter_path = scripts_dir / "brain_adapters.py"
-    raw: dict[str, Any] = {"path": str(p), "detected_kind": "unknown", "recommended_modules": []}
-    if adapter_path.is_file():
-        added = False
-        if str(scripts_dir) not in sys.path:
-            sys.path.insert(0, str(scripts_dir))
-            added = True
-        try:
-            spec = importlib.util.spec_from_file_location("_brainplot_legacy_adapters", adapter_path)
-            if spec and spec.loader:
-                mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(mod)
-                raw = mod.inspect_path(p)
-        except Exception as exc:
-            raw = {"path": str(p), "detected_kind": "unknown", "error": str(exc), "recommended_modules": []}
-        finally:
-            if added and str(scripts_dir) in sys.path:
-                sys.path.remove(str(scripts_dir))
+    """Delegate tabular, NPZ, and generic MNE formats to ``brainplot._readers.tabular``."""
+    from ._readers import tabular
+
+    try:
+        raw: dict[str, Any] = tabular.inspect_path(p)
+    except Exception as exc:
+        raw = {"path": str(p), "detected_kind": "unknown", "error": str(exc), "recommended_modules": []}
 
     kind = str(raw.get("detected_kind", "unknown"))
     suf = p.suffix.lower() if p.is_file() else ""
@@ -468,6 +468,300 @@ def inspect_path(path: str | Path) -> InspectionReport:
     return _inspect_directory(p)
 
 
+def _extract_mne_montage(info: Any, ch_names: list[str]) -> ElectrodeMontage | None:
+    """Build an ElectrodeMontage from an MNE Info if all channels have finite non-zero 3-D positions."""
+    try:
+        pos = np.array([ch["loc"][:3] for ch in info["chs"]], dtype=np.float64)
+        if pos.shape == (len(ch_names), 3) and np.isfinite(pos).all() and np.any(np.abs(pos) > 0):
+            return ElectrodeMontage(ch_names=ch_names, positions=pos, coord_frame="head", coord_unit="m")
+    except Exception:
+        pass
+    return None
+
+
+def read_mne(path: str | Path, **kwargs: Any) -> AnalysisBundle:
+    """Load an MNE file (``*-ave.fif``, ``*-epo.fif``, ``*-tfr.h5``) into an :class:`AnalysisBundle`."""
+    import mne
+
+    p = Path(path)
+    if not p.exists():
+        raise FileNotFoundError(f"Path does not exist: {p}")
+    if p.is_dir():
+        candidates = sorted(p.glob("*-ave.fif")) + sorted(p.glob("*-epo.fif")) + sorted(p.glob("*-tfr.h5"))
+        if not candidates:
+            raise IngestionValidationError(f"{p}: no MNE (*-ave.fif, *-epo.fif, *-tfr.h5) files found in directory.")
+        p = candidates[0]
+
+    name_low = p.name.lower()
+    if name_low.endswith("-tfr.h5"):
+        from ._readers import tabular
+
+        try:
+            res = tabular.load_tfr_precomputed(p)
+        except Exception as exc:
+            raise IngestionValidationError(f"{p}: failed to read MNE TFR file: {exc}") from exc
+        arr = validate_finite(np.asarray(res["data"], dtype=np.float64), "tfr data", p)
+        ch_names = validate_channel_names(res["ch_names"], expected_count=arr.shape[0], path=p)
+        freqs = np.asarray(res["freqs"], dtype=np.float64)
+        times_ms = validate_time_axis(res["times_ms"], arr.shape[2], path=p)
+        sfreq = (
+            float(1000.0 / float(np.median(np.diff(times_ms))))
+            if times_ms.size >= 2 and float(np.median(np.diff(times_ms))) > 0
+            else None
+        )
+        return AnalysisBundle(
+            data=arr,
+            ch_names=ch_names,
+            times_ms=times_ms,
+            freqs_hz=freqs,
+            sfreq=sfreq,
+            units=PhysicalUnits(power_unit=str(res["label"])),
+            provenance=Provenance(
+                source_software="mne",
+                artifact_type="tfr",
+                source_files=make_source_list(p),
+                recomputed=False,
+                original_shape=tuple(arr.shape),
+            ),
+            aux={"measure": str(res["measure"]), "label": str(res["label"])},
+        )
+
+    if name_low.endswith("-ave.fif") or (p.suffix.lower() == ".fif" and not name_low.endswith("-epo.fif")):
+        try:
+            evokeds = mne.read_evokeds(p, verbose="error")
+        except Exception as exc:
+            if name_low.endswith("-ave.fif"):
+                raise IngestionValidationError(f"{p}: failed to read MNE evoked file: {exc}") from exc
+            evokeds = None
+        if evokeds is not None:
+            if not evokeds:
+                raise IngestionValidationError(f"{p}: MNE evoked file contains no Evoked objects.")
+            ev0 = evokeds[0]
+            ch_names = validate_channel_names(ev0.ch_names, expected_count=ev0.data.shape[0], path=p)
+            sfreq = validate_sfreq(ev0.info["sfreq"], p)
+            times_ms = validate_time_axis(
+                np.asarray(ev0.times, dtype=np.float64) * 1000.0, ev0.data.shape[1], sfreq=sfreq, path=p
+            )
+            data_uv, tr = convert_voltage(ev0.data, "V", "uV")
+            validate_finite(data_uv, "evoked waveforms", p)
+            transforms = [tr] if tr else []
+            conditions: dict[str, np.ndarray] | None = None
+            if len(evokeds) > 1:
+                conditions = {}
+                for idx, ev in enumerate(evokeds):
+                    key = str(ev.comment or f"condition_{idx + 1}")
+                    if key in conditions:
+                        key = f"{key}_{idx + 1}"
+                    arr_c, _ = convert_voltage(ev.data, "V", "uV")
+                    validate_finite(arr_c, f"evoked condition {key!r}", p)
+                    conditions[key] = arr_c
+            return AnalysisBundle(
+                data=data_uv,
+                ch_names=ch_names,
+                times_ms=times_ms,
+                sfreq=sfreq,
+                units=PhysicalUnits(voltage_unit="uV", time_unit="ms"),
+                montage=_extract_mne_montage(ev0.info, ch_names),
+                conditions=conditions,
+                provenance=Provenance(
+                    source_software="mne",
+                    artifact_type="waveforms",
+                    source_files=make_source_list(p),
+                    transforms=transforms,
+                    recomputed=False,
+                    original_shape=tuple(ev0.data.shape),
+                ),
+                aux={"comment": str(ev0.comment), "nave": int(ev0.nave)},
+            )
+
+    if name_low.endswith("-epo.fif") or p.suffix.lower() == ".fif":
+        try:
+            epochs = mne.read_epochs(p, preload=True, verbose="error")
+        except Exception as exc:
+            raise IngestionValidationError(f"{p}: failed to read MNE epochs file: {exc}") from exc
+        raw_data = epochs.get_data(copy=True)
+        if raw_data.ndim != 3 or raw_data.shape[0] == 0:
+            raise IngestionValidationError(f"{p}: MNE epochs data must be non-empty 3-D, got {raw_data.shape}.")
+        ch_names = validate_channel_names(epochs.ch_names, expected_count=raw_data.shape[1], path=p)
+        sfreq = validate_sfreq(epochs.info["sfreq"], p)
+        times_ms = validate_time_axis(
+            np.asarray(epochs.times, dtype=np.float64) * 1000.0, raw_data.shape[2], sfreq=sfreq, path=p
+        )
+        data_uv, tr = convert_voltage(raw_data, "V", "uV")
+        validate_finite(data_uv, "epochs data", p)
+        transforms = [tr] if tr else []
+        return AnalysisBundle(
+            data=data_uv,
+            ch_names=ch_names,
+            times_ms=times_ms,
+            sfreq=sfreq,
+            units=PhysicalUnits(voltage_unit="uV", time_unit="ms"),
+            montage=_extract_mne_montage(epochs.info, ch_names),
+            provenance=Provenance(
+                source_software="mne",
+                artifact_type="epochs",
+                source_files=make_source_list(p),
+                transforms=transforms,
+                recomputed=False,
+                original_shape=tuple(raw_data.shape),
+            ),
+            aux={"event_id": dict(epochs.event_id)},
+        )
+
+    raise IngestionValidationError(
+        f"{p}: unsupported MNE file {p.name!r}. Supported MNE formats: '*-ave.fif', '*-epo.fif', '*-tfr.h5'."
+    )
+
+
+def read_tabular(
+    path: str | Path, *, sheet: str | int | None = 0, time_unit: str | None = None, **kwargs: Any
+) -> AnalysisBundle:
+    """Load a standard tabular file (``.csv``, ``.tsv``, ``.xlsx``, ``.xls``) into an :class:`AnalysisBundle`."""
+    import pandas as pd
+
+    from ._readers import tabular
+
+    p = Path(path)
+    if not p.exists():
+        raise FileNotFoundError(f"Path does not exist: {p}")
+    try:
+        df = tabular.load_stats_table(p, sheet=sheet)
+    except Exception as exc:
+        raise IngestionValidationError(f"{p}: failed to read tabular file: {exc}") from exc
+
+    cols = [str(c) for c in df.columns]
+    low_map = {c.strip().lower(): c for c in cols}
+    time_col = next((low_map[k] for k in ("time_ms", "time_s", "time", "latency_ms", "latency") if k in low_map), None)
+    val_col = next((low_map[k] for k in ("value", "amplitude", "amp", "voltage", "erp") if k in low_map), None)
+    ch_col = next((low_map[k] for k in ("channel", "ch", "electrode", "roi", "sensor") if k in low_map), None)
+    cond_col = next((low_map[k] for k in ("condition", "cond", "task") if k in low_map), None)
+
+    def _to_ms(raw_times: np.ndarray, col_name: str) -> tuple[np.ndarray, list[str]]:
+        t_low = col_name.strip().lower()
+        unit = time_unit.strip().lower() if time_unit is not None else ("s" if t_low.endswith(("_s", "_sec")) else "ms")
+        if unit in ("s", "sec", "secs", "second", "seconds"):
+            return raw_times * 1000.0, ["time_unit:s->ms(*1000)"]
+        return raw_times, []
+
+    # Case 1: Tidy ERP table (time + value columns)
+    if time_col is not None and val_col is not None:
+        try:
+            t_num = pd.to_numeric(df[time_col], errors="raise").to_numpy(dtype=np.float64)
+            v_num = pd.to_numeric(df[val_col], errors="raise").to_numpy(dtype=np.float64)
+        except Exception as exc:
+            raise IngestionValidationError(f"{p}: non-numeric values in {time_col!r}/{val_col!r}: {exc}") from exc
+        validate_finite(t_num, f"column {time_col!r}", p)
+        validate_finite(v_num, f"column {val_col!r}", p)
+
+        work = df.copy()
+        work[time_col] = t_num
+        work[val_col] = v_num
+        if ch_col is None:
+            ch_col = "__channel__"
+            work[ch_col] = "ROI"
+        if work[ch_col].isna().any():
+            raise IngestionValidationError(f"{p}: missing channel labels in column {ch_col!r}.")
+
+        uniq_t_raw = np.sort(np.unique(t_num))
+        times_ms, transforms = _to_ms(uniq_t_raw, time_col)
+        times_ms = validate_time_axis(times_ms, uniq_t_raw.size, path=p)
+        channels = validate_channel_names(list(dict.fromkeys(work[ch_col].astype(str))), path=p)
+        sfreq = (
+            float(1000.0 / float(np.median(np.diff(times_ms))))
+            if times_ms.size >= 2 and float(np.median(np.diff(times_ms))) > 0
+            else None
+        )
+
+        def _pivot_wave(sub: pd.DataFrame) -> np.ndarray:
+            piv = sub.pivot_table(index=ch_col, columns=time_col, values=val_col, aggfunc="mean")
+            piv = piv.reindex(index=channels, columns=uniq_t_raw)
+            arr = piv.to_numpy(dtype=np.float64)
+            validate_finite(arr, "pivoted ERP table", p)
+            return arr
+
+        conditions: dict[str, np.ndarray] | None = None
+        if cond_col is not None and work[cond_col].nunique(dropna=True) > 1:
+            conditions = {}
+            for cond_name, sub in work.groupby(cond_col, sort=False):
+                conditions[str(cond_name)] = _pivot_wave(sub)
+            primary = next(iter(conditions.values()))
+        else:
+            primary = _pivot_wave(work)
+
+        return AnalysisBundle(
+            data=primary,
+            ch_names=channels,
+            times_ms=times_ms,
+            sfreq=sfreq,
+            units=PhysicalUnits(voltage_unit="uV", time_unit="ms"),
+            conditions=conditions,
+            provenance=Provenance(
+                source_software="tabular",
+                artifact_type="waveforms",
+                source_files=make_source_list(p),
+                transforms=transforms,
+                recomputed=False,
+                original_shape=tuple(df.shape),
+            ),
+            aux={"dataframe": df, "table_layout": "tidy_erp"},
+        )
+
+    # Case 2: Wide ERP / time-series table (time column + numeric channel columns)
+    if time_col is not None:
+        ch_cols = [c for c in cols if c != time_col and pd.api.types.is_numeric_dtype(df[c])]
+        if ch_cols:
+            try:
+                t_raw = pd.to_numeric(df[time_col], errors="raise").to_numpy(dtype=np.float64)
+            except Exception as exc:
+                raise IngestionValidationError(f"{p}: non-numeric time column {time_col!r}: {exc}") from exc
+            validate_finite(t_raw, f"column {time_col!r}", p)
+            times_ms, transforms = _to_ms(t_raw, time_col)
+            times_ms = validate_time_axis(times_ms, t_raw.size, path=p)
+            ch_names = validate_channel_names(ch_cols, path=p)
+            arr = df[ch_cols].to_numpy(dtype=np.float64).T
+            validate_finite(arr, "wide ERP table", p)
+            sfreq = (
+                float(1000.0 / float(np.median(np.diff(times_ms))))
+                if times_ms.size >= 2 and float(np.median(np.diff(times_ms))) > 0
+                else None
+            )
+            return AnalysisBundle(
+                data=arr,
+                ch_names=ch_names,
+                times_ms=times_ms,
+                sfreq=sfreq,
+                units=PhysicalUnits(voltage_unit="uV", time_unit="ms"),
+                provenance=Provenance(
+                    source_software="tabular",
+                    artifact_type="waveforms",
+                    source_files=make_source_list(p),
+                    transforms=transforms,
+                    recomputed=False,
+                    original_shape=tuple(df.shape),
+                ),
+                aux={"dataframe": df, "table_layout": "wide_erp"},
+            )
+
+    # Case 3: Generic numeric/statistical table
+    num_cols = [c for c in cols if pd.api.types.is_numeric_dtype(df[c])]
+    if not num_cols:
+        raise IngestionValidationError(f"{p}: tabular file contains no numeric columns to load.")
+    arr = df[num_cols].to_numpy(dtype=np.float64)
+    validate_finite(arr, "tabular numeric columns", p)
+    return AnalysisBundle(
+        data=arr,
+        ch_names=validate_channel_names(num_cols, path=p),
+        provenance=Provenance(
+            source_software="tabular",
+            artifact_type="table",
+            source_files=make_source_list(p),
+            recomputed=False,
+            original_shape=tuple(df.shape),
+        ),
+        aux={"dataframe": df, "columns": cols, "table_layout": "generic"},
+    )
+
+
 def load_analysis(
     path: str | Path,
     *,
@@ -477,7 +771,7 @@ def load_analysis(
     fdt_path: str | Path | None = None,
     **kwargs: Any,
 ) -> AnalysisBundle:
-    """Load an external analysis output (Cartool, FieldTrip, EEGLAB, or BESA) into an :class:`AnalysisBundle`."""
+    """Load an external analysis output (Cartool, FieldTrip, EEGLAB, BESA, MNE, or tabular) into an :class:`AnalysisBundle`."""
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(f"Path does not exist: {p}")
@@ -499,10 +793,14 @@ def load_analysis(
         return read_eeglab(p, fdt_path=fdt_path, **kwargs)
     if resolved_sw == "besa":
         return read_besa(p, coords_path=coords_path, **kwargs)
+    if resolved_sw == "mne":
+        return read_mne(p, **kwargs)
+    if resolved_sw == "tabular":
+        return read_tabular(p, **kwargs)
 
     raise IngestionValidationError(
         f"{p}: unsupported or unrecognized software {resolved_sw!r}. "
-        "Supported universal readers: 'cartool', 'fieldtrip', 'eeglab', 'besa'."
+        "Supported universal readers: 'cartool', 'fieldtrip', 'eeglab', 'besa', 'mne', 'tabular'."
     )
 
 
@@ -795,5 +1093,18 @@ def plot_loaded(
         ax.set_aspect("equal")
         ax.set_title(f"{bundle.software.upper()} Electrode Montage ({len(bundle.ch_names)} ch)")
         return _apply_ppt_sizing(Display(fig, ax, kind="montage"), ppt)
+
+    if art == "table":
+        import matplotlib.pyplot as plt
+
+        arr = np.asarray(bundle.data, dtype=np.float64)
+        means = np.mean(arr, axis=0)
+        fig, ax = plt.subplots(figsize=kwargs.pop("figsize", (5.2, 3.0)), dpi=150, layout="constrained")
+        ax.bar(bundle.ch_names, means, color="#0072B2", edgecolor="#171b21", linewidth=0.6)
+        ax.set_ylabel("Mean value")
+        ax.set_title(kwargs.pop("title", "Tabular Summary"))
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        return _apply_ppt_sizing(Display(fig, ax, kind="table"), ppt)
 
     raise IngestionValidationError(f"Unsupported artifact_type {art!r} in plot_loaded().")

@@ -1,6 +1,6 @@
 """Time-frequency module for brain-plot (rules TF1…, docs/rules.md; agent guide references/tfr.md).
 
-    python tfr_plot.py plot <spec.json>
+    brainplot tfr <spec.json>
 
 Per-subject time-frequency averages of single-trial epochs -> group grand average -> one figure per group,
 panels = conditions in a grid, ROI-mean TF maps, with optional windows and topomap rows.
@@ -19,9 +19,9 @@ from matplotlib.patches import Rectangle
 import mne
 import numpy as np
 
-import erp_plot as ep
-import export_utils
-import provenance
+import brainplot._spec.erp as ep
+from brainplot import _export as export_utils
+from brainplot import _provenance as provenance
 from brainplot._house import TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO
 from brainplot._render.spectral import draw_tfr_mask_outline, draw_tfr_mesh
 from brainplot._render.topomap import draw_topomap
@@ -311,7 +311,7 @@ def load_and_compute(spec):
             stamp = json.dumps(ep.file_stamp(f))
             cached = None
             if cfile.exists():
-                with np.load(cfile) as z:
+                with np.load(cfile, allow_pickle=False) as z:
                     if (
                         "stamp" in z
                         and "contract" in z
@@ -904,8 +904,8 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     args = sys.argv[1:]
     if not args or args[0] in ("-h", "--help"):
-        print("usage: python tfr_plot.py plot <spec.json>")
+        print("usage: brainplot tfr <spec.json>")
         sys.exit(0 if args else 2)
     if len(args) != 2 or args[0] != "plot":
-        ep.die("usage: python tfr_plot.py plot <spec.json>")
+        ep.die("usage: brainplot tfr <spec.json>")
     plot(ep.read_spec(args[1]))

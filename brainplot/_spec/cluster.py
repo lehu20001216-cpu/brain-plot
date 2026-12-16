@@ -1,6 +1,6 @@
 """Cluster-permutation result module for brain-plot (agent guide references/cluster.md).
 
-    python cluster_plot.py plot <spec.json>
+    brainplot cluster <spec.json>
 
 Reads a saved MNE spatio-temporal cluster run and draws one figure per test: a channel × time raster of the test
 statistic (only significant samples coloured by default) on the left, the µV-difference topomaps in a 2-column grid
@@ -25,8 +25,8 @@ import mne
 import numpy as np
 from scipy import stats
 
-import erp_plot as ep
-import export_utils
+import brainplot._spec.erp as ep
+from brainplot import _export as export_utils
 from brainplot._house import CLUSTER_CMAP
 from brainplot._inputs import uniform_centers
 from brainplot._render.spectral import draw_cluster_raster as draw_raster
@@ -275,8 +275,8 @@ def read_run(spec):
         tmeta = json.loads((folder / "test_metadata.json").read_text(encoding="utf8"))
         if tmeta.get("statistic") not in ("t", "F"):
             ep.die(f"test {slug}: test_metadata statistic must be 't' or 'F' (got {tmeta.get('statistic')!r})")
-        stat = np.load(folder / "observed_statistic.npy")
-        raw_mask = np.load(folder / "significant_cluster_union_mask.npy")
+        stat = np.load(folder / "observed_statistic.npy", allow_pickle=False)
+        raw_mask = np.load(folder / "significant_cluster_union_mask.npy", allow_pickle=False)
         if stat.shape != (n_t, n_ch) or raw_mask.shape != (n_t, n_ch):
             ep.die(
                 f"test {slug}: observed_statistic {stat.shape} and mask {raw_mask.shape} must both be "
@@ -288,7 +288,7 @@ def read_run(spec):
         cluster_masks = {}
         cm_path = folder / "cluster_masks.npz"
         if cm_path.exists():
-            with np.load(cm_path) as cm_npz:
+            with np.load(cm_path, allow_pickle=False) as cm_npz:
                 for k_cm in cm_npz.files:
                     arr_cm = cm_npz[k_cm]
                     if arr_cm.shape != (n_t, n_ch):
@@ -1336,5 +1336,5 @@ def plot_waves(spec, run, tests, info, sphere, chans, skipped, evoked_cache=None
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     if len(sys.argv) < 3 or sys.argv[1] != "plot":
-        ep.die("usage: python cluster_plot.py plot <spec.json>")
+        ep.die("usage: brainplot cluster <spec.json>")
     plot(ep.read_spec(sys.argv[2]))

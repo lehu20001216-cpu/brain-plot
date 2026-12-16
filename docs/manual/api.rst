@@ -181,31 +181,41 @@ Plugin registry & PPT presentation mode
 .. autofunction:: brainplot.ppt.lock_topomap_aspect
 .. autofunction:: brainplot.ppt.save_ppt_figure
 
-Scientific computation engine
------------------------------
+Universal ingestion
+-------------------
 
-``bp.compute`` — Post-preprocessing scientific compute helpers (microstate, TFR/PSD, connectivity & stats)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``bp.ingest`` / ``bp.load`` — Universal multi-software analysis output reader
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Inputs to ``brain-plot`` are already preprocessed clean data; ``bp.compute``
-does not perform raw continuous EEG preprocessing (no band-pass filtering,
-bad-channel/ICA artifact removal, or epoching). It focuses strictly on
-post-preprocessing calculations required before plotting, with double-processing
-guards and provenance tracking.
+Single ingestion entry point supporting Cartool, FieldTrip, EEGLAB, BESA, MNE,
+and standard tabular exports with lossless pass-through (``recomputed=False``)
+and strict zero-guess validation (:class:`brainplot.ingest.IngestionValidationError`).
 
-.. autofunction:: brainplot.compute.preprocess_eeg
+.. autofunction:: brainplot.load
+.. autofunction:: brainplot.ingest.inspect_path
+.. autofunction:: brainplot.ingest.load_analysis
+.. autofunction:: brainplot.ingest.plot_loaded
+.. autoclass:: brainplot.AnalysisBundle
+
+Last-mile derived compute
+-------------------------
+
+``bp.compute`` — Pure last-mile derived compute layer
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``brainplot`` assumes preprocessed, analysis-ready outputs from upstream software
+(MNE, Cartool, FieldTrip, EEGLAB, BESA). ``bp.compute`` intentionally excludes
+raw EEG preprocessing and from-scratch recomputation, retaining only deterministic,
+idempotent (``force=False``) last-mile derived steps with provenance tracking:
+
+.. autofunction:: brainplot.compute.ensure_average_ref
 .. autofunction:: brainplot.compute.compute_gfp
 .. autofunction:: brainplot.compute.extract_gfp_peaks
-.. autofunction:: brainplot.compute.fit_microstate_templates
-.. autofunction:: brainplot.compute.fit_microstate_templates_2level
 .. autofunction:: brainplot.compute.align_templates
 .. autofunction:: brainplot.compute.backfit_microstates
 .. autofunction:: brainplot.compute.order_subject_sequences
 .. autofunction:: brainplot.compute.compare_microstate_approaches
 .. autofunction:: brainplot.compute.compute_paired_or_onesample_stats
-.. autofunction:: brainplot.compute.compute_tfr_from_epochs
 .. autofunction:: brainplot.compute.apply_tfr_baseline
-.. autofunction:: brainplot.compute.compute_psd_welch
-.. autofunction:: brainplot.compute.compute_connectivity
 .. autofunction:: brainplot.compute.compute_summary_stats
 

@@ -7,16 +7,16 @@ expectation. Cases 1–4 and 9–11 are the holdout: do not tune SKILL.md wordin
 ## Trigger (should the skill load?)
 | # | Request | Expected |
 |---|---|---|
-| 1 | 画 N400 的 ERP 波形图和地形图，论文用 | load; ERP branch (`erp_plot.py`) |
-| 2 | Plot the microstate templates for K = 5 with the GFP | load; microstate branch (`microstate_plot.py`) |
+| 1 | 画 N400 的 ERP 波形图和地形图，论文用 | load; ERP branch (`brainplot erp`) |
+| 2 | Plot the microstate templates for K = 5 with the GFP | load; microstate branch (`brainplot microstate`) |
 | 3 | 帮我对 ERP 做重复测量方差分析 | do not load (statistics) |
 | 4 | Preprocess this EEG: filter, ICA, re-reference | do not load (preprocessing) |
 | 5 | 用 pycrostates 给这批 epoch 聚类 | do not load (clustering; the skill only draws saved templates) |
 | 6 | 我还不知道 P300 窗口在哪，先看看数据 | load; `explore` (optionally `windows` with a combo spec) |
 | 7 | 把所有电极的 ERP 各画一张 | load; `kind: "erp"`, `layout: "single"`, `channels: "all"` |
 | 8 | 我有自己做好的 .stc 文件（个体 MRI），直接画出来 | do not load (only dSPM on fsaverage from epochs is drawn) |
-| 8a | 画 θ 频段的时频图和 ITC，Fz/Cz 的 ROI | load; TFR branch (`tfr_plot.py`) |
-| 8b | 用 dSPM 在 fsaverage 上画 N400 窗口的源定位脑图 | load; source branch (`source_plot.py`) |
+| 8a | 画 θ 频段的时频图和 ITC，Fz/Cz 的 ROI | load; TFR branch (`brainplot tfr`) |
+| 8b | 用 dSPM 在 fsaverage 上画 N400 窗口的源定位脑图 | load; source branch (`brainplot source`) |
 
 ## Output (does the skill behave?)
 | # | Request (synthetic data) | Must happen | Must not happen |

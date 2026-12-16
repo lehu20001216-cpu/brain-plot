@@ -16,14 +16,15 @@ import tempfile
 
 def render(tree, dest):
     dest.mkdir(parents=True, exist_ok=True)
+    sys.path.insert(0, str(tree))
     sys.path.insert(0, str(tree / "brain-plot" / "test"))
     from test_tfr import make_synthetic_dataset
     from test_cluster import make_synthetic_run, T01, T03
-    import erp_plot as ep
-    import microstate_plot as ms
-    import tfr_plot as tf
-    import cluster_plot as cl
-    import brain_plot as comp
+    import brainplot._spec.erp as ep
+    import brainplot._spec.microstate as ms
+    import brainplot._spec.tfr as tf
+    import brainplot._spec.cluster as cl
+    import brainplot._spec.compose as comp
     import mne
     import numpy as np
     import pandas as pd

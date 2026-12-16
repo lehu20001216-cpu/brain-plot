@@ -15,9 +15,9 @@ matplotlib.use("Agg")
 import numpy as np
 from scipy import stats as sp_stats
 
-from brain_adapters import load_stats_table
-from brain_style import IdentityRegistry
-from standalone_runner import resolve_path, run_standalone_cli, run_standalone_plot
+from brainplot._readers.tabular import load_stats_table
+from brainplot._preset_style import IdentityRegistry
+from brainplot._spec.standalone import resolve_path, run_standalone_cli, run_standalone_plot
 
 
 def format_p_value(pv: float) -> str | None:

@@ -4,6 +4,24 @@ Quickstart
 Install from the repository root with ``python -m pip install -e .`` using the
 same environment as your notebook kernel.
 
+3-line universal researcher workflow
+------------------------------------
+
+Load analysis outputs from Cartool, FieldTrip, EEGLAB, BESA, MNE, or tidy
+tables through the single universal ingestion entry point (:func:`brainplot.load`
+/ :func:`brainplot.ingest`), optionally run idempotent last-mile derived
+compute (:mod:`brainplot.compute`), and plot directly:
+
+.. code-block:: python
+
+   import brainplot as bp
+
+   bundle = bp.load("path/to/cartool_or_fieldtrip_or_eeglab_or_besa_or_mne_or_csv")
+   # Optional last-mile compute (idempotent with provenance):
+   # templates = bp.load("path/to/templates.eph")
+   # res = bp.compute.backfit_microstates(bundle.waveforms, templates.data, sfreq=bundle.sfreq)
+   bp.plot(bundle).save("figure.png", dpi=600)
+
 Polymorphic ``bp.plot()`` and domain namespaces
 -----------------------------------------------
 

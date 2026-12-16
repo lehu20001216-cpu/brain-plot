@@ -1,9 +1,9 @@
 """Publication ERP figures (waveforms + scalp topographies) from per-subject MNE files.
 
-    python erp_plot.py inspect <data_dir>      # facts the agent needs before the interview
-    python erp_plot.py windows <spec.json>     # candidate windows from the waveform collapsed over groups and conditions
-    python erp_plot.py plot    <spec.json>     # one figure per component: .png/.svg + _caption.md + _run.json
-    python erp_plot.py explore <spec.json>     # overview before windows are known
+    brainplot erp inspect <data_dir>      # facts the agent needs before the interview
+    brainplot erp windows <spec.json>     # candidate windows from the waveform collapsed over groups and conditions
+    brainplot erp plot    <spec.json>     # one figure per component: .png/.svg + _caption.md + _run.json
+    brainplot erp explore <spec.json>     # overview before windows are known
 
 <data_dir> holds one *-epo.fif, *-ave.fif or epoched EEGLAB *.set per subject; sub-folders are groups. The subject ID is the file
 name up to the first "_", "-" or "." (BIDS: sub-01_… → sub-01). Input must be preprocessed EEG potentials (no bad channels left, one common
@@ -20,10 +20,10 @@ import re
 import shutil
 import sys
 import zipfile
-import export_utils
-import provenance
-import safe_query
-import topo_uncertainty
+from brainplot import _export as export_utils
+from brainplot import _provenance as provenance
+from brainplot import _safe_query as safe_query
+from brainplot._spec import topo_uncertainty
 from pathlib import Path
 
 import matplotlib
@@ -38,10 +38,6 @@ from matplotlib.gridspec import GridSpec
 from scipy.ndimage import maximum_filter1d, minimum_filter1d
 from scipy.signal import find_peaks, peak_prominences, peak_widths
 
-# Keep the original CLI usable directly from an uninstalled checkout.
-_checkout = Path(__file__).resolve().parent.parent
-if (_checkout / "brainplot" / "_slide_helpers.py").is_file() and str(_checkout) not in sys.path:
-    sys.path.insert(0, str(_checkout))
 
 from brainplot import _slide_helpers
 from brainplot._color import CVD, cielab_from_linear as cielab, ink as ink, linear_rgb
@@ -3412,7 +3408,7 @@ def explore(spec):
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     _USAGE = (
-        "Usage: python erp_plot.py <inspect|windows|plot|explore> <path>\n"
+        "Usage: brainplot erp <inspect|windows|plot|explore> <path>\n"
         "  inspect <data_dir>   Inspect subject files and channel/time metadata\n"
         "  windows <spec.json>  Find candidate component windows\n"
         "  plot    <spec.json>  Render publication ERP / topography figures\n"

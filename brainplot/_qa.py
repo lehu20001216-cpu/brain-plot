@@ -8,7 +8,7 @@ import re
 import textwrap
 import matplotlib.transforms as mtransforms
 
-from brain_style import audit_palette, get_preset, MM
+from brainplot._preset_style import audit_palette, get_preset, MM
 
 
 @dataclass

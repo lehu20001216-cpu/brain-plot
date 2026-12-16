@@ -1,6 +1,6 @@
 """Standalone spec-driven Power Spectral Density (PSD) plotter for brain-plot.
 
-    python psd_plot.py plot <spec.json>
+    brainplot psd <spec.json>
 
 Accepts precomputed PSD arrays from ``.npz`` (keys: ``freqs``, ``psd``, optional
 ``sem``, ``labels``, ``band_values``, ``band_labels``, ``ch_names``, ``montage``)
@@ -8,15 +8,13 @@ or ``.csv`` (first column ``freq_hz``/``freqs``, remaining columns PSD curves).
 """
 
 from pathlib import Path
-import sys
 
 import matplotlib
 
 matplotlib.use("Agg")
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import standalone_runner
+from brainplot._spec import standalone as standalone_runner
 from brainplot._render.spectral import DEFAULT_PSD_BANDS, plot_psd, plot_psd_topomap
 
 
@@ -165,4 +163,4 @@ plot = plot_psd_spec
 
 
 if __name__ == "__main__":
-    raise SystemExit(standalone_runner.run_standalone_cli("psd_plot.py", plot_psd_spec))
+    raise SystemExit(standalone_runner.run_standalone_cli("brainplot psd", plot_psd_spec))

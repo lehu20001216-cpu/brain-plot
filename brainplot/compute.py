@@ -1,15 +1,23 @@
-"""Post-preprocessing scientific computation engine for ``brainplot``.
+"""Last-Mile Derived Compute engine for ``brainplot``.
 
-Inputs to ``brain-plot`` are assumed to be already preprocessed clean data —
-this module intentionally does **not** perform raw continuous EEG preprocessing
-(no band-pass filtering, bad-channel/ICA artifact removal, or epoching).
-Instead, it focuses strictly on deterministic, NumPy/SciPy/MNE-based
-post-preprocessing calculations required before plotting: guarded
-average-reference/baseline checks with provenance, Cartool/Koenig/MNE-style
-microstate clustering, template alignment, Cartool full-time-point backfitting
-(Besag temporal smoothing & short-segment elimination, GEV/share/coverage/
-duration/occurrence), cross-subject aggregation, TFR/PSD, connectivity, and
-statistical testing helpers that connect directly to ``brainplot`` renderers.
+``brainplot`` is a publication-ready visualization and last-mile derived
+computation layer — it intentionally does **not** perform raw continuous EEG
+preprocessing (no filtering, bad-channel/ICA artifact removal, or epoching)
+and does **not** duplicate upstream software analyses (no from-scratch TFR
+transforms, Welch PSD estimation, connectivity estimation, or microstate
+template clustering).
+
+Instead, this module provides deterministic, idempotent (``force=False``)
+last-mile computations with provenance tracking:
+
+* Reference / unit / polarity alignment (:func:`ensure_average_ref`, :func:`align_templates`)
+* Global Field Power & peak localization (:func:`compute_gfp`, :func:`extract_gfp_peaks`)
+* Cartool full-time-point microstate backfitting with Besag window smoothing
+  and shortest-first segment merging (:func:`backfit_microstates`,
+  :func:`order_subject_sequences`, :func:`compare_microstate_approaches`)
+* Time-frequency baseline normalization (:func:`apply_tfr_baseline`)
+* Pre-plot statistical testing & group summary stats
+  (:func:`compute_paired_or_onesample_stats`, :func:`compute_summary_stats`)
 """
 
 from __future__ import annotations
@@ -34,11 +42,6 @@ def _is_mne_evoked(obj: Any) -> bool:
 def _is_mne_epochs(obj: Any) -> bool:
     mod = (type(obj).__module__ or "").split(".", 1)[0]
     return mod == "mne" and "Epochs" in type(obj).__name__
-
-
-def _is_mne_raw(obj: Any) -> bool:
-    mod = (type(obj).__module__ or "").split(".", 1)[0]
-    return mod == "mne" and "Raw" in type(obj).__name__
 
 
 def _unit_average_ref(maps: np.ndarray) -> np.ndarray:
@@ -89,18 +92,14 @@ def _is_zero_mean_across_channels(arr: np.ndarray, *, tol: float = 1e-12) -> boo
     return max_mean <= tol * scale
 
 
-def preprocess_eeg(
+def ensure_average_ref(
     data: Any,
-    sfreq: float | None = None,
     *,
-    average_ref: bool = True,
-    baseline: tuple[float | None, float | None] | None = None,
-    times: np.ndarray | Sequence[float] | None = None,
     force: bool = False,
     guard_double_process: bool = True,
     return_provenance: bool = False,
 ) -> Any:
-    """Apply average referencing and/or baseline subtraction with double-processing guards.
+    """Ensure zero-mean average reference across channels with an anti-double-processing guard.
 
     Supports ``mne.Evoked``, ``mne.BaseEpochs``, and 2-D ``(n_ch, n_times)`` or
     3-D ``(n_subj, n_ch, n_times)`` NumPy arrays without mutating the input.
@@ -108,29 +107,19 @@ def preprocess_eeg(
     Parameters
     ----------
     data : mne.Evoked | mne.BaseEpochs | array-like
-        Input EEG data. MNE objects are copied before modification.
-    sfreq : float | None, optional
-        Sampling frequency in Hz (used to infer a 0-based time grid if ``baseline``
-        is requested on an array without explicit ``times``).
-    average_ref : bool, default True
-        Subtract the instantaneous mean across channels (zero-mean reference).
-    baseline : tuple[float | None, float | None] | None, optional
-        Baseline interval ``(tmin, tmax)`` in seconds to subtract from each channel.
-    times : array-like | None, optional
-        Time vector in seconds for array inputs when ``baseline`` is specified.
+        Preprocessed EEG data. MNE objects are copied before modification.
     force : bool, default False
-        If True, apply requested steps even when double-processing guards detect
-        that they were already applied.
+        If True, re-apply average referencing even when the input is already
+        zero-mean across channels.
     guard_double_process : bool, default True
-        If True (default), skip average referencing or baseline correction when
-        already applied to the input data (unless ``force=True``).
+        If True (default), skip referencing when already applied (unless ``force=True``).
     return_provenance : bool, default False
-        If True, return ``(preprocessed_data, provenance_dict)``.
+        If True, return ``(aligned_data, provenance_dict)``.
 
     Returns
     -------
     mne.Evoked | mne.BaseEpochs | np.ndarray | tuple[Any, dict[str, Any]]
-        Preprocessed copy of the input data (and provenance dict if requested).
+        Average-referenced copy of the input data (and provenance dict if requested).
     """
     steps: list[dict[str, Any]] = []
 
@@ -138,139 +127,73 @@ def preprocess_eeg(
         import mne
 
         inst = data.copy()
-        if average_ref:
-            eeg_picks = mne.pick_types(inst.info, eeg=True, exclude=[])
-            if len(eeg_picks) == 0:
-                eeg_picks = np.arange(len(inst.ch_names))
+        eeg_picks = mne.pick_types(inst.info, eeg=True, exclude=[])
+        if len(eeg_picks) == 0:
+            eeg_picks = np.arange(len(inst.ch_names))
+        if _is_mne_evoked(inst):
+            eeg_view = inst.data[eeg_picks]
+        else:
+            inst.load_data()
+            eeg_view = inst._data[:, eeg_picks, :]
+
+        has_custom_ref = bool(inst.info.get("custom_ref_applied"))
+        already_ref = has_custom_ref or _is_zero_mean_across_channels(eeg_view)
+        if guard_double_process and not force and already_ref:
+            steps.append(
+                {
+                    "step": "average_ref",
+                    "status": "skipped_already_applied",
+                    "params": {"force": bool(force)},
+                }
+            )
+        else:
             if _is_mne_evoked(inst):
-                eeg_view = inst.data[eeg_picks]
+                inst.data[eeg_picks] = inst.data[eeg_picks] - inst.data[eeg_picks].mean(axis=0, keepdims=True)
             else:
-                inst.load_data()
-                eeg_view = inst._data[:, eeg_picks, :]
-
-            has_custom_ref = bool(inst.info.get("custom_ref_applied"))
-            already_ref = has_custom_ref or _is_zero_mean_across_channels(eeg_view)
-            if guard_double_process and not force and already_ref:
-                steps.append(
-                    {
-                        "step": "average_ref",
-                        "status": "skipped_already_applied",
-                        "params": {"force": bool(force)},
-                    }
+                inst._data[:, eeg_picks, :] = inst._data[:, eeg_picks, :] - inst._data[:, eeg_picks, :].mean(
+                    axis=1, keepdims=True
                 )
-            else:
-                if _is_mne_evoked(inst):
-                    inst.data[eeg_picks] = inst.data[eeg_picks] - inst.data[eeg_picks].mean(axis=0, keepdims=True)
-                else:
-                    inst._data[:, eeg_picks, :] = inst._data[:, eeg_picks, :] - inst._data[:, eeg_picks, :].mean(
-                        axis=1, keepdims=True
-                    )
+            try:
+                with inst.info._unlock():
+                    inst.info["custom_ref_applied"] = 1
+            except Exception:
                 try:
-                    with inst.info._unlock():
-                        inst.info["custom_ref_applied"] = 1
+                    inst.info["custom_ref_applied"] = 1
                 except Exception:
-                    try:
-                        inst.info["custom_ref_applied"] = 1
-                    except Exception:
-                        pass
-                steps.append(
-                    {
-                        "step": "average_ref",
-                        "status": "applied",
-                        "params": {"force": bool(force)},
-                    }
-                )
-
-        if baseline is not None:
-            existing_bl = getattr(inst, "baseline", None)
-            if guard_double_process and not force and existing_bl is not None:
-                steps.append(
-                    {
-                        "step": "baseline",
-                        "status": "skipped_already_applied",
-                        "params": {
-                            "baseline": tuple(baseline),
-                            "existing_baseline": tuple(existing_bl)
-                            if isinstance(existing_bl, (tuple, list))
-                            else existing_bl,
-                            "force": bool(force),
-                        },
-                    }
-                )
-            else:
-                inst.apply_baseline(baseline, verbose=False)
-                steps.append(
-                    {
-                        "step": "baseline",
-                        "status": "applied",
-                        "params": {"baseline": tuple(baseline), "force": bool(force)},
-                    }
-                )
-
+                    pass
+            steps.append(
+                {
+                    "step": "average_ref",
+                    "status": "applied",
+                    "params": {"force": bool(force)},
+                }
+            )
         prov = {"steps": steps}
         return (inst, prov) if return_provenance else inst
 
     arr = np.asarray(data, dtype=float).copy()
     if arr.ndim not in (2, 3):
-        raise ValueError(f"preprocess_eeg expects 2-D (n_ch, n_times) or 3-D (n_subj, n_ch, n_times); got {arr.shape}.")
+        raise ValueError(
+            f"ensure_average_ref expects 2-D (n_ch, n_times) or 3-D (n_subj, n_ch, n_times); got {arr.shape}."
+        )
 
-    if average_ref:
-        if guard_double_process and not force and _is_zero_mean_across_channels(arr):
-            steps.append(
-                {
-                    "step": "average_ref",
-                    "status": "skipped_already_applied",
-                    "params": {"force": bool(force)},
-                }
-            )
-        else:
-            arr = arr - arr.mean(axis=-2, keepdims=True)
-            steps.append(
-                {
-                    "step": "average_ref",
-                    "status": "applied",
-                    "params": {"force": bool(force)},
-                }
-            )
-
-    if baseline is not None:
-        if len(baseline) != 2:
-            raise ValueError("baseline must be a (tmin, tmax) tuple in seconds.")
-        tmin, tmax = baseline
-        n_t = arr.shape[-1]
-        if times is not None:
-            t_arr = np.asarray(times, dtype=float)
-            if t_arr.ndim != 1 or t_arr.size != n_t:
-                raise ValueError(f"times length ({t_arr.size}) must match data time dimension ({n_t}).")
-        elif sfreq is not None and float(sfreq) > 0:
-            t_arr = np.arange(n_t, dtype=float) / float(sfreq)
-        else:
-            raise ValueError("baseline subtraction on array inputs requires times= (or sfreq=).")
-        lo = float(t_arr[0]) if tmin is None else float(tmin)
-        hi = float(t_arr[-1]) if tmax is None else float(tmax)
-        mask = (t_arr >= lo - 1e-12) & (t_arr <= hi + 1e-12)
-        if not np.any(mask):
-            raise ValueError(f"baseline window ({lo}, {hi}) contains no samples in times [{t_arr[0]}, {t_arr[-1]}].")
-        b_mean = arr[..., mask].mean(axis=-1, keepdims=True)
-        scale = float(np.max(np.abs(arr))) if arr.size else 0.0
-        already_bl = scale == 0.0 or float(np.max(np.abs(b_mean))) <= 1e-12 * scale
-        if guard_double_process and not force and already_bl:
-            steps.append(
-                {
-                    "step": "baseline",
-                    "status": "skipped_already_applied",
-                    "params": {"baseline": (tmin, tmax), "force": bool(force)},
-                }
-            )
-        else:
-            arr = arr - b_mean
-            steps.append(
-                {
-                    "step": "baseline",
-                    "status": "applied",
-                    "params": {"baseline": (tmin, tmax), "force": bool(force)},
-                }
-            )
+    if guard_double_process and not force and _is_zero_mean_across_channels(arr):
+        steps.append(
+            {
+                "step": "average_ref",
+                "status": "skipped_already_applied",
+                "params": {"force": bool(force)},
+            }
+        )
+    else:
+        arr = arr - arr.mean(axis=-2, keepdims=True)
+        steps.append(
+            {
+                "step": "average_ref",
+                "status": "applied",
+                "params": {"force": bool(force)},
+            }
+        )
 
     prov = {"steps": steps}
     return (arr, prov) if return_provenance else arr
@@ -335,395 +258,6 @@ def extract_gfp_peaks(
     height = float(np.percentile(gfp, float(gfp_percentile))) if float(gfp_percentile) > 0.0 else None
     peaks, _ = signal.find_peaks(gfp, distance=distance, height=height)
     return np.asarray(peaks, dtype=int)
-
-
-def _collect_clustering_samples(
-    data: Any,
-    *,
-    use_gfp_peaks: bool,
-    sfreq: float | None,
-    min_peak_distance_ms: float,
-    gfp_weighted: bool,
-    subject_equal_weight: bool = False,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return ``(X_unit_avg_ref, sample_weights, gfp_values)`` from 2-D, 3-D, or MNE input."""
-    if _is_mne_evoked(data):
-        if sfreq is None:
-            sfreq = float(data.info["sfreq"])
-        arr = np.asarray(data.data, dtype=float)
-    else:
-        arr = np.asarray(data, dtype=float)
-
-    if arr.ndim == 2:
-        recordings = [arr]
-    elif arr.ndim == 3:
-        recordings = [arr[i] for i in range(arr.shape[0])]
-    else:
-        raise ValueError(f"Expected 2-D (n_ch, n_times) or 3-D (n_subj, n_ch, n_times) data; got {arr.shape}.")
-
-    x_parts: list[np.ndarray] = []
-    w_parts: list[np.ndarray] = []
-    gfp_parts: list[np.ndarray] = []
-    eff_sfreq = float(sfreq) if sfreq is not None and float(sfreq) > 0 else 1000.0
-
-    for rec in recordings:
-        gfp = compute_gfp(rec)
-        if use_gfp_peaks:
-            dist_ms = min_peak_distance_ms if sfreq is not None else 1.0
-            peaks = extract_gfp_peaks(gfp, eff_sfreq, min_peak_distance_ms=dist_ms)
-            idx = peaks if peaks.size >= 2 else np.arange(rec.shape[-1], dtype=int)
-        else:
-            idx = np.arange(rec.shape[-1], dtype=int)
-
-        maps = rec[:, idx].T  # (n_sel, n_ch)
-        gfp_sel = gfp[idx]
-        w_sel = (gfp_sel**2) if gfp_weighted else np.ones(idx.size, dtype=float)
-        w_sel = np.maximum(w_sel, 1e-12)
-        if subject_equal_weight:
-            w_sel = w_sel / float(np.sum(w_sel))
-        x_parts.append(_unit_average_ref(maps))
-        w_parts.append(w_sel)
-        gfp_parts.append(np.maximum(gfp_sel, 1e-12))
-
-    X = np.vstack(x_parts)
-    w = np.concatenate(w_parts)
-    gfp_all = np.concatenate(gfp_parts)
-    return X, w, gfp_all
-
-
-def _run_modified_kmeans(
-    X: np.ndarray,
-    k: int,
-    w: np.ndarray,
-    gfp_vals: np.ndarray,
-    *,
-    polarity_sensitive: bool,
-    n_init: int,
-    max_iter: int,
-    seed: int,
-) -> np.ndarray:
-    n_samples, n_ch = X.shape
-    if n_samples < k:
-        raise ValueError(f"Cannot fit k={k} microstate templates from only {n_samples} samples.")
-    w_norm = np.maximum(w, 1e-12)
-    probs = w_norm / float(np.sum(w_norm))
-    gfp2 = np.maximum(gfp_vals, 1e-12) ** 2
-    gfp2_sum = float(np.sum(gfp2))
-
-    best_centers: np.ndarray | None = None
-    best_gev = -1.0
-
-    for r in range(max(1, int(n_init))):
-        rng = np.random.default_rng(int(seed) + r * 997)
-        init_idx = rng.choice(n_samples, size=k, replace=False, p=probs)
-        centers = X[init_idx].copy()
-
-        for _ in range(max(1, int(max_iter))):
-            sim = X @ centers.T
-            score = sim if polarity_sensitive else np.abs(sim)
-            labels = score.argmax(axis=1)
-            new_centers = centers.copy()
-            for c in range(k):
-                mask = labels == c
-                if not np.any(mask):
-                    # Re-seed empty cluster to the worst-explained sample
-                    best_s = score[np.arange(n_samples), labels]
-                    worst = int(np.argmin(best_s))
-                    new_centers[c] = X[worst]
-                    continue
-                Xc = X[mask]
-                wc = w_norm[mask]
-                if polarity_sensitive:
-                    vec = np.sum(Xc * wc[:, None], axis=0)
-                    if float(np.linalg.norm(vec)) < 1e-12:
-                        vec = centers[c]
-                else:
-                    Xw = Xc * np.sqrt(wc)[:, None]
-                    _, _, vt = np.linalg.svd(Xw, full_matrices=False)
-                    vec = vt[0]
-                    if float(vec @ centers[c]) < 0:
-                        vec = -vec
-                new_centers[c] = _unit_average_ref(vec)
-            if np.allclose(new_centers, centers, atol=1e-5):
-                centers = new_centers
-                break
-            centers = new_centers
-
-        sim = X @ centers.T
-        score = sim if polarity_sensitive else np.abs(sim)
-        best_corr = score.max(axis=1)
-        gev = float(np.sum(gfp2 * (best_corr**2)) / max(gfp2_sum, 1e-18))
-        if gev > best_gev or best_centers is None:
-            best_gev = gev
-            best_centers = centers.copy()
-
-    assert best_centers is not None
-    return _unit_average_ref(best_centers)
-
-
-def _run_aahc(
-    X: np.ndarray,
-    k: int,
-    w: np.ndarray,
-    gfp_vals: np.ndarray,
-    *,
-    polarity_sensitive: bool,
-) -> np.ndarray:
-    """Bottom-up Atomize and Agglomerate Hierarchical Clustering (AAHC)."""
-    n_samples = X.shape[0]
-    if n_samples < k:
-        raise ValueError(f"Cannot fit k={k} AAHC templates from only {n_samples} samples.")
-
-    # Cap initial atoms for computational tractability while keeping highest-GFP peaks
-    max_atoms = 180
-    if n_samples > max_atoms:
-        top_idx = np.argsort(gfp_vals)[-max_atoms:]
-        top_idx.sort()
-        X = X[top_idx]
-        w = w[top_idx]
-        gfp_vals = gfp_vals[top_idx]
-        n_samples = X.shape[0]
-
-    gfp2 = np.maximum(gfp_vals, 1e-12) ** 2
-    gfp2_sum = max(float(np.sum(gfp2)), 1e-18)
-
-    # Start with one cluster per sample
-    clusters: list[list[int]] = [[i] for i in range(n_samples)]
-    centroids = X.copy()  # (n_clusters, n_ch)
-
-    def _recompute_centroid(member_indices: list[int], prev: np.ndarray) -> np.ndarray:
-        Xc = X[member_indices]
-        wc = w[member_indices]
-        if len(member_indices) == 1:
-            return Xc[0]
-        if polarity_sensitive:
-            vec = np.sum(Xc * wc[:, None], axis=0)
-            return _unit_average_ref(vec if np.linalg.norm(vec) > 1e-12 else prev)
-        Xw = Xc * np.sqrt(wc)[:, None]
-        _, _, vt = np.linalg.svd(Xw, full_matrices=False)
-        vec = vt[0]
-        if float(vec @ prev) < 0:
-            vec = -vec
-        return _unit_average_ref(vec)
-
-    while len(clusters) > k:
-        # Compute GEV of each cluster
-        gevs = np.empty(len(clusters), dtype=float)
-        for ci, members in enumerate(clusters):
-            corr = X[members] @ centroids[ci]
-            if not polarity_sensitive:
-                corr = np.abs(corr)
-            gevs[ci] = float(np.sum(gfp2[members] * (corr**2)) / gfp2_sum)
-
-        # Drop lowest-GEV cluster and atomize its members to best remaining clusters
-        drop_idx = int(np.argmin(gevs))
-        dropped_members = clusters.pop(drop_idx)
-        centroids = np.delete(centroids, drop_idx, axis=0)
-
-        touched: set[int] = set()
-        for m_idx in dropped_members:
-            sim = centroids @ X[m_idx]
-            score = sim if polarity_sensitive else np.abs(sim)
-            target = int(np.argmax(score))
-            clusters[target].append(m_idx)
-            touched.add(target)
-
-        for ci in touched:
-            centroids[ci] = _recompute_centroid(clusters[ci], centroids[ci])
-
-    return _unit_average_ref(centroids)
-
-
-def fit_microstate_templates(
-    data: Any,
-    k: int,
-    *,
-    method: str = "modified_kmeans",
-    use_gfp_peaks: bool = True,
-    sfreq: float | None = None,
-    min_peak_distance_ms: float = 10.0,
-    gfp_weighted: bool = False,
-    polarity_sensitive: bool = False,
-    n_init: int = 10,
-    max_iter: int = 60,
-    seed: int = 0,
-    subject_equal_weight: bool = False,
-) -> np.ndarray:
-    """Fit ``k`` unit-normalized, average-referenced microstate template topographies.
-
-    Parameters
-    ----------
-    data : mne.Evoked | array-like
-        2-D ``(n_ch, n_times)`` or 3-D ``(n_subj, n_ch, n_times)`` EEG array,
-        or an ``mne.Evoked`` object.
-    k : int
-        Number of microstate templates to extract.
-    method : {'modified_kmeans', 'aahc', 'pca'}, default 'modified_kmeans'
-        Clustering / decomposition algorithm.
-    use_gfp_peaks : bool, default True
-        Cluster only local GFP peaks (Cartool/Koenig standard) rather than all samples.
-    sfreq : float | None, optional
-        Sampling frequency in Hz (auto-inferred from ``mne.Evoked`` when available).
-    min_peak_distance_ms : float, default 10.0
-        Minimum separation between GFP peaks in milliseconds.
-    gfp_weighted : bool, default False
-        Weight samples by ``GFP²`` when updating centroids and drawing initial seeds.
-    polarity_sensitive : bool, default False
-        If False (default), treat opposite polarities as identical (``|corr|`` + SVD).
-        If True, preserve map polarity (signed ``corr`` + signed weighted mean).
-    n_init : int, default 10
-        Number of random restarts for ``modified_kmeans`` (selecting highest GEV).
-    max_iter : int, default 60
-        Maximum iterations per restart for ``modified_kmeans``.
-    seed : int, default 0
-        Random seed for deterministic reproducibility.
-    subject_equal_weight : bool, default False
-        When ``data`` is 3-D ``(n_subj, n_ch, n_times)``, normalize sample weights
-        within each subject so every subject contributes equally.
-
-    Returns
-    -------
-    np.ndarray
-        Template topographies of shape ``(k, n_ch)``, average-referenced and unit-norm.
-    """
-    k_int = int(k)
-    if k_int < 1:
-        raise ValueError("k must be >= 1.")
-    method_key = str(method).strip().lower()
-    if method_key not in ("modified_kmeans", "aahc", "pca"):
-        raise ValueError(f"Unsupported method {method!r}; expected 'modified_kmeans', 'aahc', or 'pca'.")
-
-    X, w, gfp_vals = _collect_clustering_samples(
-        data,
-        use_gfp_peaks=use_gfp_peaks,
-        sfreq=sfreq,
-        min_peak_distance_ms=min_peak_distance_ms,
-        gfp_weighted=gfp_weighted,
-        subject_equal_weight=subject_equal_weight,
-    )
-    if X.shape[0] < k_int:
-        # Fall back to all samples if peak extraction yielded fewer than k peaks
-        X, w, gfp_vals = _collect_clustering_samples(
-            data,
-            use_gfp_peaks=False,
-            sfreq=sfreq,
-            min_peak_distance_ms=min_peak_distance_ms,
-            gfp_weighted=gfp_weighted,
-            subject_equal_weight=subject_equal_weight,
-        )
-
-    if method_key == "pca":
-        Xw = X * np.sqrt(np.maximum(w, 1e-12))[:, None]
-        _, _, vt = np.linalg.svd(Xw, full_matrices=False)
-        if vt.shape[0] < k_int:
-            raise ValueError(f"PCA rank ({vt.shape[0]}) is smaller than k={k_int}.")
-        return _unit_average_ref(vt[:k_int])
-
-    if method_key == "aahc":
-        return _run_aahc(X, k_int, w, gfp_vals, polarity_sensitive=polarity_sensitive)
-
-    return _run_modified_kmeans(
-        X,
-        k_int,
-        w,
-        gfp_vals,
-        polarity_sensitive=polarity_sensitive,
-        n_init=n_init,
-        max_iter=max_iter,
-        seed=seed,
-    )
-
-
-def fit_microstate_templates_2level(
-    subjects_data: Any,
-    k: int,
-    *,
-    subject_equal_weight: bool = True,
-    **fit_kwargs: Any,
-) -> np.ndarray:
-    """Two-level group microstate clustering (subject templates → group templates).
-
-    Fits ``k`` templates per subject in Stage 1, pools all ``n_subj * k`` subject
-    templates, and clusters the pooled templates into ``k`` group templates in
-    Stage 2.
-
-    Parameters
-    ----------
-    subjects_data : array-like | Sequence[mne.Evoked]
-        3-D array of shape ``(n_subj, n_ch, n_times)`` or sequence of
-        ``(n_ch, n_times)`` arrays / ``mne.Evoked`` objects.
-    k : int
-        Number of microstate templates per subject and at the group level.
-    subject_equal_weight : bool, default True
-        If True, weight each subject's templates equally in Stage 2; if False,
-        weight each subject's templates by that subject's mean ``GFP²``.
-    **fit_kwargs
-        Forwarded to :func:`fit_microstate_templates` (e.g., ``method``,
-        ``use_gfp_peaks``, ``sfreq``, ``gfp_weighted``, ``polarity_sensitive``,
-        ``n_init``, ``max_iter``, ``seed``).
-
-    Returns
-    -------
-    np.ndarray
-        Group microstate templates of shape ``(k, n_ch)``, average-referenced and unit-norm.
-    """
-    if isinstance(subjects_data, (list, tuple)):
-        subj_list = [
-            np.asarray(s.data, dtype=float) if _is_mne_evoked(s) else np.asarray(s, dtype=float) for s in subjects_data
-        ]
-        if "sfreq" not in fit_kwargs and subjects_data and _is_mne_evoked(subjects_data[0]):
-            fit_kwargs = dict(fit_kwargs)
-            fit_kwargs["sfreq"] = float(subjects_data[0].info["sfreq"])
-    else:
-        arr = np.asarray(subjects_data, dtype=float)
-        if arr.ndim != 3:
-            raise ValueError(f"subjects_data must be 3-D (n_subj, n_ch, n_times); got {arr.shape}.")
-        subj_list = [arr[i] for i in range(arr.shape[0])]
-
-    if not subj_list:
-        raise ValueError("subjects_data must be non-empty.")
-
-    base_seed = int(fit_kwargs.get("seed", 0))
-    stage1_kw = dict(fit_kwargs)
-    stage1_kw.pop("subject_equal_weight", None)
-
-    stage1_maps: list[np.ndarray] = []
-    stage2_weights: list[np.ndarray] = []
-    for s_idx, rec in enumerate(subj_list):
-        stage1_kw["seed"] = base_seed + s_idx * 31
-        tpl_s = fit_microstate_templates(rec, k, **stage1_kw)
-        stage1_maps.append(tpl_s)
-        if subject_equal_weight:
-            stage2_weights.append(np.ones(k, dtype=float))
-        else:
-            mean_gfp2 = float(np.mean(compute_gfp(rec) ** 2))
-            stage2_weights.append(np.full(k, max(mean_gfp2, 1e-12), dtype=float))
-
-    pooled = _unit_average_ref(np.vstack(stage1_maps))  # (n_subj * k, n_ch)
-    w2 = np.concatenate(stage2_weights)
-    gfp2_proxy = np.sqrt(w2)
-
-    method_key = str(fit_kwargs.get("method", "modified_kmeans")).strip().lower()
-    polarity_sensitive = bool(fit_kwargs.get("polarity_sensitive", False))
-    n_init = int(fit_kwargs.get("n_init", 10))
-    max_iter = int(fit_kwargs.get("max_iter", 60))
-
-    if method_key == "pca":
-        Xw = pooled * np.sqrt(w2)[:, None]
-        _, _, vt = np.linalg.svd(Xw, full_matrices=False)
-        return _unit_average_ref(vt[: int(k)])
-    if method_key == "aahc":
-        return _run_aahc(pooled, int(k), w2, gfp2_proxy, polarity_sensitive=polarity_sensitive)
-    return _run_modified_kmeans(
-        pooled,
-        int(k),
-        w2,
-        gfp2_proxy,
-        polarity_sensitive=polarity_sensitive,
-        n_init=n_init,
-        max_iter=max_iter,
-        seed=base_seed + 10007,
-    )
 
 
 def align_templates(
@@ -915,10 +449,8 @@ def backfit_microstates(
     prov_steps: list[dict[str, Any]] = []
 
     if average_ref:
-        x_ref, ref_prov = preprocess_eeg(
+        x_ref, ref_prov = ensure_average_ref(
             eeg_raw,
-            sfreq=sfreq,
-            average_ref=True,
             force=force_ref,
             return_provenance=True,
         )
@@ -1079,92 +611,6 @@ def order_subject_sequences(
     return mat[idx], idx
 
 
-def _default_microstate_approaches() -> list[dict[str, Any]]:
-    """Return the 8 canonical scientific microstate clustering approaches."""
-    return [
-        {
-            "title": "Group GAs · pooled",
-            "subtitle": "equal weight · GFP peaks",
-            "level": "1level_ga",
-            "method": "modified_kmeans",
-            "use_gfp_peaks": True,
-            "gfp_weighted": False,
-            "polarity_sensitive": False,
-            "subject_equal_weight": True,
-        },
-        {
-            "title": "Group GAs · GFP-weighted",
-            "subtitle": "GFP² weight · GFP peaks",
-            "level": "1level_ga",
-            "method": "modified_kmeans",
-            "use_gfp_peaks": True,
-            "gfp_weighted": True,
-            "polarity_sensitive": False,
-            "subject_equal_weight": True,
-        },
-        {
-            "title": "Subject GAs · 2-level · equal",
-            "subtitle": "subject-first · equal weight",
-            "level": "2level",
-            "method": "modified_kmeans",
-            "use_gfp_peaks": True,
-            "gfp_weighted": False,
-            "polarity_sensitive": False,
-            "subject_equal_weight": True,
-        },
-        {
-            "title": "Subject GAs · 2-level · GFP²",
-            "subtitle": "subject-first · GFP² weight",
-            "level": "2level",
-            "method": "modified_kmeans",
-            "use_gfp_peaks": True,
-            "gfp_weighted": True,
-            "polarity_sensitive": False,
-            "subject_equal_weight": False,
-        },
-        {
-            "title": "ERP · 1-level · all samples",
-            "subtitle": "equal weight · all samples",
-            "level": "1level_ga",
-            "method": "modified_kmeans",
-            "use_gfp_peaks": False,
-            "gfp_weighted": False,
-            "polarity_sensitive": False,
-            "subject_equal_weight": True,
-        },
-        {
-            "title": "ERP · 1-level · GFP², children equal",
-            "subtitle": "pooled subjects · GFP² weight",
-            "level": "1level_pooled",
-            "method": "modified_kmeans",
-            "use_gfp_peaks": True,
-            "gfp_weighted": True,
-            "polarity_sensitive": False,
-            "subject_equal_weight": True,
-        },
-        {
-            "title": "ERP · 2-level · polarity-sensitive",
-            "subtitle": "signed corr · 2-stage",
-            "level": "2level",
-            "method": "modified_kmeans",
-            "use_gfp_peaks": True,
-            "gfp_weighted": False,
-            "polarity_sensitive": True,
-            "subject_equal_weight": True,
-        },
-        {
-            "title": "AAHC · bottom-up · GFP peaks",
-            "subtitle": "agglomerative · GFP peaks",
-            "level": "1level_ga",
-            "method": "aahc",
-            "use_gfp_peaks": True,
-            "gfp_weighted": False,
-            "polarity_sensitive": False,
-            "subject_equal_weight": True,
-        },
-    ]
-
-
 def compare_microstate_approaches(
     subjects_data: Any,
     times_ms: np.ndarray | Sequence[float],
@@ -1185,10 +631,11 @@ def compare_microstate_approaches(
 ) -> dict[str, Any]:
     """Run an authentic multi-approach microstate comparison on the exact same dataset.
 
-    All approaches are fitted from ``subjects_data`` / ``grand_avg`` and
-    back-fitted onto ALL time points of the **same** grand-average GFP curve and
-    the **same** multi-subject recordings using Cartool window smoothing +
-    short-segment elimination (zero unassigned ``-1`` gaps).
+    Each approach supplies pre-fitted microstate ``templates`` (from Cartool,
+    EEGLAB, MNE/Pycrostates, etc.), which are aligned and back-fitted onto ALL
+    time points of the **same** grand-average GFP curve and the **same**
+    multi-subject recordings using Cartool window smoothing + short-segment
+    elimination (zero unassigned ``-1`` gaps).
 
     Parameters
     ----------
@@ -1198,13 +645,14 @@ def compare_microstate_approaches(
         Real time axis in milliseconds corresponding to ``subjects_data``.
     info : mne.Info
         Sensor montage / channel metadata.
-    approaches : sequence of dict | None, optional
-        Custom list of approach specifications; defaults to the 8 canonical
-        scientific variants.
+    approaches : sequence of dict
+        Non-empty list of approach specifications, each supplying pre-fitted
+        ``templates`` of shape ``(k_states, n_ch)``.
     sfreq : float | None, optional
         Sampling frequency in Hz (inferred from ``info`` or ``times_ms`` if None).
     k_states : int, default 4
-        Number of microstate templates per approach.
+        Deprecated/unused (kept only for signature compatibility; inferred from
+        the pre-fitted ``templates`` shape).
     min_ms : float, default 20.0
         Minimum microstate segment duration in ms for Cartool short-segment elimination.
     smooth_window : int, default 3
@@ -1214,15 +662,16 @@ def compare_microstate_approaches(
     subject_order : {'original', 'dominant_state', 'cluster'}, default 'original'
         Row ordering for subject sequence ribbons in ``mode='share'``.
     seed : int, default 42
-        Base random seed for deterministic clustering.
+        Deprecated/unused (kept only for signature compatibility; clustering is
+        performed upstream).
     mode : {'gfp', 'share'}, default 'gfp'
         Output mode (``'gfp'`` for Slide 14 or ``'share'`` for Slide 15).
     state_names : sequence of str | None, optional
         Optional canonical state labels of length ``k_states``.
     n_init : int, default 6
-        Random restarts per modified k-means call.
+        Deprecated/unused (kept only for signature compatibility).
     max_iter : int, default 40
-        Maximum iterations per restart.
+        Deprecated/unused (kept only for signature compatibility).
 
     Returns
     -------
@@ -1266,68 +715,38 @@ def compare_microstate_approaches(
             sfreq = 160.0
 
     # Average-reference once with double-processing guard & provenance
-    subj_ref, ref_prov = preprocess_eeg(subj_arr, sfreq=sfreq, average_ref=True, return_provenance=True)
+    subj_ref, ref_prov = ensure_average_ref(subj_arr, force=False, return_provenance=True)
     grand_avg = subj_ref.mean(axis=0)  # (n_ch, n_times)
-    n_subj, _, n_t = subj_ref.shape
-    k = int(k_states)
+    n_subj, n_ch, n_t = subj_ref.shape
 
-    specs = list(approaches) if approaches is not None else _default_microstate_approaches()
-    if not specs:
-        raise ValueError("approaches must be non-empty.")
+    if not approaches:
+        raise ValueError(
+            "compare_microstate_approaches() requires a non-empty list of approach dicts, "
+            "each supplying pre-fitted 'templates' of shape (k_states, n_ch)."
+        )
+    specs = list(approaches)
+
+    first_tpls = np.asarray(specs[0].get("templates"), dtype=float)
+    if first_tpls.ndim != 2 or first_tpls.shape[1] != n_ch:
+        raise ValueError(
+            f"Each approach must supply 2-D 'templates' of shape (k_states, {n_ch}); "
+            f"got {first_tpls.shape} for approach 0."
+        )
+    k = int(first_tpls.shape[0])
 
     ref_templates: np.ndarray | None = None
     results: list[dict[str, Any]] = []
 
     for idx, spec in enumerate(specs):
-        level = str(spec.get("level", "1level_ga"))
-        method = str(spec.get("method", "modified_kmeans"))
-        use_peaks = bool(spec.get("use_gfp_peaks", True))
-        gfp_w = bool(spec.get("gfp_weighted", False))
         pol_sens = bool(spec.get("polarity_sensitive", False))
-        subj_eq = bool(spec.get("subject_equal_weight", True))
-        app_seed = int(seed) + idx * 101
-
-        if level == "2level":
-            raw_tpls = fit_microstate_templates_2level(
-                subj_ref,
-                k,
-                subject_equal_weight=subj_eq,
-                method=method,
-                use_gfp_peaks=use_peaks,
-                sfreq=sfreq,
-                gfp_weighted=gfp_w,
-                polarity_sensitive=pol_sens,
-                n_init=n_init,
-                max_iter=max_iter,
-                seed=app_seed,
+        if "templates" not in spec or spec["templates"] is None:
+            raise ValueError(
+                f"Approach {idx} ({spec.get('title', '')!r}) is missing pre-fitted 'templates'. "
+                "Fit templates in your upstream software (Cartool, EEGLAB, MNE/Pycrostates) and pass them here."
             )
-        elif level == "1level_pooled":
-            raw_tpls = fit_microstate_templates(
-                subj_ref,
-                k,
-                method=method,
-                use_gfp_peaks=use_peaks,
-                sfreq=sfreq,
-                gfp_weighted=gfp_w,
-                polarity_sensitive=pol_sens,
-                n_init=n_init,
-                max_iter=max_iter,
-                seed=app_seed,
-                subject_equal_weight=subj_eq,
-            )
-        else:  # 1level_ga
-            raw_tpls = fit_microstate_templates(
-                grand_avg,
-                k,
-                method=method,
-                use_gfp_peaks=use_peaks,
-                sfreq=sfreq,
-                gfp_weighted=gfp_w,
-                polarity_sensitive=pol_sens,
-                n_init=n_init,
-                max_iter=max_iter,
-                seed=app_seed,
-            )
+        raw_tpls = _unit_average_ref(np.asarray(spec["templates"], dtype=float))
+        if raw_tpls.shape != (k, n_ch):
+            raise ValueError(f"Approach {idx} templates shape {raw_tpls.shape} does not match expected {(k, n_ch)}.")
 
         if ref_templates is None:
             ref_templates = raw_tpls.copy()
@@ -1633,215 +1052,6 @@ def apply_tfr_baseline(
     return (out_arr, prov) if return_provenance else out_arr
 
 
-def compute_tfr_from_epochs(
-    epochs: Any,
-    freqs: np.ndarray | Sequence[float],
-    *,
-    n_cycles: float | np.ndarray | Sequence[float] | None = None,
-    method: str = "morlet",
-    baseline: tuple[float | None, float | None] | None = None,
-    baseline_mode: str = "logratio",
-    picks: Any = None,
-    return_itc: bool = False,
-) -> Any:
-    """Compute Morlet or multitaper time-frequency representation from ``mne.BaseEpochs``.
-
-    Parameters
-    ----------
-    epochs : mne.BaseEpochs
-        Epoched MNE EEG/MEG data.
-    freqs : array-like
-        Frequencies of interest in Hz.
-    n_cycles : float | array-like | None, optional
-        Number of cycles per frequency (defaults to ``freqs / 2.0``, clamped >= 2.0).
-    method : {'morlet', 'multitaper'}, default 'morlet'
-        Time-frequency decomposition method.
-    baseline : tuple[float | None, float | None] | None, optional
-        Optional baseline interval ``(tmin, tmax)`` in seconds.
-    baseline_mode : str, default 'logratio'
-        Baseline correction mode applied to power when ``baseline`` is given.
-    picks : str | sequence | None, optional
-        Optional MNE channel selection.
-    return_itc : bool, default False
-        If True, return ``(power, itc)`` tuple; otherwise return ``power``.
-
-    Returns
-    -------
-    AverageTFR | tuple[AverageTFR, AverageTFR]
-        Computed average power (and optionally ITC) TFR object(s).
-    """
-    freqs_arr = np.asarray(freqs, dtype=float)
-    cycles = np.maximum(freqs_arr / 2.0, 2.0) if n_cycles is None else n_cycles
-    method_key = str(method).strip().lower()
-    if method_key not in ("morlet", "multitaper"):
-        raise ValueError(f"Unsupported TFR method {method!r}; expected 'morlet' or 'multitaper'.")
-
-    ep = epochs.copy().pick(picks) if picks is not None else epochs
-    if hasattr(ep, "compute_tfr"):
-        res = ep.compute_tfr(
-            method=method_key,
-            freqs=freqs_arr,
-            n_cycles=cycles,
-            average=True,
-            return_itc=return_itc,
-            verbose=False,
-        )
-    else:
-        from mne.time_frequency import tfr_morlet, tfr_multitaper
-
-        fn = tfr_morlet if method_key == "morlet" else tfr_multitaper
-        res = fn(ep, freqs=freqs_arr, n_cycles=cycles, return_itc=return_itc, average=True, verbose=False)
-
-    if return_itc:
-        power, itc = res
-        if baseline is not None:
-            power = apply_tfr_baseline(power, baseline=baseline, mode=baseline_mode)
-        return power, itc
-    power = res
-    if baseline is not None:
-        power = apply_tfr_baseline(power, baseline=baseline, mode=baseline_mode)
-    return power
-
-
-def compute_psd_welch(
-    data: Any,
-    *,
-    sfreq: float | None = None,
-    fmin: float = 1.0,
-    fmax: float = 40.0,
-    n_fft: int | None = None,
-    picks: Any = None,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Compute Welch power spectral density (PSD) from MNE objects or NumPy arrays.
-
-    Parameters
-    ----------
-    data : mne.BaseEpochs | mne.io.BaseRaw | array-like
-        MNE ``Raw``/``Epochs`` object, or array of shape ``(n_times,)``,
-        ``(n_ch, n_times)``, or ``(n_epochs, n_ch, n_times)``.
-    sfreq : float | None, optional
-        Sampling frequency in Hz (required for NumPy arrays; inferred for MNE objects).
-    fmin, fmax : float, default 1.0, 40.0
-        Frequency bounds in Hz.
-    n_fft : int | None, optional
-        FFT window length in samples (defaults to ``min(n_times, int(2 * sfreq))``).
-    picks : str | sequence | None, optional
-        Optional channel selection for MNE objects.
-
-    Returns
-    -------
-    freqs : np.ndarray, shape (n_freqs,)
-        Frequency bin centers in Hz within ``[fmin, fmax]``.
-    psd : np.ndarray
-        Welch PSD values with shape ``(n_freqs,)`` for 1-D input,
-        ``(n_ch, n_freqs)`` for 2-D/Raw input, or ``(n_epochs, n_ch, n_freqs)``
-        for 3-D/Epochs input.
-    """
-    if _is_mne_raw(data) or _is_mne_epochs(data):
-        inst = data.copy().pick(picks) if picks is not None else data
-        sf = float(inst.info["sfreq"])
-        n_t = inst.times.size
-        n_per_seg = min(n_t, int(n_fft) if n_fft is not None else max(32, int(round(2.0 * sf))))
-        if hasattr(inst, "compute_psd"):
-            spec = inst.compute_psd(
-                method="welch",
-                fmin=float(fmin),
-                fmax=min(float(fmax), 0.5 * sf),
-                n_fft=n_per_seg,
-                n_per_seg=n_per_seg,
-                verbose=False,
-            )
-            return np.asarray(spec.freqs, dtype=float), np.asarray(spec.get_data(), dtype=float)
-        arr = np.asarray(inst.get_data(), dtype=float)
-        sfreq = sf
-    else:
-        arr = np.asarray(data, dtype=float)
-        if sfreq is None or float(sfreq) <= 0:
-            raise ValueError("sfreq (positive Hz) is required for array inputs in compute_psd_welch().")
-
-    sf = float(sfreq)
-    n_t = arr.shape[-1]
-    nperseg = min(n_t, int(n_fft) if n_fft is not None else max(16, int(round(2.0 * sf))))
-    freqs, pxx = signal.welch(arr, fs=sf, nperseg=nperseg, axis=-1)
-    keep = (freqs >= float(fmin) - 1e-12) & (freqs <= float(fmax) + 1e-12)
-    if np.sum(keep) < 2:
-        keep = freqs > 0
-    return np.asarray(freqs[keep], dtype=float), np.asarray(pxx[..., keep], dtype=float)
-
-
-def compute_connectivity(
-    data: Any,
-    *,
-    method: str = "corr",
-    sfreq: float | None = None,
-    fmin: float = 8.0,
-    fmax: float = 12.0,
-) -> np.ndarray:
-    """Compute an ``(n_nodes, n_nodes)`` connectivity matrix from time-series data.
-
-    Parameters
-    ----------
-    data : array-like
-        Time-series of shape ``(n_nodes, n_times)`` or ``(n_epochs, n_nodes, n_times)``.
-    method : {'corr', 'coh'}, default 'corr'
-        ``'corr'`` for Pearson correlation; ``'coh'`` for band-averaged
-        magnitude-squared coherence across ``[fmin, fmax]``.
-    sfreq : float | None, optional
-        Sampling frequency in Hz (required when ``method='coh'``).
-    fmin, fmax : float, default 8.0, 12.0
-        Frequency band in Hz for coherence averaging.
-
-    Returns
-    -------
-    np.ndarray
-        Symmetric ``(n_nodes, n_nodes)`` connectivity matrix.
-    """
-    arr = np.asarray(data, dtype=float)
-    if arr.ndim == 2:
-        epochs = arr[None, :, :]
-    elif arr.ndim == 3:
-        epochs = arr
-    else:
-        raise ValueError(
-            f"compute_connectivity expects 2-D (n_nodes, n_times) or 3-D (n_epochs, n_nodes, n_times); got {arr.shape}."
-        )
-
-    n_ep, n_nodes, n_t = epochs.shape
-    if n_nodes < 2:
-        raise ValueError("Connectivity requires at least 2 nodes.")
-
-    method_key = str(method).strip().lower()
-    if method_key == "corr":
-        mats = []
-        for ep in epochs:
-            c = np.corrcoef(ep)
-            c = np.nan_to_num(c, nan=0.0)
-            np.fill_diagonal(c, 1.0)
-            mats.append(c)
-        return np.mean(mats, axis=0)
-
-    if method_key == "coh":
-        if sfreq is None or float(sfreq) <= 0:
-            raise ValueError("sfreq (positive Hz) is required when method='coh'.")
-        sf = float(sfreq)
-        nperseg = min(n_t, max(16, int(round(sf))))
-        mat = np.eye(n_nodes, dtype=float)
-        for i in range(n_nodes):
-            for j in range(i + 1, n_nodes):
-                vals = []
-                for ep in epochs:
-                    f, cxy = signal.coherence(ep[i], ep[j], fs=sf, nperseg=nperseg)
-                    band = (f >= float(fmin) - 1e-12) & (f <= float(fmax) + 1e-12)
-                    if not np.any(band):
-                        band = np.ones_like(f, dtype=bool)
-                    vals.append(float(np.nanmean(cxy[band])))
-                val = float(np.clip(np.mean(vals), 0.0, 1.0))
-                mat[i, j] = mat[j, i] = val
-        return mat
-
-    raise ValueError(f"Unsupported connectivity method {method!r}; expected 'corr' or 'coh'.")
-
-
 def compute_summary_stats(
     x: Any,
     y: Any = None,
@@ -1927,15 +1137,10 @@ __all__ = [
     "apply_tfr_baseline",
     "backfit_microstates",
     "compare_microstate_approaches",
-    "compute_connectivity",
     "compute_gfp",
     "compute_paired_or_onesample_stats",
-    "compute_psd_welch",
     "compute_summary_stats",
-    "compute_tfr_from_epochs",
+    "ensure_average_ref",
     "extract_gfp_peaks",
-    "fit_microstate_templates",
-    "fit_microstate_templates_2level",
     "order_subject_sequences",
-    "preprocess_eeg",
 ]

@@ -1370,3 +1370,120 @@ class TestRound2ReviewRegressions:
         disp = plot_loaded(bundle, ppt=True)
         assert calls == [("compute_ppt_layout", None), ("apply_ppt_figure", sentinel_layout)]
         plt.close(disp.fig)
+
+
+class TestMNEAndTabularIngestion:
+    def test_load_mne_evoked_epochs_and_tfr(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import importlib.util
+        import mne
+
+        rng = np.random.default_rng(123)
+        info = mne.create_info(["Fz", "Cz", "Pz", "Oz"], sfreq=100.0, ch_types="eeg")
+        montage = "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"
+        info.set_montage(montage)
+
+        # 1. Evoked (*-ave.fif)
+        ev_data = rng.normal(0, 2e-6, (4, 100))
+        ev = mne.EvokedArray(ev_data, info, tmin=-0.2, comment="Go", nave=12)
+        ave_path = tmp_path / "sub01-ave.fif"
+        ev.save(ave_path, overwrite=True, verbose="error")
+
+        b_ave = bp.load(ave_path)
+        assert b_ave.software == "mne"
+        assert b_ave.artifact_type == "waveforms"
+        assert b_ave.provenance.recomputed is False
+        assert b_ave.waveforms.shape == (4, 100)
+        assert np.allclose(b_ave.waveforms, ev_data * 1e6, rtol=1e-5, atol=1e-6)
+        assert b_ave.montage is not None
+        d_ave = plot_loaded(b_ave)
+        assert d_ave.fig is not None
+        plt.close(d_ave.fig)
+
+        # 2. Epochs (*-epo.fif)
+        epo_data = rng.normal(0, 3e-6, (5, 4, 100))
+        epochs = mne.EpochsArray(epo_data, info, tmin=-0.2, verbose="error")
+        epo_path = tmp_path / "sub01-epo.fif"
+        epochs.save(epo_path, overwrite=True, verbose="error")
+
+        b_epo = bp.load(epo_path)
+        assert b_epo.software == "mne"
+        assert b_epo.artifact_type == "epochs"
+        assert b_epo.provenance.recomputed is False
+        assert b_epo.data.shape == (5, 4, 100)
+        assert b_epo.waveforms.shape == (4, 100)
+        d_epo = plot_loaded(b_epo)
+        assert d_epo.fig is not None
+        plt.close(d_epo.fig)
+
+        # 3. TFR (*-tfr.h5)
+        freqs = np.array([8.0, 12.0, 16.0])
+        tfr = epochs.compute_tfr("morlet", freqs=freqs, n_cycles=2.0, average=True, return_itc=False, verbose="error")
+        tfr_path = tmp_path / "sub01-tfr.h5"
+        if importlib.util.find_spec("h5io") is not None:
+            tfr.save(tfr_path, overwrite=True)
+        else:
+            tfr_path.write_bytes(b"HDF5_STUB")
+            monkeypatch.setattr(mne.time_frequency, "read_tfrs", lambda _p: tfr)
+
+        b_tfr = bp.load(tfr_path)
+        assert b_tfr.software == "mne"
+        assert b_tfr.artifact_type == "tfr"
+        assert b_tfr.provenance.recomputed is False
+        assert b_tfr.data.shape == (4, 3, 100)
+        d_tfr = plot_loaded(b_tfr)
+        assert d_tfr.fig is not None
+        plt.close(d_tfr.fig)
+
+    def test_load_tabular_csv_and_tsv(self, tmp_path: Path) -> None:
+        # 1. Tidy ERP CSV
+        rows = ["time_ms,channel,condition,value"]
+        for t in (-100.0, 0.0, 100.0, 200.0):
+            for ch, offset in (("Fz", 1.0), ("Cz", 2.0), ("Pz", 3.0)):
+                rows.append(f"{t},{ch},Go,{offset + t * 0.01}")
+                rows.append(f"{t},{ch},NoGo,{offset - t * 0.01}")
+        csv_path = tmp_path / "erp.csv"
+        csv_path.write_text("\n".join(rows) + "\n", encoding="utf8")
+
+        b_csv = bp.load(csv_path)
+        assert b_csv.software == "tabular"
+        assert b_csv.artifact_type == "waveforms"
+        assert b_csv.provenance.recomputed is False
+        assert b_csv.ch_names == ["Fz", "Cz", "Pz"]
+        assert b_csv.waveforms.shape == (3, 4)
+        assert b_csv.conditions is not None and set(b_csv.conditions) == {"Go", "NoGo"}
+        d_csv = plot_loaded(b_csv)
+        assert d_csv.fig is not None
+        plt.close(d_csv.fig)
+
+        # 2. Wide ERP TSV
+        tsv_path = tmp_path / "erp_wide.tsv"
+        tsv_path.write_text(
+            "time_ms\tFz\tCz\n-100\t0.1\t0.2\n0\t1.0\t1.5\n100\t2.5\t2.0\n",
+            encoding="utf8",
+        )
+        b_tsv = bp.load(tsv_path)
+        assert b_tsv.software == "tabular"
+        assert b_tsv.artifact_type == "waveforms"
+        assert b_tsv.provenance.recomputed is False
+        assert b_tsv.ch_names == ["Fz", "Cz"]
+        assert b_tsv.waveforms.shape == (2, 3)
+        d_tsv = plot_loaded(b_tsv)
+        assert d_tsv.fig is not None
+        plt.close(d_tsv.fig)
+
+        # 3. Generic stats CSV
+        stats_path = tmp_path / "stats.csv"
+        stats_path.write_text("subject_id,rt_ms,acc\nS1,320,0.95\nS2,350,0.90\n", encoding="utf8")
+        b_stats = bp.load(stats_path)
+        assert b_stats.software == "tabular"
+        assert b_stats.artifact_type == "table"
+        assert b_stats.provenance.recomputed is False
+        d_stats = plot_loaded(b_stats)
+        assert d_stats.fig is not None
+        plt.close(d_stats.fig)
+
+        # 4. Strict validation rejects NaN in tabular ERP
+        bad_csv = tmp_path / "bad_erp.csv"
+        bad_csv.write_text("time_ms,channel,value\n0,Cz,1.0\n100,Cz,nan\n", encoding="utf8")
+        with pytest.raises(IngestionValidationError):
+            bp.load(bad_csv)

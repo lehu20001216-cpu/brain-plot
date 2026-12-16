@@ -14,8 +14,8 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-import brain_plot
-import erp_image_plot
+from brainplot._spec import compose as brain_plot
+from brainplot._spec import erp_image as erp_image_plot
 
 
 def run_tests():
