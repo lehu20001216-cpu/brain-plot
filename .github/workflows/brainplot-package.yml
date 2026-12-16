@@ -113,9 +113,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            xvfb libgl1 libglx-mesa0 libgl1-mesa-dri libxrender1 libxcursor1 libxinerama1 libxft2 libxi6
+            xvfb libgl1 libegl1 libglx-mesa0 libgl1-mesa-dri libxrender1 libxcursor1 libxinerama1 libxft2 libxi6 libxkbcommon0
       - name: Install brainplot with 3D source dependencies
-        run: python -m pip install -e ".[source]" vtk
+        run: >
+          python -m pip install -e ".[source]" vtk "pyvistaqt==0.12.0" PyQt6
+          nibabel scikit-learn ipython ipywidgets ipyevents
       - run: python -m pip check
       - name: Fetch fsaverage template for 3D source verification
         run: python -c "import mne; mne.datasets.fetch_fsaverage(verbose=True)"
