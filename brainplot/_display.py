@@ -134,7 +134,8 @@ class Display:
         if not (np.isfinite(a) and np.isfinite(b)) or a >= b:
             raise ValueError(f"Window requires finite tmin < tmax in seconds; got ({tmin!r}, {tmax!r}).")
         target = self.ax if ax is None else ax
-        span_kw = {"color": color, "alpha": alpha, "lw": 0, "zorder": 0}
+        default_zorder = 3 if target.images else 0
+        span_kw = {"color": color, "alpha": alpha, "lw": 0, "zorder": default_zorder}
         span_kw.update(kwargs)
         target.axvspan(a, b, **span_kw)
         if label:
@@ -149,6 +150,7 @@ class Display:
                 fontweight="bold",
                 fontfamily=house_families(),
                 color=STYLE.get("text.color", "black"),
+                zorder=max(float(span_kw.get("zorder", default_zorder)), 3.0) + 1.0,
             )
         return self
 
@@ -176,7 +178,7 @@ class Display:
         path: str | os.PathLike[str],
         *,
         dpi: int = 600,
-        formats: Iterable[str] | None = None,
+        formats: str | Iterable[str] | None = None,
         style: str | None = None,
         bbox_inches: str | None = "tight",
         **savefig_kwargs: Any,
@@ -190,9 +192,10 @@ class Display:
             or stem path when ``formats`` specifies multiple formats.
         dpi : int, default 600
             Resolution for raster formats (PNG, TIFF, EPS rasterized artists).
-        formats : Iterable[str] | None, optional
-            Optional explicit list of formats from ``("png", "svg", "pdf", "eps", "tiff")``.
-            When provided, returns a ``dict[str, Path]`` mapping each format to its file.
+        formats : str | Iterable[str] | None, optional
+            Optional explicit format name or sequence of formats from
+            ``("png", "svg", "pdf", "eps", "tiff")``. When provided, returns a
+            ``dict[str, Path]`` mapping each format to its file.
         style : str | None, optional
             Optional style preset name forwarded to ``export_utils.export_figure``.
         bbox_inches : str | None, default "tight"
@@ -213,6 +216,7 @@ class Display:
 
         dest = Path(path)
         if formats is not None:
+            fmt_list = [formats] if isinstance(formats, str) else list(formats)
             stem = (
                 dest.with_suffix("")
                 if dest.suffix.lstrip(".").lower() in (*export_utils.SUPPORTED_FORMATS, "tif")
@@ -221,7 +225,7 @@ class Display:
             res = export_utils.export_figure(
                 self.fig,
                 stem,
-                formats=list(formats),
+                formats=fmt_list,
                 style=style,
                 dpi=dpi,
                 savefig_kwargs=extra,

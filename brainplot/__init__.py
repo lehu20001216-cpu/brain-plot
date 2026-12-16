@@ -724,7 +724,7 @@ def psd(spec_or_data: Any, psd_values: Any = None, *, show: Show = True, **kwarg
         :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
     """
     if is_spec_input(spec_or_data):
-        use_show = psd_values if isinstance(psd_values, (bool, int)) else show
+        use_show = show if psd_values is None else psd_values
         return _plot("psd", spec_or_data, use_show)
     plot_fn = __getattr__("plot_psd")
     if hasattr(spec_or_data, "freqs") and hasattr(spec_or_data, "get_data"):
@@ -776,7 +776,7 @@ def mvpa(
         :class:`Display` in direct mode; ``list[Path]`` of PNGs in declarative mode.
     """
     if is_spec_input(spec_or_data):
-        use_show = scores if isinstance(scores, (bool, int)) else show
+        use_show = show if scores is None else scores
         return _plot("mvpa", spec_or_data, use_show)
     if scores is not None and not isinstance(scores, bool):
         times_arg, scores_arg = spec_or_data, scores

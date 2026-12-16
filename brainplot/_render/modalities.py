@@ -657,7 +657,21 @@ def plot_stats(
         return ax
 
     # forest
-    if isinstance(data, Mapping) and "effect" in data:
+    if hasattr(data, "columns"):
+        if "effect" not in data.columns:
+            raise ValueError(f"forest plot DataFrame must contain an 'effect' column; available: {list(data.columns)}.")
+        eff = np.asarray(data["effect"], dtype=float).ravel()
+        if ci is None:
+            err = np.asarray(data["ci"], dtype=float).ravel() if "ci" in data.columns else np.zeros_like(eff)
+        else:
+            err = np.asarray(ci, dtype=float).ravel()
+        if labels is None:
+            lbls = list(data["label"]) if "label" in data.columns else [f"Effect {i + 1}" for i in range(eff.size)]
+        else:
+            lbls = list(labels)
+    elif isinstance(data, Mapping):
+        if "effect" not in data:
+            raise ValueError(f"forest plot mapping must contain an 'effect' key; available: {list(data.keys())}.")
         eff = np.asarray(data["effect"], dtype=float).ravel()
         err = (
             np.asarray(data.get("ci", np.zeros_like(eff)), dtype=float).ravel()
@@ -666,13 +680,21 @@ def plot_stats(
         )
         lbls = list(data.get("label", [f"Effect {i + 1}" for i in range(eff.size)])) if labels is None else list(labels)
     else:
-        eff = np.asarray(data, dtype=float).ravel()
+        raw = np.asarray(data, dtype=float)
+        if raw.ndim != 1:
+            raise ValueError(
+                f"forest plot array data must be 1-D; got shape {raw.shape}. "
+                "For tabular data, pass a DataFrame or dict with an 'effect' column."
+            )
+        eff = raw
         err = np.zeros_like(eff) if ci is None else np.asarray(ci, dtype=float).ravel()
         lbls = [f"Effect {i + 1}" for i in range(eff.size)] if labels is None else list(labels)
     if eff.size == 0 or not np.isfinite(eff).all():
         raise ValueError("forest plot requires non-empty finite effect sizes.")
-    if err.shape != eff.shape:
-        raise ValueError("ci must match effect size length.")
+    if err.shape != eff.shape or not np.isfinite(err).all():
+        raise ValueError("ci must be finite and match effect size length.")
+    if len(lbls) != eff.size:
+        raise ValueError("labels must match effect size length.")
     y_pos = np.arange(eff.size, dtype=float)
     ax.axvline(0.0, color="0.6", lw=0.7, ls="--", zorder=1)
     ax.errorbar(eff, y_pos, xerr=err, fmt="o", color=active.colors[0], ms=4, lw=1.1, capsize=2.5, zorder=3)
@@ -732,21 +754,91 @@ def plot_grammar(
     active = apply_style(ax, style, n_series=len(groups))
     is_legacy = active.name == "legacy"
 
-    for i, g in enumerate(groups):
-        sub = df if g is None else df.loc[df[hue] == g]
-        col = active.colors[i % len(active.colors)]
-        lbl = str(g) if g is not None else None
-        if geom == "point":
-            ax.scatter(sub[xc], sub[yc], s=16, color=col, alpha=0.8, lw=0, label=lbl)
-        elif geom == "line":
-            ax.plot(sub[xc], sub[yc], color=col, lw=1.2, marker="o", ms=3, label=lbl)
-        else:
-            ax.bar(sub[xc].astype(str), sub[yc], color=col, alpha=0.75, label=lbl)
+    legend_handles = None
+    if geom in ("bar", "box"):
+        x_cats = list(dict.fromkeys(df[xc]))
+        x_base = np.arange(len(x_cats), dtype=float)
+        n_h = max(len(groups), 1)
+        slot_w = 0.72 / n_h
+        if geom == "bar":
+            for i, g in enumerate(groups):
+                col = active.colors[i % len(active.colors)]
+                offset = (i - (n_h - 1) / 2.0) * slot_w
+                positions: list[float] = []
+                means: list[float] = []
+                sems: list[float] = []
+                for j, cat in enumerate(x_cats):
+                    vals = np.asarray(df.loc[(df[hue] == g) & (df[xc] == cat), yc], dtype=float)
+                    vals = vals[np.isfinite(vals)]
+                    if vals.size == 0:
+                        continue
+                    positions.append(float(x_base[j] + offset))
+                    means.append(float(np.mean(vals)))
+                    sems.append(float(np.std(vals, ddof=1) / np.sqrt(vals.size)) if vals.size > 1 else 0.0)
+                if positions:
+                    ax.bar(
+                        positions,
+                        means,
+                        yerr=sems,
+                        width=slot_w * 0.88,
+                        color=col,
+                        alpha=0.82,
+                        capsize=2.5,
+                        edgecolor=active.ink,
+                        lw=0.6,
+                        label=str(g),
+                    )
+        else:  # box
+            from matplotlib.patches import Patch
+
+            legend_handles = []
+            for i, g in enumerate(groups):
+                col = active.colors[i % len(active.colors)]
+                offset = (i - (n_h - 1) / 2.0) * slot_w
+                box_arrays: list[np.ndarray] = []
+                box_positions: list[float] = []
+                for j, cat in enumerate(x_cats):
+                    vals = np.asarray(df.loc[(df[hue] == g) & (df[xc] == cat), yc], dtype=float)
+                    vals = vals[np.isfinite(vals)]
+                    if vals.size == 0:
+                        continue
+                    box_arrays.append(vals)
+                    box_positions.append(float(x_base[j] + offset))
+                if box_arrays:
+                    bp_art = ax.boxplot(
+                        box_arrays,
+                        positions=box_positions,
+                        widths=slot_w * 0.78,
+                        patch_artist=True,
+                        showfliers=False,
+                    )
+                    for patch in bp_art["boxes"]:
+                        patch.set_facecolor(col)
+                        patch.set_alpha(0.35)
+                        patch.set_edgecolor(col)
+                        patch.set_linewidth(0.9)
+                    for med in bp_art["medians"]:
+                        med.set_color(active.ink)
+                        med.set_linewidth(1.1)
+                    legend_handles.append(Patch(facecolor=col, edgecolor=col, alpha=0.35, lw=0.9, label=str(g)))
+        ax.set_xticks(x_base, [str(c) for c in x_cats])
+    else:
+        for i, g in enumerate(groups):
+            sub = df if g is None else df.loc[df[hue] == g]
+            col = active.colors[i % len(active.colors)]
+            lbl = str(g) if g is not None else None
+            if geom == "point":
+                ax.scatter(sub[xc], sub[yc], s=16, color=col, alpha=0.8, lw=0, label=lbl)
+            else:  # line
+                ax.plot(sub[xc], sub[yc], color=col, lw=1.2, marker="o", ms=3, label=lbl)
 
     ax.set_xlabel(str(xc), fontproperties=house_font(legacy=is_legacy))
     ax.set_ylabel(str(yc), fontproperties=house_font(legacy=is_legacy))
     if hue is not None:
-        ax.legend(frameon=False, fontsize=STYLE["legend.fontsize"], loc="best")
+        if legend_handles is not None:
+            ax.legend(handles=legend_handles, frameon=False, fontsize=STYLE["legend.fontsize"], loc="best")
+        else:
+            ax.legend(frameon=False, fontsize=STYLE["legend.fontsize"], loc="best")
     return ax
 
 

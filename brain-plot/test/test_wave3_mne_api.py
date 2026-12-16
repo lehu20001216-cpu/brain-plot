@@ -364,3 +364,189 @@ def test_all_exports_have_docstrings_and_docs():
             doc = getattr(obj, "__doc__", None)
             assert doc and doc.strip(), f"brainplot.{name} is missing a docstring"
         assert name in docs_text, f"brainplot.{name} is not documented in docs/manual/*.rst"
+
+
+# ---------------------------------------------------------------------------
+# 8. Regression tests for PR #4 review fixes
+# ---------------------------------------------------------------------------
+
+
+def test_topomap_direct_mode_positional_vmax_and_strict_args():
+    info = _make_info(8)
+    evoked = _make_evoked(info, seed=3)
+    values_1d = np.linspace(-2.0, 2.0, len(info.ch_names))
+
+    # Positional mne.Info for 1-D array
+    d_arr = bp.topomap(values_1d, info, unit="uV")
+    try:
+        assert isinstance(d_arr, bp.Display) and d_arr.kind == "topomap"
+        assert len(d_arr.ax.images) >= 1
+    finally:
+        d_arr.close()
+
+    # Positional scalar time for Evoked
+    d_pos_t = bp.topomap(evoked, 0.35)
+    try:
+        assert isinstance(d_pos_t, bp.Display) and d_pos_t.kind == "topomap"
+        assert len(d_pos_t.ax.images) >= 1
+    finally:
+        d_pos_t.close()
+
+    # vmax maps to vlim=(-vmax, vmax) on single topomap and row topomap
+    d_vmax = bp.topomap(evoked, time=0.35, vmax=5.0)
+    try:
+        assert d_vmax.ax.images[0].get_clim() == pytest.approx((-5.0, 5.0))
+    finally:
+        d_vmax.close()
+
+    d_row = bp.topomap(evoked, times=[0.1, 0.35], vmax=4.0)
+    try:
+        imgs = [im for ax in d_row.axes for im in ax.images]
+        assert len(imgs) >= 2
+        for im in imgs:
+            assert im.get_clim() == pytest.approx((-4.0, 4.0))
+    finally:
+        d_row.close()
+
+    # Conflict between vmax and vlim
+    with pytest.raises(ValueError, match="vmax.*vlim"):
+        bp.topomap(evoked, time=0.35, vmax=5.0, vlim=(-3.0, 3.0))
+
+    # Slide-helper-only parameters rejected in direct mode
+    for bad_kw in (
+        {"colour": "red"},
+        {"sub": "subtitle"},
+        {"legacy": True},
+        {"sphere": (0.0, 0.0, 0.0, 0.095)},
+        {"label": "P3"},
+    ):
+        with pytest.raises(TypeError, match="Slide-helper-only"):
+            bp.topomap(evoked, time=0.35, **bad_kw)
+
+    # Unexpected second positional argument
+    with pytest.raises(TypeError, match="Unexpected second positional argument"):
+        bp.topomap(evoked, "not-a-time")
+
+
+def test_stats_forest_dataframe_and_array_validation():
+    df_with_labels = pd.DataFrame({"effect": [0.42, -0.35], "ci": [0.15, 0.18], "label": ["N2", "P3"]})
+    d1 = bp.stats(df_with_labels, kind="forest")
+    try:
+        assert [t.get_text() for t in d1.ax.get_yticklabels()] == ["N2", "P3"]
+        assert len(d1.ax.containers) == 1
+        data_line, _, barlinecols = d1.ax.containers[0]
+        assert np.allclose(data_line.get_xdata(), [0.42, -0.35])
+        assert np.allclose(data_line.get_ydata(), [0.0, 1.0])
+        segs = barlinecols[0].get_segments()
+        assert len(segs) == 2
+        widths = [abs(seg[1][0] - seg[0][0]) for seg in segs]
+        assert widths == pytest.approx([0.30, 0.36])
+    finally:
+        d1.close()
+
+    df_numeric = pd.DataFrame({"effect": [0.42, -0.35], "ci": [0.15, 0.18]})
+    d2 = bp.stats(df_numeric, kind="forest")
+    try:
+        assert [t.get_text() for t in d2.ax.get_yticklabels()] == ["Effect 1", "Effect 2"]
+        data_line, _, barlinecols = d2.ax.containers[0]
+        assert len(data_line.get_xdata()) == 2
+        segs = barlinecols[0].get_segments()
+        widths = [abs(seg[1][0] - seg[0][0]) for seg in segs]
+        assert widths == pytest.approx([0.30, 0.36])
+    finally:
+        d2.close()
+
+    with pytest.raises(ValueError, match="effect"):
+        bp.stats(pd.DataFrame({"x": [0.1, 0.2], "y": [0.3, 0.4]}), kind="forest")
+
+    with pytest.raises(ValueError, match="1-D"):
+        bp.stats(np.array([[0.1, 0.2], [0.3, 0.4]]), kind="forest")
+
+
+def test_grammar_grouped_box_and_bar_with_hue():
+    from matplotlib.container import BarContainer
+
+    rng = np.random.default_rng(123)
+    df = pd.DataFrame(
+        {
+            "cond": ["Easy"] * 12 + ["Hard"] * 12,
+            "group": (["Ctrl"] * 6 + ["Exp"] * 6) * 2,
+            "rt": np.concatenate(
+                [
+                    rng.normal(350, 15, 6),
+                    rng.normal(320, 15, 6),
+                    rng.normal(460, 20, 6),
+                    rng.normal(410, 20, 6),
+                ]
+            ),
+        }
+    )
+
+    # geom="box" with hue -> real boxplots (no BarContainer) + legend
+    d_box = bp.grammar(df, x="cond", y="rt", hue="group", geom="box")
+    try:
+        assert not any(isinstance(c, BarContainer) for c in d_box.ax.containers)
+        assert len(d_box.ax.patches) == 4  # 2 conditions x 2 hue levels
+        leg = d_box.ax.get_legend()
+        assert leg is not None
+        assert [t.get_text() for t in leg.get_texts()] == ["Ctrl", "Exp"]
+        assert [t.get_text() for t in d_box.ax.get_xticklabels()] == ["Easy", "Hard"]
+    finally:
+        d_box.close()
+
+    # geom="bar" with hue -> dodged aggregated bars (mean +- SEM) + legend
+    d_bar = bp.grammar(df, x="cond", y="rt", hue="group", geom="bar")
+    try:
+        bar_containers = [c for c in d_bar.ax.containers if isinstance(c, BarContainer)]
+        assert len(bar_containers) == 2
+        # Each hue container has 2 aggregated bars (one per condition), not 12 raw bars
+        assert [len(bc.patches) for bc in bar_containers] == [2, 2]
+        x_ctrl = [p.get_x() for p in bar_containers[0].patches]
+        x_exp = [p.get_x() for p in bar_containers[1].patches]
+        assert all(xc < xe for xc, xe in zip(x_ctrl, x_exp))
+        expected_ctrl_easy = float(df.loc[(df["cond"] == "Easy") & (df["group"] == "Ctrl"), "rt"].mean())
+        assert bar_containers[0].patches[0].get_height() == pytest.approx(expected_ctrl_easy)
+        leg = d_bar.ax.get_legend()
+        assert leg is not None
+        assert [t.get_text() for t in leg.get_texts()] == ["Ctrl", "Exp"]
+    finally:
+        d_bar.close()
+
+
+def test_display_add_window_zorder_and_save_single_string_format(tmp_path: Path):
+    times = np.linspace(-0.2, 0.6, 41)
+    rng = np.random.default_rng(9)
+
+    # On AxesImage plots (erp_image), add_window defaults zorder above image (3)
+    d_img = bp.erp_image(rng.normal(0, 1, (10, len(times))), times=times, unit="uV")
+    try:
+        assert len(d_img.ax.images) >= 1
+        d_img.add_window(0.1, 0.3, label="N2")
+        assert d_img.ax.patches[-1].get_zorder() >= 3
+        d_img.add_window(0.35, 0.5, zorder=7)
+        assert d_img.ax.patches[-1].get_zorder() == 7
+    finally:
+        d_img.close()
+
+    # On non-image line plots, default zorder stays 0; single-string formats="pdf" works cleanly
+    d_erp = bp.erp(np.sin(times * 6.0), times=times, unit="uV")
+    try:
+        d_erp.add_window(0.1, 0.3)
+        assert d_erp.ax.patches[-1].get_zorder() == 0
+        out = d_erp.save(tmp_path / "single_fmt", dpi=150, formats="pdf")
+        assert isinstance(out, dict) and list(out.keys()) == ["pdf"]
+        assert Path(out["pdf"]).is_file() and Path(out["pdf"]).stat().st_size > 0
+    finally:
+        d_erp.close()
+
+
+def test_psd_and_mvpa_spec_mode_strict_show_validation():
+    with patch.object(bp, "_worker", side_effect=AssertionError("Invalid show must fail before spawning worker")):
+        with pytest.raises(bp.BrainPlotError, match="show must be a bool or a positive integer"):
+            bp.psd({"kind": "psd"}, "invalid_show")
+        with pytest.raises(bp.BrainPlotError, match="show must be a bool or a positive integer"):
+            bp.psd({"kind": "psd"}, -5)
+        with pytest.raises(bp.BrainPlotError, match="show must be a bool or a positive integer"):
+            bp.mvpa({"kind": "mvpa"}, "invalid_show")
+        with pytest.raises(bp.BrainPlotError, match="show must be a bool or a positive integer"):
+            bp.mvpa({"kind": "mvpa"}, -5)
