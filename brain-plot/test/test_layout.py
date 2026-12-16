@@ -20,8 +20,8 @@ import mne
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import erp_plot as ep  # noqa: E402
-import microstate_plot as msp  # noqa: E402
+import brainplot._spec.erp as ep  # noqa: E402
+import brainplot._spec.microstate as msp  # noqa: E402
 
 mne.set_log_level("error")
 MONTAGE = "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"

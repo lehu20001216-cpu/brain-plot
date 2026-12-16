@@ -86,23 +86,19 @@ def plot(
     import numpy as np
 
     from ._render.waveform import plot_erp_waveform
-    from .compute import compute_paired_or_onesample_stats, preprocess_eeg
+    from .compute import compute_paired_or_onesample_stats, ensure_average_ref
 
-    baseline = kwargs.pop("baseline", None)
     average_ref = bool(kwargs.pop("average_ref", False))
     force = bool(kwargs.pop("force", False))
     stat_test = kwargs.pop("stat_test", None)
     alpha = float(kwargs.pop("alpha", 0.05))
     prov_steps: list[dict[str, Any]] = []
 
-    def _preprocess_item(item: Any) -> Any:
+    def _align_ref_item(item: Any) -> Any:
         if isinstance(item, list):
-            return [_preprocess_item(sub) for sub in item]
-        out, prov = preprocess_eeg(
+            return [_align_ref_item(sub) for sub in item]
+        out, prov = ensure_average_ref(
             item,
-            average_ref=average_ref,
-            baseline=baseline,
-            times=kwargs.get("times"),
             force=force,
             return_provenance=True,
         )
@@ -110,11 +106,11 @@ def plot(
         return out
 
     plot_data = data
-    if baseline is not None or average_ref:
+    if average_ref:
         if isinstance(data, Mapping):
-            plot_data = {k: _preprocess_item(v) for k, v in data.items()}
+            plot_data = {k: _align_ref_item(v) for k, v in data.items()}
         else:
-            plot_data = _preprocess_item(data)
+            plot_data = _align_ref_item(data)
 
     stat_result = None
     stat_times = None

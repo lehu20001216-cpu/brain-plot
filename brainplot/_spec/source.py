@@ -26,9 +26,9 @@ import pyvista
 pyvista.OFF_SCREEN = True
 
 
-import erp_plot as ep
-import export_utils
-import provenance
+import brainplot._spec.erp as ep
+from brainplot import _export as export_utils
+from brainplot import _provenance as provenance
 from brainplot._tokens import TOKEN_PRESETS
 
 REQUIRED = {"data", "conditions"}
@@ -789,7 +789,7 @@ def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
         if params["loose"] == 0
         else "pick_ori=None: magnitude of the three orientations per vertex (non-negative)"
     )
-    from provenance import normalize_coordinate_space
+    from brainplot._provenance import normalize_coordinate_space
 
     coord_space = normalize_coordinate_space(
         spec.get("coordinate_space"),

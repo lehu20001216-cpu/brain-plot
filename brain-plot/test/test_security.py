@@ -20,11 +20,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import brain_adapters as ba
-import brain_plot as bp_cli
-import erp_image_plot as eip
-import erp_plot as ep
-import safe_query as sq
+import brainplot._readers.tabular as ba
+import brainplot._spec.compose as bp_cli
+import brainplot._spec.erp_image as eip
+import brainplot._spec.erp as ep
+import brainplot._safe_query as sq
 
 
 class _PickleSentinel:
@@ -281,7 +281,7 @@ def test_erp_load_blocks_pickled_npz_cache() -> None:
         spec_path = td / "erp_spec.json"
         spec_path.write_text(json.dumps(spec), encoding="utf-8")
         proc = subprocess.run(
-            [sys.executable, str(ROOT / "erp_plot.py"), "windows", str(spec_path)],
+            [sys.executable, "-m", "brainplot.cli", "erp", "windows", str(spec_path)],
             capture_output=True,
             text=True,
             check=True,
@@ -298,7 +298,7 @@ def test_erp_load_blocks_pickled_npz_cache() -> None:
 def test_source_load_and_compute_blocks_pickled_npz_cache(capsys: pytest.CaptureFixture[str]) -> None:
     """Verify source_plot.load_and_compute refuses pickled ga_cache and subj_cache without executing __reduce__."""
     with patch.dict(sys.modules, {"pyvista": types.SimpleNamespace(OFF_SCREEN=True)}):
-        import source_plot as sp
+        import brainplot._spec.source as sp
 
     with tempfile.TemporaryDirectory() as tmp:
         td = Path(tmp)

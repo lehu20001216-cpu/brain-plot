@@ -35,7 +35,7 @@ from brainplot._tokens import (  # noqa: E402
     resolve_preset_name,
 )
 from brainplot.cli import _CLI_STYLE_CHOICES, _build_parser  # noqa: E402
-from brain_style import PALETTES, contrast_ratio, get_preset, panel_label  # noqa: E402
+from brainplot._preset_style import PALETTES, contrast_ratio, get_preset, panel_label  # noqa: E402
 
 
 def _make_info() -> mne.Info:
@@ -504,13 +504,8 @@ def test_worker_and_cli_style_propagation_end_to_end(tmp_path):
 
 
 def test_residual_polarity_defaults_in_brain_plot(tmp_path):
-    import sys
-
-    sdir = str(bp.scripts_dir())
-    if sdir not in sys.path:
-        sys.path.insert(0, sdir)
-    import brain_plot
-    from brain_style import IdentityRegistry
+    from brainplot._spec import compose as brain_plot
+    from brainplot._preset_style import IdentityRegistry
 
     erp_csv = tmp_path / "erp_table.csv"
     erp_csv.write_text(
@@ -543,3 +538,97 @@ def test_residual_polarity_defaults_in_brain_plot(tmp_path):
     brain_plot._draw_erp_table_panel(ax, {**panel_spec, "polarity": "negative_up"}, erp_csv, reg)
     assert ax.yaxis_inverted()
     plt.close(fig)
+
+
+# --- Consolidated opt-in presentation style checks (formerly test_style_upgrade.py) ---
+
+
+def _check_profile_render(tmp_path, preset, width):
+    import xml.etree.ElementTree as ET
+
+    from brainplot._preset_style import IdentityRegistry as PresetIdentityRegistry
+    from brainplot._preset_style import get_preset, quiet_grid, rc_params
+
+    p = get_preset(preset)
+    registry = PresetIdentityRegistry.for_preset(preset)
+    with plt.rc_context(rc_params(preset)):
+        fig, ax = plt.subplots(figsize=(width / 25.4, 80 / 25.4))
+        for index in range(7):
+            ax.plot(
+                [0, 1, 2, 3],
+                [index, index + 0.4, index - 0.3, index + 0.2],
+                label=f"Response {index + 1}",
+                **registry.series_encoding(str(index)),
+            )
+        quiet_grid(ax)
+        ax.set_title("Response time and group contrasts")
+        ax.set_xlabel("Time (ms)")
+        ax.legend(ncols=2)
+        assert not ax.spines["right"].get_visible()
+        assert ax.get_axisbelow() is True
+        assert any(line.get_visible() for line in ax.get_ygridlines())
+        assert not any(line.get_visible() for line in ax.get_xgridlines())
+        assert tuple(round(value * 25.4) for value in fig.get_size_inches()) == (width, 80)
+        out_svg, out_png = tmp_path / "plot.svg", tmp_path / "plot.png"
+        fig.savefig(out_svg, metadata={"Date": None})
+        fig.savefig(out_png, dpi=p["dpi"])
+        assert out_png.stat().st_size >= 10_000
+        root = ET.parse(out_svg).getroot()
+        assert root.attrib["width"].endswith("pt")
+        assert any(
+            node.text == "Response time and group contrasts" for node in root.iter("{http://www.w3.org/2000/svg}text")
+        )
+        out_again = tmp_path / "repeat.svg"
+        fig.savefig(out_again, metadata={"Date": None})
+        assert out_svg.read_bytes() == out_again.read_bytes()
+        plt.close(fig)
+
+
+@pytest.mark.parametrize(
+    ("preset", "width"),
+    [("brain-editorial", 180), ("brain-accessible", 180), ("brain-talk", 192)],
+)
+def test_profile_render_presets(tmp_path, preset, width):
+    _check_profile_render(tmp_path, preset, width)
+
+
+def test_paper_identity_and_typography_preserved():
+    from brainplot._preset_style import PALETTES, get_preset, rc_params
+    from brainplot._preset_style import IdentityRegistry as PresetIdentityRegistry
+
+    reg = PresetIdentityRegistry.for_preset("brain-paper")
+    assert [reg.color_for_series(name) for name in "AB"] == [
+        (PALETTES["okabe_ito_print"][0], "-"),
+        (PALETTES["okabe_ito_print"][1], "-"),
+    ]
+    assert "marker" not in reg.series_encoding("A")
+    assert "axes.titlelocation" not in rc_params("brain-paper")
+    assert get_preset("brain-paper")["font_size"] == 7.0
+
+
+def test_accessible_colors_and_stable_secondary_encodings():
+    from brainplot._preset_style import PALETTES, contrast_ratio
+    from brainplot._preset_style import IdentityRegistry as PresetIdentityRegistry
+
+    reg = PresetIdentityRegistry.for_preset("brain-accessible")
+    styles = [reg.series_encoding(str(i)) for i in range(7)]
+    assert len({s["linestyle"] for s in styles}) == 7
+    assert len({s["marker"] for s in styles}) == 7
+    assert all(contrast_ratio(s["color"], "white") >= 3 for s in styles)
+    assert reg.series_encoding("2", "#124444") == styles[2]
+    override = PresetIdentityRegistry.for_preset("brain-accessible", palette_name="lancet")
+    assert override.color_for_series("A", "#123456", "--") == ("#123456", "--")
+    assert override.color_for_series("B")[0] == PALETTES["lancet"][1]
+
+
+def test_label_contrast_and_long_panel_names():
+    from brainplot._preset_style import contrast_ratio, panel_label, readable_ink
+
+    for background in ("black", "white", "#777777", "#32646f", "#da4758"):
+        assert contrast_ratio(readable_ink(background), background) >= 4.5
+    assert [panel_label(i) for i in (0, 25, 26, 51, 52, 701, 702)] == ["a", "z", "aa", "az", "ba", "zz", "aaa"]
+    assert [panel_label(i, "legacy") for i in (0, 25)] == ["A", "Z"]
+    assert panel_label(26, "nature") == "aa"
+    for index in (-1, 1.5, True):
+        with pytest.raises(ValueError):
+            panel_label(index)

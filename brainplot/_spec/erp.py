@@ -20,10 +20,10 @@ import re
 import shutil
 import sys
 import zipfile
-import export_utils
-import provenance
-import safe_query
-import topo_uncertainty
+from brainplot import _export as export_utils
+from brainplot import _provenance as provenance
+from brainplot import _safe_query as safe_query
+from brainplot._spec import topo_uncertainty
 from pathlib import Path
 
 import matplotlib
@@ -38,10 +38,6 @@ from matplotlib.gridspec import GridSpec
 from scipy.ndimage import maximum_filter1d, minimum_filter1d
 from scipy.signal import find_peaks, peak_prominences, peak_widths
 
-# Keep the original CLI usable directly from an uninstalled checkout.
-_checkout = Path(__file__).resolve().parent.parent
-if (_checkout / "brainplot" / "_slide_helpers.py").is_file() and str(_checkout) not in sys.path:
-    sys.path.insert(0, str(_checkout))
 
 from brainplot import _slide_helpers
 from brainplot._color import CVD, cielab_from_linear as cielab, ink as ink, linear_rgb

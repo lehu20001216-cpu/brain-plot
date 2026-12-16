@@ -31,22 +31,22 @@ SCRIPTS_DIR = REPO_ROOT / "brain-plot"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import brain_adapters  # noqa: E402
-import brain_plot  # noqa: E402
-import brain_style  # noqa: E402
+from brainplot._readers import tabular as brain_adapters  # noqa: E402
+from brainplot._spec import compose as brain_plot  # noqa: E402
+from brainplot import _preset_style as brain_style  # noqa: E402
 import brainplot as bp  # noqa: E402
 import brainplot._color as bp_color  # noqa: E402
 import brainplot._house as bp_house  # noqa: E402
 import brainplot._tokens as bp_tokens  # noqa: E402
-import cluster_plot  # noqa: E402
-import erp_plot  # noqa: E402
-import export_utils  # noqa: E402
-import microstate_plot  # noqa: E402
-import mvpa_plot  # noqa: E402
-import provenance  # noqa: E402
-import psd_plot  # noqa: E402
-import tfr_plot  # noqa: E402
-import topo_uncertainty  # noqa: E402
+from brainplot._spec import cluster as cluster_plot  # noqa: E402
+from brainplot._spec import erp as erp_plot  # noqa: E402
+from brainplot import _export as export_utils  # noqa: E402
+from brainplot._spec import microstate as microstate_plot  # noqa: E402
+from brainplot._spec import mvpa as mvpa_plot  # noqa: E402
+from brainplot import _provenance as provenance  # noqa: E402
+from brainplot._spec import psd as psd_plot  # noqa: E402
+from brainplot._spec import tfr as tfr_plot  # noqa: E402
+from brainplot._spec import topo_uncertainty  # noqa: E402
 
 MONTAGE_NAME = "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"
 
@@ -591,22 +591,29 @@ def test_unified_cli_and_python_api_exports():
 
 
 def test_standalone_script_cli_help():
-    scripts = [
-        "psd_plot.py",
-        "mvpa_plot.py",
-        "behavior_plot.py",
-        "conn_plot.py",
-        "stats_plot.py",
-        "grammar_plot.py",
-        "neuro_map_plot.py",
-        "erp_image_plot.py",
-        "tfr_plot.py",
+    subcommands = [
+        "psd",
+        "mvpa",
+        "behavior",
+        "conn",
+        "stats",
+        "grammar",
+        "neuro-map",
+        "erp-image",
+        "tfr",
+        "erp",
+        "microstate",
+        "cluster",
+        "source",
+        "distribution",
+        "sequence",
+        "compose",
     ]
-    for script in scripts:
+    for subcmd in subcommands:
         proc = subprocess.run(
-            [sys.executable, str(SCRIPTS_DIR / script), "--help"],
+            [sys.executable, "-m", "brainplot.cli", subcmd, "--help"],
             capture_output=True,
             text=True,
             check=False,
         )
-        assert proc.returncode == 0, f"{script} --help failed: {proc.stderr}"
+        assert proc.returncode == 0, f"brainplot.cli {subcmd} --help failed: {proc.stderr}"

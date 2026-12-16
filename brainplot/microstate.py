@@ -26,8 +26,7 @@ from .compute import (
     align_templates,
     backfit_microstates as backfit,
     compare_microstate_approaches as compare_approaches,
-    fit_microstate_templates as fit_templates,
-    preprocess_eeg,
+    ensure_average_ref,
 )
 
 __all__ = [
@@ -36,7 +35,6 @@ __all__ = [
     "segment",
     "state_colour",
     "STATE_COLOURS",
-    "fit_templates",
     "align_templates",
     "backfit",
     "compare_approaches",
@@ -108,13 +106,18 @@ def plot(
 
         prov_steps: list[dict[str, Any]] = []
         if average_ref:
-            plot_data, ref_prov = preprocess_eeg(data, average_ref=True, force=force_ref, return_provenance=True)
+            plot_data, ref_prov = ensure_average_ref(data, force=force_ref, return_provenance=True)
             prov_steps.extend(ref_prov["steps"])
         else:
             plot_data = data
 
         bf_res = None
         if templates is not None or n_states is not None:
+            if templates is None:
+                raise ValueError(
+                    "brainplot does not fit microstate templates from scratch; "
+                    "pass pre-fitted templates= from Cartool, EEGLAB, or MNE/Pycrostates."
+                )
             mod = (type(plot_data).__module__ or "").split(".", 1)[0]
             if mod == "mne" and hasattr(plot_data, "data") and hasattr(plot_data, "info"):
                 eeg_arr = np.asarray(plot_data.data, dtype=float)
@@ -129,13 +132,6 @@ def plot(
                     sf = 1.0 / max(float(np.median(np.diff(t_sec))), 1e-6)
                 else:
                     sf = 160.0
-            if templates is None:
-                templates = fit_templates(
-                    eeg_arr,
-                    int(n_states),
-                    sfreq=sf,
-                    polarity_sensitive=polarity_sensitive,
-                )
             bf_res = backfit(
                 eeg_arr,
                 templates,

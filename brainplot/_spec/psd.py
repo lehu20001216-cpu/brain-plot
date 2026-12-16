@@ -8,15 +8,13 @@ or ``.csv`` (first column ``freq_hz``/``freqs``, remaining columns PSD curves).
 """
 
 from pathlib import Path
-import sys
 
 import matplotlib
 
 matplotlib.use("Agg")
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import standalone_runner
+from brainplot._spec import standalone as standalone_runner
 from brainplot._render.spectral import DEFAULT_PSD_BANDS, plot_psd, plot_psd_topomap
 
 

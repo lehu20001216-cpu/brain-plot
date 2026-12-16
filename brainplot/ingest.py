@@ -13,9 +13,7 @@ without manual conversion or recomputation::
 
 from __future__ import annotations
 
-import importlib.util
 import re
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -104,26 +102,13 @@ def _recommendations_for(artifact_type: str) -> tuple[list[str], list[str]]:
 
 
 def _delegate_legacy_inspect(p: Path) -> InspectionReport:
-    """Lazily delegate non-multi-software formats to ``brain-plot/brain_adapters.py``."""
-    scripts_dir = Path(__file__).resolve().parents[1] / "brain-plot"
-    adapter_path = scripts_dir / "brain_adapters.py"
-    raw: dict[str, Any] = {"path": str(p), "detected_kind": "unknown", "recommended_modules": []}
-    if adapter_path.is_file():
-        added = False
-        if str(scripts_dir) not in sys.path:
-            sys.path.insert(0, str(scripts_dir))
-            added = True
-        try:
-            spec = importlib.util.spec_from_file_location("_brainplot_legacy_adapters", adapter_path)
-            if spec and spec.loader:
-                mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(mod)
-                raw = mod.inspect_path(p)
-        except Exception as exc:
-            raw = {"path": str(p), "detected_kind": "unknown", "error": str(exc), "recommended_modules": []}
-        finally:
-            if added and str(scripts_dir) in sys.path:
-                sys.path.remove(str(scripts_dir))
+    """Delegate tabular, NPZ, and generic MNE formats to ``brainplot._readers.tabular``."""
+    from ._readers import tabular
+
+    try:
+        raw: dict[str, Any] = tabular.inspect_path(p)
+    except Exception as exc:
+        raw = {"path": str(p), "detected_kind": "unknown", "error": str(exc), "recommended_modules": []}
 
     kind = str(raw.get("detected_kind", "unknown"))
     suf = p.suffix.lower() if p.is_file() else ""

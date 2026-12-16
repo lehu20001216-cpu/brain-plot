@@ -133,30 +133,14 @@ def plot(
         if is_spec_input(data):
             return _bp._plot("conn", data, show)
         from ._render.modalities import plot_conn
-        from .compute import compute_connectivity
 
-        compute_method = kwargs.pop("compute", None)
-        sfreq = kwargs.pop("sfreq", None)
-        fmin = float(kwargs.pop("fmin", 8.0))
-        fmax = float(kwargs.pop("fmax", 12.0))
-        plot_mat = (
-            compute_connectivity(data, method=compute_method, sfreq=sfreq, fmin=fmin, fmax=fmax)
-            if compute_method is not None
-            else data
-        )
-
+        if kwargs.pop("compute", None) is not None:
+            raise ValueError(
+                "brainplot does not estimate connectivity from raw time-series; "
+                "pass a precomputed (n_nodes, n_nodes) connectivity matrix."
+            )
         conn_kind = "matrix" if kind == "conn" else kind
-        ax = plot_conn(plot_mat, kind=conn_kind, **kwargs)
-        if compute_method is not None:
-            ax.figure._brainplot_provenance = {
-                "steps": [
-                    {
-                        "step": "compute_connectivity",
-                        "status": "applied",
-                        "params": {"method": compute_method, "fmin": fmin, "fmax": fmax},
-                    }
-                ]
-            }
+        ax = plot_conn(data, kind=conn_kind, **kwargs)
         return _bp._wrap_display(ax, kind="conn")
 
     if kind in ("distribution", "ecdf", "hist", "qq"):

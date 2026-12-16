@@ -14,7 +14,7 @@ MONTAGE = (
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import cluster_plot  # noqa: E402
+from brainplot._spec import cluster as cluster_plot  # noqa: E402
 
 mne.set_log_level("error")
 

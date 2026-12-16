@@ -25,8 +25,8 @@ import mne
 import numpy as np
 from scipy import stats
 
-import erp_plot as ep
-import export_utils
+import brainplot._spec.erp as ep
+from brainplot import _export as export_utils
 from brainplot._house import CLUSTER_CMAP
 from brainplot._inputs import uniform_centers
 from brainplot._render.spectral import draw_cluster_raster as draw_raster

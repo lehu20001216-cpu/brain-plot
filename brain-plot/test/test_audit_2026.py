@@ -10,8 +10,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "brain-plot"), str(ROOT / "examples")]
 import brainplot as bp
-import erp_plot as ep
-import cluster_plot as cl
+import brainplot._spec.erp as ep
+import brainplot._spec.cluster as cl
 
 
 def test_01_cluster_spacing(tmp_path):
@@ -63,7 +63,7 @@ def test_03_evoked_units():
 
 @pytest.mark.parametrize("metric", ["sem", "sd", "ci95"])
 def test_04_hops_no_metric(metric):
-    import topo_uncertainty as tu
+    import brainplot._spec.topo_uncertainty as tu
 
     spec = dict(kind="topo", uncertainty=dict(encoding="hops", metric=metric))
     with pytest.raises(SystemExit, match="metric.*adjacent.*bounds"):
@@ -118,7 +118,7 @@ def test_05_effective_axes(tmp_path, monkeypatch):
 
 
 def _table(tmp_path, rows, **selection):
-    import brain_plot as renderer
+    import brainplot._spec.compose as renderer
 
     path = tmp_path / "synthetic.csv"
     path.write_text("subject_id,group,condition,time_ms,channel,value\n" + rows, encoding="utf8")
@@ -131,7 +131,7 @@ _TABLE = "1,G,A,0,Cz,0\n2,G,A,0,Cz,2\n3,G,A,0,Cz,4\n1,G,A,100,Cz,0\n2,G,A,100,Cz
 
 
 def test_12_incomplete_erp_table(tmp_path, monkeypatch):
-    import brain_plot as renderer
+    import brainplot._spec.compose as renderer
 
     records = []
     original = renderer.draw_waveform_trace
@@ -152,7 +152,7 @@ def test_12_incomplete_erp_table(tmp_path, monkeypatch):
 
 
 def _npz_panel(tmp_path, kind, **arrays):
-    import brain_plot as renderer
+    import brainplot._spec.compose as renderer
 
     path = tmp_path / "synthetic.npz"
     np.savez(path, **arrays)
@@ -162,7 +162,7 @@ def _npz_panel(tmp_path, kind, **arrays):
 
 
 def test_13_tfr_select_measure(tmp_path, monkeypatch):
-    import brain_plot as renderer
+    import brainplot._spec.compose as renderer
 
     seen = []
     real = renderer.draw_tfr_mesh
@@ -280,7 +280,7 @@ def test_07_owned_canvas_bounds():
 
 @pytest.mark.parametrize("extra", [{"baseline_mode": "logratio"}, {"baseline_ms": [0, 100]}])
 def test_09_itc_baseline(extra):
-    import tfr_plot as tf
+    import brainplot._spec.tfr as tf
 
     spec = dict(data="synthetic", channels=["Cz"], conditions={"A": "A"}, measure="itc")
     tf.check_spec(spec)
@@ -290,7 +290,7 @@ def test_09_itc_baseline(extra):
 
 def test_08_frequency_cache(tmp_path, monkeypatch):
     import test_tfr as tt
-    import tfr_plot as tf
+    import brainplot._spec.tfr as tf
 
     root = tmp_path / "synthetic"
     tt.make_synthetic_dataset(root)
@@ -342,9 +342,9 @@ def test_11_grid_output_contract(tmp_path):
 
 def test_16_hdf5_measure(tmp_path, monkeypatch):
     from types import SimpleNamespace
-    import brain_adapters as adapters
+    import brainplot._readers.tabular as adapters
     from matplotlib.colorbar import Colorbar
-    import brain_plot as renderer
+    import brainplot._spec.compose as renderer
 
     path = tmp_path / "synthetic-tfr.h5"
     tfr = SimpleNamespace(
@@ -403,7 +403,7 @@ def test_17_custom_source_cache(tmp_path, monkeypatch):
         monkeypatch.setitem(sys.modules, "pyvista", SimpleNamespace(OFF_SCREEN=True))
         sys.modules.pop("source_plot", None)
     try:
-        import source_plot as source
+        import brainplot._spec.source as source
 
         path, _ = _epoch_file(tmp_path / "data")
         spec = dict(
@@ -446,7 +446,7 @@ def test_17_custom_source_cache(tmp_path, monkeypatch):
 
 
 def test_18_compare_epoch_info(tmp_path):
-    import microstate_plot as micro
+    import brainplot._spec.microstate as micro
 
     path, epochs = _epoch_file(tmp_path)
     actual, meta = micro.load_info_only(path)

@@ -23,8 +23,8 @@ import numpy as np
 from matplotlib.patches import Rectangle
 from scipy.optimize import linear_sum_assignment
 
-import erp_plot as ep
-import export_utils
+import brainplot._spec.erp as ep
+from brainplot import _export as export_utils
 from brainplot._house import (
     BUTTERFLY_GFP,
     BUTTERFLY_TRACE,

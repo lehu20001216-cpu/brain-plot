@@ -2,11 +2,21 @@
 
 > **v4.0.0 统一出版级 House Style：** 底层 `brainplot` 图元与 spec 渲染器现已统一为期刊 L 形轴、内嵌与 Arial 同字宽的 `Arimo` 字体回退、半透明时间窗及重排后的微状态取色顺序。如需逐像素复现 v3.1.0 旧外观，请传 `style="legacy"`（或调用 `bp.set_style("legacy")`）。查看 [前后对比清单](docs/house-style-v4/CHANGES.md) · [9 种新图与优化记录](docs/visual-upgrade-20261203.md)。
 
-用 MNE 文件画可直接投稿的 **ERP**、**EEG 微状态**、**时频**、**cluster permutation 结果**和**源定位**图，风格统一固定。
+从 Cartool、FieldTrip、EEGLAB、BESA、MNE 与标准表格画可直接投稿的 **ERP**、**EEG 微状态**、**时频**、**cluster permutation 结果**和**源定位**图，现已收敛为统一的 `brainplot` Python 包与命令行工具。
 
-brain-plot 是一个 [Claude Code](https://claude.com/claude-code) 技能，外加五个普通的 Python 脚本。智能体先读你的数据，
-再分几轮问你几个问题（读者首先要看到什么、比较什么、画哪些成分），把答案写成一份 JSON spec，你确认后画图，
-最后自己检查出图的 PNG。脚本也可以脱离智能体、直接在命令行运行。
+### 科研 3 行出图工作流
+
+```python
+import brainplot as bp
+
+bundle = bp.load("path/to/cartool_or_fieldtrip_or_eeglab_or_besa")  # 或 MNE Evoked / AverageTFR / Spectrum
+# 可选末段派生计算（幂等防重处理 + 完整 provenance）：
+# seg, prov = bp.compute.backfit_microstates(bundle.data, bundle.templates, sfreq=bundle.sfreq)
+bp.plot(bundle).save("figure.png", dpi=600)
+```
+
+brain-plot 也提供 [Claude Code](https://claude.com/claude-code) 技能与统一 `brainplot` CLI。智能体先检查数据，
+再分几轮问你几个问题（读者首先要看到什么、比较什么、画哪些成分），把答案写成 JSON spec，确认后画图并检查 PNG。
 
 [English](README.md)
 
@@ -24,22 +34,21 @@ brain-plot 是一个 [Claude Code](https://claude.com/claude-code) 技能，外�
 
 | 图 | 命令 / spec | 内容 |
 |---|---|---|
-| ERP + 地形图 | `erp_plot.py plot`，`kind: "combo"`（默认） | 每个成分一张：纵向排列的波形分图（ROI 平均），时间窗画成灰带，右侧每条线一张地形图，共用色标 |
+| ERP + 地形图 | `brainplot erp`，`kind: "combo"`（默认） | 每个成分一张：纵向排列的波形分图（ROI 平均），时间窗画成灰带，右侧每条线一张地形图，共用色标 |
 | 只画地形图 | `kind: "topo"` | 每个分图一块地形图，一个色标 |
 | 按通道画波形 | `kind: "erp"`，`layout: "roi"` / `"single"` / `"grid"` | ROI 平均、每个通道一张（`channels: "all"`）或通道网格 |
-| 总览 | `erp_plot.py explore` | 3 × 3 波形网格 + 条件 × 成分地形图表，用来选时间窗 |
-| 候选时间窗 | `erp_plot.py windows` | 只给启发式建议，由你决定 |
-| 微状态 | `microstate_plot.py plot`，`figure: "states"` | 模板地形图、butterfly 或 GFP 图、每个条件的分段色带（用你已保存的模板） |
+| 总览 | `bp.erp.explore(...)` | 3 × 3 波形网格 + 条件 × 成分地形图表，用来选时间窗 |
+| 候选时间窗 | `bp.erp.find_windows(...)` | 只给启发式建议，由你决定 |
+| 微状态 | `brainplot microstate`，`figure: "states"` | 模板地形图、butterfly 或 GFP 图、每个条件的分段色带（用你已保存的模板） |
 | 跨 K 对比 | `figure: "by-K"` | 每个 K 一行模板，按模板身份着色 |
-| 时频图 | `tfr_plot.py plot` | 每个条件 ROI 上的功率（dB，log-ratio 基线）或 ITC，可加时频窗方框和下方地形图行 |
-| cluster permutation 结果 | `cluster_plot.py plot`，`layout: "columns"` / `"waves"` | 读已保存的 cluster 结果：通道 × 时间 t/F 栅格 + µV 地形图，或每个 cluster 一块（峰值地形图 + 两条件波形及 95 % CI） |
-| 源定位图 | `source_plot.py plot`，`figure: "windows"` / `"timeline"` | fsaverage 上的 dSPM（或 sLORETA / eLORETA）皮层图，按时间窗或时间点 |
+| 时频图 | `brainplot tfr` | 每个条件 ROI 上的功率（dB，log-ratio 基线）或 ITC，可加时频窗方框和下方地形图行 |
+| cluster permutation 结果 | `brainplot cluster`，`layout: "columns"` / `"waves"` | 读已保存的 cluster 结果（或 BESA Statistics）：通道 × 时间 t/F 栅格 + µV 地形图，或每个 cluster 一块（峰值地形图 + 两条件波形及 95 % CI） |
+| 源定位图 | `brainplot source`，`figure: "windows"` / `"timeline"` | fsaverage 上的 dSPM（或 sLORETA / eLORETA）皮层图，按时间窗或时间点 |
 
 每张图输出 PNG（600 dpi）和文字可编辑的 SVG，另有 `_caption.md`（按分图列出写图注用的事实）和 `_run.json`
 （spec、被试 ID、采样点边界、软件版本，足以复现）。
 
-**只负责画图。** 不做统计（cluster 图读已保存的结果，不计算检验、阈值或 p 值）、预处理和微状态聚类。不支持（脚本会停下）：差异波、偏侧化成分
-（N2pc、LRP）、CSD、显著性标记、超过 7 条叠加线。
+**专注可视化 + 末段派生计算（Last-Mile Derived Compute）。** 上游连续脑电预处理和从头聚类/TFR/PSD 估计仍由 MNE、FieldTrip、EEGLAB、Cartool 或 BESA 完成；`brainplot.compute` 仅保留幂等且带 provenance 追踪的绘图前末段计算（组级汇总与误差带、参考/极性对齐、TFR 基线归一化、GFP 与峰值定位、Cartool 全时间点微状态回拟合（无 `-1` 空洞）、绘图前显著性检验）。
 
 ## 安装
 
@@ -53,7 +62,7 @@ pip install -r requirements.txt
 
 源定位图另需 `pyvista`（3D 渲染）和 fsaverage 模板（`mne.datasets.fetch_fsaverage()`）。
 
-检查环境（没装 MNE 也能运行）：`python brain-plot/check_env.py`，会列出版本和字体，最后显示 "OK" 或缺什么。
+检查环境（没装 MNE 也能运行）：`brainplot check-env`，会列出版本和字体，最后显示 "OK" 或缺什么。
 装有 Arial 或 Helvetica 字体时效果最好；没有的话 matplotlib 会用 DejaVu Sans 代替。
 
 作为 Claude Code 技能使用时，把 `brain-plot/` 文件夹链接到 `~/.claude/skills/`：
@@ -71,10 +80,11 @@ mklink /J "%USERPROFILE%\.claude\skills\brain-plot" "%CD%\brain-plot"
 
 ```bash
 python examples/make_demo_data.py
-python brain-plot/erp_plot.py plot examples/specs/p3_combo.json
-python brain-plot/erp_plot.py plot examples/specs/grid_by_condition.json
-python brain-plot/erp_plot.py plot examples/specs/p3_combo_inset.json     # 地形图嵌入波形图
-python brain-plot/microstate_plot.py plot examples/specs/microstate_k4.json
+brainplot inspect examples/demo_data
+brainplot erp examples/specs/p3_combo.json
+brainplot erp examples/specs/grid_by_condition.json
+brainplot erp examples/specs/p3_combo_inset.json          # 地形图嵌入波形图
+brainplot microstate examples/specs/microstate_k4.json
 ```
 
 图会出现在 `examples/brain_plot_demo_data/` 下（`ERP_topo/`、`ERP/`、`microstate/`）。数据是编造的，只用来确认能正常运行。
@@ -98,14 +108,13 @@ python brain-plot/microstate_plot.py plot examples/specs/microstate_k4.json
 ## 不用智能体
 
 ```bash
-python brain-plot/erp_plot.py inspect  数据文件夹
-python brain-plot/erp_plot.py explore  explore.json
-python brain-plot/erp_plot.py windows  spec.json
-python brain-plot/erp_plot.py plot     spec.json
-python brain-plot/microstate_plot.py plot microstate.json
-python brain-plot/tfr_plot.py plot tfr.json
-python brain-plot/cluster_plot.py plot cluster.json
-python brain-plot/source_plot.py plot source.json
+brainplot inspect     数据文件夹
+brainplot erp         spec.json
+brainplot microstate  microstate.json
+brainplot tfr         tfr.json
+brainplot cluster     cluster.json
+brainplot source      source.json
+brainplot plot        figure.json
 ```
 
 spec 里的相对路径（`data`、`templates`）按 spec 文件所在文件夹解析。全部字段见

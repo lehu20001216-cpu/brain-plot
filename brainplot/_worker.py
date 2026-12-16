@@ -9,23 +9,23 @@ from pathlib import Path
 
 
 _PLOTS = {
-    "erp": ("erp_plot", "plot", "erp"),
-    "erp_explore": ("erp_plot", "explore", "erp"),
-    "microstate": ("microstate_plot", "plot", "microstate"),
-    "tfr": ("tfr_plot", "plot", "erp"),
-    "cluster": ("cluster_plot", "plot", "erp"),
-    "source": ("source_plot", "plot", "erp"),
-    "behavior": ("behavior_plot", "plot_behavior", None),
-    "erp_image": ("erp_image_plot", "plot_erp_image", None),
-    "conn": ("conn_plot", "plot_conn", None),
-    "distribution": ("distribution_plot", "plot_distribution", None),
-    "grammar": ("grammar_plot", "plot_grammar", None),
-    "neuro_map": ("neuro_map_plot", "plot_neuro_map", None),
-    "sequence": ("sequence_plot", None, None),
-    "stats": ("stats_plot", "plot_stats", None),
-    "psd": ("psd_plot", "plot_psd_spec", None),
-    "mvpa": ("mvpa_plot", "plot_mvpa_spec", None),
-    "compose": ("brain_plot", "compose_figure", None),
+    "erp": ("brainplot._spec.erp", "plot", "erp"),
+    "erp_explore": ("brainplot._spec.erp", "explore", "erp"),
+    "microstate": ("brainplot._spec.microstate", "plot", "microstate"),
+    "tfr": ("brainplot._spec.tfr", "plot", "erp"),
+    "cluster": ("brainplot._spec.cluster", "plot", "erp"),
+    "source": ("brainplot._spec.source", "plot", "erp"),
+    "behavior": ("brainplot._spec.behavior", "plot_behavior", None),
+    "erp_image": ("brainplot._spec.erp_image", "plot_erp_image", None),
+    "conn": ("brainplot._spec.conn", "plot_conn", None),
+    "distribution": ("brainplot._spec.distribution", "plot_distribution", None),
+    "grammar": ("brainplot._spec.grammar", "plot_grammar", None),
+    "neuro_map": ("brainplot._spec.neuro_map", "plot_neuro_map", None),
+    "sequence": ("brainplot._spec.sequence", None, None),
+    "stats": ("brainplot._spec.stats", "plot_stats", None),
+    "psd": ("brainplot._spec.psd", "plot_psd_spec", None),
+    "mvpa": ("brainplot._spec.mvpa", "plot_mvpa_spec", None),
+    "compose": ("brainplot._spec.compose", "compose_figure", None),
 }
 
 _MNE_STYLE_OPS = {"erp", "erp_explore", "microstate", "tfr", "cluster", "source"}
@@ -134,9 +134,9 @@ def _load(spec, reader=None):
 
 def _reader(name):
     if name == "microstate":
-        return importlib.import_module("microstate_plot").read_microstate_spec
+        return importlib.import_module("brainplot._spec.microstate").read_microstate_spec
     if name == "erp":
-        return importlib.import_module("erp_plot").read_spec
+        return importlib.import_module("brainplot._spec.erp").read_spec
     return None
 
 
@@ -144,11 +144,11 @@ def _do(request):
     name = request["operation"]
     value = request.get("spec")
     if name == "check_env":
-        if importlib.import_module("check_env").main():
+        if importlib.import_module("brainplot._check_env").main():
             raise RuntimeError("environment check failed; see the messages above")
         return None
     if name in {"inspect", "erp_windows"}:
-        mod = importlib.import_module("erp_plot")
+        mod = importlib.import_module("brainplot._spec.erp")
         printed = io.StringIO()
         with redirect_stdout(printed):
             if name == "inspect":
@@ -222,14 +222,10 @@ def _do(request):
 
 
 def main():
-    directory, response = map(Path, sys.argv[1:])
-    # Run with -I and add just the shipped scripts directory, not notebook paths.
-    sys.path.insert(0, str(directory))
-    # An uninstalled source checkout also ships importable package helpers.
-    # This is the worker's own trusted package root, not the current directory.
+    response = Path(sys.argv[1])
     package_root = Path(__file__).resolve().parent.parent
-    if directory.resolve().parent == package_root:
-        sys.path.insert(1, str(package_root))
+    if str(package_root) not in sys.path:
+        sys.path.insert(0, str(package_root))
     try:
         result = {"result": _do(json.loads(sys.stdin.read()))}
     except SystemExit as exc:

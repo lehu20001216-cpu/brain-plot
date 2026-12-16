@@ -14,9 +14,6 @@ import shutil
 import sys
 from pathlib import Path
 
-from _brainplot_runtime import add_source_checkout
-
-add_source_checkout()
 
 import matplotlib
 
@@ -25,7 +22,7 @@ import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpec
 import numpy as np
 
-from brain_adapters import (
+from brainplot._readers.tabular import (
     aggregate_behavior_table,
     inspect_path,
     load_any_table,
@@ -36,7 +33,7 @@ from brain_adapters import (
     load_subject_wide_table,
     load_tfr_precomputed,
 )
-from behavior_plot import (
+from brainplot._spec.behavior import (
     draw_bar_panel,
     draw_boxplot_panel,
     draw_corr_heatmap_panel,
@@ -45,18 +42,18 @@ from behavior_plot import (
     draw_line_panel,
     draw_raincloud_panel,
 )
-from brain_qa import auto_repair_layout, evaluate_figure
-from brain_style import IdentityRegistry, MM, PRESETS, get_preset, panel_label, quiet_grid, rc_params
-from conn_plot import draw_circle_panel, draw_matrix_panel
-from erp_image_plot import draw_erp_image_panel, load_erp_image_data, prepare_erp_image
-import export_utils
-from grammar_plot import apply_panel_overlays, draw_grammar_panel
-from mvpa_plot import _load_mvpa_input
-from neuro_map_plot import draw_neuro_map_panel, resolve_neuro_coordinate_space
-from provenance import format_coordinate_space_line, normalize_coordinate_space
-from psd_plot import _load_psd_input
-from safe_query import validate_query
-from stats_plot import draw_forest_panel, draw_paired_panel, draw_scatter_panel
+from brainplot._qa import auto_repair_layout, evaluate_figure
+from brainplot._preset_style import IdentityRegistry, MM, PRESETS, get_preset, panel_label, quiet_grid, rc_params
+from brainplot._spec.conn import draw_circle_panel, draw_matrix_panel
+from brainplot._spec.erp_image import draw_erp_image_panel, load_erp_image_data, prepare_erp_image
+from brainplot import _export as export_utils
+from brainplot._spec.grammar import apply_panel_overlays, draw_grammar_panel
+from brainplot._spec.mvpa import _load_mvpa_input
+from brainplot._spec.neuro_map import draw_neuro_map_panel, resolve_neuro_coordinate_space
+from brainplot._provenance import format_coordinate_space_line, normalize_coordinate_space
+from brainplot._spec.psd import _load_psd_input
+from brainplot._safe_query import validate_query
+from brainplot._spec.stats import draw_forest_panel, draw_paired_panel, draw_scatter_panel
 
 
 from brainplot._render.decoding import plot_mvpa_generalization, plot_mvpa_timecourse
@@ -1119,8 +1116,8 @@ def main(argv: list[str] | None = None) -> int:
         print(usage)
         return 0
     if args == ["list-types"]:
-        from distribution_plot import DEFAULT_TITLES
-        from sequence_plot import MODES
+        from brainplot._spec.distribution import DEFAULT_TITLES
+        from brainplot._spec.sequence import MODES
 
         print(
             json.dumps(
@@ -1134,7 +1131,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     if args and args[0] == "sequence":
-        from sequence_plot import main as sequence_main
+        from brainplot._spec.sequence import main as sequence_main
 
         return sequence_main(args[1:])
     if len(args) < 2:
@@ -1150,7 +1147,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     if cmd == "distribution":
-        from distribution_plot import plot_distribution
+        from brainplot._spec.distribution import plot_distribution
 
         try:
             paths = plot_distribution(spec, base_dir=target.parent)

@@ -20,8 +20,8 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = ROOT.parent
 sys.path.insert(0, str(ROOT))
 
-import brain_adapters
-import brain_qa
+from brainplot._readers import tabular as brain_adapters
+from brainplot import _qa as brain_qa
 import brainplot as bp
 from brainplot import plugins, ppt
 from brainplot._render.microstate_comparison import build_demo_approach_data_from_eegbci

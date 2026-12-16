@@ -16,7 +16,6 @@ from . import (
     erp,
     inspect as bp_inspect,
     microstate,
-    scripts_dir,
     set_style,
     source,
     stats,
@@ -140,12 +139,9 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _run_brain_plot_script(argv: list[str]) -> int:
-    sdir = str(scripts_dir())
-    if sdir not in sys.path:
-        sys.path.insert(0, sdir)
-    import brain_plot
+    from ._spec import compose as compose_mod
 
-    return int(brain_plot.main(argv))
+    return int(compose_mod.main(argv))
 
 
 def main(argv: list[str] | None = None) -> int:

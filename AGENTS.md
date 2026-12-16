@@ -14,10 +14,10 @@
   `python brain-plot/test/check_suite.py --exclude test_source`
 - Lint and format checks matching CI: `ruff check .` and `ruff format --check .` (install with `pip install -e ".[dev]"`).
 - Enable local git hooks once per clone: `git config core.hooksPath .githooks`.
-- Subject inputs are `*-epo.fif`, `*-ave.fif` or epoched EEGLAB `*.set` (+ `.fdt`). Read them only through `erp_plot.read_epochs_any`,
-  `read_info_any` and `is_epochs`; never call `mne.read_epochs` / `mne.io.read_info` on a subject file. For `.set` the condition is the
+- Subject inputs are `*-epo.fif`, `*-ave.fif` or epoched EEGLAB `*.set` (+ `.fdt`). Read them only through `brainplot._spec.erp.read_epochs_any`,
+  `read_info_any` and `is_epochs` (or universal `brainplot.load` / `brainplot.ingest`); never call `mne.read_epochs` / `mne.io.read_info` on a subject file. For `.set` the condition is the
   event at latency 0 (MNE joins multi-event epochs as `a/b`), and baseline / filter are `None` (captions say "not recorded").
-- `cluster_plot.py` reads a run folder; `brain-plot/besa_to_run.py convert` builds one from a BESA Statistics result (test: `test/test_besa.py`).
+- `brainplot._spec.cluster` reads a run folder; `brainplot._readers.besa_run` (`python -m brainplot._readers.besa_run convert`) builds one from a BESA Statistics result (test: `test/test_besa.py`).
 - `brain-plot/test/data/eeglab/` holds real EEGLAB-authored fixtures: read-only; regenerate with `make_eeglab_fixture.m`
   (`D:\1\application\matlab_eeglab\bin\matlab.exe -batch "run('<path>')"`, EEGLAB in `D:\1\application\eeglab\eeglab2025.0.0`).
 - Python = conda env `mne` (Python 3.12, MNE dev main; pyvistaqt pinned 0.12.0 — 0.13.1 renders black 3D screenshots). MNE needs a writable `~/.mne`; in a sandbox set `_MNE_FAKE_HOME_DIR` to a temp dir.

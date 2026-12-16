@@ -12,9 +12,9 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from brain_qa import evaluate_figure
-from brain_style import MM, get_preset, rc_params
-from export_utils import export_figure, resolve_formats
+from brainplot._qa import evaluate_figure
+from brainplot._preset_style import MM, get_preset, rc_params
+from brainplot._export import export_figure, resolve_formats
 
 
 def resolve_path(raw: str | Path | None, base_dir: Path | None = None) -> Path | None:

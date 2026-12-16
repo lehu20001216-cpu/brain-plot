@@ -26,7 +26,6 @@ aliases that emit :class:`DeprecationWarning` pointing to the layered API.
 
 from __future__ import annotations
 
-import importlib.util
 import io
 import json
 import os
@@ -38,10 +37,11 @@ from functools import wraps
 from pathlib import Path
 from typing import Any, Union
 
-from . import behavior, decoding, erp, microstate, source, stats, tfr, topo
+from . import behavior, compute, decoding, erp, ingest, microstate, plugins, ppt, source, stats, tfr, topo
 from ._adapters import is_spec_input
 from ._display import Display, _load_export_utils
 from ._namespace import deprecate_alias
+from ._readers.schema import AnalysisBundle
 from ._style import (
     SELECTABLE_STYLE_PRESETS,
     VISUAL_TONES,
@@ -54,6 +54,8 @@ from ._style import (
 
 __version__ = "4.0.0"
 
+load = ingest.load_analysis
+
 __all__ = [
     # Domain namespaces
     "erp",
@@ -64,6 +66,13 @@ __all__ = [
     "stats",
     "source",
     "behavior",
+    # Universal ingestion & derived compute
+    "ingest",
+    "load",
+    "compute",
+    "plugins",
+    "ppt",
+    "AnalysisBundle",
     # Shared verbs
     "plot",
     "explore",
@@ -81,7 +90,6 @@ __all__ = [
     "VISUAL_TONES",
     "export_figure",
     "check_env",
-    "scripts_dir",
 ]
 
 _LEGACY_SLIDE_EXPORTS: dict[str, str] = {
@@ -127,29 +135,6 @@ SHOW_WIDTH = 800
 
 class BrainPlotError(RuntimeError):
     """A brainplot input, rendering or environment error."""
-
-
-# ---------- locating and importing the scripts ----------
-def scripts_dir() -> Path:
-    """Return the folder holding the brain-plot CLI scripts (``brain-plot/`` in the repository).
-
-    Returns
-    -------
-    Path
-        Absolute path to the directory containing ``erp_plot.py`` and companion scripts.
-    """
-    try:
-        spec = importlib.util.find_spec("brainplot._scripts")
-    except ImportError:
-        spec = None
-    if spec is not None and spec.submodule_search_locations:
-        for loc in spec.submodule_search_locations:
-            if (Path(loc) / "erp_plot.py").exists():
-                return Path(loc)
-    here = Path(__file__).resolve().parent.parent / "brain-plot"  # running from a checkout without install
-    if (here / "erp_plot.py").exists():
-        return here
-    raise BrainPlotError("cannot find the brain-plot scripts (erp_plot.py); reinstall with `pip install -e .`")
 
 
 def _public(func):
@@ -214,7 +199,7 @@ def _worker(operation: str, spec: Any = None, **options: Any) -> Any:
         response = root / "result.json"
         worker = Path(__file__).with_name("_worker.py").resolve()
         proc = subprocess.run(
-            [sys.executable, "-X", "utf8", str(worker), str(scripts_dir()), str(response)],
+            [sys.executable, "-X", "utf8", str(worker), str(response)],
             input=payload,
             capture_output=True,
             encoding="utf-8",
@@ -391,6 +376,9 @@ def plot(data: Any, *args: Any, kind: str | None = None, show: Show = True, **kw
     Display | list[Path]
         :class:`Display` in direct in-process mode; ``list[Path]`` in declarative spec mode.
     """
+    if isinstance(data, AnalysisBundle):
+        return ingest.plot_loaded(data, kind=kind, **kwargs)
+
     if is_spec_input(data):
         return _dispatch_spec(data, kind=kind, show=show)
 
@@ -576,20 +564,30 @@ def find_windows(spec: Spec) -> list[dict[str, Any]]:
 
 
 @_public
-def inspect(data_dir: str | os.PathLike[str]) -> dict[str, Any]:
-    """Inspect a data folder before writing a spec (``erp_plot.py inspect``).
+def inspect(data_path: str | os.PathLike[str]) -> dict[str, Any]:
+    """Inspect a data file or folder via the universal ingestion entry point.
+
+    For directories containing grouped MNE/EEGLAB subject files (``*-epo.fif``,
+    ``*-ave.fif``, ``*.set``), returns the full subject/group/channel summary.
+    For all other files and software exports (Cartool, FieldTrip, EEGLAB, BESA,
+    tables, NPZ), delegates to :func:`brainplot.ingest.inspect_path`.
 
     Parameters
     ----------
-    data_dir : str | os.PathLike
-        Directory containing subject ``*-epo.fif``, ``*-ave.fif``, or ``*.set`` files.
+    data_path : str | os.PathLike
+        Path to a data file or directory.
 
     Returns
     -------
     dict[str, Any]
-        Summary of groups, subject counts, conditions, channels, montage, and sampling rate.
+        Structured summary dictionary.
     """
-    return _worker("inspect", Path(data_dir))
+    target = Path(data_path)
+    if target.is_dir():
+        has_mne_subjects = any(target.rglob(pat) for pat in ("*-epo.fif", "*-ave.fif", "*.set"))
+        if has_mne_subjects:
+            return _worker("inspect", target)
+    return ingest.inspect_path(target).to_dict()
 
 
 @_public
@@ -753,8 +751,3 @@ def __getattr__(name: str) -> Any:
 
 def __dir__() -> list[str]:
     return sorted(set(globals()) | set(__all__))
-
-
-from . import compute as compute, plugins as plugins, ppt as ppt
-
-__all__.extend(["compute", "plugins", "ppt"])

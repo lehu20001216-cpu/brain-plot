@@ -19,9 +19,9 @@ from matplotlib.patches import Rectangle
 import mne
 import numpy as np
 
-import erp_plot as ep
-import export_utils
-import provenance
+import brainplot._spec.erp as ep
+from brainplot import _export as export_utils
+from brainplot import _provenance as provenance
 from brainplot._house import TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO
 from brainplot._render.spectral import draw_tfr_mask_outline, draw_tfr_mesh
 from brainplot._render.topomap import draw_topomap

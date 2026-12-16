@@ -21,7 +21,7 @@ import mne
 import numpy as np
 from scipy import stats
 
-import erp_plot as ep
+import brainplot._spec.erp as ep
 
 M_TO_MM = 1000.0
 SPHERE_RADIUS_M = 0.095  # channels.elp positions scaled to the 9.5 cm head of the MNE head frame

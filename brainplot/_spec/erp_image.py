@@ -18,8 +18,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 
-import safe_query
-from standalone_runner import resolve_path, run_standalone_cli, run_standalone_plot
+from brainplot import _safe_query as safe_query
+from brainplot._spec.standalone import resolve_path, run_standalone_cli, run_standalone_plot
 
 
 def load_erp_image_data(

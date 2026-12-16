@@ -13,9 +13,9 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-import behavior_plot
-import brain_adapters
-import brain_plot
+from brainplot._spec import behavior as behavior_plot
+from brainplot._readers import tabular as brain_adapters
+from brainplot._spec import compose as brain_plot
 
 
 def run_tests():

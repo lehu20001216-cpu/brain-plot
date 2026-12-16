@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
-from brain_style import rc_params
+from brainplot._preset_style import rc_params
 
 INK = "#26363C"
 QUIET = "#5B6870"

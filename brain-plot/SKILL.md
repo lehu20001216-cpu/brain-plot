@@ -1,35 +1,34 @@
 ---
 name: brain-plot
-description: Paper-ready ERP figures (waveforms + scalp topographies) from per-subject MNE Epochs/Evoked .fif files or epoched EEGLAB .set files, in one fixed house style. First interviews the user in rounds (claim, key comparison, groups, components and windows, layout), gets explicit confirmation of a written spec, then draws with erp_plot.py and checks the render. Also draws microstate figures (templates, butterfly, GFP, segmentation ribbon; across-K template rows; same-K multi-row template comparison) from saved templates, time-frequency figures (power, ITC), saved cluster-permutation results (raster + µV topomaps), and source reconstruction maps (dSPM on fsaverage). Draws only — not for ERP statistics, EEG preprocessing, or microstate clustering. Use for ERP 波形图、地形图、ERP+地形图组合图、论文 ERP 配图、微状态图、微状态模板对比图、microstate figure、时频图、ITC 图、time-frequency plot、cluster-permutation result figure、cluster 图、源定位图、source plot、brain plot.
+description: Paper-ready ERP figures (waveforms + scalp topographies) from Cartool, FieldTrip, EEGLAB, BESA, MNE Epochs/Evoked .fif files, or tidy tables, in one fixed house style. First interviews the user in rounds (claim, key comparison, groups, components and windows, layout), gets explicit confirmation of a written spec, then draws with the unified `brainplot` CLI and checks the render. Also draws microstate figures (templates, butterfly, GFP, segmentation ribbon; across-K template rows; same-K multi-row template comparison) from saved templates, time-frequency figures (power, ITC), saved cluster-permutation results (raster + µV topomaps), and source reconstruction maps (dSPM on fsaverage). Use for ERP 波形图、地形图、ERP+地形图组合图、论文 ERP 配图、微状态图、微状态模板对比图、microstate figure、时频图、ITC 图、time-frequency plot、cluster-permutation result figure、cluster 图、源定位图、source plot、brain plot.
 ---
 
 # brain-plot
 
 Route first, then read that module's file (next to this one, in `references/`):
 
-| Request | Script | Read |
+| Request | CLI / Module | Read |
 |---|---|---|
-| Multi-panel / composite figure (any mix of modalities), or `inspect`/`validate` | `brain_plot.py` | `references/spec.md` |
-| ERP waveforms / topomaps (uncertainty: adjacent, bivariate_corners, bivariate_range, marker_size, bounds, hops; see references/spec.md) / combo / overview (FIF / EEGLAB `.set` / tidy CSV) | `erp_plot.py` / `brain_plot.py` | `references/erp.md` |
-| RT-sorted ERPimage (single-trial / decile / subject + optional bottom ERP) | `erp_image_plot.py` / `brain_plot.py` | `references/spec.md` |
-| Microstate figures from saved templates (incl. 3-in-1 & cross-group identity) | `microstate_plot.py` / `brain_plot.py` | `references/microstate.md` |
-| Time-frequency figures (power, ITC; epochs or precomputed `-tfr.h5`/`.npz`) | `tfr_plot.py` / `brain_plot.py` | `references/tfr.md` |
-| Saved cluster-permutation results (raster + topomaps) | `cluster_plot.py` | `references/cluster.md` |
-| Source maps (dSPM/sLORETA/eLORETA on fsaverage or precomputed `.stc`) | `source_plot.py` | `references/source.md` |
-| Behavioral–brain & stats summary (paired, scatter, forest) | `stats_plot.py` / `brain_plot.py` | `references/spec.md` |
-| Behavioral experiment & brain-behavior plots (raincloud, box, bar, line, density, correlation, heatmap) | `behavior_plot.py` / `brain_plot.py` | `references/spec.md` |
-| Connectivity matrix & circular/graph plots | `conn_plot.py` / `brain_plot.py` | `references/spec.md` |
-| Universal Grammar-of-Graphics (facets, psychometric, ROC, pupil/timeseries, overlays) | `grammar_plot.py` / `brain_plot.py` | `references/spec.md` |
-| Neuroimaging NIfTI slices, glass brain, cortical surface & glass connectome | `neuro_map_plot.py` / `brain_plot.py` | `references/spec.md` |
-| Power spectral density (PSD curves + band topomaps) | `psd_plot.py` / `brain_plot.py` | `references/spec.md` |
-| MVPA decoding (time-course + temporal generalization) | `mvpa_plot.py` / `brain_plot.py` | `references/spec.md` |
+| Multi-panel / composite figure (any mix of modalities), or `inspect`/`validate` | `brainplot plot` / `brainplot inspect` | `references/spec.md` |
+| ERP waveforms / topomaps (uncertainty: adjacent, bivariate_corners, bivariate_range, marker_size, bounds, hops; see references/spec.md) / combo / overview (FIF / EEGLAB `.set` / tidy CSV) | `brainplot erp` | `references/erp.md` |
+| RT-sorted ERPimage (single-trial / decile / subject + optional bottom ERP) | `brainplot erp-image` | `references/spec.md` |
+| Microstate figures from saved templates (incl. 3-in-1 & cross-group identity) | `brainplot microstate` | `references/microstate.md` |
+| Time-frequency figures (power, ITC; epochs or precomputed `-tfr.h5`/`.npz`) | `brainplot tfr` | `references/tfr.md` |
+| Saved cluster-permutation results (raster + topomaps) | `brainplot cluster` | `references/cluster.md` |
+| Source maps (dSPM/sLORETA/eLORETA on fsaverage or precomputed `.stc`) | `brainplot source` | `references/source.md` |
+| Behavioral–brain & stats summary (paired, scatter, forest) | `brainplot stats` | `references/spec.md` |
+| Behavioral experiment & brain-behavior plots (raincloud, box, bar, line, density, correlation, heatmap) | `brainplot behavior` | `references/spec.md` |
+| Connectivity matrix & circular/graph plots | `brainplot conn` | `references/spec.md` |
+| Universal Grammar-of-Graphics (facets, psychometric, ROC, pupil/timeseries, overlays) | `brainplot grammar` | `references/spec.md` |
+| Neuroimaging NIfTI slices, glass brain, cortical surface & glass connectome | `brainplot neuro-map` | `references/spec.md` |
+| Power spectral density (PSD curves + band topomaps) | `brainplot psd` | `references/spec.md` |
+| MVPA decoding (time-course + temporal generalization) | `brainplot mvpa` | `references/spec.md` |
 
-Spec keys: `references/spec.md`. Worked specs (when running from the source repo): `examples/specs/` in the repository root. Unified CLI: `brainplot <subcommand> <spec.json>` (or `python <script> plot <spec.json>`). Statistics, preprocessing, and clustering are out of scope:
-say "not supported".
+Spec keys: `references/spec.md`. Worked specs (when running from the source repo): `examples/specs/` in the repository root. Unified CLI: `brainplot <subcommand> <spec.json>`. Upstream raw EEG preprocessing and from-scratch clustering/TFR/PSD estimation are out of scope: say "not supported" (only last-mile derived compute in `brainplot.compute` is supported).
 
 ## Before the first run
 
-- Check the interpreter: `python check_env.py` (standard library only) prints Python, package versions and fonts, and
+- Check the interpreter: `brainplot check-env` (standard library only) prints Python, package versions and fonts, and
   "OK" or what to install; use the interpreter that passes (Python ≥ 3.10, mne ≥ 1.7, matplotlib ≥ 3.8, scipy). Source maps also need
   pyvista and the fsaverage template (spec `subjects_dir`, or `mne.datasets.fetch_fsaverage()` once).
 - Tell the user the side effects: the scripts read every input file, write a cache (`brain_plot_<data folder name>/.cache/`, the 6 most

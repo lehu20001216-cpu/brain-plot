@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = ROOT.parent
 sys.path.insert(0, str(ROOT))
 
-import brain_qa
+from brainplot import _qa as brain_qa
 import brainplot as bp
 from brainplot import compute, plugins
 from brainplot._render.microstate_comparison import build_demo_approach_data_from_eegbci
@@ -46,76 +46,51 @@ def _load_eegbci():
 # ---------------------------------------------------------------------------
 
 
-def test_preprocess_eeg_anti_double_processing_and_provenance():
+def test_ensure_average_ref_anti_double_processing_and_provenance():
+    # Verify upstream preprocessing/recomputation functions have been removed
+    for removed in (
+        "preprocess_eeg",
+        "compute_tfr_from_epochs",
+        "fit_microstate_templates",
+        "fit_microstate_templates_2level",
+        "compute_psd_welch",
+        "compute_connectivity",
+    ):
+        assert not hasattr(compute, removed), f"Upstream function {removed} should be removed from brainplot.compute"
+
     rng = np.random.default_rng(7)
     sfreq = 100.0
     times = np.linspace(-0.2, 0.6, 81)
     raw_arr = rng.normal(loc=5.0, scale=2.0, size=(8, times.size))
     raw_copy = raw_arr.copy()
 
-    # Pass 1 on array: both average_ref and baseline applied
-    proc1, prov1 = compute.preprocess_eeg(
-        raw_arr,
-        sfreq=sfreq,
-        average_ref=True,
-        baseline=(-0.2, 0.0),
-        times=times,
-        return_provenance=True,
-    )
+    # Pass 1 on array: average_ref applied
+    proc1, prov1 = compute.ensure_average_ref(raw_arr, return_provenance=True)
     assert np.array_equal(raw_arr, raw_copy)  # input not mutated
     assert np.allclose(proc1.mean(axis=0), 0.0, atol=1e-12)
-    bmask = (times >= -0.2) & (times <= 0.0)
-    assert np.allclose(proc1[:, bmask].mean(axis=1), 0.0, atol=1e-12)
-    by_step1 = {s["step"]: s["status"] for s in prov1["steps"]}
-    assert by_step1 == {"average_ref": "applied", "baseline": "applied"}
+    assert {s["step"]: s["status"] for s in prov1["steps"]} == {"average_ref": "applied"}
 
-    # Pass 2 on already-processed array: BOTH skipped with exact numerical identity
-    proc2, prov2 = compute.preprocess_eeg(
-        proc1,
-        sfreq=sfreq,
-        average_ref=True,
-        baseline=(-0.2, 0.0),
-        times=times,
-        return_provenance=True,
-    )
+    # Pass 2 on already-referenced array: skipped with exact numerical identity
+    proc2, prov2 = compute.ensure_average_ref(proc1, return_provenance=True)
     assert np.array_equal(proc2, proc1)
-    by_step2 = {s["step"]: s["status"] for s in prov2["steps"]}
-    assert by_step2 == {"average_ref": "skipped_already_applied", "baseline": "skipped_already_applied"}
+    assert {s["step"]: s["status"] for s in prov2["steps"]} == {"average_ref": "skipped_already_applied"}
 
     # Pass 3 with force=True: re-applied explicitly
-    _, prov_force = compute.preprocess_eeg(
-        proc1,
-        sfreq=sfreq,
-        average_ref=True,
-        baseline=(-0.2, 0.0),
-        times=times,
-        force=True,
-        return_provenance=True,
-    )
-    assert {s["step"]: s["status"] for s in prov_force["steps"]} == {
-        "average_ref": "applied",
-        "baseline": "applied",
-    }
+    _, prov_force = compute.ensure_average_ref(proc1, force=True, return_provenance=True)
+    assert {s["step"]: s["status"] for s in prov_force["steps"]} == {"average_ref": "applied"}
 
     # MNE Evoked double-processing guard
     info = mne.create_info([f"E{i}" for i in range(8)], sfreq=sfreq, ch_types="eeg")
     ev = mne.EvokedArray(raw_arr * 1e-6, info, tmin=float(times[0]))
     ev_orig = ev.data.copy()
-    ev1, ev_prov1 = compute.preprocess_eeg(ev, average_ref=True, baseline=(-0.2, 0.0), return_provenance=True)
+    ev1, ev_prov1 = compute.ensure_average_ref(ev, return_provenance=True)
     assert np.array_equal(ev.data, ev_orig)
     assert np.allclose(ev1.data.mean(axis=0), 0.0, atol=1e-16)
-    assert np.allclose(ev1.data[:, bmask].mean(axis=1), 0.0, atol=1e-16)
-    assert {s["step"]: s["status"] for s in ev_prov1["steps"]} == {
-        "average_ref": "applied",
-        "baseline": "applied",
-    }
+    assert {s["step"]: s["status"] for s in ev_prov1["steps"]} == {"average_ref": "applied"}
 
-    ev2, ev_prov2 = compute.preprocess_eeg(ev1, average_ref=True, baseline=(-0.2, 0.0), return_provenance=True)
+    ev2, ev_prov2 = compute.ensure_average_ref(ev1, return_provenance=True)
     assert np.array_equal(ev2.data, ev1.data)
-    assert {s["step"]: s["status"] for s in ev_prov2["steps"]} == {
-        "average_ref": "skipped_already_applied",
-        "baseline": "skipped_already_applied",
-    }
+    assert {s["step"]: s["status"] for s in ev_prov2["steps"]} == {"average_ref": "skipped_already_applied"}
 
     # MNE Epochs double-processing guard
     ep = mne.EpochsArray(
@@ -124,17 +99,11 @@ def test_preprocess_eeg_anti_double_processing_and_provenance():
         tmin=float(times[0]),
         verbose=False,
     )
-    ep1, ep_prov1 = compute.preprocess_eeg(ep, average_ref=True, baseline=(-0.2, 0.0), return_provenance=True)
-    assert {s["step"]: s["status"] for s in ep_prov1["steps"]} == {
-        "average_ref": "applied",
-        "baseline": "applied",
-    }
-    ep2, ep_prov2 = compute.preprocess_eeg(ep1, average_ref=True, baseline=(-0.2, 0.0), return_provenance=True)
+    ep1, ep_prov1 = compute.ensure_average_ref(ep, return_provenance=True)
+    assert {s["step"]: s["status"] for s in ep_prov1["steps"]} == {"average_ref": "applied"}
+    ep2, ep_prov2 = compute.ensure_average_ref(ep1, return_provenance=True)
     assert np.array_equal(ep2.get_data(), ep1.get_data())
-    assert {s["step"]: s["status"] for s in ep_prov2["steps"]} == {
-        "average_ref": "skipped_already_applied",
-        "baseline": "skipped_already_applied",
-    }
+    assert {s["step"]: s["status"] for s in ep_prov2["steps"]} == {"average_ref": "skipped_already_applied"}
 
 
 def test_apply_tfr_baseline_double_processing_guard_and_provenance():
@@ -142,9 +111,10 @@ def test_apply_tfr_baseline_double_processing_guard_and_provenance():
     sfreq = 160.0
     times = np.linspace(-0.2, 0.6, 129)
     info = mne.create_info(["Fz", "Cz", "Pz", "Oz"], sfreq=sfreq, ch_types="eeg")
-    ep_data = rng.normal(0.0, 1e-5, size=(6, 4, times.size))
-    epochs = mne.EpochsArray(ep_data, info, tmin=float(times[0]), verbose=False)
-    power = compute.compute_tfr_from_epochs(epochs, freqs=np.arange(6.0, 22.0, 4.0), baseline=None)
+    freqs = np.arange(6.0, 22.0, 4.0)
+    # Precomputed upstream AverageTFR (e.g. from MNE / FieldTrip / EEGLAB)
+    tfr_data = np.abs(rng.normal(1.0, 0.2, size=(4, freqs.size, times.size))) + 0.5
+    power = mne.time_frequency.AverageTFRArray(info, tfr_data, times, freqs, nave=6)
     assert getattr(power, "baseline", None) is None
 
     # Pass 1: applied
@@ -245,46 +215,28 @@ def test_independent_numerical_reconciliation_gfp_corr_gev_and_cartool_smoothing
     assert {"average_ref", "cartool_window_smoothing", "short_segment_elimination"}.issubset(step_names)
 
 
-def test_microstate_clustering_variants_and_alignment():
+def test_gfp_peaks_and_template_alignment():
     _, sfreq, erp_times, ev_left, ev_right = _load_eegbci()
     post = erp_times >= -1e-9
     subjects = np.concatenate([ev_left[:, :, post], ev_right[:, :, post]], axis=0) * 1e6
-    ga = subjects.mean(axis=0)
+    ga = compute.ensure_average_ref(subjects.mean(axis=0))
 
     peaks = compute.extract_gfp_peaks(ga, sfreq, min_peak_distance_ms=10.0)
     assert peaks.ndim == 1 and peaks.size >= 4
 
-    t_km_peaks = compute.fit_microstate_templates(
-        ga, 4, method="modified_kmeans", use_gfp_peaks=True, sfreq=sfreq, gfp_weighted=False, seed=0
-    )
-    t_km_gfp2 = compute.fit_microstate_templates(
-        ga, 4, method="modified_kmeans", use_gfp_peaks=True, sfreq=sfreq, gfp_weighted=True, seed=0
-    )
-    t_km_all = compute.fit_microstate_templates(
-        ga, 4, method="modified_kmeans", use_gfp_peaks=False, sfreq=sfreq, seed=0
-    )
-    t_km_pol = compute.fit_microstate_templates(
-        ga, 4, method="modified_kmeans", use_gfp_peaks=True, sfreq=sfreq, polarity_sensitive=True, seed=0
-    )
-    t_aahc = compute.fit_microstate_templates(ga, 4, method="aahc", use_gfp_peaks=True, sfreq=sfreq)
-    t_pca = compute.fit_microstate_templates(ga, 4, method="pca", use_gfp_peaks=False, sfreq=sfreq)
-    t_2lvl = compute.fit_microstate_templates_2level(
-        subjects, 4, subject_equal_weight=True, sfreq=sfreq, n_init=4, seed=1
-    )
-
-    for tpl in (t_km_peaks, t_km_gfp2, t_km_all, t_km_pol, t_aahc, t_pca, t_2lvl):
-        assert tpl.shape == (4, 64)
-        assert np.allclose(tpl.mean(axis=1), 0.0, atol=1e-10)
-        assert np.allclose(np.linalg.norm(tpl, axis=1), 1.0, atol=1e-10)
+    # Construct 4 unit-norm average-referenced templates from real GFP peaks
+    raw_tpls = np.stack([ga[:, idx] for idx in peaks[:4]], axis=0)
+    raw_tpls = raw_tpls - raw_tpls.mean(axis=1, keepdims=True)
+    ref_tpls = raw_tpls / np.linalg.norm(raw_tpls, axis=1, keepdims=True)
 
     # Hungarian alignment: polarity-insensitive vs polarity-sensitive
-    flipped = -t_km_peaks[::-1]
-    aligned_inv, corrs_inv, perm_inv = compute.align_templates(flipped, t_km_peaks, polarity_sensitive=False)
+    flipped = -ref_tpls[::-1]
+    aligned_inv, corrs_inv, perm_inv = compute.align_templates(flipped, ref_tpls, polarity_sensitive=False)
     assert np.allclose(corrs_inv, 1.0, atol=1e-10)
     assert np.array_equal(perm_inv, np.array([3, 2, 1, 0]))
-    assert np.allclose(aligned_inv, t_km_peaks, atol=1e-10)
+    assert np.allclose(aligned_inv, ref_tpls, atol=1e-10)
 
-    _, corrs_single, _ = compute.align_templates(-t_km_peaks[:1], t_km_peaks[:1], polarity_sensitive=True)
+    _, corrs_single, _ = compute.align_templates(-ref_tpls[:1], ref_tpls[:1], polarity_sensitive=True)
     assert corrs_single[0] == pytest.approx(-1.0, abs=1e-10)
 
 
@@ -373,19 +325,27 @@ def test_slides_14_and_15_cartool_backfit_real_times_and_subject_order_modes():
             plt.close(fig15)
 
 
-def test_slides_14_and_15_raw_subjects_data_auto_compute():
+def test_slides_14_and_15_prefitted_approaches_compare_and_render():
     info, sfreq, erp_times, ev_left, ev_right = _load_eegbci()
     post = erp_times >= -1e-9
     subjects = np.concatenate([ev_left[:, :, post], ev_right[:, :, post]], axis=0) * 1e6
     times_ms = erp_times[post] * 1000.0
+    ga = compute.ensure_average_ref(subjects.mean(axis=0))
+    edges = np.linspace(0, ga.shape[1], 5, dtype=int)
+    base_tpls = np.stack([ga[:, edges[i] : edges[i + 1]].mean(axis=1) for i in range(4)], axis=0)
+    approaches = [
+        {"title": f"Approach {i + 1}", "templates": base_tpls + 0.02 * i * np.roll(base_tpls, 1, axis=0)}
+        for i in range(4)
+    ]
 
     raw_payload = {
         "subjects_data": subjects,
         "times_ms": times_ms,
         "info": info,
         "sfreq": sfreq,
+        "approaches": approaches,
         "k_states": 4,
-        "title": "Raw Subject-Level Auto-Computed Approaches",
+        "title": "Pre-Fitted Multi-Approach Comparison",
     }
     matched = [p.name for p in plugins.match_plugins(raw_payload)]
     assert "microstate_approach_gfp" in matched
@@ -394,7 +354,7 @@ def test_slides_14_and_15_raw_subjects_data_auto_compute():
     fig_gfp = plugins.render_plugin("microstate_approach_gfp", raw_payload, ppt={"size": "16:9"})
     try:
         assert hasattr(fig_gfp, "_brainplot_provenance")
-        _assert_all_topomaps_circular(fig_gfp, expected_min_count=32)
+        _assert_all_topomaps_circular(fig_gfp, expected_min_count=16)
         qa = brain_qa.evaluate_figure(fig_gfp)
         assert qa["fail_count"] == 0, qa
     finally:
@@ -409,7 +369,7 @@ def test_slides_14_and_15_raw_subjects_data_auto_compute():
     try:
         assert fig_share._brainplot_plugin_meta["subject_order"] == "cluster"
         assert hasattr(fig_share, "_brainplot_provenance")
-        _assert_all_topomaps_circular(fig_share, expected_min_count=32)
+        _assert_all_topomaps_circular(fig_share, expected_min_count=16)
         qa = brain_qa.evaluate_figure(fig_share)
         assert qa["fail_count"] == 0, qa
     finally:
@@ -426,11 +386,14 @@ def test_cross_module_microstate_erp_tfr_topo_decoding_stats():
     ev_list_a = [mne.EvokedArray(ev_left[i], info, tmin=float(erp_times[0])) for i in range(ev_left.shape[0])]
     ev_list_b = [mne.EvokedArray(ev_right[i], info, tmin=float(erp_times[0])) for i in range(ev_right.shape[0])]
 
-    # 1. bp.microstate.plot(evoked, kind="gfp", n_states=4, smooth_window=3, smooth_lambda=5.0)
+    # 1. bp.microstate.plot(evoked, kind="gfp", templates=..., smooth_window=3, smooth_lambda=5.0)
+    ga = compute.ensure_average_ref(ev_list_a[0].data)
+    edges = np.linspace(0, ga.shape[1], 5, dtype=int)
+    tpls = np.stack([ga[:, edges[i] : edges[i + 1]].mean(axis=1) for i in range(4)], axis=0)
     disp_ms = bp.microstate.plot(
         ev_list_a[0],
         kind="gfp",
-        n_states=4,
+        templates=tpls,
         smooth_window=3,
         smooth_lambda=5.0,
         average_ref=True,
@@ -441,12 +404,15 @@ def test_cross_module_microstate_erp_tfr_topo_decoding_stats():
     assert hasattr(disp_ms.fig, "_brainplot_provenance")
     disp_ms.close()
 
-    # 2. bp.erp.plot({"A": ev_list_a, "B": ev_list_b}, baseline=(-0.2, 0.0), average_ref=True, stat_test="fdr")
+    # Reject from-scratch template fitting when templates= is omitted
+    with pytest.raises(ValueError, match="pre-fitted templates"):
+        bp.microstate.plot(ev_list_a[0], kind="gfp", n_states=4)
+
+    # 2. bp.erp.plot({"A": ev_list_a, "B": ev_list_b}, average_ref=True, stat_test="fdr")
     disp_erp = bp.erp.plot(
         {"Left": ev_list_a, "Right": ev_list_b},
         picks=["Cz", "Pz"],
         band="se",
-        baseline=(-0.2, 0.0),
         average_ref=True,
         stat_test="fdr",
     )
@@ -455,22 +421,21 @@ def test_cross_module_microstate_erp_tfr_topo_decoding_stats():
     assert hasattr(disp_erp.fig, "_brainplot_provenance")
     disp_erp.close()
 
-    # 3. bp.tfr.plot(epochs, kind="power", freqs=..., baseline=(-0.2, 0.0)) and kind="psd" from array
+    # 3. bp.tfr.plot(precomputed_tfr, kind="power", baseline=(-0.2, 0.0)) and reject raw epochs recomputation
     rng = np.random.default_rng(12)
-    ep_data = np.concatenate([ev_left[:, :4, :], ev_right[:, :4, :]], axis=0) + rng.normal(
-        0, 1e-6, (8, 4, erp_times.size)
-    )
     small_info = mne.create_info(info.ch_names[:4], sfreq=sfreq, ch_types="eeg")
     small_info.set_montage(mne.channels.make_standard_montage("colin27_1005"), match_case=False, on_missing="ignore")
-    epochs = mne.EpochsArray(ep_data, small_info, tmin=float(erp_times[0]), verbose=False)
-    disp_tfr = bp.tfr.plot(epochs, kind="power", freqs=np.arange(6.0, 26.0, 4.0), baseline=(-0.2, 0.0))
+    freqs = np.arange(6.0, 26.0, 4.0)
+    tfr_arr = np.abs(rng.normal(1.0, 0.2, size=(4, freqs.size, erp_times.size))) + 0.5
+    avg_tfr = mne.time_frequency.AverageTFRArray(small_info, tfr_arr, erp_times, freqs, nave=8)
+    disp_tfr = bp.tfr.plot(avg_tfr, kind="power", baseline=(-0.2, 0.0), reduce="mean")
     assert hasattr(disp_tfr.fig, "_brainplot_provenance")
     disp_tfr.close()
 
-    ts_2d = rng.normal(0.0, 1.0, size=(4, 512))
-    disp_psd = bp.tfr.plot(ts_2d, kind="psd", sfreq=sfreq, fmin=2.0, fmax=35.0)
-    assert hasattr(disp_psd.fig, "_brainplot_provenance")
-    disp_psd.close()
+    ep_data = np.concatenate([ev_left[:, :4, :], ev_right[:, :4, :]], axis=0)
+    epochs = mne.EpochsArray(ep_data, small_info, tmin=float(erp_times[0]), verbose=False)
+    with pytest.raises(ValueError, match="precomputed"):
+        bp.tfr.plot(epochs, kind="power", freqs=freqs)
 
     # 4. bp.topo.plot(ev_list, kind="uncertainty", time=0.25) and bp.topo.plot(spectrum, kind="psd", fmin=8, fmax=12)
     disp_unc = bp.topo.plot(ev_list_a, kind="uncertainty", time=0.25, error="se")
@@ -502,7 +467,7 @@ def test_cross_module_microstate_erp_tfr_topo_decoding_stats():
     assert hasattr(disp_dec_gen.fig, "_brainplot_provenance")
     disp_dec_gen.close()
 
-    # 6. bp.stats.plot cluster (3D tuple), scatter (annotate_stats=True), conn (compute="corr")
+    # 6. bp.stats.plot cluster (3D tuple), scatter (annotate_stats=True), conn (precomputed matrix)
     cl_times = np.linspace(-0.1, 0.4, 21)
     ch_names = ["Fz", "Cz", "Pz", "Oz"]
     cond_a_3d = rng.normal(0.0, 0.5, size=(12, len(ch_names), cl_times.size))
@@ -521,6 +486,8 @@ def test_cross_module_microstate_erp_tfr_topo_decoding_stats():
     assert hasattr(disp_sc.fig, "_brainplot_provenance")
     disp_sc.close()
 
-    disp_conn = bp.stats.plot(ts_2d, kind="conn", compute="corr", labels=ch_names)
-    assert hasattr(disp_conn.fig, "_brainplot_provenance")
+    corr_mat = np.corrcoef(rng.normal(0.0, 1.0, size=(4, 200)))
+    disp_conn = bp.stats.plot(corr_mat, kind="conn", labels=ch_names)
     disp_conn.close()
+    with pytest.raises(ValueError, match="precomputed"):
+        bp.stats.plot(corr_mat, kind="conn", compute="corr", labels=ch_names)

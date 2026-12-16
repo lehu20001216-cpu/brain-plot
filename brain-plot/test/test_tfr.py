@@ -14,7 +14,7 @@ MONTAGE = (
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import tfr_plot  # noqa: E402
+from brainplot._spec import tfr as tfr_plot  # noqa: E402
 
 mne.set_log_level("error")
 

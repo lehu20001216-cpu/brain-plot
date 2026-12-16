@@ -22,9 +22,9 @@ from scipy import stats
 from scipy.cluster.hierarchy import leaves_list, linkage
 from scipy.optimize import curve_fit
 
-from brain_adapters import load_any_table
-from brain_style import IdentityRegistry, PALETTES
-from standalone_runner import resolve_path, run_standalone_cli, run_standalone_plot
+from brainplot._readers.tabular import load_any_table
+from brainplot._preset_style import IdentityRegistry, PALETTES
+from brainplot._spec.standalone import resolve_path, run_standalone_cli, run_standalone_plot
 
 PALETTE = PALETTES["psy_eeg"]
 

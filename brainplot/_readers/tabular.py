@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from safe_query import filter_dataframe
+from brainplot._safe_query import filter_dataframe
 
 
 def _match_registered_plugins(data_or_fields, *, data_format: str | None = None) -> list[str]:
@@ -42,7 +42,7 @@ def inspect_path(target: str | Path) -> dict:
         name_low = p.name.lower()
         if name_low.endswith(".nii.gz") or suf == ".nii":
             import nibabel as nib
-            from provenance import normalize_coordinate_space
+            from brainplot._provenance import normalize_coordinate_space
 
             img = nib.load(str(p))
             coord_space = normalize_coordinate_space(
@@ -135,7 +135,7 @@ def inspect_path(target: str | Path) -> dict:
                 "recommended_modules": ["tfr_plot.py", "brain_plot.py (tfr)"],
             }
         if suf == ".stc":
-            from provenance import normalize_coordinate_space
+            from brainplot._provenance import normalize_coordinate_space
 
             return {
                 "path": str(p),
