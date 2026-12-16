@@ -103,10 +103,23 @@ def evaluate_figure(
     pdf_path: Path | None = None,
     eps_path: Path | None = None,
     tiff_path: Path | None = None,
+    *,
+    plugin: str | None = None,
+    free_aspect: bool | None = None,
+    mode: str | None = None,
 ) -> dict:
-    """Run geometric, legend, artifact, palette, and provenance QA checks with locatable diagnostics."""
+    """Run geometric, legend, artifact, palette, plugin, and provenance QA checks with locatable diagnostics."""
+    spec_was_none = spec is None
     spec = spec or {}
     preset = get_preset(preset_name)
+    is_free_aspect = bool(
+        free_aspect
+        or (mode == "ppt")
+        or spec.get("free_aspect")
+        or (spec.get("mode") == "ppt")
+        or getattr(fig, "_brainplot_ppt_free_aspect", False)
+    )
+    resolved_plugin_name = plugin or getattr(fig, "_brainplot_plugin", None)
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
     fig_box = mtransforms.Bbox.from_bounds(0, 0, fig.get_figwidth() * fig.dpi, fig.get_figheight() * fig.dpi)
@@ -298,30 +311,43 @@ def evaluate_figure(
     # 2. Physical size & SVG editable text verification (if artifacts already written)
     w_mm = float(spec.get("width_mm", fig.get_figwidth() / MM))
     h_mm = float(spec.get("height_mm", fig.get_figheight() / MM))
-    if w_mm > preset["width_mm"] + 0.5:
+    if is_free_aspect:
         checks.append(
             QACheck(
-                check_id="canvas_width_limit",
+                check_id="canvas_free_aspect",
                 panel_id="figure",
-                severity="WARN",
-                observed=f"{w_mm:.1f} mm",
-                expected=f"<= {preset['width_mm']:.1f} mm ({preset_name})",
-                fix="reduce width_mm to journal double-column or single-column width",
-                status="needs_fix",
+                severity="PASS",
+                observed=f"{w_mm:.1f}x{h_mm:.1f} mm (free-aspect PPT mode)",
+                expected="unconstrained PPT width/height/aspect ratio",
+                fix="none",
+                status="ok",
             )
         )
-    if h_mm > preset["max_height_mm"] + 0.5:
-        checks.append(
-            QACheck(
-                check_id="canvas_height_limit",
-                panel_id="figure",
-                severity="WARN",
-                observed=f"{h_mm:.1f} mm",
-                expected=f"<= {preset['max_height_mm']:.1f} mm ({preset_name})",
-                fix="split into multiple figures or reduce rows",
-                status="needs_fix",
+    else:
+        if w_mm > preset["width_mm"] + 0.5:
+            checks.append(
+                QACheck(
+                    check_id="canvas_width_limit",
+                    panel_id="figure",
+                    severity="WARN",
+                    observed=f"{w_mm:.1f} mm",
+                    expected=f"<= {preset['width_mm']:.1f} mm ({preset_name})",
+                    fix="reduce width_mm to journal double-column or single-column width",
+                    status="needs_fix",
+                )
             )
-        )
+        if h_mm > preset["max_height_mm"] + 0.5:
+            checks.append(
+                QACheck(
+                    check_id="canvas_height_limit",
+                    panel_id="figure",
+                    severity="WARN",
+                    observed=f"{h_mm:.1f} mm",
+                    expected=f"<= {preset['max_height_mm']:.1f} mm ({preset_name})",
+                    fix="split into multiple figures or reduce rows",
+                    status="needs_fix",
+                )
+            )
     if png_path is not None:
         if not Path(png_path).exists():
             checks.append(
@@ -505,9 +531,21 @@ def evaluate_figure(
             )
         )
 
-    # 3. Provenance / scientific metadata check (advisory WARN if omitted)
+    # 3. Provenance / scientific metadata check (advisory WARN if omitted in journal spec mode)
     missing_prov = [k for k in ("claim", "time_locked_to") if not spec.get(k)]
-    if missing_prov:
+    if missing_prov and (is_free_aspect or resolved_plugin_name is not None) and spec_was_none:
+        checks.append(
+            QACheck(
+                check_id="provenance_metadata",
+                panel_id="caption",
+                severity="PASS",
+                observed="standalone PPT/plugin figure (spec omitted)",
+                expected="claim & time_locked_to documented when journal spec is supplied",
+                fix="none",
+                status="ok",
+            )
+        )
+    elif missing_prov:
         checks.append(
             QACheck(
                 check_id="provenance_metadata",
@@ -531,6 +569,29 @@ def evaluate_figure(
                 status="ok",
             )
         )
+
+    # 4. Plugin-specific QA checks (explicit plugin= arg or fig._brainplot_plugin)
+    if resolved_plugin_name is not None:
+        try:
+            from brainplot.plugins import run_plugin_qa_checks
+
+            plugin_records = run_plugin_qa_checks(fig, plugin=resolved_plugin_name, spec=spec)
+            for rec in plugin_records:
+                checks.append(
+                    QACheck(
+                        check_id=str(rec["check_id"]),
+                        panel_id=str(rec["panel_id"]),
+                        severity=str(rec["severity"]),
+                        observed=str(rec["observed"]),
+                        expected=str(rec["expected"]),
+                        fix=str(rec["fix"]),
+                        status=str(rec["status"]),
+                        diagnostics=list(rec.get("diagnostics", [])),
+                    )
+                )
+        except KeyError:
+            if plugin is not None:
+                raise
 
     n_fail = sum(1 for c in checks if c.severity == "FAIL")
     n_warn = sum(1 for c in checks if c.severity == "WARN")

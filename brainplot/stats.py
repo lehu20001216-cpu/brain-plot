@@ -70,18 +70,93 @@ def plot(
     if kind == "cluster":
         if is_spec_input(data):
             return _bp._plot("cluster", data, show)
-        from ._render.spectral import plot_cluster_raster
+        import numpy as np
 
-        ax = plot_cluster_raster(data, **kwargs)
+        from ._render.spectral import plot_cluster_raster
+        from .compute import compute_paired_or_onesample_stats
+
+        if "ch_names" in kwargs and "channels" not in kwargs:
+            kwargs["channels"] = kwargs.pop("ch_names")
+        stat_method = kwargs.pop("stat_method", "fdr")
+        alpha = float(kwargs.pop("alpha", 0.05))
+
+        def _as_3d_subject_tensor(obj: Any) -> tuple[np.ndarray, Any, Any]:
+            if (
+                isinstance(obj, list)
+                and obj
+                and (type(obj[0]).__module__ or "").startswith("mne")
+                and "Evoked" in type(obj[0]).__name__
+            ):
+                tensor = np.stack([np.asarray(ev.data, dtype=float) for ev in obj], axis=0)
+                return tensor, np.asarray(obj[0].times, dtype=float), list(obj[0].ch_names)
+            return np.asarray(obj, dtype=float), None, None
+
+        plot_vals = data
+        stat_res = None
+        if isinstance(data, tuple) and len(data) == 2:
+            a_arr, t_a, ch_a = _as_3d_subject_tensor(data[0])
+            b_arr, _, _ = _as_3d_subject_tensor(data[1])
+            if a_arr.ndim == 3 and b_arr.ndim == 3:
+                stat_res = compute_paired_or_onesample_stats(a_arr, b_arr, method=stat_method, alpha=alpha)
+                plot_vals = stat_res["tvals"]
+                kwargs.setdefault("sig_mask", stat_res["sig_mask"])
+                if t_a is not None and "times" not in kwargs:
+                    kwargs["times"] = t_a
+                if ch_a is not None and "channels" not in kwargs:
+                    kwargs["channels"] = ch_a
+        else:
+            arr_3d, t_a, ch_a = _as_3d_subject_tensor(data)
+            if arr_3d.ndim == 3:
+                stat_res = compute_paired_or_onesample_stats(arr_3d, method=stat_method, alpha=alpha)
+                plot_vals = stat_res["tvals"]
+                kwargs.setdefault("sig_mask", stat_res["sig_mask"])
+                if t_a is not None and "times" not in kwargs:
+                    kwargs["times"] = t_a
+                if ch_a is not None and "channels" not in kwargs:
+                    kwargs["channels"] = ch_a
+
+        ax = plot_cluster_raster(plot_vals, **kwargs)
+        if stat_res is not None:
+            ax._brainplot_stats = stat_res
+            ax.figure._brainplot_provenance = {
+                "steps": [
+                    {
+                        "step": "cluster_stat_test",
+                        "status": "applied",
+                        "params": {"method": stat_method, "alpha": alpha},
+                    }
+                ]
+            }
         return _bp._wrap_display(ax, kind="cluster")
 
     if kind in ("conn", "matrix", "circle"):
         if is_spec_input(data):
             return _bp._plot("conn", data, show)
         from ._render.modalities import plot_conn
+        from .compute import compute_connectivity
+
+        compute_method = kwargs.pop("compute", None)
+        sfreq = kwargs.pop("sfreq", None)
+        fmin = float(kwargs.pop("fmin", 8.0))
+        fmax = float(kwargs.pop("fmax", 12.0))
+        plot_mat = (
+            compute_connectivity(data, method=compute_method, sfreq=sfreq, fmin=fmin, fmax=fmax)
+            if compute_method is not None
+            else data
+        )
 
         conn_kind = "matrix" if kind == "conn" else kind
-        ax = plot_conn(data, kind=conn_kind, **kwargs)
+        ax = plot_conn(plot_mat, kind=conn_kind, **kwargs)
+        if compute_method is not None:
+            ax.figure._brainplot_provenance = {
+                "steps": [
+                    {
+                        "step": "compute_connectivity",
+                        "status": "applied",
+                        "params": {"method": compute_method, "fmin": fmin, "fmax": fmax},
+                    }
+                ]
+            }
         return _bp._wrap_display(ax, kind="conn")
 
     if kind in ("distribution", "ecdf", "hist", "qq"):
@@ -97,7 +172,78 @@ def plot(
         return _bp._plot("stats", data, show)
     from ._render.modalities import plot_stats
 
+    annotate_stats = bool(kwargs.pop("annotate_stats", False))
+    nonparametric = bool(kwargs.pop("nonparametric", False))
     ax = plot_stats(data, kind=kind, **kwargs)
+
+    if annotate_stats and kind in ("paired", "scatter"):
+        from collections.abc import Mapping
+
+        import numpy as np
+
+        from ._render._axes import house_font
+        from .compute import compute_summary_stats
+
+        xv = yv = None
+        if kind == "scatter":
+            x_col = kwargs.get("x")
+            y_col = kwargs.get("y")
+            if hasattr(data, "columns"):
+                num_cols = list(data.select_dtypes(include=[np.number]).columns)
+                xc = x_col or (num_cols[0] if len(num_cols) >= 2 else None)
+                yc = y_col or (num_cols[1] if len(num_cols) >= 2 else None)
+                if xc is not None and yc is not None:
+                    xv = np.asarray(data[xc], dtype=float)
+                    yv = np.asarray(data[yc], dtype=float)
+            elif isinstance(data, Mapping):
+                keys = list(data.keys())
+                xc = x_col or (keys[0] if len(keys) >= 2 else None)
+                yc = y_col or (keys[1] if len(keys) >= 2 else None)
+                if xc is not None and yc is not None:
+                    xv = np.asarray(data[xc], dtype=float)
+                    yv = np.asarray(data[yc], dtype=float)
+        else:  # paired
+            if isinstance(data, Mapping):
+                vals = list(data.values())
+                if len(vals) >= 2:
+                    xv = np.asarray(vals[0], dtype=float)
+                    yv = np.asarray(vals[1], dtype=float)
+            elif hasattr(data, "columns"):
+                g_col = kwargs.get("x")
+                v_col = kwargs.get("y")
+                if g_col and v_col:
+                    groups = list(dict.fromkeys(data[g_col]))
+                    if len(groups) >= 2:
+                        xv = np.asarray(data.loc[data[g_col] == groups[0], v_col], dtype=float)
+                        yv = np.asarray(data.loc[data[g_col] == groups[1], v_col], dtype=float)
+            else:
+                arr = np.asarray(data, dtype=float)
+                if arr.ndim == 2 and arr.shape[0] >= 2:
+                    xv, yv = arr[0], arr[1]
+
+        if xv is not None and yv is not None and xv.size == yv.size and xv.size >= 2:
+            stat_res = compute_summary_stats(xv, yv, kind=kind, nonparametric=nonparametric)
+            ax.text(
+                0.04,
+                0.96,
+                stat_res["label"],
+                transform=ax.transAxes,
+                ha="left",
+                va="top",
+                fontproperties=house_font(6.5),
+                color="#1E293B",
+            )
+            ax._brainplot_stats = stat_res
+            ax.figure._brainplot_provenance = {
+                "steps": [
+                    {
+                        "step": "compute_summary_stats",
+                        "status": "applied",
+                        "params": {"kind": kind, "test": stat_res["test"], "nonparametric": nonparametric},
+                    }
+                ]
+            }
+
     return _bp._wrap_display(ax, kind="stats")
 
 

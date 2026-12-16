@@ -39,6 +39,7 @@ STATE_COLOURS_LEGACY = [
 ]
 
 SOFT = "#5a626d"
+UNASSIGNED_COLOUR = "#CBD5E1"
 
 
 def common_sphere(info):
@@ -204,18 +205,41 @@ def _merge_legacy(lab, sim, min_samples):
     return lab
 
 
-def segment(x, centers, sfreq, min_ms, sensitive, *, shortest_first=True):
+def segment(
+    x,
+    centers,
+    sfreq,
+    min_ms,
+    sensitive,
+    *,
+    shortest_first=True,
+    smooth_window: int = 0,
+    smooth_lambda: float = 5.0,
+    average_ref: bool = False,
+):
     """Back-fit unit-normalized, average-referenced samples to the best template.
 
-    The helper defaults to the slide workflow's shortest-first merge.
-    Untouched high-level specs can retain the legacy chronological pass.
+    The helper defaults to the slide workflow's shortest-first merge with
+    ``smooth_window=0`` for backwards compatibility. Pass ``smooth_window > 0``
+    (e.g., ``3``) and ``smooth_lambda`` (e.g., ``5.0``) to enable Cartool/Besag
+    iterative window smoothing prior to short-segment elimination.
     """
     u = x.T - x.T.mean(1, keepdims=True)
     u = u / np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-12)
-    sim = u @ centers.T
+    c = np.asarray(centers, dtype=float)
+    if average_ref:
+        c = c - c.mean(axis=1, keepdims=True)
+        c = c / np.maximum(np.linalg.norm(c, axis=1, keepdims=True), 1e-12)
+    sim = u @ c.T
     sim = sim if sensitive else np.abs(sim)
+    min_samples = max(1, int(round(min_ms / 1000 * sfreq)))
+    lab = sim.argmax(1).astype(int)
+    if int(smooth_window) > 0 and float(smooth_lambda) > 0.0:
+        from .compute import _cartool_window_smooth
+
+        lab, _ = _cartool_window_smooth(lab, sim, smooth_window=int(smooth_window), smooth_lambda=float(smooth_lambda))
     merge = merge_short if shortest_first else _merge_legacy
-    return merge(sim.argmax(1), sim, max(1, int(round(min_ms / 1000 * sfreq))))
+    return merge(lab, sim, min_samples)
 
 
 def topomap(

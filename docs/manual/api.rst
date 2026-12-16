@@ -102,6 +102,10 @@ Domain namespaces
 .. autofunction:: brainplot.microstate.segment
 .. autofunction:: brainplot.microstate.state_colour
 .. autofunction:: brainplot.microstate.inspect
+.. autofunction:: brainplot.microstate.fit_templates
+.. autofunction:: brainplot.microstate.align_templates
+.. autofunction:: brainplot.microstate.backfit
+.. autofunction:: brainplot.microstate.compare_approaches
 
 ``bp.decoding`` — Time-resolved decoding & temporal generalization
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -146,3 +150,62 @@ Domain namespaces
    :align: center
 
 .. autofunction:: brainplot.behavior.plot
+
+Plugin registry & PPT presentation mode
+---------------------------------------
+
+``bp.plugins`` — Unified plot plugin registry & composite figures
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. autoclass:: brainplot.plugins.PlotPlugin
+.. autoclass:: brainplot.plugins.PluginDataSpec
+.. autoclass:: brainplot.plugins.PluginQARule
+.. autofunction:: brainplot.plugins.register_plugin
+.. autofunction:: brainplot.plugins.unregister_plugin
+.. autofunction:: brainplot.plugins.get_plugin
+.. autofunction:: brainplot.plugins.list_plugins
+.. autofunction:: brainplot.plugins.match_plugins
+.. autofunction:: brainplot.plugins.render_plugin
+.. autofunction:: brainplot.plugins.run_plugin_qa_checks
+
+``bp.ppt`` — Free-aspect PPT presentation mode
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. autoclass:: brainplot.ppt.PPTLayout
+.. autofunction:: brainplot.ppt.resolve_ppt_size
+.. autofunction:: brainplot.ppt.compute_ppt_layout
+.. autofunction:: brainplot.ppt.resolve_ppt_ink
+.. autofunction:: brainplot.ppt.ppt_context
+.. autofunction:: brainplot.ppt.apply_ppt_figure
+.. autofunction:: brainplot.ppt.declutter_axes
+.. autofunction:: brainplot.ppt.lock_topomap_aspect
+.. autofunction:: brainplot.ppt.save_ppt_figure
+
+Scientific computation engine
+-----------------------------
+
+``bp.compute`` — Post-preprocessing scientific compute helpers (microstate, TFR/PSD, connectivity & stats)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Inputs to ``brain-plot`` are already preprocessed clean data; ``bp.compute``
+does not perform raw continuous EEG preprocessing (no band-pass filtering,
+bad-channel/ICA artifact removal, or epoching). It focuses strictly on
+post-preprocessing calculations required before plotting, with double-processing
+guards and provenance tracking.
+
+.. autofunction:: brainplot.compute.preprocess_eeg
+.. autofunction:: brainplot.compute.compute_gfp
+.. autofunction:: brainplot.compute.extract_gfp_peaks
+.. autofunction:: brainplot.compute.fit_microstate_templates
+.. autofunction:: brainplot.compute.fit_microstate_templates_2level
+.. autofunction:: brainplot.compute.align_templates
+.. autofunction:: brainplot.compute.backfit_microstates
+.. autofunction:: brainplot.compute.order_subject_sequences
+.. autofunction:: brainplot.compute.compare_microstate_approaches
+.. autofunction:: brainplot.compute.compute_paired_or_onesample_stats
+.. autofunction:: brainplot.compute.compute_tfr_from_epochs
+.. autofunction:: brainplot.compute.apply_tfr_baseline
+.. autofunction:: brainplot.compute.compute_psd_welch
+.. autofunction:: brainplot.compute.compute_connectivity
+.. autofunction:: brainplot.compute.compute_summary_stats
+
