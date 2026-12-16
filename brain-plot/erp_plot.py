@@ -2423,6 +2423,12 @@ def plot(spec):
     default_polarity = "negative_up" if is_legacy else ERP_POLARITY
     negative_up = spec.get("polarity", default_polarity) == "negative_up"
     preset_palette = list(resolve_style(resolved_style).colors)
+    if not is_legacy and len(preset_palette) < MAX_LINES:
+        for extra in ("#785600", *LANCET):
+            if extra not in preset_palette:
+                preset_palette.append(extra)
+                if len(preset_palette) >= MAX_LINES:
+                    break
     if spec.get("overlay", "groups") == "groups":  # compare groups within a panel; one panel per condition
         panels = [(c, spec["conditions"][c]) for c in conds]
         lines = [(g, g) for g in groups]

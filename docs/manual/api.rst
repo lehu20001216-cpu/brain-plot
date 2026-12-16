@@ -34,6 +34,9 @@ Display handle, styling & export
 .. autofunction:: brainplot.theme
 .. autofunction:: brainplot.house_context
 .. autofunction:: brainplot.set_style
+.. autofunction:: brainplot.panel_label
+.. autodata:: brainplot.SELECTABLE_STYLE_PRESETS
+.. autodata:: brainplot.VISUAL_TONES
 .. autofunction:: brainplot.export_figure
 .. autofunction:: brainplot.check_env
 .. autofunction:: brainplot.scripts_dir
