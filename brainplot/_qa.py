@@ -10,6 +10,32 @@ import matplotlib.transforms as mtransforms
 
 from brainplot._preset_style import audit_palette, get_preset, MM
 
+#: Hard-gate QA checks whose violations produce ``severity="FAIL"`` (publication/presentation-breaking).
+HARD_GATE_CHECKS: frozenset[str] = frozenset(
+    {
+        "canvas_clip",
+        "legend_clip",
+        "text_overlap",
+        "topomap_circularity",
+        "missing_legend",
+        "physical_png_size",
+        "svg_editable_text",
+        "pdf_artifact",
+        "eps_artifact",
+        "tiff_artifact",
+        "palette_accessibility",
+    }
+)
+
+#: Advisory QA checks whose notices produce ``severity="WARN"`` (non-blocking guidance).
+ADVISORY_CHECKS: frozenset[str] = frozenset(
+    {
+        "canvas_width_limit",
+        "canvas_height_limit",
+        "provenance_metadata",
+    }
+)
+
 
 @dataclass
 class QACheck:
@@ -308,7 +334,103 @@ def evaluate_figure(
             )
         )
 
+    # 1c. Topomap circularity check (hard gate across all entrypoints)
+    topo_axes = [ax for ax in fig.axes if ax.get_visible() and getattr(ax, "_brainplot_is_topomap", False)]
+    if topo_axes:
+        distorted: list[dict] = []
+        for ax in topo_axes:
+            bb = ax.get_window_extent(renderer=renderer)
+            if bb.width <= 0 or bb.height <= 0:
+                continue
+            x0, x1 = ax.get_xlim()
+            y0, y1 = ax.get_ylim()
+            dx, dy = abs(float(x1 - x0)), abs(float(y1 - y0))
+            if dx <= 0 or dy <= 0:
+                continue
+            # Compare pixel-per-data-unit along x vs y (1.0 == perfectly circular head)
+            px_per_x = float(bb.width) / dx
+            px_per_y = float(bb.height) / dy
+            ratio = px_per_x / px_per_y if px_per_y > 0 else 0.0
+            if abs(ratio - 1.0) > 0.05:
+                distorted.append(
+                    {
+                        "panel_id": _panel_id_for_axis(ax, ax_index_map),
+                        "aspect_ratio": round(ratio, 4),
+                    }
+                )
+        if distorted:
+            checks.append(
+                QACheck(
+                    check_id="topomap_circularity",
+                    panel_id=distorted[0]["panel_id"] if len(distorted) == 1 else "figure",
+                    severity="FAIL",
+                    observed=f"{len(distorted)} distorted topomap(s): {distorted[:3]}",
+                    expected="topomap pixel aspect ratio within 1.00 +/- 0.05",
+                    fix="lock topomap axes with ax.set_aspect('equal', adjustable='box')",
+                    status="needs_fix",
+                    diagnostics=distorted,
+                )
+            )
+        else:
+            checks.append(
+                QACheck(
+                    check_id="topomap_circularity",
+                    panel_id="figure",
+                    severity="PASS",
+                    observed=f"{len(topo_axes)} topomap(s) circular",
+                    expected="topomap pixel aspect ratio within 1.00 +/- 0.05",
+                    fix="none",
+                    status="ok",
+                )
+            )
+
+    # 1d. Required legend check when multiple labeled series are drawn without any visible legend
+    has_any_visible_legend = any(leg.get_visible() for leg in getattr(fig, "legends", [])) or any(
+        ax.get_visible() and ax.get_legend() is not None and ax.get_legend().get_visible() for ax in fig.axes
+    )
+    missing_leg_panels: list[dict] = []
+    if not has_any_visible_legend:
+        for ax in fig.axes:
+            if not ax.get_visible():
+                continue
+            _handles, labels = ax.get_legend_handles_labels()
+            clean_labels = [lbl for lbl in labels if lbl and not str(lbl).startswith("_")]
+            if len(dict.fromkeys(clean_labels)) >= 2:
+                missing_leg_panels.append(
+                    {
+                        "panel_id": _panel_id_for_axis(ax, ax_index_map),
+                        "n_labeled_series": len(dict.fromkeys(clean_labels)),
+                        "labels": list(dict.fromkeys(clean_labels))[:6],
+                    }
+                )
+    if missing_leg_panels:
+        checks.append(
+            QACheck(
+                check_id="missing_legend",
+                panel_id=missing_leg_panels[0]["panel_id"] if len(missing_leg_panels) == 1 else "figure",
+                severity="FAIL",
+                observed=f"{len(missing_leg_panels)} multi-series panel(s) without visible legend",
+                expected="visible legend when >= 2 labeled series are plotted",
+                fix="add ax.legend() or fig.legend() for plotted series",
+                status="needs_fix",
+                diagnostics=missing_leg_panels,
+            )
+        )
+    else:
+        checks.append(
+            QACheck(
+                check_id="missing_legend",
+                panel_id="figure",
+                severity="PASS",
+                observed="all multi-series panels have legends (or single-series)",
+                expected="visible legend when >= 2 labeled series are plotted",
+                fix="none",
+                status="ok",
+            )
+        )
+
     # 2. Physical size & SVG editable text verification (if artifacts already written)
+    tight_export = bool(spec.get("tight_export", False))
     w_mm = float(spec.get("width_mm", fig.get_figwidth() / MM))
     h_mm = float(spec.get("height_mm", fig.get_figheight() / MM))
     if is_free_aspect:
@@ -368,12 +490,12 @@ def evaluate_figure(
             exp_w = round(w_mm * MM * fig.dpi)
             exp_h = round(h_mm * MM * fig.dpi)
             obs_h, obs_w = arr.shape[0], arr.shape[1]
-            if abs(obs_w - exp_w) > 4 or abs(obs_h - exp_h) > 4:
+            if not tight_export and (abs(obs_w - exp_w) > 4 or abs(obs_h - exp_h) > 4):
                 checks.append(
                     QACheck(
                         check_id="physical_png_size",
                         panel_id="export",
-                        severity="WARN",
+                        severity="FAIL",
                         observed=f"{obs_w}x{obs_h} px",
                         expected=f"~{exp_w}x{exp_h} px ({w_mm:.1f}x{h_mm:.1f} mm @ {fig.dpi} dpi)",
                         fix="check savefig bbox_inches=None",
@@ -386,8 +508,8 @@ def evaluate_figure(
                         check_id="physical_png_size",
                         panel_id="export",
                         severity="PASS",
-                        observed=f"{obs_w}x{obs_h} px",
-                        expected=f"~{exp_w}x{exp_h} px",
+                        observed=f"{obs_w}x{obs_h} px" + (" (tight bbox)" if tight_export else ""),
+                        expected=f"~{exp_w}x{exp_h} px" if not tight_export else "valid tight-cropped PNG",
                         fix="none",
                         status="ok",
                     )
@@ -408,15 +530,19 @@ def evaluate_figure(
         else:
             svg_txt = Path(svg_path).read_text(encoding="utf8", errors="ignore")
             has_text = bool(re.search(r"<text\b", svg_txt))
+            needs_text = len(texts) > 0
+            ok_svg = has_text or not needs_text
             checks.append(
                 QACheck(
                     check_id="svg_editable_text",
                     panel_id="export",
-                    severity="PASS" if has_text else "WARN",
-                    observed="editable <text> present" if has_text else "no <text> elements found",
+                    severity="PASS" if ok_svg else "FAIL",
+                    observed="editable <text> present"
+                    if has_text
+                    else ("no visible text in figure" if not needs_text else "no <text> elements found"),
                     expected="editable SVG text (svg.fonttype='none')",
-                    fix="none" if has_text else "set svg.fonttype='none'",
-                    status="ok" if has_text else "needs_fix",
+                    fix="none" if ok_svg else "set svg.fonttype='none'",
+                    status="ok" if ok_svg else "needs_fix",
                 )
             )
     if pdf_path is not None:
@@ -497,20 +623,20 @@ def evaluate_figure(
                 comp = im.info.get("compression", "")
             exp_w = round(w_mm * MM * fig.dpi)
             exp_h = round(h_mm * MM * fig.dpi)
-            ok_size = abs(obs_w - exp_w) <= 4 and abs(obs_h - exp_h) <= 4
+            ok_size = tight_export or (abs(obs_w - exp_w) <= 4 and abs(obs_h - exp_h) <= 4)
             checks.append(
                 QACheck(
                     check_id="tiff_artifact",
                     panel_id="export",
-                    severity="PASS" if ok_size else "WARN",
+                    severity="PASS" if ok_size else "FAIL",
                     observed=f"{obs_w}x{obs_h} px ({comp})",
-                    expected=f"~{exp_w}x{exp_h} px (tiff_lzw)",
+                    expected=f"~{exp_w}x{exp_h} px (tiff_lzw)" if not tight_export else "valid tight-cropped TIFF",
                     fix="none" if ok_size else "check savefig bbox_inches=None",
                     status="ok" if ok_size else "needs_fix",
                 )
             )
 
-    # 2b. Optional CVD / grayscale palette accessibility check
+    # 2b. Optional CVD / grayscale palette accessibility check (hard gate when enabled)
     if spec.get("check_palette"):
         pal_name = spec.get("palette") or preset.get("palette", "lancet")
         audit = audit_palette(
@@ -522,7 +648,7 @@ def evaluate_figure(
             QACheck(
                 check_id="palette_accessibility",
                 panel_id="figure",
-                severity="PASS" if audit["passed"] else "WARN",
+                severity="PASS" if audit["passed"] else "FAIL",
                 observed=f"palette={audit['palette']} cvd_safe={audit['cvd_safe']} gray_safe={audit['grayscale_safe']}",
                 expected="CVD-safe palette or redundant linestyle/marker encoding",
                 fix="; ".join(audit["recommendations"]) if audit["recommendations"] else "none",

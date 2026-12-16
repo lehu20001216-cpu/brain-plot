@@ -216,9 +216,10 @@ def render_plugin(
     ax: Any = None,
     fig: Any = None,
     ppt: Any = None,
+    validate_qa: bool = False,
     **kwargs: Any,
 ) -> Any:
-    """Render a registered plugin by ``name`` and stamp plugin metadata onto the output figure."""
+    """Render a registered plugin by ``name``, stamp plugin metadata, and run QA checks."""
     plugin = get_plugin(name)
     merged = dict(plugin.default_params)
     merged.update(kwargs)
@@ -226,6 +227,13 @@ def render_plugin(
     target_fig = getattr(result, "fig", result)
     if target_fig is not None and hasattr(target_fig, "axes"):
         target_fig._brainplot_plugin = plugin.name
+        from ._qa import evaluate_figure
+
+        qa = evaluate_figure(target_fig, plugin=plugin.name)
+        target_fig._brainplot_qa = qa
+        if validate_qa and qa["fail_count"] > 0:
+            failed = [f"{c['check_id']}: {c['observed']}" for c in qa["checks"] if c["severity"] == "FAIL"]
+            raise ValueError(f"Plugin {plugin.name!r} failed hard-gate QA: {'; '.join(failed)}")
     return result
 
 

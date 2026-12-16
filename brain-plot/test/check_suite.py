@@ -16,7 +16,7 @@ def commands(test_dir, egl):
             if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")
         ]
         if path.name == "test_erp_plot.py":
-            yield path.stem, [sys.executable, str(path.with_name("check_erp_synthetic.py"))]
+            yield path.stem, [sys.executable, str(path)]
         elif path.name == "test_source.py":
             yield path.stem, [sys.executable, str(path), *(["--egl"] if egl else [])]
         elif tests and "__main__" not in source:

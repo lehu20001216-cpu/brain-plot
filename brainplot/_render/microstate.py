@@ -173,6 +173,8 @@ def plot_butterfly(
             amp = float(np.ceil(raw_max))
             ax.set_ylim(-amp, amp)
     time_axis(ax, t, time_unit, mode="microstate", legacy=is_legacy)
+    if not is_legacy:
+        ax.tick_params(axis="both", which="major", pad=3.0)
     ax.set_ylabel("Amplitude (µV)", fontproperties=house_font(STYLE["axes.labelsize"], legacy=is_legacy), labelpad=1)
     return ax
 
@@ -287,6 +289,8 @@ def plot_gfp(
     if gmax:
         ax.set_ylim(0, gmax)
     time_axis(ax, t, time_unit, mode="microstate", legacy=is_legacy, style=active)
+    if not is_legacy:
+        ax.tick_params(axis="both", which="major", pad=3.0)
     ax.set_ylabel("GFP (µV)", fontproperties=house_font(STYLE["axes.labelsize"], legacy=is_legacy), labelpad=1)
     return ax
 

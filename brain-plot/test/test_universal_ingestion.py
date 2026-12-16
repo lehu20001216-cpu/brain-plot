@@ -12,6 +12,7 @@ import builtins
 from pathlib import Path
 from typing import Any
 
+import h5py
 import matplotlib
 
 matplotlib.use("Agg")
@@ -907,8 +908,6 @@ class TestRound1ReviewRegressions:
         assert np.allclose(b_trl.data, trial)
 
     def test_blocker3_fieldtrip_v73_hdf5_char_roundtrip(self, tmp_path: Path) -> None:
-        h5py = pytest.importorskip("h5py")
-
         rng = np.random.default_rng(102)
         avg = rng.normal(0.0, 3.0, (4, 15))
         time_s = np.linspace(-0.05, 0.09, 15)
@@ -1487,3 +1486,148 @@ class TestMNEAndTabularIngestion:
         bad_csv.write_text("time_ms,channel,value\n0,Cz,1.0\n100,Cz,nan\n", encoding="utf8")
         with pytest.raises(IngestionValidationError):
             bp.load(bad_csv)
+
+
+# ===========================================================================
+# 7. Real External-Ecosystem Golden Fixtures (Checked-in Repo Data)
+# ===========================================================================
+
+_DATA_ROOT = Path(__file__).resolve().parent / "data"
+_GOLDEN_ROOT = _DATA_ROOT / "golden_ingestion"
+_EEGLAB_NATIVE_ROOT = _DATA_ROOT / "eeglab"
+_EEGBCI_NPZ = Path(__file__).resolve().parents[2] / "examples" / "data" / "eegbci_real_fixture.npz"
+
+
+class TestRealGoldenFixtures:
+    """Verify ingestion, inspection, and plotting against checked-in real-EEG golden fixtures."""
+
+    def test_manifest_documents_provenance_honestly(self) -> None:
+        manifest = (_GOLDEN_ROOT / "MANIFEST.md").read_text(encoding="utf8")
+        assert "Native Desktop-Software Verified" in manifest
+        assert "Real-EEG-Backed Standards-Compliant Fixtures" in manifest
+        assert "Pending Native Desktop Software Export Checklist" in manifest
+        assert "eegbci_real_fixture.npz" in manifest
+
+    def test_native_eeglab_embedded_and_split_fdt(self) -> None:
+        # Native MATLAB + EEGLAB 2025.0.0 exports (read-only)
+        sub01 = _EEGLAB_NATIVE_ROOT / "G1" / "sub01.set"
+        sub02 = _EEGLAB_NATIVE_ROOT / "G1" / "sub02.set"
+        assert sub01.is_file() and sub02.is_file() and sub02.with_suffix(".fdt").is_file()
+
+        for path in (sub01, sub02):
+            rep = inspect_path(path)
+            assert rep.software == "eeglab"
+            bundle = bp.load(path)
+            assert bundle.software == "eeglab"
+            assert bundle.provenance.recomputed is False
+            assert bundle.data.ndim in (2, 3)
+            assert len(bundle.ch_names) > 0
+            assert bundle.sfreq is not None and bundle.sfreq > 0
+            disp = plot_loaded(bundle)
+            assert disp.fig is not None
+            plt.close(disp.fig)
+
+    def test_golden_cartool_ep_eph_sef_templates_and_xyz(self) -> None:
+        cdir = _GOLDEN_ROOT / "cartool"
+        xyz = cdir / "eegbci_16ch.xyz"
+        ep = cdir / "eegbci_erp.ep"
+        eph = cdir / "eegbci_erp.eph"
+        sef = cdir / "eegbci_erp.sef"
+        tpl = cdir / "eegbci_templates.eph"
+
+        with np.load(_EEGBCI_NPZ, allow_pickle=False) as z:
+            all_ch = [str(c) for c in z["ch_names"]]
+            ev_ref_all = np.asarray(z["ev_left"], dtype=np.float64).mean(axis=0) * 1e6
+            tpl_ref_all = np.asarray(z["ms_templates"], dtype=np.float64)
+
+        # .eph + .xyz
+        rep_eph = inspect_path(eph)
+        assert rep_eph.software == "cartool" and rep_eph.artifact_type == "waveforms"
+        b_eph = bp.load(eph, coords_path=xyz, tmin_ms=-200.0)
+        assert b_eph.software == "cartool" and b_eph.artifact_type == "waveforms"
+        assert b_eph.provenance.recomputed is False
+        assert b_eph.data.shape == (16, 161)
+        idx = [all_ch.index(c) for c in b_eph.ch_names]
+        assert np.allclose(b_eph.data, ev_ref_all[idx, :], atol=1e-4)
+
+        # .ep + .xyz
+        b_ep = bp.load(ep, coords_path=xyz, sfreq=160.0, tmin_ms=-200.0)
+        assert np.allclose(b_ep.data, b_eph.data, atol=1e-5)
+
+        # .sef (binary SE01) + .xyz
+        rep_sef = inspect_path(sef)
+        assert rep_sef.software == "cartool" and rep_sef.artifact_type == "waveforms"
+        assert rep_sef.n_channels == 16 and rep_sef.n_times == 161
+        b_sef = bp.load(sef, coords_path=xyz, tmin_ms=-200.0)
+        assert b_sef.software == "cartool" and b_sef.artifact_type == "waveforms"
+        assert b_sef.provenance.recomputed is False
+        assert np.allclose(b_sef.data, b_eph.data, atol=1e-4)
+        disp_sef = plot_loaded(b_sef)
+        assert disp_sef.fig is not None
+        plt.close(disp_sef.fig)
+
+        # .eph templates (sfreq == 0)
+        rep_tpl = inspect_path(tpl)
+        assert rep_tpl.software == "cartool" and rep_tpl.artifact_type == "templates"
+        b_tpl = bp.load(tpl, coords_path=xyz)
+        assert b_tpl.artifact_type == "templates" and b_tpl.data.shape == (4, 16)
+        assert np.allclose(b_tpl.data, tpl_ref_all[:, idx], atol=1e-4)
+        disp_tpl = plot_loaded(b_tpl)
+        assert disp_tpl.fig is not None
+        plt.close(disp_tpl.fig)
+
+    def test_golden_fieldtrip_v5_v73_hdf5_and_freq(self) -> None:
+        fdir = _GOLDEN_ROOT / "fieldtrip"
+        v5 = fdir / "eegbci_timelock_v5.mat"
+        v73 = fdir / "eegbci_timelock_v73.mat"
+        freq = fdir / "eegbci_freq_v5.mat"
+
+        # v5 timelock
+        rep_v5 = inspect_path(v5)
+        assert rep_v5.software == "fieldtrip" and rep_v5.artifact_type == "waveforms"
+        b_v5 = bp.load(v5)
+        assert b_v5.data.shape == (16, 161) and b_v5.montage is not None
+
+        # v7.3 HDF5 timelock (requires real h5py, no importorskip!)
+        rep_v73 = inspect_path(v73)
+        assert rep_v73.software == "fieldtrip" and rep_v73.artifact_type == "waveforms"
+        b_v73 = bp.load(v73)
+        assert b_v73.software == "fieldtrip" and b_v73.artifact_type == "waveforms"
+        assert b_v73.provenance.recomputed is False
+        assert b_v73.ch_names == b_v5.ch_names
+        assert np.allclose(b_v73.data, b_v5.data, atol=1e-6)
+        assert np.allclose(b_v73.times_ms, b_v5.times_ms, atol=1e-6)
+        assert b_v73.montage is not None
+        disp_v73 = plot_loaded(b_v73)
+        assert disp_v73.fig is not None
+        plt.close(disp_v73.fig)
+
+        # v5 freq (TFR)
+        rep_f = inspect_path(freq)
+        assert rep_f.software == "fieldtrip" and rep_f.artifact_type == "tfr"
+        b_f = bp.load(freq)
+        assert b_f.artifact_type == "tfr" and b_f.data.shape == (5, 20, 193)
+        disp_f = plot_loaded(b_f)
+        assert disp_f.fig is not None
+        plt.close(disp_f.fig)
+
+    def test_golden_besa_avr_mul_and_elp(self) -> None:
+        bdir = _GOLDEN_ROOT / "besa"
+        elp = bdir / "eegbci_16ch.elp"
+        avr = bdir / "eegbci_erp.avr"
+        mul = bdir / "eegbci_erp.mul"
+
+        rep_avr = inspect_path(avr)
+        assert rep_avr.software == "besa" and rep_avr.artifact_type == "waveforms"
+        b_avr = bp.load(avr, coords_path=elp)
+        assert b_avr.data.shape == (16, 161) and b_avr.montage is not None
+        assert b_avr.provenance.recomputed is False
+
+        rep_mul = inspect_path(mul)
+        assert rep_mul.software == "besa" and rep_mul.artifact_type == "waveforms"
+        b_mul = bp.load(mul, coords_path=elp)
+        assert np.allclose(b_mul.data, b_avr.data, atol=1e-5)
+        assert np.allclose(b_mul.times_ms, b_avr.times_ms, atol=1e-5)
+        disp_avr = plot_loaded(b_avr)
+        assert disp_avr.fig is not None
+        plt.close(disp_avr.fig)

@@ -28,6 +28,7 @@ def draw_topomap(values, pos, *, axes, show=False, legacy=False, **kwargs):
     from mne.viz import plot_topomap
 
     im, cn = plot_topomap(values, pos, axes=axes, show=show, **kwargs)
+    axes._brainplot_is_topomap = True
     if not legacy:
         _style_topomap_contours(cn)
         # Align top edge of aspect='equal' topomaps with adjacent rectangular subplots so row titles align.

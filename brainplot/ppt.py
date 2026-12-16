@@ -459,8 +459,9 @@ def save_ppt_figure(
     dpi: int = 300,
     tight: bool = True,
     pad_inches: float = 0.04,
+    validate_qa: bool = False,
 ) -> Path:
-    """Export a PPT figure with tight trim and optional transparent RGBA background."""
+    """Export a PPT figure with tight trim, optional transparent RGBA background, and QA check."""
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
     if transparent:
@@ -477,6 +478,21 @@ def save_ppt_figure(
         save_kw["bbox_inches"] = "tight"
         save_kw["pad_inches"] = float(pad_inches)
     fig.savefig(out, **save_kw)
+    from ._qa import evaluate_figure
+
+    suffix = out.suffix.lstrip(".").lower()
+    art_kw = {f"{suffix}_path": out} if suffix in ("png", "svg", "pdf", "eps", "tiff") else {}
+    qa = evaluate_figure(
+        fig,
+        spec={"tight_export": bool(tight)},
+        mode="ppt",
+        free_aspect=True,
+        **art_kw,
+    )
+    fig._brainplot_qa = qa
+    if validate_qa and qa["fail_count"] > 0:
+        failed = [f"{c['check_id']}: {c['observed']}" for c in qa["checks"] if c["severity"] == "FAIL"]
+        raise ValueError(f"PPT figure failed hard-gate QA: {'; '.join(failed)}")
     return out
 
 

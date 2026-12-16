@@ -193,12 +193,20 @@ def _inspect_single_file(p: Path) -> InspectionReport:
     suf = p.suffix.lower()
 
     # --- Cartool ---
-    if suf in (".ep", ".eph", ".seg", ".xyz", ".els"):
-        head = _sniff_text_head(p, 3)
-        companions = _find_companions(p, (".xyz", ".els", ".eph")) if suf in (".ep", ".eph") else []
+    if suf in (".ep", ".eph", ".sef", ".seg", ".xyz", ".els"):
+        head = [] if suf == ".sef" else _sniff_text_head(p, 3)
+        companions = _find_companions(p, (".xyz", ".els", ".eph")) if suf in (".ep", ".eph", ".sef") else []
         n_ch = n_t = n_states = None
         sfreq = None
-        if suf == ".eph" and head:
+        if suf == ".sef":
+            import struct
+
+            artifact = "waveforms"
+            raw_hdr = p.read_bytes()[:34]
+            if len(raw_hdr) >= 20 and raw_hdr[:4] == b"SE01":
+                _, n_ch_v, _, n_tf_v, sfreq_v = struct.unpack_from("<4siiif", raw_hdr, 0)
+                n_ch, n_t, sfreq = int(n_ch_v), int(n_tf_v), float(sfreq_v)
+        elif suf == ".eph" and head:
             parts = head[0].split()
             if len(parts) >= 3:
                 try:
@@ -415,7 +423,7 @@ def _inspect_directory(p: Path) -> InspectionReport:
         )
 
     # Cartool directory
-    cartool_data = sorted(p.glob("*.eph")) + sorted(p.glob("*.ep")) + sorted(p.glob("*.seg"))
+    cartool_data = sorted(p.glob("*.eph")) + sorted(p.glob("*.sef")) + sorted(p.glob("*.ep")) + sorted(p.glob("*.seg"))
     if cartool_data:
         primary_report = _inspect_single_file(cartool_data[0])
         coords = sorted(p.glob("*.xyz")) + sorted(p.glob("*.els"))

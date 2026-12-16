@@ -774,7 +774,7 @@ def effective_axes(spec):
 
 
 def name_part(spec):
-    """Rule O3: `_box` for box axes, `_pos-up` for positive up (negative up is the default, user 2026-09-30) and `_lock-<event>` when the spec names its time-locking event, so that the two axis
+    """Rule O3: `_box` for box axes, `_pos-up` when `positive_up` is explicitly tagged (v4 default is `positive_up`; `negative_up` is opt-in and legacy default) and `_lock-<event>` when the spec names its time-locking event, so that the two axis
     styles, and figures of epoch sets locked to different events that share an output folder, never take each other's
     names (and never archive each other as versions)."""
     lock = spec.get("time_locked_to") and "time_locked_to" not in open_items(spec)
