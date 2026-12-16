@@ -31,7 +31,7 @@ from brainplot._house import CLUSTER_CMAP
 from brainplot._inputs import uniform_centers
 from brainplot._render.spectral import draw_cluster_raster as draw_raster
 from brainplot._render.topomap import draw_topomap
-from brainplot._tokens import TOKEN_PRESETS
+from brainplot._tokens import STYLE_ALIASES, TOKEN_PRESETS
 
 REQUIRED = {"data", "tests"}
 OPTIONAL = {
@@ -63,7 +63,12 @@ def check_spec(spec):
         ep.die(f"spec is missing required keys: {sorted(REQUIRED - keys)}")
     if keys - REQUIRED - OPTIONAL:
         ep.die(f"unsupported spec keys {sorted(keys - REQUIRED - OPTIONAL)} (see references/spec.md)")
-    if "style" in spec and spec["style"] != "legacy" and spec["style"] not in TOKEN_PRESETS:
+    if (
+        "style" in spec
+        and spec["style"] != "legacy"
+        and spec["style"] not in TOKEN_PRESETS
+        and spec["style"] not in STYLE_ALIASES
+    ):
         ep.die(f"style must be 'legacy' or one of {sorted(TOKEN_PRESETS)} (got {spec['style']!r})")
     if "formats" in spec:
         try:

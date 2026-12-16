@@ -46,13 +46,13 @@ def register_bundled_fonts() -> tuple[str, ...]:
     return tuple(loaded)
 
 
-ERP_LINEWIDTH = 1.0
+ERP_LINEWIDTH = 1.15
 ERP_LINEWIDTH_LEGACY = 0.9
-ERP_BAND = dict(alpha=0.15, lw=0)
+ERP_BAND = dict(alpha=0.13, lw=0)
 ERP_WINDOW = dict(color="0.88", lw=0, zorder=0)  # legacy opaque band
-ERP_WINDOW_V4 = dict(color="0.72", alpha=0.15, lw=0, zorder=0)  # v4 translucent window
+ERP_WINDOW_V4 = dict(color="#EEF2F6", alpha=0.85, lw=0, zorder=0)  # cool soft window shading
 ERP_CMAP = "RdBu_r"
-ERP_POLARITY = "negative_up"
+ERP_POLARITY = "positive_up"
 MICROSTATE_TRACE = "#171b21"
 BUTTERFLY_COLOR = "#3a4350"
 BUTTERFLY_TRACE = dict(alpha=0.45, lw=0.3, zorder=2)
@@ -62,7 +62,7 @@ GFP_TRACE = dict(lw=1.0, zorder=3)
 GFP_TRACE_LEGACY = dict(lw=0.8, zorder=3)
 TFR_SHADING = "gouraud"
 TFR_HZ_TICKS = (4, 8, 13, 30)
-TFR_ZERO = dict(color="0.45", lw=0.5, ls="--", zorder=2)
+TFR_ZERO = dict(color="#8C99A6", lw=0.6, ls="--", zorder=2)
 TFR_ZERO_LEGACY = dict(color="0.3", lw=0.4, ls=":", zorder=2)
 TFR_CMAP = {"power": "RdBu_r", "itc": "Reds"}
 CLUSTER_CMAP = {"signed": "RdBu_r", "F": "Reds"}
@@ -166,6 +166,21 @@ def _safe_renderer(fig):
     return RendererAgg(1, 1, fig.dpi)
 
 
+def normalize_zero(val: float, tol: float = 1e-9) -> float:
+    """Normalize negative zero or near-zero floating point values to +0.0."""
+    v = float(val)
+    return 0.0 if abs(v) <= tol else v
+
+
+def format_tick_value(val: float, tol: float = 1e-9) -> str:
+    """Format a numeric tick label without ever producing '-0', '−0', or '-0.0'."""
+    v = normalize_zero(val, tol=tol)
+    txt = f"{v:g}"
+    if txt in ("-0", "-0.0"):
+        return "0"
+    return txt.replace("-", "−")
+
+
 def x_ticks(ax, fig, lo, hi, zero, *, scale=1, ms_labels=True, renderer=None, text_style=None):
     """x tick values (multiples of 200/100/50 ms in [lo, hi], 0 only if `zero`), their labels and label boxes; the step
     doubles until neighbouring labels keep a 3-pt gap."""
@@ -177,13 +192,13 @@ def x_ticks(ax, fig, lo, hi, zero, *, scale=1, ms_labels=True, renderer=None, te
     text_style = text_style or {}
     while True:
         xt = [
-            float(v) / scale
+            normalize_zero(float(v) / scale)
             for v in np.arange(np.ceil(lo * scale / step) * step, hi * scale + 1e-9, step)
-            if zero or v != 0
+            if zero or abs(v) >= 1e-12
         ]
         if not xt and scale != 1 and zero:
-            xt = [(lo + hi) / 2]
-        labs = [f"{v * scale if ms_labels else v:g}".replace("-", "−") for v in xt]
+            xt = [normalize_zero((lo + hi) / 2)]
+        labs = [format_tick_value(v * scale if ms_labels else v) for v in xt]
         boxes = []
         for v, lab in zip(xt, labs):
             probe = ax.annotate(lab, (v, 0), xycoords=("data", "axes fraction"), fontsize=6, ha="center", **text_style)
@@ -214,7 +229,7 @@ def cross_axes(
     ax.tick_params(direction="inout", length=3, pad=1.5)
     ylabels = [
         ax.annotate(
-            f"{v:g}".replace("-", "−"),
+            format_tick_value(v),
             (0, v),
             xytext=(-3, 0),
             textcoords="offset points",
@@ -379,11 +394,31 @@ def journal_l_axes(
     show_xlabel=True,
     show_ylabel=True,
     polarity_note=True,
-    ink="black",
+    ink=None,
+    spine=None,
+    muted=None,
+    axes_linewidth=None,
+    tick_length=None,
+    font_size=None,
+    zero_v_color=None,
+    zero_v_lw=None,
+    zero_h_color=None,
+    zero_h_lw=None,
 ):
-    """V4 default journal L-shaped axes: left+bottom spines outward, 0.5 pt grey zero refs."""
+    """Default journal L-shaped axes: left+bottom spines outward with tone-aware ink/spine/zero hierarchy."""
     renderer = renderer or _safe_renderer(fig)
     text_style = text_style or {}
+    use_ink = ink if ink is not None else STYLE.get("text.color", "#1A222C")
+    use_spine = spine if spine is not None else STYLE.get("axes.edgecolor", "#3F4D5C")
+    use_muted = muted if muted is not None else STYLE.get("xtick.color", use_spine)
+    use_lw = axes_linewidth if axes_linewidth is not None else STYLE["axes.linewidth"]
+    use_tick_len = tick_length if tick_length is not None else STYLE["xtick.major.size"]
+    use_font_size = font_size if font_size is not None else STYLE["axes.labelsize"]
+    use_zv_col = zero_v_color if zero_v_color is not None else "#8C99A6"
+    use_zv_lw = zero_v_lw if zero_v_lw is not None else 0.6
+    use_zh_col = zero_h_color if zero_h_color is not None else "#C5CFD9"
+    use_zh_lw = zero_h_lw if zero_h_lw is not None else 0.5
+
     ax.set_xlim(lo, hi)
     ax.set_ylim(*(ylim[::-1] if negative_up else ylim))
     ax.spines["top"].set_visible(False)
@@ -391,14 +426,21 @@ def journal_l_axes(
     for side in ("left", "bottom"):
         ax.spines[side].set_visible(True)
         ax.spines[side].set_position(("outward", 0))
-        ax.spines[side].set_linewidth(STYLE["axes.linewidth"])
-        ax.spines[side].set_edgecolor(ink)
+        ax.spines[side].set_linewidth(use_lw)
+        ax.spines[side].set_edgecolor(use_spine)
     ax.tick_params(
-        axis="both", which="both", direction="out", length=2.5, width=STYLE["axes.linewidth"], colors=ink, pad=2.5
+        axis="both",
+        which="both",
+        direction="out",
+        length=use_tick_len,
+        width=use_lw,
+        color=use_muted,
+        labelcolor=use_muted,
+        pad=2.5,
     )
-    ax.axhline(0.0, color="0.65", lw=0.5, ls="-", zorder=1)
+    ax.axhline(0.0, color=use_zh_col, lw=use_zh_lw, ls="-", zorder=1)
     if lo <= 0 <= hi:
-        ax.axvline(0.0, color="0.65", lw=0.5, ls="--", zorder=1)
+        ax.axvline(0.0, color=use_zv_col, lw=use_zv_lw, ls="--", zorder=1)
     xt, labs, _ = x_ticks(
         ax, fig, lo, hi, zero=True, scale=scale, ms_labels=ms_labels, renderer=renderer, text_style=text_style
     )
@@ -407,13 +449,14 @@ def journal_l_axes(
     yt, _, _ = nice_ticks(ylim, height_pt)
     if 0.0 not in yt and ylim[0] <= 0.0 <= ylim[1]:
         yt = sorted(yt + [0.0])
-    ax.set_yticks(yt, [f"{v:g}".replace("-", "−") for v in yt] if show_ylabel else [])
+    yt = [normalize_zero(v) for v in yt]
+    ax.set_yticks(yt, [format_tick_value(v) for v in yt] if show_ylabel else [])
     if show_xlabel:
-        ax.set_xlabel("Time (ms)" if ms_labels else "Time (s)", fontsize=STYLE["axes.labelsize"], color=ink)
+        ax.set_xlabel("Time (ms)" if ms_labels else "Time (s)", fontsize=use_font_size, color=use_ink)
     else:
         ax.set_xlabel("")
     if show_ylabel:
-        y_txt = "Amplitude (µV)" if negative_up or not polarity_note else "Amplitude (µV, + up)"
-        ax.set_ylabel(y_txt, fontsize=STYLE["axes.labelsize"], color=ink)
+        y_txt = "Amplitude (µV, − up)" if (negative_up and polarity_note) else "Amplitude (µV)"
+        ax.set_ylabel(y_txt, fontsize=use_font_size, color=use_ink)
     else:
         ax.set_ylabel("")

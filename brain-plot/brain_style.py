@@ -15,13 +15,18 @@ from brainplot._tokens import (
     ColorRoleTokens as ColorRoleTokens,
     DesignTokens as DesignTokens,
     MM as MM,
+    MULTI_CONDITION_DASHES as MULTI_CONDITION_DASHES,
     PALETTE_DEFINITIONS,
+    SELECTABLE_STYLE_PRESETS as SELECTABLE_STYLE_PRESETS,
+    STYLE_ALIASES as STYLE_ALIASES,
     SpacingTokens as SpacingTokens,
     StrokeTokens as StrokeTokens,
     TOKEN_PRESETS,
     TypographyTokens as TypographyTokens,
+    VISUAL_TONES as VISUAL_TONES,
     get_tokens as get_tokens,
     resolve_journal_width_mm as resolve_journal_width_mm,
+    resolve_preset_name as resolve_preset_name,
 )
 
 register_bundled_fonts()
@@ -38,15 +43,17 @@ SERIES_MARKERS = ("o", "s", "^", "D", "P", "X", "v")
 
 
 def get_preset(name: str = "brain-paper") -> dict:
-    if name not in PRESETS:
+    canonical = resolve_preset_name(name)
+    if canonical not in PRESETS:
         raise ValueError(f"Unknown preset {name!r}; expected one of {sorted(PRESETS)}")
-    return dict(PRESETS[name])
+    return dict(PRESETS[canonical])
 
 
 def rc_params(preset_name: str = "brain-paper") -> dict:
-    if preset_name in TOKEN_PRESETS:
-        return TOKEN_PRESETS[preset_name].to_rc_params()
-    p = get_preset(preset_name)
+    canonical = resolve_preset_name(preset_name)
+    if canonical in TOKEN_PRESETS:
+        return TOKEN_PRESETS[canonical].to_rc_params()
+    p = get_preset(canonical)
     out = {
         "font.family": "sans-serif",
         "font.sans-serif": p.get("font_sans_serif", FONT_ORDER),
@@ -326,12 +333,27 @@ def readable_ink(background: str) -> str:
     return max(("black", "white"), key=lambda fg: contrast_ratio(fg, background))
 
 
-def panel_label(index: int, preset_name: str = "brain-paper") -> str:
+def panel_label(index: int, preset_name: str | None = None, *, case: str | None = None) -> str:
     """Return spreadsheet-style panel labels, preserving the first 26 labels."""
     if not isinstance(index, Integral) or isinstance(index, bool) or index < 0:
         raise ValueError("panel index must be a non-negative integer")
-    p = get_preset(preset_name)
-    base = ord("a") if p["panel_label_case"] == "lower" else ord("A")
+    if case is not None:
+        use_case = case
+    elif preset_name is not None:
+        use_case = get_preset(preset_name)["panel_label_case"]
+    else:
+        use_case = None
+        try:
+            from brainplot._style import active_style_context
+
+            use_case = active_style_context().get("panel_label_case")
+        except Exception:
+            use_case = None
+        if use_case is None:
+            use_case = get_preset("brain-paper")["panel_label_case"]
+    if use_case not in ("lower", "upper"):
+        raise ValueError(f"panel_label_case must be 'lower' or 'upper'; got {use_case!r}")
+    base = ord("a") if use_case == "lower" else ord("A")
     label = ""
     index = int(index) + 1
     while index:
@@ -344,7 +366,7 @@ def panel_label(index: int, preset_name: str = "brain-paper") -> str:
 class IdentityRegistry:
     """Locks series colors/linestyles, microstate state colors, and scale_groups across all panels."""
 
-    palette_name: str = "lancet"
+    palette_name: str = "okabe_ito_print"
     series_styles: dict[str, tuple[str, LineStyle]] = field(default_factory=dict)
     state_colors: dict[str, str] = field(default_factory=dict)
     scale_groups: dict[str, dict] = field(default_factory=dict)
@@ -357,7 +379,7 @@ class IdentityRegistry:
         """Use a preset's identity defaults, retaining an explicit palette override."""
         p = get_preset(preset_name)
         return cls(
-            palette_name=palette_name if palette_name is not None else p.get("palette", "lancet"),
+            palette_name=palette_name if palette_name is not None else p.get("palette", "okabe_ito_print"),
             redundant_series=p.get("redundant_series", False),
         )
 

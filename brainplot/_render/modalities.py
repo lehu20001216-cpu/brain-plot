@@ -514,6 +514,9 @@ def plot_sequence(
     times: Any = None,
     state_order: Sequence[Any] | None = None,
     kind: str = "occupancy",
+    accessible: bool | None = None,
+    grayscale: bool = False,
+    hatch: bool | None = None,
     ax: Axes | None = None,
     style: str | Style | None = None,
 ) -> Axes:
@@ -529,6 +532,9 @@ def plot_sequence(
         Explicit ordered list of states.
     kind : {'occupancy', 'transitions', 'ribbon'}, default 'occupancy'
         Sequence visualization type.
+    accessible, grayscale, hatch : bool, optional
+        Overlay hatch patterns on state blocks only when accessibility / grayscale /
+        hatch mode is explicitly enabled (Option 8B; default is clean solid color blocks).
     ax : matplotlib.axes.Axes | None, optional
         Target Axes; created automatically if None.
     style : str | Style | None, optional
@@ -539,6 +545,8 @@ def plot_sequence(
     matplotlib.axes.Axes
         The Axes containing the sequence plot.
     """
+    from .._tokens import MICROSTATE_HATCHES
+
     if kind not in ("occupancy", "transitions", "ribbon"):
         raise ValueError("kind must be 'occupancy', 'transitions', or 'ribbon'.")
     seq = np.asarray(states, dtype=object).ravel()
@@ -552,16 +560,24 @@ def plot_sequence(
     active = apply_style(ax, style, n_series=len(order))
     is_legacy = active.name == "legacy"
     palette = STATE_COLOURS if active.name in ("brain-paper", "nature", "cell", "legacy") else active.colors
+    use_hatch = (
+        bool(hatch)
+        if hatch is not None
+        else (bool(accessible) if accessible is not None else (bool(grayscale) or active.accessible))
+    )
 
     if kind == "occupancy":
         counts = np.array([np.sum(seq == s) for s in order], dtype=float)
         fracs = 100.0 * counts / max(counts.sum(), 1.0)
         cols = [palette[i % len(palette)] for i in range(len(order))]
         pos = np.arange(len(order))
-        ax.bar(pos, fracs, color=cols, width=0.6, edgecolor=active.ink, lw=0.6)
+        bars = ax.bar(pos, fracs, color=cols, width=0.6, edgecolor=active.ink, lw=0.6)
+        if use_hatch:
+            for i, bar in enumerate(bars):
+                bar.set_hatch(MICROSTATE_HATCHES[i % len(MICROSTATE_HATCHES)])
         ax.set_xticks(pos, [str(s) for s in order])
-        ax.set_ylabel("Occupancy (%)", fontproperties=house_font(legacy=is_legacy))
-        ax.set_xlabel("State", fontproperties=house_font(legacy=is_legacy))
+        ax.set_ylabel("Occupancy (%)", fontproperties=house_font(active.font_size, legacy=is_legacy))
+        ax.set_xlabel("State", fontproperties=house_font(active.font_size, legacy=is_legacy))
     elif kind == "transitions":
         idx_map = {s: i for i, s in enumerate(order)}
         k = len(order)
@@ -574,19 +590,33 @@ def plot_sequence(
         ax.imshow(probs, cmap="Blues", vmin=0.0, vmax=max(float(probs.max()), 1e-6), aspect="equal")
         ax.set_xticks(np.arange(k), [str(s) for s in order])
         ax.set_yticks(np.arange(k), [str(s) for s in order])
-        ax.set_xlabel("To state", fontproperties=house_font(legacy=is_legacy))
-        ax.set_ylabel("From state", fontproperties=house_font(legacy=is_legacy))
+        ax.set_xlabel("To state", fontproperties=house_font(active.font_size, legacy=is_legacy))
+        ax.set_ylabel("From state", fontproperties=house_font(active.font_size, legacy=is_legacy))
     else:  # ribbon
         t = validate_times(times, size=seq.size) if times is not None else np.arange(seq.size, dtype=float)
         dt = float(t[1] - t[0]) if t.size > 1 else 1.0
         idx_map = {s: i for i, s in enumerate(order)}
-        for i, s in enumerate(seq):
+        start = 0
+        while start < seq.size:
+            s = seq[start]
+            end = start + 1
+            while end < seq.size and seq[end] == s:
+                end += 1
             if s in idx_map:
-                col = palette[idx_map[s] % len(palette)]
-                ax.axvspan(t[i] - 0.5 * dt, t[i] + 0.5 * dt, color=col, lw=0)
+                idx = idx_map[s]
+                col = palette[idx % len(palette)]
+                span_kw = {"facecolor": col, "lw": 0}
+                if use_hatch:
+                    span_kw["hatch"] = MICROSTATE_HATCHES[idx % len(MICROSTATE_HATCHES)]
+                    span_kw["edgecolor"] = "#FFFFFF"
+                ax.axvspan(t[start] - 0.5 * dt, t[end - 1] + 0.5 * dt, **span_kw)
+            start = end
         ax.set_xlim(t[0] - 0.5 * dt, t[-1] + 0.5 * dt)
         ax.set_yticks([])
-        ax.set_xlabel("Time (s)" if times is not None else "Sample", fontproperties=house_font(legacy=is_legacy))
+        ax.set_xlabel(
+            "Time (s)" if times is not None else "Sample",
+            fontproperties=house_font(active.font_size, legacy=is_legacy),
+        )
     return ax
 
 

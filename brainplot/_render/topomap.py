@@ -30,6 +30,8 @@ def draw_topomap(values, pos, *, axes, show=False, legacy=False, **kwargs):
     im, cn = plot_topomap(values, pos, axes=axes, show=show, **kwargs)
     if not legacy:
         _style_topomap_contours(cn)
+        # Align top edge of aspect='equal' topomaps with adjacent rectangular subplots so row titles align.
+        axes.set_anchor("N")
     return im, cn
 
 
@@ -284,16 +286,21 @@ def plot_topomap(
     values, picked, kind, masks = _maps(data, info, picks, ch_type, unit, centers, average, mask)
     if len(values) != 1:
         raise ValueError("plot_topomap requires exactly one map; use plot_topomap_row for multiple maps.")
-    house = _house_maps(vlim, values, picked, kind, cmap)
+    from .._style import resolve_style
+
+    active_style = resolve_style(style)
+    use_cmap = active_style.cmap if cmap is None else cmap
+    house = _house_maps(vlim, values, picked, kind, use_cmap)
+    house["sensors"] = active_style.topomap_sensors
     ax = new_ax(ax, mode="topomap", style=style)
-    spec = apply_style(ax, style)
+    spec = apply_style(ax, style, mode="topomap")
     draw_topomap(values[0], picked, axes=ax, ch_type=kind, mask=masks[0], legacy=(spec.name == "legacy"), **house)
     if centers is not None:
         lbl = f"{centers[0] * 1000:g} ms"
         if spec.name == "legacy":
             ax.set_title(lbl, color=spec.ink, fontproperties=house_font(6.5))
         else:
-            ax.set_xlabel(lbl, color=spec.ink, fontproperties=house_font(6.5), labelpad=2)
+            ax.set_xlabel(lbl, color=spec.ink, fontproperties=house_font(max(6.5, spec.tick_size)), labelpad=2)
     return ax
 
 
@@ -410,20 +417,22 @@ def plot_topomap_row(
         labels = [f"{t * 1000:g} ms" for t in centers] if centers is not None else [None] * len(values)
     elif isinstance(labels, str) or len(labels) != len(values):
         raise ValueError("labels must have one title per map.")
-    house = _house_maps(vlim, values, picked, kind, cmap)
     from .._style import resolve_style
 
     active_style = resolve_style(style)
+    use_cmap = active_style.cmap if cmap is None else cmap
+    house = _house_maps(vlim, values, picked, kind, use_cmap)
+    house["sensors"] = active_style.topomap_sensors
     is_legacy = active_style.name == "legacy"
     fig, row, active_cax = _row_axes(axes, len(values), cax, legacy=is_legacy)
     for ax, val, name, marked in zip(row, values, labels, masks):
-        spec = apply_style(ax, style)
+        spec = apply_style(ax, style, mode="topomap")
         im, _ = draw_topomap(val, picked, axes=ax, ch_type=kind, mask=marked, legacy=is_legacy, **house)
         if name is not None:
             if is_legacy:
                 ax.set_title(name, color=spec.ink, fontproperties=house_font(6.5))
             else:
-                ax.set_xlabel(name, color=spec.ink, fontproperties=house_font(6.5), labelpad=2)
+                ax.set_xlabel(name, color=spec.ink, fontproperties=house_font(max(6.5, spec.tick_size)), labelpad=2)
     if group_title and not is_legacy:
         fig.suptitle(group_title, color=active_style.ink, fontproperties=house_font(7.0), fontweight="bold")
     if active_cax is not None:

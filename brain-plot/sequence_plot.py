@@ -169,14 +169,15 @@ def _wrap(s, width=58):
     return "\n".join(textwrap.wrap(s, width, max_lines=2, placeholder="…"))
 
 
-def _state_legend(ax, states, *, include_gap=False):
+def _state_legend(ax, states, *, include_gap=False, use_hatch=False):
     from matplotlib.patches import Patch
 
     handles = [
-        Patch(label=s, facecolor=STATE_COLORS[i], edgecolor=PAPER, hatch=HATCHES[i]) for i, s in enumerate(states)
+        Patch(label=s, facecolor=STATE_COLORS[i], edgecolor=PAPER, hatch=HATCHES[i] if use_hatch else "")
+        for i, s in enumerate(states)
     ]
     if include_gap:
-        handles.append(Patch(label="Unobserved", facecolor=GAP, edgecolor="#798899", hatch="////"))
+        handles.append(Patch(label="Unobserved", facecolor=GAP, edgecolor="#798899", hatch="////" if use_hatch else ""))
     ax.legend(
         handles=handles,
         loc="lower left",
@@ -236,7 +237,7 @@ def _transitions(ax, data, max_gap_ms):
     }
 
 
-def _scanpath(ax, data, window_ms):
+def _scanpath(ax, data, window_ms, *, use_hatch=False):
     if len(data.tracks) > 36:
         raise ValueError("scanpath supports at most 36 tracks per figure; split the CSV before plotting")
     lo, hi = time_range(data, window_ms)
@@ -252,13 +253,19 @@ def _scanpath(ax, data, window_ms):
     for i, polygon in enumerate(polys):
         if polygon:
             ax.add_collection(
-                PolyCollection(polygon, facecolors=STATE_COLORS[i], edgecolors=PAPER, linewidths=0.25, hatch=HATCHES[i])
+                PolyCollection(
+                    polygon,
+                    facecolors=STATE_COLORS[i],
+                    edgecolors=PAPER,
+                    linewidths=0.25,
+                    hatch=HATCHES[i] if use_hatch else "",
+                )
             )
     ax.set(xlim=(lo, hi), ylim=(len(tracks) - 0.45, -0.55), xlabel="Time from supplied origin (ms)", ylabel="Track")
     ax.set_yticks(range(len(tracks)), [f"{s} · {t}" if t else s for s, t in tracks])
     ax.xaxis.set_major_locator(MaxNLocator(7))
     _frame(ax, xgrid=True)
-    _state_legend(ax, data.states)
+    _state_legend(ax, data.states, use_hatch=use_hatch)
     return {
         "shown_window_ms": [lo, hi],
         "track_order": [list(x) for x in tracks],
@@ -266,7 +273,7 @@ def _scanpath(ax, data, window_ms):
     }
 
 
-def _occupancy(ax, data, bin_ms, window_ms):
+def _occupancy(ax, data, bin_ms, window_ms, *, use_hatch=False):
     edges, frac, missing = occupancy(data, bin_ms, window_ms)
     bands = np.vstack([frac, missing])
     bottom = np.zeros(len(edges) - 1)
@@ -281,7 +288,7 @@ def _occupancy(ax, data, bin_ms, window_ms):
             facecolor=GAP if gap else STATE_COLORS[i],
             edgecolor="#798899" if gap else PAPER,
             linewidth=0.36,
-            hatch="////" if gap else HATCHES[i],
+            hatch=("////" if gap else HATCHES[i]) if use_hatch else "",
         )
         bottom = top
     ax.set(
@@ -291,7 +298,7 @@ def _occupancy(ax, data, bin_ms, window_ms):
     ax.yaxis.set_major_formatter(PercentFormatter(1))
     ax.set_yticks([0, 0.25, 0.5, 0.75, 1])
     _frame(ax, ygrid=True)
-    _state_legend(ax, data.states, include_gap=True)
+    _state_legend(ax, data.states, include_gap=True, use_hatch=use_hatch)
     return {
         "bin_edges_ms": edges.tolist(),
         "fraction_by_state": frac.tolist(),
@@ -347,11 +354,14 @@ def render(
     window_ms=None,
     title=None,
     note=None,
+    accessible: bool = False,
+    hatch: bool | None = None,
 ):
     if kind not in MODES:
         raise ValueError(f"unknown kind: {kind!r}")
     if window_ms is not None and kind not in {"scanpath", "occupancy"}:
         raise ValueError("window_ms is meaningful only for scanpath and occupancy")
+    use_hatch = bool(hatch) if hatch is not None else bool(accessible or preset == "brain-accessible")
     style = get_preset(preset)
     width = style["width_mm"]
     height = {
@@ -375,8 +385,8 @@ def render(
         try:
             chosen = {
                 "transitions": lambda: _transitions(ax, data, max_gap_ms),
-                "scanpath": lambda: _scanpath(ax, data, window_ms),
-                "occupancy": lambda: _occupancy(ax, data, bin_ms, window_ms),
+                "scanpath": lambda: _scanpath(ax, data, window_ms, use_hatch=use_hatch),
+                "occupancy": lambda: _occupancy(ax, data, bin_ms, window_ms, use_hatch=use_hatch),
                 "dwell": lambda: _dwell(ax, data),
             }[kind]()
             if kind in {"scanpath", "occupancy"}:

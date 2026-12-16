@@ -42,7 +42,7 @@ def build_example_erp(d: dict) -> Path:
             roi_label="Cz, CPz, Pz",
             ax=ax_wave,
         )
-        ax_wave.set_title("A. Cue-evoked ERP (PhysioNet EEGBCI, N=4)", loc="left")
+        ax_wave.set_title("A. Cue-evoked ERP (PhysioNet EEGBCI, N=4)", loc="left", pad=16)
 
         topo_specs = [
             (gs[0, 1], d["grand_left"], 0.14, "B. Left Imagery · 140 ms"),

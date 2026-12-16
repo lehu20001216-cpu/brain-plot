@@ -46,7 +46,8 @@ if (_checkout / "brainplot" / "_slide_helpers.py").is_file() and str(_checkout) 
 from brainplot import _slide_helpers
 from brainplot._color import CVD, cielab_from_linear as cielab, ink as ink, linear_rgb
 from brainplot._slide_helpers import TOPO, common_sphere, interp_peak as interp_peak, shared_vmax
-from brainplot._tokens import TOKEN_PRESETS
+from brainplot._style import resolve_style
+from brainplot._tokens import STYLE_ALIASES, TOKEN_PRESETS, resolve_preset_name
 from brainplot._house import (
     ERP_BAND,
     ERP_CMAP,
@@ -372,7 +373,12 @@ def check_spec(spec, allow_region=False):
         die(f"spec is missing {sorted(REQUIRED - keys)}")
     if keys - REQUIRED - OPTIONAL:
         die(f"unsupported spec keys {sorted(keys - REQUIRED - OPTIONAL)} (see references/spec.md)")
-    if "style" in spec and spec["style"] != "legacy" and spec["style"] not in TOKEN_PRESETS:
+    if (
+        "style" in spec
+        and spec["style"] != "legacy"
+        and spec["style"] not in TOKEN_PRESETS
+        and spec["style"] not in STYLE_ALIASES
+    ):
         die(f"style must be 'legacy' or one of {sorted(TOKEN_PRESETS)} (got {spec['style']!r})")
     if "formats" in spec:
         try:
@@ -1199,10 +1205,10 @@ def windows(spec):
 MAX_LINES = 7
 
 
-def colors_for(n, ordered):
+def colors_for(n, ordered, palette=None):
     if ordered:
         return [plt.cm.viridis(x) for x in np.linspace(0, 0.9, n)]
-    return LANCET
+    return palette if palette is not None else LANCET
 
 
 def letter(ax, i, x=-0.02, y=None, legacy=False):
@@ -2412,17 +2418,23 @@ def plot(spec):
     if lo < ms[0] - tol or hi > ms[-1] + tol or not lo < 0 < hi:
         die(f"xlim_ms {lo, hi} must lie within the data ({ms[0]:g}–{ms[-1]:g} ms) and include 0")
     t = sample_mask(ms, lo, hi)
-    negative_up = spec.get("polarity", ERP_POLARITY) == "negative_up"
+    is_legacy = spec.get("style") == "legacy"
+    resolved_style = "legacy" if is_legacy else resolve_preset_name(spec.get("style", "brain-paper"))
+    default_polarity = "negative_up" if is_legacy else ERP_POLARITY
+    negative_up = spec.get("polarity", default_polarity) == "negative_up"
+    preset_palette = list(resolve_style(resolved_style).colors)
     if spec.get("overlay", "groups") == "groups":  # compare groups within a panel; one panel per condition
         panels = [(c, spec["conditions"][c]) for c in conds]
         lines = [(g, g) for g in groups]
         get = lambda p, l: data[l][:, conds.index(p)]
-        colors = spec.get("colors") or LANCET
+        colors = spec.get("colors") or (LANCET if is_legacy else preset_palette)
     else:  # compare conditions within a panel; one panel per group
         panels = [(g, g) for g in groups]
         lines = [(c, spec["conditions"][c]) for c in conds]
         get = lambda p, l: data[p][:, conds.index(l)]
-        colors = spec.get("colors") or colors_for(len(conds), spec.get("ordered", False))
+        colors = spec.get("colors") or colors_for(
+            len(conds), spec.get("ordered", False), palette=LANCET if is_legacy else preset_palette
+        )
     if len(lines) > MAX_LINES or len(colors) < len(lines):
         die(f"{len(lines)} overlaid lines; at most {MAX_LINES} and one colour each ({len(colors)} available)")
     labels = [lab for _, lab in lines]  # rule L10: names only; n goes in the caption facts
@@ -3085,7 +3097,12 @@ def check_explore(spec):
         die(f"explore spec is missing {sorted(EXPLORE_REQUIRED - keys)}")
     if keys - EXPLORE_REQUIRED - EXPLORE_OPTIONAL:
         die(f"unsupported explore keys {sorted(keys - EXPLORE_REQUIRED - EXPLORE_OPTIONAL)}")
-    if "style" in spec and spec["style"] != "legacy" and spec["style"] not in TOKEN_PRESETS:
+    if (
+        "style" in spec
+        and spec["style"] != "legacy"
+        and spec["style"] not in TOKEN_PRESETS
+        and spec["style"] not in STYLE_ALIASES
+    ):
         die(f"style must be 'legacy' or one of {sorted(TOKEN_PRESETS)} (got {spec['style']!r})")
     if "formats" in spec:
         try:
@@ -3355,7 +3372,8 @@ def explore(spec):
         ):
             die(f"{c['name']}: window {c['tmin_ms']}–{c['tmax_ms']} ms is outside the data ({ms[0]:g}–{ms[-1]:g} ms)")
     t = sample_mask(ms, lo, hi)
-    neg = spec.get("polarity", ERP_POLARITY) == "negative_up"
+    default_polarity = "negative_up" if spec.get("style") == "legacy" else ERP_POLARITY
+    neg = spec.get("polarity", default_polarity) == "negative_up"
     rows = spec.get("channels", EXPLORE_CHANNELS)
     missing = [c for r in rows for c in r if c not in info.ch_names]
     if missing:

@@ -51,6 +51,8 @@ def _apply_style_context(name, spec, style_ctx):
     spec = dict(spec)
     ctx_style = style_ctx.get("style")
     ctx_palette = style_ctx.get("palette")
+    ctx_polarity = style_ctx.get("polarity")
+    ctx_panel_case = style_ctx.get("panel_label_case")
     if ctx_style:
         if name in _MNE_STYLE_OPS:
             if "style" not in spec:
@@ -60,6 +62,10 @@ def _apply_style_context(name, spec, style_ctx):
                 spec["preset"] = ctx_style
     if ctx_palette and name in _PALETTE_OPS and "palette" not in spec:
         spec["palette"] = ctx_palette
+    if ctx_polarity and name in {"erp", "cluster", "erp_image"} and "polarity" not in spec:
+        spec["polarity"] = ctx_polarity
+    if ctx_panel_case and name == "compose" and "panel_label_case" not in spec:
+        spec["panel_label_case"] = ctx_panel_case
     return spec
 
 

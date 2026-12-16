@@ -40,5 +40,5 @@ with bp.house_context():
         roi_label="Cz, CPz, Pz",
         ax=ax,
     )
-    ax.set_title("Cue-evoked ERP (PhysioNet EEGBCI, N=4)", loc="left")
+    ax.set_title("Cue-evoked ERP (PhysioNet EEGBCI, N=4)", loc="left", pad=16)
     plt.show()

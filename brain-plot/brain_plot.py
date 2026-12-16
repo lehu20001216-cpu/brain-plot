@@ -960,7 +960,7 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                     anchor_ax.sharey(ref_ax)
                     plt.setp(anchor_ax.get_yticklabels(), visible=False)
                     anchor_ax.set_ylabel("")
-                lbl = p.get("label") or panel_label(idx, preset)
+                lbl = p.get("label") or panel_label(idx, preset, case=spec.get("panel_label_case"))
                 panel_tag = f"panel_{lbl}"
                 anchor_ax._brainplot_panel_id = panel_tag
                 for fax in getattr(anchor_ax, "_brainplot_facet_axes", []):

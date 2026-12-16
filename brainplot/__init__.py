@@ -42,7 +42,15 @@ from . import behavior, decoding, erp, microstate, source, stats, tfr, topo
 from ._adapters import is_spec_input
 from ._display import Display, _load_export_utils
 from ._namespace import deprecate_alias
-from ._style import active_style_context, house_context, set_style, theme
+from ._style import (
+    SELECTABLE_STYLE_PRESETS,
+    VISUAL_TONES,
+    active_style_context,
+    format_panel_label as panel_label,
+    house_context,
+    set_style,
+    theme,
+)
 
 __version__ = "4.0.0"
 
@@ -68,6 +76,9 @@ __all__ = [
     "theme",
     "house_context",
     "set_style",
+    "panel_label",
+    "SELECTABLE_STYLE_PRESETS",
+    "VISUAL_TONES",
     "export_figure",
     "check_env",
     "scripts_dir",
