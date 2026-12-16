@@ -1,4 +1,4 @@
-# Cluster-permutation result figures (`cluster_plot.py`)
+# Cluster-permutation result figures (`brainplot cluster`)
 
 Read after `SKILL.md` when the request is a figure of saved cluster-permutation results. Two layouts (`layout`):
 `"columns"` (default, the house style) draws ONE figure for all tests (the user's reference, 2026-10-11) — one column
@@ -20,11 +20,11 @@ difference. Developer reference: `docs/rules.md`.
 
 | Command | Use |
 |---|---|
-| `python cluster_plot.py plot <spec.json>` | Read a saved cluster run and draw one figure per test. |
+| `brainplot cluster <spec.json>` | Read a saved cluster run and draw one figure per test. |
 
 ## BESA Statistics input
 
-`python besa_to_run.py convert --results R --summary S --avr-dir A --elp E --cond-a NoGO --cond-b GO --out O` turns one
+`python -m brainplot._readers.besa_run convert --results R --summary S --avr-dir A --elp E --cond-a NoGO --cond-b GO --out O` (or `brainplot.load(besa_dir)`) turns one
 BESA Statistics paired-t cluster project into a run folder this module reads unchanged (`--group-dir`, `--slug` and
 `--alpha` are optional). It copies BESA's numbers — the t map, the cluster ids and the p-values exactly as written (a
 `p = 0` stays 0 and means `p < 1/permutations`) — and computes nothing except the cluster-forming threshold from the

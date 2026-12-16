@@ -1,4 +1,4 @@
-# Time-frequency figures (`tfr_plot.py`)
+# Time-frequency figures (`brainplot tfr`)
 
 Read after `SKILL.md` when the request is a time-frequency figure (power, ITC). Spec keys: `spec.md`. The script enforces layout, style, edge-zone constraints, and caching (developer reference: `docs/rules.md`).
 
@@ -6,7 +6,7 @@ Read after `SKILL.md` when the request is a time-frequency figure (power, ITC). 
 
 | Command | Use |
 |---|---|
-| `python tfr_plot.py plot <spec.json>` | Compute/load TFR grand averages and draw figure(s). |
+| `brainplot tfr <spec.json>` | Compute/load TFR grand averages and draw figure(s). |
 
 ## Interview rounds
 

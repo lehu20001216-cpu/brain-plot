@@ -12,8 +12,6 @@ from unittest import mock
 from unittest.mock import patch
 
 import matplotlib
-
-matplotlib.use("svg")  # Check that a non-Agg caller remains untouched.
 import matplotlib.pyplot as plt
 import mne
 import numpy as np
@@ -50,9 +48,14 @@ def _topo_example(mixed=False):
 
 
 class HouseStyleTest(unittest.TestCase):
+    def setUp(self):
+        self._prev_backend = matplotlib.get_backend()
+        plt.switch_backend("svg")
+
     def tearDown(self):
         plt.close("all")
         bp.set_style()
+        plt.switch_backend(self._prev_backend)
 
     def test_existing_axes_and_display_only_units(self):
         t = np.linspace(-0.2, 0.4, 61)
@@ -126,6 +129,8 @@ class HouseStyleTest(unittest.TestCase):
 
 class SpectralAPITest(unittest.TestCase):
     def setUp(self):
+        self._prev_backend = matplotlib.get_backend()
+        plt.switch_backend("svg")
         self.fig, (self.ax, self.cax) = plt.subplots(1, 2)
         self.old = self.ax.plot([-1, 0, 1], [1, 0, 1])[0]
         self.canvas = self.fig.canvas
@@ -134,6 +139,7 @@ class SpectralAPITest(unittest.TestCase):
 
     def tearDown(self):
         plt.close(self.fig)
+        plt.switch_backend(self._prev_backend)
 
     def assert_isolation(self):
         self.assertEqual(matplotlib.get_backend().lower(), "svg")
@@ -209,9 +215,14 @@ class SpectralAPITest(unittest.TestCase):
 
 
 class EEGRenderAPITest(unittest.TestCase):
+    def setUp(self):
+        self._prev_backend = matplotlib.get_backend()
+        plt.switch_backend("svg")
+
     def tearDown(self):
         bp.set_style()
         plt.close("all")
+        plt.switch_backend(self._prev_backend)
 
     def test_existing_axes_and_context_local_style(self):
         fig, (left, right) = plt.subplots(1, 2)

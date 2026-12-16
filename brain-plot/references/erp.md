@@ -1,4 +1,4 @@
-# ERP figures (`erp_plot.py`)
+# ERP figures (`brainplot erp`)
 
 Read after `SKILL.md` when the request is an ERP figure (waveforms, topomaps, combo, overview). Spec keys:
 `spec.md`. The script enforces layout, style, naming and the data contract itself (developer reference:
@@ -8,10 +8,10 @@ Read after `SKILL.md` when the request is an ERP figure (waveforms, topomaps, co
 
 | Command | Use |
 |---|---|
-| `python erp_plot.py inspect <data_dir>` | Facts about the data: subjects, groups, conditions, channels, epoch, baseline. Run first. |
-| `python erp_plot.py explore <explore.json>` | Optional overview before windows are known (below). |
-| `python erp_plot.py windows <spec.json>` | Optional candidate windows (below). |
-| `python erp_plot.py plot <spec.json>` | The figure(s). |
+| `brainplot erp inspect <data_dir>` | Facts about the data: subjects, groups, conditions, channels, epoch, baseline. Run first. |
+| `brainplot erp explore <explore.json>` | Optional overview before windows are known (below). |
+| `brainplot erp windows <spec.json>` | Optional candidate windows (below). |
+| `brainplot erp plot <spec.json>` | The figure(s). |
 
 ## Explore (optional, before windows are known)
 

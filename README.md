@@ -10,9 +10,10 @@ from Cartool, FieldTrip, EEGLAB, BESA, MNE, and tidy tables — in one converged
 ```python
 import brainplot as bp
 
-bundle = bp.load("path/to/cartool_or_fieldtrip_or_eeglab_or_besa")  # or MNE Evoked / AverageTFR / Spectrum
+bundle = bp.load("path/to/cartool_or_fieldtrip_or_eeglab_or_besa_or_mne_or_csv")
 # Optional last-mile derived compute (idempotent with provenance):
-# seg, prov = bp.compute.backfit_microstates(bundle.data, bundle.templates, sfreq=bundle.sfreq)
+# templates = bp.load("path/to/templates.eph")
+# res = bp.compute.backfit_microstates(bundle.waveforms, templates.data, sfreq=bundle.sfreq)
 bp.plot(bundle).save("figure.png", dpi=600)
 ```
 

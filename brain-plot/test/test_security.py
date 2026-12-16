@@ -234,21 +234,27 @@ def test_brain_plot_cli_validate_and_plot_reject_canary_query() -> None:
         assert any("query" in e.lower() for e in errs), errs
 
         res_val = subprocess.run(
-            [sys.executable, str(ROOT / "brain_plot.py"), "validate", str(spec_path)],
+            [sys.executable, "-m", "brainplot.cli", "validate", str(spec_path)],
             capture_output=True,
             text=True,
             check=False,
         )
-        assert res_val.returncode != 0, res_val.stdout + res_val.stderr
+        val_out = res_val.stdout + res_val.stderr
+        assert res_val.returncode != 0, val_out
+        assert "no such file or directory" not in val_out.lower(), val_out
+        assert "query" in val_out.lower(), val_out
         assert not canary.exists()
 
         res_plot = subprocess.run(
-            [sys.executable, str(ROOT / "brain_plot.py"), "plot", str(spec_path)],
+            [sys.executable, "-m", "brainplot.cli", "plot", str(spec_path)],
             capture_output=True,
             text=True,
             check=False,
         )
-        assert res_plot.returncode != 0, res_plot.stdout + res_plot.stderr
+        plot_out = res_plot.stdout + res_plot.stderr
+        assert res_plot.returncode != 0, plot_out
+        assert "no such file or directory" not in plot_out.lower(), plot_out
+        assert "query" in plot_out.lower(), plot_out
         assert not canary.exists()
 
 

@@ -1,6 +1,6 @@
 """Standalone spec-driven Power Spectral Density (PSD) plotter for brain-plot.
 
-    python psd_plot.py plot <spec.json>
+    brainplot psd <spec.json>
 
 Accepts precomputed PSD arrays from ``.npz`` (keys: ``freqs``, ``psd``, optional
 ``sem``, ``labels``, ``band_values``, ``band_labels``, ``ch_names``, ``montage``)
@@ -163,4 +163,4 @@ plot = plot_psd_spec
 
 
 if __name__ == "__main__":
-    raise SystemExit(standalone_runner.run_standalone_cli("psd_plot.py", plot_psd_spec))
+    raise SystemExit(standalone_runner.run_standalone_cli("brainplot psd", plot_psd_spec))

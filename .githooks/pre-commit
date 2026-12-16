@@ -11,22 +11,35 @@ import tempfile
 CTRL = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 EXPLICIT_TEST_MAP = {
-    "brain-plot/brain_style.py": "brain-plot/test/test_universal.py",
-    "brain-plot/brain_qa.py": "brain-plot/test/test_universal.py",
-    "brain-plot/brain_adapters.py": "brain-plot/test/test_universal.py",
-    "brain-plot/brain_plot.py": "brain-plot/test/test_universal.py",
-    "brain-plot/stats_plot.py": "brain-plot/test/test_universal.py",
-    "brain-plot/conn_plot.py": "brain-plot/test/test_universal.py",
-    "brain-plot/behavior_plot.py": "brain-plot/test/test_behavior.py",
-    "brain-plot/erp_image_plot.py": "brain-plot/test/test_erp_image.py",
-    "brain-plot/grammar_plot.py": "brain-plot/test/test_v3_universal.py",
-    "brain-plot/neuro_map_plot.py": "brain-plot/test/test_v3_universal.py",
-    "brain-plot/besa_to_run.py": "brain-plot/test/test_besa.py",
-    "brain-plot/brainplot_api.py": "brain-plot/test/test_brainplot_api.py",
-    "brain-plot/provenance.py": "brain-plot/test/check_erp_synthetic.py",
-    "brain-plot/topo_uncertainty.py": "brain-plot/test/test_topo_uncertainty.py",
-    "brain-plot/_brainplot_runtime.py": "brain-plot/test/test_brainplot_api.py",
-    "brain-plot/safe_query.py": "brain-plot/test/test_security.py",
+    "brainplot/_safe_query.py": "brain-plot/test/test_security.py",
+    "brainplot/_qa.py": "brain-plot/test/test_tokens_grammar_qa_provenance.py",
+    "brainplot/_tokens.py": "brain-plot/test/test_tokens_grammar_qa_provenance.py",
+    "brainplot/_provenance.py": "brain-plot/test/test_tokens_grammar_qa_provenance.py",
+    "brainplot/_preset_style.py": "brain-plot/test/test_publication_presets_upgrade.py",
+    "brainplot/_style.py": "brain-plot/test/test_publication_presets_upgrade.py",
+    "brainplot/_spec/compose.py": "brain-plot/test/test_universal.py",
+    "brainplot/_spec/erp.py": "brain-plot/test/test_erp_plot.py",
+    "brainplot/_spec/erp_image.py": "brain-plot/test/test_erp_image.py",
+    "brainplot/_spec/tfr.py": "brain-plot/test/test_tfr.py",
+    "brainplot/_spec/microstate.py": "brain-plot/test/test_microstate.py",
+    "brainplot/_spec/cluster.py": "brain-plot/test/test_cluster.py",
+    "brainplot/_spec/source.py": "brain-plot/test/test_source.py",
+    "brainplot/_spec/behavior.py": "brain-plot/test/test_behavior.py",
+    "brainplot/_spec/grammar.py": "brain-plot/test/test_v3_universal.py",
+    "brainplot/_spec/neuro_map.py": "brain-plot/test/test_v3_universal.py",
+    "brainplot/_spec/stats.py": "brain-plot/test/test_universal.py",
+    "brainplot/_spec/conn.py": "brain-plot/test/test_universal.py",
+    "brainplot/_spec/psd.py": "brain-plot/test/test_spec_panels_upgrade.py",
+    "brainplot/_spec/mvpa.py": "brain-plot/test/test_spec_panels_upgrade.py",
+    "brainplot/_spec/distribution.py": "brain-plot/test/test_spec_panels_upgrade.py",
+    "brainplot/_spec/sequence.py": "brain-plot/test/test_spec_panels_upgrade.py",
+    "brainplot/_spec/topo_uncertainty.py": "brain-plot/test/test_topo_uncertainty.py",
+    "brainplot/_readers/besa_run.py": "brain-plot/test/test_besa.py",
+    "brainplot/_readers/tabular.py": "brain-plot/test/test_universal.py",
+    "brainplot/ingest.py": "brain-plot/test/test_universal_ingestion.py",
+    "brainplot/compute.py": "brain-plot/test/test_compute_to_plot_pipeline.py",
+    "brainplot/ppt.py": "brain-plot/test/test_plugin_registry_and_ppt.py",
+    "brainplot/plugins.py": "brain-plot/test/test_plugin_registry_and_ppt.py",
 }
 
 
@@ -72,27 +85,21 @@ for f in staged:
     if f in EXPLICIT_TEST_MAP:
         tests_to_run.append(EXPLICIT_TEST_MAP[f])
         continue
+    if re.match(r"^brainplot/_readers/[^/]+\.py$", f):
+        tests_to_run.append("brain-plot/test/test_universal_ingestion.py")
+        continue
+    if re.match(r"^brainplot/_spec/[^/]+\.py$", f):
+        tests_to_run.append("brain-plot/test/test_universal.py")
+        continue
     if re.match(r"^brainplot/(?:_render/)?[^/]+\.py$", f):
         tests_to_run.append("brain-plot/test/test_brainplot_api.py")
         continue
-    m = re.match(r"^brain-plot/(.+)_plot\.py$", f)
-    if not m:
-        continue
-    mod = m.group(1)
-    test = next(
-        (
-            t
-            for t in (f"brain-plot/test/test_{mod}.py", f"brain-plot/test/test_{mod}_plot.py")
-            if os.path.exists(os.path.join(root, t))
-        ),
-        None,
-    )
-    if test is not None:
-        tests_to_run.append(test)
 
+has_pytest = subprocess.run([sys.executable, "-m", "pytest", "--version"], capture_output=True).returncode == 0
 for test in dict.fromkeys(tests_to_run):
     print(f"pre-commit: running {test}")
-    if subprocess.run([sys.executable, test], cwd=snap.name).returncode:
+    cmd = [sys.executable, "-m", "pytest", "-q", test] if has_pytest else [sys.executable, test]
+    if subprocess.run(cmd, cwd=snap.name).returncode:
         print(f"pre-commit: {test} failed", file=sys.stderr)
         fail = True
 

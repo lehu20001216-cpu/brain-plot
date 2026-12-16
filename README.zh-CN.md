@@ -9,9 +9,10 @@
 ```python
 import brainplot as bp
 
-bundle = bp.load("path/to/cartool_or_fieldtrip_or_eeglab_or_besa")  # 或 MNE Evoked / AverageTFR / Spectrum
+bundle = bp.load("path/to/cartool_or_fieldtrip_or_eeglab_or_besa_or_mne_or_csv")
 # 可选末段派生计算（幂等防重处理 + 完整 provenance）：
-# seg, prov = bp.compute.backfit_microstates(bundle.data, bundle.templates, sfreq=bundle.sfreq)
+# templates = bp.load("path/to/templates.eph")
+# res = bp.compute.backfit_microstates(bundle.waveforms, templates.data, sfreq=bundle.sfreq)
 bp.plot(bundle).save("figure.png", dpi=600)
 ```
 

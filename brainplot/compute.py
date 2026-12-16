@@ -631,10 +631,11 @@ def compare_microstate_approaches(
 ) -> dict[str, Any]:
     """Run an authentic multi-approach microstate comparison on the exact same dataset.
 
-    All approaches are fitted from ``subjects_data`` / ``grand_avg`` and
-    back-fitted onto ALL time points of the **same** grand-average GFP curve and
-    the **same** multi-subject recordings using Cartool window smoothing +
-    short-segment elimination (zero unassigned ``-1`` gaps).
+    Each approach supplies pre-fitted microstate ``templates`` (from Cartool,
+    EEGLAB, MNE/Pycrostates, etc.), which are aligned and back-fitted onto ALL
+    time points of the **same** grand-average GFP curve and the **same**
+    multi-subject recordings using Cartool window smoothing + short-segment
+    elimination (zero unassigned ``-1`` gaps).
 
     Parameters
     ----------
@@ -644,13 +645,14 @@ def compare_microstate_approaches(
         Real time axis in milliseconds corresponding to ``subjects_data``.
     info : mne.Info
         Sensor montage / channel metadata.
-    approaches : sequence of dict | None, optional
-        Custom list of approach specifications; defaults to the 8 canonical
-        scientific variants.
+    approaches : sequence of dict
+        Non-empty list of approach specifications, each supplying pre-fitted
+        ``templates`` of shape ``(k_states, n_ch)``.
     sfreq : float | None, optional
         Sampling frequency in Hz (inferred from ``info`` or ``times_ms`` if None).
     k_states : int, default 4
-        Number of microstate templates per approach.
+        Deprecated/unused (kept only for signature compatibility; inferred from
+        the pre-fitted ``templates`` shape).
     min_ms : float, default 20.0
         Minimum microstate segment duration in ms for Cartool short-segment elimination.
     smooth_window : int, default 3
@@ -660,15 +662,16 @@ def compare_microstate_approaches(
     subject_order : {'original', 'dominant_state', 'cluster'}, default 'original'
         Row ordering for subject sequence ribbons in ``mode='share'``.
     seed : int, default 42
-        Base random seed for deterministic clustering.
+        Deprecated/unused (kept only for signature compatibility; clustering is
+        performed upstream).
     mode : {'gfp', 'share'}, default 'gfp'
         Output mode (``'gfp'`` for Slide 14 or ``'share'`` for Slide 15).
     state_names : sequence of str | None, optional
         Optional canonical state labels of length ``k_states``.
     n_init : int, default 6
-        Random restarts per modified k-means call.
+        Deprecated/unused (kept only for signature compatibility).
     max_iter : int, default 40
-        Maximum iterations per restart.
+        Deprecated/unused (kept only for signature compatibility).
 
     Returns
     -------

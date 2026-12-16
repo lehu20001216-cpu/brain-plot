@@ -325,6 +325,8 @@ def apply_ppt_figure(
     fig._brainplot_ppt_free_aspect = True
     fig._brainplot_ppt_layout = layout
     fig._brainplot_ppt_dark_slide = bool(layout.dark_slide)
+    if hasattr(fig, "set_size_inches"):
+        fig.set_size_inches(layout.width_in, layout.height_in, forward=True)
 
     if layout.transparent:
         fig.patch.set_facecolor("none")
