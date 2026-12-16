@@ -13,8 +13,7 @@
 - CI synthetic regression suite (all non-3D modules; `test_source` remains separate for 3D-capable environments):
   `python brain-plot/test/check_suite.py --exclude test_source`
 - Lint and format checks matching CI: `ruff check .` and `ruff format --check .` (install with `pip install -e ".[dev]"`).
-- Enable local git hooks once per clone: `git config core.hooksPath .githooks`. Tracked hooks under `.githooks/` must keep Git executable mode `100755` and LF line endings (verified by CI).
-- Blind PR review governance (`docs/BLIND_REVIEW_POLICY.md`): CI automatically generates an anonymized `blind-review-bundle` artifact (`.github/workflows/blind-review-bundle.yml`) without blocking `stitch/...` branches, automated PR footers, or single-maintainer workflows (no mandatory human `APPROVED` gate), audits emergency override labels (`.github/workflows/blind-review-override.yml`), and never rewrites post-merge Git author/committer history on `main`.
+- Enable local git hooks once per clone: `git config core.hooksPath .githooks`.
 - Subject inputs are `*-epo.fif`, `*-ave.fif` or epoched EEGLAB `*.set` (+ `.fdt`). Read them only through `erp_plot.read_epochs_any`,
   `read_info_any` and `is_epochs`; never call `mne.read_epochs` / `mne.io.read_info` on a subject file. For `.set` the condition is the
   event at latency 0 (MNE joins multi-event epochs as `a/b`), and baseline / filter are `None` (captions say "not recorded").

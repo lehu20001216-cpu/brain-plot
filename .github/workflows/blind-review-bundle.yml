@@ -2,7 +2,8 @@ name: blind-review-bundle
 
 on:
   pull_request:
-    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -22,8 +23,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Build anonymized blind review bundle
-        id: bundle
+      - name: Build blind review bundle
         run: |
           python scripts/build_blind_review_bundle.py \
             --repo-dir . \
@@ -31,7 +31,6 @@ jobs:
             --head "${{ github.event.pull_request.head.sha }}" \
             --output-dir blind-review-bundle
       - name: Upload blind-review-bundle artifact
-        if: steps.bundle.outputs.bypassed != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: blind-review-bundle

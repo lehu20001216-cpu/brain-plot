@@ -1,13 +1,8 @@
-"""Unit tests for blind PR review governance scripts.
-
-Covers:
-  1. scripts/build_blind_review_bundle.py
-  2. scripts/check_hotfix_override.py
-  3. .github/rulesets/main-blind-review.json, workflows, template, and policy docs
-"""
+"""Unit tests for the non-blocking blind review bundle workflow and script."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -19,9 +14,7 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import _blind_review_common as common_mod  # noqa: E402
 import build_blind_review_bundle as bundle_mod  # noqa: E402
-import check_hotfix_override as override_mod  # noqa: E402
 
 
 def _git(repo: Path, *args: str, env: dict[str, str] | None = None) -> str:
@@ -40,7 +33,7 @@ def _git(repo: Path, *args: str, env: dict[str, str] | None = None) -> str:
     return proc.stdout.strip()
 
 
-def _init_sample_repo(tmp_path: Path) -> tuple[Path, str, str]:
+def _init_sample_repo(tmp_path: Path, *, include_safety_net: bool = False) -> tuple[Path, str, str]:
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-b", "main")
@@ -69,7 +62,26 @@ def _init_sample_repo(tmp_path: Path) -> tuple[Path, str, str]:
         "    return sum(values) / len(values)\n",
         encoding="utf-8",
     )
-    _git(repo, "add", "module.py")
+    files_to_add = ["module.py"]
+
+    if include_safety_net:
+        (repo / "test").mkdir()
+        (repo / "test" / "test_module.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+        (repo / ".github" / "workflows").mkdir(parents=True)
+        (repo / ".github" / "workflows" / "ci.yml").write_text("name: ci\n", encoding="utf-8")
+        (repo / ".githooks").mkdir()
+        (repo / ".githooks" / "pre-commit").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (repo / "pyproject.toml").write_text("[tool.ruff]\nline-length = 120\n", encoding="utf-8")
+        files_to_add.extend(
+            [
+                "test/test_module.py",
+                ".github/workflows/ci.yml",
+                ".githooks/pre-commit",
+                "pyproject.toml",
+            ]
+        )
+
+    _git(repo, "add", *files_to_add)
     _git(
         repo,
         "commit",
@@ -86,20 +98,24 @@ def _init_sample_repo(tmp_path: Path) -> tuple[Path, str, str]:
     return repo, base_sha, head_sha
 
 
-# ---------------------------------------------------------------------------
-# 1. Anonymized Pre-Merge Review Bundle
-# ---------------------------------------------------------------------------
-
-
 def test_bundle_generation_determinism_and_source_preservation(tmp_path: Path) -> None:
     repo, base_sha, head_sha = _init_sample_repo(tmp_path)
     out1 = tmp_path / "bundle1"
     out2 = tmp_path / "bundle2"
 
     title = (
-        "feat: compute mean ERP from stitch/feat/demo and claude/work "
+        "feat: compute mean ERP from stitch/feat/demo "
         "by @alicedev (alice@personal.example.com) "
         "*Automated PR from [Stitch Loop](https://example.com/loop/123).*"
+    )
+    body = (
+        "## Change Scope\n"
+        "- Updated `compute_erp` with `@dataclass` support.\n"
+        "- Reviewed with @reviewer and claude/work-branch (bob@personal.example.com).\n"
+        "Co-Authored-By: Bob Helper <bob@personal.example.com>\n"
+        "\n"
+        "---\n"
+        "*Automated PR from [Stitch Loop](https://example.com/loop/123).*\n"
     )
     m1 = bundle_mod.build_bundle(
         repo_dir=repo,
@@ -107,6 +123,7 @@ def test_bundle_generation_determinism_and_source_preservation(tmp_path: Path) -
         head_ref=head_sha,
         output_dir=out1,
         pr_title=title,
+        pr_body=body,
     )
     m2 = bundle_mod.build_bundle(
         repo_dir=repo,
@@ -114,32 +131,39 @@ def test_bundle_generation_determinism_and_source_preservation(tmp_path: Path) -
         head_ref=head_sha,
         output_dir=out2,
         pr_title=title,
+        pr_body=body,
     )
 
-    assert m1["leak_check_status"] == "passed"
-    assert m1["file_count"] == 1
+    assert m1 == m2
     assert m1["base_sha"] == base_sha
     assert m1["head_sha"] == head_sha
+    assert m1["files_changed"] == 1
+    assert m1["insertions"] == 3
+    assert m1["deletions"] == 1
+    assert m1["safety_net_files"] == []
 
-    diff1 = (out1 / "diff.patch").read_bytes()
-    diff2 = (out2 / "diff.patch").read_bytes()
-    assert diff1 == diff2
-    assert m1["diff_sha256"] == m2["diff_sha256"]
+    diff_bytes = (out1 / "diff.patch").read_bytes()
+    packet_bytes = (out1 / "packet.md").read_bytes()
+    assert diff_bytes == (out2 / "diff.patch").read_bytes()
+    assert packet_bytes == (out2 / "packet.md").read_bytes()
+    assert m1["diff_sha256"] == hashlib.sha256(diff_bytes).hexdigest()
+    assert m1["packet_sha256"] == hashlib.sha256(packet_bytes).hexdigest()
 
-    diff_text = diff1.decode("utf-8")
-    packet_text = (out1 / "packet.md").read_text(encoding="utf-8")
+    diff_text = diff_bytes.decode("utf-8")
+    packet_text = packet_bytes.decode("utf-8")
     combined = diff_text + "\n" + packet_text
 
-    # Neutralized title text must be preserved in packet.md while identifying metadata is stripped.
     assert "feat: compute mean ERP" in packet_text
+    assert "`@dataclass`" in packet_text
+    assert "None detected." in packet_text
 
-    # Identifying metadata must not appear in generated bundle files.
     for forbidden in (
         "Alice Example",
         "Stitch Bot",
         "alice@personal.example.com",
         "bob@personal.example.com",
         "@alicedev",
+        "@reviewer",
         "Co-Authored-By:",
         "stitch/",
         "claude/",
@@ -149,59 +173,65 @@ def test_bundle_generation_determinism_and_source_preservation(tmp_path: Path) -
     ):
         assert forbidden not in combined
 
-    # Source code identifiers and copyright/license headers inside diff lines stay intact.
+    # Source code identifiers and copyright/license headers inside diff hunks stay intact.
     assert "Copyright (c) 2026 BrainPlot Contributors" in diff_text
     assert "SPDX-License-Identifier: MIT" in diff_text
     assert "def compute_erp(values):" in diff_text
 
 
-def test_bundle_strips_and_detects_markdown_linked_bot_footers() -> None:
-    stitch_footer = "*Automated PR from [Stitch Loop](https://example.com/loop/123).*"
-    claude_footer = "Generated with [Claude Code](https://example.com)"
+def test_safety_net_and_infrastructure_file_detection(tmp_path: Path) -> None:
+    repo, base_sha, head_sha = _init_sample_repo(tmp_path, include_safety_net=True)
+    out_dir = tmp_path / "bundle"
 
-    sanitized_inline = bundle_mod.sanitize_prose(f"feat: clean title {stitch_footer}")
-    assert "feat: clean title" in sanitized_inline
-    assert "Stitch Loop" not in sanitized_inline
-    assert "example.com" not in sanitized_inline
+    manifest = bundle_mod.build_bundle(
+        repo_dir=repo,
+        base_ref=base_sha,
+        head_ref=head_sha,
+        output_dir=out_dir,
+        pr_title="chore: update tests and ci",
+    )
 
-    sanitized_claude = bundle_mod.sanitize_prose(f"fix: adjust plot {claude_footer}")
-    assert "fix: adjust plot" in sanitized_claude
-    assert "Claude Code" not in sanitized_claude
-    assert "example.com" not in sanitized_claude
+    expected_safety_net = [
+        ".githooks/pre-commit",
+        ".github/workflows/ci.yml",
+        "pyproject.toml",
+        "test/test_module.py",
+    ]
+    assert manifest["safety_net_files"] == expected_safety_net
+    assert manifest["files_changed"] == 5
 
-    # Footer-only lines are dropped completely.
-    assert bundle_mod.sanitize_prose(stitch_footer) == ""
-    assert bundle_mod.sanitize_prose(claude_footer) == ""
-
-    # Leak scanner flags both Markdown-linked footers if they appear in packet.md.
-    findings_stitch = bundle_mod.scan_bundle_for_leaks("", f"# Blind Review Packet\n{stitch_footer}\n")
-    assert any("bot attribution footer" in f.lower() for f in findings_stitch)
-
-    findings_claude = bundle_mod.scan_bundle_for_leaks("", f"# Blind Review Packet\n{claude_footer}\n")
-    assert any("bot attribution footer" in f.lower() for f in findings_claude)
+    packet_text = (out_dir / "packet.md").read_text(encoding="utf-8")
+    assert "## 2. Safety-Net & Infrastructure Touches" in packet_text
+    assert "**Tests (1)**: `test/test_module.py`" in packet_text
+    assert "**CI Workflows (1)**: `.github/workflows/ci.yml`" in packet_text
+    assert "**Git Hooks (1)**: `.githooks/pre-commit`" in packet_text
+    assert "**Lint / Build Configs (1)**: `pyproject.toml`" in packet_text
 
 
-def test_bundle_main_wires_pr_author_forbidden_identity(tmp_path: Path, monkeypatch) -> None:
+def test_main_exits_zero_on_stitch_branch_bot_footer_and_author_identity(tmp_path: Path, monkeypatch) -> None:
     repo, base_sha, head_sha = _init_sample_repo(tmp_path)
     event_file = tmp_path / "event.json"
     event_file.write_text(
         json.dumps(
             {
                 "pull_request": {
-                    "title": "feat: compute mean ERP for secretauthor99",
-                    "body": "",
-                    "labels": [],
-                    "user": {"login": "secretauthor99"},
+                    "title": "feat: compute mean ERP for stitch/feat/demo",
+                    "body": (
+                        "Summary by @google-labs-stitch (bot@example.com).\n\n"
+                        "---\n"
+                        "*Automated PR from [Stitch Loop](https://example.com/loop/42).*\n"
+                    ),
+                    "user": {"login": "google-labs-stitch[bot]"},
                     "base": {"sha": base_sha},
-                    "head": {"sha": head_sha},
+                    "head": {"sha": head_sha, "ref": "stitch/feat/secret-agent-branch"},
                 }
             }
         ),
         encoding="utf-8",
     )
-    out_dir = tmp_path / "bundle_out"
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
-    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output.txt"))
+    out_dir = tmp_path / "out"
+    summary_file = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_file))
 
     rc = bundle_mod.main(
         [
@@ -213,10 +243,14 @@ def test_bundle_main_wires_pr_author_forbidden_identity(tmp_path: Path, monkeypa
             str(out_dir),
         ]
     )
-    assert rc == 1
-    manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["leak_check_status"] == "failed"
-    assert any("secretauthor99" in finding for finding in manifest["leak_findings"])
+    assert rc == 0
+    packet_text = (out_dir / "packet.md").read_text(encoding="utf-8")
+    assert "Stitch Loop" not in packet_text
+    assert "bot@example.com" not in packet_text
+    assert "@google-labs-stitch" not in packet_text
+    assert "stitch/feat/demo" not in packet_text
+    assert (out_dir / "manifest.json").is_file()
+    assert "Diff SHA-256" in summary_file.read_text(encoding="utf-8")
 
 
 def test_sanitize_diff_strips_commit_headers_only() -> None:
@@ -243,211 +277,31 @@ def test_sanitize_diff_strips_commit_headers_only() -> None:
     assert "+def helper_identifier():" in sanitized
 
 
-def test_leak_scanner_fails_on_leaked_artifacts() -> None:
-    leaked_diff = (
-        "From: Alice <alice@personal.example.com>\n"
-        "Co-Authored-By: Bob <bob@personal.example.com>\n"
-        "diff --git a/a.py b/a.py\n"
-        "@@ -1 +1 @@\n"
-        "+x = 1\n"
-    )
-    leaked_packet = (
-        "# Blind Review Packet\n- Authored by @alicedev on stitch/feat/demo\n*Automated PR from Stitch Loop*\n"
-    )
-    findings = bundle_mod.scan_bundle_for_leaks(leaked_diff, leaked_packet)
-    assert any("email" in f.lower() for f in findings)
-    assert any("co-authored-by" in f.lower() for f in findings)
-    assert any("handle" in f.lower() for f in findings)
-    assert any("stitch/" in f.lower() for f in findings)
-    assert any("bot attribution footer" in f.lower() for f in findings)
+def test_workflow_template_and_cleanup_sanity() -> None:
+    # Deleted bureaucracy files must not exist.
+    for removed in (
+        ".github/workflows/pr-metadata-lint.yml",
+        ".github/workflows/review-signoff.yml",
+        ".github/workflows/blind-review-override.yml",
+        ".github/rulesets/main-blind-review.json",
+        "scripts/check_pr_metadata.py",
+        "scripts/check_review_signoff.py",
+        "scripts/check_hotfix_override.py",
+        "scripts/setup_github_blind_review.sh",
+        "scripts/_blind_review_common.py",
+    ):
+        assert not (REPO_ROOT / removed).exists(), f"{removed} should be removed"
 
+    workflow_text = (REPO_ROOT / ".github" / "workflows" / "blind-review-bundle.yml").read_text(encoding="utf-8")
+    assert "contents: read" in workflow_text
+    assert "branches: [main]" in workflow_text
+    assert "scripts/build_blind_review_bundle.py" in workflow_text
+    assert "blind-review-bundle" in workflow_text
+    assert "bypassed" not in workflow_text
 
-def test_bundle_hotfix_bypass_requires_override_reason(tmp_path: Path, monkeypatch) -> None:
-    summary_file = tmp_path / "summary.md"
-    output_file = tmp_path / "github_output.txt"
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_file))
-    monkeypatch.setenv("GITHUB_OUTPUT", str(output_file))
-
-    # Missing Override-Reason fails.
-    rc_fail = bundle_mod.main(
-        [
-            "--repo-dir",
-            str(tmp_path),
-            "--label",
-            "emergency-hotfix",
-            "--body",
-            "Urgent fix without reason line",
-        ]
-    )
-    assert rc_fail == 1
-
-    # Valid Override-Reason bypasses and exits 0.
-    rc_ok = bundle_mod.main(
-        [
-            "--repo-dir",
-            str(tmp_path),
-            "--label",
-            "hotfix",
-            "--body",
-            "Override-Reason: Production crash in ERP loader",
-        ]
-    )
-    assert rc_ok == 0
-    assert "Production crash in ERP loader" in summary_file.read_text(encoding="utf-8")
-    assert "bypassed=true" in output_file.read_text(encoding="utf-8")
-
-
-# ---------------------------------------------------------------------------
-# 2. Repo-Local Hotfix Override Workflow & Audit Boundary Policy
-# ---------------------------------------------------------------------------
-
-
-def test_hotfix_override_no_label_passes() -> None:
-    res = override_mod.evaluate_hotfix_override(labels=[], pr_body="Normal PR body")
-    assert res["passed"] is True
-    assert res["override_active"] is False
-
-
-def test_hotfix_override_missing_reason_fails() -> None:
-    res = override_mod.evaluate_hotfix_override(
-        labels=[{"name": "hotfix"}],
-        pr_body="## Change Scope\nFix bug\n<!-- Override-Reason: placeholder -->",
-    )
-    assert res["passed"] is False
-    assert res["override_active"] is True
-    assert "Override-Reason:" in res["message"]
-
-
-def test_extract_override_reason_rejects_angle_bracket_placeholders() -> None:
-    assert common_mod.extract_override_reason("Override-Reason: <concise incident justification>") is None
-    assert common_mod.extract_override_reason("Override-Reason: <reason>") is None
-    assert common_mod.extract_override_reason("Override-Reason: <anything here>") is None
-    assert (
-        common_mod.extract_override_reason("Override-Reason: Urgent production fix for incident #42")
-        == "Urgent production fix for incident #42"
-    )
-
-
-def test_hotfix_override_audit_comment_escapes_pipes_in_reason() -> None:
-    comment_body, _ = override_mod.format_audit_comment(
-        label="hotfix",
-        actor="oncall-maintainer",
-        timestamp_utc="2026-12-16T01:00:00Z",
-        head_sha="deadbeef1234",
-        reason="Fix A | B regression in pipeline",
-    )
-    assert r"| **Override-Reason** | Fix A \| B regression in pipeline |" in comment_body
-
-
-def test_hotfix_override_valid_reason_passes_and_deduplicates_audit_comment() -> None:
-    res = override_mod.evaluate_hotfix_override(
-        labels=[{"name": "emergency-override"}],
-        pr_body="## Emergency Override\nOverride-Reason: Restore broken release build\n",
-    )
-    assert res["passed"] is True
-    assert res["override_active"] is True
-    assert res["reason"] == "Restore broken release build"
-
-    comment_body, marker = override_mod.format_audit_comment(
-        label=res["label"],
-        actor="oncall-maintainer",
-        timestamp_utc="2026-12-16T01:00:00Z",
-        head_sha="deadbeef1234",
-        reason=res["reason"],
-    )
-    assert marker in comment_body
-    assert "emergency-override" in comment_body
-    assert "oncall-maintainer" in comment_body
-    assert "2026-12-16T01:00:00Z" in comment_body
-    assert "deadbeef1234" in comment_body
-    assert "Restore broken release build" in comment_body
-
-    # First post should proceed; identical (head_sha, label, reason) should be skipped.
-    assert override_mod.should_post_audit_comment([], marker) is True
-    assert override_mod.should_post_audit_comment([{"body": comment_body}], marker) is False
-
-    # Different head_sha produces a distinct marker so append-only comment is posted.
-    _, new_marker = override_mod.format_audit_comment(
-        label=res["label"],
-        actor="oncall-maintainer",
-        timestamp_utc="2026-12-16T01:05:00Z",
-        head_sha="cafebabe5678",
-        reason=res["reason"],
-    )
-    assert override_mod.should_post_audit_comment([{"body": comment_body}], new_marker) is True
-
-
-def test_post_audit_comment_paginates_past_100_comments(monkeypatch) -> None:
-    comment_body, marker = override_mod.format_audit_comment(
-        label="hotfix",
-        actor="oncall-maintainer",
-        timestamp_utc="2026-12-16T01:00:00Z",
-        head_sha="deadbeef1234",
-        reason="Restore release",
-    )
-    page1 = [{"id": idx, "body": f"Regular comment {idx}"} for idx in range(1, 101)]
-    page2 = [{"id": 101, "body": comment_body}]
-    calls: list[tuple[str, str, dict | None]] = []
-
-    def fake_api(method: str, url: str, token: str, payload: dict | None = None):
-        calls.append((method, url, payload))
-        if method == "GET" and url.endswith("&page=1"):
-            return page1
-        if method == "GET" and url.endswith("&page=2"):
-            return page2
-        return {"id": 102}
-
-    monkeypatch.setattr(common_mod, "github_api_request", fake_api)
-    monkeypatch.setattr(override_mod, "github_api_request", fake_api)
-
-    posted = override_mod.post_audit_comment(
-        repo="owner/repo",
-        pr_number=6,
-        token="tok",
-        body=comment_body,
-        dedupe_marker=marker,
-    )
-    assert posted is False
-    assert any(method == "GET" and "page=2" in url for method, url, _ in calls)
-    assert not any(method == "POST" for method, _, _ in calls)
-
-
-def test_ruleset_workflows_template_and_policy_consistency() -> None:
-    ruleset_path = REPO_ROOT / ".github" / "rulesets" / "main-blind-review.json"
-    ruleset = json.loads(ruleset_path.read_text(encoding="utf-8"))
-    assert ruleset["conditions"]["ref_name"]["include"] == ["refs/heads/main"]
-    pr_rule = next(r for r in ruleset["rules"] if r["type"] == "pull_request")
-    assert pr_rule["parameters"]["required_approving_review_count"] == 0
-    status_rule = next(r for r in ruleset["rules"] if r["type"] == "required_status_checks")
-    contexts = {c["context"] for c in status_rule["parameters"]["required_status_checks"]}
-    assert contexts == {
-        "blind-review-bundle",
-        "blind-review-override",
-        "lint",
-        "linux (3.10, true)",
-        "linux (3.12, false)",
-        "synthetic-regressions",
-        "windows-conda",
-    }
-    assert "review-signoff" not in contexts
-    assert "pr-metadata-lint" not in contexts
-
-    # Blocking gates must be absent while non-blocking bundle & override audit remain.
-    assert not (REPO_ROOT / ".github" / "workflows" / "pr-metadata-lint.yml").exists()
-    assert not (REPO_ROOT / ".github" / "workflows" / "review-signoff.yml").exists()
-    assert not (REPO_ROOT / "scripts" / "check_pr_metadata.py").exists()
-    assert not (REPO_ROOT / "scripts" / "check_review_signoff.py").exists()
-    assert (REPO_ROOT / ".github" / "workflows" / "blind-review-bundle.yml").is_file()
-    assert (REPO_ROOT / ".github" / "workflows" / "blind-review-override.yml").is_file()
-
-    template = (REPO_ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
-    assert "Override-Reason:" in template
-    assert "Blind-Review Checklist" in template
-    assert "pr-metadata-lint" not in template
-
-    policy = (REPO_ROOT / "docs" / "BLIND_REVIEW_POLICY.md").read_text(encoding="utf-8")
-    assert "brainplot-package.yml" in policy
-    assert "setup_github_blind_review.sh" in policy
-    assert "required_approving_review_count: 0" in policy
-    assert "pr-metadata-lint" not in policy
-    assert "review-signoff" not in policy
+    template_text = (REPO_ROOT / ".github" / "pull_request_template.md").read_text(encoding="utf-8")
+    assert "## Change Scope" in template_text
+    assert "## Verification" in template_text
+    assert "## Risk Notes" in template_text
+    assert "Override-Reason" not in template_text
+    assert "Blind-Review Checklist" not in template_text

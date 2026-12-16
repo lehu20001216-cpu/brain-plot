@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Build a deterministic, anonymized pre-merge review bundle for blind PR review.
+"""Build a deterministic, non-blocking blind review bundle for a pull request.
 
 Generates three files in the output directory:
-  1. ``diff.patch``    - byte-identical stripped unified diff for ``base...head``
-  2. ``packet.md``     - neutral change summary, changed files, test scope, and reviewer checklist
-  3. ``manifest.json`` - base SHA, head SHA, file count, and leak-check status
+  1. ``diff.patch``    - full ``git diff base...head`` without author/committer headers
+  2. ``packet.md``     - change summary, safety-net/infrastructure touches, and neutral PR context
+  3. ``manifest.json`` - deterministic metadata and SHA-256 checksums
 
-Stripping is strictly confined to commit metadata, branch names, and PR descriptions;
-source code identifiers, license headers, and copyright notices inside code diff lines
-are never modified.
+Sanitization applies only to PR prose in ``packet.md`` and non-hunk commit preambles;
+source code inside ``diff.patch`` is preserved verbatim. This script never fails on
+bot branch prefixes, automated PR footers, or contributor identity.
 """
 
 from __future__ import annotations
@@ -16,50 +16,75 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
-SCRIPT_DIR = Path(__file__).resolve().parent
-if str(SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPT_DIR))
-
-from _blind_review_common import (  # noqa: E402
-    BOT_FOOTER_PATTERNS,
-    CO_AUTHORED_BY_RE,
-    EMAIL_RE,
-    GITHUB_HANDLE_RE,
-    IDENTIFYING_BRANCH_PREFIXES,
-    extract_override_reason,
-    find_identifying_handles,
-    find_override_labels,
-    find_personal_emails,
-    load_github_event,
-    utc_now_iso,
-    write_github_output,
-    write_step_summary,
-)
-
-METADATA_HEADER_PREFIXES: tuple[str, ...] = (
-    "From ",
-    "From:",
-    "Author:",
-    "AuthorDate:",
-    "Commit:",
-    "Committer:",
-    "CommitDate:",
-    "Date:",
-    "Subject:",
-    "Signed-off-by:",
-    "Co-Authored-By:",
-    "Co-authored-by:",
+IDENTIFYING_BRANCH_PREFIXES: tuple[str, ...] = (
+    "stitch/",
+    "claude/",
+    "antigravity/",
+    "cloud/",
 )
 
 BRANCH_PREFIX_TOKEN_RE = re.compile(
     r"\b(?:" + "|".join(re.escape(p) for p in IDENTIFYING_BRANCH_PREFIXES) + r")[A-Za-z0-9._/-]*",
     re.IGNORECASE,
+)
+
+BOT_FOOTER_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\*?\s*Automated PR from\s+\[?Stitch Loop\]?(?:\([^)]+\))?\.?\s*\*?", re.IGNORECASE),
+    re.compile(
+        r"Generated\s+(?:with|by)\s+\[?(?:Claude(?:\s+Code)?|Stitch|Copilot|Codex)\]?(?:\([^)]+\))?\.?",
+        re.IGNORECASE,
+    ),
+    re.compile(r"🤖\s*Generated\s+with\b.*$", re.IGNORECASE),
+)
+
+CO_AUTHORED_BY_RE = re.compile(r"^\s*Co-Authored-By\s*:", re.IGNORECASE)
+EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+GITHUB_HANDLE_RE = re.compile(
+    r"(?:^|(?<=[\s(\[,:;*_\"'>]))@([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)(?![A-Za-z0-9-]|_[A-Za-z0-9])"
+)
+INLINE_CODE_SPLIT_RE = re.compile(r"(`[^`\n]+`)")
+
+IGNORED_AT_TOKENS: frozenset[str] = frozenset(
+    {
+        "abstractmethod",
+        "cached_property",
+        "classmethod",
+        "contextmanager",
+        "dataclass",
+        "deprecated",
+        "fixture",
+        "lru_cache",
+        "overload",
+        "override",
+        "param",
+        "parametrize",
+        "property",
+        "pytest",
+        "staticmethod",
+        "typing",
+    }
+)
+
+LINT_BUILD_CONFIG_NAMES: frozenset[str] = frozenset(
+    {
+        ".flake8",
+        ".pre-commit-config.yaml",
+        ".ruff.toml",
+        "Makefile",
+        "mypy.ini",
+        "pyproject.toml",
+        "pytest.ini",
+        "ruff.toml",
+        "setup.cfg",
+        "setup.py",
+        "tox.ini",
+    }
 )
 
 
@@ -112,7 +137,7 @@ def compute_numstat(repo_dir: Path, base_ref: str, head_ref: str) -> list[dict[s
 
 
 def sanitize_diff_text(raw_diff: str) -> str:
-    """Strip non-hunk commit/email/trailer headers while leaving all code diff lines verbatim."""
+    """Strip non-hunk commit/author preambles while leaving all code diff lines verbatim."""
     output_lines: list[str] = []
     in_file_diff = False
 
@@ -121,70 +146,110 @@ def sanitize_diff_text(raw_diff: str) -> str:
             in_file_diff = True
             output_lines.append(line)
             continue
-
         if not in_file_diff:
-            # Drop any commit preamble, author/committer headers, or Co-Authored-By trailers
-            # that might appear if format-patch style input is passed in.
             continue
-
-        # Inside a file diff: keep diff headers and all hunk lines verbatim so source code
-        # identifiers, license headers, and copyright notices are never altered.
         output_lines.append(line)
 
     return "".join(output_lines)
 
 
+def _replace_handle(match: re.Match[str]) -> str:
+    token = match.group(1)
+    if token.lower() in IGNORED_AT_TOKENS:
+        return match.group(0)
+    return "[redacted-handle]"
+
+
+def _sanitize_non_code_segment(segment: str) -> str:
+    cleaned = segment
+    for pattern in BOT_FOOTER_PATTERNS:
+        cleaned = pattern.sub("", cleaned)
+    cleaned = BRANCH_PREFIX_TOKEN_RE.sub("[redacted-branch]", cleaned)
+    cleaned = EMAIL_RE.sub("[redacted-email]", cleaned)
+    cleaned = GITHUB_HANDLE_RE.sub(_replace_handle, cleaned)
+    return cleaned
+
+
 def sanitize_prose(text: str) -> str:
-    """Strip identifying metadata from neutral PR metadata strings (title/description)."""
+    """Silently strip bot footers, handles, emails, and identifying branch tokens from PR prose."""
     if not text:
         return ""
-    lines: list[str] = []
-    for line in text.splitlines():
-        if CO_AUTHORED_BY_RE.match(line):
+
+    out_lines: list[str] = []
+    in_fence = False
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            out_lines.append(raw_line)
             continue
-        cleaned = line
-        for pattern in BOT_FOOTER_PATTERNS:
-            cleaned = pattern.sub("", cleaned)
-        cleaned = BRANCH_PREFIX_TOKEN_RE.sub("[redacted-branch]", cleaned)
-        cleaned = EMAIL_RE.sub("[redacted-email]", cleaned)
-        cleaned = GITHUB_HANDLE_RE.sub("[redacted-handle]", cleaned)
-        cleaned = re.sub(r"[ \t]{2,}", " ", cleaned).strip()
-        if not cleaned:
+        if in_fence:
+            out_lines.append(raw_line)
             continue
-        lines.append(cleaned)
-    return "\n".join(lines).strip()
+        if CO_AUTHORED_BY_RE.match(raw_line):
+            continue
+
+        parts = INLINE_CODE_SPLIT_RE.split(raw_line)
+        rebuilt: list[str] = []
+        for idx, part in enumerate(parts):
+            if idx % 2 == 1:
+                rebuilt.append(part)
+            else:
+                rebuilt.append(_sanitize_non_code_segment(part))
+        cleaned_line = re.sub(r"[ \t]{2,}", " ", "".join(rebuilt)).rstrip()
+
+        # Drop lines that became empty because a bot footer was stripped.
+        if stripped and not cleaned_line.strip():
+            continue
+        out_lines.append(cleaned_line)
+
+    # Trim leading/trailing blank lines and dangling trailing horizontal rules left after footer removal.
+    while out_lines and not out_lines[0].strip():
+        out_lines.pop(0)
+    while out_lines and (not out_lines[-1].strip() or out_lines[-1].strip() in {"---", "***", "___"}):
+        out_lines.pop()
+
+    # Collapse runs of 3+ blank lines to at most 1 blank line.
+    compact: list[str] = []
+    prev_blank = False
+    for line in out_lines:
+        is_blank = not line.strip()
+        if is_blank and prev_blank:
+            continue
+        compact.append(line)
+        prev_blank = is_blank
+
+    return "\n".join(compact).strip()
 
 
-def infer_test_scope(changed_files: list[str]) -> list[str]:
-    """Infer relevant test commands/scopes from the list of changed files."""
-    scopes: list[str] = []
-    has_python = any(path.endswith(".py") for path in changed_files)
-    has_hooks = any(path.startswith(".githooks/") for path in changed_files)
-    has_governance = any(
-        path.startswith(("scripts/", ".github/")) or path == "brain-plot/test/test_blind_review_governance.py"
-        for path in changed_files
-    )
-    has_package = any(path.startswith(("brainplot/", "brain-plot/")) for path in changed_files)
-    explicit_tests = [
-        path for path in changed_files if path.startswith("brain-plot/test/test_") and path.endswith(".py")
-    ]
+def classify_safety_net_files(changed_files: list[str]) -> dict[str, list[str]]:
+    """Flag changes touching tests, CI workflows, git hooks, or lint/build configuration."""
+    groups: dict[str, list[str]] = {
+        "tests": [],
+        "ci_workflows": [],
+        "git_hooks": [],
+        "lint_build_config": [],
+    }
+    for path in sorted(set(changed_files)):
+        posix = path.replace("\\", "/")
+        parts = posix.split("/")
+        name = parts[-1]
+        lower_name = name.lower()
 
-    if has_python:
-        scopes.append("ruff check . && ruff format --check .")
-    if has_hooks:
-        scopes.append("Verify .githooks/* executable mode (100755) and LF line endings")
-    if has_governance:
-        scopes.append("pytest -q brain-plot/test/test_blind_review_governance.py")
-    if explicit_tests:
-        for test_file in sorted(explicit_tests):
-            cmd = f"pytest -q {test_file}"
-            if cmd not in scopes:
-                scopes.append(cmd)
-    if has_package:
-        scopes.append("python brain-plot/test/check_suite.py --exclude test_source")
-    if not scopes:
-        scopes.append("Documentation / configuration review (no executable source files changed)")
-    return scopes
+        is_test = (
+            any(seg.lower() in {"test", "tests"} for seg in parts[:-1])
+            or lower_name.startswith("test_")
+            or lower_name.endswith("_test.py")
+        )
+        if is_test:
+            groups["tests"].append(posix)
+        if posix.startswith(".github/workflows/"):
+            groups["ci_workflows"].append(posix)
+        if posix.startswith(".githooks/"):
+            groups["git_hooks"].append(posix)
+        if name in LINT_BUILD_CONFIG_NAMES:
+            groups["lint_build_config"].append(posix)
+    return groups
 
 
 def render_packet_markdown(
@@ -192,132 +257,65 @@ def render_packet_markdown(
     base_sha: str,
     head_sha: str,
     file_stats: list[dict[str, Any]],
+    insertions: int,
+    deletions: int,
+    safety_net_groups: dict[str, list[str]],
     pr_title: str = "",
+    pr_body: str = "",
 ) -> str:
-    """Render a neutral, clean-room ``packet.md`` excluding self-assessment prose and author identity."""
-    changed_files = [entry["path"] for entry in file_stats]
-    test_scope = infer_test_scope(changed_files)
+    """Render concise, neutral ``packet.md`` for independent quality inspection."""
     sanitized_title = sanitize_prose(pr_title)
+    sanitized_body = sanitize_prose(pr_body)
 
     lines: list[str] = [
         "# Blind Review Packet",
         "",
-        "## Revision Metadata",
         f"- **Base SHA**: `{base_sha}`",
         f"- **Head SHA**: `{head_sha}`",
-        f"- **Changed Files**: {len(changed_files)}",
+        f"- **Files Changed**: {len(file_stats)} (`+{insertions}` / `-{deletions}`)",
+        "",
+        "## 1. Change Summary",
+        "",
     ]
-    if sanitized_title:
-        lines.append(f"- **Neutral Title**: {sanitized_title}")
 
-    lines.extend(["", "## Changed Files"])
     if file_stats:
+        lines.extend(["| File | + | - |", "| --- | ---: | ---: |"])
         for entry in file_stats:
-            lines.append(f"- `{entry['path']}` (+{entry['added']} / -{entry['deleted']})")
+            escaped_path = str(entry["path"]).replace("|", r"\|")
+            lines.append(f"| `{escaped_path}` | {entry['added']} | {entry['deleted']} |")
+        lines.append(f"| **Total ({len(file_stats)} files)** | **+{insertions}** | **-{deletions}** |")
     else:
-        lines.append("- *(no file changes)*")
+        lines.append("*(no file changes)*")
 
-    lines.extend(["", "## Test Scope"])
-    for item in test_scope:
-        lines.append(f"- `{item}`")
-
-    lines.extend(
-        [
-            "",
-            "## Reviewer Checklist",
-            "- [ ] Evaluate technical correctness, edge cases, and failure handling solely from `diff.patch`.",
-            "- [ ] Verify test coverage matches the changed files and test scope above.",
-            "- [ ] Check for unintended regressions, security issues, or workflow permission creep.",
-            "- [ ] Confirm no author identity, handle, email, or agent attribution influenced the review decision.",
-            "",
-        ]
+    lines.extend(["", "## 2. Safety-Net & Infrastructure Touches", ""])
+    group_labels = (
+        ("tests", "Tests"),
+        ("ci_workflows", "CI Workflows"),
+        ("git_hooks", "Git Hooks"),
+        ("lint_build_config", "Lint / Build Configs"),
     )
+    has_safety_net = any(safety_net_groups[key] for key, _ in group_labels)
+    if has_safety_net:
+        for key, label in group_labels:
+            files = safety_net_groups[key]
+            if files:
+                joined = ", ".join(f"`{f}`" for f in files)
+                lines.append(f"- **{label} ({len(files)})**: {joined}")
+    else:
+        lines.append("None detected.")
+
+    lines.extend(["", "## 3. Neutral PR Context", ""])
+    if sanitized_title:
+        lines.append(f"**Title**: {sanitized_title}")
+        if sanitized_body:
+            lines.append("")
+    if sanitized_body:
+        lines.append(sanitized_body)
+    if not sanitized_title and not sanitized_body:
+        lines.append("*(no additional PR context)*")
+
+    lines.append("")
     return "\n".join(lines)
-
-
-def _scan_text_for_leaks(text: str, source_label: str) -> list[str]:
-    findings: list[str] = []
-    for pattern in BOT_FOOTER_PATTERNS:
-        if pattern.search(text):
-            findings.append(f"{source_label}: bot attribution footer detected ({pattern.pattern})")
-    if CO_AUTHORED_BY_RE.search(text):
-        findings.append(f"{source_label}: Co-Authored-By trailer detected")
-    for email in find_personal_emails(text):
-        findings.append(f"{source_label}: email address detected ({email})")
-    for handle in find_identifying_handles(text):
-        findings.append(f"{source_label}: GitHub handle detected ({handle})")
-    for match in BRANCH_PREFIX_TOKEN_RE.finditer(text):
-        findings.append(f"{source_label}: identifying branch prefix detected ({match.group(0)})")
-    return findings
-
-
-def scan_bundle_for_leaks(
-    diff_patch: str,
-    packet_md: str,
-    *,
-    forbidden_identities: list[str] | None = None,
-) -> list[str]:
-    """Scan ``diff.patch`` non-hunk metadata and ``packet.md`` for any remaining identity leaks."""
-    findings: list[str] = []
-
-    # 1. Scan packet.md completely (it is generated review metadata, never source code).
-    findings.extend(_scan_text_for_leaks(packet_md, "packet.md"))
-
-    # 2. Scan diff.patch lines outside code hunks (preamble / commit headers / non-diff lines)
-    #    so source code identifiers and license/copyright headers inside hunks are preserved.
-    #    Split on '\n' only so embedded '\r' characters inside PDF/binary hunks stay within the hunk.
-    non_hunk_lines: list[str] = []
-    in_hunk = False
-    in_binary_patch = False
-    for line in diff_patch.split("\n"):
-        if line.startswith("diff --git "):
-            in_hunk = False
-            in_binary_patch = False
-            continue
-        if line.startswith("@@ "):
-            in_hunk = True
-            continue
-        if line.startswith("GIT binary patch"):
-            in_binary_patch = True
-            continue
-        if in_hunk or in_binary_patch:
-            continue
-        if not line or line.startswith(
-            (
-                "--- ",
-                "+++ ",
-                "index ",
-                "new file mode",
-                "deleted file mode",
-                "old mode",
-                "new mode",
-                "similarity index",
-                "rename from",
-                "rename to",
-                "Binary files",
-            )
-        ):
-            continue
-        non_hunk_lines.append(line)
-
-    if non_hunk_lines:
-        non_hunk_text = "\n".join(non_hunk_lines)
-        for line in non_hunk_lines:
-            if line.startswith(METADATA_HEADER_PREFIXES):
-                findings.append(f"diff.patch: commit metadata header leaked ({line.split(':', 1)[0]})")
-        findings.extend(_scan_text_for_leaks(non_hunk_text, "diff.patch"))
-
-    # 3. Check explicit forbidden identity strings in packet.md and non-hunk diff metadata.
-    for identity in forbidden_identities or []:
-        ident = identity.strip()
-        if not ident:
-            continue
-        if ident.lower() in packet_md.lower():
-            findings.append(f"packet.md: forbidden identity token detected ({ident})")
-        if non_hunk_lines and ident.lower() in "\n".join(non_hunk_lines).lower():
-            findings.append(f"diff.patch: forbidden identity token detected ({ident})")
-
-    return findings
 
 
 def build_bundle(
@@ -327,63 +325,71 @@ def build_bundle(
     head_ref: str,
     output_dir: Path,
     pr_title: str = "",
-    forbidden_identities: list[str] | None = None,
+    pr_body: str = "",
 ) -> dict[str, Any]:
-    """Build ``diff.patch``, ``packet.md``, and ``manifest.json`` in ``output_dir``."""
+    """Build deterministic ``diff.patch``, ``packet.md``, and ``manifest.json`` in ``output_dir``."""
     base_sha = resolve_commit_sha(repo_dir, base_ref)
     head_sha = resolve_commit_sha(repo_dir, head_ref)
     raw_diff = compute_unified_diff(repo_dir, base_sha, head_sha)
     diff_patch = sanitize_diff_text(raw_diff)
     file_stats = compute_numstat(repo_dir, base_sha, head_sha)
+
+    insertions = sum(entry["added"] for entry in file_stats if isinstance(entry["added"], int))
+    deletions = sum(entry["deleted"] for entry in file_stats if isinstance(entry["deleted"], int))
+    changed_files = [str(entry["path"]) for entry in file_stats]
+    safety_net_groups = classify_safety_net_files(changed_files)
+    safety_net_files = sorted({f for files in safety_net_groups.values() for f in files})
+
     packet_md = render_packet_markdown(
         base_sha=base_sha,
         head_sha=head_sha,
         file_stats=file_stats,
+        insertions=insertions,
+        deletions=deletions,
+        safety_net_groups=safety_net_groups,
         pr_title=pr_title,
+        pr_body=pr_body,
     )
-
-    leak_findings = scan_bundle_for_leaks(
-        diff_patch,
-        packet_md,
-        forbidden_identities=forbidden_identities,
-    )
-    leak_status = "failed" if leak_findings else "passed"
 
     diff_bytes = diff_patch.encode("utf-8")
+    packet_bytes = packet_md.encode("utf-8")
     manifest: dict[str, Any] = {
         "base_sha": base_sha,
-        "head_sha": head_sha,
-        "file_count": len(file_stats),
-        "changed_files": [entry["path"] for entry in file_stats],
-        "leak_check_status": leak_status,
-        "leak_findings": leak_findings,
+        "changed_files": changed_files,
+        "deletions": deletions,
         "diff_sha256": hashlib.sha256(diff_bytes).hexdigest(),
+        "files_changed": len(file_stats),
+        "head_sha": head_sha,
+        "insertions": insertions,
+        "packet_sha256": hashlib.sha256(packet_bytes).hexdigest(),
+        "safety_net_files": safety_net_files,
     }
 
     output_dir.mkdir(parents=True, exist_ok=True)
     (output_dir / "diff.patch").write_bytes(diff_bytes)
-    (output_dir / "packet.md").write_text(packet_md, encoding="utf-8")
+    (output_dir / "packet.md").write_bytes(packet_bytes)
     (output_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return manifest
 
 
-def evaluate_bypass(labels: list[Any], pr_body: str | None) -> tuple[bool, str | None, str | None, str | None]:
-    """Check if an emergency hotfix bypass is active.
+def _load_github_event(event_path: str | Path | None = None) -> dict[str, Any]:
+    path_str = str(event_path) if event_path is not None else os.environ.get("GITHUB_EVENT_PATH", "")
+    if not path_str:
+        return {}
+    path = Path(path_str)
+    if not path.is_file():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
 
-    Returns ``(is_bypassed, label, reason, error_message)``.
-    """
-    override_labels = find_override_labels(labels)
-    if not override_labels:
-        return False, None, None, None
-    reason = extract_override_reason(pr_body)
-    if not reason:
-        return (
-            False,
-            override_labels[0],
-            None,
-            f"Emergency override label '{override_labels[0]}' is set, but PR body is missing a non-empty 'Override-Reason:' line.",
-        )
-    return True, override_labels[0], reason, None
+
+def _write_step_summary(markdown: str) -> None:
+    target = os.environ.get("GITHUB_STEP_SUMMARY", "")
+    if not target:
+        return
+    path = Path(target)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(markdown.rstrip() + "\n")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -392,77 +398,40 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base", default="", help="Base commit SHA or ref.")
     parser.add_argument("--head", default="", help="Head commit SHA or ref.")
     parser.add_argument("--output-dir", default="blind-review-bundle", help="Directory to write bundle files.")
-    parser.add_argument("--event-path", default=None, help="Path to GitHub Actions event JSON.")
+    parser.add_argument("--event-path", default=None, help="Optional path to GitHub Actions event JSON.")
     parser.add_argument("--title", default="", help="Optional PR title (sanitized before inclusion).")
-    parser.add_argument("--body", default="", help="Optional PR body (checked for Override-Reason:).")
-    parser.add_argument("--label", action="append", default=[], help="PR label name (repeatable).")
+    parser.add_argument("--body", default="", help="Optional PR body (sanitized before inclusion).")
     args = parser.parse_args(argv)
 
-    event = load_github_event(args.event_path)
+    event = _load_github_event(args.event_path)
     pr = event.get("pull_request") if isinstance(event, dict) else None
     pr = pr if isinstance(pr, dict) else {}
 
-    labels = list(args.label) if args.label else pr.get("labels", [])
-    pr_body = args.body if args.body else (pr.get("body") or "")
     pr_title = args.title if args.title else (pr.get("title") or "")
+    pr_body = args.body if args.body else (pr.get("body") or "")
     base_ref = args.base or ((pr.get("base") or {}).get("sha") or "origin/main")
     head_ref = args.head or ((pr.get("head") or {}).get("sha") or "HEAD")
 
-    bypassed, override_label, override_reason, bypass_error = evaluate_bypass(labels, pr_body)
-    if bypass_error:
-        print(f"ERROR: {bypass_error}", file=sys.stderr)
-        write_step_summary(f"## Blind Review Bundle\n\n- **Status**: Failed\n- **Reason**: {bypass_error}\n")
-        write_github_output({"bypassed": "false"})
-        return 1
-
-    if bypassed:
-        timestamp = utc_now_iso()
-        summary = (
-            "## Blind Review Bundle — Emergency Override Bypass\n\n"
-            f"- **Label**: `{override_label}`\n"
-            f"- **Override-Reason**: {override_reason}\n"
-            f"- **Timestamp (UTC)**: `{timestamp}`\n"
-            "- **Action**: Skipped blind-review bundle generation per emergency hotfix policy; standard CI checks remain required.\n"
-        )
-        print(summary)
-        write_step_summary(summary)
-        write_github_output({"bypassed": "true"})
-        return 0
-
-    pr_author = str((pr.get("user") or {}).get("login") or "").strip()
-    forbidden_identities = [pr_author] if pr_author else None
-
-    write_github_output({"bypassed": "false"})
     manifest = build_bundle(
         repo_dir=Path(args.repo_dir).resolve(),
         base_ref=base_ref,
         head_ref=head_ref,
         output_dir=Path(args.output_dir),
         pr_title=pr_title,
-        forbidden_identities=forbidden_identities,
+        pr_body=pr_body,
     )
-
-    if manifest["leak_check_status"] != "passed":
-        print("ERROR: Metadata leak check failed:", file=sys.stderr)
-        for finding in manifest["leak_findings"]:
-            print(f"  - {finding}", file=sys.stderr)
-        write_step_summary(
-            "## Blind Review Bundle — Leak Check Failed\n\n"
-            + "\n".join(f"- {item}" for item in manifest["leak_findings"])
-            + "\n"
-        )
-        return 1
 
     summary = (
         "## Blind Review Bundle\n\n"
         f"- **Base SHA**: `{manifest['base_sha']}`\n"
         f"- **Head SHA**: `{manifest['head_sha']}`\n"
-        f"- **Files Changed**: {manifest['file_count']}\n"
-        f"- **Leak Check**: `{manifest['leak_check_status']}`\n"
+        f"- **Files Changed**: {manifest['files_changed']} (`+{manifest['insertions']}` / `-{manifest['deletions']}`)\n"
+        f"- **Safety-Net Files**: {len(manifest['safety_net_files'])}\n"
         f"- **Diff SHA-256**: `{manifest['diff_sha256']}`\n"
+        f"- **Packet SHA-256**: `{manifest['packet_sha256']}`\n"
     )
     print(summary)
-    write_step_summary(summary)
+    _write_step_summary(summary)
     return 0
 
 
