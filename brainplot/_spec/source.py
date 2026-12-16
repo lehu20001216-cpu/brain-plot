@@ -1,6 +1,6 @@
 """Source reconstruction module for brain-plot (dSPM on fsaverage; docs/rules.md SRC1-SRC6).
 
-    python source_plot.py plot <spec.json>
+    brainplot source <spec.json>
 
 Per-subject epochs -> average reference + baseline -> noise cov -> evoked -> forward solution on
 fsaverage -> inverse operator (dSPM/sLORETA/eLORETA) -> grand average stc -> publication figure
@@ -839,5 +839,5 @@ def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     if len(sys.argv) < 3 or sys.argv[1] != "plot":
-        ep.die("usage: python source_plot.py plot <spec.json>")
+        ep.die("usage: brainplot source <spec.json>")
     plot(ep.read_spec(sys.argv[2]))

@@ -1,6 +1,6 @@
 """Microstate figures from saved templates and per-subject MNE files (plan: docs/plan-microstate.md).
 
-    python microstate_plot.py plot <spec.json>
+    brainplot microstate <spec.json>
 
 Draws only: the templates are read, never re-fitted. Each condition's subject-equal grand average is labelled sample by
 sample with its best-matching template (the reference figures' method), and the figure shows the templates, the
@@ -1489,8 +1489,8 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     args = sys.argv[1:]
     if not args or args[0] in ("-h", "--help"):
-        print("usage: python microstate_plot.py plot <spec.json>")
+        print("usage: brainplot microstate <spec.json>")
         sys.exit(0 if args else 2)
     if len(args) != 2 or args[0] != "plot":
-        ep.die("usage: python microstate_plot.py plot <spec.json>")
+        ep.die("usage: brainplot microstate <spec.json>")
     plot(read_microstate_spec(args[1]))

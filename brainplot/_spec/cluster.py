@@ -1,6 +1,6 @@
 """Cluster-permutation result module for brain-plot (agent guide references/cluster.md).
 
-    python cluster_plot.py plot <spec.json>
+    brainplot cluster <spec.json>
 
 Reads a saved MNE spatio-temporal cluster run and draws one figure per test: a channel × time raster of the test
 statistic (only significant samples coloured by default) on the left, the µV-difference topomaps in a 2-column grid
@@ -1336,5 +1336,5 @@ def plot_waves(spec, run, tests, info, sphere, chans, skipped, evoked_cache=None
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     if len(sys.argv) < 3 or sys.argv[1] != "plot":
-        ep.die("usage: python cluster_plot.py plot <spec.json>")
+        ep.die("usage: brainplot cluster <spec.json>")
     plot(ep.read_spec(sys.argv[2]))

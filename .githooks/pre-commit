@@ -1,7 +1,9 @@
 #!/usr/bin/env python
 """pre-commit: run Ruff and mapped module tests on staged snapshot; block control characters in staged *.md."""
 
+import ast
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -48,7 +50,9 @@ def git(*a):
 
 
 root = git("rev-parse", "--show-toplevel").decode().strip()
-staged = [f for f in git("diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z").decode("utf-8").split("\0") if f]
+staged = [
+    f for f in git("diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z").decode("utf-8").split("\0") if f
+]
 fail = False
 
 for f in staged:
@@ -95,10 +99,41 @@ for f in staged:
         tests_to_run.append("brain-plot/test/test_brainplot_api.py")
         continue
 
+
+def _has_pytest_targets(source: str) -> bool:
+    tree = ast.parse(source)
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+            return True
+        if isinstance(node, ast.ClassDef):
+            if node.name.startswith("Test"):
+                return True
+            for base in node.bases:
+                if (isinstance(base, ast.Name) and base.id == "TestCase") or (
+                    isinstance(base, ast.Attribute) and base.attr == "TestCase"
+                ):
+                    return True
+    return False
+
+
+def test_command(snap_root: str, test: str, has_pytest: bool) -> list[str]:
+    test_path = Path(snap_root) / test
+    if test_path.name == "test_source.py":
+        return [sys.executable, test]
+    if test_path.name == "test_erp_plot.py":
+        if not (test_path.parent / "data" / "eeglab" / "counts.csv").exists():
+            return [sys.executable, str(Path(test).with_name("check_erp_synthetic.py"))]
+        return [sys.executable, test]
+    source = test_path.read_text(encoding="utf-8")
+    if has_pytest and _has_pytest_targets(source):
+        return [sys.executable, "-m", "pytest", "-q", test]
+    return [sys.executable, test]
+
+
 has_pytest = subprocess.run([sys.executable, "-m", "pytest", "--version"], capture_output=True).returncode == 0
 for test in dict.fromkeys(tests_to_run):
     print(f"pre-commit: running {test}")
-    cmd = [sys.executable, "-m", "pytest", "-q", test] if has_pytest else [sys.executable, test]
+    cmd = test_command(snap.name, test, has_pytest)
     if subprocess.run(cmd, cwd=snap.name).returncode:
         print(f"pre-commit: {test} failed", file=sys.stderr)
         fail = True

@@ -1,8 +1,8 @@
 """Unified CLI and declarative multi-panel Figure Contract (v2.0) compositor for brain-plot.
 
-python brain_plot.py inspect  <data_path>
-python brain_plot.py validate <figure_spec.json>
-python brain_plot.py plot     <figure_spec.json>
+brainplot inspect  <data_path>
+brainplot validate <figure_spec.json>
+brainplot plot     <figure_spec.json>
 """
 
 from __future__ import annotations
@@ -1109,8 +1109,7 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
 def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
     usage = (
-        "Usage: python brain_plot.py <inspect|validate|plot|distribution> <path> "
-        "| sequence <mode> <csv> --out <dir> | list-types"
+        "Usage: brainplot <inspect|validate|plot|distribution> <path> | sequence <mode> <csv> --out <dir> | list-types"
     )
     if args in (["--help"], ["-h"]):
         print(usage)
