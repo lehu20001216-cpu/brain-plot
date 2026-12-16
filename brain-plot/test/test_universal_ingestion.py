@@ -1239,3 +1239,134 @@ class TestRound1ReviewRegressions:
         assert bundle.times_ms is None
         with pytest.raises(IngestionValidationError, match="sfreq="):
             plot_loaded(bundle)
+
+
+# ===========================================================================
+# 9. Round 2 Review Regression Tests (2 Blockers + PR #8 PPT Layout Hook)
+# ===========================================================================
+
+
+class TestRound2ReviewRegressions:
+    def test_blocker1_single_channel_timelock_avg_without_trial_rejects_rpt_dimord(self, tmp_path: Path) -> None:
+        rng = np.random.default_rng(201)
+        p = tmp_path / "ft_1ch_bad_rpt_avg.mat"
+        savemat(
+            p,
+            {
+                "tl": {
+                    "avg": rng.normal(0.0, 1.0, (5, 12)),
+                    "time": np.linspace(0.0, 0.11, 12),
+                    "label": np.array(["Cz"], dtype=object),
+                    "dimord": "rpt_chan_time",
+                }
+            },
+        )
+        with pytest.raises(IngestionValidationError, match="repetition dimord"):
+            read_fieldtrip(p)
+
+    def test_blocker2_fieldtrip_source_outside_brain_nan_preserves_and_plots(self, tmp_path: Path) -> None:
+        rng = np.random.default_rng(202)
+        pow_arr = np.abs(rng.normal(1.0, 0.2, (4, 10)))
+        pow_arr[2, :] = np.nan  # outside-brain voxel
+        pos = np.array(
+            [
+                [0.01, 0.02, 0.03],
+                [-0.01, 0.02, 0.03],
+                [0.10, 0.10, 0.10],
+                [0.0, -0.02, 0.04],
+            ]
+        )
+        inside = np.array([True, True, False, True])
+        p = tmp_path / "ft_source_nan.mat"
+        savemat(
+            p,
+            {
+                "src": {
+                    "pos": pos,
+                    "time": np.linspace(0.0, 0.18, 10),
+                    "inside": inside,
+                    "avg": {"pow": pow_arr},
+                }
+            },
+        )
+
+        bundle = read_fieldtrip(p)
+        assert bundle.artifact_type == "source"
+        assert bundle.provenance.recomputed is False
+        assert bundle.data.shape == (4, 10)
+        assert np.all(np.isnan(bundle.data[2]))
+        assert np.allclose(bundle.data[[0, 1, 3]], pow_arr[[0, 1, 3]])
+        assert np.array_equal(bundle.aux["inside"], inside)
+
+        disp = plot_loaded(bundle)
+        assert disp.fig is not None
+        plt.close(disp.fig)
+
+        # Partial NaN inside an inside-brain voxel must still raise IngestionValidationError (no silent zero-fill)
+        pow_partial = pow_arr.copy()
+        pow_partial[0, 3] = np.nan
+        p_partial = tmp_path / "ft_source_partial_nan.mat"
+        savemat(
+            p_partial,
+            {
+                "src": {
+                    "pos": pos,
+                    "time": np.linspace(0.0, 0.18, 10),
+                    "inside": inside,
+                    "avg": {"pow": pow_partial},
+                }
+            },
+        )
+        b_partial = read_fieldtrip(p_partial)
+        with pytest.raises(IngestionValidationError, match="non-finite"):
+            plot_loaded(b_partial)
+
+        # Zero inside-brain voxels remaining after mask filtering must raise IngestionValidationError
+        p_no_inside = tmp_path / "ft_source_no_inside.mat"
+        savemat(
+            p_no_inside,
+            {
+                "src": {
+                    "pos": pos,
+                    "time": np.linspace(0.0, 0.18, 10),
+                    "inside": np.array([False, False, False, False]),
+                    "avg": {"pow": pow_arr},
+                }
+            },
+        )
+        b_no_inside = read_fieldtrip(p_no_inside)
+        with pytest.raises(IngestionValidationError, match="no finite inside-brain voxels"):
+            plot_loaded(b_no_inside)
+
+    def test_pr8_apply_ppt_figure_with_compute_ppt_layout(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import types
+
+        calls: list[tuple[str, Any]] = []
+        sentinel_layout = object()
+
+        def fake_compute_ppt_layout() -> Any:
+            calls.append(("compute_ppt_layout", None))
+            return sentinel_layout
+
+        def fake_apply_ppt_figure(fig: Any, layout: Any) -> Any:
+            calls.append(("apply_ppt_figure", layout))
+            fig.set_size_inches(13.333, 7.5, forward=True)
+            return fig
+
+        monkeypatch.setattr(
+            bp,
+            "ppt",
+            types.SimpleNamespace(
+                compute_ppt_layout=fake_compute_ppt_layout,
+                apply_ppt_figure=fake_apply_ppt_figure,
+            ),
+            raising=False,
+        )
+
+        ep_path = _write_cartool_ep(tmp_path / "ppt_layout.ep", np.ones((20, 4)))
+        bundle = read_cartool(ep_path, sfreq=100.0)
+        disp = plot_loaded(bundle, ppt=True)
+        assert calls == [("compute_ppt_layout", None), ("apply_ppt_figure", sentinel_layout)]
+        plt.close(disp.fig)

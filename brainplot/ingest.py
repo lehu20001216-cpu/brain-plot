@@ -509,16 +509,30 @@ def load_analysis(
 def _apply_ppt_sizing(disp: Any, ppt: bool) -> Any:
     if not ppt:
         return disp
-    # Dynamically hook into brainplot.ppt if available on this branch (PR #8 exports apply_ppt_figure)
+    # Dynamically hook into brainplot.ppt if available on this branch (PR #8 exports
+    # compute_ppt_layout + apply_ppt_figure(fig, layout))
     try:
         from . import ppt as ppt_mod  # type: ignore[attr-defined]
 
         if hasattr(ppt_mod, "apply_ppt_figure"):
             fig = getattr(disp, "fig", None)
-            if fig is not None:
-                res = ppt_mod.apply_ppt_figure(fig)
-                return res if isinstance(res, Display) else disp
-            return ppt_mod.apply_ppt_figure(disp)
+            target = fig if fig is not None else disp
+            if hasattr(ppt_mod, "compute_ppt_layout"):
+                layout = None
+                for layout_args in ((), (1, 1), (target,)):
+                    try:
+                        layout = ppt_mod.compute_ppt_layout(*layout_args)
+                        break
+                    except TypeError:
+                        continue
+                if layout is not None:
+                    try:
+                        res = ppt_mod.apply_ppt_figure(target, layout)
+                        return res if isinstance(res, Display) else disp
+                    except TypeError:
+                        pass
+            res = ppt_mod.apply_ppt_figure(target)
+            return res if isinstance(res, Display) else disp
         if hasattr(ppt_mod, "apply_ppt_style"):
             return ppt_mod.apply_ppt_style(disp)
     except Exception:
@@ -704,12 +718,33 @@ def plot_loaded(
 
     if art == "source":
         payload = bundle.to_source_payload()
-        arr = payload["data"]
+        arr = np.asarray(payload["data"], dtype=np.float64)
         if arr.ndim == 1:
             arr = arr[:, np.newaxis]
             times = np.array([0.0])
         else:
             times = payload["times"] if payload["times"] is not None else np.arange(arr.shape[1], dtype=float)
+        if not np.all(np.isfinite(arr)):
+            inside = payload.get("inside")
+            if inside is not None:
+                inside_arr = np.asarray(inside).ravel()
+                if inside_arr.shape[0] == arr.shape[0] and (
+                    inside_arr.dtype == bool
+                    or (np.issubdtype(inside_arr.dtype, np.number) and np.all(np.isin(inside_arr, (0, 1))))
+                ):
+                    arr = arr[inside_arr.astype(bool)]
+            if arr.shape[0] > 0:
+                all_nan_rows = np.all(np.isnan(arr), axis=1)
+                if np.any(all_nan_rows):
+                    arr = arr[~all_nan_rows]
+            if arr.shape[0] == 0:
+                raise IngestionValidationError(
+                    "Cannot plot source data: no finite inside-brain voxels remain after filtering out NaN rows."
+                )
+            if not np.all(np.isfinite(arr)):
+                raise IngestionValidationError(
+                    "Cannot plot source data: non-finite values remain in inside-brain source voxels."
+                )
         disp = bp.source.plot(arr, kind=kind or "envelope", times=times, **kwargs)
         return _apply_ppt_sizing(disp, ppt)
 

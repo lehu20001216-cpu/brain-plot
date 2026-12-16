@@ -519,6 +519,11 @@ def read_fieldtrip(
                 effective_dims = [d for d in raw_dims if d not in ("rpt", "subj", "rpttap")]
                 effective_dimord = "_".join(effective_dims)
 
+        if field_key == "avg" and any(d in ("rpt", "subj", "rpttap") for d in effective_dims):
+            raise IngestionValidationError(
+                f"{p}: FieldTrip timelock.avg cannot have repetition dimord {dimord!r} without a 'trial' field."
+            )
+
         arr = _restore_squeezed_dimord_axes(arr, effective_dims, {"chan": len(ch_names), "time": times_ms.size})
         pre_transpose_shape = arr.shape
         dims = validate_dimord(arr, effective_dimord, p)
