@@ -12,12 +12,12 @@ from pathlib import Path
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
 from scipy import stats as sp_stats
 
 from brain_adapters import load_stats_table
-from brain_style import IdentityRegistry, MM, get_preset, rc_params
+from brain_style import IdentityRegistry
+from standalone_runner import resolve_path, run_standalone_cli, run_standalone_plot
 
 
 def format_p_value(pv: float) -> str | None:
@@ -216,18 +216,16 @@ def draw_forest_panel(
         ax.set_title(title, loc="left", fontweight="bold")
 
 
-def plot_stats(spec: dict) -> Path:
-    """Standalone CLI entry for stats_plot.py."""
-    preset = spec.get("preset", "brain-paper")
-    p_cfg = get_preset(preset)
-    w_mm = float(spec.get("width_mm", p_cfg["single_col_mm"]))
-    h_mm = float(spec.get("height_mm", 75.0))
-    df = load_stats_table(spec["data"])
-    out_path = Path(spec["out"])
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    with plt.rc_context(rc_params(preset)):
-        fig, ax = plt.subplots(figsize=(w_mm * MM, h_mm * MM), dpi=p_cfg["dpi"], constrained_layout=True)
-        kind = spec["kind"]
+def plot_stats(spec: dict, base_dir: Path | None = None) -> dict:
+    """Standalone CLI entry point for stats_plot.py."""
+    data_path = resolve_path(spec["data"], base_dir=base_dir)
+    assert data_path is not None
+    df = load_stats_table(data_path)
+    kind = spec["kind"]
+
+    def _render(fig, slot, preset, _p_cfg):
+        ax = fig.add_subplot(slot)
+        reg = IdentityRegistry.for_preset(preset, palette_name=spec.get("palette"))
         if kind == "paired":
             draw_paired_panel(
                 ax,
@@ -236,6 +234,7 @@ def plot_stats(spec: dict) -> Path:
                 spec["y"],
                 spec.get("subject_col", "subject_id"),
                 spec.get("group_col"),
+                registry=reg,
                 title=spec.get("title", ""),
                 ylabel=spec.get("ylabel", spec["y"]),
             )
@@ -246,6 +245,7 @@ def plot_stats(spec: dict) -> Path:
                 spec["x"],
                 spec["y"],
                 spec.get("group_col"),
+                registry=reg,
                 title=spec.get("title", ""),
                 xlabel=spec.get("xlabel", spec["x"]),
                 ylabel=spec.get("ylabel", spec["y"]),
@@ -259,12 +259,23 @@ def plot_stats(spec: dict) -> Path:
                 spec.get("lo_col", "ci_low"),
                 spec.get("hi_col", "ci_high"),
                 spec.get("p_col", "p_value"),
+                registry=reg,
                 title=spec.get("title", ""),
                 xlabel=spec.get("xlabel", "Effect size (95% CI)"),
             )
         else:
             raise ValueError(f"Unsupported stats kind {kind!r}; expected 'paired', 'scatter', or 'forest'")
-        fig.savefig(out_path.with_suffix(".png"), dpi=p_cfg["dpi"])
-        fig.savefig(out_path.with_suffix(".svg"))
-        plt.close(fig)
-    return out_path
+        return {"source": str(data_path), "kind": kind, "n_rows": len(df)}
+
+    return run_standalone_plot(
+        spec,
+        base_dir=base_dir,
+        default_width_key="single_col_mm",
+        default_height_mm=75.0,
+        layout="constrained",
+        render_fn=_render,
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_standalone_cli("stats_plot.py", plot_stats))

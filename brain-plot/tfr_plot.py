@@ -20,9 +20,22 @@ import mne
 import numpy as np
 
 import erp_plot as ep
+import export_utils
+import provenance
 from brainplot._house import TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO
-from brainplot._render.spectral import draw_tfr_mesh
+from brainplot._render.spectral import draw_tfr_mask_outline, draw_tfr_mesh
 from brainplot._render.topomap import draw_topomap
+from brainplot._tokens import TOKEN_PRESETS
+
+BASELINE_MODES = ("logratio", "percent", "zscore", "ratio", "mean", "zlogratio")
+BASELINE_UNITS = {
+    "logratio": "dB",
+    "percent": "%",
+    "zscore": "z",
+    "ratio": "ratio",
+    "mean": "Δ power",
+    "zlogratio": "z-log",
+}
 
 REQUIRED = {"data", "conditions", "channels", "measure"}
 OPTIONAL = {
@@ -42,6 +55,10 @@ OPTIONAL = {
     "width_mm",
     "height_mm",
     "time_locked_to",
+    "style",
+    "formats",
+    "differences",
+    "sig_masks",
 }
 
 
@@ -51,6 +68,13 @@ def check_spec(spec):
         ep.die(f"spec is missing required keys: {sorted(REQUIRED - keys)}")
     if keys - REQUIRED - OPTIONAL:
         ep.die(f"unsupported spec keys {sorted(keys - REQUIRED - OPTIONAL)} (see references/spec.md)")
+    if "style" in spec and spec["style"] != "legacy" and spec["style"] not in TOKEN_PRESETS:
+        ep.die(f"style must be 'legacy' or one of {sorted(TOKEN_PRESETS)} (got {spec['style']!r})")
+    if "formats" in spec:
+        try:
+            export_utils.validate_formats(spec["formats"])
+        except ValueError as exc:
+            ep.die(str(exc))
     if spec["measure"] not in ("power", "itc"):
         ep.die(f"measure must be 'power' or 'itc' (got {spec['measure']!r}); set measure to 'power' or 'itc'")
     if not isinstance(spec["channels"], list) or not spec["channels"]:
@@ -89,8 +113,29 @@ def check_spec(spec):
         names = [w["name"] for w in spec["windows"]]
         if len(set(names)) != len(names):
             ep.die(f"window names must be unique (got {names!r})")
-    if spec.get("baseline_mode", "logratio") != "logratio":
-        ep.die(f"baseline_mode {spec['baseline_mode']!r} is not supported: only 'logratio' (dB) is drawn and labelled")
+    if spec.get("baseline_mode", "logratio") not in BASELINE_MODES:
+        ep.die(f"baseline_mode {spec['baseline_mode']!r} is not supported: choose one of {list(BASELINE_MODES)}")
+    differences = spec.get("differences", [])
+    if not isinstance(differences, list):
+        ep.die("differences must be a list of [cond_a, cond_b] pairs")
+    seen_diffs = set()
+    for pair in differences:
+        if (
+            not isinstance(pair, list)
+            or len(pair) != 2
+            or pair[0] == pair[1]
+            or not all(isinstance(c, str) and c in spec["conditions"] for c in pair)
+        ):
+            ep.die('differences must list distinct condition pairs from conditions, e.g. [["NoGO", "GO"]]')
+        if tuple(pair) in seen_diffs:
+            ep.die(f"differences contains a repeated pair: {pair}")
+        seen_diffs.add(tuple(pair))
+    if "sig_masks" in spec:
+        sm = spec["sig_masks"]
+        if not isinstance(sm, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) and v.strip() for k, v in sm.items()
+        ):
+            ep.die("sig_masks must be a {panel_key: path_to_npy_or_npz} mapping")
     if len(set(spec["channels"])) != len(spec["channels"]):
         ep.die(
             f"channels must not repeat (got {spec['channels']!r}); a repeated channel gets double weight in the ROI mean"
@@ -122,8 +167,46 @@ def get_n_cycles(spec, freqs):
     return val, val
 
 
+def _load_sig_mask(path_str, spec, n_freqs, n_times_full, t_mask, label):
+    """Load and strictly validate a precomputed binary significance mask (.npy or .npz)."""
+    p = Path(path_str)
+    if not p.is_absolute() and hasattr(spec, "source_path"):
+        cand = (Path(spec.source_path).parent / p).resolve()
+        if cand.exists():
+            p = cand
+    if not p.exists():
+        ep.die(f"sig_masks[{label!r}]: file not found: {p}")
+    if p.suffix.lower() == ".npz":
+        with np.load(p, allow_pickle=False) as z:
+            if "mask" in z.files:
+                raw = z["mask"]
+            elif len(z.files) == 1:
+                raw = z[z.files[0]]
+            else:
+                ep.die(f"sig_masks[{label!r}]: .npz must contain key 'mask' or a single array (got {z.files})")
+    else:
+        raw = np.load(p, allow_pickle=False)
+    arr = np.asarray(raw)
+    if arr.dtype != bool:
+        if np.issubdtype(arr.dtype, np.floating) and not np.isfinite(arr).all():
+            ep.die(f"sig_masks[{label!r}]: contains NaN or Inf")
+        if not np.isin(arr, [0, 1]).all():
+            ep.die(f"sig_masks[{label!r}]: must be boolean or binary 0/1")
+        arr = arr.astype(bool)
+    n_times_plot = int(t_mask.sum())
+    if arr.shape == (n_freqs, n_times_plot):
+        return arr
+    if arr.shape == (n_freqs, n_times_full):
+        return arr[:, t_mask]
+    ep.die(
+        f"sig_masks[{label!r}]: shape {arr.shape} must match (n_freqs, n_times_plot)={(n_freqs, n_times_plot)} "
+        f"or (n_freqs, n_times)={(n_freqs, n_times_full)}"
+    )
+
+
 def load_and_compute(spec):
     check_spec(spec)
+    provenance.use_digest_index(ep.out_root(spec) / ".cache")
     groups, _ = ep.select_files(spec)
     first_unit = next(iter(groups.values()))[0]
     first_file = ep.unit_files(first_unit)[0]
@@ -264,6 +347,7 @@ def load_and_compute(spec):
                 ref_contract, ref_id = k, f.name
             ep.check_contract(f.name, k, ref_contract, ref_id)
 
+            subj_vals = {}
             for i, c in enumerate(spec["conditions"]):
                 x = data[i]
                 if measure == "power":
@@ -277,6 +361,8 @@ def load_and_compute(spec):
                     )
                     if b_mode == "logratio":
                         x = x * 10.0
+                    elif b_mode == "percent":
+                        x = x * 100.0
                 bad = ~np.isfinite(x).all(
                     axis=(1, 2)
                 )  # after the baseline: a zero-power reference gives NaN under logratio
@@ -285,7 +371,11 @@ def load_and_compute(spec):
                         f"{f.name}, condition {c!r}: non-finite values after baseline correction in channel(s) "
                         f"{[k['ch_names'][j] for j in np.flatnonzero(bad)]}"
                     )
+                subj_vals[c] = x
                 grand_avg[g, c] = grand_avg.get((g, c), 0) + x
+            for a_c, b_c in spec.get("differences", []):
+                dkey = f"{a_c}__minus__{b_c}"
+                grand_avg[g, dkey] = grand_avg.get((g, dkey), 0) + (subj_vals[a_c] - subj_vals[b_c])
             trial_counts[g][s_id] = {c: int(n) for c, n in zip(spec["conditions"], nave)}
             if measure == "itc" and min(trial_counts[g][s_id].values()) < 2:
                 ep.die(
@@ -304,12 +394,16 @@ def load_and_compute(spec):
 
     times = times_s * 1000.0
 
+    unit = BASELINE_UNITS[b_mode] if measure == "power" else "ITC"
     tf_params = dict(
         freqs={"fmin": float(freqs[0]), "fmax": float(freqs[-1]), "n": len(freqs)},
         n_cycles=n_cycles_label,
         decim=int(decim),
         baseline_ms=baseline_ms if measure == "power" else None,
         baseline_mode=b_mode if measure == "power" else None,
+        unit=unit,
+        differences=spec.get("differences", []),
+        sig_masks=sorted(spec.get("sig_masks", {})),
         xlim_ms=[lo, hi],
         query=spec.get("query"),
     )
@@ -334,8 +428,11 @@ def write_run_json(out, spec, valid_ids, trial_counts, tf_params, color_limits, 
 
 
 def write_caption_md(out, spec, group, n_subj, tf_params, trials):
+    unit = tf_params.get("unit", "dB" if spec["measure"] == "power" else "ITC")
     measure_str = (
-        "Total power (dB relative to baseline)" if spec["measure"] == "power" else "Inter-trial phase coherence (ITC)"
+        f"Total power ({unit} relative to baseline)"
+        if spec["measure"] == "power"
+        else "Inter-trial phase coherence (ITC)"
     )
     f_info = tf_params["freqs"]
     lines = [
@@ -376,6 +473,11 @@ def write_caption_md(out, spec, group, n_subj, tf_params, trials):
         lines.append(f"- **Trial selection**: `{spec['query']}`")
     if spec.get("exclude"):
         lines.append(f"- **Excluded**: {spec['exclude']}")
+    if spec.get("differences"):
+        diff_strs = [f"{spec['conditions'][a]} − {spec['conditions'][b]}" for a, b in spec["differences"]]
+        lines.append(f"- **Paired differences**: {'; '.join(diff_strs)} (computed per subject before averaging)")
+    if spec.get("sig_masks"):
+        lines.append(f"- **Significance mask contours**: {', '.join(sorted(spec['sig_masks']))}")
     if spec.get("windows"):
         w_strs = [
             f"{w['name']} ({w['fmin']:g}–{w['fmax']:g} Hz, {w['tmin_ms']:g}–{w['tmax_ms']:g} ms)"
@@ -403,15 +505,24 @@ def plot(spec):
 
     cond_keys = list(spec["conditions"])
     grid = spec.get("grid") or [cond_keys[i : i + 3] for i in range(0, len(cond_keys), 3)]
+    differences = spec.get("differences", [])
+    diff_keys = [f"{a}__minus__{b}" for a, b in differences]
+    diff_labels = {f"{a}__minus__{b}": f"{spec['conditions'][a]} − {spec['conditions'][b]}" for a, b in differences}
     nr = len(grid)
-    nc = max(len(r) for r in grid)
+    nc = max(max(len(r) for r in grid), len(diff_keys) if diff_keys else 1)
     windows = spec.get("windows", [])
     nw = len(windows)
     measure = spec["measure"]
+    b_mode = tf_params.get("baseline_mode")
+    unit = tf_params.get("unit", "dB" if measure == "power" else "ITC")
 
     lo, hi = float(tf_params["xlim_ms"][0]), float(tf_params["xlim_ms"][1])
     t_mask = (times >= lo - 1e-3) & (times <= hi + 1e-3)
     times_plot = times[t_mask]
+
+    loaded_masks = {}
+    for mkey, mpath in (spec.get("sig_masks") or {}).items():
+        loaded_masks[mkey] = _load_sig_mask(mpath, spec, len(freqs), len(times), t_mask, mkey)
 
     W = float(spec.get("width_mm", 180))
     left_mm = 16.0
@@ -422,12 +533,14 @@ def plot(spec):
 
     top_mm = 14.0
     hspace_mm = 18.0
-    tf_h = top_mm + nr * ph + (nr - 1) * hspace_mm + 16.0
+    n_diff_rows = 1 if diff_keys else 0
+    total_tf_rows = nr + n_diff_rows
+    tf_h = top_mm + total_tf_rows * ph + (total_tf_rows - 1) * hspace_mm + 16.0
     topo_h = 26.0 * nw
     H = float(spec.get("height_mm", tf_h + topo_h))
     if H < tf_h + topo_h - 0.5:  # panels keep 1.4:1, so a short canvas would cut them off
         ep.die(
-            f"height_mm {H:g} cannot hold {nr} × {nc} panels at width_mm {W:g} (panels keep 1.4:1): use height_mm "
+            f"height_mm {H:g} cannot hold {total_tf_rows} × {nc} panels at width_mm {W:g} (panels keep 1.4:1): use height_mm "
             f"{np.ceil(tf_h + topo_h):g} or more, a smaller width_mm, or fewer panels per figure"
         )
 
@@ -441,21 +554,22 @@ def plot(spec):
         fig.text(0.5, 1 - 3.0 / H, str(g), ha="center", va="top", fontsize=8, fontweight="bold")
 
         roi_tf = {}
-        for c in cond_keys:
+        for c in cond_keys + diff_keys:
             roi_tf[c] = grand_avg[g, c][roi_idx, :, :][:, :, t_mask].mean(axis=0)
 
         if measure == "power":
-            max_val = max(np.max(np.abs(roi_tf[c])) for c in cond_keys)
-            v = float(np.ceil(max_val * 10) / 10)
-            if v == 0:
-                v = 1.0
-            vmin, vmax = -v, v
             cmap = spec.get("cmap", TFR_CMAP["power"])
+            if b_mode == "ratio":
+                delta = max(float(np.max(np.abs(roi_tf[c] - 1.0))) for c in cond_keys)
+                v = float(np.ceil(delta * 10) / 10) or 0.5
+                vmin, vmax = max(0.0, 1.0 - v), 1.0 + v
+            else:
+                max_val = max(float(np.max(np.abs(roi_tf[c]))) for c in cond_keys)
+                v = float(np.ceil(max_val * 10) / 10) or 1.0
+                vmin, vmax = -v, v
         else:
-            max_val = max(np.max(roi_tf[c]) for c in cond_keys)
-            v = float(np.ceil(max_val * 100) / 100)
-            if v == 0:
-                v = 1.0
+            max_val = max(float(np.max(roi_tf[c])) for c in cond_keys)
+            v = float(np.ceil(max_val * 100) / 100) or 1.0
             vmin, vmax = 0.0, v
             cmap = spec.get("cmap", TFR_CMAP["itc"])
 
@@ -517,7 +631,7 @@ def plot(spec):
                 else:
                     ax.set_ylabel("")
 
-                if r_idx == nr - 1:
+                if r_idx == nr - 1 and not diff_keys:
                     ax.set_xlabel("Time (ms)", fontsize=6, labelpad=2)
                 else:
                     ax.set_xlabel("")
@@ -528,7 +642,7 @@ def plot(spec):
                 ax.set_title(f"{m_title} · " + ", ".join(spec["channels"]), pad=6, fontsize=7)
                 ep.letter(ax, panel_idx)
 
-                cond_ytext = -26 if r_idx == nr - 1 else -18
+                cond_ytext = -26 if (r_idx == nr - 1 and not diff_keys) else -18
                 ax.annotate(
                     spec["conditions"][c_key],
                     (0.5, 0),
@@ -557,27 +671,121 @@ def plot(spec):
                         w["tmin_ms"] + 4, w["fmax"] / 1.03, w["name"], fontsize=6, ha="left", va="top", zorder=4
                     )  # inside its box: stacked boxes share edges
 
+                if c_key in loaded_masks:
+                    draw_tfr_mask_outline(ax, loaded_masks[c_key], times_plot, freqs, color="black", lw=0.8)
+
                 panel_idx += 1
 
         top_y_grid = H - top_mm
-        bot_y_grid = y_top - nr * ph - (nr - 1) * hspace_mm
-        bh = min(0.45 * (top_y_grid - bot_y_grid), 45.0)
+        bot_y_cond = y_top - nr * ph - (nr - 1) * hspace_mm
+        bh = min(0.45 * (top_y_grid - bot_y_cond), 45.0)
         cbar_x = left_mm + nc * pw + (nc - 1) * wspace_mm + 7.0
-        cax = fig.add_axes([cbar_x / W, ((top_y_grid + bot_y_grid) / 2 - bh / 2) / H, 2.0 / W, bh / H])
+        cax = fig.add_axes([cbar_x / W, ((top_y_grid + bot_y_cond) / 2 - bh / 2) / H, 2.0 / W, bh / H])
 
-        cb_ticks = [-v, 0, v] if measure == "power" else [0, v]
-        cb = fig.colorbar(im, cax=cax, ticks=cb_ticks)
-        if measure == "power":
+        if measure == "power" and b_mode == "ratio":
+            cb_ticks = [vmin, 1.0, vmax]
+            cb = fig.colorbar(im, cax=cax, ticks=cb_ticks)
+            cb.ax.set_yticklabels([f"{vmin:.1f}", "1.0", f"{vmax:.1f}"])
+        elif measure == "power":
+            cb_ticks = [-v, 0, v]
+            cb = fig.colorbar(im, cax=cax, ticks=cb_ticks)
             cb.ax.set_yticklabels([f"{-v:.1f}".replace("-", "−"), "0", f"{v:.1f}"])
         else:
+            cb_ticks = [0, v]
+            cb = fig.colorbar(im, cax=cax, ticks=cb_ticks)
             cb.ax.set_yticklabels(["0", f"{v:.2f}"])
-        cb.ax.set_title("dB" if measure == "power" else "ITC", fontsize=6, pad=3)
+        cb.ax.set_title(unit, fontsize=6, pad=3)
         cb.ax.tick_params(labelsize=6, width=0.4, length=2)
         cb.outline.set_linewidth(0.4)
 
+        color_limits = dict(panels=dict(v=v, vmin=vmin, vmax=vmax, cmap=cmap, unit=unit))
+
+        bot_y_grid = bot_y_cond
+        if diff_keys:
+            y_bottom = y_top - (nr + 1) * ph - nr * hspace_mm
+            bot_y_grid = y_bottom
+            diff_max = max(float(np.max(np.abs(roi_tf[dk]))) for dk in diff_keys)
+            v_diff = (
+                float(np.ceil(diff_max * (10 if measure == "power" else 100)) / (10 if measure == "power" else 100))
+                or 1.0
+            )
+            diff_cmap = spec.get("cmap", TFR_CMAP["power"])
+            diff_im = None
+            for c_idx, dk in enumerate(diff_keys):
+                x_left = left_mm + c_idx * (pw + wspace_mm)
+                ax = fig.add_axes([x_left / W, y_bottom / H, pw / W, ph / H])
+                diff_im = draw_tfr_mesh(
+                    ax,
+                    times_plot,
+                    freqs,
+                    roi_tf[dk],
+                    shading=TFR_SHADING,
+                    cmap=diff_cmap,
+                    vmin=-v_diff,
+                    vmax=v_diff,
+                    rasterized=True,
+                )
+                ax.set_yscale("log")
+                ax.set_ylim(freqs[0], freqs[-1])
+                ax.set_xlim(lo, hi)
+                ax.spines["left"].set_position(("axes", 0))
+                ax.spines["bottom"].set_position(("axes", 0))
+                ax.spines["left"].set_linewidth(0.6)
+                ax.spines["bottom"].set_linewidth(0.6)
+                ax.spines["top"].set_visible(False)
+                ax.spines["right"].set_visible(False)
+                ax.tick_params(
+                    bottom=True,
+                    left=True,
+                    top=False,
+                    right=False,
+                    direction="out",
+                    length=2.5,
+                    width=0.6,
+                    pad=1.5,
+                    labelsize=6,
+                )
+                y_ticks = [f for f in TFR_HZ_TICKS if freqs[0] <= f <= freqs[-1]]
+                ax.yaxis.set_minor_locator(plt.NullLocator())
+                ax.yaxis.set_minor_formatter(plt.NullFormatter())
+                ax.set_yticks(y_ticks)
+                ax.set_yticklabels([str(f) for f in y_ticks])
+                xt, labs, _ = ep.x_ticks(ax, fig, lo, hi, zero=True)
+                ax.set_xticks(xt)
+                ax.set_xticklabels(labs)
+                ax.set_ylabel("Frequency (Hz)" if c_idx == 0 else "", fontsize=6, labelpad=2)
+                ax.set_xlabel("Time (ms)", fontsize=6, labelpad=2)
+                ax.axvline(0, **TFR_ZERO)
+                ax.set_title(f"Difference · {', '.join(spec['channels'])}", pad=6, fontsize=7)
+                ep.letter(ax, panel_idx)
+                ax.annotate(
+                    diff_labels[dk],
+                    (0.5, 0),
+                    xycoords="axes fraction",
+                    xytext=(0, -26),
+                    textcoords="offset points",
+                    ha="center",
+                    va="top",
+                    fontsize=7.5,
+                    fontweight="bold",
+                )
+                a_c, b_c = dk.split("__minus__")
+                for cand_key in (dk, f"{a_c}_minus_{b_c}", f"{a_c} - {b_c}", diff_labels[dk]):
+                    if cand_key in loaded_masks:
+                        draw_tfr_mask_outline(ax, loaded_masks[cand_key], times_plot, freqs, color="black", lw=0.8)
+                        break
+                panel_idx += 1
+            cax_d = fig.add_axes([cbar_x / W, y_bottom / H, 2.0 / W, ph / H])
+            cb_d = fig.colorbar(diff_im, cax=cax_d, ticks=[-v_diff, 0, v_diff])
+            fmt_d = ".1f" if measure == "power" else ".2f"
+            cb_d.ax.set_yticklabels([f"{-v_diff:{fmt_d}}".replace("-", "−"), "0", f"{v_diff:{fmt_d}}"])
+            cb_d.ax.set_title(f"Δ {unit}", fontsize=6, pad=3)
+            cb_d.ax.tick_params(labelsize=6, width=0.4, length=2)
+            cb_d.outline.set_linewidth(0.4)
+            color_limits["differences"] = dict(v=v_diff, vmin=-v_diff, vmax=v_diff, cmap=diff_cmap, unit=f"Δ {unit}")
+
         reading_conds = [c for r in grid for c in r]
         n_conds = len(reading_conds)
-        color_limits = dict(panels=dict(v=v, vmin=vmin, vmax=vmax, cmap=cmap))
 
         for w_idx, w in enumerate(windows):
             row_top = bot_y_grid - 15.0 - w_idx * 26.0
@@ -585,24 +793,31 @@ def plot(spec):
             wt_mask = (times >= w["tmin_ms"] - 1e-3) & (times <= w["tmax_ms"] + 1e-3)
 
             row_topos = [grand_avg[g, c][:, f_mask, :][:, :, wt_mask].mean(axis=(1, 2)) for c in reading_conds]
-            max_topo = max(np.max(np.abs(val)) for val in row_topos)
             itc_interp = (
                 "linear" if measure == "itc" else ep.TOPO["image_interp"]
             )  # linear stays within the data range (0–1)
-            interp_max = max(ep.interp_peak(val, info, sphere, itc_interp) for val in row_topos)
             dec = 10 if measure == "power" else 100  # labels show 1 / 2 decimals
-            v_row = float(np.ceil(max(max_topo, interp_max) * dec) / dec) or 1.0
-            lo_row = -v_row if measure == "power" else 0.0  # ITC is 0…1: no negative half
+            if measure == "power" and b_mode == "ratio":
+                max_topo = max(float(np.max(np.abs(val - 1.0))) for val in row_topos)
+                interp_max = max(ep.interp_peak(val - 1.0, info, sphere, itc_interp) for val in row_topos)
+                v_row = float(np.ceil(max(max_topo, interp_max) * dec) / dec) or 0.5
+                lo_row, hi_row = max(0.0, 1.0 - v_row), 1.0 + v_row
+            else:
+                max_topo = max(float(np.max(np.abs(val))) for val in row_topos)
+                interp_max = max(ep.interp_peak(val, info, sphere, itc_interp) for val in row_topos)
+                v_row = float(np.ceil(max(max_topo, interp_max) * dec) / dec) or 1.0
+                lo_row = -v_row if measure == "power" else 0.0  # ITC is 0…1: no negative half
+                hi_row = v_row
             color_limits[f"window_{w['name']}"] = dict(
                 v=v_row,
                 vmin=lo_row,
-                vmax=v_row,
+                vmax=hi_row,
                 sensor_max=float(max_topo),
                 interp_max=interp_max,
                 image_interp=itc_interp,
             )
 
-            levels = np.linspace(lo_row, v_row, ep.TOPO["contours"] + 1)
+            levels = np.linspace(lo_row, hi_row, ep.TOPO["contours"] + 1)
             fig.text(
                 left_mm / W,
                 (row_top - 1.0) / H,
@@ -627,7 +842,7 @@ def plot(spec):
                     axes=tax,
                     show=False,
                     cmap=cmap,
-                    vlim=(lo_row, v_row),
+                    vlim=(lo_row, hi_row),
                     contours=levels,
                     sensors=False,
                     extrapolate=ep.TOPO["extrapolate"],
@@ -640,12 +855,16 @@ def plot(spec):
                 )
 
             cax_row = fig.add_axes([cbar_x / W, map_y / H, 2.0 / W, map_size_mm / H])
-            cb_row = fig.colorbar(last_im, cax=cax_row, ticks=[lo_row, 0, v_row] if lo_row else [0, v_row])
-            cb_row.ax.set_yticklabels(
-                ([f"{-v_row:.1f}".replace("-", "−")] if lo_row else [])
-                + ["0", f"{v_row:.1f}" if lo_row else f"{v_row:.2f}"]
-            )
-            cb_row.ax.set_title("dB" if measure == "power" else "ITC", fontsize=6, pad=2)
+            if measure == "power" and b_mode == "ratio":
+                cb_row = fig.colorbar(last_im, cax=cax_row, ticks=[lo_row, 1.0, hi_row])
+                cb_row.ax.set_yticklabels([f"{lo_row:.1f}", "1.0", f"{hi_row:.1f}"])
+            elif lo_row:
+                cb_row = fig.colorbar(last_im, cax=cax_row, ticks=[lo_row, 0, hi_row])
+                cb_row.ax.set_yticklabels([f"{lo_row:.1f}".replace("-", "−"), "0", f"{hi_row:.1f}"])
+            else:
+                cb_row = fig.colorbar(last_im, cax=cax_row, ticks=[0, hi_row])
+                cb_row.ax.set_yticklabels(["0", f"{hi_row:.2f}"])
+            cb_row.ax.set_title(unit, fontsize=6, pad=2)
             cb_row.ax.tick_params(labelsize=6, width=0.4, length=2)
             cb_row.outline.set_linewidth(0.4)
 
@@ -664,8 +883,7 @@ def plot(spec):
         out = ep.versioned(ep.out_root(spec) / "TFR", out_stem)
 
         issues = ep.report_layout(fig, out.name)
-        fig.savefig(f"{out}.png", dpi=600)
-        fig.savefig(f"{out}.svg")
+        export_utils.export_figure(fig, out, formats=spec.get("formats"), dpi=600, style=spec.get("style"))
         plt.close(fig)
 
         write_run_json(out, spec, valid_ids, trial_counts, tf_params, color_limits, issues, [W, H])
@@ -679,6 +897,10 @@ def plot(spec):
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    if len(sys.argv) < 3 or sys.argv[1] != "plot":
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print("usage: python tfr_plot.py plot <spec.json>")
+        sys.exit(0 if args else 2)
+    if len(args) != 2 or args[0] != "plot":
         ep.die("usage: python tfr_plot.py plot <spec.json>")
-    plot(ep.read_spec(sys.argv[2]))
+    plot(ep.read_spec(args[1]))

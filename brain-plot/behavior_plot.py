@@ -12,8 +12,6 @@ Core psychology / cognitive-neuroscience plot types (standalone & brain_plot.py 
 
 from __future__ import annotations
 
-import json
-import sys
 from pathlib import Path
 
 import matplotlib
@@ -25,8 +23,8 @@ import pandas as pd
 from scipy import optimize, stats as sp_stats
 
 from brain_adapters import aggregate_behavior_table
-from brain_qa import evaluate_figure
-from brain_style import IdentityRegistry, MM, get_preset, ink, rc_params
+from brain_style import IdentityRegistry, ink
+from standalone_runner import resolve_path, run_standalone_cli, run_standalone_plot
 
 
 def _ordered_levels(values, explicit: list[str] | None = None) -> list[str]:
@@ -898,22 +896,9 @@ def draw_corr_heatmap_panel(
 
 def plot_behavior(spec: dict, base_dir: Path | None = None) -> dict:
     """Standalone CLI entry point for behavior_plot.py."""
-    preset = spec.get("preset", "brain-paper")
-    p_cfg = get_preset(preset)
-    w_mm = float(spec.get("width_mm", p_cfg["single_col_mm"]))
-    h_mm = float(spec.get("height_mm", 85.0))
-    data_path = Path(spec["data"])
-    if base_dir and not data_path.is_absolute():
-        data_path = (base_dir / data_path).resolve()
-
+    data_path = resolve_path(spec["data"], base_dir=base_dir)
+    assert data_path is not None
     kind = spec["kind"]
-    out_stem = Path(spec["out"])
-    if base_dir and not out_stem.is_absolute():
-        out_stem = (base_dir / out_stem).resolve()
-    out_stem.parent.mkdir(parents=True, exist_ok=True)
-    png_path = out_stem.with_suffix(".png")
-    svg_path = out_stem.with_suffix(".svg")
-    reg = IdentityRegistry(palette_name=spec.get("palette", "psy_eeg"))
 
     if kind == "behavior_heatmap":
         all_cols = list(dict.fromkeys([*spec["row_cols"], *(spec.get("col_cols") or [])]))
@@ -951,11 +936,8 @@ def plot_behavior(spec: dict, base_dir: Path | None = None) -> dict:
             filter_query=spec.get("filter_query"),
         )
 
-    with plt.rc_context(rc_params(preset)):
-        fig = plt.figure(figsize=(w_mm * MM, h_mm * MM), dpi=p_cfg["dpi"], layout="constrained")
-        gs = fig.add_gridspec(1, 1)
-        slot = gs[0, 0]
-
+    def _render(fig, slot, preset, _p_cfg):
+        reg = IdentityRegistry.for_preset(preset, palette_name=spec.get("palette"))
         if kind == "behavior_line":
             draw_line_panel(
                 fig,
@@ -1076,21 +1058,17 @@ def plot_behavior(spec: dict, base_dir: Path | None = None) -> dict:
                 )
             else:
                 raise ValueError(f"Unsupported behavior kind {kind!r}")
+        return prov
 
-        fig.savefig(png_path, dpi=p_cfg["dpi"])
-        fig.savefig(svg_path)
-        qa = evaluate_figure(fig, spec=spec, preset_name=preset, png_path=png_path, svg_path=svg_path)
-        plt.close(fig)
-
-    rec = {"outputs": {"png": str(png_path), "svg": str(svg_path)}, "provenance": prov, "qa": qa, "spec": spec}
-    Path(f"{out_stem}_run.json").write_text(json.dumps(rec, indent=2, ensure_ascii=False), encoding="utf8")
-    return rec
+    return run_standalone_plot(
+        spec,
+        base_dir=base_dir,
+        default_width_key="single_col_mm",
+        default_height_mm=85.0,
+        layout="constrained",
+        render_fn=_render,
+    )
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 3 or sys.argv[1] != "plot":
-        print("Usage: python behavior_plot.py plot <spec.json>", file=sys.stderr)
-        raise SystemExit(2)
-    sp = Path(sys.argv[2])
-    out = plot_behavior(json.loads(sp.read_text(encoding="utf8")), base_dir=sp.parent)
-    print(f"wrote {out['outputs']['png']} (QA: {out['qa']['overall']})")
+    raise SystemExit(run_standalone_cli("behavior_plot.py", plot_behavior))

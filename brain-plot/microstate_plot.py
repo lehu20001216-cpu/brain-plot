@@ -24,6 +24,7 @@ from matplotlib.patches import Rectangle
 from scipy.optimize import linear_sum_assignment
 
 import erp_plot as ep
+import export_utils
 from brainplot._house import (
     BUTTERFLY_GFP,
     BUTTERFLY_TRACE,
@@ -37,11 +38,11 @@ from brainplot._slide_helpers import (
     STATE_COLOURS,
     STATE_COLOURS_LEGACY,
     SOFT,
-    merge_short as merge_short,
     runs,
     segment,
     topomap,
 )
+from brainplot._tokens import TOKEN_PRESETS
 
 REQUIRED = {"data", "conditions", "templates", "k"}
 REQUIRED_COMPARE = {"data", "rows", "k"}
@@ -76,6 +77,10 @@ OPTIONAL = {
     "match_threshold",
     "divider_after",
     "style",
+    "formats",
+    "labels",
+    "labels_source",
+    "template_ch_names",
 } | ep.SLIDE_KEYS
 BLOCKS = {"topo": "topo", "butterfly": "butterfly", "gfp": "GFP", "ribbon": "ribbon"}  # block → file-name part
 IDENTITY_COLOURS = STATE_COLOURS + ["#B8860B", "#E75480", "#2E8B7A", "#6B4C9A", "#8B5A2B", "#5B8FF9"]
@@ -125,6 +130,25 @@ def check(spec):
         ep.die("polarity must be 'sensitive' or 'insensitive' (as in the analysis that made the templates)")
     if "templates_source" in spec and not ep.text(spec["templates_source"]):
         ep.die("templates_source must be a non-empty string when given")
+    if "style" in spec:
+        if not ep.text(spec["style"]) or spec["style"] not in TOKEN_PRESETS:
+            ep.die(f"unknown style '{spec.get('style')}'; valid: {sorted(TOKEN_PRESETS)}")
+    if "formats" in spec:
+        try:
+            export_utils.validate_formats(spec["formats"])
+        except ValueError as exc:
+            ep.die(str(exc))
+    if "template_ch_names" in spec:
+        tcn = spec["template_ch_names"]
+        if not isinstance(tcn, list) or not tcn or not all(ep.text(c) for c in tcn) or len(set(tcn)) != len(tcn):
+            ep.die("template_ch_names must be a non-empty list of unique non-empty channel names")
+    if "labels" in spec:
+        if fig != "states":
+            ep.die("external 'labels' is only supported for figure='states'")
+        if not ep.text(spec["labels"]):
+            ep.die("labels must be a non-empty file path string when given")
+    if "labels_source" in spec and not ep.text(spec["labels_source"]):
+        ep.die("labels_source must be a non-empty string when given")
     if fig == "compare":
         rows = spec["rows"]
         if not isinstance(rows, list) or len(rows) < 2:
@@ -231,7 +255,7 @@ def check(spec):
 
 
 # ---------- computation ----------
-def load_template_matrix(path, k, info, key=None, allow_subset=False):
+def load_template_matrix(path, k, info, key=None, allow_subset=False, explicit_ch_names=None):
     """Load a K × channels template matrix (average-referenced, unit-norm) aligned to info.ch_names."""
     path = Path(path)
     if not path.exists():
@@ -258,22 +282,24 @@ def load_template_matrix(path, k, info, key=None, allow_subset=False):
     c = np.asarray(arr, float)
     if c.ndim != 2 or c.shape[0] != k:
         ep.die(f"{path.name}: expected {k} templates, found shape {c.shape}")
-    if names:
-        if sorted(names) != sorted(info.ch_names):
-            missing = sorted(set(names) - set(info.ch_names))
-            extra = sorted(set(info.ch_names) - set(names))
-            if allow_subset and not missing and extra:
-                info = info.copy().pick(names)
-            else:
-                ep.die(f"{path.name}: template channels differ from the data's")
-        c = c[:, [names.index(ch) for ch in info.ch_names]]
-    elif c.shape[1] != len(info.ch_names):
-        ep.die(f"{path.name}: {c.shape[1]} template channels, {len(info.ch_names)} in the data (order must match)")
-    else:
-        print(
-            f"WARNING: {path.name} has no ch_names; its columns are assumed to follow the data's channel order "
-            f"({', '.join(info.ch_names[:4])}, …). Save ch_names with the templates to have them matched by name."
-        )
+    if names is None:
+        if explicit_ch_names is not None:
+            names = list(explicit_ch_names)
+        else:
+            ep.die(
+                f"{path.name}: template file has no 'ch_names' array; save 'ch_names' in the .npz file "
+                f"or pass explicit 'template_ch_names' in the spec instead of assuming channel order"
+            )
+    if len(names) != c.shape[1]:
+        ep.die(f"{path.name}: {len(names)} channel names for {c.shape[1]} template columns")
+    if sorted(names) != sorted(info.ch_names):
+        missing = sorted(set(names) - set(info.ch_names))
+        extra = sorted(set(info.ch_names) - set(names))
+        if allow_subset and not missing and extra:
+            info = info.copy().pick(names)
+        else:
+            ep.die(f"{path.name}: template channels differ from the data's")
+    c = c[:, [names.index(ch) for ch in info.ch_names]]
     c = c - c.mean(1, keepdims=True)
     norm = np.linalg.norm(c, axis=1, keepdims=True)
     if not np.isfinite(c).all() or not (norm > 1e-12).all():
@@ -284,8 +310,85 @@ def load_template_matrix(path, k, info, key=None, allow_subset=False):
 def load_templates(spec, k, info):
     """K × channels, average-referenced and unit-norm, columns in the data's channel order."""
     path = Path(str(spec["templates"]).format(k=k))
-    c, p, _ = load_template_matrix(path, k, info)
+    c, p, _ = load_template_matrix(path, k, info, explicit_ch_names=spec.get("template_ch_names"))
     return c, p
+
+
+def load_external_labels(spec, cells, ms, w, k, data, meta):
+    """Load externally computed microstate label sequences from an .npz file and validate alignment."""
+    lpath = Path(spec["labels"])
+    if not lpath.exists():
+        ep.die(f"external labels file not found: {lpath}")
+    if lpath.suffix != ".npz":
+        ep.die(f"external labels file must be .npz: {lpath.name}")
+    target_ms = ms[w]
+    n_samples = int(w.sum())
+    with np.load(lpath, allow_pickle=False) as z:
+        keys = set(z.files)
+        if "times_ms" in keys:
+            t_ext = np.asarray(z["times_ms"], dtype=float)
+        elif "times" in keys:
+            t_ext = np.asarray(z["times"], dtype=float) * 1000.0
+        else:
+            ep.die(f"{lpath.name}: external labels .npz must include 'times_ms' matching the active window")
+        if t_ext.ndim != 1 or len(t_ext) != n_samples or not np.allclose(t_ext, target_ms, atol=1e-3):
+            ep.die(
+                f"{lpath.name}: external labels times_ms (len={len(t_ext)}) does not match active window_ms "
+                f"sample grid (len={n_samples}, [{target_ms[0]:.1f}, {target_ms[-1]:.1f}] ms)"
+            )
+        # Map cell display name -> candidate lookup keys in the .npz
+        cond_to_display = spec["conditions"]
+        display_to_cond = {v: ck for ck, v in cond_to_display.items()}
+        aliases = _group_names(spec, list(data), meta.get("groups_all")) if spec.get("per_group") else {}
+        alias_to_grp = {v: g for g, v in aliases.items()}
+
+        out_labels = {}
+        for cell_name in cells:
+            candidates = [cell_name]
+            if cell_name in display_to_cond:
+                candidates.append(display_to_cond[cell_name])
+            if " · " in cell_name:
+                c_disp, g_disp = cell_name.split(" · ", 1)
+                ck = display_to_cond.get(c_disp, c_disp)
+                gk = alias_to_grp.get(g_disp, g_disp)
+                candidates.extend([f"{ck}/{gk}", f"{ck}_{gk}", f"{c_disp}/{g_disp}", f"{c_disp}_{g_disp}"])
+            if len(cells) == 1:
+                candidates.append("labels")
+            found_arr = None
+            for cand in candidates:
+                if cand in keys:
+                    found_arr = np.asarray(z[cand])
+                    break
+            if found_arr is None:
+                ep.die(
+                    f"{lpath.name}: missing external label array for cell '{cell_name}' "
+                    f"(checked keys: {candidates}; available: {sorted(keys - {'times_ms', 'times'})})"
+                )
+            if found_arr.ndim != 1 or len(found_arr) != n_samples:
+                ep.die(
+                    f"{lpath.name}: label array for '{cell_name}' has shape {found_arr.shape}, expected ({n_samples},)"
+                )
+            if not np.issubdtype(found_arr.dtype, np.integer):
+                if (
+                    np.issubdtype(found_arr.dtype, np.floating)
+                    and np.all(np.isfinite(found_arr))
+                    and np.all(found_arr == np.floor(found_arr))
+                ):
+                    found_arr = found_arr.astype(int)
+                else:
+                    ep.die(
+                        f"{lpath.name}: label array for '{cell_name}' must contain integer state indices in 0..{k - 1}"
+                    )
+            else:
+                found_arr = found_arr.astype(int)
+            if int(found_arr.min()) < 0 or int(found_arr.max()) >= k:
+                ep.die(
+                    f"{lpath.name}: label array for '{cell_name}' has out-of-range state index "
+                    f"(min={int(found_arr.min())}, max={int(found_arr.max())}); expected 0..{k - 1}"
+                )
+            out_labels[cell_name] = found_arr
+    lmd5 = hashlib.md5(lpath.read_bytes()).hexdigest()
+    return out_labels, lpath, lmd5
 
 
 def state_identity(spec, k, spans=None):
@@ -469,17 +572,28 @@ def plot_states(spec, data, info, meta, ms, sphere):
     if len(cells) != want:  # every requested condition (× group) is one row, never merged
         ep.die(f"{len(cells)} rows for {want} requested conditions (× groups); row names must be unique")
     sens = spec.get("polarity", "sensitive") == "sensitive"
-    labels = {
-        c: segment(
-            x[:, w],
-            centers,
-            info["sfreq"],
-            spec.get("min_segment_ms", 30),
-            sens,
-            shortest_first=spec.get("segment_merge") == "shortest_first",
+    external_meta = None
+    if spec.get("labels"):
+        labels, lpath, lmd5 = load_external_labels(spec, cells, ms, w, k, data, meta)
+        external_meta = dict(
+            label_mode="external",
+            labels_file=str(lpath),
+            labels_md5=lmd5,
+            **({"labels_source": spec["labels_source"]} if spec.get("labels_source") else {}),
         )
-        for c, (x, _) in cells.items()
-    }
+    else:
+        labels = {
+            c: segment(
+                x[:, w],
+                centers,
+                info["sfreq"],
+                spec.get("min_segment_ms", 30),
+                sens,
+                shortest_first=spec.get("segment_merge") == "shortest_first",
+            )
+            for c, (x, _) in cells.items()
+        }
+        external_meta = dict(label_mode="grand_average_backfit")
     lows = {
         c: low_gfp(x, ms, w) if spec.get("hatch") else np.zeros(w.sum(), bool)  # rule MS3: opt-in
         for c, (x, _) in cells.items()
@@ -698,6 +812,7 @@ def plot_states(spec, data, info, meta, ms, sphere):
         + ("_by-group" if spec.get("per_group") else "")
     )  # rule O3
     extra = dict(
+        **external_meta,
         state_names=identity["names"],
         state_identity_source=identity["source"],
         state_colors=col,
@@ -868,13 +983,21 @@ def caption(spec, meta, out, paths, facts):
         L.append(
             f"- Flat channels kept (spec flat_channels, e.g. the reference electrode): {', '.join(spec['flat_channels'])}"
         )
-    L.append(
-        f"- Segmentation: each sample of the grand average (average reference, unit norm) gets the template with the "
-        f"highest {'signed' if spec.get('polarity', 'sensitive') == 'sensitive' else 'absolute'} spatial correlation; "
-        f"runs shorter than {spec.get('min_segment_ms', 30)} ms take the better-fitting neighbour; window "
-        f"{spec.get('window_ms', [0, 800])} ms"
-        + (f", time-locked to {spec['time_locked_to']}" if spec.get("time_locked_to") else "")
-    )
+    if facts.get("label_mode") == "external":
+        L.append(
+            f"- Segmentation: external microstate label sequences from {Path(facts['labels_file']).name}"
+            + (f" ({facts['labels_source']})" if facts.get("labels_source") else "")
+            + f"; md5 {facts['labels_md5']}; window {spec.get('window_ms', [0, 800])} ms"
+            + (f", time-locked to {spec['time_locked_to']}" if spec.get("time_locked_to") else "")
+        )
+    else:
+        L.append(
+            f"- Segmentation: each sample of the grand average (average reference, unit norm) gets the template with the "
+            f"highest {'signed' if spec.get('polarity', 'sensitive') == 'sensitive' else 'absolute'} spatial correlation; "
+            f"runs shorter than {spec.get('min_segment_ms', 30)} ms take the better-fitting neighbour; window "
+            f"{spec.get('window_ms', [0, 800])} ms"
+            + (f", time-locked to {spec['time_locked_to']}" if spec.get("time_locked_to") else "")
+        )
     if "segmentation" in facts:
         L.append("- State segmentation: " + facts["segmentation"])
     if "spans" in facts and "butterfly" in spec.get("blocks", ["topo", "butterfly", "ribbon"]):
@@ -933,13 +1056,19 @@ def caption(spec, meta, out, paths, facts):
     Path(f"{out}_caption.md").write_text("\n".join(L) + "\n", encoding="utf8")
 
 
-def template_meta(path):
+def template_meta(path, explicit_ch_names=None):
     """Rule MS1 provenance: content digest of a template file and how its channels were matched."""
     named = path.suffix == ".npz" and "ch_names" in np.load(path, allow_pickle=False)
+    if named:
+        order_desc = "by name (ch_names in the file)"
+    elif explicit_ch_names is not None:
+        order_desc = "by name (explicit template_ch_names in spec)"
+    else:
+        order_desc = "by name"
     return dict(
         file=str(path),
         md5=hashlib.md5(path.read_bytes()).hexdigest(),
-        channel_order="by name (ch_names in the file)" if named else "assumed = data channel order (no ch_names)",
+        channel_order=order_desc,
     )
 
 
@@ -1034,7 +1163,12 @@ def plot_compare(spec, info, sphere):
 
     # Load reference row first to lock exact channel subset
     ref_raw, ref_path, info = load_template_matrix(
-        rows_spec[ref_idx]["templates"], k, info, key=rows_spec[ref_idx].get("key"), allow_subset=True
+        rows_spec[ref_idx]["templates"],
+        k,
+        info,
+        key=rows_spec[ref_idx].get("key"),
+        allow_subset=True,
+        explicit_ch_names=rows_spec[ref_idx].get("template_ch_names") or spec.get("template_ch_names"),
     )
     sphere = ep.common_sphere(info)
     loaded = []
@@ -1044,7 +1178,14 @@ def plot_compare(spec, info, sphere):
         if idx == ref_idx:
             mat, p = ref_raw, ref_path
         else:
-            mat, p, _ = load_template_matrix(r["templates"], k, info, key=r.get("key"), allow_subset=False)
+            mat, p, _ = load_template_matrix(
+                r["templates"],
+                k,
+                info,
+                key=r.get("key"),
+                allow_subset=False,
+                explicit_ch_names=r.get("template_ch_names") or spec.get("template_ch_names"),
+            )
         if p not in seen_paths:
             seen_paths.add(p)
             paths.append(p)
@@ -1243,82 +1384,100 @@ def caption_compare(spec, meta, out, paths, facts):
 
 def plot(spec):
     check(spec)
-    spec, slide = ep.slide_setup(spec, SLIDE_MIN_PT)
-    plt.rcParams.update(ep.STYLE)
-    if spec.get("style") == "legacy":
-        plt.rcParams["font.sans-serif"] = ["Arial", "Helvetica", "DejaVu Sans"]
-    else:
-        from brainplot._house import register_bundled_fonts
+    ep.provenance.use_digest_index(ep.out_root(spec) / ".cache")
+    try:
+        spec, slide = ep.slide_setup(spec, SLIDE_MIN_PT)
+        plt.rcParams.update(ep.STYLE)
+        if spec.get("style") == "legacy":
+            plt.rcParams["font.sans-serif"] = ["Arial", "Helvetica", "DejaVu Sans"]
+        else:
+            from brainplot._house import register_bundled_fonts
 
-        register_bundled_fonts()
-    fig_type = spec.get("figure", "states")
-    if fig_type == "compare":
-        info, meta = load_info_only(spec["data"])
-        meta["provenance_inputs"].update(ep.input_proof(spec))
-        meta["provenance_inputs"].update(
-            ep.provenance.capture([Path(__file__), *(Path(row["templates"]) for row in spec["rows"])])
-        )
-        sphere = ep.common_sphere(info)
-        fig, stem, paths, facts = plot_compare(spec, info, sphere)
-    else:
-        data, times, info, meta = ep.load(spec)
-        ks = spec["k"] if isinstance(spec["k"], list) else [spec["k"]]
-        template_paths = [Path(str(spec["templates"]).format(k=k)) for k in ks]
-        meta["provenance_inputs"].update(ep.provenance.capture([Path(__file__), *template_paths]))
-        ms = times * 1000
-        sphere = ep.common_sphere(info)
-        draw = plot_states if fig_type == "states" else plot_by_k
-        fig, stem, paths, facts = draw(spec, data, info, meta, ms, sphere)
-    out = ep.versioned(ep.out_root(spec) / "microstate", stem)  # rules O1–O3
-    facts["layout_issues"] = ep.report_layout(fig, out.name)  # rule QA 1, in code
-    ep.save_figure(fig, out, slide)  # rule T5
-    facts["slide"] = slide
-    plt.close(fig)
-    facts["templates_meta"] = [template_meta(p) for p in paths]
-    if fig_type == "compare":
-        caption_compare(spec, meta, out, paths, facts)
-    else:
-        if "spans" in facts:  # states figure: the ribbon is drawn here, not read from the analysis
-            facts["segmentation"] = (
-                f"back-fit of the templates to the drawn grand average by microstate_plot.py, "
-                f"min_segment_ms = {spec.get('min_segment_ms', 30)}; not the analysis's own labels"
+            register_bundled_fonts()
+        fig_type = spec.get("figure", "states")
+        if fig_type == "compare":
+            info, meta = load_info_only(spec["data"])
+            meta["provenance_inputs"].update(ep.input_proof(spec))
+            meta["provenance_inputs"].update(
+                ep.provenance.capture([Path(__file__), *(Path(row["templates"]) for row in spec["rows"])])
             )
-        caption(spec, meta, out, paths, facts)
-    Path(f"{out}_run.json").write_text(
-        json.dumps(
-            dict(
-                spec=spec,
-                templates=[str(p) for p in paths],
-                **facts,
-                inputs=meta["inputs"],
-                ids=meta["ids"],
-                nave=meta["nave"],
-                contract=meta["contract"],
-                code_md5={f.name: hashlib.md5(f.read_bytes()).hexdigest() for f in (Path(__file__), Path(ep.__file__))},
-                time_semantics="labels_ms: centres of each run's first and last sample; spans (and every drawn boundary): "
-                "half-way between samples (rule MS2)",
-                size_mm=list(fig.get_size_inches() / MM),
-                versions=dict(mne=mne.__version__, matplotlib=matplotlib.__version__),
-                qa="PENDING: the agent records the visual QA result here after checking the PNG",
+            sphere = ep.common_sphere(info)
+            fig, stem, paths, facts = plot_compare(spec, info, sphere)
+        else:
+            data, times, info, meta = ep.load(spec)
+            ks = spec["k"] if isinstance(spec["k"], list) else [spec["k"]]
+            template_paths = [Path(str(spec["templates"]).format(k=k)) for k in ks]
+            extra_inputs = [Path(__file__), *template_paths]
+            if spec.get("labels"):
+                extra_inputs.append(Path(spec["labels"]))
+            meta["provenance_inputs"].update(ep.provenance.capture(extra_inputs))
+            ms = times * 1000
+            sphere = ep.common_sphere(info)
+            draw = plot_states if fig_type == "states" else plot_by_k
+            fig, stem, paths, facts = draw(spec, data, info, meta, ms, sphere)
+        out = ep.versioned(ep.out_root(spec) / "microstate", stem)  # rules O1–O3
+        facts["layout_issues"] = ep.report_layout(fig, out.name)  # rule QA 1, in code
+        written = ep.save_figure(fig, out, slide, formats=spec.get("formats"), style=spec.get("style"))  # rule T5
+        facts["slide"] = slide
+        plt.close(fig)
+        facts["templates_meta"] = [template_meta(p, explicit_ch_names=spec.get("template_ch_names")) for p in paths]
+        if fig_type == "compare":
+            caption_compare(spec, meta, out, paths, facts)
+        else:
+            if "spans" in facts:
+                if facts.get("label_mode") == "external":
+                    facts["segmentation"] = (
+                        f"external microstate labels from {Path(facts['labels_file']).name}"
+                        + (f" ({facts['labels_source']})" if facts.get("labels_source") else "")
+                        + " (not re-segmented or merged by microstate_plot.py)"
+                    )
+                else:
+                    facts["segmentation"] = (
+                        f"back-fit of the templates to the drawn grand average by microstate_plot.py, "
+                        f"min_segment_ms = {spec.get('min_segment_ms', 30)}; not the analysis's own labels"
+                    )
+            caption(spec, meta, out, paths, facts)
+        Path(f"{out}_run.json").write_text(
+            json.dumps(
+                dict(
+                    spec=spec,
+                    templates=[str(p) for p in paths],
+                    **facts,
+                    inputs=meta["inputs"],
+                    ids=meta["ids"],
+                    nave=meta["nave"],
+                    contract=meta["contract"],
+                    code_md5={
+                        f.name: hashlib.md5(f.read_bytes()).hexdigest() for f in (Path(__file__), Path(ep.__file__))
+                    },
+                    time_semantics="labels_ms: centres of each run's first and last sample; spans (and every drawn boundary): "
+                    "half-way between samples (rule MS2)",
+                    size_mm=list(fig.get_size_inches() / MM),
+                    versions=dict(mne=mne.__version__, matplotlib=matplotlib.__version__),
+                    qa="PENDING: the agent records the visual QA result here after checking the PNG",
+                ),
+                indent=1,
+                ensure_ascii=False,
+                default=float,
+                allow_nan=False,
             ),
-            indent=1,
-            ensure_ascii=False,
-            default=float,
-            allow_nan=False,
-        ),
-        encoding="utf8",
-    )  # strict JSON
-    if meta.get("provenance_inputs"):
-        ep.provenance.seal(out, meta["provenance_inputs"])
-    ep.archive(out)  # rule O2: older versions move only now that this one is complete
-    print("wrote", f"{out}.png/.svg")
-    return out
+            encoding="utf8",
+        )  # strict JSON
+        if meta.get("provenance_inputs"):
+            ep.provenance.seal(out, meta["provenance_inputs"], formats=list(written.keys()))
+        ep.archive(out)  # rule O2: older versions move only now that this one is complete
+        print("wrote", f"{out}." + "/.".join(written.keys()))
+        return out
+    finally:
+        ep.provenance.flush_digest_index()
 
 
 def read_microstate_spec(path):
-    """Like ep.read_spec, plus resolves relative 'templates' paths inside compare 'rows'."""
+    """Like ep.read_spec, plus resolves relative 'templates' in compare 'rows' and relative 'labels'."""
     p = Path(path)
     spec = ep.read_spec(p)
+    if isinstance(spec.get("labels"), str) and not Path(spec["labels"]).is_absolute():
+        spec["labels"] = str((p.parent / spec["labels"]).resolve())
     if isinstance(spec.get("rows"), list):
         for r in spec["rows"]:
             if isinstance(r, dict) and isinstance(r.get("templates"), str) and not Path(r["templates"]).is_absolute():
@@ -1328,6 +1487,10 @@ def read_microstate_spec(path):
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    if sys.argv[1] != "plot":
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print("usage: python microstate_plot.py plot <spec.json>")
+        sys.exit(0 if args else 2)
+    if len(args) != 2 or args[0] != "plot":
         ep.die("usage: python microstate_plot.py plot <spec.json>")
-    plot(read_microstate_spec(sys.argv[2]))
+    plot(read_microstate_spec(args[1]))

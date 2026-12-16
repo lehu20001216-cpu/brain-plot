@@ -133,11 +133,14 @@ with tempfile.TemporaryDirectory() as d:
                 evoked(cond, 10 * i + len(g) + ord(cond)).save(
                     root / "ev" / cond / g / f"{g}s{i}_{cond}-ave.fif", verbose="error"
                 )
-    np.savez(root / "k03.npz", centers=T * 3.0)  # scaled: templates are re-normalised
-    np.savez(root / "k02.npz", centers=T[[2, 1]])
+    np.savez(root / "k03.npz", centers=T * 3.0)  # scaled: templates without ch_names
+    np.savez(root / "k02.npz", centers=T[[2, 1]], ch_names=np.array(CH))
+
+    # 0f. Wave 2 strict ch_names: anonymous templates without ch_names fail closed unless template_ch_names is given
+    fails(spec(root), "has no 'ch_names'")
 
     # 1. segmentation recovers the planted windows (one sample = 4 ms), merges the 12-ms blip, numbers by latency
-    out = msp.plot(spec(root, hatch=True))
+    out = msp.plot(spec(root, hatch=True, template_ch_names=CH))
     run = json.loads(Path(f"{out}_run.json").read_text(encoding="utf8"))
     assert out.name == "topo-butterfly-ribbon_K3_A-B_v01" and out.parent.name == "microstate"
     assert run["order_by_display"] == [1, 0, 2], run["order_by_display"]  # T1 first, then T0, then T2
@@ -162,12 +165,12 @@ with tempfile.TemporaryDirectory() as d:
     assert "thick line = GFP" in cap
     # spec "order" replaces the latency order; a non-permutation is refused
     n_saved = len(SAVED)
-    o2 = msp.plot(spec(root, order=[2, 0, 1], conditions={"A": "Go"}))
+    o2 = msp.plot(spec(root, order=[2, 0, 1], conditions={"A": "Go"}, template_ch_names=CH))
     assert json.loads(Path(f"{o2}_run.json").read_text(encoding="utf8"))["order_by_display"] == [2, 0, 1]
     del SAVED[n_saved:]  # later checks use the first figure
-    fails(spec(root, order=[0, 0, 1], conditions={"A": "Go"}), "permutation")
+    fails(spec(root, order=[0, 0, 1], conditions={"A": "Go"}, template_ch_names=CH), "permutation")
     # rule O3 in the split layout: one figure per group is named _grp-<G>, so the groups never archive each other
-    g1, g2 = (msp.plot(spec(root, groups=[g])) for g in ("G1", "G2"))
+    g1, g2 = (msp.plot(spec(root, groups=[g], template_ch_names=CH)) for g in ("G1", "G2"))
     assert (g1.name, g2.name) == (
         "topo-butterfly-ribbon_K3_A-B_grp-G1_v01",
         "topo-butterfly-ribbon_K3_A-B_grp-G2_v01",
@@ -186,11 +189,12 @@ with tempfile.TemporaryDirectory() as d:
     assert np.allclose(run["spans"]["Go"]["S2"], [298, 498], atol=1e-3), run["spans"][
         "Go"
     ]  # planted 300–496 ms, samples every 4 ms
-    # templates without ch_names: warned, stated in the caption, content digest recorded; strict JSON
+    # templates without ch_names using explicit template_ch_names: recorded in templates_meta; strict JSON
     assert (
-        run["templates_meta"][0]["channel_order"].startswith("assumed") and len(run["templates_meta"][0]["md5"]) == 32
+        run["templates_meta"][0]["channel_order"].startswith("by name (explicit")
+        and len(run["templates_meta"][0]["md5"]) == 32
     )
-    assert "no channel names stored" in cap and set(run["code_md5"]) == {"microstate_plot.py", "erp_plot.py"}
+    assert set(run["code_md5"]) == {"microstate_plot.py", "erp_plot.py"}
     assert "Infinity" not in Path(f"{out}_run.json").read_text(encoding="utf8")
 
     # 2. templates named by channel are aligned by name; the result is identical
@@ -301,15 +305,15 @@ with tempfile.TemporaryDirectory() as d:
 
     # 4. errors stop the script
     fails(spec(root, figure="by-K", k=[2, 3], window_ms=[0, 1000]), "must lie inside the data")  # round 6
-    np.savez(root / "k05.npz", centers=np.zeros((5, len(CH))))
+    np.savez(root / "k05.npz", centers=np.zeros((5, len(CH))), ch_names=np.array(CH))
     fails(spec(root, k=5), "non-flat")  # round 6: degenerate templates
     fails(spec(root, k=[3]), "one integer")
     fails(spec(root, blocks=["topo"]), "'butterfly' and/or 'gfp'")
     fails(spec(root, colour="x"), "unsupported microstate keys")
-    np.savez(root / "k04.npz", centers=T[:, :10])
+    np.savez(root / "k04.npz", centers=T[:, :10], ch_names=np.array(CH[:10]))
     fails(spec(root, k=4), "expected 4 templates")
-    np.savez(root / "k04.npz", centers=np.r_[T, T[:1]][:, :10])
-    fails(spec(root, k=4), "order must match")
+    np.savez(root / "k04.npz", centers=np.r_[T, T[:1]][:, :10], ch_names=np.array(CH[:10]))
+    fails(spec(root, k=4), "template channels differ")
     import shutil
 
     shutil.copy(root / "ev" / "A" / "G1" / "G1s0_A-ave.fif", root / "ev" / "A" / "G1" / "G1s0_copy-ave.fif")
@@ -325,7 +329,7 @@ with tempfile.TemporaryDirectory() as d:  # no pre-stimulus samples: low GFP can
     for cond in "AB":
         (root / "ev" / cond / "G").mkdir(parents=True)
         evoked(cond, 1, tmin=0.0).save(root / "ev" / cond / "G" / f"s1_{cond}-ave.fif", verbose="error")
-    np.savez(root / "k03.npz", centers=T)
+    np.savez(root / "k03.npz", centers=T, ch_names=np.array(CH))
     fails(spec(root, hatch=True), "no pre-stimulus samples")
     s = spec(root)
     s.pop("templates_source")

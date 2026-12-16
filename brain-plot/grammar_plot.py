@@ -10,8 +10,6 @@ CLI:
 
 from __future__ import annotations
 
-import json
-import sys
 from pathlib import Path
 
 import matplotlib
@@ -25,8 +23,8 @@ from scipy.cluster.hierarchy import leaves_list, linkage
 from scipy.optimize import curve_fit
 
 from brain_adapters import load_any_table
-from brain_qa import evaluate_figure
-from brain_style import IdentityRegistry, MM, PALETTES, get_preset, rc_params
+from brain_style import IdentityRegistry, PALETTES
+from standalone_runner import resolve_path, run_standalone_cli, run_standalone_plot
 
 PALETTE = PALETTES["psy_eeg"]
 
@@ -651,52 +649,34 @@ def draw_grammar_panel(
 
 def plot_grammar(spec: dict, base_dir: Path | None = None) -> dict:
     """Standalone CLI entry point for grammar_plot.py."""
-    preset = spec.get("preset", "brain-paper")
-    p_cfg = get_preset(preset)
-    w_mm = float(spec.get("width_mm", p_cfg.get("double_col_mm", p_cfg["width_mm"])))
-    h_mm = float(spec.get("height_mm", 95.0))
-    data_path = Path(spec["data"])
-    if base_dir and not data_path.is_absolute():
-        data_path = (base_dir / data_path).resolve()
-
+    data_path = resolve_path(spec["data"], base_dir=base_dir)
     df, prov = load_any_table(
         data_path,
         sheet=spec.get("sheet"),
         query=spec.get("query"),
         mapping=spec.get("mapping"),
     )
-    out_stem = Path(spec["out"])
-    if base_dir and not out_stem.is_absolute():
-        out_stem = (base_dir / out_stem).resolve()
-    out_stem.parent.mkdir(parents=True, exist_ok=True)
-    png_path = out_stem.with_suffix(".png")
-    svg_path = out_stem.with_suffix(".svg")
-    reg = IdentityRegistry.for_preset(preset, palette_name=spec.get("palette"))
 
-    with plt.rc_context(rc_params(preset)):
-        fig = plt.figure(figsize=(w_mm * MM, h_mm * MM), dpi=p_cfg["dpi"], layout="constrained")
-        gs = fig.add_gridspec(1, 1)
-        ax0 = draw_grammar_panel(fig, gs[0, 0], df, spec, registry=reg)
+    def _render(fig, slot, preset, _p_cfg):
+        reg = IdentityRegistry.for_preset(preset, palette_name=spec.get("palette"))
+        ax0 = draw_grammar_panel(fig, slot, df, spec, registry=reg)
         apply_panel_overlays(
             ax0,
             spec,
             include_structural=not getattr(ax0, "_brainplot_structural_overlays_applied", False),
             include_annotations=True,
         )
-        fig.savefig(png_path, dpi=p_cfg["dpi"])
-        fig.savefig(svg_path)
-        qa = evaluate_figure(fig, spec=spec, preset_name=preset, png_path=png_path, svg_path=svg_path)
-        plt.close(fig)
+        return prov
 
-    rec = {"outputs": {"png": str(png_path), "svg": str(svg_path)}, "provenance": prov, "qa": qa, "spec": spec}
-    Path(f"{out_stem}_run.json").write_text(json.dumps(rec, indent=2, ensure_ascii=False), encoding="utf8")
-    return rec
+    return run_standalone_plot(
+        spec,
+        base_dir=base_dir,
+        default_width_key="width_mm",
+        default_height_mm=95.0,
+        layout="constrained",
+        render_fn=_render,
+    )
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 3 or sys.argv[1] != "plot":
-        print("Usage: python grammar_plot.py plot <spec.json>", file=sys.stderr)
-        raise SystemExit(2)
-    sp = Path(sys.argv[2])
-    out = plot_grammar(json.loads(sp.read_text(encoding="utf8")), base_dir=sp.parent)
-    print(f"wrote {out['outputs']['png']} (QA: {out['qa']['overall']})")
+    raise SystemExit(run_standalone_cli("grammar_plot.py", plot_grammar))

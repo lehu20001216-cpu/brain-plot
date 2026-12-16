@@ -44,35 +44,34 @@ from, per panel) and `_run.json` (spec, subject IDs, sample bounds, versions —
 
 **It only draws.** No statistics (cluster figures read a saved run; no test, threshold or p-value is computed),
 preprocessing or microstate clustering. Not supported
-(the script stops): difference waves, lateralised components (N2pc, LRP), CSD, significance marks, more than 7
-overlaid lines.
+(the script stops): lateralised components (N2pc, LRP), CSD, more than 7 overlaid lines.
 
 ## Install
 
 Requires Python ≥ 3.10. On Windows with conda, use the same environment for
-installation and your notebook kernel. Git must be installed and signed in to
-a GitHub account that has access to this private repository.
+installation and your notebook kernel.
 
 ```powershell
 conda create -n brainplot python=3.12
 conda activate brainplot
-python -m pip install git+https://github.com/kyrieove/brain-plot
+python -m pip install git+https://github.com/lehu20001216-cpu/brain-plot
 ```
 
 For editable development instead:
 
 ```sh
-git clone https://github.com/kyrieove/brain-plot.git
+git clone https://github.com/lehu20001216-cpu/brain-plot.git
 cd brain-plot
 python -m pip install -e .
 ```
+
+After installation, the unified `brainplot` CLI is available (`brainplot --help`, `brainplot check-env`, `brainplot erp <spec.json>`, `brainplot psd <spec.json>`, `brainplot mvpa <spec.json>`, `brainplot plot <spec.json>`).
 
 For the regression suite and headless 3D setup, see [Testing](docs/testing.md).
 
 Source maps also need `pyvista` (3D rendering) and the fsaverage template (`mne.datasets.fetch_fsaverage()`).
 
-Check the environment (works even before MNE is installed): `python brain-plot/check_env.py` → versions, fonts, "OK".
-Arial or Helvetica gives the intended typography; without them matplotlib falls back to DejaVu Sans.
+Check the environment (works even before MNE is installed): `brainplot check-env` or `python brain-plot/check_env.py` → versions, bundled Arimo / system fonts, "OK".
 
 To use it as a Claude Code skill, make the `brain-plot/` folder available under `~/.claude/skills/`:
 

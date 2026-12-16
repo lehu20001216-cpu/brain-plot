@@ -51,25 +51,106 @@ def common_sphere(info):
     return [0.0, 0.0, 0.0, max(0.095, float(np.linalg.norm(pos, axis=1).max()) * 1.01)]
 
 
-def interp_peak(vec, info, sphere, image_interp=None):
-    """Largest |value| of the interpolated topomap image; cubic interpolation can overshoot the sensor values."""
-    from matplotlib.figure import Figure
-    from mne.viz import plot_topomap
+class TopomapGridInterpolator:
+    """Reusable figure-free 2D topomap grid interpolator for a fixed (info, sphere, extrapolate, image_interp, res)."""
 
-    ax = Figure().subplots()
-    im, _ = plot_topomap(
-        vec,
+    def __init__(
+        self,
         info,
-        axes=ax,
-        show=False,
-        contours=0,
-        sensors=False,
-        extrapolate=TOPO["extrapolate"],
-        image_interp=image_interp or TOPO["image_interp"],
-        sphere=sphere,
+        sphere,
+        image_interp: str | None = None,
+        *,
+        extrapolate: str | None = None,
+        res: int = 64,
+        border: str = "mean",
+    ):
+        self.info = info
+        self.sphere = sphere
+        self.extrapolate = extrapolate or TOPO["extrapolate"]
+        self.image_interp = image_interp or TOPO["image_interp"]
+        self.res = int(res)
+        self.border = border
+        self._fallback = False
+        self.extent = None
+        self.Xi = None
+        self.Yi = None
+        self._interp = None
+        self._pos = None
+        self._outlines = None
+        try:
+            from mne.viz.topomap import _get_pos_outlines, _setup_interp
+
+            pos, outlines = _get_pos_outlines(info, None, sphere)
+            extent, Xi, Yi, interp = _setup_interp(pos, self.res, self.image_interp, self.extrapolate, outlines, border)
+            interp.set_locations(Xi, Yi)
+            self._pos = pos
+            self._outlines = outlines
+            self.extent = tuple(float(x) for x in extent)
+            self.Xi = Xi
+            self.Yi = Yi
+            self._interp = interp
+        except Exception:
+            self._fallback = True
+
+    def evaluate(self, vec) -> tuple[np.ma.MaskedArray, tuple[float, float, float, float], np.ndarray, np.ndarray]:
+        """Return (masked_grid, extent, Xi, Yi) matching mne.viz.plot_topomap without allocating a Figure."""
+        if not self._fallback and self._interp is not None:
+            data = np.asarray(vec, dtype=float)
+            Zi = self._interp.set_values(data)()
+            grid = np.ma.masked_invalid(np.asarray(Zi, dtype=float))
+            return grid, self.extent, self.Xi, self.Yi
+        # Automatic fallback to mne.viz.plot_topomap if private MNE internals are unavailable
+        from matplotlib.figure import Figure
+        from mne.viz import plot_topomap
+
+        ax = Figure().subplots()
+        im, _ = plot_topomap(
+            vec,
+            self.info,
+            axes=ax,
+            show=False,
+            contours=0,
+            sensors=False,
+            extrapolate=self.extrapolate,
+            image_interp=self.image_interp,
+            sphere=self.sphere,
+            res=self.res,
+            border=self.border,
+        )
+        grid = np.ma.masked_invalid(np.ma.array(im.get_array(), dtype=float))
+        extent = tuple(float(x) for x in im.get_extent())
+        xi = np.linspace(extent[0], extent[1], grid.shape[1])
+        yi = np.linspace(extent[2], extent[3], grid.shape[0])
+        Xi, Yi = np.meshgrid(xi, yi)
+        self.extent = extent
+        self.Xi, self.Yi = Xi, Yi
+        return grid, extent, Xi, Yi
+
+    def grid(self, vec):
+        grid, extent, Xi, Yi = self.evaluate(vec)
+        return grid, extent, (Xi, Yi)
+
+    def peak(self, vec) -> float:
+        grid, _, _, _ = self.evaluate(vec)
+        return float(np.ma.abs(grid).max()) if np.ma.count(grid) else 0.0
+
+
+def topomap_grid(vec, info, sphere, *, extrapolate=None, image_interp=None, res: int = 64, interpolator=None):
+    """Compute clipped (grid, extent, Xi, Yi) for a scalp topomap without creating a Matplotlib Figure."""
+    interp = interpolator or TopomapGridInterpolator(
+        info,
+        sphere,
+        extrapolate=extrapolate,
+        image_interp=image_interp,
+        res=res,
     )
-    a = im.get_array()
-    return float(np.ma.abs(a).max()) if np.ma.count(a) else 0.0
+    return interp.evaluate(vec)
+
+
+def interp_peak(vec, info, sphere, image_interp=None, *, interpolator=None):
+    """Largest |value| of the interpolated topomap image; cubic interpolation can overshoot the sensor values."""
+    interp = interpolator or TopomapGridInterpolator(info, sphere, image_interp=image_interp)
+    return interp.peak(vec)
 
 
 def runs(lab):
@@ -256,6 +337,10 @@ def to_info_order(maps: np.ndarray, ch_names, info) -> np.ndarray:
     return np.asarray(maps)[..., [ch_names.index(c) for c in info.ch_names]]
 
 
-def shared_vmax(maps, info, sphere) -> float:
+def shared_vmax(maps, info, sphere, image_interp=None, *, interpolator=None) -> float:
     """One symmetric colour limit for every map drawn together: the largest |value| of the interpolated images."""
-    return max(interp_peak(m, info, sphere) for m in maps)
+    maps_list = list(maps)
+    if not maps_list:
+        return 0.0
+    interp = interpolator or TopomapGridInterpolator(info, sphere, image_interp=image_interp)
+    return max(interp.peak(m) for m in maps_list)

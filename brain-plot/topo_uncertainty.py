@@ -12,6 +12,7 @@ Supports six encodings over subject-level window topomap matrices (n_subj, n_ch)
 from __future__ import annotations
 
 import math
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -21,8 +22,10 @@ from matplotlib.gridspec import GridSpec
 import numpy as np
 from scipy import stats as scipy_stats
 
+from brainplot._color import CVD, cielab_from_linear as _cielab_from_linear, srgb_to_linear as _srgb_to_linear
 from brainplot._house import ERP_CMAP, TOPO
 from brainplot._render.topomap import draw_topomap
+from brainplot._slide_helpers import TopomapGridInterpolator, shared_vmax, topomap_grid
 
 
 MM = 1.0 / 25.4
@@ -48,22 +51,14 @@ UNCERTAINTY_KEYS = {
     "k",
 }
 
-CVD = {
-    "deutan": np.array(
-        [
-            [0.367322, 0.860646, -0.227968],
-            [0.280085, 0.672501, 0.047413],
-            [-0.011820, 0.042940, 0.968881],
-        ]
-    ),
-    "protan": np.array(
-        [
-            [0.152286, 1.052583, -0.204868],
-            [0.114503, 0.786281, 0.099216],
-            [-0.003882, -0.048116, 1.051998],
-        ]
-    ),
-}
+
+def _resolve_vlim_uv(spec: dict) -> float | None:
+    if "vlim_uv" not in spec:
+        return None
+    raw = spec["vlim_uv"]
+    if _is_num(raw):
+        return float(raw)
+    return float(raw[1])
 
 
 def _is_int(val) -> bool:
@@ -282,11 +277,6 @@ def guard_nonnegative_field(field: np.ndarray, *, context: str = "uncertainty fi
 
 
 # ---------- Perceptual OKLab color space & 2D LUTs ----------
-def _srgb_to_linear(rgb: np.ndarray) -> np.ndarray:
-    c = np.asarray(rgb, dtype=float)
-    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
-
-
 def _linear_to_srgb(lin: np.ndarray) -> np.ndarray:
     c = np.clip(np.asarray(lin, dtype=float), 0.0, 1.0)
     return np.where(c <= 0.0031308, 12.92 * c, 1.055 * np.power(c, 1.0 / 2.4) - 0.055)
@@ -396,25 +386,8 @@ def build_bivariate_lut_grid(mode: str, bins: int) -> np.ndarray:
     return eval_bivariate_palette(gx, gy, mode)
 
 
-def _cielab_from_linear(lin: np.ndarray) -> np.ndarray:
-    m = np.array(
-        [
-            [0.4124, 0.3576, 0.1805],
-            [0.2126, 0.7152, 0.0722],
-            [0.0193, 0.1192, 0.9505],
-        ]
-    )
-    xyz = lin @ m.T
-    f = xyz / np.array([0.95047, 1.0, 1.08883])
-    f = np.where(f > 0.008856, np.cbrt(np.maximum(f, 0.0)), 7.787 * f + 16.0 / 116.0)
-    return np.stack(
-        [116.0 * f[..., 1] - 16.0, 500.0 * (f[..., 0] - f[..., 1]), 200.0 * (f[..., 1] - f[..., 2])], axis=-1
-    )
-
-
 def audit_2d_palette(rgb_grid: np.ndarray, support_mask: np.ndarray) -> dict:
     """Audit 2D LUT perceptual distinctness across normal, deuteranopia, and protanopia vision."""
-    bins_u, bins_v, _ = rgb_grid.shape
     lin_base = _srgb_to_linear(rgb_grid)
     out = {}
     for vision, mat in [("normal", np.eye(3)), ("deutan", CVD["deutan"]), ("protan", CVD["protan"])]:
@@ -444,27 +417,9 @@ def audit_2d_palette(rgb_grid: np.ndarray, support_mask: np.ndarray) -> dict:
 
 # ---------- MNE field extraction + bootstrap sampling ----------
 def _extract_topomap_grid(vec: np.ndarray, info, sphere, *, vlim=None, contours=0, cmap="RdBu_r"):
-    """Render onto a scratch figure to obtain MNE's exact clipped interpolated field and extent."""
-    fig = plt.figure(figsize=(1.5, 1.5))
-    ax = fig.add_axes([0, 0, 1, 1])
-    im, _ = draw_topomap(
-        vec,
-        info,
-        axes=ax,
-        show=False,
-        cmap=cmap,
-        vlim=vlim,
-        contours=contours,
-        sensors=False,
-        extrapolate=TOPO["extrapolate"],
-        image_interp=TOPO["image_interp"],
-        sphere=sphere,
-    )
-    arr = im.get_array().copy()
-    extent = tuple(float(x) for x in im.get_extent())
-    origin = im.origin
-    plt.close(fig)
-    return arr, extent, origin
+    """Compute MNE's exact clipped interpolated field and extent without creating a scratch Figure."""
+    grid, extent, Xi, Yi = topomap_grid(vec, info, sphere, image_interp=TOPO["image_interp"])
+    return grid, extent, (Xi, Yi)
 
 
 def bootstrap_whole_map_samples(
@@ -794,6 +749,40 @@ def _finalize_panel_labels(fig, gs, r_i, plabel, comp, W, H):
         )
 
 
+def _add_voltage_colorbar(fig, gs, last_im, v: float, *, max_h: float = 0.60, y_shift: float = 0.0):
+    cax = fig.add_subplot(gs[:, 3])
+    cp = cax.get_position()
+    h = min(max_h, cp.height)
+    cax.set_position([cp.x0, 0.5 - h / 2 + y_shift, cp.width, h])
+    cb = fig.colorbar(last_im, cax=cax)
+    _style_cb(cb, [-v, 0.0, v], [_fmt_num(-v), "0", _fmt_num(v)], "Voltage [µV]")
+    return cb
+
+
+def _summarize_se_guard(clamp_records: list[dict]) -> dict:
+    return dict(
+        clamped_any=any(c["clamped"] for c in clamp_records),
+        raw_min_uV=float(min(c["raw_min"] for c in clamp_records)),
+        n_clamped_pixels=int(sum(c["n_clamped_pixels"] for c in clamp_records)),
+    )
+
+
+def _panel_subgrid(
+    fig, gs, r_i: int, nrow_t: int, ncol_t: int, H: float, map_hspace_fn, *, wspace: float, floor: float
+):
+    cell_h_mm = gs[r_i, 1].get_position(fig).height * H
+    return gs[r_i, 1].subgridspec(nrow_t, ncol_t, wspace=wspace, hspace=map_hspace_fn(cell_h_mm, nrow_t, floor))
+
+
+def _run_peak_refit(build_fn, max_tries: int = 3):
+    for _ in range(max_tries):
+        fig, payload, retry = build_fn()
+        if not retry:
+            return fig, payload
+        plt.close(fig)
+    return fig, payload
+
+
 def _render_adjacent(
     spec,
     comp,
@@ -820,9 +809,28 @@ def _render_adjacent(
     avail_w = max(30.0, W - 27.0)
     nrow_t, ncol_t = topo_block_fn(m, n, W, H, cell_aspect=1.95, avail_w=avail_w, avail_h=avail_h)
 
-    v = v_init
+    interp = TopomapGridInterpolator(info, sphere, TOPO["image_interp"])
+    v_interp = shared_vmax(list(mean_topo.values()), info, sphere, TOPO["image_interp"], interpolator=interp)
+    explicit_vlim = _resolve_vlim_uv(spec)
+    if explicit_vlim is not None:
+        if v_interp > explicit_vlim + 1e-9:
+            sys.exit(
+                f"ERROR: {comp.get('name', 'topo')}: vlim_uv ±{explicit_vlim:g} µV clips interpolated "
+                f"topography peak {v_interp:.2f} µV; widen vlim_uv or omit it"
+            )
+        v = explicit_vlim
+    else:
+        v = max(v_init, v_interp)
     u_lo, u_hi = max(0.0, u_lo_init), max(1e-6, u_hi_init)
-    for _ in range(3):
+    for vec in unc_topo.values():
+        ug, _, _ = interp.grid(vec)
+        ug_c, _ = guard_nonnegative_field(ug, context="SE scalp interpolation", clamp=True)
+        if np.ma.count(ug_c):
+            u_lo = max(0.0, min(u_lo, float(ug_c.min())))
+            u_hi = max(u_lo + 1e-6, max(u_hi, float(ug_c.max())))
+
+    def _build():
+        nonlocal v, u_lo, u_hi
         fig, gs, _ = _setup_topo_figure(W, H, n, label_mm, 0.0, top_mm, bottom_mm)
         levels = np.linspace(-v, v, TOPO["contours"] + 1)
         peak_v = 0.0
@@ -831,8 +839,7 @@ def _render_adjacent(
         n_maps = 0
         last_im_v = last_im_u = None
         for r_i, (p, plabel) in enumerate(panels):
-            cell_h_mm = gs[r_i, 1].get_position(fig).height * H
-            sub = gs[r_i, 1].subgridspec(nrow_t, ncol_t, wspace=0.10, hspace=map_hspace_fn(cell_h_mm, nrow_t, 0.28))
+            sub = _panel_subgrid(fig, gs, r_i, nrow_t, ncol_t, H, map_hspace_fn, wspace=0.10, floor=0.28)
             for j, (l, lab) in enumerate(lines):
                 pair = sub[j // ncol_t, j % ncol_t].subgridspec(1, 2, wspace=0.06)
                 ax_v = fig.add_subplot(pair[0, 0])
@@ -861,13 +868,20 @@ def _render_adjacent(
                 )
             _finalize_panel_labels(fig, gs, r_i, plabel, comp, W, H)
 
-        if peak_v > v or peak_u_max > u_hi or peak_u_min < u_lo:
-            plt.close(fig)
+        retry = peak_v > v + 1e-9 or peak_u_max > u_hi + 1e-9 or peak_u_min < u_lo - 1e-9
+        if retry:
+            if explicit_vlim is not None and peak_v > v + 1e-9:
+                plt.close(fig)
+                sys.exit(
+                    f"ERROR: {comp.get('name', 'topo')}: vlim_uv ±{explicit_vlim:g} µV clips interpolated "
+                    f"topography peak {peak_v:.2f} µV; widen vlim_uv or omit it"
+                )
             v = max(v, peak_v)
             u_lo = max(0.0, min(u_lo, peak_u_min))
             u_hi = max(u_lo + 1e-6, max(u_hi, peak_u_max))
-            continue
-        break
+        return fig, (last_im_v, last_im_u, peak_v, clamp_records, n_maps), retry
+
+    fig, (last_im_v, last_im_u, peak_v, clamp_records, n_maps) = _run_peak_refit(_build)
 
     # Two independent horizontal colorbars at the bottom (with >= 9.5 mm room for ticks + label)
     cax_v = fig.add_axes([0.16, 9.5 / H, 0.32, 2.8 / H])
@@ -883,11 +897,7 @@ def _render_adjacent(
         sensor_max_uV=float(v_init),
         interpolated_max_uV=float(peak_v),
         uncertainty_range_uV=[float(u_lo), float(u_hi)],
-        se_nonnegative_guard=dict(
-            clamped_any=any(c["clamped"] for c in clamp_records),
-            raw_min_uV=float(min(c["raw_min"] for c in clamp_records)),
-            n_clamped_pixels=int(sum(c["n_clamped_pixels"] for c in clamp_records)),
-        ),
+        se_nonnegative_guard=_summarize_se_guard(clamp_records),
         n_maps=n_maps,
         size_mm=[W, H],
     )
@@ -922,14 +932,15 @@ def _render_bivariate(
     avail_w = max(30.0, W - 26.0 - label_mm - legend_mm - 15.0)
     nrow_t, ncol_t = topo_block_fn(m, n, W, H, cell_aspect=1.0, avail_w=avail_w, avail_h=avail_h)
 
-    # Precompute interpolated V and U grids on MNE's exact clipped scalp geometry
+    # Precompute interpolated V and U grids on MNE's exact clipped scalp geometry without scratch figures
+    interp = TopomapGridInterpolator(info, sphere, TOPO["image_interp"])
     v_grids, u_grids = {}, {}
     clamp_records = []
     v = v_init
     u_lo, u_hi = max(0.0, u_lo_init), max(1e-6, u_hi_init)
     for key in mean_topo:
-        vg, _, _ = _extract_topomap_grid(mean_topo[key], info, sphere, vlim=(-v, v), contours=0)
-        ug, _, _ = _extract_topomap_grid(unc_topo[key], info, sphere, vlim=(u_lo, u_hi), contours=0)
+        vg, _, _ = interp.grid(mean_topo[key])
+        ug, _, _ = interp.grid(unc_topo[key])
         ug_clamped, cinfo = guard_nonnegative_field(ug, context="bivariate SE interpolation", clamp=True)
         v_grids[key] = vg
         u_grids[key] = ug_clamped
@@ -939,6 +950,14 @@ def _render_bivariate(
         if np.ma.count(ug_clamped):
             u_lo = max(0.0, min(u_lo, float(ug_clamped.min())))
             u_hi = max(u_lo + 1e-6, max(u_hi, float(ug_clamped.max())))
+    explicit_vlim = _resolve_vlim_uv(spec)
+    if explicit_vlim is not None:
+        if v > explicit_vlim + 1e-9:
+            sys.exit(
+                f"ERROR: {comp.get('name', 'topo')}: vlim_uv ±{explicit_vlim:g} µV clips interpolated "
+                f"topography peak {v:.2f} µV; widen vlim_uv or omit it"
+            )
+        v = explicit_vlim
 
     # Empirical support histogram over all valid scalp pixels
     v_all = np.concatenate([np.asarray(vg.compressed(), dtype=float) for vg in v_grids.values()])
@@ -953,8 +972,7 @@ def _render_bivariate(
     levels_u = np.linspace(u_lo, u_hi, 5)
     n_maps = 0
     for r_i, (p, plabel) in enumerate(panels):
-        cell_h_mm = gs[r_i, 1].get_position(fig).height * H
-        sub = gs[r_i, 1].subgridspec(nrow_t, ncol_t, wspace=0.06, hspace=map_hspace_fn(cell_h_mm, nrow_t, 0.3))
+        sub = _panel_subgrid(fig, gs, r_i, nrow_t, ncol_t, H, map_hspace_fn, wspace=0.06, floor=0.3)
         for j, (l, lab) in enumerate(lines):
             tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
             if j == 0:
@@ -1062,11 +1080,7 @@ def _render_bivariate(
             n_total_bins=int(bins * bins),
         ),
         colour_distinctness_2d=cvd_2d,
-        se_nonnegative_guard=dict(
-            clamped_any=any(c["clamped"] for c in clamp_records),
-            raw_min_uV=float(min(c["raw_min"] for c in clamp_records)),
-            n_clamped_pixels=int(sum(c["n_clamped_pixels"] for c in clamp_records)),
-        ),
+        se_nonnegative_guard=_summarize_se_guard(clamp_records),
         n_maps=n_maps,
         size_mm=[W, H],
     )
@@ -1100,18 +1114,30 @@ def _render_marker_size(
     nrow_t, ncol_t = topo_block_fn(m, n, W, H, cell_aspect=1.0, avail_w=avail_w, avail_h=avail_h)
     pos2d = _sensor_coords_2d(info, sphere)
 
-    v = v_init
+    v_interp = shared_vmax(list(mean_topo.values()), info, sphere, TOPO["image_interp"])
+    explicit_vlim = _resolve_vlim_uv(spec)
+    if explicit_vlim is not None:
+        if v_interp > explicit_vlim + 1e-9:
+            sys.exit(
+                f"ERROR: {comp.get('name', 'topo')}: vlim_uv ±{explicit_vlim:g} µV clips interpolated "
+                f"topography peak {v_interp:.2f} µV; widen vlim_uv or omit it"
+            )
+        v = explicit_vlim
+    else:
+        v = max(v_init, v_interp)
     u_lo, u_hi = max(0.0, u_lo_init), max(1e-6, u_hi_init)
-    for _ in range(3):
+
+    def _build():
+        nonlocal v
         fig, gs, main_w = _setup_topo_figure(W, H, n, label_mm, right_mm, top_mm, bottom_mm)
         levels = np.linspace(-v, v, TOPO["contours"] + 1)
         peak_v = 0.0
         n_maps = 0
         last_im = None
+        d_min_pt = d_max_pt = geom_cap_pt = 0.0
         head_mm = min(main_w / max(ncol_t, 1), avail_h / max(n * nrow_t, 1))
         for r_i, (p, plabel) in enumerate(panels):
-            cell_h_mm = gs[r_i, 1].get_position(fig).height * H
-            sub = gs[r_i, 1].subgridspec(nrow_t, ncol_t, wspace=0.06, hspace=map_hspace_fn(cell_h_mm, nrow_t, 0.3))
+            sub = _panel_subgrid(fig, gs, r_i, nrow_t, ncol_t, H, map_hspace_fn, wspace=0.06, floor=0.3)
             for j, (l, lab) in enumerate(lines):
                 tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
                 if j == 0:
@@ -1144,18 +1170,19 @@ def _render_marker_size(
                 tax.text(0.5, -0.04, lab, transform=tax.transAxes, ha="center", va="top", fontsize=6)
                 n_maps += 1
             _finalize_panel_labels(fig, gs, r_i, plabel, comp, W, H)
-        if peak_v > v:
-            plt.close(fig)
+        retry = peak_v > v + 1e-9
+        if retry:
+            if explicit_vlim is not None:
+                plt.close(fig)
+                sys.exit(
+                    f"ERROR: {comp.get('name', 'topo')}: vlim_uv ±{explicit_vlim:g} µV clips interpolated "
+                    f"topography peak {peak_v:.2f} µV; widen vlim_uv or omit it"
+                )
             v = peak_v
-            continue
-        break
+        return fig, (gs, last_im, peak_v, n_maps, d_min_pt, d_max_pt, geom_cap_pt), retry
 
-    cax = fig.add_subplot(gs[:, 3])
-    cp = cax.get_position()
-    h = min(0.58, cp.height)
-    cax.set_position([cp.x0, 0.5 - h / 2 + 0.02, cp.width, h])
-    cb = fig.colorbar(last_im, cax=cax)
-    _style_cb(cb, [-v, 0.0, v], [_fmt_num(-v), "0", _fmt_num(v)], "Voltage [µV]")
+    fig, (gs, last_im, peak_v, n_maps, d_min_pt, d_max_pt, geom_cap_pt) = _run_peak_refit(_build)
+    _add_voltage_colorbar(fig, gs, last_im, v, max_h=0.58, y_shift=0.02)
 
     # Bottom ring-size legend (5 steps from u_lo to u_hi)
     lax = fig.add_axes([0.12, 2.0 / H, 0.76, 6.5 / H])
@@ -1222,16 +1249,28 @@ def _render_bounds(
         u_vec = unc_topo[key]
         triplets[key] = (m_vec, m_vec - u_vec, m_vec + u_vec)
 
-    v = v_init
-    for _ in range(3):
+    all_vecs = [vec for triple in triplets.values() for vec in triple]
+    v_interp = shared_vmax(all_vecs, info, sphere, TOPO["image_interp"])
+    explicit_vlim = _resolve_vlim_uv(spec)
+    if explicit_vlim is not None:
+        if v_interp > explicit_vlim + 1e-9:
+            sys.exit(
+                f"ERROR: {comp.get('name', 'topo')}: vlim_uv ±{explicit_vlim:g} µV clips interpolated "
+                f"topography peak {v_interp:.2f} µV; widen vlim_uv or omit it"
+            )
+        v = explicit_vlim
+    else:
+        v = max(v_init, v_interp)
+
+    def _build():
+        nonlocal v
         fig, gs, _ = _setup_topo_figure(W, H, n, label_mm, right_mm, top_mm, bottom_mm)
         levels = np.linspace(-v, v, TOPO["contours"] + 1)
         peak_v = 0.0
         n_maps = 0
         last_im = None
         for r_i, (p, plabel) in enumerate(panels):
-            cell_h_mm = gs[r_i, 1].get_position(fig).height * H
-            sub = gs[r_i, 1].subgridspec(nrow_t, ncol_t, wspace=0.08, hspace=map_hspace_fn(cell_h_mm, nrow_t, 0.32))
+            sub = _panel_subgrid(fig, gs, r_i, nrow_t, ncol_t, H, map_hspace_fn, wspace=0.08, floor=0.32)
             for j, (l, lab) in enumerate(lines):
                 # 2 rows x 4 cols: top head spans middle columns [1:3], bottom-left [0:2], bottom-right [2:4]
                 tri = sub[j // ncol_t, j % ncol_t].subgridspec(2, 4, hspace=0.32, wspace=0.04)
@@ -1261,18 +1300,19 @@ def _render_bounds(
                     ax_t.text(0.5, -0.04, tlab, transform=ax_t.transAxes, ha="center", va="top", fontsize=5.5)
                     n_maps += 1
             _finalize_panel_labels(fig, gs, r_i, plabel, comp, W, H)
-        if peak_v > v:
-            plt.close(fig)
+        retry = peak_v > v + 1e-9
+        if retry:
+            if explicit_vlim is not None:
+                plt.close(fig)
+                sys.exit(
+                    f"ERROR: {comp.get('name', 'topo')}: vlim_uv ±{explicit_vlim:g} µV clips interpolated "
+                    f"topography peak {peak_v:.2f} µV; widen vlim_uv or omit it"
+                )
             v = peak_v
-            continue
-        break
+        return fig, (gs, last_im, peak_v, n_maps), retry
 
-    cax = fig.add_subplot(gs[:, 3])
-    cp = cax.get_position()
-    h = min(0.60, cp.height)
-    cax.set_position([cp.x0, 0.5 - h / 2, cp.width, h])
-    cb = fig.colorbar(last_im, cax=cax)
-    _style_cb(cb, [-v, 0.0, v], [_fmt_num(-v), "0", _fmt_num(v)], "Voltage [µV]")
+    fig, (gs, last_im, peak_v, n_maps) = _run_peak_refit(_build)
+    _add_voltage_colorbar(fig, gs, last_im, v, max_h=0.60, y_shift=0.0)
 
     extra = dict(
         colour_limit_uV=float(v),
@@ -1324,14 +1364,27 @@ def _render_hops(
         groups=ordered_groups,
     )
 
-    # Compute shared_vmax across all bootstrap frames (including interpolated peaks)
+    # Compute shared_vmax across all bootstrap frames via a single figure-free interpolator
+    interp = TopomapGridInterpolator(info, sphere, TOPO["image_interp"])
     v_sensor = max(max(float(np.abs(arr).max()) for arr in frames.values()), 1e-6)
     v = v_sensor
-    for arr in frames.values():
+    precomputed_grids = {}
+    for key, arr in frames.items():
+        glist = []
         for b in range(n_boot):
-            grid, _, _ = _extract_topomap_grid(arr[b], info, sphere, vlim=(-v, v), contours=0, cmap=cmap)
+            grid, _, _ = interp.grid(arr[b])
             if np.ma.count(grid):
                 v = max(v, float(np.ma.abs(grid).max()))
+            glist.append(grid)
+        precomputed_grids[key] = glist
+    explicit_vlim = _resolve_vlim_uv(spec)
+    if explicit_vlim is not None:
+        if v > explicit_vlim + 1e-9:
+            sys.exit(
+                f"ERROR: {comp.get('name', 'topo')}: vlim_uv ±{explicit_vlim:g} µV clips interpolated "
+                f"topography peak {v:.2f} µV; widen vlim_uv or omit it"
+            )
+        v = explicit_vlim
 
     n, m = len(panels), len(lines)
     label_mm, right_mm, top_mm, bottom_mm = 10.0, 5.0, 16.5, 9.0
@@ -1355,8 +1408,7 @@ def _render_hops(
     n_maps = 0
     last_im = None
     for r_i, (p, plabel) in enumerate(panels):
-        cell_h_mm = gs[r_i, 1].get_position(fig).height * H
-        sub = gs[r_i, 1].subgridspec(nrow_t, ncol_t, wspace=0.08, hspace=map_hspace_fn(cell_h_mm, nrow_t, 0.30))
+        sub = _panel_subgrid(fig, gs, r_i, nrow_t, ncol_t, H, map_hspace_fn, wspace=0.08, floor=0.30)
         for j, (l, lab) in enumerate(lines):
             tgrid = sub[j // ncol_t, j % ncol_t].subgridspec(t_rows, t_cols, wspace=0.04, hspace=0.22)
             for k_i, b_idx in enumerate(thumb_idx):
@@ -1378,12 +1430,7 @@ def _render_hops(
                 n_maps += 1
         _finalize_panel_labels(fig, gs, r_i, plabel, comp, W, H)
 
-    cax = fig.add_subplot(gs[:, 3])
-    cp = cax.get_position()
-    h = min(0.60, cp.height)
-    cax.set_position([cp.x0, 0.5 - h / 2, cp.width, h])
-    cb = fig.colorbar(last_im, cax=cax)
-    _style_cb(cb, [-v, 0.0, v], [_fmt_num(-v), "0", _fmt_num(v)], "Voltage [µV]")
+    _add_voltage_colorbar(fig, gs, last_im, v, max_h=0.60, y_shift=0.0)
     fig.text(
         0.5,
         1.5 / H,
@@ -1417,6 +1464,8 @@ def _render_hops(
             out_path,
             is_legacy,
             slide,
+            interp=interp,
+            precomputed_grids=precomputed_grids,
         )
 
     extra = dict(
@@ -1458,7 +1507,15 @@ def _write_hops_animations(
     out_path,
     is_legacy,
     slide,
+    *,
+    interp: TopomapGridInterpolator | None = None,
+    precomputed_grids: dict | None = None,
 ) -> list[Path]:
+    from PIL import Image
+
+    if interp is None:
+        interp = TopomapGridInterpolator(info, sphere, TOPO["image_interp"])
+
     n, m = len(panels), len(lines)
     label_mm, right_mm, top_mm, bottom_mm = 10.0, 5.0, 16.5, 9.0
     avail_h = max(25.0, H - top_mm - bottom_mm)
@@ -1472,23 +1529,32 @@ def _write_hops_animations(
     ax_slots = []
     last_im = None
     for r_i, (p, plabel) in enumerate(panels):
-        cell_h_mm = gs[r_i, 1].get_position(fig).height * H
-        sub = gs[r_i, 1].subgridspec(nrow_t, ncol_t, wspace=0.06, hspace=map_hspace_fn(cell_h_mm, nrow_t, 0.3))
+        sub = _panel_subgrid(fig, gs, r_i, nrow_t, ncol_t, H, map_hspace_fn, wspace=0.06, floor=0.3)
         for j, (l, lab) in enumerate(lines):
             tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
             if j == 0:
                 _panel_letter(tax, r_i)
-            im, _ = _draw_mean_map(tax, frames[p, l][0], info, sphere, v, cmap, levels, is_legacy=is_legacy)
+            im, cn = draw_topomap(
+                frames[p, l][0],
+                info,
+                axes=tax,
+                show=False,
+                cmap=cmap,
+                vlim=(-v, v),
+                contours=levels,
+                sensors=False,
+                extrapolate=TOPO["extrapolate"],
+                image_interp=TOPO["image_interp"],
+                sphere=sphere,
+                legacy=is_legacy,
+                mask_params=dict(markeredgewidth=0.3),
+            )
+            tax.text(0.5, -0.04, lab, transform=tax.transAxes, ha="center", va="top", fontsize=6)
             last_im = im
-            ax_slots.append((tax, p, l, lab))
+            ax_slots.append((tax, im, [cn], p, l))
         _finalize_panel_labels(fig, gs, r_i, plabel, comp, W, H)
 
-    cax = fig.add_subplot(gs[:, 3])
-    cp = cax.get_position()
-    h = min(0.60, cp.height)
-    cax.set_position([cp.x0, 0.5 - h / 2, cp.width, h])
-    cb = fig.colorbar(last_im, cax=cax)
-    _style_cb(cb, [-v, 0.0, v], [_fmt_num(-v), "0", _fmt_num(v)], "Voltage [µV]")
+    _add_voltage_colorbar(fig, gs, last_im, v, max_h=0.60, y_shift=0.0)
     footer = fig.text(
         0.5,
         1.5 / H,
@@ -1498,36 +1564,69 @@ def _write_hops_animations(
         fontsize=6,
     )
 
-    def _update(frame_idx: int):
-        for tax, p, l, lab in ax_slots:
-            tax.clear()
-            _draw_mean_map(tax, frames[p, l][frame_idx], info, sphere, v, cmap, levels, is_legacy=is_legacy)
-            tax.text(0.5, -0.04, lab, transform=tax.transAxes, ha="center", va="top", fontsize=6)
-        for r_i, (p, _) in enumerate(panels):
-            # Re-attach panel letter on first cell
-            for tax, pp, ll, _ in ax_slots:
-                if pp == p and ll == lines[0][0]:
-                    _panel_letter(tax, r_i)
-                    break
-        footer.set_text(f"HOPs: Subject-resampled mean maps; draw {frame_idx + 1}/{n_boot} (seed={seed})")
-        return []
+    # Render each frame's RGBA buffer ONCE by updating image & contours in place (no tax.clear())
+    rendered_frames: list[np.ndarray] = []
+    for frame_idx in range(n_boot):
+        if frame_idx > 0:
+            for tax, im, cn_box, p, l in ax_slots:
+                grid = (
+                    precomputed_grids[p, l][frame_idx]
+                    if precomputed_grids is not None
+                    else interp.grid(frames[p, l][frame_idx])[0]
+                )
+                im.set_data(grid)
+                if cn_box[0] is not None:
+                    cn_box[0].remove()
+                    cn_box[0] = None
+                if np.ma.count(grid):
+                    cn = tax.contour(
+                        interp.Xi,
+                        interp.Yi,
+                        grid,
+                        levels=levels,
+                        colors="k",
+                        linewidths=0.15,
+                        zorder=im.get_zorder() + 0.5,
+                    )
+                    clip = im.get_clip_path()
+                    if clip is not None:
+                        cn.set_clip_path(clip)
+                    cn_box[0] = cn
+            footer.set_text(f"HOPs: Subject-resampled mean maps; draw {frame_idx + 1}/{n_boot} (seed={seed})")
+        fig.canvas.draw()
+        rendered_frames.append(np.asarray(fig.canvas.buffer_rgba()).copy())
+    plt.close(fig)
 
-    ani = animation.FuncAnimation(fig, _update, frames=n_boot, interval=1000.0 / fps, blit=False)
     written = []
     for fmt in unc_cfg["formats"]:
         dest = Path(f"{out_path}.{fmt}")
         if fmt == "gif":
-            ani.save(dest, writer=animation.PillowWriter(fps=fps), dpi=dpi)
-        else:
-            ani.save(
+            pil_frames = [Image.fromarray(arr).convert("RGB") for arr in rendered_frames]
+            pil_frames[0].save(
                 dest,
-                writer=animation.FFMpegWriter(
-                    fps=fps,
-                    codec="libx264",
-                    extra_args=["-pix_fmt", "yuv420p", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2"],
-                ),
-                dpi=dpi,
+                save_all=True,
+                append_images=pil_frames[1:],
+                duration=max(1, int(round(1000.0 / fps))),
+                loop=0,
             )
+        else:
+            if not animation.writers.is_available("ffmpeg"):
+                print(f"WARNING: ffmpeg not installed; skipping {dest.name}")
+                continue
+            fh, fw = rendered_frames[0].shape[:2]
+            mfig = plt.figure(figsize=(fw / dpi, fh / dpi), dpi=dpi)
+            max_ax = mfig.add_axes([0, 0, 1, 1])
+            max_ax.axis("off")
+            mim = max_ax.imshow(rendered_frames[0])
+            writer = animation.FFMpegWriter(
+                fps=fps,
+                codec="libx264",
+                extra_args=["-pix_fmt", "yuv420p", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2"],
+            )
+            with writer.saving(mfig, str(dest), dpi=dpi):
+                for arr in rendered_frames:
+                    mim.set_data(arr)
+                    writer.grab_frame()
+            plt.close(mfig)
         written.append(dest)
-    plt.close(fig)
     return written

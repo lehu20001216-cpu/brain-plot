@@ -20,6 +20,7 @@ import re
 import shutil
 import sys
 import zipfile
+import export_utils
 import provenance
 import safe_query
 import topo_uncertainty
@@ -43,7 +44,9 @@ if (_checkout / "brainplot" / "_slide_helpers.py").is_file() and str(_checkout) 
     sys.path.insert(0, str(_checkout))
 
 from brainplot import _slide_helpers
-from brainplot._slide_helpers import TOPO, common_sphere, interp_peak as interp_peak
+from brainplot._color import CVD, cielab_from_linear as cielab, ink as ink, linear_rgb
+from brainplot._slide_helpers import TOPO, common_sphere, interp_peak as interp_peak, shared_vmax
+from brainplot._tokens import TOKEN_PRESETS
 from brainplot._house import (
     ERP_BAND,
     ERP_CMAP,
@@ -55,12 +58,10 @@ from brainplot._house import (
     LEGEND_KW,
     STYLE,
     cross_axes,
-    curve_points as curve_points,
     data_ylim,
     journal_l_axes,
     legend_room,
     nice_ticks as nice_ticks,
-    on_curve as on_curve,
     path_points,
     x_ticks as x_ticks,
 )
@@ -103,6 +104,9 @@ OPTIONAL = {
     "differences",
     "style",
     "uncertainty",
+    "ylim_uv",
+    "vlim_uv",
+    "formats",
 } | {"slot", "deck_policy", "slide_in"}
 COMPONENT_KEYS = {"name", "channels", "tmin_ms", "tmax_ms"}  # + optional window_source (caption only)
 
@@ -118,23 +122,7 @@ def die(msg):
 
 
 # ---------- colour checks (rules T7, MS7b) ----------
-CVD = {
-    "deutan": [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]],
-    "protan": [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
-}
 MIN_DELTA_E = 10.0  # below this two categorical colours are hard to tell apart
-
-
-def linear_rgb(c):
-    c = np.array(matplotlib.colors.to_rgb(c))
-    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
-
-
-def cielab(lin):
-    xyz = np.array([[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]]) @ lin
-    f = xyz / np.array([0.95047, 1.0, 1.08883])
-    f = np.where(f > 0.008856, np.cbrt(f), 7.787 * f + 16 / 116)
-    return np.array([116 * f[1] - 16, 500 * (f[0] - f[1]), 200 * (f[1] - f[2])])
 
 
 def colour_check(colors, what, styles=None):
@@ -169,13 +157,6 @@ def colour_check(colors, what, styles=None):
                 f"WARNING: {what}: {a} and {b} are hard to tell apart for {vision} vision (ΔE {d:.1f}{same}; rule T7)"
             )
     return out
-
-
-def ink(colour):
-    """Rule MS7b: white text on dark or saturated backgrounds, black once the relative luminance exceeds 0.3 (light
-    colours such as apricot or mustard); near the WCAG tie (~0.18) white reads better on saturated colours."""
-    lum = float(np.array([0.2126, 0.7152, 0.0722]) @ linear_rgb(colour))
-    return "black" if lum > 0.3 else "white"
 
 
 # ---------- layout self-check (QA item 1) ----------
@@ -215,14 +196,38 @@ def renderer(fig):
     return fig.canvas.get_renderer()
 
 
-def missing_glyphs(t):
+_MATHTEXT_RE = re.compile(r"(?<!\\)\$.*?(?<!\\)\$")
+_FONT_CHARMAP_CACHE: dict[str, set[int]] = {}
+
+
+def missing_glyphs(t, _font_cache=None):
     """Characters missing from the primary resolved font (2026-11-15: 晚期 in an Arial title came out as boxes).
     Mathtext ($...$) is skipped: matplotlib draws it from its own math fonts."""
-    s = t.get_text()
-    s = re.sub(r"(?<!\\)\$.*?(?<!\\)\$", "", s)
+    s = _MATHTEXT_RE.sub("", t.get_text())
+    if not s.strip():
+        return []
     from matplotlib.font_manager import findfont, get_font
 
-    cmap = get_font(findfont(t.get_fontproperties())).get_charmap()
+    fp = t.get_fontproperties()
+    if _font_cache is not None:
+        fp_key = (
+            tuple(fp.get_family()),
+            fp.get_style(),
+            fp.get_variant(),
+            fp.get_weight(),
+            fp.get_stretch(),
+            fp.get_size(),
+        )
+        font_path = _font_cache.get(fp_key)
+        if font_path is None:
+            font_path = findfont(fp)
+            _font_cache[fp_key] = font_path
+    else:
+        font_path = findfont(fp)
+    cmap = _FONT_CHARMAP_CACHE.get(font_path)
+    if cmap is None:
+        cmap = set(get_font(font_path).get_charmap())
+        _FONT_CHARMAP_CACHE[font_path] = cmap
     return sorted({c for c in s if not c.isspace() and ord(c) not in cmap})
 
 
@@ -238,17 +243,24 @@ def layout_issues(fig):
     W, H = fig.bbox.width, fig.bbox.height
     boxes = [(t, t.get_window_extent(R).shrunk(0.9, 0.8)) for t in drawn_texts(fig)]
     out = []
+    font_cache = {}
     for t, b in boxes:
         if b.x0 < -0.5 or b.y0 < -0.5 or b.x1 > W + 0.5 or b.y1 > H + 0.5:
             out.append(f"text outside the canvas: {t.get_text()!r}")
-        if missing := missing_glyphs(t):
+        if missing := missing_glyphs(t, _font_cache=font_cache):
             out.append(
                 f"glyphs missing from the primary font (fallback may render them): {''.join(missing)!r} in {t.get_text()!r}"
             )
-    for i, (t0, b0) in enumerate(boxes):
-        for t1, b1 in boxes[i + 1 :]:
+    order = sorted(range(len(boxes)), key=lambda idx: boxes[idx][1].x0)
+    for pos, i in enumerate(order):
+        t0, b0 = boxes[i]
+        for j in order[pos + 1 :]:
+            t1, b1 = boxes[j]
+            if b1.x0 >= b0.x1:
+                break
             if b0.overlaps(b1):
-                out.append(f"texts overlap: {t0.get_text()!r} × {t1.get_text()!r}")
+                a_t, b_t = (t0, t1) if i < j else (t1, t0)
+                out.append(f"texts overlap: {a_t.get_text()!r} × {b_t.get_text()!r}")
     legends = [
         (leg, leg.get_window_extent(R).shrunk(0.97, 0.97))
         for leg in fig.legends + [a.get_legend() for a in fig.axes if a.get_legend()]
@@ -331,12 +343,42 @@ def read_spec(path):
     return spec
 
 
+def _is_finite_num(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and bool(np.isfinite(x))
+
+
+def _resolve_vlim_uv(spec):
+    """Return explicit symmetric topomap colour limit from spec['vlim_uv'], or None."""
+    if "vlim_uv" not in spec:
+        return None
+    raw = spec["vlim_uv"]
+    if _is_finite_num(raw):
+        return float(raw)
+    return float(raw[1])
+
+
+def _check_ylim_clip(ylim, data_min, data_max, label="waveform"):
+    lo, hi = float(ylim[0]), float(ylim[1])
+    if data_min < lo - 1e-9 or data_max > hi + 1e-9:
+        die(
+            f"ylim_uv [{lo:g}, {hi:g}] clips {label} data range [{data_min:.2f}, {data_max:.2f}] µV; "
+            "widen ylim_uv or omit it for automatic scaling"
+        )
+
+
 def check_spec(spec, allow_region=False):
     keys = set(spec)
     if REQUIRED - keys:
         die(f"spec is missing {sorted(REQUIRED - keys)}")
     if keys - REQUIRED - OPTIONAL:
         die(f"unsupported spec keys {sorted(keys - REQUIRED - OPTIONAL)} (see references/spec.md)")
+    if "style" in spec and spec["style"] != "legacy" and spec["style"] not in TOKEN_PRESETS:
+        die(f"style must be 'legacy' or one of {sorted(TOKEN_PRESETS)} (got {spec['style']!r})")
+    if "formats" in spec:
+        try:
+            export_utils.validate_formats(spec["formats"])
+        except ValueError as exc:
+            die(str(exc))
     if spec.get("overlay", "groups") not in ("groups", "conditions"):
         die("overlay must be 'groups' or 'conditions'")
     if "group_by" in spec and not text(spec["group_by"]):
@@ -351,6 +393,33 @@ def check_spec(spec, allow_region=False):
         die("axes must be 'cross' or 'box'")
     if spec.get("map_placement", "side") == "inset" and spec.get("kind", "combo") != "combo":
         die("map_placement 'inset' belongs to kind 'combo' (maps inside the waveform panels)")
+    if "ylim_uv" in spec:
+        if spec.get("kind", "combo") == "topo":
+            die("ylim_uv belongs to waveform figures (kind 'combo' or 'erp'), not kind 'topo'")
+        yl = spec["ylim_uv"]
+        if not (
+            isinstance(yl, (list, tuple)) and len(yl) == 2 and all(_is_finite_num(v) for v in yl) and yl[0] < yl[1]
+        ):
+            die("ylim_uv must be [lo, hi] with finite numbers and lo < hi")
+        if effective_axes(spec) == "cross" and not (yl[0] < 0 < yl[1]):
+            die("ylim_uv must include 0 (lo < 0 < hi) when waveform axes are 'cross'")
+    if "vlim_uv" in spec:
+        if spec.get("kind", "combo") == "erp":
+            die("vlim_uv belongs to topography figures (kind 'combo' or 'topo'), not kind 'erp'")
+        vl = spec["vlim_uv"]
+        if _is_finite_num(vl):
+            if float(vl) <= 0:
+                die("vlim_uv must be a finite positive number or symmetric [-v, v] pair")
+        elif (
+            isinstance(vl, (list, tuple))
+            and len(vl) == 2
+            and all(_is_finite_num(x) for x in vl)
+            and float(vl[0]) < 0 < float(vl[1])
+            and abs(float(vl[0]) + float(vl[1])) <= 1e-9 * max(abs(float(vl[0])), abs(float(vl[1])))
+        ):
+            pass
+        else:
+            die("vlim_uv must be a finite positive number or symmetric [-v, v] pair")
     if "grid" in spec:
         g = spec["grid"]
         if spec.get("map_placement", "side") != "inset":
@@ -376,8 +445,6 @@ def check_spec(spec, allow_region=False):
     if not isinstance(differences, list):
         die("differences must be a list of condition pairs")
     if differences:
-        if spec.get("kind", "combo") not in ("combo", "topo"):
-            die("differences in plot belongs to kind 'combo' or 'topo'; explore uses its own difference maps")
         seen = set()
         for pair in differences:
             if (
@@ -849,6 +916,7 @@ def input_proof(spec):
 
 def load(spec):
     """Validated arrays per group: (n_subj, n_cond, n_ch, n_t) in µV; cache keyed on the exact input files."""
+    provenance.use_digest_index(out_root(spec) / ".cache")
     groups, groups_all = select_files(spec)
     conds = list(spec["conditions"])
     files = [p for fs in groups.values() for f in fs for p in unit_files(f)]
@@ -1228,14 +1296,13 @@ def slide_setup(spec, min_pt):
     return spec, slide
 
 
-def save_figure(fig, out, slide=None, dpi=600):
-    """Rule T5: PNG to view, SVG with editable text. Slide mode saves s times larger (uniform: text, lines, maps,
-    pads) and tags the PNG at `dpi`, so jyu-ppt places it 1:1 at the slot size; every visible text must reach the
-    floor."""
+def save_figure(fig, out, slide=None, dpi=600, formats=None, style=None):
+    """Rule T5: PNG to view, SVG with editable text, plus optional journal formats (PDF/EPS/TIFF). Slide mode saves s
+    times larger (uniform: text, lines, maps, pads) and tags the PNG at `dpi`, so jyu-ppt places it 1:1 at the slot
+    size; every visible text must reach the floor."""
     if not slide:
-        fig.savefig(f"{out}.png", dpi=dpi)
-        fig.savefig(f"{out}.svg")
-        return
+        res = export_utils.export_figure(fig, out, formats=formats, dpi=dpi, style=style)
+        return res["outputs"]
     from PIL import Image
 
     s = slide["scale"]
@@ -1255,6 +1322,12 @@ def save_figure(fig, out, slide=None, dpi=600):
     root = re.search(r"<svg\b[^>]*>", svg)
     head = re.sub(r'\b(width|height)="([\d.]+)pt"', lambda m: f'{m[1]}="{float(m[2]) * s:.4f}pt"', root[0])
     Path(f"{out}.svg").write_text(svg[: root.start()] + head + svg[root.end() :], encoding="utf8")
+    written = {"png": Path(f"{out}.png"), "svg": Path(f"{out}.svg")}
+    extra_fmts = [f for f in export_utils.resolve_formats(formats, style=style) if f not in ("png", "svg")]
+    if extra_fmts:
+        res = export_utils.export_figure(fig, out, formats=extra_fmts, dpi=dpi * s, style=style)
+        written.update(res["outputs"])
+    return written
 
 
 GAP_MM, CBAR_MM, CBAR_PAD_MM = 8.0, 4.0, 4.0  # rule L4: waveform-map gap, colour bar width and its spacer
@@ -1560,13 +1633,14 @@ def inset_obstacles(pw, ph, x, series, lo, hi, ylim, negative_up, box=False):
     return occ
 
 
-def inset_slot(occ, pw, ph, gw, gh):
+def inset_slot(occ, pw, ph, gw, gh, ii=None):
     """Lower-left corner (mm) of the best free gw × gh block, or None. Free = no obstacle within INSET_CLEAR_MM and
     inside the panel with 0.8 mm to spare. Best = nearest to the lower right of the panel (user, 2026-09-30)."""
     r, c = INSET_RES_MM, int(np.ceil(INSET_CLEAR_MM / INSET_RES_MM))
     nx, ny = occ.shape
-    ii = np.zeros((nx + 1, ny + 1), int)
-    ii[1:, 1:] = occ.cumsum(0).cumsum(1)
+    if ii is None:
+        ii = np.zeros((nx + 1, ny + 1), int)
+        ii[1:, 1:] = occ.cumsum(0).cumsum(1)
     wi, hi_ = int(np.ceil(gw / r)), int(np.ceil(gh / r))
     m = int(np.ceil(0.8 / r))
     I, J = np.meshgrid(np.arange(m, nx - wi - m + 1), np.arange(m, ny - hi_ - m + 1), indexing="ij")
@@ -1587,7 +1661,9 @@ def inset_slot(occ, pw, ph, gw, gh):
     return float(I[i, j] * r), float(J[i, j] * r)
 
 
-def inset_plan(comp, p, lines, stats, ms_t, lo, hi, negative_up, pw, ph, lay, tw, ylim, side=None, cap=None, box=False):
+def inset_plan(
+    comp, p, lines, stats, ms_t, lo, hi, negative_up, pw, ph, lay, tw, ylim, side=None, cap=None, box=False, cache=None
+):
     """Rule L12 for one panel p (pw × ph mm): the map size and the free place of the block, or None. `ylim` is grown in
     place while the block needs room, up to span `cap` (None: not at all). With `side` the maps have exactly that
     size, otherwise the largest that fits (down to INSET_MIN_MM). Returns (side_mm, (x0, y0) mm from the panel's
@@ -1601,8 +1677,18 @@ def inset_plan(comp, p, lines, stats, ms_t, lo, hi, negative_up, pw, ph, lay, tw
     ) in sizes:  # largest first; each size may grow the y-range up to `cap` (user, 2026-09-30: maps as big as possible)
         yl = list(ylim)
         for _ in range(30):
-            occ = inset_obstacles(pw, ph, ms_t, ser, lo, hi, yl, negative_up, box=box)
-            slot = inset_slot(occ, pw, ph, *inset_group(sz, lay, tw))
+            ckey = (p, round(pw, 4), round(ph, 4), round(yl[0], 6), round(yl[1], 6), bool(negative_up), bool(box))
+            cached = cache.get(ckey) if cache is not None else None
+            if cached is None:
+                occ = inset_obstacles(pw, ph, ms_t, ser, lo, hi, yl, negative_up, box=box)
+                nx, ny = occ.shape
+                ii = np.zeros((nx + 1, ny + 1), int)
+                ii[1:, 1:] = occ.cumsum(0).cumsum(1)
+                if cache is not None:
+                    cache[ckey] = (occ, ii)
+            else:
+                occ, ii = cached
+            slot = inset_slot(occ, pw, ph, *inset_group(sz, lay, tw), ii=ii)
             if slot:
                 ylim[:] = yl
                 return float(sz), slot
@@ -1612,19 +1698,30 @@ def inset_plan(comp, p, lines, stats, ms_t, lo, hi, negative_up, pw, ph, lay, tw
     return None
 
 
-def inset_settle(comp, keys, lines, stats, ms_t, lo, hi, negative_up, pw, ph, tw, lay, box=False):
+def inset_settle(
+    comp, keys, lines, stats, ms_t, lo, hi, negative_up, pw, ph, tw, lay, box=False, cache=None, fixed_ylim=None
+):
     """One y-range and one map size for all the panels of a figure (they are meant to be compared), for the layout
     shape `lay` = (rows, columns) of maps: start from the shared data range, plan every panel, keep the widest
     range and the smallest size, repeat until nothing changes. None when some panel has no place (without growing the
     y-range past INSET_GROWTH times the data range). Returns (ylim, side)."""
-    base = data_ylim(stats, ph * 72 / 25.4, negative_up)
-    cap = INSET_GROWTH * (base[1] - base[0])
+    if fixed_ylim is not None:
+        lo_d = min(float((m - (0.0 if e is None else e)).min()) for m, e in stats.values())
+        hi_d = max(float((m + (0.0 if e is None else e)).max()) for m, e in stats.values())
+        _check_ylim_clip(fixed_ylim, lo_d, hi_d, label=comp.get("name", "inset waveform"))
+        base = [float(fixed_ylim[0]), float(fixed_ylim[1])]
+        cap = None
+    else:
+        base = data_ylim(stats, ph * 72 / 25.4, negative_up)
+        cap = INSET_GROWTH * (base[1] - base[0])
     ylim, side = list(base), None
     for _ in range(8):
         before, sides = (list(ylim), side), []
         for p in keys:
             yl = list(ylim)
-            got = inset_plan(comp, p, lines, stats, ms_t, lo, hi, negative_up, pw, ph, lay, tw, yl, side, cap, box=box)
+            got = inset_plan(
+                comp, p, lines, stats, ms_t, lo, hi, negative_up, pw, ph, lay, tw, yl, side, cap, box=box, cache=cache
+            )
             if got is None:
                 return None
             ylim = [min(ylim[0], yl[0]), max(ylim[1], yl[1])]
@@ -1635,19 +1732,36 @@ def inset_settle(comp, keys, lines, stats, ms_t, lo, hi, negative_up, pw, ph, tw
     return None
 
 
-def inset_fit(spec, comp, rows, keys, labels, lines, stats, ms_t, lo, hi, negative_up):
+def inset_fit(spec, comp, rows, keys, labels, lines, stats, ms_t, lo, hi, negative_up, cache=None):
     """What to do when the maps do not fit (user, 2026-09-29: adapt the spacing between the panels): try the default
     spacing, then each tighter one (INSET_SPACING); the first that gives every panel a place wins. Maps stay in one row
     (up to 4).
     Returns (geo, shared) with shared = ylim, side, layout, spacing tier; stops with the fixes if nothing fits."""
     tried, lay = [], inset_shape(len(lines))
     is_box = effective_axes(spec) == "box"
+    fixed_ylim = spec.get("ylim_uv")
     for tier in range(len(INSET_SPACING)):
         geo = inset_geometry(spec, rows, labels, tier)
         tried.append(f"{geo[2]:.0f} × {geo[3]:.0f} mm")
         if inset_top(lay, geo[2], geo[3], geo[6]) < INSET_MIN_MM - 1e-9:
             continue
-        got = inset_settle(comp, keys, lines, stats, ms_t, lo, hi, negative_up, geo[2], geo[3], geo[6], lay, box=is_box)
+        got = inset_settle(
+            comp,
+            keys,
+            lines,
+            stats,
+            ms_t,
+            lo,
+            hi,
+            negative_up,
+            geo[2],
+            geo[3],
+            geo[6],
+            lay,
+            box=is_box,
+            cache=cache,
+            fixed_ylim=fixed_ylim,
+        )
         if got:
             return geo, dict(ylim=got[0], side=got[1], layout=lay, tier=tier)
     die(
@@ -1682,7 +1796,25 @@ def inset_audit(fig, ax, items, series, x):
 
 
 def draw_inset(
-    spec, comp, rows, names, lines, colors, stats, topo, v, info, ms, t, lo, hi, negative_up, sphere, shared, geo
+    spec,
+    comp,
+    rows,
+    names,
+    lines,
+    colors,
+    stats,
+    topo,
+    v,
+    info,
+    ms,
+    t,
+    lo,
+    hi,
+    negative_up,
+    sphere,
+    shared,
+    geo,
+    cache=None,
 ):
     """Rule L12: one figure with the waveform panels in a grid (`rows` of panel keys, `names`: key → label), each with
     its maps and their colour bar inside it, and one legend under the grid. `shared`: the y-range and map size of the
@@ -1766,7 +1898,22 @@ def draw_inset(
     audit = dict(panels=len(axes), parts_checked=0, clashes=[])
     for ax, key, y0, x0 in axes:  # maps, colour bar and window text, once the panel is final
         got = inset_plan(
-            comp, key, lines, stats, ms[t], lo, hi, negative_up, pw, ph, lay, tw, list(shared["ylim"]), side, box=is_box
+            comp,
+            key,
+            lines,
+            stats,
+            ms[t],
+            lo,
+            hi,
+            negative_up,
+            pw,
+            ph,
+            lay,
+            tw,
+            list(shared["ylim"]),
+            side,
+            box=is_box,
+            cache=cache,
         )
         if got is None:
             die(
@@ -1880,7 +2027,13 @@ def draw(
     n = len(panels)
     maps = spec.get("kind", "combo") == "combo"
     fig, gs = canvas(spec, n, len(lines), gap_mm, maps)
-    ylim = data_ylim(stats, gs[0, 0].get_position(fig).height * fig.get_figheight() * 72, negative_up)
+    if "ylim_uv" in spec:
+        ylim = [float(spec["ylim_uv"][0]), float(spec["ylim_uv"][1])]
+        lo_d = min(float((m - (0.0 if e is None else e)).min()) for m, e in stats.values())
+        hi_d = max(float((m + (0.0 if e is None else e)).max()) for m, e in stats.values())
+        _check_ylim_clip(ylim, lo_d, hi_d, label=comp.get("name", ", ".join(comp["channels"])))
+    else:
+        ylim = data_ylim(stats, gs[0, 0].get_position(fig).height * fig.get_figheight() * 72, negative_up)
     levels = np.linspace(-v, v, TOPO["contours"] + 1)  # one set of contour levels for every map
     styles = line_styles(spec, len(lines))
     n_lines = n_maps = 0
@@ -1941,7 +2094,8 @@ def draw(
         ax.set_xlim(lo, hi)
         if corner in ("high", "low"):  # single panel: inside, upper/lower right; grow the y-range on that side
             high = corner == "high"
-            grow_for_legend(ylim, stats, p, lines, ms[t], lo, hi, comp, leg_size, corner)
+            if "ylim_uv" not in spec:
+                grow_for_legend(ylim, stats, p, lines, ms[t], lo, hi, comp, leg_size, corner)
             ax.legend(loc=("upper" if high != negative_up else "lower") + " right", **LEGEND_KW)
         if not maps:
             continue
@@ -2342,7 +2496,10 @@ def plot(spec):
             if above or len(panels) >= 2
             else single_panel_corner(
                 [[st[panels[0][0], l] for l, _ in lines] for _, _, st, *_ in computed],
-                [data_ylim(st) for _, _, st, *_ in computed],
+                [
+                    [float(spec["ylim_uv"][0]), float(spec["ylim_uv"][1])] if "ylim_uv" in spec else data_ylim(st)
+                    for _, _, st, *_ in computed
+                ],
                 [[(b["tmin_ms"], b["tmax_ms"]) for b in c["bands"]] for c, *_ in computed],
                 ms[t],
                 lo,
@@ -2355,10 +2512,23 @@ def plot(spec):
     if kind == "erp" and spec["channels"] == "all":  # rule O3: one file per channel, one versioned folder
         batch = versioned(out_root(spec) / "ERP", f"ERP-all-channels_{comparison(spec)}{subset}")
         batch.mkdir()  # archived as a whole after its last file
+    explicit_vlim = _resolve_vlim_uv(spec)
     for comp, w, stats, topo, unc_topo, subj_topo, unc_info in computed:
         v = v_sensor = max(max(np.abs(a).max() for a in topo.values()), 1e-6)
+        if kind != "erp" and unc_cfg is None:
+            v_interp = shared_vmax(list(topo.values()), info, sphere, TOPO["image_interp"])
+            if explicit_vlim is not None:
+                if v_interp > explicit_vlim + 1e-9:
+                    die(
+                        f"{comp.get('name', ', '.join(comp['channels']))}: vlim_uv ±{explicit_vlim:g} µV clips "
+                        f"interpolated topography peak {v_interp:.2f} µV; widen vlim_uv or omit it"
+                    )
+                v = explicit_vlim
+            else:
+                v = max(v_sensor, v_interp)
         gap_mm = GAP_MM
         geo = shared = None
+        inset_cache = {} if inset else None
         chans = "-".join(map(safe, comp["channels"]))
         if kind == "erp":  # rule O3
             stem = f"{'ERP-ROI' if layout == 'roi' else 'ERP'}_{chans}{band_part(comps)}_{comparison(spec)}{subset}"
@@ -2373,7 +2543,18 @@ def plot(spec):
         unc_extra = None
         if inset:  # rule L12: the panels of a figure are meant to be compared: one y-range, one map size
             geo, shared = inset_fit(
-                spec, comp, rows, [k for k, _ in panels], labels, lines, stats, ms[t], lo, hi, negative_up
+                spec,
+                comp,
+                rows,
+                [k for k, _ in panels],
+                labels,
+                lines,
+                stats,
+                ms[t],
+                lo,
+                hi,
+                negative_up,
+                cache=inset_cache,
             )
         for _ in range(3 if kind != "topo" else 0):  # at most: widen colour limit, widen gap, final check
             if inset:
@@ -2396,6 +2577,7 @@ def plot(spec):
                     sphere,
                     shared,
                     geo,
+                    cache=inset_cache,
                 )
                 placed = "below the grid"
             else:
@@ -2420,7 +2602,13 @@ def plot(spec):
                     gap_mm,
                 )
             changed = False
-            if peak > v:  # interpolation overshoots the sensor range: the colour limit must cover the maps
+            if peak > v + 1e-9:  # interpolation overshoots the sensor range: the colour limit must cover the maps
+                if explicit_vlim is not None:
+                    plt.close(fig)
+                    die(
+                        f"{comp.get('name', ', '.join(comp['channels']))}: vlim_uv ±{explicit_vlim:g} µV clips "
+                        f"interpolated topography peak {peak:.2f} µV; widen vlim_uv or omit it"
+                    )
                 v, changed = peak, True
             if placed is None and gap_mm == GAP_MM:  # rule L7: widen the waveform-map gap for the legend
                 gap_mm, changed = (
@@ -2456,8 +2644,13 @@ def plot(spec):
             n_lines, placed = 0, "no legend (maps only)"
         elif kind == "topo":
             fig, peak, n_maps, size = draw_topo(spec, comp, panels, lines, topo, v, info, sphere)
-            if peak > v:
+            if peak > v + 1e-9:
                 plt.close(fig)
+                if explicit_vlim is not None:
+                    die(
+                        f"{comp.get('name', ', '.join(comp['channels']))}: vlim_uv ±{explicit_vlim:g} µV clips "
+                        f"interpolated topography peak {peak:.2f} µV; widen vlim_uv or omit it"
+                    )
                 v = peak
                 fig, peak, n_maps, size = draw_topo(spec, comp, panels, lines, topo, v, info, sphere)
             n_lines, placed = 0, "no legend (maps only)"
@@ -2480,7 +2673,7 @@ def plot(spec):
             die(f"drew {n_lines} lines / {n_maps} maps for kind {kind!r}, expected {want} of each drawn element")
         notes = []
         issues = report_layout(fig, out.name, notes)  # rule QA 1, in code
-        save_figure(fig, out, slide)  # rule T5
+        save_figure(fig, out, slide, formats=spec.get("formats"), style=spec.get("style"))  # rule T5
         plt.close(fig)
         caption(
             spec,
@@ -2880,6 +3073,8 @@ EXPLORE_OPTIONAL = {
     "topo_top_mm",
     "topo_bottom_mm",
     "time_locked_to",
+    "style",
+    "formats",
 }
 EXPLORE_CHANNELS = [["F3", "Fz", "F4"], ["C3", "Cz", "C4"], ["P3", "Pz", "P4"]]  # rows front to back, left to right
 
@@ -2890,6 +3085,13 @@ def check_explore(spec):
         die(f"explore spec is missing {sorted(EXPLORE_REQUIRED - keys)}")
     if keys - EXPLORE_REQUIRED - EXPLORE_OPTIONAL:
         die(f"unsupported explore keys {sorted(keys - EXPLORE_REQUIRED - EXPLORE_OPTIONAL)}")
+    if "style" in spec and spec["style"] != "legacy" and spec["style"] not in TOKEN_PRESETS:
+        die(f"style must be 'legacy' or one of {sorted(TOKEN_PRESETS)} (got {spec['style']!r})")
+    if "formats" in spec:
+        try:
+            export_utils.validate_formats(spec["formats"])
+        except ValueError as exc:
+            die(str(exc))
     if spec.get("topo_scale", "global") not in ("component", "global"):
         die("topo_scale must be 'component' or 'global'")
     if effective_axes(spec) not in ("cross", "box"):
@@ -2958,11 +3160,16 @@ def wave_grid(
     )  # 6 mm: "ms"
     x = x[:, :, t]
     chans = [i for r in grid for i in r]
-    ylim = data_ylim(
-        {(c, i): (x[c, i], None) for c in range(len(x)) for i in chans},
-        gs[0, 0].get_position(fig).height * fig.get_figheight() * 72,
-        negative_up,
-    )
+    if "ylim_uv" in spec:
+        ylim = [float(spec["ylim_uv"][0]), float(spec["ylim_uv"][1])]
+        vals_grid = x[:, chans, :]
+        _check_ylim_clip(ylim, float(vals_grid.min()), float(vals_grid.max()), label=facet or "wave grid")
+    else:
+        ylim = data_ylim(
+            {(c, i): (x[c, i], None) for c in range(len(x)) for i in chans},
+            gs[0, 0].get_position(fig).height * fig.get_figheight() * 72,
+            negative_up,
+        )
     first, n = None, 0
     for r, row in enumerate(grid):
         for c, ch in enumerate(row):
@@ -3001,7 +3208,7 @@ def wave_grid(
     )
     notes = []
     issues = report_layout(fig, out.name, notes)  # rule QA 1, in code
-    save_figure(fig, out, slide, dpi)
+    save_figure(fig, out, slide, dpi, formats=spec.get("formats"), style=spec.get("style"))
     plt.close(fig)
     return n, issues, notes
 
@@ -3020,10 +3227,11 @@ def topo_table(spec, data, conds, labels, comps, info, ms, sphere, facet, out):
     per_comp = spec.get("topo_scale", "global") == "component"
     nr, ncmp = len(rows), len(comps)
     key = lambda i, j: (i < n_main, j if per_comp else None)  # which maps share one colour scale
-    v = {}
+    grouped_vecs = {}
     for i in range(nr):
-        for j in range(ncmp):  # 1e-6 floor: an all-zero map (identical conditions) still gets increasing levels
-            v[key(i, j)] = max(v.get(key(i, j), 1e-6), float(np.abs(vals[i][j]).max()))
+        for j in range(ncmp):
+            grouped_vecs.setdefault(key(i, j), []).append(vals[i][j])
+    v = {k: shared_vmax(vecs, info, sphere, TOPO["image_interp"]) or 1.0 for k, vecs in grouped_vecs.items()}
     W, H = canvas_size(spec)  # rule T6
     H_use = float(spec.get("topo_height_mm", H))
     topo_wspace = float(spec.get("topo_wspace", 0.35))
@@ -3107,13 +3315,12 @@ def topo_table(spec, data, conds, labels, comps, info, ms, sphere, facet, out):
         return fig, peak
 
     fig, peak = render(v)
-    if any(peak[k] > v[k] for k in v):  # interpolation overshoots the sensor range: widen those scales, redraw
+    if any(peak[k] > v[k] + 1e-9 for k in v):  # interpolation overshoots the sensor range: widen those scales, redraw
         plt.close(fig)
         v = {k: max(v[k], peak[k]) for k in v}
         fig, peak = render(v)
     report_layout(fig, out.name)  # explore writes no _run.json: warnings only
-    fig.savefig(f"{out}.png", dpi=300)
-    fig.savefig(f"{out}.svg")
+    save_figure(fig, out, dpi=300, formats=spec.get("formats"), style=spec.get("style"))
     plt.close(fig)
 
 
@@ -3179,7 +3386,21 @@ def explore(spec):
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    cmd, arg = sys.argv[1], sys.argv[2]
+    _USAGE = (
+        "Usage: python erp_plot.py <inspect|windows|plot|explore> <path>\n"
+        "  inspect <data_dir>   Inspect subject files and channel/time metadata\n"
+        "  windows <spec.json>  Find candidate component windows\n"
+        "  plot    <spec.json>  Render publication ERP / topography figures\n"
+        "  explore <spec.json>  Render overview waveform grid and topography table"
+    )
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        print(_USAGE)
+        sys.exit(0 if len(sys.argv) >= 2 else 2)
+    cmd = sys.argv[1]
+    if cmd not in ("inspect", "windows", "plot", "explore") or len(sys.argv) != 3:
+        print(_USAGE, file=sys.stderr)
+        sys.exit(2)
+    arg = sys.argv[2]
     if cmd == "inspect":
         inspect(arg)
     else:

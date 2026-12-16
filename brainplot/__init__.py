@@ -29,7 +29,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Union
 
-from ._style import house_context, set_style, theme
+from ._style import active_style_context, house_context, set_style, theme
 
 __version__ = "4.0.0"
 
@@ -45,6 +45,14 @@ __all__ = [
     "source",
     "behavior",
     "erp_image",
+    "conn",
+    "distribution",
+    "grammar",
+    "neuro_map",
+    "sequence",
+    "stats",
+    "psd",
+    "mvpa",
     "compose",
     "check_env",
     "scripts_dir",
@@ -58,6 +66,10 @@ __all__ = [
     "plot_gfp",
     "plot_tfr",
     "plot_cluster_raster",
+    "plot_psd",
+    "plot_psd_topomap",
+    "plot_mvpa_timecourse",
+    "plot_mvpa_generalization",
     "STATE_COLOURS",
     "TOPO",
     "common_sphere",
@@ -88,6 +100,10 @@ _RENDER_EXPORTS = {
     "plot_gfp": "microstate",
     "plot_tfr": "spectral",
     "plot_cluster_raster": "spectral",
+    "plot_psd": "spectral",
+    "plot_psd_topomap": "spectral",
+    "plot_mvpa_timecourse": "decoding",
+    "plot_mvpa_generalization": "decoding",
 }
 
 
@@ -164,7 +180,12 @@ def _encode(obj):
 def _worker(operation, spec=None, **options):
     if spec is not None and not isinstance(spec, (dict, str, os.PathLike)):
         raise BrainPlotError("spec must be a JSON path or a dict")
-    request = {"operation": operation, "spec": spec, "options": options}
+    request = {
+        "operation": operation,
+        "spec": spec,
+        "options": options,
+        "style_context": active_style_context(),
+    }
     with tempfile.TemporaryDirectory(prefix="brainplot-") as directory:
         root = Path(directory)
         if operation == "source":
@@ -350,6 +371,54 @@ def erp_image(spec: Spec, show: Show = True) -> list[Path]:
     """Single-trial ERP image (trials x time, optional sorting and bottom ERP) (``erp_image_plot.py plot``).
     Returns the PNG paths."""
     return _plot("erp_image", spec, show)
+
+
+@_public
+def conn(spec: Spec, show: Show = True) -> list[Path]:
+    """Connectivity matrix or circle plot (``conn_plot.py plot``). Returns the PNG paths."""
+    return _plot("conn", spec, show)
+
+
+@_public
+def distribution(spec: Spec, show: Show = True) -> list[Path]:
+    """Distribution figure (ECDF, paired, agreement, QQ, quantile shift) (``distribution_plot.py``). Returns the PNG paths."""
+    return _plot("distribution", spec, show)
+
+
+@_public
+def grammar(spec: Spec, show: Show = True) -> list[Path]:
+    """Declarative grammar-of-graphics figure (``grammar_plot.py plot``). Returns the PNG paths."""
+    return _plot("grammar", spec, show)
+
+
+@_public
+def neuro_map(spec: Spec, show: Show = True) -> list[Path]:
+    """Neuroimaging map figure (slice, glass brain, surface, connectome) (``neuro_map_plot.py plot``). Returns the PNG paths."""
+    return _plot("neuro_map", spec, show)
+
+
+@_public
+def sequence(spec: Spec, show: Show = True) -> list[Path]:
+    """State sequence figure (transitions, scanpath, occupancy, dwell) (``sequence_plot.py``). Returns the PNG paths."""
+    return _plot("sequence", spec, show)
+
+
+@_public
+def stats(spec: Spec, show: Show = True) -> list[Path]:
+    """Statistical summary figure (paired, scatter, forest) (``stats_plot.py plot``). Returns the PNG paths."""
+    return _plot("stats", spec, show)
+
+
+@_public
+def psd(spec: Spec, show: Show = True) -> list[Path]:
+    """Power spectral density figure with optional band topomaps (``psd_plot.py plot``). Returns the PNG paths."""
+    return _plot("psd", spec, show)
+
+
+@_public
+def mvpa(spec: Spec, show: Show = True) -> list[Path]:
+    """MVPA decoding time-course and/or temporal generalization figure (``mvpa_plot.py plot``). Returns the PNG paths."""
+    return _plot("mvpa", spec, show)
 
 
 @_public

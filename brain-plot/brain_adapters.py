@@ -74,6 +74,10 @@ def inspect_path(target: str | Path) -> dict:
                 kind, mods = "microstate_templates", ["microstate_plot.py", "brain_plot.py (microstate_3in1)"]
             elif "matrix" in keys:
                 kind, mods = "connectivity_matrix", ["conn_plot.py", "brain_plot.py (conn_matrix)"]
+            elif "psd" in keys and "freqs" in keys:
+                kind, mods = "psd_npz", ["psd_plot.py", "brain_plot.py (psd_spectrum/psd_band_topomaps)"]
+            elif ("scores" in keys or "generalization" in keys) and ("times" in keys or "times_ms" in keys):
+                kind, mods = "mvpa_npz", ["mvpa_plot.py", "brain_plot.py (mvpa_timecourse/mvpa_generalization)"]
             elif "freqs" in keys:
                 kind, mods = "tfr_npz", ["tfr_plot.py", "brain_plot.py (tfr)"]
             else:

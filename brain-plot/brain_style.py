@@ -8,6 +8,7 @@ from numbers import Integral
 import matplotlib
 import numpy as np
 
+from brainplot._color import ink as ink, linear_rgb as linear_rgb
 from brainplot._house import FONT_ORDER, LANCET as LANCET, MS_LANCET as MS_LANCET, register_bundled_fonts
 from brainplot._tokens import (
     CanvasTokens as CanvasTokens,
@@ -65,6 +66,7 @@ def rc_params(preset_name: str = "brain-paper") -> dict:
         "axes.spines.top": False,
         "axes.spines.right": False,
         "pdf.fonttype": 42,
+        "ps.fonttype": 42,
         "svg.fonttype": "none",
     }
     if "ink" in p:
@@ -104,11 +106,6 @@ def quiet_grid(ax, axis: str = "y") -> None:
         raise ValueError("axis must be 'x', 'y', or 'both'")
     ax.set_axisbelow(True)
     ax.grid(True, axis=axis, which="major")
-
-
-def linear_rgb(color: str) -> np.ndarray:
-    c = np.array(matplotlib.colors.to_rgb(color), dtype=float)
-    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 
 
 def _linear_to_srgb(lin: np.ndarray) -> np.ndarray:
@@ -316,11 +313,6 @@ def audit_palette(
 def is_cvd_safe(palette: str | list[str] | tuple[str, ...], **kwargs) -> bool:
     """Return True if the palette passes CVD distinguishability checks."""
     return bool(audit_palette(palette, **kwargs)["cvd_safe"])
-
-
-def ink(color: str) -> str:
-    lum = relative_luminance(color)
-    return "black" if lum > 0.3 else "white"
 
 
 def contrast_ratio(a: str, b: str) -> float:

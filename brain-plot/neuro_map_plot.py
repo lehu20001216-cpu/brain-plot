@@ -12,20 +12,17 @@ CLI:
 
 from __future__ import annotations
 
-import json
-import sys
 from pathlib import Path
 
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
 
 from brain_adapters import load_connectivity
-from brain_qa import evaluate_figure
-from brain_style import MM, get_preset, rc_params
+from brain_style import get_preset
 from provenance import format_coordinate_space_line, normalize_coordinate_space
+from standalone_runner import resolve_path, run_standalone_cli, run_standalone_plot
 
 
 def resolve_neuro_coordinate_space(spec: dict, data_path: Path | None = None) -> dict:
@@ -170,38 +167,32 @@ def draw_neuro_map_panel(fig, slot, spec: dict, data_path: Path | None = None):
 
 def plot_neuro_map(spec: dict, base_dir: Path | None = None) -> dict:
     """Standalone CLI entry point for neuro_map_plot.py."""
-    preset = spec.get("preset", "brain-paper")
+    preset = spec.get("preset") or spec.get("style") or "brain-paper"
     p_cfg = get_preset(preset)
-    w_mm = float(spec.get("width_mm", p_cfg.get("double_col_mm", p_cfg["width_mm"])))
+    w_mm = float(spec.get("width_mm", p_cfg["width_mm"]))
     h_mm = float(spec.get("height_mm", 75.0))
-    data_path = Path(spec["data"]) if "data" in spec else None
-    if data_path and base_dir and not data_path.is_absolute():
-        data_path = (base_dir / data_path).resolve()
-
-    out_stem = Path(spec["out"])
-    if base_dir and not out_stem.is_absolute():
-        out_stem = (base_dir / out_stem).resolve()
-    out_stem.parent.mkdir(parents=True, exist_ok=True)
-    png_path = out_stem.with_suffix(".png")
-    svg_path = out_stem.with_suffix(".svg")
+    data_path = resolve_path(spec.get("data"), base_dir=base_dir)
+    out_stem = resolve_path(spec["out"], base_dir=base_dir)
+    assert out_stem is not None
     coord_space = resolve_neuro_coordinate_space(spec, data_path=data_path)
-
-    with plt.rc_context(rc_params(preset)):
-        fig = plt.figure(figsize=(w_mm * MM, h_mm * MM), dpi=p_cfg["dpi"])
-        gs = fig.add_gridspec(1, 1)
-        draw_neuro_map_panel(fig, gs[0, 0], spec, data_path=data_path)
-        fig.savefig(png_path, dpi=p_cfg["dpi"], bbox_inches="tight")
-        fig.savefig(svg_path, bbox_inches="tight")
-        qa = evaluate_figure(fig, spec=spec, preset_name=preset, png_path=png_path, svg_path=svg_path)
-        plt.close(fig)
-
     prov = {
         "source": str(data_path) if data_path else None,
         "type": spec.get("type", "brain_slice"),
         "coordinate_space": coord_space,
     }
-    rec = {"outputs": {"png": str(png_path), "svg": str(svg_path)}, "provenance": prov, "qa": qa, "spec": spec}
-    Path(f"{out_stem}_run.json").write_text(json.dumps(rec, indent=2, ensure_ascii=False), encoding="utf8")
+
+    def _render(fig, slot, _preset, _p_cfg):
+        draw_neuro_map_panel(fig, slot, spec, data_path=data_path)
+        return prov
+
+    rec = run_standalone_plot(
+        spec,
+        base_dir=base_dir,
+        default_width_key="width_mm",
+        default_height_mm=75.0,
+        layout=None,
+        render_fn=_render,
+    )
     cap_lines = [
         "## Whole figure",
         f"- Claim: {spec.get('claim', '(not specified)')}",
@@ -214,9 +205,4 @@ def plot_neuro_map(spec: dict, base_dir: Path | None = None) -> dict:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 3 or sys.argv[1] != "plot":
-        print("Usage: python neuro_map_plot.py plot <spec.json>", file=sys.stderr)
-        raise SystemExit(2)
-    sp = Path(sys.argv[2])
-    out = plot_neuro_map(json.loads(sp.read_text(encoding="utf8")), base_dir=sp.parent)
-    print(f"wrote {out['outputs']['png']} (QA: {out['qa']['overall']})")
+    raise SystemExit(run_standalone_cli("neuro_map_plot.py", plot_neuro_map))
