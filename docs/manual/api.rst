@@ -99,6 +99,10 @@ Domain namespaces
 .. autofunction:: brainplot.microstate.segment
 .. autofunction:: brainplot.microstate.state_colour
 .. autofunction:: brainplot.microstate.inspect
+.. autofunction:: brainplot.microstate.fit_templates
+.. autofunction:: brainplot.microstate.align_templates
+.. autofunction:: brainplot.microstate.backfit
+.. autofunction:: brainplot.microstate.compare_approaches
 
 ``bp.decoding`` — Time-resolved decoding & temporal generalization
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -173,4 +177,25 @@ Plugin registry & PPT presentation mode
 .. autofunction:: brainplot.ppt.declutter_axes
 .. autofunction:: brainplot.ppt.lock_topomap_aspect
 .. autofunction:: brainplot.ppt.save_ppt_figure
+
+Scientific computation engine
+-----------------------------
+
+``bp.compute`` — EEG preprocessing, microstate clustering, spectral & stats helpers
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. autofunction:: brainplot.compute.preprocess_eeg
+.. autofunction:: brainplot.compute.compute_gfp
+.. autofunction:: brainplot.compute.extract_gfp_peaks
+.. autofunction:: brainplot.compute.fit_microstate_templates
+.. autofunction:: brainplot.compute.fit_microstate_templates_2level
+.. autofunction:: brainplot.compute.align_templates
+.. autofunction:: brainplot.compute.backfit_microstates
+.. autofunction:: brainplot.compute.compare_microstate_approaches
+.. autofunction:: brainplot.compute.compute_paired_or_onesample_stats
+.. autofunction:: brainplot.compute.compute_tfr_from_epochs
+.. autofunction:: brainplot.compute.apply_tfr_baseline
+.. autofunction:: brainplot.compute.compute_psd_welch
+.. autofunction:: brainplot.compute.compute_connectivity
+.. autofunction:: brainplot.compute.compute_summary_stats
 

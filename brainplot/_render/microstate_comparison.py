@@ -25,8 +25,9 @@ from matplotlib.ticker import FixedLocator, MaxNLocator
 import numpy as np
 
 from .._house import ERP_CMAP, MICROSTATE_TRACE, register_bundled_fonts
-from .._slide_helpers import STATE_COLOURS, TOPO, common_sphere, segment
+from .._slide_helpers import STATE_COLOURS, TOPO, UNASSIGNED_COLOUR, common_sphere
 from .._style import Style
+from ..compute import compare_microstate_approaches
 from ..ppt import (
     PPTLayout,
     apply_ppt_figure,
@@ -157,18 +158,30 @@ def _resolve_state_palette(
 
 
 def _balance_two_lines(clean: str, max_chars: int) -> list[str] | None:
-    """Re-balance a 2-line wrap so no single orphan word is stranded on line 2."""
+    """Re-balance a 2-line wrap so no single orphan word or dangling separator is stranded."""
     words = clean.split()
     if len(words) < 3:
         return None
     best: tuple[float, list[str]] | None = None
-    for idx in range(1, len(words) - 1):  # ensures >=2 words on line 2
-        ln1 = " ".join(words[:idx])
-        ln2 = " ".join(words[idx:])
+    for idx in range(1, len(words) - 1):
+        if words[idx] in ("·", "|"):
+            # Split cleanly on a delimiter token (omitting the delimiter at the line break)
+            ln1_words = words[:idx]
+            ln2_words = words[idx + 1 :]
+            if not ln1_words or len(ln2_words) < 2:
+                continue
+            ln1 = " ".join(ln1_words)
+            ln2 = " ".join(ln2_words)
+        else:
+            if words[idx - 1] in ("·", "-", "/", "|") or words[idx] in ("-", "/"):
+                continue
+            ln1_words = words[:idx]
+            ln2_words = words[idx:]
+            if len(ln2_words) < 2:
+                continue
+            ln1 = " ".join(ln1_words)
+            ln2 = " ".join(ln2_words)
         if len(ln1) > max_chars or len(ln2) > max_chars:
-            continue
-        # Avoid dangling separator at the end of line 1 or start of line 2
-        if words[idx - 1] in ("·", "-", "/", "|") or words[idx] in ("·", "-", "/", "|"):
             continue
         score = float(abs(len(ln1) - len(ln2)))
         if ln1.endswith((",", ";", ":")):
@@ -327,6 +340,33 @@ def _prepare_figure(fig: Figure | None, layout: PPTLayout, *, dpi: int = 150) ->
     return fig
 
 
+def _maybe_compute_approaches(data: Mapping[str, Any], *, mode: str, kwargs: dict[str, Any]) -> Mapping[str, Any]:
+    """If ``data`` supplies raw ``subjects_data`` without ``approaches``, compute them end-to-end."""
+    if "approaches" in data and data["approaches"] is not None:
+        return data
+    if "subjects_data" not in data:
+        raise ValueError("Data must provide either precomputed 'approaches' or raw 'subjects_data'.")
+    info, _ = _resolve_info_and_sphere(data)
+    computed = compare_microstate_approaches(
+        data["subjects_data"],
+        data["times_ms"],
+        info,
+        approaches=kwargs.get("approaches_spec", data.get("approaches_spec")),
+        sfreq=kwargs.get("sfreq", data.get("sfreq")),
+        k_states=int(kwargs.get("k_states", data.get("k_states", 4 if mode == "gfp" else 5))),
+        corr_threshold=kwargs.get("corr_threshold", data.get("corr_threshold")),
+        min_ms=float(kwargs.get("min_ms", data.get("min_ms", 20.0))),
+        seed=int(kwargs.get("seed", data.get("seed", 42))),
+        mode=mode,
+        state_names=data.get("state_names"),
+    )
+    merged = dict(computed)
+    for key in ("title", "footnote", "state_names", "state_colors", "sphere", "montage"):
+        if key in data and data[key] is not None:
+            merged[key] = data[key]
+    return merged
+
+
 def render_microstate_approach_gfp(
     data: Mapping[str, Any],
     *,
@@ -344,8 +384,9 @@ def render_microstate_approach_gfp(
     **kwargs: Any,
 ) -> Figure:
     """Render Slide 14: Multi-approach microstate templates + back-fitted GFP comparison grid."""
-    del ax, kwargs
+    del ax
     register_bundled_fonts()
+    data = _maybe_compute_approaches(data, mode="gfp", kwargs=kwargs)
     approaches = list(data["approaches"])
     if not approaches:
         raise ValueError("'approaches' must be a non-empty sequence.")
@@ -416,6 +457,7 @@ def render_microstate_approach_gfp(
 
     gev_values: list[float] = []
     corr_values: list[float] = []
+    has_unassigned = False
 
     for idx, app in enumerate(approaches):
         row = idx // n_cols
@@ -522,6 +564,22 @@ def render_microstate_approach_gfp(
         ax_gfp = fig.add_axes([cx0, cy0, cell_w, gfp_h])
         ax_gfp._brainplot_panel_id = f"app_{idx}_gfp"
         gfp_line_color = primary_ink if layout.dark_slide else MICROSTATE_TRACE
+        if seg.dtype.kind in ("U", "S", "O"):
+            unassigned_mask = np.array([v is None or str(v) in ("-1", "Unassigned", "") for v in seg], dtype=bool)
+        else:
+            unassigned_mask = seg < 0
+        if np.any(unassigned_mask):
+            has_unassigned = True
+            fill_state(
+                ax_gfp,
+                times_ms,
+                gfp,
+                unassigned_mask,
+                color=UNASSIGNED_COLOUR,
+                alpha=0.65,
+                lw=0.0,
+                zorder=1,
+            )
         for k in range(k_here):
             if seg.dtype.kind in ("U", "S", "O"):
                 mask = seg == state_names[k]
@@ -569,11 +627,13 @@ def render_microstate_approach_gfp(
 
     # Shared bottom-left state legend
     handles = [Patch(facecolor=state_colors[i], edgecolor="none", label=state_names[i]) for i in range(n_states)]
+    if has_unassigned:
+        handles.append(Patch(facecolor=UNASSIGNED_COLOUR, edgecolor="none", label="Unassigned"))
     fig.legend(
         handles=handles,
         loc="lower left",
         bbox_to_anchor=(grid_x0, 0.008),
-        ncol=n_states,
+        ncol=len(handles),
         frameon=False,
         prop=house_font(layout.legend_pt),
         handlelength=1.2,
@@ -623,8 +683,9 @@ def render_microstate_approach_share(
     **kwargs: Any,
 ) -> Figure:
     """Render Slide 15: Multi-approach templates + subject sequence ribbon + stacked state share."""
-    del ax, kwargs
+    del ax
     register_bundled_fonts()
+    data = _maybe_compute_approaches(data, mode="share", kwargs=kwargs)
     approaches = list(data["approaches"])
     if not approaches:
         raise ValueError("'approaches' must be a non-empty sequence.")
@@ -652,7 +713,12 @@ def render_microstate_approach_share(
     n_states = int(first_templates.shape[0])
     state_names = [str(s) for s in data.get("state_names", [f"S{i + 1}" for i in range(n_states)])]
     state_colors = _resolve_state_palette(n_states, data.get("state_colors"), active_style)
-    ribbon_cmap = ListedColormap(state_colors)
+    has_unassigned = any(
+        bool(np.any(np.asarray(a["subject_sequences"], dtype=int) < 0))
+        or np.asarray(a["share"], dtype=float).shape[0] > n_states
+        for a in approaches
+    )
+    ribbon_cmap = ListedColormap([UNASSIGNED_COLOUR, *state_colors]) if has_unassigned else ListedColormap(state_colors)
 
     all_tpls = np.concatenate([np.asarray(a["templates"], dtype=float) for a in approaches], axis=0)
     vmax = max(float(np.max(np.abs(all_tpls))) * 1.05, 1e-6)
@@ -692,12 +758,14 @@ def render_microstate_approach_share(
 
     # Top shared horizontal state legend
     handles = [Patch(facecolor=state_colors[i], edgecolor="none", label=state_names[i]) for i in range(n_states)]
+    if has_unassigned:
+        handles.append(Patch(facecolor=UNASSIGNED_COLOUR, edgecolor="none", label="Unassigned"))
     legend_y = 1.0 - top_title_h - 0.004
     fig.legend(
         handles=handles,
         loc="upper left",
         bbox_to_anchor=(grid_x0, legend_y),
-        ncol=n_states,
+        ncol=len(handles),
         frameon=False,
         prop=house_font(layout.legend_pt),
         handlelength=1.2,
@@ -780,13 +848,19 @@ def render_microstate_approach_share(
         # 3. Multi-subject microstate sequence ribbon matrix
         ax_rib = fig.add_axes([cx0, ribbon_y0, cell_w, ribbon_h])
         ax_rib._brainplot_panel_id = f"app_{idx}_ribbon"
+        if has_unassigned:
+            rib_data = np.where(seq_mat < 0, 0, np.clip(seq_mat, 0, n_states - 1) + 1)
+            rib_vmax = n_states
+        else:
+            rib_data = seq_mat
+            rib_vmax = max(1, n_states - 1)
         ax_rib.imshow(
-            seq_mat,
+            rib_data,
             aspect="auto",
             interpolation="nearest",
             cmap=ribbon_cmap,
             vmin=0,
-            vmax=max(1, n_states - 1),
+            vmax=rib_vmax,
             extent=[float(times_ms[0]), float(times_ms[-1]), float(n_subj), 0.0],
         )
         for side in ("top", "right"):
@@ -807,10 +881,14 @@ def render_microstate_approach_share(
         # 4. Stacked area chart showing state share (0..1) over Time (ms)
         ax_sh = fig.add_axes([cx0, share_y0, cell_w, share_h])
         ax_sh._brainplot_panel_id = f"app_{idx}_share"
+        if share.shape[0] > n_states:
+            share_colors = [*state_colors[:n_states], UNASSIGNED_COLOUR][: share.shape[0]]
+        else:
+            share_colors = state_colors[: share.shape[0]]
         ax_sh.stackplot(
             times_ms,
             share,
-            colors=state_colors[: share.shape[0]],
+            colors=share_colors,
             baseline="zero",
             linewidth=0.0,
         )
@@ -1045,17 +1123,22 @@ def _align_templates(templates: np.ndarray, ref: np.ndarray) -> tuple[np.ndarray
 
 
 def _compute_gev(eeg_ch_t: np.ndarray, templates: np.ndarray, labels: np.ndarray) -> float:
-    """Compute Global Explained Variance (GEV) in [0, 1]."""
+    """Compute Global Explained Variance (GEV) in [0, 1], safely skipping unassigned (-1) samples."""
     gfp = np.std(eeg_ch_t, axis=0)
     gfp2 = gfp**2
     denom = float(np.sum(gfp2))
     if denom <= 1e-18:
         return 0.0
+    lab = np.asarray(labels, dtype=int)
+    valid = lab >= 0
+    if not np.any(valid):
+        return 0.0
     u = _unit_average_ref(eeg_ch_t.T)
     t_unit = _unit_average_ref(templates)
-    assigned = t_unit[np.asarray(labels, dtype=int)]
-    corr = np.sum(u * assigned, axis=1)
-    gev = float(np.sum(gfp2 * (corr**2)) / denom)
+    valid_idx = np.flatnonzero(valid)
+    assigned = t_unit[lab[valid_idx]]
+    corr = np.sum(u[valid_idx] * assigned, axis=1)
+    gev = float(np.sum(gfp2[valid_idx] * (corr**2)) / denom)
     return float(np.clip(gev, 0.0, 1.0))
 
 
@@ -1075,179 +1158,68 @@ def build_demo_approach_data_from_eegbci(
     *,
     kind: str = "gfp",
     n_approaches: int = 8,
+    corr_threshold: float | None = None,
 ) -> dict[str, Any]:
     """Derive deterministic 8-approach microstate data from real EEGBCI fixture data.
 
     Reads ``examples/data/eegbci_real_fixture.npz`` with ``allow_pickle=False``
-    and computes real k-means/SVD template variants, spatial correlations ``r``,
-    GFP curves, GEV scores, multi-subject sequence matrices, and stacked state
-    ``share`` trajectories.
+    and runs :func:`brainplot.compute.compare_microstate_approaches` on the real
+    post-stimulus ``[0, 800 ms]`` multi-subject recordings so every approach is
+    evaluated on the exact same grand-average GFP and subject recordings.
     """
+    from ..compute import _default_microstate_approaches
+
     path = Path(fixture_path) if fixture_path is not None else _default_eegbci_fixture_path()
     with np.load(path, allow_pickle=False) as z:
         ch_names = [str(c) for c in z["ch_names"]]
         sfreq = float(z["sfreq"])
-        ms_ec = np.asarray(z["ms_ec"], dtype=float) * 1e6  # µV (64, 129)
-        ms_eo = np.asarray(z["ms_eo"], dtype=float) * 1e6  # µV (64, 129)
-        ev_left = np.asarray(z["ev_left"], dtype=float) * 1e6  # (4, 64, 161)
-        ev_right = np.asarray(z["ev_right"], dtype=float) * 1e6  # (4, 64, 161)
-        ev_rest = np.asarray(z["ev_rest"], dtype=float) * 1e6  # (4, 64, 161)
+        ev_left = np.asarray(z["ev_left"], dtype=float) * 1e6  # µV (4, 64, 161)
+        ev_right = np.asarray(z["ev_right"], dtype=float) * 1e6  # µV (4, 64, 161)
+        ev_rest = np.asarray(z["ev_rest"], dtype=float) * 1e6  # µV (4, 64, 161)
         erp_times = np.asarray(z["erp_times"], dtype=float)
-        ms_times = np.asarray(z["ms_times"], dtype=float)
-        base_templates = np.asarray(z["ms_templates"], dtype=float)  # (4, 64)
 
     info = _make_info_from_channels(ch_names, sfreq=sfreq)
     kind_key = str(kind).strip().lower()
     if kind_key not in ("gfp", "share"):
         raise ValueError(f"Unknown demo kind {kind!r}; expected 'gfp' or 'share'.")
 
-    # Use post-stimulus [0, 800 ms] window from real evoked data (129 samples, matching ms_times)
+    # Use REAL post-stimulus [0, 800 ms] time axis directly from erp_times (never fabricate 0..1000 ms!)
     post_mask = erp_times >= -1e-9
-    ev_l_post = ev_left[:, :, post_mask]  # (4, 64, 129)
+    times_ms = erp_times[post_mask] * 1000.0
+    ev_l_post = ev_left[:, :, post_mask]
     ev_r_post = ev_right[:, :, post_mask]
     ev_0_post = ev_rest[:, :, post_mask]
-    n_t = min(ev_l_post.shape[-1], ms_ec.shape[-1], ms_times.size)
-    ev_l_post = ev_l_post[:, :, :n_t]
-    ev_r_post = ev_r_post[:, :, :n_t]
-    ev_0_post = ev_0_post[:, :, :n_t]
-    ms_ec_t = ms_ec[:, :n_t]
-    ms_eo_t = ms_eo[:, :n_t]
-    times_ms = np.linspace(0.0, 1000.0, n_t)
-
-    # Grand-average signals for clustering variants
-    ga_nogo = 0.5 * (ev_l_post.mean(axis=0) + ev_r_post.mean(axis=0))
-    ga_go = ev_l_post.mean(axis=0)
-    pooled_subj = np.concatenate([ev_l_post, ev_r_post, ev_0_post], axis=0)  # (12, 64, n_t)
 
     if kind_key == "gfp":
         k_states = 4
         state_names = ["P1N1", "N2", "P3", "NoGo late"]
-        ref_templates = _unit_average_ref(base_templates[:4])
-        # Anchor signal for GFP & segmentation
-        ref_signal = ga_nogo
+        subjects_data = np.concatenate([ev_l_post, ev_r_post], axis=0)  # (8, 64, n_t)
     else:
         k_states = 5
         state_names = ["S1-P1N1", "S2-N2", "S3-P3", "S5-Go late", "S6-Go very late"]
-        # 5th template derived from real SVD residual of evoked Go data
-        u_go = _unit_average_ref(ga_go.T)
-        proj = u_go - (u_go @ _unit_average_ref(base_templates).T) @ _unit_average_ref(base_templates)
-        _, _, vt5 = np.linalg.svd(proj, full_matrices=False)
-        ref_templates = np.vstack([_unit_average_ref(base_templates[:4]), _unit_average_ref(vt5[0])[None, :]])
-        ref_signal = ga_go
+        subjects_data = np.concatenate([ev_l_post, ev_r_post, ev_0_post], axis=0)  # (12, 64, n_t)
 
-    # Eight distinct, realistic clustering/averaging approaches
-    specs = [
-        ("Group GAs · pooled", "equal weight · Cartool", "ref"),
-        ("Group GAs · GFP-weighted", "GFP² peaks · polarity", "gfp_weighted"),
-        ("Subject GAs · 2-level · equal", "equal weight · k-means", "subj_2level"),
-        ("Subject GAs · 2-level · GFP²", "GFP-weighted · k-means", "subj_2level_gfp"),
-        ("ERP · 1-level · GFP², children equal", "pooled epochs · 1-stage", "erp_1level"),
-        ("ERP · 2-level · equal weight", "subject-first · 2-stage", "erp_2level"),
-        ("PCA-init · polarity-inv", "SVD + modified k-means", "pca_init"),
-        ("EO/EC contrast · pooled", "resting + task hybrid", "eo_ec_hybrid"),
-    ][: max(1, int(n_approaches))]
-
-    approaches: list[dict[str, Any]] = []
-    for i, (title, subtitle, variant) in enumerate(specs):
-        if variant == "ref":
-            tpls = ref_templates.copy()
-            sig = ref_signal
-        elif variant == "gfp_weighted":
-            samples = ref_signal.T
-            gfp_w = np.std(ref_signal, axis=0) ** 2
-            tpls = _modified_kmeans(samples, k_states, seed=10 + i, weights=gfp_w)
-            sig = ref_signal
-        elif variant == "subj_2level":
-            # Stage 1: per-subject centroids, Stage 2: cluster centroids
-            stage1 = np.vstack(
-                [_modified_kmeans(pooled_subj[s].T, k_states, seed=20 + s) for s in range(len(pooled_subj))]
-            )
-            tpls = _modified_kmeans(stage1, k_states, seed=30 + i)
-            sig = pooled_subj.mean(axis=0)
-        elif variant == "subj_2level_gfp":
-            stage1 = np.vstack(
-                [
-                    _modified_kmeans(
-                        pooled_subj[s].T,
-                        k_states,
-                        seed=40 + s,
-                        weights=np.std(pooled_subj[s], axis=0) ** 2,
-                    )
-                    for s in range(len(pooled_subj))
-                ]
-            )
-            tpls = _modified_kmeans(stage1, k_states, seed=50 + i)
-            sig = 0.6 * ga_nogo + 0.4 * ga_go
-        elif variant == "erp_1level":
-            all_samples = np.vstack([pooled_subj[s].T for s in range(len(pooled_subj))])
-            w_all = np.concatenate([np.std(pooled_subj[s], axis=0) ** 2 for s in range(len(pooled_subj))])
-            tpls = _modified_kmeans(all_samples, k_states, seed=60 + i, weights=w_all)
-            sig = ga_go
-        elif variant == "erp_2level":
-            subj_avg = 0.5 * (ev_l_post + ev_r_post)
-            stage1 = np.vstack([_modified_kmeans(subj_avg[s].T, k_states, seed=70 + s) for s in range(len(subj_avg))])
-            tpls = _modified_kmeans(stage1, k_states, seed=80 + i)
-            sig = subj_avg.mean(axis=0)
-        elif variant == "pca_init":
-            _, _, vt = np.linalg.svd(_unit_average_ref(np.vstack([ga_nogo.T, ms_ec_t.T])), full_matrices=False)
-            tpls = _unit_average_ref(vt[:k_states])
-            sig = 0.7 * ref_signal + 0.3 * ms_ec_t
-        else:  # eo_ec_hybrid
-            hybrid = np.vstack([ms_ec_t.T, ms_eo_t.T, ref_signal.T])
-            tpls = _modified_kmeans(hybrid, k_states, seed=90 + i)
-            sig = 0.5 * ms_ec_t + 0.5 * ref_signal
-
-        aligned_tpls, corrs = _align_templates(tpls, ref_templates)
-        if variant == "ref":
-            corrs = np.ones(k_states, dtype=float)
-
-        seg_labels = segment(sig, aligned_tpls, sfreq=sfreq, min_ms=25.0, sensitive=False)
-        gfp_curve = np.std(sig, axis=0)
-        gev = _compute_gev(sig, aligned_tpls, seg_labels)
-
-        # Build 12 real subject/condition sequence rows & exact normalized share matrix
-        seq_rows = np.vstack(
-            [
-                segment(pooled_subj[s], aligned_tpls, sfreq=sfreq, min_ms=20.0, sensitive=False)
-                for s in range(len(pooled_subj))
-            ]
-        )
-        share_mat = np.zeros((k_states, n_t), dtype=float)
-        for k in range(k_states):
-            share_mat[k] = np.mean(seq_rows == k, axis=0)
-        # Ensure exact normalization
-        col_sum = np.maximum(share_mat.sum(axis=0, keepdims=True), 1e-12)
-        share_mat = share_mat / col_sum
-
-        entry: dict[str, Any] = {
-            "title": title,
-            "subtitle": subtitle,
-            "templates": aligned_tpls,
-            "correlations": corrs,
-            "gfp": gfp_curve,
-            "segmentation": seg_labels,
-            "gev": gev,
-        }
-        if kind_key == "share":
-            entry["subject_sequences"] = seq_rows
-            entry["share"] = share_mat
-        approaches.append(entry)
-
-    out: dict[str, Any] = {
-        "approaches": approaches,
-        "times_ms": times_ms,
-        "state_names": state_names,
-        "info": info,
-        "ch_names": ch_names,
-        "sfreq": sfreq,
-        "sphere": DEFAULT_STANDARD_SPHERE,
-        "title": (
-            "No-Go Templates and GFP: All Eight Approaches"
-            if kind_key == "gfp"
-            else "Go Templates and Child Share: Eight Approaches"
-        ),
-        "footnote": "EEGBCI 64-ch real fixture · sphere=(0,0,0,0.115) · extrapolate='head'",
-    }
+    specs = _default_microstate_approaches()[: max(1, int(n_approaches))]
+    out = compare_microstate_approaches(
+        subjects_data,
+        times_ms,
+        info,
+        approaches=specs,
+        sfreq=sfreq,
+        k_states=k_states,
+        corr_threshold=corr_threshold,
+        min_ms=20.0,
+        seed=42,
+        mode=kind_key,
+        state_names=state_names,
+    )
+    out["sphere"] = DEFAULT_STANDARD_SPHERE
+    out["title"] = (
+        "No-Go Templates and GFP: All Eight Approaches"
+        if kind_key == "gfp"
+        else "Go Templates and Child Share: Eight Approaches"
+    )
+    out["footnote"] = "EEGBCI 64-ch real fixture · sphere=(0,0,0,0.115) · extrapolate='head'"
     return out
 
 

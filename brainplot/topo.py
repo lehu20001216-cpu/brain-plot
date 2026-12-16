@@ -167,15 +167,82 @@ def plot(
         return _bp._wrap_display(ax, kind="topomap")
 
     if resolved == "uncertainty":
-        if second is not None and "info" not in kwargs:
+        import numpy as np
+
+        if second is not None:
             import mne
 
-            if isinstance(second, mne.Info):
+            if isinstance(second, mne.Info) and "info" not in kwargs:
                 kwargs["info"] = second
+            elif isinstance(second, (int, float, np.integer, np.floating)) and not isinstance(second, (bool, np.bool_)):
+                kwargs.setdefault("time", float(second))
+
+        error_mode = str(kwargs.pop("error", "se")).strip().lower()
+        if error_mode not in ("se", "sd"):
+            raise ValueError(f"error must be 'se' or 'sd'; got {error_mode!r}.")
+
+        if uncertainty is None:
+            if (
+                isinstance(data, (list, tuple))
+                and len(data) >= 2
+                and (type(data[0]).__module__ or "").startswith("mne")
+                and "Evoked" in type(data[0]).__name__
+            ):
+                info_obj = kwargs.setdefault("info", data[0].info)
+                t_val = kwargs.pop("time", None)
+                t_win = kwargs.pop("times", None)
+                ev_vecs = []
+                for ev in data:
+                    if t_win is not None:
+                        t_arr = np.asarray(ev.times, dtype=float)
+                        mask = (t_arr >= float(min(t_win)) - 1e-12) & (t_arr <= float(max(t_win)) + 1e-12)
+                        vec = np.asarray(ev.data[:, mask], dtype=float).mean(axis=1)
+                    elif t_val is not None:
+                        t_idx = int(np.argmin(np.abs(np.asarray(ev.times, dtype=float) - float(t_val))))
+                        vec = np.asarray(ev.data[:, t_idx], dtype=float)
+                    else:
+                        vec = np.asarray(ev.data, dtype=float).mean(axis=1)
+                    ev_vecs.append(vec * 1e6)  # V -> uV
+                mat = np.asarray(ev_vecs, dtype=float)  # (n_subj, n_ch)
+                data = mat.mean(axis=0)
+                sd = mat.std(axis=0, ddof=1)
+                uncertainty = sd / np.sqrt(mat.shape[0]) if error_mode == "se" else sd
+                kwargs.setdefault("unit", "uV")
+                kwargs.setdefault("uncertainty_label", error_mode.upper())
+                del info_obj
+            else:
+                arr = np.asarray(data, dtype=float)
+                if arr.ndim == 2 and arr.shape[0] >= 2:
+                    data = arr.mean(axis=0)
+                    sd = arr.std(axis=0, ddof=1)
+                    uncertainty = sd / np.sqrt(arr.shape[0]) if error_mode == "se" else sd
+                    kwargs.setdefault("uncertainty_label", error_mode.upper())
+
         return _plot_uncertainty_direct(data, uncertainty, **kwargs)
 
     if resolved == "psd":
+        import numpy as np
+
         from ._render.spectral import plot_psd_topomap
+
+        fmin = kwargs.pop("fmin", None)
+        fmax = kwargs.pop("fmax", None)
+        if hasattr(data, "freqs") and hasattr(data, "get_data") and hasattr(data, "info"):
+            info = kwargs.pop("info", data.info)
+            freqs_arr = np.asarray(data.freqs, dtype=float)
+            psd_vals = np.asarray(data.get_data(), dtype=float)
+            if psd_vals.ndim == 3:
+                psd_vals = psd_vals.mean(axis=0)  # (n_ch, n_freqs)
+            lo_f = float(freqs_arr[0]) if fmin is None else float(fmin)
+            hi_f = float(freqs_arr[-1]) if fmax is None else float(fmax)
+            fmask = (freqs_arr >= lo_f - 1e-12) & (freqs_arr <= hi_f + 1e-12)
+            if not np.any(fmask):
+                raise ValueError(f"No frequency bins found in [{lo_f}, {hi_f}] Hz.")
+            band_power = np.mean(psd_vals[:, fmask], axis=-1)
+            if "band_label" not in kwargs and (fmin is not None or fmax is not None):
+                kwargs["band_label"] = f"{lo_f:g}–{hi_f:g} Hz"
+            ax = plot_psd_topomap(band_power, info, **kwargs)
+            return _bp._wrap_display(ax, kind="psd_topomap")
 
         info = kwargs.pop("info", second)
         if info is None:

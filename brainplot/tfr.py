@@ -25,7 +25,10 @@ _TFR_KINDS = ("power", "itc", "psd", "psd_topomap", "cluster")
 
 
 def _plot_psd_direct(data: Any, psd_values: Any = None, **kwargs: Any) -> Any:
+    import numpy as np
+
     from ._render.spectral import plot_psd
+    from .compute import compute_psd_welch
 
     if hasattr(data, "freqs") and hasattr(data, "get_data"):
         picks = kwargs.pop("picks", None)
@@ -36,11 +39,49 @@ def _plot_psd_direct(data: Any, psd_values: Any = None, **kwargs: Any) -> Any:
         return plot_psd(freqs, values, **kwargs)
     if psd_values is not None and not isinstance(psd_values, bool):
         return plot_psd(data, psd_values, **kwargs)
-    if "freqs" in kwargs:
+    if "freqs" in kwargs and kwargs["freqs"] is not None:
         freqs = kwargs.pop("freqs")
         return plot_psd(freqs, data, **kwargs)
+
+    # Auto-compute Welch PSD from MNE Raw / Epochs or time-series arrays with sfreq=
+    mod = (type(data).__module__ or "").split(".", 1)[0]
+    cls_name = type(data).__name__
+    is_mne_ts = mod == "mne" and ("Raw" in cls_name or "Epochs" in cls_name)
+    if is_mne_ts or "sfreq" in kwargs:
+        sfreq = kwargs.pop("sfreq", None)
+        n_fft = kwargs.pop("n_fft", None)
+        picks = kwargs.pop("picks", None)
+        average_channels = kwargs.pop("average_channels", True)
+        fmin_req = kwargs.get("fmin")
+        fmax_req = kwargs.get("fmax")
+        freqs, pxx = compute_psd_welch(
+            data,
+            sfreq=sfreq,
+            fmin=1.0 if fmin_req is None else float(fmin_req),
+            fmax=40.0 if fmax_req is None else float(fmax_req),
+            n_fft=n_fft,
+            picks=picks,
+        )
+        sem = None
+        if pxx.ndim == 3:
+            # (n_epochs, n_ch, n_freqs) -> average channels then mean/SEM over epochs
+            ep_psd = pxx.mean(axis=1)
+            values = ep_psd.mean(axis=0)
+            if ep_psd.shape[0] >= 2:
+                sem = ep_psd.std(axis=0, ddof=1) / np.sqrt(ep_psd.shape[0])
+        elif pxx.ndim == 2 and average_channels:
+            values = pxx.mean(axis=0)
+            if pxx.shape[0] >= 2:
+                sem = pxx.std(axis=0, ddof=1) / np.sqrt(pxx.shape[0])
+        else:
+            values = pxx
+        if sem is not None and "sem" not in kwargs:
+            kwargs["sem"] = sem
+        return plot_psd(freqs, values, **kwargs)
+
     raise ValueError(
-        "Direct bp.tfr.plot(..., kind='psd') requires an MNE Spectrum, (freqs, psd), or (psd, freqs=freqs)."
+        "Direct bp.tfr.plot(..., kind='psd') requires an MNE Spectrum, MNE Raw/Epochs, "
+        "(freqs, psd), (psd, freqs=freqs), or a time-series array with sfreq=."
     )
 
 
@@ -109,10 +150,41 @@ def plot(
     if is_spec_input(data):
         use_show = show if values is None else values
         return _bp._plot("tfr", data, use_show)
+    import numpy as np
+
     from ._render.spectral import plot_tfr
+    from .compute import apply_tfr_baseline, compute_tfr_from_epochs
+
+    baseline = kwargs.pop("baseline", None)
+    baseline_mode = kwargs.pop("baseline_mode", "logratio")
+    n_cycles = kwargs.pop("n_cycles", None)
+    tfr_method = kwargs.pop("tfr_method", "morlet")
+
+    plot_data = data
+    mod = (type(data).__module__ or "").split(".", 1)[0]
+    if mod == "mne" and "Epochs" in type(data).__name__ and not hasattr(data, "freqs"):
+        freqs = kwargs.pop("freqs", None)
+        if freqs is None:
+            freqs = np.arange(4.0, 35.0, 2.0)
+        picks = kwargs.pop("picks", None)
+        res = compute_tfr_from_epochs(
+            data,
+            freqs,
+            n_cycles=n_cycles,
+            method=tfr_method,
+            baseline=baseline if kind == "power" else None,
+            baseline_mode=baseline_mode,
+            picks=picks,
+            return_itc=(kind == "itc"),
+        )
+        plot_data = res[1] if kind == "itc" else res
+        if "reduce" not in kwargs and hasattr(plot_data, "data") and plot_data.data.shape[0] > 1:
+            kwargs["reduce"] = "mean"
+    elif baseline is not None and kind == "power":
+        plot_data = apply_tfr_baseline(plot_data, times=kwargs.get("times"), baseline=baseline, mode=baseline_mode)
 
     kwargs.setdefault("measure", kind)
-    ax = plot_tfr(data, **kwargs)
+    ax = plot_tfr(plot_data, **kwargs)
     return _bp._wrap_display(ax, kind="tfr")
 
 

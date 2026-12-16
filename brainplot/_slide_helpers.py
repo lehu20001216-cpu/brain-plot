@@ -39,6 +39,7 @@ STATE_COLOURS_LEGACY = [
 ]
 
 SOFT = "#5a626d"
+UNASSIGNED_COLOUR = "#CBD5E1"
 
 
 def common_sphere(info):
@@ -204,18 +205,83 @@ def _merge_legacy(lab, sim, min_samples):
     return lab
 
 
-def segment(x, centers, sfreq, min_ms, sensitive, *, shortest_first=True):
+def segment(
+    x,
+    centers,
+    sfreq,
+    min_ms,
+    sensitive,
+    *,
+    shortest_first=True,
+    corr_threshold: float | None = None,
+    average_ref: bool = False,
+):
     """Back-fit unit-normalized, average-referenced samples to the best template.
 
     The helper defaults to the slide workflow's shortest-first merge.
     Untouched high-level specs can retain the legacy chronological pass.
+    When ``corr_threshold`` is provided, samples whose best spatial correlation
+    falls below ``corr_threshold`` are marked ``-1`` (Unassigned) and preserved
+    during temporal smoothing.
     """
     u = x.T - x.T.mean(1, keepdims=True)
     u = u / np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-12)
-    sim = u @ centers.T
+    c = np.asarray(centers, dtype=float)
+    if average_ref:
+        c = c - c.mean(axis=1, keepdims=True)
+        c = c / np.maximum(np.linalg.norm(c, axis=1, keepdims=True), 1e-12)
+    sim = u @ c.T
     sim = sim if sensitive else np.abs(sim)
-    merge = merge_short if shortest_first else _merge_legacy
-    return merge(sim.argmax(1), sim, max(1, int(round(min_ms / 1000 * sfreq))))
+    min_samples = max(1, int(round(min_ms / 1000 * sfreq)))
+    if corr_threshold is None:
+        merge = merge_short if shortest_first else _merge_legacy
+        return merge(sim.argmax(1), sim, min_samples)
+
+    best_idx = sim.argmax(1).astype(int)
+    best_corr = sim[np.arange(sim.shape[0]), best_idx]
+    raw_labels = np.where(best_corr >= float(corr_threshold), best_idx, -1)
+    if min_samples <= 1 or raw_labels.size <= 1:
+        return raw_labels
+
+    lab = raw_labels.copy()
+    if shortest_first:
+        while True:
+            rs = runs(lab)
+            if len(rs) <= 1:
+                break
+            short = [(b - a, i, a, b, s) for i, (a, b, s) in enumerate(rs) if s >= 0 and (b - a) < min_samples]
+            if not short:
+                break
+            short.sort(key=lambda item: (item[0], item[2]))
+            merged_any = False
+            for _, i, a, b, _ in short:
+                nb_valid = [rs[j][2] for j in (i - 1, i + 1) if 0 <= j < len(rs) and rs[j][2] >= 0]
+                if nb_valid:
+                    lab[a:b] = max(nb_valid, key=lambda t: float(sim[a:b, t].mean()))
+                    merged_any = True
+                    break
+            if not merged_any:
+                break
+        return lab
+
+    for _ in range(max(10, len(lab))):
+        short = [r for r in runs(lab) if r[2] >= 0 and r[1] - r[0] < min_samples]
+        if not short:
+            break
+        changed = False
+        for a, _, s in short:
+            rs = runs(lab)
+            i = next((idx for idx, r in enumerate(rs) if r[0] == a and r[2] == s), None)
+            if i is None or rs[i][1] - rs[i][0] >= min_samples:
+                continue
+            nb_valid = [rs[j][2] for j in (i - 1, i + 1) if 0 <= j < len(rs) and rs[j][2] >= 0]
+            if nb_valid:
+                ra, rb = rs[i][:2]
+                lab[ra:rb] = max(nb_valid, key=lambda t: float(sim[ra:rb, t].mean()))
+                changed = True
+        if not changed:
+            break
+    return lab
 
 
 def topomap(

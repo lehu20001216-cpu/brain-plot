@@ -277,7 +277,7 @@ def test_builtin_plugin_slide15_microstate_approach_share_real_eegbci(tmp_path):
     titles = [a["title"] for a in data["approaches"]]
     assert len(set(titles)) == len(titles) == 8, f"Duplicate approach titles found: {titles}"
     assert "ERP · 1-level · GFP², children equal" in titles
-    assert "ERP · 2-level · equal weight" in titles
+    assert "ERP · 2-level · polarity-sensitive" in titles
 
     matched = [p.name for p in plugins.match_plugins(data)]
     assert "microstate_approach_share" in matched

@@ -54,6 +54,7 @@ class PlotPlugin:
     required_fields: tuple[str, ...]
     renderer: Callable[..., Any]
     optional_fields: tuple[str, ...] = ()
+    alt_required_fields: tuple[tuple[str, ...], ...] = ()
     qa_checks: tuple[Callable[..., Any] | PluginQARule, ...] = ()
     reference_source: str | None = None
     default_params: dict[str, Any] = field(default_factory=dict)
@@ -66,6 +67,11 @@ class PlotPlugin:
         object.__setattr__(self, "data_formats", tuple(str(f) for f in self.data_formats))
         object.__setattr__(self, "required_fields", tuple(str(f) for f in self.required_fields))
         object.__setattr__(self, "optional_fields", tuple(str(f) for f in self.optional_fields))
+        object.__setattr__(
+            self,
+            "alt_required_fields",
+            tuple(tuple(str(f) for f in alt) for alt in self.alt_required_fields),
+        )
         object.__setattr__(self, "qa_checks", tuple(self.qa_checks))
         object.__setattr__(self, "default_params", dict(self.default_params or {}))
 
@@ -184,16 +190,21 @@ def match_plugins(data_or_fields: Any, *, data_format: str | None = None) -> lis
 
     scored: list[tuple[int, int, str, PlotPlugin]] = []
     for plugin in _REGISTRY.values():
-        req = {f.lower() for f in plugin.required_fields}
-        if not req or not req.issubset(fields):
+        candidate_reqs = [
+            {f.lower() for f in plugin.required_fields},
+            *({f.lower() for f in alt} for alt in plugin.alt_required_fields),
+        ]
+        matched_reqs = [req for req in candidate_reqs if req and req.issubset(fields)]
+        if not matched_reqs:
             continue
+        best_req_len = max(len(req) for req in matched_reqs)
         if inferred_fmt is not None and plugin.data_formats:
             allowed = {f.lower() for f in plugin.data_formats}
             if inferred_fmt.lower() not in allowed:
                 continue
         opt = {f.lower() for f in plugin.optional_fields}
         opt_hits = len(opt & fields)
-        scored.append((-len(req), -opt_hits, plugin.name, plugin))
+        scored.append((-best_req_len, -opt_hits, plugin.name, plugin))
     scored.sort(key=lambda item: (item[0], item[1], item[2]))
     return [item[3] for item in scored]
 
@@ -294,7 +305,11 @@ def _register_builtin_plugins() -> None:
             domain="microstate",
             data_formats=(".npz", ".json", "dict"),
             required_fields=("approaches", "times_ms", "gfp"),
+            alt_required_fields=(("subjects_data", "times_ms"),),
             optional_fields=(
+                "subjects_data",
+                "corr_threshold",
+                "k_states",
                 "state_names",
                 "state_colors",
                 "info",
@@ -340,7 +355,11 @@ def _register_builtin_plugins() -> None:
             domain="microstate",
             data_formats=(".npz", ".json", "dict"),
             required_fields=("approaches", "times_ms", "subject_sequences", "share"),
+            alt_required_fields=(("subjects_data", "times_ms"),),
             optional_fields=(
+                "subjects_data",
+                "corr_threshold",
+                "k_states",
                 "state_names",
                 "state_colors",
                 "info",

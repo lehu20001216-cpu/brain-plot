@@ -82,18 +82,60 @@ def plot(
 
     import numpy as np
 
-    arr = np.asarray(scores_arg)
-    t_arr = np.asarray(times_arg)
-    is_gen = kind == "generalization" or (kind == "auto" and arr.ndim == 2 and arr.shape == (t_arr.size, t_arr.size))
+    from .compute import compute_paired_or_onesample_stats
+
+    stat_test = kwargs.pop("stat_test", None)
+    auto_sem = bool(kwargs.pop("auto_sem", False))
+    alpha = float(kwargs.pop("alpha", 0.05))
+
+    arr = np.asarray(scores_arg, dtype=float)
+    t_arr = np.asarray(times_arg, dtype=float)
+    is_subj_gen = arr.ndim == 3 and arr.shape[1:] == (t_arr.size, t_arr.size)
+    is_gen = kind == "generalization" or (
+        kind == "auto" and (is_subj_gen or (arr.ndim == 2 and arr.shape == (t_arr.size, t_arr.size)))
+    )
     if is_gen:
         from ._render.decoding import plot_mvpa_generalization
 
-        ax = plot_mvpa_generalization(times_arg, scores_arg, **kwargs)
+        plot_scores = arr
+        stat_res = None
+        if is_subj_gen:
+            plot_scores = arr.mean(axis=0)
+            if stat_test is not None and kwargs.get("sig_mask") is None:
+                method_key = "fdr" if str(stat_test).strip().lower() == "fdr" else "none"
+                stat_res = compute_paired_or_onesample_stats(
+                    arr,
+                    chance=float(kwargs.get("chance", 0.5)),
+                    method=method_key,
+                    alpha=alpha,
+                )
+                kwargs["sig_mask"] = stat_res["sig_mask"]
+        ax = plot_mvpa_generalization(times_arg, plot_scores, **kwargs)
+        if stat_res is not None:
+            ax._brainplot_stats = stat_res
         return _bp._wrap_display(ax, kind="mvpa")
 
     from ._render.decoding import plot_mvpa_timecourse
 
-    ax = plot_mvpa_timecourse(times_arg, scores_arg, **kwargs)
+    plot_scores = arr
+    stat_res = None
+    if arr.ndim == 2 and arr.shape[1] == t_arr.size and (stat_test is not None or auto_sem):
+        plot_scores = arr.mean(axis=0)
+        if kwargs.get("sem") is None and arr.shape[0] >= 2:
+            kwargs["sem"] = arr.std(axis=0, ddof=1) / np.sqrt(arr.shape[0])
+        if stat_test is not None and kwargs.get("sig_mask") is None:
+            method_key = "fdr" if str(stat_test).strip().lower() == "fdr" else "none"
+            stat_res = compute_paired_or_onesample_stats(
+                arr,
+                chance=float(kwargs.get("chance", 0.5)),
+                method=method_key,
+                alpha=alpha,
+            )
+            kwargs["sig_mask"] = stat_res["sig_mask"]
+
+    ax = plot_mvpa_timecourse(times_arg, plot_scores, **kwargs)
+    if stat_res is not None:
+        ax._brainplot_stats = stat_res
     return _bp._wrap_display(ax, kind="mvpa")
 
 

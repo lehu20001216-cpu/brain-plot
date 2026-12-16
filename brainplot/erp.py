@@ -81,9 +81,103 @@ def plot(
     if is_spec_input(data):
         return _bp._plot("erp", data, show)
 
-    from ._render.waveform import plot_erp_waveform
+    from collections.abc import Mapping
 
-    ax = plot_erp_waveform(data, **kwargs)
+    import numpy as np
+
+    from ._render.waveform import plot_erp_waveform
+    from .compute import compute_paired_or_onesample_stats, preprocess_eeg
+
+    baseline = kwargs.pop("baseline", None)
+    average_ref = bool(kwargs.pop("average_ref", False))
+    stat_test = kwargs.pop("stat_test", None)
+    alpha = float(kwargs.pop("alpha", 0.05))
+
+    def _preprocess_item(item: Any) -> Any:
+        if isinstance(item, list):
+            return [_preprocess_item(sub) for sub in item]
+        return preprocess_eeg(item, average_ref=average_ref, baseline=baseline, times=kwargs.get("times"))
+
+    plot_data = data
+    if baseline is not None or average_ref:
+        if isinstance(data, Mapping):
+            plot_data = {k: _preprocess_item(v) for k, v in data.items()}
+        else:
+            plot_data = _preprocess_item(data)
+
+    stat_result = None
+    stat_times = None
+    if stat_test is not None:
+        if not isinstance(plot_data, Mapping) or len(plot_data) != 2:
+            raise ValueError(
+                "stat_test in bp.erp.plot() requires a 2-condition dict of subject Evoked lists or 2-D arrays."
+            )
+        cond_names = list(plot_data.keys())
+        cond_vals = [plot_data[c] for c in cond_names]
+        picks = kwargs.get("picks")
+
+        def _extract_subject_traces(val: Any) -> tuple[np.ndarray, np.ndarray | None]:
+            if isinstance(val, list) and val and (type(val[0]).__module__ or "").startswith("mne"):
+                traces = []
+                ts = None
+                for ev in val:
+                    ev_p = ev.copy().pick(picks) if picks is not None else ev
+                    traces.append(np.asarray(ev_p.data, dtype=float).mean(axis=0))
+                    if ts is None:
+                        ts = np.asarray(ev_p.times, dtype=float)
+                return np.asarray(traces, dtype=float), ts
+            arr = np.asarray(val, dtype=float)
+            if arr.ndim != 2:
+                raise ValueError(
+                    "Each condition for stat_test must be a list of Evoked or a 2-D (n_subj, n_times) array."
+                )
+            return arr, (np.asarray(kwargs["times"], dtype=float) if "times" in kwargs else None)
+
+        arr_a, ts_a = _extract_subject_traces(cond_vals[0])
+        arr_b, _ = _extract_subject_traces(cond_vals[1])
+        stat_times = ts_a
+        method_key = "fdr" if str(stat_test).strip().lower() == "fdr" else "none"
+        stat_result = compute_paired_or_onesample_stats(arr_a, arr_b, method=method_key, alpha=alpha)
+
+        # If input was a dict of 2-D arrays (not MNE Evoked lists), convert to means + SE for plot_erp_waveform
+        if not (
+            isinstance(cond_vals[0], list)
+            and cond_vals[0]
+            and (type(cond_vals[0][0]).__module__ or "").startswith("mne")
+        ):
+            means = np.vstack([arr_a.mean(axis=0), arr_b.mean(axis=0)])
+            if kwargs.get("band") is None and arr_a.shape[0] >= 2 and arr_b.shape[0] >= 2:
+                sems = np.vstack(
+                    [
+                        arr_a.std(axis=0, ddof=1) / np.sqrt(arr_a.shape[0]),
+                        arr_b.std(axis=0, ddof=1) / np.sqrt(arr_b.shape[0]),
+                    ]
+                )
+                kwargs["band"] = sems
+            kwargs.setdefault("labels", cond_names)
+            kwargs.setdefault("unit", "uV")
+            plot_data = means
+
+    ax = plot_erp_waveform(plot_data, **kwargs)
+    if stat_result is not None and stat_times is not None:
+        sig_mask = np.asarray(stat_result["sig_mask"], dtype=bool)
+        if sig_mask.any():
+            ymin, ymax = ax.get_ylim()
+            # Respect negative-up or positive-up polarity by placing bar near bottom visual edge
+            y_bar = ymin + 0.04 * (ymax - ymin)
+            dt = float(stat_times[1] - stat_times[0]) if stat_times.size > 1 else 0.01
+            idx = np.flatnonzero(sig_mask)
+            splits = np.where(np.diff(idx) > 1)[0] + 1
+            for run in np.split(idx, splits):
+                ax.plot(
+                    [stat_times[run[0]] - 0.5 * dt, stat_times[run[-1]] + 0.5 * dt],
+                    [y_bar, y_bar],
+                    color="#1E293B",
+                    lw=2.4,
+                    solid_capstyle="butt",
+                    zorder=5,
+                )
+        ax._brainplot_stats = stat_result
     return _bp._wrap_display(ax, kind="erp")
 
 

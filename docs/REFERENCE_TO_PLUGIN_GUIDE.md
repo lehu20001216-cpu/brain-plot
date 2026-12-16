@@ -16,13 +16,14 @@ List every visual element:
 - Axis sharing (e.g., y-labels on left column only, x-labels on bottom row only);
 - Annotation rules (e.g., GEV text in upper-right, warning highlight when spatial correlation `r < 0.50`).
 
-### Step 2 — Define the Data Schema
+### Step 2 — Define the Data Schema (Compute-Connected & Precomputed)
 Specify the minimal, self-documenting contract in `PlotPlugin`:
 - `data_formats`: supported file/in-memory formats, e.g. `(".npz", ".json", "dict")` or `(".csv", ".tsv", "dict")`.
-- `required_fields`: keys or column names that uniquely identify datasets compatible with this plugin (e.g. `("approaches", "times_ms", "gfp")`).
-- `optional_fields`: optional metadata or override fields (e.g. `("state_names", "state_colors", "sphere", "title", "footnote")`).
+- `required_fields`: keys or column names for precomputed inputs (e.g. `("approaches", "times_ms", "gfp")`).
+- `alt_required_fields`: optional alternative key sets for **raw/subject-level compute-to-plot inputs** (e.g. `(("subjects_data", "times_ms"),)`). When raw data are supplied, the plugin invokes authentic scientific pipelines from `brainplot.compute` (e.g. average referencing, GFP-peak clustering, Hungarian template alignment, backfitting with optional `corr_threshold` unassigned `-1` state, and statistical testing) automatically before rendering, while remaining 100% backwards-compatible with precomputed inputs.
+- `optional_fields`: optional metadata or compute/override fields (e.g. `("subjects_data", "corr_threshold", "k_states", "state_names", "state_colors", "sphere", "title", "footnote")`).
 
-Once registered, `brainplot.plugins.match_plugins(...)` and `brain_adapters.inspect_path(...)` use these fields to recommend your plugin automatically.
+Once registered, `brainplot.plugins.match_plugins(...)` and `brain_adapters.inspect_path(...)` match both precomputed and raw/subject-level datasets automatically.
 
 ### Step 3 — Implement the Renderer & Plugin QA Checks
 Follow three non-negotiable engineering rules:
