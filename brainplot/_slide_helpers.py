@@ -304,6 +304,9 @@ def topomap(
         if cmap != "RdBu_r" and "cmap" not in kwargs:
             kwargs["cmap"] = cmap
         if "times" in kwargs and kwargs["times"] is not None:
+            if "time" in kwargs and kwargs["time"] is not None:
+                raise ValueError("Cannot specify both 'time' and 'times'")
+            kwargs.pop("time", None)
             fig = plot_topomap_row(ax_or_data, **kwargs)
             return Display(fig, list(fig.axes), kind="topomap")
         target_ax = plot_topomap(ax_or_data, **kwargs)

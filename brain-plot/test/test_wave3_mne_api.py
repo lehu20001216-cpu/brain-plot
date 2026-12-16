@@ -412,6 +412,12 @@ def test_topomap_direct_mode_positional_vmax_and_strict_args():
     with pytest.raises(ValueError, match="vmax.*vlim"):
         bp.topomap(evoked, time=0.35, vmax=5.0, vlim=(-3.0, 3.0))
 
+    # Conflict between time (positional or keyword) and times
+    with pytest.raises(ValueError, match="Cannot specify both 'time' and 'times'"):
+        bp.topomap(evoked, 0.2, times=[0.1, 0.2])
+    with pytest.raises(ValueError, match="Cannot specify both 'time' and 'times'"):
+        bp.topomap(evoked, time=0.2, times=[0.1, 0.2])
+
     # Slide-helper-only parameters rejected in direct mode
     for bad_kw in (
         {"colour": "red"},
@@ -527,6 +533,39 @@ def test_display_add_window_zorder_and_save_single_string_format(tmp_path: Path)
         assert d_img.ax.patches[-1].get_zorder() == 7
     finally:
         d_img.close()
+
+    # On pcolormesh (QuadMesh) plots (tfr and 2-D mvpa generalization),
+    # add_window defaults zorder strictly above the QuadMesh (>= 3)
+    from matplotlib.collections import QuadMesh
+
+    freqs = np.linspace(4.0, 30.0, 12)
+    tfr_power = rng.normal(0, 1, (len(freqs), len(times)))
+    d_tfr = bp.tfr(tfr_power, times=times, freqs=freqs)
+    try:
+        meshes = [c for c in d_tfr.ax.collections if isinstance(c, QuadMesh)]
+        assert len(meshes) >= 1
+        d_tfr.add_window(0.1, 0.3, label="Alpha")
+        win_patch = d_tfr.ax.patches[-1]
+        assert win_patch.get_zorder() > meshes[0].get_zorder()
+        assert win_patch.get_zorder() >= 3
+        d_tfr.add_window(0.35, 0.5, zorder=6)
+        assert d_tfr.ax.patches[-1].get_zorder() == 6
+    finally:
+        d_tfr.close()
+
+    mat_2d = 0.5 + 0.1 * rng.normal(0, 1, (len(times), len(times)))
+    d_mvpa = bp.mvpa(times, mat_2d)
+    try:
+        meshes = [c for c in d_mvpa.ax.collections if isinstance(c, QuadMesh)]
+        assert len(meshes) >= 1
+        d_mvpa.add_window(0.1, 0.3, label="Alpha")
+        win_patch = d_mvpa.ax.patches[-1]
+        assert win_patch.get_zorder() > meshes[0].get_zorder()
+        assert win_patch.get_zorder() >= 3
+        d_mvpa.add_window(0.35, 0.5, zorder=6)
+        assert d_mvpa.ax.patches[-1].get_zorder() == 6
+    finally:
+        d_mvpa.close()
 
     # On non-image line plots, default zorder stays 0; single-string formats="pdf" works cleanly
     d_erp = bp.erp(np.sin(times * 6.0), times=times, unit="uV")

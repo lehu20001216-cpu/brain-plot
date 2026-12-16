@@ -133,8 +133,11 @@ class Display:
             raise ValueError("tmin and tmax must be finite numbers in seconds.") from exc
         if not (np.isfinite(a) and np.isfinite(b)) or a >= b:
             raise ValueError(f"Window requires finite tmin < tmax in seconds; got ({tmin!r}, {tmax!r}).")
+        from matplotlib.collections import QuadMesh
+
         target = self.ax if ax is None else ax
-        default_zorder = 3 if target.images else 0
+        has_heatmap = bool(target.images) or any(isinstance(c, QuadMesh) for c in target.collections)
+        default_zorder = 3 if has_heatmap else 0
         span_kw = {"color": color, "alpha": alpha, "lw": 0, "zorder": default_zorder}
         span_kw.update(kwargs)
         target.axvspan(a, b, **span_kw)
