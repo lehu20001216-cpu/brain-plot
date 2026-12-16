@@ -10,6 +10,27 @@ import pandas as pd
 from safe_query import filter_dataframe
 
 
+def _match_registered_plugins(data_or_fields, *, data_format: str | None = None) -> list[str]:
+    """Return names of registered brainplot plugins matching the inspected fields/format."""
+    try:
+        from brainplot.plugins import match_plugins
+    except Exception:
+        return []
+    try:
+        return [p.name for p in match_plugins(data_or_fields, data_format=data_format)]
+    except Exception:
+        return []
+
+
+def _append_plugin_recommendations(mods: list[str], matched_plugins: list[str]) -> list[str]:
+    out = list(mods)
+    for name in matched_plugins:
+        tag = f"plugin:{name}"
+        if tag not in out:
+            out.append(tag)
+    return out
+
+
 def inspect_path(target: str | Path) -> dict:
     """Inspect a file or folder and return detected modalities, axes, groups, conditions, and suggested modules."""
     p = Path(target)
@@ -38,6 +59,21 @@ def inspect_path(target: str | Path) -> dict:
                 "recommended_modules": ["neuro_map_plot.py", "brain_plot.py (brain_slice/brain_glass/brain_surface)"],
             }
         if suf in (".csv", ".tsv", ".xlsx", ".xls", ".parquet", ".json", ".sav"):
+            if suf == ".json":
+                try:
+                    raw_obj = json.loads(p.read_text(encoding="utf-8"))
+                except Exception:
+                    raw_obj = None
+                if isinstance(raw_obj, dict):
+                    matched_obj = _match_registered_plugins(raw_obj, data_format=".json")
+                    if matched_obj:
+                        return {
+                            "path": str(p),
+                            "detected_kind": "json_object",
+                            "keys": list(raw_obj.keys()),
+                            "matched_plugins": matched_obj,
+                            "recommended_modules": _append_plugin_recommendations(["brain_plot.py"], matched_obj),
+                        }
             df = load_stats_table(p, nrows=200)
             cols = list(df.columns)
             low = {str(c).lower() for c in cols}
@@ -59,13 +95,15 @@ def inspect_path(target: str | Path) -> dict:
                 kind = "stats_table"
                 mods = ["grammar_plot.py", "stats_plot.py", "brain_plot.py (grammar/stats_*)"]
             schema = infer_table_schema(df, source=p)
+            matched = _match_registered_plugins(cols, data_format=suf)
             return {
                 "path": str(p),
                 "detected_kind": kind,
                 "columns": cols,
                 "n_rows_sampled": len(df),
                 "schema": schema,
-                "recommended_modules": mods,
+                "matched_plugins": matched,
+                "recommended_modules": _append_plugin_recommendations(mods, matched),
             }
         if suf == ".npz":
             with np.load(p, allow_pickle=False) as z:
@@ -82,7 +120,14 @@ def inspect_path(target: str | Path) -> dict:
                 kind, mods = "tfr_npz", ["tfr_plot.py", "brain_plot.py (tfr)"]
             else:
                 kind, mods = "npz_generic", ["brain_plot.py"]
-            return {"path": str(p), "detected_kind": kind, "keys": keys, "recommended_modules": mods}
+            matched = _match_registered_plugins(keys, data_format=".npz")
+            return {
+                "path": str(p),
+                "detected_kind": kind,
+                "keys": keys,
+                "matched_plugins": matched,
+                "recommended_modules": _append_plugin_recommendations(mods, matched),
+            }
         if p.name.endswith("-tfr.h5"):
             return {
                 "path": str(p),

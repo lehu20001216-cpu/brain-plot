@@ -742,3 +742,8 @@ def __getattr__(name: str) -> Any:
 
 def __dir__() -> list[str]:
     return sorted(set(globals()) | set(__all__))
+
+
+from . import plugins as plugins, ppt as ppt
+
+__all__.extend(["plugins", "ppt"])
