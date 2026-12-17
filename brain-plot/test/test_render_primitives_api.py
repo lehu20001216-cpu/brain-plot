@@ -492,5 +492,137 @@ class WaveformAPITest(unittest.TestCase):
             plt.close(fig)
 
 
+class TopomapSensorOptionsTest(unittest.TestCase):
+    def tearDown(self):
+        plt.close("all")
+        bp.set_style()
+
+    def test_default_sensors_false_and_opt_in_markers_and_names(self):
+        ev = _topo_example(mixed=True)
+        ev.info["bads"] = ["Fp2"]
+
+        with patch("brainplot._render.topomap.draw_topomap", wraps=draw_topomap) as spy:
+            ax_default = plot_topomap(ev, time=0.2, ch_type="eeg")
+            call_kw = spy.call_args.kwargs
+            self.assertIs(call_kw["sensors"], False)
+            self.assertEqual(call_kw["mask_params"], {"markeredgewidth": 0.3})
+            self.assertNotIn("names", call_kw)
+            self.assertEqual(list(ax_default.texts), [])
+
+            spy.reset_mock()
+            ax_on = plot_topomap(ev, time=0.2, ch_type="eeg", sensors=True, names=True)
+            call_kw = spy.call_args.kwargs
+            self.assertIs(call_kw["sensors"], True)
+            expected_names = [ch for ch in ev.ch_names if ch not in ("Fp2", "STI 014")]
+            self.assertEqual(call_kw["names"], expected_names)
+            self.assertEqual([t.get_text() for t in ax_on.texts], expected_names)
+
+            spy.reset_mock()
+            plot_topomap(ev, time=0.2, ch_type="eeg", sensors="o", mask_params={"markersize": 6})
+            call_kw = spy.call_args.kwargs
+            self.assertEqual(call_kw["sensors"], "o")
+            self.assertEqual(call_kw["mask_params"], {"markeredgewidth": 0.3, "markersize": 6})
+
+            spy.reset_mock()
+            custom_all = [f"L_{ch}" for ch in ev.ch_names]
+            plot_topomap(ev, time=0.2, ch_type="eeg", names=custom_all)
+            call_kw = spy.call_args.kwargs
+            self.assertEqual(call_kw["names"], [f"L_{ch}" for ch in expected_names])
+
+    def test_highlight_channels_and_validation_errors(self):
+        ev = _topo_example()
+        with patch("brainplot._render.topomap.draw_topomap", wraps=draw_topomap) as spy:
+            plot_topomap(
+                ev,
+                time=0.2,
+                highlight_channels=["Fz", "Pz"],
+                mask_params={"markerfacecolor": "yellow", "markeredgewidth": 0.8},
+            )
+            call_kw = spy.call_args.kwargs
+            expected_mask = np.array([ch in {"Fz", "Pz"} for ch in ev.ch_names], dtype=bool)
+            np.testing.assert_array_equal(call_kw["mask"], expected_mask)
+            self.assertEqual(call_kw["mask_params"], {"markeredgewidth": 0.8, "markerfacecolor": "yellow"})
+
+        with self.assertRaisesRegex(ValueError, "Unknown channel"):
+            plot_topomap(ev, time=0.2, highlight_channels=["NO_SUCH_CH"])
+
+        bool_mask = np.zeros(len(ev.ch_names), dtype=bool)
+        bool_mask[0] = True
+        with self.assertRaisesRegex(ValueError, "both 'mask' and 'highlight_channels'"):
+            plot_topomap(ev, time=0.2, mask=bool_mask, highlight_channels=["Fz"])
+
+    def test_topomap_row_psd_topomap_and_theme_override(self):
+        from brainplot._render.spectral import plot_psd_topomap
+        from brainplot._style import active_style_context
+
+        ev = _topo_example()
+        self.assertIs(active_style_context()["topomap_sensors"], False)
+
+        with bp.theme(topomap_sensors=True):
+            self.assertIs(active_style_context()["topomap_sensors"], True)
+            with patch("brainplot._render.topomap.draw_topomap", wraps=draw_topomap) as spy:
+                plot_topomap(ev, time=0.2)
+                self.assertIs(spy.call_args.kwargs["sensors"], True)
+                # Explicit sensors=False still overrides theme
+                plot_topomap(ev, time=0.2, sensors=False)
+                self.assertIs(spy.call_args.kwargs["sensors"], False)
+                plot_topomap_row(ev, times=[0.1, 0.3], names=True, highlight_channels=["C3"])
+                self.assertIs(spy.call_args.kwargs["sensors"], True)
+                self.assertEqual(spy.call_args.kwargs["names"], list(ev.ch_names))
+                self.assertTrue(spy.call_args.kwargs["mask"].any())
+                vals = np.linspace(0.5, 2.5, len(ev.ch_names))
+                plot_psd_topomap(vals, ev.info, sensors="x", names=True, highlight_channels=["Pz"])
+                self.assertEqual(spy.call_args.kwargs["sensors"], "x")
+                self.assertEqual(spy.call_args.kwargs["names"], list(ev.ch_names))
+        self.assertIs(active_style_context()["topomap_sensors"], False)
+
+        with self.assertRaises(ValueError):
+            bp.set_style(topomap_sensors="")
+
+    def test_erp_and_tfr_spec_sensor_validation_and_forwarding(self):
+        from brainplot._spec import erp as erp_spec
+        from brainplot._spec import tfr as tfr_spec
+
+        ev = _topo_example()
+        erp_valid = {
+            "data": "/tmp/nonexistent",
+            "conditions": {"A": "Cond A"},
+            "kind": "topo",
+            "components": [{"name": "P3", "channels": ["Pz"], "tmin_ms": 250, "tmax_ms": 400}],
+            "sensors": "o",
+            "show_names": True,
+            "mask_params": {"markersize": 5},
+            "highlight_channels": ["Pz"],
+        }
+        erp_spec.check_spec(erp_valid)
+        kw = erp_spec.topomap_sensor_kwargs(erp_valid, ev.info)
+        self.assertEqual(kw["sensors"], "o")
+        self.assertEqual(kw["names"], list(ev.ch_names))
+        self.assertEqual(kw["mask_params"], {"markeredgewidth": 0.3, "markersize": 5})
+        self.assertEqual(int(kw["mask"].sum()), 1)
+
+        tfr_valid = {
+            "data": "/tmp/nonexistent",
+            "conditions": {"A": "Cond A"},
+            "channels": ["Pz"],
+            "measure": "power",
+            "sensors": True,
+            "show_names": False,
+            "mask_params": {"markerfacecolor": "white"},
+            "highlight_channels": ["Fz", "Pz"],
+        }
+        tfr_spec.check_spec(tfr_valid)
+
+        for bad_key, bad_val in (
+            ("sensors", ""),
+            ("show_names", "yes"),
+            ("mask_params", ["not", "a", "dict"]),
+            ("highlight_channels", "Pz"),
+        ):
+            bad_spec = dict(erp_valid, **{bad_key: bad_val})
+            with self.assertRaises(SystemExit):
+                erp_spec.check_spec(bad_spec)
+
+
 if __name__ == "__main__":
     unittest.main()
