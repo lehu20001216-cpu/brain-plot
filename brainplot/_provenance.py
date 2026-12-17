@@ -2,18 +2,47 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import hashlib
 import json
 import os
 import tempfile
 from pathlib import Path
+from typing import Any
 
-_DIGEST_MEMO: dict[tuple[str, int, int, int, int], str] = {}
 _PERSISTENT_INDEX_MAX_ENTRIES = 4096
 _SEAL_EXTENSIONS = ("png", "svg", "pdf", "eps", "tiff")
-_ACTIVE_INDEX_PATH: Path | None = None
-_ACTIVE_INDEX_DATA: dict[str, dict] = {}
-_ACTIVE_INDEX_DIRTY: bool = False
+
+_DIGEST_MEMO_VAR: ContextVar[dict[tuple[str, int, int, int, int], str] | None] = ContextVar(
+    "brainplot_digest_memo", default=None
+)
+_ACTIVE_INDEX_PATH_VAR: ContextVar[Path | None] = ContextVar("brainplot_active_index_path", default=None)
+_ACTIVE_INDEX_DATA_VAR: ContextVar[dict[str, dict] | None] = ContextVar("brainplot_active_index_data", default=None)
+_ACTIVE_INDEX_DIRTY_VAR: ContextVar[bool] = ContextVar("brainplot_active_index_dirty", default=False)
+
+
+def _get_digest_memo() -> dict[tuple[str, int, int, int, int], str]:
+    memo = _DIGEST_MEMO_VAR.get()
+    return memo if memo is not None else {}
+
+
+def _get_active_index_data() -> dict[str, dict]:
+    data = _ACTIVE_INDEX_DATA_VAR.get()
+    return data if data is not None else {}
+
+
+def __getattr__(name: str) -> Any:
+    if name == "_ACTIVE_INDEX_PATH":
+        return _ACTIVE_INDEX_PATH_VAR.get()
+    if name == "_ACTIVE_INDEX_DATA":
+        return _get_active_index_data()
+    if name == "_ACTIVE_INDEX_DIRTY":
+        return _ACTIVE_INDEX_DIRTY_VAR.get()
+    if name == "_DIGEST_MEMO":
+        return _get_digest_memo()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 KNOWN_COORDINATE_SPACES: dict[str, dict[str, str]] = {
     "MNI152": {
@@ -188,21 +217,38 @@ def _strict_hash_enabled() -> bool:
     return os.environ.get("BRAIN_PLOT_STRICT_HASH", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+@contextmanager
+def scoped_provenance(cache_dir: str | os.PathLike | None = None):
+    """Run a block with isolated provenance digest/index state, flushing and restoring on exit."""
+    tok_memo = _DIGEST_MEMO_VAR.set({})
+    tok_path = _ACTIVE_INDEX_PATH_VAR.set(None)
+    tok_data = _ACTIVE_INDEX_DATA_VAR.set({})
+    tok_dirty = _ACTIVE_INDEX_DIRTY_VAR.set(False)
+    try:
+        if cache_dir is not None:
+            use_digest_index(cache_dir)
+        yield _ACTIVE_INDEX_PATH_VAR.get()
+    finally:
+        flush_digest_index()
+        _DIGEST_MEMO_VAR.reset(tok_memo)
+        _ACTIVE_INDEX_PATH_VAR.reset(tok_path)
+        _ACTIVE_INDEX_DATA_VAR.reset(tok_data)
+        _ACTIVE_INDEX_DIRTY_VAR.reset(tok_dirty)
+
+
 def use_digest_index(cache_dir: str | os.PathLike | None) -> Path | None:
-    """Bind a persistent digest_index.json inside cache_dir, loading cached entries into memory."""
-    global _ACTIVE_INDEX_PATH, _ACTIVE_INDEX_DATA, _ACTIVE_INDEX_DIRTY
+    """Bind a persistent digest_index.json inside cache_dir for the current context, loading cached entries into memory."""
     if cache_dir is None:
-        _ACTIVE_INDEX_PATH = None
-        _ACTIVE_INDEX_DATA = {}
-        _ACTIVE_INDEX_DIRTY = False
+        _ACTIVE_INDEX_PATH_VAR.set(None)
+        _ACTIVE_INDEX_DATA_VAR.set({})
+        _ACTIVE_INDEX_DIRTY_VAR.set(False)
         return None
     idx_path = Path(cache_dir) / "digest_index.json"
-    if _ACTIVE_INDEX_PATH == idx_path:
+    if _ACTIVE_INDEX_PATH_VAR.get() == idx_path:
         return idx_path
     flush_digest_index()
-    _ACTIVE_INDEX_PATH = idx_path
-    _ACTIVE_INDEX_DATA = {}
-    _ACTIVE_INDEX_DIRTY = False
+    new_data: dict[str, dict] = {}
+    new_memo = dict(_get_digest_memo())
     if idx_path.is_file():
         try:
             raw = json.loads(idx_path.read_text(encoding="utf-8"))
@@ -211,7 +257,7 @@ def use_digest_index(cache_dir: str | os.PathLike | None) -> Path | None:
                 if isinstance(entries, dict):
                     for rpath, rec in entries.items():
                         if isinstance(rec, dict) and isinstance(rec.get("sha256"), str):
-                            _ACTIVE_INDEX_DATA[str(rpath)] = rec
+                            new_data[str(rpath)] = rec
                             key = (
                                 str(rpath),
                                 int(rec.get("dev", -1)),
@@ -219,26 +265,30 @@ def use_digest_index(cache_dir: str | os.PathLike | None) -> Path | None:
                                 int(rec.get("size", -1)),
                                 int(rec.get("mtime_ns", -1)),
                             )
-                            _DIGEST_MEMO[key] = rec["sha256"]
+                            new_memo[key] = rec["sha256"]
         except Exception:
-            _ACTIVE_INDEX_DATA = {}
+            new_data = {}
+    _ACTIVE_INDEX_PATH_VAR.set(idx_path)
+    _ACTIVE_INDEX_DATA_VAR.set(new_data)
+    _ACTIVE_INDEX_DIRTY_VAR.set(False)
+    _DIGEST_MEMO_VAR.set(new_memo)
     return idx_path
 
 
 def flush_digest_index() -> None:
-    """Atomically flush any updated entries to the active digest_index.json."""
-    global _ACTIVE_INDEX_DIRTY
-    if not _ACTIVE_INDEX_DIRTY or _ACTIVE_INDEX_PATH is None:
+    """Atomically flush any updated entries to the active digest_index.json in the current context."""
+    idx_path = _ACTIVE_INDEX_PATH_VAR.get()
+    if not _ACTIVE_INDEX_DIRTY_VAR.get() or idx_path is None:
         return
-    idx_path = _ACTIVE_INDEX_PATH
+    active_data = _get_active_index_data()
     try:
         idx_path.parent.mkdir(parents=True, exist_ok=True)
         # Keep bounded size by trimming oldest entries if needed
-        if len(_ACTIVE_INDEX_DATA) > _PERSISTENT_INDEX_MAX_ENTRIES:
-            keys = list(_ACTIVE_INDEX_DATA.keys())[-_PERSISTENT_INDEX_MAX_ENTRIES:]
-            trimmed = {k: _ACTIVE_INDEX_DATA[k] for k in keys}
+        if len(active_data) > _PERSISTENT_INDEX_MAX_ENTRIES:
+            keys = list(active_data.keys())[-_PERSISTENT_INDEX_MAX_ENTRIES:]
+            trimmed = {k: active_data[k] for k in keys}
         else:
-            trimmed = _ACTIVE_INDEX_DATA
+            trimmed = active_data
         payload = json.dumps({"version": 1, "entries": trimmed}, ensure_ascii=False)
         fd, tmp_name = tempfile.mkstemp(prefix=".digest_index_", suffix=".tmp", dir=str(idx_path.parent))
         try:
@@ -251,15 +301,15 @@ def flush_digest_index() -> None:
             except OSError:
                 pass
             raise
-        _ACTIVE_INDEX_DIRTY = False
+        _ACTIVE_INDEX_DIRTY_VAR.set(False)
     except Exception:
         # Unwritable cache directories must never fail a plot run.
-        _ACTIVE_INDEX_DIRTY = False
+        _ACTIVE_INDEX_DIRTY_VAR.set(False)
 
 
 def clear_digest_cache() -> None:
-    """Clear in-process digest memoization (useful for tests)."""
-    _DIGEST_MEMO.clear()
+    """Clear in-context digest memoization (useful for tests)."""
+    _DIGEST_MEMO_VAR.set({})
 
 
 def _stream_sha256(path: Path) -> str:
@@ -272,25 +322,29 @@ def _stream_sha256(path: Path) -> str:
 
 def digest(path, *, force: bool = False) -> str:
     """Return SHA-256 hex digest of path, using stat-keyed memoization unless force=True or BRAIN_PLOT_STRICT_HASH=1."""
-    global _ACTIVE_INDEX_DIRTY
     p = Path(path)
     if force or _strict_hash_enabled():
         return _stream_sha256(p)
     key = _stat_key(p)
-    cached = _DIGEST_MEMO.get(key)
+    memo = _get_digest_memo()
+    cached = memo.get(key)
     if cached is not None:
         return cached
     hex_digest = _stream_sha256(Path(key[0]))
-    _DIGEST_MEMO[key] = hex_digest
-    if _ACTIVE_INDEX_PATH is not None:
-        _ACTIVE_INDEX_DATA[key[0]] = {
+    updated_memo = dict(memo)
+    updated_memo[key] = hex_digest
+    _DIGEST_MEMO_VAR.set(updated_memo)
+    if _ACTIVE_INDEX_PATH_VAR.get() is not None:
+        updated_data = dict(_get_active_index_data())
+        updated_data[key[0]] = {
             "dev": key[1],
             "ino": key[2],
             "size": key[3],
             "mtime_ns": key[4],
             "sha256": hex_digest,
         }
-        _ACTIVE_INDEX_DIRTY = True
+        _ACTIVE_INDEX_DATA_VAR.set(updated_data)
+        _ACTIVE_INDEX_DIRTY_VAR.set(True)
     return hex_digest
 
 

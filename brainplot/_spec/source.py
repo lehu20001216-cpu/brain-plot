@@ -16,8 +16,6 @@ from functools import lru_cache
 from pathlib import Path
 
 import matplotlib
-
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import mne
 import numpy as np
@@ -637,6 +635,11 @@ def source_layout_issues(fig, brain_axes, aspect_ratio):
 
 
 def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
+    with plt.rc_context(dict(ep.STYLE)):
+        return _plot_in_context(spec, subjects_dir=subjects_dir, src=src, bem=bem, fwd=fwd)
+
+
+def _plot_in_context(spec, subjects_dir=None, src=None, bem=None, fwd=None):
     grand_avg, times_s, s_dir, src_obj, valid_ids, excluded, trial_counts, params = load_and_compute(
         spec,
         subjects_dir=subjects_dir,
@@ -706,7 +709,6 @@ def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
                 cond_images.append((img_lh, img_rh))
             window_images.append(cond_images)
 
-    plt.rcParams.update(ep.STYLE)
     probe = plt.figure(figsize=(10, 10))
     probe.canvas.draw()
     renderer_probe = probe.canvas.get_renderer()

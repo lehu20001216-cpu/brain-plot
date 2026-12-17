@@ -14,9 +14,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use("Agg")
 import numpy as np
 
 from brainplot._readers.tabular import load_connectivity

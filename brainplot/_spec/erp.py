@@ -27,8 +27,6 @@ from brainplot._spec import topo_uncertainty
 from pathlib import Path
 
 import matplotlib
-
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.transforms as mtransforms
 import mne
@@ -608,13 +606,14 @@ def version_pattern(stem):
     return re.compile(re.escape(stem) + r"_v(\d+)(?![\d])")
 
 
-def versioned(folder, stem):
+def versioned(folder, stem, *, create: bool = False):
     """Rule O2: path prefix of the next version of `stem` (…_v01, _v02, …); nothing is overwritten. Moves nothing:
     call archive() once every file of the new version is written, so a failed render leaves the old one in place."""
     pat = version_pattern(stem)
     old = [f for d in (folder, folder / "_history") if d.exists() for f in d.iterdir() if pat.match(f.name)]
     n = max((int(pat.match(f.name).group(1)) for f in old), default=0) + 1
-    folder.mkdir(parents=True, exist_ok=True)
+    if create:
+        folder.mkdir(parents=True, exist_ok=True)
     return folder / f"{stem}_v{n:02d}"
 
 
@@ -1370,6 +1369,7 @@ def save_figure(fig, out, slide=None, dpi=600, formats=None, style=None):
             f"to {min(sizes):g}"
         )
     slide["min_text_pt"] = min(sizes) * s if sizes else None
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(f"{out}.png", dpi=dpi * s)
     with Image.open(f"{out}.png") as im:
         im.load()
@@ -2487,19 +2487,29 @@ def paired_differences(spec, data, meta):
     return expanded, output, dict(meta, derived_conditions=derived)
 
 
+def _spec_rc_params(spec: dict) -> dict:
+    """Build a scoped rcParams dictionary for spec plotters without mutating global plt.rcParams."""
+    rc = dict(STYLE)
+    if spec.get("style") == "legacy":
+        rc["font.sans-serif"] = ["Arial", "Helvetica", "DejaVu Sans"]
+    else:
+        from brainplot._house import register_bundled_fonts
+
+        register_bundled_fonts()
+    return rc
+
+
 def plot(spec):
     """One figure per component: waveform panels stacked vertically (one per condition, or per group), each with
     one topomap per line to its right, all over the component window (= the gray band)."""
     check_spec(spec)
     unc_cfg = topo_uncertainty.validate_uncertainty_spec(spec, die)
     spec, slide = slide_setup(spec, SLIDE_MIN_PT)
-    plt.rcParams.update(STYLE)
-    if spec.get("style") == "legacy":
-        plt.rcParams["font.sans-serif"] = ["Arial", "Helvetica", "DejaVu Sans"]
-    else:
-        from brainplot._house import register_bundled_fonts
+    with plt.rc_context(_spec_rc_params(spec)):
+        return _plot_in_context(spec, unc_cfg, slide)
 
-        register_bundled_fonts()
+
+def _plot_in_context(spec, unc_cfg, slide):
     data, times, info, meta = load(spec)
     spec, data, meta = paired_differences(spec, data, meta)
     conds, groups = list(spec["conditions"]), list(data)
@@ -2650,7 +2660,7 @@ def plot(spec):
     subset = subset_part(spec, meta)  # rule O3: a subset of groups/conditions or a trial query is part of the name
     if kind == "erp" and spec["channels"] == "all":  # rule O3: one file per channel, one versioned folder
         batch = versioned(out_root(spec) / "ERP", f"ERP-all-channels_{comparison(spec)}{subset}")
-        batch.mkdir()  # archived as a whole after its last file
+        batch.mkdir(parents=True, exist_ok=True)  # archived as a whole after its last file
     explicit_vlim = _resolve_vlim_uv(spec)
     for comp, w, stats, topo, unc_topo, subj_topo, unc_info in computed:
         v = v_sensor = max(max(np.abs(a).max() for a in topo.values()), 1e-6)
@@ -3638,13 +3648,11 @@ def explore(spec):
     """Overview before windows are chosen: (1) waveforms at a 3 × 3 grid of channels (frontal / central / parietal ×
     left / midline / right), (2) topographies per condition × component (+ difference maps). One set per group."""
     check_explore(spec)
-    plt.rcParams.update(STYLE)
-    if spec.get("style") == "legacy":
-        plt.rcParams["font.sans-serif"] = ["Arial", "Helvetica", "DejaVu Sans"]
-    else:
-        from brainplot._house import register_bundled_fonts
+    with plt.rc_context(_spec_rc_params(spec)):
+        return _explore_in_context(spec)
 
-        register_bundled_fonts()
+
+def _explore_in_context(spec):
     data, times, info, _ = load(spec)
     conds, groups = list(spec["conditions"]), list(data)
     labels = [spec["conditions"][c] for c in conds]

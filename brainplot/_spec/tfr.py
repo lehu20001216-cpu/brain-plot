@@ -12,8 +12,6 @@ import sys
 from pathlib import Path
 
 import matplotlib
-
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 import mne
@@ -502,13 +500,11 @@ def write_caption_md(out, spec, group, n_subj, tf_params, trials):
 
 
 def plot(spec):
-    plt.rcParams.update(ep.STYLE)
-    if spec.get("style") == "legacy":
-        plt.rcParams["font.sans-serif"] = ["Arial", "Helvetica", "DejaVu Sans"]
-    else:
-        from brainplot._house import register_bundled_fonts
+    with plt.rc_context(ep._spec_rc_params(spec)):
+        return _plot_in_context(spec)
 
-        register_bundled_fonts()
+
+def _plot_in_context(spec):
     grand_avg, times, freqs, info, valid_ids, trial_counts, tf_params = load_and_compute(spec)
 
     first_unit = next(iter(ep.select_files(spec)[0].values()))[0]

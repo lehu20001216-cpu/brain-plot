@@ -18,8 +18,6 @@ import textwrap
 from pathlib import Path
 
 import matplotlib
-
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import mne
 import numpy as np
@@ -882,13 +880,11 @@ def group_rows(rows):
 
 def plot(spec):
     check_spec(spec)
-    plt.rcParams.update(ep.STYLE)
-    if spec.get("style") == "legacy":
-        plt.rcParams["font.sans-serif"] = ["Arial", "Helvetica", "DejaVu Sans"]
-    else:
-        from brainplot._house import register_bundled_fonts
+    with plt.rc_context(ep._spec_rc_params(spec)):
+        return _plot_in_context(spec)
 
-        register_bundled_fonts()
+
+def _plot_in_context(spec):
     run = read_run(spec)
     times, ch_names, tests = run["times_ms"], run["ch_names"], run["tests"]
     run_dir = Path(spec["data"])

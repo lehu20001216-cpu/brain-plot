@@ -9,9 +9,7 @@ Supports:
 from __future__ import annotations
 
 from pathlib import Path
-import matplotlib
 
-matplotlib.use("Agg")
 import numpy as np
 from scipy import stats as sp_stats
 

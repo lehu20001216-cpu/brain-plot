@@ -15,9 +15,6 @@ import sys
 from pathlib import Path
 
 
-import matplotlib
-
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpec
 import numpy as np
@@ -44,7 +41,6 @@ from brainplot._spec.behavior import (
 from brainplot._qa import auto_repair_layout, evaluate_figure
 from brainplot._preset_style import IdentityRegistry, MM, PRESETS, get_preset, panel_label, quiet_grid, rc_params
 from brainplot._spec.conn import draw_circle_panel, draw_matrix_panel
-from brainplot._spec.erp_image import draw_erp_image_panel, load_erp_image_data, prepare_erp_image
 from brainplot import _export as export_utils
 from brainplot._spec.grammar import apply_panel_overlays, draw_grammar_panel
 from brainplot._spec.mvpa import _load_mvpa_input
@@ -487,6 +483,8 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
             vmin, vmax = (-mx, mx) if tfr["measure"] == "power" else (0.0, mx)
             reg.register_scale_values(p["scale_group"], vmin, vmax, cmap=cmap, symmetric=(tfr["measure"] == "power"))
         elif p.get("type") == "erp_image":
+            from brainplot._spec.erp_image import load_erp_image_data, prepare_erp_image
+
             ds_id = p.get("dataset")
             ds_path = _resolve_path(p.get("data") or datasets[ds_id]["path"], base_dir)
             raw_ei = load_erp_image_data(
@@ -549,6 +547,8 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                 if ptype == "microstate_3in1":
                     anchor_ax = _draw_microstate_3in1_panel(fig, slot, p, ds_path, reg)
                 elif ptype == "erp_image":
+                    from brainplot._spec.erp_image import draw_erp_image_panel
+
                     prep_ei = erp_img_cache[idx]
                     panel_provenance.append(
                         {
@@ -1052,11 +1052,11 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                 )
             return fig
 
-    fig, qa = auto_repair_layout(_render, spec=spec, preset_name=preset)
-    out_dir = _resolve_path(spec.get("out_dir", "brain_plot_out"), base_dir)
-    stem = spec.get("name", "figure")
-    out_stem = _next_versioned_stem(out_dir, stem)
     with plt.rc_context(rc_use):
+        fig, qa = auto_repair_layout(_render, spec=spec, preset_name=preset)
+        out_dir = _resolve_path(spec.get("out_dir", "brain_plot_out"), base_dir)
+        stem = spec.get("name", "figure")
+        out_stem = _next_versioned_stem(out_dir, stem)
         export_res = export_utils.export_figure(
             fig,
             out_stem,
@@ -1064,20 +1064,20 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
             style=preset,
             dpi=p_cfg["dpi"],
         )
-    written = export_res["outputs"]
-    outputs = {fmt: str(path) for fmt, path in written.items()}
+        written = export_res["outputs"]
+        outputs = {fmt: str(path) for fmt, path in written.items()}
 
-    # Evaluate exported artifacts (PNG physical size + vector/TIFF checks) on the actual repaired figure
-    qa_final = evaluate_figure(
-        fig,
-        spec=spec,
-        preset_name=preset,
-        png_path=written.get("png"),
-        svg_path=written.get("svg"),
-        pdf_path=written.get("pdf"),
-        eps_path=written.get("eps"),
-        tiff_path=written.get("tiff"),
-    )
+        # Evaluate exported artifacts (PNG physical size + vector/TIFF checks) on the actual repaired figure
+        qa_final = evaluate_figure(
+            fig,
+            spec=spec,
+            preset_name=preset,
+            png_path=written.get("png"),
+            svg_path=written.get("svg"),
+            pdf_path=written.get("pdf"),
+            eps_path=written.get("eps"),
+            tiff_path=written.get("tiff"),
+        )
     qa_final["repairs_applied"] = qa.get("repairs_applied", [])
     plt.close(fig)
     plt.close("all")
