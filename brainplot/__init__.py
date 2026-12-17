@@ -35,26 +35,43 @@ import tempfile
 from collections.abc import Mapping
 from functools import wraps
 from pathlib import Path
-from typing import Any, Union
+from typing import TYPE_CHECKING, Any, Union
 
-from . import behavior, compute, decoding, erp, ingest, microstate, plugins, ppt, source, stats, tfr, topo
-from ._adapters import is_spec_input
-from ._display import Display, _load_export_utils
+if TYPE_CHECKING:
+    from ._display import Display
+
 from ._namespace import deprecate_alias
-from ._readers.schema import AnalysisBundle
-from ._style import (
-    SELECTABLE_STYLE_PRESETS,
-    VISUAL_TONES,
-    active_style_context,
-    format_panel_label as panel_label,
-    house_context,
-    set_style,
-    theme,
-)
+from ._tokens import SELECTABLE_STYLE_PRESETS, VISUAL_TONES
 
 __version__ = "4.0.0"
 
-load = ingest.load_analysis
+_LAZY_SUBMODULES: frozenset[str] = frozenset(
+    {
+        "behavior",
+        "compute",
+        "decoding",
+        "erp",
+        "ingest",
+        "microstate",
+        "plugins",
+        "ppt",
+        "source",
+        "stats",
+        "tfr",
+        "topo",
+    }
+)
+
+_LAZY_ATTRS: dict[str, tuple[str, str]] = {
+    "load": (".ingest", "load_analysis"),
+    "Display": ("._display", "Display"),
+    "AnalysisBundle": ("._readers.schema", "AnalysisBundle"),
+    "active_style_context": ("._style", "active_style_context"),
+    "panel_label": ("._style", "format_panel_label"),
+    "house_context": ("._style", "house_context"),
+    "set_style": ("._style", "set_style"),
+    "theme": ("._style", "theme"),
+}
 
 __all__ = [
     # Domain namespaces
@@ -161,6 +178,8 @@ def _encode(obj: Any) -> str:
 def _worker(operation: str, spec: Any = None, **options: Any) -> Any:
     if spec is not None and not isinstance(spec, (dict, str, os.PathLike)):
         raise BrainPlotError("spec must be a JSON path or a dict")
+    from ._style import active_style_context
+
     request = {
         "operation": operation,
         "spec": spec,
@@ -262,8 +281,10 @@ def _run_erp_windows(spec: Spec) -> list[dict[str, Any]]:
     return _worker("erp_windows", spec)
 
 
-def _wrap_display(ax_or_fig: Any, *, kind: str) -> Display:
+def _wrap_display(ax_or_fig: Any, *, kind: str) -> Any:
     from matplotlib.figure import Figure
+
+    from ._display import Display
 
     if isinstance(ax_or_fig, Figure):
         return Display(ax_or_fig, list(ax_or_fig.axes), kind=kind)
@@ -376,6 +397,10 @@ def plot(data: Any, *args: Any, kind: str | None = None, show: Show = True, **kw
     Display | list[Path]
         :class:`Display` in direct in-process mode; ``list[Path]`` in declarative spec mode.
     """
+    from . import behavior, decoding, erp, ingest, microstate, source, stats, tfr, topo
+    from ._adapters import is_spec_input
+    from ._readers.schema import AnalysisBundle
+
     if isinstance(data, AnalysisBundle):
         return ingest.plot_loaded(data, kind=kind, **kwargs)
 
@@ -544,6 +569,8 @@ def explore(spec: Spec, show: Show = True) -> list[Path]:
     list[Path]
         Paths to the rendered PNG files.
     """
+    from . import erp
+
     return erp.explore(spec, show=show)
 
 
@@ -560,6 +587,8 @@ def find_windows(spec: Spec) -> list[dict[str, Any]]:
     list[dict[str, Any]]
         Candidate component windows as dictionaries (suggestions only).
     """
+    from . import erp
+
     return erp.find_windows(spec)
 
 
@@ -587,6 +616,8 @@ def inspect(data_path: str | os.PathLike[str]) -> dict[str, Any]:
         has_mne_subjects = any(target.rglob(pat) for pat in ("*-epo.fif", "*-ave.fif", "*.set"))
         if has_mne_subjects:
             return _worker("inspect", target)
+    from . import ingest
+
     return ingest.inspect_path(target).to_dict()
 
 
@@ -640,6 +671,8 @@ def export_figure(
     dict[str, Any]
         Export manifest with ``'outputs'`` mapping format names to written ``Path`` objects.
     """
+    from ._display import _load_export_utils
+
     utils = _load_export_utils()
     return utils.export_figure(
         fig,
@@ -654,50 +687,73 @@ def export_figure(
 @_public
 def check_env() -> None:
     """Print Python and package versions, registered fonts, and missing optional requirements."""
-    _worker("check_env")
+    from ._check_env import main as run_check_env
+
+    if run_check_env():
+        raise BrainPlotError("environment check failed; see the messages above")
 
 
 # ---------- backward-compatible legacy flat aliases (emit DeprecationWarning) ----------
 def _legacy_erp_explore(spec: Spec, show: Show = True) -> list[Path]:
+    from . import erp
+
     return erp.explore(spec, show=show)
 
 
 def _legacy_erp_windows(spec: Spec) -> list[dict[str, Any]]:
+    from . import erp
+
     return erp.find_windows(spec)
 
 
-def _legacy_cluster(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+def _legacy_cluster(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Any:
+    from . import stats
+
     return stats.plot(spec_or_data, kind="cluster", show=show, **kwargs)
 
 
-def _legacy_erp_image(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+def _legacy_erp_image(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Any:
+    from . import erp
+
     return erp.plot(spec_or_data, kind="image", show=show, **kwargs)
 
 
-def _legacy_conn(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+def _legacy_conn(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Any:
+    from . import stats
+
     kind = kwargs.pop("kind", "conn")
     return stats.plot(spec_or_data, kind=kind, show=show, **kwargs)
 
 
-def _legacy_distribution(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+def _legacy_distribution(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Any:
+    from . import behavior
+
     kind = kwargs.pop("kind", "distribution")
     return behavior.plot(spec_or_data, kind=kind, show=show, **kwargs)
 
 
-def _legacy_grammar(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+def _legacy_grammar(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Any:
+    from . import behavior
+
     return behavior.plot(spec_or_data, kind="grammar", show=show, **kwargs)
 
 
-def _legacy_neuro_map(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+def _legacy_neuro_map(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Any:
+    from . import source
+
     return source.plot(spec_or_data, kind="neuro_map", show=show, **kwargs)
 
 
-def _legacy_sequence(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+def _legacy_sequence(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Any:
+    from . import microstate
+
     kind = kwargs.pop("kind", "sequence")
     return microstate.plot(spec_or_data, kind=kind, show=show, **kwargs)
 
 
-def _legacy_psd(spec_or_data: Any, psd_values: Any = None, *, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+def _legacy_psd(spec_or_data: Any, psd_values: Any = None, *, show: Show = True, **kwargs: Any) -> Any:
+    from . import tfr
+
     return tfr.plot(spec_or_data, psd_values, kind="psd", show=show, **kwargs)
 
 
@@ -708,7 +764,9 @@ def _legacy_mvpa(
     show: Show = True,
     kind: str | None = None,
     **kwargs: Any,
-) -> Display | list[Path]:
+) -> Any:
+    from . import decoding
+
     return decoding.plot(spec_or_data, scores, kind=kind or "auto", show=show, **kwargs)
 
 
@@ -728,6 +786,21 @@ _LEGACY_VERB_EXPORTS: dict[str, tuple[Any, str]] = {
 
 
 def __getattr__(name: str) -> Any:
+    if name in _LAZY_SUBMODULES:
+        from importlib import import_module
+
+        mod = import_module(f".{name}", package=__name__)
+        globals()[name] = mod
+        return mod
+
+    if name in _LAZY_ATTRS:
+        from importlib import import_module
+
+        module_name, attr_name = _LAZY_ATTRS[name]
+        val = getattr(import_module(module_name, package=__name__), attr_name)
+        globals()[name] = val
+        return val
+
     if name in _LEGACY_VERB_EXPORTS:
         fn, target = _LEGACY_VERB_EXPORTS[name]
         deprecate_alias(f"brainplot.{name}", target, stacklevel=2)
@@ -750,4 +823,4 @@ def __getattr__(name: str) -> Any:
 
 
 def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(__all__))
+    return sorted(set(globals()) | set(__all__) | set(_LAZY_SUBMODULES) | set(_LAZY_ATTRS))

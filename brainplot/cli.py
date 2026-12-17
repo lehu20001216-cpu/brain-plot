@@ -6,43 +6,126 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import (
-    BrainPlotError,
-    __version__,
-    behavior,
-    check_env,
-    compose,
-    decoding,
-    erp,
-    inspect as bp_inspect,
-    microstate,
-    set_style,
-    source,
-    stats,
-    tfr,
-)
+from . import BrainPlotError, __version__
 from ._tokens import STYLE_ALIASES, TOKEN_PRESETS, VISUAL_TONES
 
 _CLI_STYLE_CHOICES = sorted(set(TOKEN_PRESETS) | set(STYLE_ALIASES))
 
-_SPEC_COMMANDS = {
-    "plot": compose,
-    "compose": compose,
-    "tfr": tfr.plot,
-    "microstate": microstate.plot,
-    "cluster": stats.cluster,
-    "source": source.plot,
-    "behavior": behavior.plot,
-    "erp-image": erp.image,
-    "conn": lambda spec, show=True: stats.plot(spec, kind="conn", show=show),
-    "distribution": lambda spec, show=True: behavior.plot(spec, kind="distribution", show=show),
-    "grammar": lambda spec, show=True: behavior.plot(spec, kind="grammar", show=show),
-    "neuro-map": lambda spec, show=True: source.plot(spec, kind="neuro_map", show=show),
-    "sequence": lambda spec, show=True: microstate.plot(spec, kind="sequence", show=show),
-    "stats": stats.plot,
-    "psd": tfr.psd,
-    "mvpa": decoding.plot,
-}
+_SPEC_COMMAND_NAMES: tuple[str, ...] = (
+    "plot",
+    "compose",
+    "tfr",
+    "microstate",
+    "cluster",
+    "source",
+    "behavior",
+    "erp-image",
+    "conn",
+    "distribution",
+    "grammar",
+    "neuro-map",
+    "sequence",
+    "stats",
+    "psd",
+    "mvpa",
+)
+
+
+def _print_missing_dep(exc: ModuleNotFoundError) -> int:
+    pkg = exc.name or str(exc)
+    print(
+        f"ERROR: Missing required dependency {pkg!r} ({exc}). "
+        "Run 'brainplot check-env' to inspect your Python environment.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+def _handle_cli_error(exc: Exception) -> int:
+    if isinstance(exc, ModuleNotFoundError):
+        return _print_missing_dep(exc)
+    if isinstance(exc, BrainPlotError) and isinstance(exc.__cause__, ModuleNotFoundError):
+        return _print_missing_dep(exc.__cause__)
+    print(f"ERROR: {exc}", file=sys.stderr)
+    return 1
+
+
+def _run_inspect(target: Path) -> int:
+    import json
+
+    try:
+        from . import inspect as bp_inspect
+
+        report = bp_inspect(target)
+    except (ModuleNotFoundError, FileNotFoundError, OSError, ValueError, BrainPlotError) as exc:
+        return _handle_cli_error(exc)
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 0
+
+
+def _run_spec_command(cmd: str, spec_path: Path) -> None:
+    if cmd in ("plot", "compose"):
+        from . import compose
+
+        compose(spec_path, show=False)
+    elif cmd == "tfr":
+        from . import tfr
+
+        tfr.plot(spec_path, show=False)
+    elif cmd == "microstate":
+        from . import microstate
+
+        microstate.plot(spec_path, show=False)
+    elif cmd == "cluster":
+        from . import stats
+
+        stats.cluster(spec_path, show=False)
+    elif cmd == "source":
+        from . import source
+
+        source.plot(spec_path, show=False)
+    elif cmd == "behavior":
+        from . import behavior
+
+        behavior.plot(spec_path, show=False)
+    elif cmd == "erp-image":
+        from . import erp
+
+        erp.image(spec_path, show=False)
+    elif cmd == "conn":
+        from . import stats
+
+        stats.plot(spec_path, kind="conn", show=False)
+    elif cmd == "distribution":
+        from . import behavior
+
+        behavior.plot(spec_path, kind="distribution", show=False)
+    elif cmd == "grammar":
+        from . import behavior
+
+        behavior.plot(spec_path, kind="grammar", show=False)
+    elif cmd == "neuro-map":
+        from . import source
+
+        source.plot(spec_path, kind="neuro_map", show=False)
+    elif cmd == "sequence":
+        from . import microstate
+
+        microstate.plot(spec_path, kind="sequence", show=False)
+    elif cmd == "stats":
+        from . import stats
+
+        stats.plot(spec_path, show=False)
+    elif cmd == "psd":
+        from . import tfr
+
+        tfr.psd(spec_path, show=False)
+    elif cmd == "mvpa":
+        from . import decoding
+
+        decoding.plot(spec_path, show=False)
+    else:
+        raise ValueError(f"unknown subcommand {cmd!r}")
 
 
 def _add_style_arguments(parser: argparse.ArgumentParser, *, suppress_default: bool = False) -> None:
@@ -111,24 +194,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Either '<spec.json>' (runs plot) or '<plot|explore|windows|inspect> <path>'.",
     )
 
-    for cmd_name in (
-        "plot",
-        "compose",
-        "tfr",
-        "microstate",
-        "cluster",
-        "source",
-        "behavior",
-        "erp-image",
-        "conn",
-        "distribution",
-        "grammar",
-        "neuro-map",
-        "sequence",
-        "stats",
-        "psd",
-        "mvpa",
-    ):
+    for cmd_name in _SPEC_COMMAND_NAMES:
         p_cmd = sub.add_parser(
             cmd_name,
             parents=[style_parent],
@@ -139,7 +205,10 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _run_brain_plot_script(argv: list[str]) -> int:
-    from ._spec import compose as compose_mod
+    try:
+        from ._spec import compose as compose_mod
+    except ModuleNotFoundError as exc:
+        return _print_missing_dep(exc)
 
     return int(compose_mod.main(argv))
 
@@ -151,39 +220,45 @@ def main(argv: list[str] | None = None) -> int:
     if not cmd:
         parser.print_help()
         return 2
-    has_style_flag = any(
-        getattr(args, attr, None) is not None for attr in ("style", "tone", "panel_label_case", "polarity")
-    ) or bool(getattr(args, "accessible", False))
-    if has_style_flag:
-        set_style(
-            getattr(args, "style", None) or "brain-paper",
-            tone=getattr(args, "tone", None),
-            panel_label_case=getattr(args, "panel_label_case", None),
-            polarity=getattr(args, "polarity", None),
-            accessible=True if getattr(args, "accessible", False) else None,
-        )
     if cmd == "version":
         print(f"brainplot {__version__}")
         return 0
     if cmd == "check-env":
+        from ._check_env import main as run_check_env
+
+        return int(run_check_env())
+    has_style_flag = any(
+        getattr(args, attr, None) is not None for attr in ("style", "tone", "panel_label_case", "polarity")
+    ) or bool(getattr(args, "accessible", False))
+    if has_style_flag:
         try:
-            check_env()
-            return 0
-        except BrainPlotError as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            return 1
+            from . import set_style
+
+            set_style(
+                getattr(args, "style", None) or "brain-paper",
+                tone=getattr(args, "tone", None),
+                panel_label_case=getattr(args, "panel_label_case", None),
+                polarity=getattr(args, "polarity", None),
+                accessible=True if getattr(args, "accessible", False) else None,
+            )
+        except (ModuleNotFoundError, ValueError, BrainPlotError) as exc:
+            return _handle_cli_error(exc)
     if cmd == "list-types":
         return _run_brain_plot_script(["list-types"])
     if cmd == "validate":
         return _run_brain_plot_script(["validate", args.spec])
     if cmd == "inspect":
-        return _run_brain_plot_script(["inspect", args.path])
+        return _run_inspect(Path(args.path))
     if cmd == "erp":
         raw = args.args
+        if len(raw) == 2 and raw[0] == "inspect":
+            return _run_inspect(Path(raw[1]))
         try:
+            from . import erp
+
             if len(raw) == 1:
                 erp.plot(Path(raw[0]), show=False)
-            elif len(raw) == 2 and raw[0] in ("plot", "explore", "windows", "inspect"):
+            elif len(raw) == 2 and raw[0] in ("plot", "explore", "windows"):
                 subcmd, target = raw[0], Path(raw[1])
                 if subcmd == "plot":
                     erp.plot(target, show=False)
@@ -191,28 +266,21 @@ def main(argv: list[str] | None = None) -> int:
                     erp.explore(target, show=False)
                 elif subcmd == "windows":
                     erp.find_windows(target)
-                elif subcmd == "inspect":
-                    import json
-
-                    print(json.dumps(bp_inspect(target), indent=2, ensure_ascii=False))
             else:
                 print("ERROR: usage: brainplot erp [plot|explore|windows|inspect] <path>", file=sys.stderr)
                 return 2
             return 0
-        except BrainPlotError as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            return 1
+        except (ModuleNotFoundError, FileNotFoundError, OSError, ValueError, BrainPlotError) as exc:
+            return _handle_cli_error(exc)
 
-    fn = _SPEC_COMMANDS.get(cmd)
-    if fn is None:
+    if cmd not in _SPEC_COMMAND_NAMES:
         print(f"ERROR: unknown subcommand {cmd!r}", file=sys.stderr)
         return 2
     try:
-        fn(Path(args.spec), show=False)
+        _run_spec_command(cmd, Path(args.spec))
         return 0
-    except BrainPlotError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return 1
+    except (ModuleNotFoundError, FileNotFoundError, OSError, ValueError, BrainPlotError) as exc:
+        return _handle_cli_error(exc)
 
 
 if __name__ == "__main__":
