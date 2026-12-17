@@ -15,8 +15,6 @@ import sys
 from pathlib import Path
 
 import matplotlib
-
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import mne
 import numpy as np
@@ -1413,16 +1411,11 @@ def plot(spec):
     ep.provenance.use_digest_index(ep.out_root(spec) / ".cache")
     try:
         spec, slide = ep.slide_setup(spec, SLIDE_MIN_PT)
-        plt.rcParams.update(ep.STYLE)
-        if spec.get("style") == "legacy":
-            plt.rcParams["font.sans-serif"] = ["Arial", "Helvetica", "DejaVu Sans"]
-        else:
-            from brainplot._house import register_bundled_fonts
-
-            register_bundled_fonts()
         is_legacy = spec.get("style") == "legacy"
         active_style = None if is_legacy else resolve_active_style(spec.get("style"))
-        rc_ov = style_rc_overrides(active_style) if (active_style is not None and active_style.tone != "cool") else {}
+        rc_ov = ep._spec_rc_params(spec)
+        if active_style is not None and active_style.tone != "cool":
+            rc_ov.update(style_rc_overrides(active_style))
         fig_type = spec.get("figure", "states")
         with plt.rc_context(rc_ov):
             if fig_type == "compare":
@@ -1445,9 +1438,9 @@ def plot(spec):
                 sphere = ep.common_sphere(info)
                 draw = plot_states if fig_type == "states" else plot_by_k
                 fig, stem, paths, facts = draw(spec, data, info, meta, ms, sphere)
-        out = ep.versioned(ep.out_root(spec) / "microstate", stem)  # rules O1–O3
-        facts["layout_issues"] = ep.report_layout(fig, out.name)  # rule QA 1, in code
-        written = ep.save_figure(fig, out, slide, formats=spec.get("formats"), style=spec.get("style"))  # rule T5
+            out = ep.versioned(ep.out_root(spec) / "microstate", stem)  # rules O1–O3
+            facts["layout_issues"] = ep.report_layout(fig, out.name)  # rule QA 1, in code
+            written = ep.save_figure(fig, out, slide, formats=spec.get("formats"), style=spec.get("style"))  # rule T5
         facts["slide"] = slide
         plt.close(fig)
         facts["templates_meta"] = [template_meta(p, explicit_ch_names=spec.get("template_ch_names")) for p in paths]

@@ -9,9 +9,6 @@ generalization matrices (``kind: "generalization"``), or side-by-side panels
 
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use("Agg")
 import numpy as np
 
 from brainplot._spec import standalone as standalone_runner
