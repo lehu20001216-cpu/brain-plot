@@ -179,6 +179,133 @@ def test_hard_defects_fail_and_advisory_warns(tmp_path: Path) -> None:
     plt.close(fig)
 
 
+def test_fault_injection_blank_and_all_nan_figures_fail_qa() -> None:
+    """Blank figures, empty axes, all-NaN plots, and invisible/constant renders must FAIL hard-gate QA."""
+    # (a) Completely blank figure with no axes -> FAIL
+    fig = Figure(figsize=(4.0, 3.0), dpi=100)
+    FigureCanvasAgg(fig)
+    qa = brain_qa.evaluate_figure(fig)
+    by_id = {c["check_id"]: c for c in qa["checks"]}
+    assert by_id["empty_data_panel"]["severity"] == "FAIL", qa
+    assert qa["fail_count"] >= 1
+    plt.close(fig)
+
+    # (b) Axes with no data artists (only decorative axvline/axhline reference lines) -> FAIL
+    fig = Figure(figsize=(4.0, 3.0), dpi=100)
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot(111)
+    ax.axvline(0.0, color="#64748B", ls="--")
+    ax.axhline(0.0, color="#64748B", ls=":")
+    ax.set_title("Reference Lines Only")
+    qa = brain_qa.evaluate_figure(fig)
+    by_id = {c["check_id"]: c for c in qa["checks"]}
+    assert by_id["empty_data_panel"]["severity"] == "FAIL", qa
+    plt.close(fig)
+
+    # (c) All-NaN waveform plot -> FAIL
+    fig = Figure(figsize=(4.0, 3.0), dpi=100)
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot(111)
+    t = np.linspace(-0.2, 0.8, 100)
+    ax.plot(t, np.full_like(t, np.nan), label="Condition A")
+    ax.axvline(0.0, color="#64748B", ls="--")
+    ax.set_title("All-NaN ERP")
+    qa = brain_qa.evaluate_figure(fig)
+    by_id = {c["check_id"]: c for c in qa["checks"]}
+    assert by_id["empty_data_panel"]["severity"] == "FAIL", qa
+    plt.close(fig)
+
+    # (d) All-NaN scalar heatmap -> FAIL
+    fig = Figure(figsize=(4.0, 3.0), dpi=100)
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot(111)
+    im = ax.imshow(np.full((8, 8), np.nan), cmap="viridis")
+    fig.colorbar(im, ax=ax)
+    qa = brain_qa.evaluate_figure(fig)
+    by_id = {c["check_id"]: c for c in qa["checks"]}
+    assert by_id["empty_data_panel"]["severity"] == "FAIL", qa
+    plt.close(fig)
+
+    # (e) Invisible / white-on-white constant-render data axis -> FAIL
+    fig = Figure(figsize=(4.0, 3.0), dpi=100, facecolor="#FFFFFF")
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    ax.plot([0, 1, 2], [0, 1, 0], color="#FFFFFF")
+    qa = brain_qa.evaluate_figure(fig)
+    by_id = {c["check_id"]: c for c in qa["checks"]}
+    assert by_id["empty_data_panel"]["severity"] == "FAIL", qa
+    plt.close(fig)
+
+
+def test_fault_injection_multipanel_legendless_figures_fail_qa() -> None:
+    """Multi-panel and multi-condition figures missing covering legends must FAIL hard-gate QA."""
+    x = np.linspace(0.0, 1.0, 30)
+
+    # (a) Panel 0 has a legend for A/B, but Panel 1 plots distinct labeled series C/D without any covering legend -> FAIL
+    fig = Figure(figsize=(7.0, 3.0), dpi=100)
+    FigureCanvasAgg(fig)
+    ax0, ax1 = fig.subplots(1, 2)
+    ax0.plot(x, np.sin(x), color="#0072B2", label="Cond A")
+    ax0.plot(x, np.cos(x), color="#D55E00", label="Cond B")
+    ax0.legend()
+    ax1.plot(x, np.sin(2 * x), color="#009E73", label="Cond C")
+    ax1.plot(x, np.cos(2 * x), color="#CC79A7", label="Cond D")
+    qa = brain_qa.evaluate_figure(fig)
+    by_id = {c["check_id"]: c for c in qa["checks"]}
+    assert by_id["missing_legend"]["severity"] == "FAIL", qa
+    plt.close(fig)
+
+    # (b) Empty legend bypass (ax.legend([])) on multi-series plot -> FAIL
+    fig = Figure(figsize=(4.0, 3.0), dpi=100)
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot(111)
+    ax.plot(x, np.sin(x), color="#0072B2", label="Left")
+    ax.plot(x, np.cos(x), color="#D55E00", label="Right")
+    ax.legend([])
+    qa = brain_qa.evaluate_figure(fig)
+    by_id = {c["check_id"]: c for c in qa["checks"]}
+    assert by_id["missing_legend"]["severity"] == "FAIL", qa
+    plt.close(fig)
+
+    # (c) Multi-panel figure with unlabeled distinct colored curves and no legend -> FAIL
+    fig = Figure(figsize=(7.0, 3.0), dpi=100)
+    FigureCanvasAgg(fig)
+    ax0, ax1 = fig.subplots(1, 2)
+    ax0.plot(x, np.sin(x), color="#0072B2")
+    ax0.plot(x, np.cos(x), color="#D55E00")
+    ax1.plot(x, np.sin(2 * x), color="#0072B2")
+    ax1.plot(x, np.cos(2 * x), color="#D55E00")
+    qa = brain_qa.evaluate_figure(fig)
+    by_id = {c["check_id"]: c for c in qa["checks"]}
+    assert by_id["missing_legend"]["severity"] == "FAIL", qa
+    plt.close(fig)
+
+    # (d) Multi-condition spec with no visible legend -> FAIL
+    fig = Figure(figsize=(4.0, 3.0), dpi=100)
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot(111)
+    ax.plot(x, np.sin(x), color="#0072B2")
+    qa = brain_qa.evaluate_figure(fig, spec={"conditions": {"Go": "Go", "Odd": "Odd"}})
+    by_id = {c["check_id"]: c for c in qa["checks"]}
+    assert by_id["missing_legend"]["severity"] == "FAIL", qa
+    plt.close(fig)
+
+    # (e) Legitimate multi-panel figure with a shared legend covering both panels -> PASS
+    fig = Figure(figsize=(7.0, 3.0), dpi=100)
+    FigureCanvasAgg(fig)
+    ax0, ax1 = fig.subplots(1, 2)
+    ax0.plot(x, np.sin(x), color="#0072B2", label="Go")
+    ax0.plot(x, np.cos(x), color="#D55E00", label="Odd")
+    ax1.plot(x, np.sin(2 * x), color="#0072B2", label="Go")
+    ax1.plot(x, np.cos(2 * x), color="#D55E00", label="Odd")
+    ax0.legend()
+    qa = brain_qa.evaluate_figure(fig)
+    by_id = {c["check_id"]: c for c in qa["checks"]}
+    assert by_id["missing_legend"]["severity"] == "PASS", qa
+    assert by_id["empty_data_panel"]["severity"] == "PASS", qa
+    plt.close(fig)
+
+
 # ---------------------------------------------------------------------------
 # 2. Hard-gate QA across bp.plot(), all domain .plot() methods, Display.save()
 # ---------------------------------------------------------------------------

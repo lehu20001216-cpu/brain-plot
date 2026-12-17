@@ -15,11 +15,14 @@ Recognized FieldTrip structures:
 
 from __future__ import annotations
 
+import math
+import struct
+import zlib
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from scipy.io import loadmat
+from scipy.io import loadmat, whosmat
 
 from .schema import (
     AnalysisBundle,
@@ -43,6 +46,19 @@ from .validation import (
 )
 
 _HDF5_MAGIC = b"\x89HDF\r\n\x1a\n"
+_FT_CANDIDATE_KEYS = frozenset({"avg", "trial", "powspctrm", "stat", "pos", "elecpos", "chanpos", "label", "dimord"})
+_MAT_V5_HEADER_LIMIT = 65536
+_MI_INT8 = 1
+_MI_UINT8 = 2
+_MI_UINT16 = 4
+_MI_INT32 = 5
+_MI_UINT32 = 6
+_MI_MATRIX = 14
+_MI_COMPRESSED = 15
+_MI_UTF8 = 16
+_MI_UTF16 = 17
+_MX_STRUCT_CLASS = 2
+_MX_CHAR_CLASS = 4
 
 
 def _is_hdf5_mat(path: Path) -> bool:
@@ -172,19 +188,18 @@ def _extract_struct(mat_dict: dict[str, Any], path: Path, var_name: str | None =
         return var_name, mat_dict[var_name]
 
     # Prefer the first struct-like variable matching FieldTrip fields
-    ft_keys = {"avg", "trial", "powspctrm", "stat", "pos", "elecpos", "chanpos", "label", "dimord"}
     candidates = []
     for k, v in mat_dict.items():
         fields = _field_names(v)
-        if fields & ft_keys:
-            candidates.append((len(fields & ft_keys), k, v))
+        if fields & _FT_CANDIDATE_KEYS:
+            candidates.append((len(fields & _FT_CANDIDATE_KEYS), k, v))
     if candidates:
         candidates.sort(key=lambda item: item[0], reverse=True)
         _, name, obj = candidates[0]
         return name, obj
 
     # Top-level flat fields saved with `save(..., '-struct', 'ft_obj')`
-    if set(mat_dict.keys()) & ft_keys:
+    if set(mat_dict.keys()) & _FT_CANDIDATE_KEYS:
         return "<root>", mat_dict
 
     raise IngestionValidationError(
@@ -299,15 +314,12 @@ def _align_axes(
     return np.transpose(arr, perm).copy(), f"transpose:{'_'.join(dims)}->{'_'.join(target_order)}"
 
 
-def _detect_ft_type(struct: Any) -> str:
-    fields = _field_names(struct)
+def _detect_ft_type_from_fields(fields: set[str], *, has_avg_pow: bool = False) -> str:
     if "stat" in fields:
         return "stat"
     if "powspctrm" in fields and "freq" in fields:
         return "freq"
-    if "pos" in fields and (
-        "pow" in fields or (_has_field(struct, "avg") and _has_field(_get_field(struct, "avg"), "pow"))
-    ):
+    if "pos" in fields and ("pow" in fields or has_avg_pow):
         return "source"
     if ("avg" in fields or "trial" in fields) and "time" in fields and "label" in fields:
         return "timelock"
@@ -316,20 +328,27 @@ def _detect_ft_type(struct: Any) -> str:
     return "unknown"
 
 
-def sniff_fieldtrip_mat(path: str | Path) -> dict[str, Any]:
-    """Lightweight FieldTrip .mat sniffer used by ``inspect_path``."""
-    p = Path(path)
-    if _is_hdf5_mat(p):
-        try:
-            mat = load_mat_file(p)
-        except ImportError:
-            return {"software": "fieldtrip", "artifact_type": "unknown", "mat_version": "v7.3_hdf5"}
-    else:
-        mat = load_mat_file(p)
-    var_name, struct = _extract_struct(mat, p)
-    ft_type = _detect_ft_type(struct)
+def _detect_ft_type(struct: Any) -> str:
+    fields = _field_names(struct)
+    has_avg_pow = (
+        "pos" in fields
+        and "pow" not in fields
+        and _has_field(struct, "avg")
+        and _has_field(_get_field(struct, "avg"), "pow")
+    )
+    return _detect_ft_type_from_fields(fields, has_avg_pow=has_avg_pow)
+
+
+def _build_sniff_result(
+    var_name: str,
+    fields: set[str],
+    *,
+    has_avg_pow: bool = False,
+    dimord: str | None = None,
+) -> dict[str, Any]:
+    ft_type = _detect_ft_type_from_fields(fields, has_avg_pow=has_avg_pow)
     artifact_map = {
-        "timelock": "waveforms" if _has_field(struct, "avg") else "epochs",
+        "timelock": "waveforms" if "avg" in fields else "epochs",
         "freq": "tfr",
         "source": "source",
         "stat": "stats",
@@ -340,8 +359,390 @@ def sniff_fieldtrip_mat(path: str | Path) -> dict[str, Any]:
         "var_name": var_name,
         "ft_type": ft_type,
         "artifact_type": artifact_map.get(ft_type, "unknown"),
-        "dimord": _mat_str(_get_field(struct, "dimord")) if _has_field(struct, "dimord") else None,
+        "dimord": dimord,
     }
+
+
+def _h5_read_string_dataset(ds: Any) -> str | None:
+    """Read a single small string/char HDF5 dataset without touching numeric arrays."""
+    import h5py
+
+    if not isinstance(ds, h5py.Dataset):
+        return None
+    val = ds[()]
+    if _normalize_matlab_class(ds.attrs.get("MATLAB_class")) == "char":
+        arr = np.asarray(val)
+        if arr.ndim == 2:
+            return "".join(chr(int(c)) for c in arr.T.ravel() if int(c) != 0).strip()
+        return "".join(chr(int(c)) for c in arr.ravel() if int(c) != 0).strip()
+    return _mat_str(val)
+
+
+def _sniff_fieldtrip_hdf5(p: Path) -> dict[str, Any]:
+    """Inspect a MATLAB v7.3 (HDF5) .mat file by reading only group keys and optional dimord."""
+    try:
+        import h5py
+    except ImportError:
+        return {"software": "fieldtrip", "artifact_type": "unknown", "mat_version": "v7.3_hdf5"}
+
+    try:
+        with h5py.File(p, "r") as fh:
+            top_keys = [k for k in fh.keys() if not k.startswith("#")]
+            if not top_keys:
+                raise IngestionValidationError(f"{p}: MATLAB .mat file contains no variables.")
+
+            candidates: list[tuple[int, str, Any, set[str]]] = []
+            for k in top_keys:
+                obj = fh[k]
+                if isinstance(obj, h5py.Group):
+                    fields = {fk for fk in obj.keys() if not fk.startswith("#")}
+                    overlap = fields & _FT_CANDIDATE_KEYS
+                    if overlap:
+                        candidates.append((len(overlap), k, obj, fields))
+
+            if candidates:
+                candidates.sort(key=lambda item: item[0], reverse=True)
+                _, var_name, target_group, fields = candidates[0]
+            elif set(top_keys) & _FT_CANDIDATE_KEYS:
+                var_name = "<root>"
+                target_group = fh
+                fields = set(top_keys)
+            else:
+                raise IngestionValidationError(
+                    f"{p}: no recognizable FieldTrip structure found (variables: {sorted(top_keys)})."
+                )
+
+            has_avg_pow = False
+            if "pos" in fields and "pow" not in fields and "avg" in fields:
+                avg_obj = target_group["avg"]
+                has_avg_pow = isinstance(avg_obj, h5py.Group) and "pow" in avg_obj
+
+            dimord = _h5_read_string_dataset(target_group["dimord"]) if "dimord" in fields else None
+            return _build_sniff_result(var_name, fields, has_avg_pow=has_avg_pow, dimord=dimord)
+    except IngestionValidationError:
+        raise
+    except Exception as exc:
+        raise IngestionValidationError(f"{p}: failed to parse MATLAB .mat file: {exc}") from exc
+
+
+def _read_mat_v5_tag(buf: bytes | memoryview, pos: int, endian: str) -> tuple[int, int, int, int] | None:
+    """Parse a MATLAB v5 data element tag -> (dtype, payload_start, payload_end, next_pos)."""
+    if pos + 8 > len(buf):
+        return None
+    w0, w1 = struct.unpack_from(endian + "II", buf, pos)
+    small_nbytes = (w0 >> 16) & 0xFFFF
+    if small_nbytes != 0:
+        dtype = w0 & 0xFFFF
+        if small_nbytes > 4:
+            return None
+        return dtype, pos + 4, pos + 4 + small_nbytes, pos + 8
+    dtype = w0
+    nbytes = w1
+    payload_start = pos + 8
+    payload_end = payload_start + nbytes
+    pad = (8 - (nbytes % 8)) % 8
+    return dtype, payload_start, payload_end, payload_end + pad
+
+
+def _parse_mat_v5_char_matrix(buf: bytes | memoryview, pos: int, end: int, endian: str) -> str | None:
+    """Extract a scalar string from a MATLAB v5 mxCHAR_CLASS miMATRIX payload."""
+    if end > len(buf):
+        return None
+    # 1. Array flags
+    tag = _read_mat_v5_tag(buf, pos, endian)
+    if tag is None or tag[2] > end or tag[2] - tag[1] < 4:
+        return None
+    flags_class = struct.unpack_from(endian + "I", buf, tag[1])[0]
+    if (flags_class & 0xFF) != _MX_CHAR_CLASS:
+        return None
+    # 2. Dimensions
+    tag = _read_mat_v5_tag(buf, tag[3], endian)
+    if tag is None or tag[2] > end:
+        return None
+    # 3. Array name
+    tag = _read_mat_v5_tag(buf, tag[3], endian)
+    if tag is None or tag[2] > end:
+        return None
+    # 4. Character data
+    tag = _read_mat_v5_tag(buf, tag[3], endian)
+    if tag is None or tag[2] > end:
+        return None
+    dtype, pstart, pend, _ = tag
+    raw = bytes(buf[pstart:pend])
+    if dtype in (_MI_INT8, _MI_UINT8, _MI_UTF8):
+        return raw.decode("utf8", errors="replace").replace("\x00", "").strip()
+    if dtype in (_MI_UINT16, _MI_UTF16):
+        enc = "utf-16-le" if endian == "<" else "utf-16-be"
+        return raw.decode(enc, errors="replace").replace("\x00", "").strip()
+    return None
+
+
+def _parse_mat_v5_struct_header(
+    buf: bytes | memoryview,
+    start: int,
+    endian: str,
+    *,
+    fh: Any = None,
+    file_base_offset: int | None = None,
+    matrix_end_offset: int | None = None,
+) -> tuple[str, list[str], str | None, bool, bool] | None:
+    """Parse a MATLAB v5 mxSTRUCT_CLASS header -> (var_name, field_names, dimord, has_avg_pow, avg_pow_unknown)."""
+    # 1. Array flags
+    tag = _read_mat_v5_tag(buf, start, endian)
+    if tag is None or tag[2] > len(buf) or tag[2] - tag[1] < 4:
+        return None
+    flags_class = struct.unpack_from(endian + "I", buf, tag[1])[0]
+    if (flags_class & 0xFF) != _MX_STRUCT_CLASS:
+        return None
+
+    # 2. Dimensions
+    tag = _read_mat_v5_tag(buf, tag[3], endian)
+    if tag is None or tag[2] > len(buf) or (tag[2] - tag[1]) % 4 != 0:
+        return None
+    n_dims = (tag[2] - tag[1]) // 4
+    dims = struct.unpack_from(f"{endian}{n_dims}i", buf, tag[1]) if n_dims else ()
+    n_elems = math.prod(dims) if dims else 0
+
+    # 3. Array name
+    tag = _read_mat_v5_tag(buf, tag[3], endian)
+    if tag is None or tag[2] > len(buf):
+        return None
+    var_name = bytes(buf[tag[1] : tag[2]]).decode("utf8", errors="replace").strip("\x00")
+
+    # 4. Field name length
+    tag = _read_mat_v5_tag(buf, tag[3], endian)
+    if tag is None or tag[2] > len(buf) or tag[2] - tag[1] < 4:
+        return None
+    fn_len = struct.unpack_from(endian + "i", buf, tag[1])[0]
+    if fn_len <= 0:
+        return None
+
+    # 5. Field names
+    tag = _read_mat_v5_tag(buf, tag[3], endian)
+    if tag is None or tag[2] > len(buf):
+        return None
+    names_raw = bytes(buf[tag[1] : tag[2]])
+    if len(names_raw) % fn_len != 0:
+        return None
+    field_names = [
+        names_raw[i : i + fn_len].split(b"\x00", 1)[0].decode("utf8", errors="replace")
+        for i in range(0, len(names_raw), fn_len)
+    ]
+
+    field_set = set(field_names)
+    need_dimord = "dimord" in field_set
+    need_avg_pow = "pos" in field_set and "pow" not in field_set and "avg" in field_set
+    dimord: str | None = None
+    has_avg_pow = False
+    avg_pow_unknown = need_avg_pow
+
+    if n_elems == 1 and (need_dimord or need_avg_pow):
+        cur = tag[3]
+        for fname in field_names:
+            if not need_dimord and not need_avg_pow:
+                break
+            if cur + 8 <= len(buf):
+                ftag = _read_mat_v5_tag(buf, cur, endian)
+                if ftag is None or ftag[0] != _MI_MATRIX:
+                    break
+                _, pstart, pend, next_cur = ftag
+                if fname == "dimord" and need_dimord and pend <= len(buf):
+                    dimord = _parse_mat_v5_char_matrix(buf, pstart, pend, endian)
+                    need_dimord = False
+                elif fname == "avg" and need_avg_pow and pstart < len(buf):
+                    sub = _parse_mat_v5_struct_header(buf, pstart, endian)
+                    if sub is not None:
+                        has_avg_pow = "pow" in sub[1]
+                        avg_pow_unknown = False
+                        need_avg_pow = False
+                cur = next_cur
+            elif fh is not None and file_base_offset is not None and matrix_end_offset is not None:
+                # Uncompressed top-level miMATRIX: seek directly over large numeric fields in O(1)
+                abs_pos = file_base_offset + cur
+                if abs_pos + 8 > matrix_end_offset:
+                    break
+                fh.seek(abs_pos)
+                hdr = fh.read(8)
+                if len(hdr) < 8:
+                    break
+                ftag = _read_mat_v5_tag(hdr, 0, endian)
+                if ftag is None or ftag[0] != _MI_MATRIX:
+                    break
+                field_nbytes = ftag[2] - ftag[1]
+                pad = (8 - (field_nbytes % 8)) % 8
+                if fname == "dimord" and need_dimord and field_nbytes <= _MAT_V5_HEADER_LIMIT:
+                    payload = fh.read(field_nbytes)
+                    dimord = _parse_mat_v5_char_matrix(payload, 0, len(payload), endian)
+                    need_dimord = False
+                elif fname == "avg" and need_avg_pow:
+                    payload = fh.read(min(field_nbytes, _MAT_V5_HEADER_LIMIT))
+                    sub = _parse_mat_v5_struct_header(payload, 0, endian)
+                    if sub is not None:
+                        has_avg_pow = "pow" in sub[1]
+                        avg_pow_unknown = False
+                        need_avg_pow = False
+                cur += 8 + field_nbytes + pad
+            else:
+                break
+
+    return var_name, field_names, dimord, has_avg_pow, avg_pow_unknown
+
+
+def _decompress_mat_v5_prefix(fh: Any, compressed_nbytes: int, max_out: int) -> bytes:
+    """Decompress at most ``max_out`` bytes from a MATLAB v5 miCOMPRESSED element."""
+    decomp = zlib.decompressobj()
+    out = bytearray()
+    remaining = compressed_nbytes
+    while remaining > 0 and len(out) < max_out and not decomp.eof:
+        chunk = fh.read(min(remaining, 4096))
+        if not chunk:
+            break
+        remaining -= len(chunk)
+        piece = decomp.decompress(chunk, max_out - len(out))
+        if piece:
+            out.extend(piece)
+    return bytes(out)
+
+
+def _sniff_fieldtrip_v5(p: Path) -> dict[str, Any] | None:
+    """Inspect MATLAB v5 .mat files via bounded header decompression and ``scipy.io.whosmat``.
+
+    Returns ``None`` if the file layout is unrecognized so the caller can safely fall back to ``load_mat_file``.
+    """
+    with open(p, "rb") as fh:
+        header = fh.read(128)
+        if len(header) < 128:
+            return None
+        endian_tag = header[126:128]
+        if endian_tag == b"IM":
+            endian = "<"
+        elif endian_tag == b"MI":
+            endian = ">"
+        else:
+            return None
+
+        struct_candidates: list[tuple[int, str, set[str], str | None, bool, bool]] = []
+        top_element_count = 0
+        file_size = p.stat().st_size
+        pos = 128
+        while pos + 8 <= file_size:
+            fh.seek(pos)
+            tag_bytes = fh.read(8)
+            if len(tag_bytes) < 8:
+                break
+            dtype, nbytes = struct.unpack(endian + "II", tag_bytes)
+            if nbytes == 0 and dtype == 0:
+                break
+            elem_start = pos + 8
+            top_element_count += 1
+
+            if dtype == _MI_COMPRESSED:
+                next_pos = elem_start + nbytes
+                if next_pos > file_size:
+                    return None
+                try:
+                    prefix = _decompress_mat_v5_prefix(fh, nbytes, _MAT_V5_HEADER_LIMIT)
+                except zlib.error:
+                    return None
+                mtag = _read_mat_v5_tag(prefix, 0, endian)
+                if mtag is not None and mtag[0] == _MI_MATRIX:
+                    parsed = _parse_mat_v5_struct_header(prefix, mtag[1], endian)
+                    if parsed is not None:
+                        vname, fnames, dimord, has_avg_pow, avg_pow_unknown = parsed
+                        fset = set(fnames)
+                        overlap = fset & _FT_CANDIDATE_KEYS
+                        if overlap:
+                            struct_candidates.append((len(overlap), vname, fset, dimord, has_avg_pow, avg_pow_unknown))
+                pos = next_pos
+            elif dtype == _MI_MATRIX:
+                pad = (8 - (nbytes % 8)) % 8
+                next_pos = elem_start + nbytes + pad
+                if elem_start + nbytes > file_size:
+                    return None
+                prefix = fh.read(min(nbytes, _MAT_V5_HEADER_LIMIT))
+                parsed = _parse_mat_v5_struct_header(
+                    prefix,
+                    0,
+                    endian,
+                    fh=fh,
+                    file_base_offset=elem_start,
+                    matrix_end_offset=elem_start + nbytes,
+                )
+                if parsed is not None:
+                    vname, fnames, dimord, has_avg_pow, avg_pow_unknown = parsed
+                    fset = set(fnames)
+                    overlap = fset & _FT_CANDIDATE_KEYS
+                    if overlap:
+                        struct_candidates.append((len(overlap), vname, fset, dimord, has_avg_pow, avg_pow_unknown))
+                pos = next_pos
+            else:
+                pad = (8 - (nbytes % 8)) % 8
+                pos = elem_start + nbytes + pad
+
+    if struct_candidates:
+        struct_candidates.sort(key=lambda item: item[0], reverse=True)
+        _, var_name, fields, dimord, has_avg_pow, avg_pow_unknown = struct_candidates[0]
+        if avg_pow_unknown:
+            return None
+        return _build_sniff_result(var_name, fields, has_avg_pow=has_avg_pow, dimord=dimord)
+
+    # Flat `-struct` save (or non-FieldTrip v5 file): inspect top-level variable names via whosmat
+    try:
+        entries = whosmat(p)
+    except Exception:
+        return None
+    if not entries:
+        if top_element_count == 0:
+            raise IngestionValidationError(f"{p}: MATLAB .mat file contains no variables.")
+        return None
+
+    top_names = [name for name, _, _ in entries if not name.startswith("__")]
+    if not top_names:
+        raise IngestionValidationError(f"{p}: MATLAB .mat file contains no variables.")
+    top_set = set(top_names)
+    if top_set & _FT_CANDIDATE_KEYS:
+        var_classes = {name: mclass for name, _, mclass in entries}
+        has_avg_pow = False
+        if "pos" in top_set and "pow" not in top_set and "avg" in top_set:
+            if var_classes.get("avg") == "struct":
+                return None
+        dimord: str | None = None
+        if "dimord" in top_set:
+            try:
+                raw_dim = loadmat(p, variable_names=["dimord"], squeeze_me=True, struct_as_record=False)
+                if "dimord" in raw_dim:
+                    dimord = _mat_str(raw_dim["dimord"])
+            except Exception:
+                return None
+        return _build_sniff_result("<root>", top_set, has_avg_pow=has_avg_pow, dimord=dimord)
+
+    raise IngestionValidationError(f"{p}: no recognizable FieldTrip structure found (variables: {sorted(top_names)}).")
+
+
+def sniff_fieldtrip_mat(path: str | Path) -> dict[str, Any]:
+    """Lightweight FieldTrip .mat sniffer used by ``inspect_path``."""
+    p = Path(path)
+    if not p.is_file():
+        raise IngestionValidationError(f"{p}: MATLAB .mat file not found.")
+    if _is_hdf5_mat(p):
+        return _sniff_fieldtrip_hdf5(p)
+
+    fast_info = _sniff_fieldtrip_v5(p)
+    if fast_info is not None:
+        return fast_info
+
+    # Safe fallback for unrecognized MATLAB layouts (e.g. MAT v4 or deep nested source.avg.pow)
+    mat = load_mat_file(p)
+    var_name, struct = _extract_struct(mat, p)
+    fields = _field_names(struct)
+    has_avg_pow = (
+        "pos" in fields
+        and "pow" not in fields
+        and _has_field(struct, "avg")
+        and _has_field(_get_field(struct, "avg"), "pow")
+    )
+    dimord = _mat_str(_get_field(struct, "dimord")) if _has_field(struct, "dimord") else None
+    return _build_sniff_result(var_name, fields, has_avg_pow=has_avg_pow, dimord=dimord)
 
 
 def read_fieldtrip(

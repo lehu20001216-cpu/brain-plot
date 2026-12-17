@@ -6,6 +6,7 @@ independent from the script entry points so importing it in notebooks is safe.
 
 from __future__ import annotations
 
+import heapq
 import re
 
 import numpy as np
@@ -156,53 +157,211 @@ def interp_peak(vec, info, sphere, image_interp=None, *, interpolator=None):
 
 def runs(lab):
     """(start, stop, state) of each run of equal labels."""
+    arr = np.asarray(lab)
+    if arr.size == 0:
+        return []
+    edges = np.flatnonzero(np.diff(arr)) + 1
+    starts, stops = np.r_[0, edges], np.r_[edges, len(arr)]
+    return [(int(a), int(b), int(arr[a])) for a, b in zip(starts, stops)]
+
+
+def _build_run_list(lab: np.ndarray) -> tuple[list[int], list[int], list[int], list[int], list[int], list[bool]]:
+    """Extract initial equal-label runs once in O(N) into a doubly-linked run list."""
+    n = lab.size
+    if n == 0:
+        return [], [], [], [], [], []
     edges = np.flatnonzero(np.diff(lab)) + 1
-    starts, stops = np.r_[0, edges], np.r_[edges, len(lab)]
-    return [(int(a), int(b), int(lab[a])) for a, b in zip(starts, stops)]
+    starts_arr = np.r_[0, edges]
+    stops_arr = np.r_[edges, n]
+    states_arr = lab[starts_arr]
+    starts = starts_arr.tolist()
+    stops = stops_arr.tolist()
+    states = states_arr.tolist()
+    m = len(starts)
+    prev_run = list(range(-1, m - 1))
+    next_run = list(range(1, m))
+    next_run.append(-1)
+    alive = [True] * m
+    return prev_run, next_run, starts, stops, states, alive
+
+
+def _choose_best_neighbor(
+    sim: np.ndarray,
+    a: int,
+    b: int,
+    left_run: int,
+    right_run: int,
+    states: list[int],
+) -> int:
+    """Select the neighboring state with higher mean similarity (ties keep left neighbor)."""
+    if left_run == -1:
+        return states[right_run]
+    if right_run == -1:
+        return states[left_run]
+    left_state = states[left_run]
+    right_state = states[right_run]
+    if left_state == right_state:
+        return left_state
+    left_score = float(sim[a:b, left_state].mean())
+    right_score = float(sim[a:b, right_state].mean())
+    return right_state if right_score > left_score else left_state
+
+
+def _splice_run(
+    r: int,
+    best_state: int,
+    head: int,
+    prev_run: list[int],
+    next_run: list[int],
+    starts: list[int],
+    stops: list[int],
+    states: list[int],
+    alive: list[bool],
+) -> tuple[int, int, int]:
+    """Splice run ``r`` into its winning neighbor in O(1), coalescing 3-way when both match."""
+    left = prev_run[r]
+    right = next_run[r]
+    left_matches = left != -1 and states[left] == best_state
+    right_matches = right != -1 and states[right] == best_state
+
+    if left_matches and right_matches:
+        stops[left] = stops[right]
+        rr = next_run[right]
+        next_run[left] = rr
+        if rr != -1:
+            prev_run[rr] = left
+        alive[r] = False
+        alive[right] = False
+        return left, head, -2
+
+    if left_matches:
+        stops[left] = stops[r]
+        next_run[left] = right
+        if right != -1:
+            prev_run[right] = left
+        alive[r] = False
+        return left, head, -1
+
+    starts[right] = starts[r]
+    prev_run[right] = left
+    if left != -1:
+        next_run[left] = right
+    else:
+        head = right
+    alive[r] = False
+    return right, head, -1
+
+
+def _reconstruct_labels(
+    n: int,
+    head: int,
+    next_run: list[int],
+    starts: list[int],
+    stops: list[int],
+    states: list[int],
+) -> np.ndarray:
+    """Reconstruct output label array in a single O(N) pass over surviving runs."""
+    out = np.empty(n, dtype=int)
+    cur = head
+    while cur != -1:
+        out[starts[cur] : stops[cur]] = states[cur]
+        cur = next_run[cur]
+    return out
+
+
+def _merge_short_runs(
+    labels: np.ndarray,
+    sim: np.ndarray,
+    min_samples: int,
+) -> tuple[np.ndarray, int]:
+    """Shared O(N log N) shortest-first short-segment merge engine."""
+    lab = np.asarray(labels, dtype=int)
+    if min_samples <= 1 or lab.size <= 1:
+        return lab.copy(), 0
+
+    prev_run, next_run, starts, stops, states, alive = _build_run_list(lab)
+    m = len(starts)
+    if m <= 1:
+        return lab.copy(), 0
+
+    versions = [0] * m
+    heap: list[tuple[int, int, int, int]] = []
+    for r in range(m):
+        length = stops[r] - starts[r]
+        if length < min_samples:
+            heap.append((length, starts[r], r, 0))
+    heapq.heapify(heap)
+
+    head = 0
+    n_live = m
+    n_merged = 0
+    while heap and n_live > 1:
+        _, _, r, ver = heapq.heappop(heap)
+        if not alive[r] or versions[r] != ver:
+            continue
+        left = prev_run[r]
+        right = next_run[r]
+        if left == -1 and right == -1:
+            break
+        best_state = _choose_best_neighbor(sim, starts[r], stops[r], left, right, states)
+        target, head, delta_live = _splice_run(r, best_state, head, prev_run, next_run, starts, stops, states, alive)
+        n_live += delta_live
+        n_merged += 1
+        versions[target] += 1
+        new_len = stops[target] - starts[target]
+        if new_len < min_samples:
+            heapq.heappush(heap, (new_len, starts[target], target, versions[target]))
+
+    return _reconstruct_labels(lab.size, head, next_run, starts, stops, states), n_merged
 
 
 def merge_short(lab, sim, min_samples):
     """Runs shorter than min_samples take the adjacent state that fits them better (shortest-first)."""
-    lab = lab.copy()
-    if min_samples <= 1:
-        return lab
-    while True:
-        rs = runs(lab)
-        if len(rs) <= 1:
-            break
-        short = [(b - a, i, a, b) for i, (a, b, _) in enumerate(rs) if b - a < min_samples]
-        if not short:
-            break
-        short.sort(key=lambda item: (item[0], item[2]))
-        _, i, a, b = short[0]
-        nb = [rs[j][2] for j in (i - 1, i + 1) if 0 <= j < len(rs)]
-        if not nb:
-            break
-        lab[a:b] = max(nb, key=lambda t: float(sim[a:b, t].mean()))
-    return lab
+    merged, _ = _merge_short_runs(lab, sim, min_samples)
+    return merged
 
 
 def _merge_legacy(lab, sim, min_samples):
     """Runs shorter than min_samples take the adjacent state that fits them better (reference method)."""
-    lab = lab.copy()
-    for _ in range(max(10, len(lab))):
-        short = [r for r in runs(lab) if r[1] - r[0] < min_samples]
-        if not short or min_samples <= 1:
+    arr = np.asarray(lab, dtype=int)
+    if min_samples <= 1 or arr.size <= 1:
+        return arr.copy()
+
+    prev_run, next_run, starts, stops, states, alive = _build_run_list(arr)
+    m = len(starts)
+    if m <= 1:
+        return arr.copy()
+
+    head = 0
+    n_live = m
+    for _ in range(max(10, arr.size)):
+        if n_live <= 1:
+            break
+        short: list[tuple[int, int, int]] = []
+        cur = head
+        while cur != -1:
+            if stops[cur] - starts[cur] < min_samples:
+                short.append((cur, starts[cur], states[cur]))
+            cur = next_run[cur]
+        if not short:
             break
         changed = False
-        for a, _, s in short:
-            rs = runs(lab)  # earlier replacements can merge runs
-            i = next((i for i, r in enumerate(rs) if r[0] == a and r[2] == s), None)
-            if i is None or rs[i][1] - rs[i][0] >= min_samples:
+        for r, a, s in short:
+            if n_live <= 1:
+                break
+            if not alive[r] or starts[r] != a or states[r] != s or (stops[r] - starts[r]) >= min_samples:
                 continue
-            nb = [rs[j][2] for j in (i - 1, i + 1) if 0 <= j < len(rs)]
-            if nb:
-                a, b = rs[i][:2]
-                lab[a:b] = max(nb, key=lambda t: sim[a:b, t].mean())
-                changed = True
+            left = prev_run[r]
+            right = next_run[r]
+            if left == -1 and right == -1:
+                continue
+            best_state = _choose_best_neighbor(sim, starts[r], stops[r], left, right, states)
+            _, head, delta_live = _splice_run(r, best_state, head, prev_run, next_run, starts, stops, states, alive)
+            n_live += delta_live
+            changed = True
         if not changed:
             break
-    return lab
+    return _reconstruct_labels(arr.size, head, next_run, starts, stops, states)
 
 
 def segment(

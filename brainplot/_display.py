@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from ._house import ERP_WINDOW_V4, STYLE
-from ._render._axes import house_families
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
@@ -130,6 +129,8 @@ class Display:
         span_kw.update(kwargs)
         target.axvspan(a, b, **span_kw)
         if label:
+            from ._render._axes import house_families
+
             target.text(
                 0.5 * (a + b),
                 0.97,
