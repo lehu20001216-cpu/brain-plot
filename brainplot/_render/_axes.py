@@ -18,7 +18,7 @@ from .._house import (
     register_bundled_fonts,
     x_ticks,
 )
-from .._style import resolve_active_style, resolve_style
+from .._style import resolve_active_style
 
 
 def new_ax(ax=None, *, figsize=None, mode=None, style=None):
@@ -29,11 +29,12 @@ def new_ax(ax=None, *, figsize=None, mode=None, style=None):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 
-    is_legacy = resolve_style(style).name == "legacy"
+    active = resolve_active_style(style)
+    is_legacy = active.name == "legacy"
     if figsize is None and not is_legacy and mode in PANEL_SIZE_MM:
         w_mm, h_mm = PANEL_SIZE_MM[mode]
         figsize = (w_mm * MM, h_mm * MM)
-    fig = Figure(figsize=figsize) if is_legacy else Figure(figsize=figsize, dpi=300)
+    fig = Figure(figsize=figsize) if is_legacy else Figure(figsize=figsize, dpi=300, facecolor=active.facecolor)
     FigureCanvasAgg(fig)
     if not is_legacy and mode in {"erp", "gfp", "butterfly", "cluster"}:
         # Keep the requested physical canvas, reserving room for measured text.
@@ -57,7 +58,7 @@ def house_families(*, legacy: bool = False):
 
 
 def house_font(size=None, *, legacy: bool = False):
-    return FontProperties(family=house_families(legacy=legacy), size=size or STYLE["font.size"])
+    return FontProperties(family=house_families(legacy=legacy), size=size or resolve_active_style().font_size)
 
 
 def measure_on(ax):
@@ -155,7 +156,7 @@ def check_time_unit(time_unit):
 
 
 def time_axis(ax, times, time_unit, *, mode=None, legacy: bool = False, style=None):
-    active = resolve_style(style)
+    active = resolve_active_style(style)
     lo, hi = float(times[0]), float(times[-1])
     if mode == "microstate" and len(times) > 1:
         hi += float(times[1] - times[0])

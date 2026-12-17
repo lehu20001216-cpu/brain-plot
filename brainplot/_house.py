@@ -84,18 +84,29 @@ PANEL_SIZE_MM: dict[str, tuple[float, float]] = {
 
 def resolve_butterfly_colors(style=None) -> tuple[str, str]:
     """Return canonical ``(trace_color, gfp_color)`` avoiding default-blue regression on house presets."""
-    from ._style import _PRESETS, DARK_SLIDE_INK, DARK_SLIDE_MUTED, resolve_active_style
+    from ._style import _PRESETS, _current_overrides, resolve_active_style
+    from ._tokens import OKABE_ITO_PRINT
 
     active = resolve_active_style(style)
+    preset = _PRESETS.get(active.name)
+    default_palettes = {OKABE_ITO_PRINT, tuple(LANCET)}
+    if preset is not None:
+        default_palettes.add(preset.colors)
+    is_default_palette = active.colors in default_palettes
+    has_text_override = "text_color" in _current_overrides.get()
+    use_active_ink = active.ppt_theme == "dark" or active.mode == "fidelity" or has_text_override
+
     if active.ppt_theme == "dark":
-        return DARK_SLIDE_MUTED, DARK_SLIDE_INK
+        trace_col = active.butterfly_color if is_default_palette else active.colors[0]
+        return trace_col, active.ink
     if active.name == "legacy":
-        trace_col = MICROSTATE_TRACE if active.colors == tuple(LANCET) else active.colors[0]
+        trace_col = (
+            (active.ink if use_active_ink else MICROSTATE_TRACE) if active.colors == tuple(LANCET) else active.colors[0]
+        )
         return trace_col, trace_col
     house = active.name in ("brain-paper", "nature", "cell", "neuroimage", "elife")
-    preset = _PRESETS.get(active.name)
-    if house and (preset is None or active.colors == preset.colors):
-        return active.butterfly_color, MICROSTATE_TRACE
+    if house and is_default_palette:
+        return active.butterfly_color, (active.ink if use_active_ink else MICROSTATE_TRACE)
     return active.colors[0], active.ink
 
 

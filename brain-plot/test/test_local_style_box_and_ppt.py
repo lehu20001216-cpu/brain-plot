@@ -729,3 +729,123 @@ def test_linewidth_validation_and_immutable_overrides_default():
     default_ov = _style._current_overrides.get()
     with pytest.raises(TypeError):
         default_ov["facecolor"] = "#000000"  # type: ignore[index]
+
+
+def test_round2_butterfly_custom_palette_and_dark_gfp_contrast():
+    from brainplot._render import microstate as render_microstate
+
+    times = np.linspace(-0.1, 0.3, 41)
+    amp = np.vstack([np.sin(2 * np.pi * times), -np.sin(2 * np.pi * times)])
+
+    # 1. Explicit custom palette on brain-paper must be honored by plot_butterfly
+    try:
+        set_style("brain-paper", palette=("#0066aa", "#ff0000"))
+        ax_custom = render_microstate.plot_butterfly(amp, times=times, unit="uV", show_gfp=True)
+        try:
+            assert matplotlib.colors.to_hex(ax_custom.lines[0].get_color()).lower() == "#0066aa"
+        finally:
+            plt.close(ax_custom.figure)
+    finally:
+        set_style("brain-paper")
+
+    # 2. plot_gfp under ppt_context(dark=True) must render high-contrast trace (not #171b21)
+    with ppt_context(dark=True):
+        ax_gfp = render_microstate.plot_gfp(amp, times=times, unit="uV")
+        try:
+            trace_hex = matplotlib.colors.to_hex(ax_gfp.lines[0].get_color()).upper()
+            assert trace_hex != _house.MICROSTATE_TRACE.upper()
+            assert trace_hex == DARK_SLIDE_INK.upper()
+            assert contrast_ratio(trace_hex, DARK_SLIDE_AXES_BG) >= 4.5
+            assert matplotlib.colors.to_hex(ax_gfp.figure.get_facecolor()).upper() == DARK_SLIDE_BG.upper()
+            assert matplotlib.colors.to_hex(ax_gfp.yaxis.label.get_color()).upper() == DARK_SLIDE_INK.upper()
+        finally:
+            plt.close(ax_gfp.figure)
+
+    # 3. Butterfly under ppt_context(dark=True, palette=...) honors custom palette with dark-slide GFP ink
+    with ppt_context(dark=True, palette=("#38BDF8", "#F472B6")):
+        ax_bf_dark_pal = render_microstate.plot_butterfly(amp, times=times, unit="uV", show_gfp=True)
+        try:
+            assert matplotlib.colors.to_hex(ax_bf_dark_pal.lines[0].get_color()).upper() == "#38BDF8"
+            assert matplotlib.colors.to_hex(ax_bf_dark_pal.lines[-1].get_color()).upper() == DARK_SLIDE_INK.upper()
+        finally:
+            plt.close(ax_bf_dark_pal.figure)
+
+
+def test_round2_time_axis_house_font_and_new_ax_fidelity_facecolor():
+    from brainplot._render import _axes as render_axes
+    from brainplot._render import microstate as render_microstate
+
+    times = np.linspace(-0.1, 0.3, 41)
+    amp = np.vstack([np.sin(2 * np.pi * times), -np.sin(2 * np.pi * times)])
+
+    # time_axis(..., style="nature") under ppt_context(dark=True) must use dark-slide ink
+    with ppt_context(dark=True):
+        fig, ax = plt.subplots(figsize=(3.0, 2.0), dpi=100)
+        try:
+            render_axes.time_axis(ax, times, "ms", mode="microstate", style="nature")
+            assert matplotlib.colors.to_hex(ax.xaxis.label.get_color()).upper() == DARK_SLIDE_INK.upper()
+        finally:
+            plt.close(fig)
+
+    # house_font() fallback and plot_butterfly/plot_gfp ylabel sizes follow active.font_size
+    with theme("brain-talk") as talk_style:
+        assert render_axes.house_font().get_size_in_points() == pytest.approx(talk_style.font_size)
+        ax_bf = render_microstate.plot_butterfly(amp, times=times, unit="uV")
+        ax_gfp = render_microstate.plot_gfp(amp, times=times, unit="uV")
+        try:
+            assert ax_bf.yaxis.label.get_fontsize() == pytest.approx(talk_style.font_size)
+            assert ax_gfp.yaxis.label.get_fontsize() == pytest.approx(talk_style.font_size)
+        finally:
+            plt.close(ax_bf.figure)
+            plt.close(ax_gfp.figure)
+
+    # new_ax() in fidelity theme applies active.facecolor to newly created Figure
+    with theme(
+        "brain-paper",
+        mode="fidelity",
+        facecolor="#0F172A",
+        axes_facecolor="#1E293B",
+        text_color="#F8FAFC",
+    ):
+        ax_new = render_microstate.plot_gfp(amp, times=times, unit="uV")
+        try:
+            assert matplotlib.colors.to_hex(ax_new.figure.get_facecolor()).upper() == "#0F172A"
+            assert matplotlib.colors.to_hex(ax_new.get_facecolor()).upper() == "#1E293B"
+            assert matplotlib.colors.to_hex(ax_new.lines[0].get_color()).upper() == "#F8FAFC"
+        finally:
+            plt.close(ax_new.figure)
+
+
+def test_round2_nested_same_polarity_ppt_context_clears_stale_overrides():
+    set_style("brain-paper")
+    with ppt_context(dark=True, transparent=True, facecolor="#112233", text_color="#DDEEFF", linewidth=2.0) as outer:
+        assert outer.facecolor == "#112233"
+        assert outer.ink == "#DDEEFF"
+        assert outer.ppt_transparent is True
+        assert _style._current_overrides.get().get("facecolor") == "#112233"
+        assert _style._current_overrides.get().get("text_color") == "#DDEEFF"
+
+        with ppt_context(dark=True, transparent=False) as inner:
+            assert inner.facecolor == DARK_SLIDE_BG
+            assert inner.axes_facecolor == DARK_SLIDE_AXES_BG
+            assert inner.ink == DARK_SLIDE_INK
+            assert inner.ppt_transparent is False
+            assert inner.linewidth == pytest.approx(2.0)
+            inner_ov = _style._current_overrides.get()
+            assert "facecolor" not in inner_ov
+            assert "axes_facecolor" not in inner_ov
+            assert "text_color" not in inner_ov
+            assert inner_ov.get("linewidth") == pytest.approx(2.0)
+
+            resolved_nature = resolve_active_style("nature")
+            assert resolved_nature.facecolor == DARK_SLIDE_BG
+            assert resolved_nature.ink == DARK_SLIDE_INK
+            ctx = active_style_context()
+            assert "facecolor" not in ctx.get("overrides", {})
+            assert "text_color" not in ctx.get("overrides", {})
+
+        # Outer overrides must be cleanly restored after inner exits
+        assert _style._current_overrides.get().get("facecolor") == "#112233"
+        assert _style._current_overrides.get().get("text_color") == "#DDEEFF"
+        assert resolve_active_style().facecolor == "#112233"
+        assert resolve_active_style().ink == "#DDEEFF"

@@ -12,7 +12,6 @@ from .._house import (
     LANCET,
     MICROSTATE_TRACE,
     MS_LANCET,
-    STYLE,
     resolve_butterfly_colors,
 )
 from ._axes import apply_style, check_time_unit, house_font, new_ax, time_axis
@@ -170,10 +169,15 @@ def plot_butterfly(
         if raw_max > 0:
             amp = float(np.ceil(raw_max))
             ax.set_ylim(-amp, amp)
-    time_axis(ax, t, time_unit, mode="microstate", legacy=is_legacy)
+    time_axis(ax, t, time_unit, mode="microstate", legacy=is_legacy, style=active)
     if not is_legacy:
         ax.tick_params(axis="both", which="major", pad=3.0)
-    ax.set_ylabel("Amplitude (µV)", fontproperties=house_font(STYLE["axes.labelsize"], legacy=is_legacy), labelpad=1)
+    ax.set_ylabel(
+        "Amplitude (µV)",
+        fontproperties=house_font(active.font_size, legacy=is_legacy),
+        color=active.ink,
+        labelpad=1,
+    )
     return ax
 
 
@@ -248,6 +252,7 @@ def plot_gfp(
             raise ValueError("labels must have one state per sample; times 单位为秒 (times are in seconds)")
         state_order = list(dict.fromkeys(state for state in labels if state is not None))
 
+    from .._style import _current_overrides
     from .._tokens import MICROSTATE_HATCHES, OKABE_ITO_PRINT
 
     ax = new_ax(ax, mode="gfp", style=style)
@@ -256,6 +261,8 @@ def plot_gfp(
     default_ms = tuple(MS_LANCET) if not is_legacy else tuple(LANCET)
     palette = default_ms if active.colors in (tuple(LANCET), OKABE_ITO_PRINT) else active.colors
     house = active.name in ("brain-paper", "nature", "cell", "legacy")
+    use_active_ink = active.ppt_theme == "dark" or active.mode == "fidelity" or "text_color" in _current_overrides.get()
+    gfp_color = active.ink if (use_active_ink or not house) else MICROSTATE_TRACE
     gfp_kw = GFP_TRACE_LEGACY if is_legacy else GFP_TRACE
     use_hatch = (
         bool(hatch)
@@ -266,7 +273,7 @@ def plot_gfp(
         ax,
         t,
         gfp,
-        color=MICROSTATE_TRACE if house else active.ink,
+        color=gfp_color,
         lw=gfp_kw["lw"] if house else active.linewidth,
         zorder=gfp_kw["zorder"],
     )
@@ -289,7 +296,12 @@ def plot_gfp(
     time_axis(ax, t, time_unit, mode="microstate", legacy=is_legacy, style=active)
     if not is_legacy:
         ax.tick_params(axis="both", which="major", pad=3.0)
-    ax.set_ylabel("GFP (µV)", fontproperties=house_font(STYLE["axes.labelsize"], legacy=is_legacy), labelpad=1)
+    ax.set_ylabel(
+        "GFP (µV)",
+        fontproperties=house_font(active.font_size, legacy=is_legacy),
+        color=active.ink,
+        labelpad=1,
+    )
     return ax
 
 

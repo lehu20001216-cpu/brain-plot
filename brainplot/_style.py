@@ -391,8 +391,15 @@ def _apply_overrides(
                 butterfly_color=DARK_SLIDE_MUTED,
             )
         else:
-            bg = "none" if use_transparent else out.facecolor
-            ax_bg = "none" if use_transparent else out.axes_facecolor
+            preset_base = _PRESETS.get(out.name)
+            default_fc = preset_base.facecolor if preset_base is not None else "white"
+            default_ax_fc = preset_base.axes_facecolor if preset_base is not None else None
+            bg = "none" if use_transparent else (default_fc if str(out.facecolor).lower() == "none" else out.facecolor)
+            ax_bg = (
+                "none"
+                if use_transparent
+                else (default_ax_fc if str(out.axes_facecolor).lower() == "none" else out.axes_facecolor)
+            )
             out = replace(
                 out,
                 ppt_theme="light",
@@ -1012,7 +1019,10 @@ def ppt_context(
         else (None if base_arg is not None else _current_palette_name.get())
     )
     pal_token = _current_palette_name.set(next_pal)
-    next_ov = explicit_ov if base_arg is not None else {**_current_overrides.get(), **explicit_ov}
+    inherited_ov = {
+        k: v for k, v in _current_overrides.get().items() if k not in ("facecolor", "axes_facecolor", "text_color")
+    }
+    next_ov = explicit_ov if base_arg is not None else {**inherited_ov, **explicit_ov}
     ov_token = _current_overrides.set(MappingProxyType(next_ov) if next_ov else _EMPTY_OVERRIDES)
 
     rc = _build_context_rc(active, include_house_base=(active.mode != "fidelity"))
