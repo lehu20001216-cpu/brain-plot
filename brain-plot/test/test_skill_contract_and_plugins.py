@@ -144,6 +144,14 @@ def test_skill_library_contract_fails_on_synthetic_reverse_references(tmp_path: 
     errors = guard.check_contract(repo)
     assert any("nonexistent-cmd" in e for e in errors), errors
 
+    # 5. Underscore subcommand typo in SKILL.md (must not bypass CLI consistency guard)
+    underscore_typo = original_skill + "\nTry `brainplot erp_image` or `brainplot neuro_map`.\n"
+    (repo / "SKILL.md").write_text(underscore_typo, encoding="utf-8")
+    (repo / "brain-plot" / "SKILL.md").write_text(underscore_typo, encoding="utf-8")
+    errors = guard.check_contract(repo)
+    assert any("erp_image" in e for e in errors), errors
+    assert any("neuro_map" in e for e in errors), errors
+
 
 # ---------------------------------------------------------------------------
 # 3. Plugin registry hardening: double-scoring fix, alt_required_fields,
@@ -325,3 +333,114 @@ def test_plugin_tier_metadata_and_legacy_aliases_preserved():
         warnings.simplefilter("ignore", DeprecationWarning)
         for alias in ("erp_explore", "plot_erp_waveform", "plot_behavior", "topomap", "segment"):
             assert hasattr(bp, alias), f"Missing legacy alias: {alias}"
+
+
+def test_discover_external_plugins_force_rerun_is_idempotent_for_valid_entry_points(monkeypatch):
+    from brainplot import plugins
+
+    def _dummy_renderer(data, **kwargs):
+        return data
+
+    direct_plugin = plugins.PlotPlugin(
+        name="_test_ep_direct_plugin",
+        title="Direct EntryPoint Plugin",
+        description="Valid PlotPlugin exposed directly by an entry point.",
+        domain="unit_test",
+        data_formats=("dict",),
+        required_fields=("direct_field",),
+        renderer=_dummy_renderer,
+    )
+    callable_single_plugin = plugins.PlotPlugin(
+        name="_test_ep_callable_single",
+        title="Callable Single Plugin",
+        description="Valid PlotPlugin returned by a callable entry point.",
+        domain="unit_test",
+        data_formats=("dict",),
+        required_fields=("single_field",),
+        renderer=_dummy_renderer,
+    )
+    callable_seq_plugin = plugins.PlotPlugin(
+        name="_test_ep_callable_seq",
+        title="Callable Sequence Plugin",
+        description="Valid PlotPlugin returned inside a list by a callable entry point.",
+        domain="unit_test",
+        data_formats=("dict",),
+        required_fields=("seq_field",),
+        renderer=_dummy_renderer,
+    )
+
+    class _ValidEntryPoint:
+        def __init__(self, name: str, payload):
+            self.name = name
+            self._payload = payload
+
+        def load(self):
+            return self._payload
+
+    eps = [
+        _ValidEntryPoint("direct_ep", direct_plugin),
+        _ValidEntryPoint("callable_single_ep", lambda: callable_single_plugin),
+        _ValidEntryPoint("callable_seq_ep", lambda: [callable_seq_plugin]),
+    ]
+
+    monkeypatch.delenv("BRAINPLOT_PLUGIN_MODULES", raising=False)
+    try:
+        with (
+            patch("importlib.metadata.entry_points", return_value=eps),
+            warnings.catch_warnings(record=True) as caught,
+        ):
+            warnings.simplefilter("always", RuntimeWarning)
+            first_diags = plugins.discover_external_plugins(force=True)
+            second_diags = plugins.discover_external_plugins(force=True)
+
+        assert first_diags == []
+        assert second_diags == []
+        assert plugins.get_plugin_load_diagnostics() == []
+        assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
+        for name in ("_test_ep_direct_plugin", "_test_ep_callable_single", "_test_ep_callable_seq"):
+            assert plugins.get_plugin(name).name == name
+    finally:
+        for name in ("_test_ep_direct_plugin", "_test_ep_callable_single", "_test_ep_callable_seq"):
+            try:
+                plugins.unregister_plugin(name)
+            except KeyError:
+                pass
+        plugins.discover_external_plugins(force=True)
+
+
+def test_plugin_data_spec_score_match_normalizes_mixed_case_fields():
+    from brainplot import plugins
+
+    gfp_spec = plugins.get_plugin("microstate_approach_gfp").data_spec
+    assert gfp_spec.score_match({"Subjects_Data", "Times_MS"}, data_format="DICT") == (2, 0)
+    assert gfp_spec.score_match({"Subjects_Data", "Times_MS", "K_States"}, data_format="dict") == (2, 1)
+
+    custom_spec = plugins.PluginDataSpec(
+        data_formats=(".json", "dict"),
+        required_fields=("signal_a", "signal_b"),
+        optional_fields=("signal_a", "meta_tag"),
+    )
+    assert custom_spec.score_match({"SIGNAL_A", "Signal_B", "Meta_Tag"}, data_format="Dict") == (2, 1)
+
+
+def test_extract_fields_mixed_case_nested_records_and_top_level_json_list_none(tmp_path: Path):
+    from brainplot import plugins
+
+    # Nested records with mixed-case keys preserve lowercase intersection under ignore_none_values=True
+    mixed_nested = {"times_ms": [0.0, 10.0], "approaches": [{"GFP": [1.0]}, {"gfp": [2.0]}]}
+    plugins.validate_plugin_payload("microstate_approach_gfp", mixed_nested)
+
+    # Top-level JSON list honors ignore_none_values=True during validate()
+    json_list_spec = plugins.PluginDataSpec(
+        data_formats=(".json",),
+        required_fields=("gfp",),
+    )
+    valid_json = tmp_path / "valid_list.json"
+    valid_json.write_text(json.dumps([{"GFP": [1.0]}, {"gfp": [2.0]}]), encoding="utf-8")
+    assert json_list_spec.validate(valid_json) == []
+
+    missing_none_json = tmp_path / "missing_none_list.json"
+    missing_none_json.write_text(json.dumps([{"GFP": [1.0]}, {"gfp": None}]), encoding="utf-8")
+    errors = json_list_spec.validate(missing_none_json)
+    assert len(errors) == 1
+    assert "missing required field" in errors[0]

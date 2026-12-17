@@ -80,4 +80,4 @@ Ask once in round 1 whether the figure is for a **paper** or a **slide** (never 
 4. **Draw** — Run `brainplot <subcommand> <spec.json>`. Fix root causes on validation stops—never work around them. Outputs: `.png`, `.svg`, `_caption.md` (except source maps), `_run.json` (`_vNN` versioned).
 5. **Visual QA & Report** — Open each PNG, describe every region objectively, verify `layout_issues` and `layout_notes`, record QA into `_run.json`, list `open_items`, and hand over caption facts under `## Whole figure` and `## Panels`.
 
-Agent-level eval cases: `evals/cases.md`.
+Agent-level eval cases: `brain-plot/evals/cases.md` (or `evals/cases.md` when inside `brain-plot/`).

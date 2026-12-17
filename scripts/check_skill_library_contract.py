@@ -44,7 +44,7 @@ _FORBIDDEN_TEXT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("evals reference", re.compile(r"brain-plot[/\\]evals(?:[/\\]|$|\b)")),
 )
 
-_CLI_CMD_RE = re.compile(r"`brainplot\s+([a-z][a-z0-9-]*)\b")
+_CLI_CMD_RE = re.compile(r"`brainplot\s+([a-z][a-z0-9_-]*)(?![a-zA-Z0-9_-])")
 _REF_DOC_RE = re.compile(r"`(?:brain-plot/)?(references/[a-zA-Z0-9_.-]+\.md)`")
 
 

@@ -195,7 +195,8 @@ class PluginDataSpec:
         Fields already counted in the matched required set are excluded from optional
         hits so overlapping required/optional declarations are never double-scored.
         """
-        if not fields:
+        norm_fields = {str(f).lower() for f in fields}
+        if not norm_fields:
             return None
         if data_format is not None and self.data_formats:
             allowed = {f.lower() for f in self.data_formats}
@@ -203,12 +204,12 @@ class PluginDataSpec:
                 return None
 
         req_sets = self.all_required_sets()
-        matched_reqs = [req for req in req_sets if req.issubset(fields)]
+        matched_reqs = [req for req in req_sets if req.issubset(norm_fields)]
         if not matched_reqs:
             return None
 
         opt = {f.lower() for f in self.optional_fields}
-        return max((len(req), len((opt - req) & fields)) for req in matched_reqs)
+        return max((len(req), len((opt - req) & norm_fields)) for req in matched_reqs)
 
     def validate(
         self,
@@ -331,16 +332,23 @@ def _record_load_failure(
 def _register_discovered_object(obj: Any) -> None:
     """Register a PlotPlugin, iterable of PlotPlugins, callable hook, or module exposing PLUGIN(S)."""
     if isinstance(obj, PlotPlugin):
-        register_plugin(obj, overwrite=False)
+        if obj.name not in _REGISTRY:
+            register_plugin(obj, overwrite=False)
         return
     if callable(obj):
         returned = obj()
         if isinstance(returned, PlotPlugin):
-            register_plugin(returned, overwrite=False)
+            if returned.name not in _REGISTRY:
+                register_plugin(returned, overwrite=False)
         elif isinstance(returned, Iterable) and not isinstance(returned, (str, bytes, Mapping)):
             for item in returned:
-                if isinstance(item, PlotPlugin):
+                if isinstance(item, PlotPlugin) and item.name not in _REGISTRY:
                     register_plugin(item, overwrite=False)
+        return
+    if isinstance(obj, Iterable) and not isinstance(obj, (str, bytes, Mapping)):
+        for item in obj:
+            if isinstance(item, PlotPlugin) and item.name not in _REGISTRY:
+                register_plugin(item, overwrite=False)
         return
     if hasattr(obj, "PLUGIN") and isinstance(obj.PLUGIN, PlotPlugin):
         if obj.PLUGIN.name not in _REGISTRY:
@@ -444,6 +452,24 @@ def list_plugins(*, domain: str | None = None) -> list[PlotPlugin]:
     return sorted(plugins, key=lambda p: p.name)
 
 
+def _extract_record_list_keys(
+    records: list[Any] | tuple[Any, ...],
+    *,
+    ignore_none_values: bool,
+) -> set[str]:
+    """Extract normalized lowercase keys from a non-empty sequence of mapping records."""
+    if not records or not isinstance(records[0], Mapping):
+        return set()
+    if ignore_none_values:
+        common_keys = {str(rk).lower() for rk, rv in records[0].items() if rv is not None}
+        for rec in records[1:]:
+            if not isinstance(rec, Mapping):
+                return set()
+            common_keys &= {str(rk).lower() for rk, rv in rec.items() if rv is not None}
+        return common_keys
+    return {str(rk).lower() for rk in records[0].keys()}
+
+
 def _extract_fields_and_format(
     data_or_fields: Any,
     *,
@@ -462,16 +488,7 @@ def _extract_fields_and_format(
             # Generic nested record-list inspection (supports any composite plugin payload
             # such as list[dict] collections without hardcoding plugin-specific key names).
             if isinstance(v, (list, tuple)) and v and isinstance(v[0], Mapping):
-                if ignore_none_values:
-                    common_keys = set(v[0].keys())
-                    for rec in v:
-                        if not isinstance(rec, Mapping):
-                            common_keys.clear()
-                            break
-                        common_keys &= {rk for rk, rv in rec.items() if rv is not None}
-                    fields.update(str(rk).lower() for rk in common_keys)
-                else:
-                    fields.update(str(rk).lower() for rk in v[0].keys())
+                fields.update(_extract_record_list_keys(v, ignore_none_values=ignore_none_values))
         return fields, fmt or "dict"
 
     if isinstance(data_or_fields, (str, os.PathLike)):
@@ -493,7 +510,7 @@ def _extract_fields_and_format(
                         ignore_none_values=ignore_none_values,
                     )
                 if isinstance(obj, list) and obj and isinstance(obj[0], Mapping):
-                    return {str(k).lower() for k in obj[0].keys()}, fmt
+                    return _extract_record_list_keys(obj, ignore_none_values=ignore_none_values), fmt
                 return set(), fmt
             if suf in (".csv", ".tsv"):
                 import pandas as pd

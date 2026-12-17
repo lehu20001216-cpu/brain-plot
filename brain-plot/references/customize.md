@@ -24,7 +24,7 @@ Always confirm which mode the user wants in Round 1 (default: **House-Style Mode
    - **Non-pollution guarantee**: Never call global `bp.set_style(...)` with ad-hoc reference tokens in a way that leaks into subsequent figures or mutates repository presets in `brainplot/_tokens.py`.
 3. **Map data honestly**:
    - Inspect the user's actual data first (`brainplot inspect <path>`).
-   - Verify every visual block in the reference has corresponding real data on disk. If a panel requires upstream statistics or signal features not present in the data, stop and follow `references/assembly_rules.md`.
+   - Verify every visual block in the reference has corresponding real data on disk. If a panel requires upstream statistics or signal features not present in the data, stop and follow `assembly_rules.md`.
 4. **Evaluate QA with Tier-1 vs Tier-2 separation**:
    - Fix all Tier-1 `FAIL` issues (clipping, overlapping text, distorted topomap aspect ratio, out-of-range values).
    - Treat Tier-2 aesthetic/size deviations (e.g., wide 16:9 banner, custom collaborator palette) as advisory `WARN` and document why they match the reference in `_run.json["qa"]`.
