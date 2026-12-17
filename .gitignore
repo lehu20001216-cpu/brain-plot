@@ -1,6 +1,6 @@
 # outputs, caches, real-data runs (plan 2026-09-26)
 agent-test/
-brain-plot/test/out/
+tests/out/
 .cache/
 __pycache__/
 *.npz
@@ -13,7 +13,7 @@ __pycache__/
 !docs/images/*.png
 !examples/data/eegbci_real_fixture.npz
 !docs/house-style-v4/before_after/*.png
-!brain-plot/test/baseline_legacy/*.png
+!tests/baseline_legacy/*.png
 examples/demo_data/
 examples/demo_templates/
 examples/brain-plot/

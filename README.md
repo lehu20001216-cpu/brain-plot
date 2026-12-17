@@ -1,29 +1,11 @@
 # brain-plot
 
-> **v4.0.0 Unified House Style:** Default rendering across both `brainplot` primitives and spec scripts now uses the unified journal L-shaped axes, bundled `Arimo` metric-compatible font fallback, translucent time windows, and reordered microstate colors. Pass `style="legacy"` (or `bp.set_style("legacy")`) to reproduce the v3.1.0 appearance. See [before/after comparisons](docs/house-style-v4/CHANGES.md) · [visual upgrade ledger](docs/visual-upgrade-20261203.md).
+> **v4.0.0 Unified House Style:** Default rendering across both `brainplot` primitives and spec pipelines uses journal L-shaped axes, bundled `Arimo` metric-compatible font fallback, translucent time windows, and reordered microstate colors. Pass `style="legacy"` (checked via `Style.legacy`, or scoped with `bp.house_context("legacy")`) to reproduce the v3.1.0 appearance. See [before/after comparisons](docs/house-style-v4/CHANGES.md) · [visual upgrade ledger](docs/visual-upgrade-20261203.md).
 
-Paper-ready **ERP**, **EEG microstate**, **time-frequency**, **cluster-permutation result** and **source** figures
-from Cartool, FieldTrip, EEGLAB, BESA, MNE, and tidy tables — in one converged `brainplot` Python package and unified CLI.
+Paper-ready **ERP**, **EEG microstate**, **time-frequency**, **cluster-permutation result**, and **source** figures
+from Cartool, FieldTrip, EEGLAB, BESA, MNE, and tidy tables — in one converged `brainplot` Python library, unified CLI, and optional Agent Skill.
 
-### 3-line researcher workflow
-
-```python
-import brainplot as bp
-
-bundle = bp.load("path/to/cartool_or_fieldtrip_or_eeglab_or_besa_or_mne_or_csv")
-# Optional last-mile derived compute (idempotent with provenance):
-# templates = bp.load("path/to/templates.eph")
-# res = bp.compute.backfit_microstates(bundle.waveforms, templates.data, sfreq=bundle.sfreq)
-bp.plot(bundle).save("figure.png", dpi=600)
-```
-
-brain-plot is also available as a [Claude Code](https://claude.com/claude-code) skill backed by the unified `brainplot` CLI. The agent inspects
-your data, asks a short series of questions (what the reader should see, which comparison, which components),
-writes the answers into a JSON spec, gets your confirmation, draws the figure and checks the rendered PNG.
-
-[中文说明](README.zh-CN.md)
-
-[EEG plotting guide and build commands](docs/README.md) · [PDF](docs/brain-plot-eeg-guide.pdf)
+[中文说明](README.zh-CN.md) · [EEG plotting guide](docs/README.md) · [PDF manual](docs/brain-plot-eeg-guide.pdf)
 
 | ERP waveforms + topographies (`bp.erp` + `bp.topo`) | Microstate templates + GFP segmentation (`bp.microstate`) |
 |---|---|
@@ -35,54 +17,80 @@ writes the answers into a JSON spec, gets your confirmation, draws the figure an
 
 *All showcase figures are rendered from real open-source 64-channel human EEG data from the [PhysioNet EEG Motor Movement/Imagery Dataset (EEGBCI v1.0.0)](https://physionet.org/content/eegmmidb/1.0.0/) (Schalk et al., 2004; ODC-By 1.0 license) via the compact offline fixture `examples/data/eegbci_real_fixture.npz` (`python examples/build_readme_figures.py`).*
 
-## What it draws
+---
 
-| Figure | Command / spec | What you get |
-|---|---|---|
-| ERP + topography | `brainplot erp`, `kind: "combo"` (default) | One figure per component: stacked waveform panels (ROI mean) with the window as a gray band, one scalp map per line to the right, shared colour scale |
-| Topographies only | `kind: "topo"` | Map blocks per panel, one colour bar |
-| Waveforms by channel | `kind: "erp"`, `layout: "roi"` / `"single"` / `"grid"` | ROI mean, one figure per channel (`channels: "all"`), or a channel grid |
-| Overview | `bp.erp.explore(...)` | 3 × 3 waveform grid and a condition × component map table, for choosing windows |
-| Candidate windows | `bp.erp.find_windows(...)` | Heuristic suggestions only; you decide |
-| Microstate states | `brainplot microstate`, `figure: "states"` | Template maps, butterfly or GFP panel, segmentation ribbon per condition (from your saved templates) |
-| Microstate across K | `figure: "by-K"` | One row of templates per K, coloured by template identity |
-| Time-frequency | `brainplot tfr` | Power (dB, log-ratio baseline) or ITC per condition over an ROI, optional window boxes with topomap rows |
-| Cluster-permutation results | `brainplot cluster`, `layout: "columns"` / `"waves"` | From a saved cluster run (or BESA Statistics): channel × time t/F raster with µV topomaps, or per cluster a peak topomap beside the two conditions' waveforms (95 % CI) |
-| Source maps | `brainplot source`, `figure: "windows"` / `"timeline"` | dSPM (or sLORETA / eLORETA) cortical maps on fsaverage per window or time point |
+## 60-Second Offline Quickstart
 
-Every figure is written as PNG (600 dpi) and SVG with editable text, plus `_caption.md` (the facts to write a caption
-from, per panel) and `_run.json` (spec, subject IDs, sample bounds, versions — everything needed to reproduce it).
+Zero network downloads required — runs completely offline with synthetic waveforms.
 
-**Visualization + Last-Mile Derived Compute.** Upstream continuous EEG preprocessing and from-scratch clustering/TFR/PSD estimation belong in MNE, FieldTrip, EEGLAB, Cartool, or BESA. `brainplot.compute` focuses strictly on idempotent, provenance-tracked last-mile steps (group summary stats, reference/polarity alignment, TFR baseline normalization, GFP & peaks, Cartool full-time-point microstate backfitting with zero `-1` gaps, and pre-plot significance testing).
+### Python (in-process `Display` + last-mile ERP compute)
+
+```python
+import numpy as np
+import brainplot as bp
+
+times = np.linspace(-0.2, 0.8, 251)
+standard = 1.2 * np.exp(-((times - 0.36) / 0.08) ** 2) + 0.15 * np.sin(2 * np.pi * 6 * times)
+target = 3.8 * np.exp(-((times - 0.38) / 0.09) ** 2) - 0.8 * np.exp(-((times - 0.18) / 0.04) ** 2)
+
+# Pure last-mile ERP helpers in brainplot.compute (never mutate inputs)
+std_bl = bp.compute.apply_erp_baseline(standard, times=times, baseline=(-0.2, 0.0))
+tgt_bl = bp.compute.apply_erp_baseline(target, times=times, baseline=(-0.2, 0.0))
+diff = bp.compute.compute_difference_wave(tgt_bl, std_bl, times=times)
+p3_mean = bp.compute.extract_window_amplitude(diff, times=times, window=(0.30, 0.46), method="mean")
+print(f"P3 difference mean: {p3_mean:.2f} uV")
+
+waves = np.vstack([std_bl, tgt_bl, diff])
+disp = bp.plot(waves, times=times, labels=["Standard", "Target", "Target - Standard"], unit="uV")
+disp.add_window(0.30, 0.46, label="P3").caption("Offline synthetic P3 ERP").save("quickstart_p3.png", dpi=300)
+```
+
+### CLI (synthetic multi-subject demo dataset)
+
+```bash
+brainplot check-env                                 # stdlib-only environment & font check
+python examples/make_demo_data.py                   # 2 groups x 12 subjects, standard/target
+brainplot inspect examples/demo_data                # structured summary of groups/conditions/channels
+brainplot erp examples/specs/p3_combo.json          # ERP waveforms + scalp topographies
+brainplot microstate examples/specs/microstate_k4.json
+```
+
+Outputs are written under `examples/brain_plot_demo_data/` (`ERP_topo/`, `microstate/`).
+
+---
+
+## Dual-Mode Architecture (One-Way Dependency: Skill → Library)
+
+`brain-plot` separates two strictly layered tracks verified by CI (`scripts/check_skill_library_contract.py` and `scripts/sync_skill_docs.py --check`):
+
+1. **Headless Python Library (`brainplot/` + `brainplot` CLI)**: Pure plotting, universal ingestion (`bp.load`, `bp.inspect`), scoped styling (`bp.house_context`, `bp.ppt_context`, `bp.theme`), composable canvas (`bp.mosaic`, `ax=` / `cax=` / `subfig=`), last-mile compute (`brainplot.compute`), and hard-gate QA (`Display.qa`). Zero dependency on `SKILL.md`, chat loops, or agent state — safe for scripts, notebooks, and CI.
+2. **Agent Skill Shell (`SKILL.md` + `brain-plot/references/`)**: Interactive [Claude Code](https://claude.com/claude-code) workflow wrapper that inspects data, interviews the researcher in rounds, writes a confirmed JSON spec, runs `brainplot <subcommand>`, manages `.cache/` and `_run.json` audit trails, and performs visual PNG QA.
+
+> **Visualization + Last-Mile Derived Compute (Assembly-Only).** Upstream continuous EEG preprocessing and from-scratch clustering/TFR/PSD estimation belong in MNE, FieldTrip, EEGLAB, Cartool, or BESA. `brainplot.compute` provides only deterministic, idempotent last-mile steps (ERP baseline/difference/window amplitude, reference/polarity alignment, TFR baseline normalization, GFP & peaks, Cartool full-time-point microstate backfitting, and pre-plot summary stats).
+
+---
 
 ## Install
 
-Requires Python ≥ 3.10. On Windows with conda, use the same environment for
-installation and your notebook kernel.
+Requires Python ≥ 3.10. On Windows with conda, install into the same environment used by your notebook kernel.
 
-```powershell
+```bash
 conda create -n brainplot python=3.12
 conda activate brainplot
 python -m pip install git+https://github.com/lehu20001216-cpu/brain-plot
 ```
 
-For editable development instead:
+For editable development:
 
-```sh
+```bash
 git clone https://github.com/lehu20001216-cpu/brain-plot.git
 cd brain-plot
 python -m pip install -e .
 ```
 
-After installation, the unified `brainplot` CLI is available (`brainplot --help`, `brainplot check-env`, `brainplot erp <spec.json>`, `brainplot psd <spec.json>`, `brainplot mvpa <spec.json>`, `brainplot plot <spec.json>`).
+Optional extras: `.[eeglab]` (`pymatreader`), `.[source]` (`pyvista`; also run `mne.datasets.fetch_fsaverage()`), `.[neuro]` (`nibabel`, `nilearn`), `.[excel]` (`openpyxl`, `xlrd`), `.[dev]` (`ruff`).
 
-For the regression suite and headless 3D setup, see [Testing](docs/testing.md).
-
-Source maps also need `pyvista` (3D rendering) and the fsaverage template (`mne.datasets.fetch_fsaverage()`).
-
-Check the environment (works even before MNE is installed): `brainplot check-env` → versions, bundled Arimo / system fonts, "OK".
-
-To use it as a Claude Code skill, make the `brain-plot/` folder available under `~/.claude/skills/`:
+To enable the Claude Code skill, link `brain-plot/` into `~/.claude/skills/`:
 
 ```bash
 # macOS / Linux
@@ -93,174 +101,126 @@ ln -s "$PWD/brain-plot" ~/.claude/skills/brain-plot
 mklink /J "%USERPROFILE%\.claude\skills\brain-plot" "%CD%\brain-plot"
 ```
 
-## Check the install (synthetic data)
+---
 
-```bash
-python examples/make_demo_data.py                                   # 2 groups × 12 subjects, standard/target
-brainplot inspect examples/demo_data
-brainplot erp examples/specs/p3_combo.json
-brainplot erp examples/specs/grid_by_condition.json
-brainplot erp examples/specs/p3_combo_inset.json                    # maps inside the waveforms
-brainplot microstate examples/specs/microstate_k4.json
-```
+## Core Python API & Reference-to-Figure (`customize`)
 
-Figures appear in `examples/brain_plot_demo_data/` (`ERP_topo/`, `ERP/`, `microstate/`). The data are made up and only show that everything runs.
-
-## Use it with Claude Code
-
-In a Claude Code session:
-
-```
-/brain-plot path/to/your/epochs
-```
-
-or just ask, e.g. *"draw the P3 of both groups with topographies"*. The agent will
-
-1. **inspect** the files (groups, conditions, trials, channels, time range, filter, reference) and read your
-   analysis notes if there are any;
-2. **ask in rounds**, each question with a recommended answer: the figure type and width, what the reader must see
-   first, the key comparison (which variable is overlaid in a panel), groups and exclusions, components, channels
-   and windows;
-3. show the **spec** and wait for your yes;
-4. **draw**, open the PNG and go through the QA list (overlaps, window consistency, colour scale, open items), then
-   hand you the files and the caption facts.
-
-Style (colours, polarity, fonts, colour map) follows the house defaults unless you ask for something else.
-
-## Use it without an agent
-
-```bash
-brainplot inspect     path/to/data          # universal multi-software inspection
-brainplot erp         spec.json             # ERP waveform + topography figure
-brainplot microstate  microstate.json       # microstate templates / GFP / ribbon
-brainplot tfr         tfr.json              # time-frequency power / ITC
-brainplot cluster     cluster.json          # cluster-permutation results
-brainplot source      source.json           # 3-D cortical source maps (requires brainplot[source])
-brainplot plot        figure.json           # Figure Contract v2.0 multi-panel compositor
-```
-
-A minimal ERP spec:
-
-```json
-{
- "data": "../epochs",
- "conditions": {"standard": "Standard", "target": "Target"},
- "components": [{"name": "P3", "channels": ["CPz", "Pz"], "tmin_ms": 300, "tmax_ms": 460,
-                 "window_source": "a priori"}]
-}
-```
-
-Relative `data` and `templates` paths are taken from the spec file's folder. All keys:
-[`brain-plot/references/spec.md`](brain-plot/references/spec.md); per-module guides in
-[`brain-plot/references/`](brain-plot/references/) (`tfr.md`, `cluster.md`, `source.md`, …).
-
-## Use it as a Python package (`import brainplot`)
-
-Install once into the environment your notebooks use (editable: Python edits are live; reinstall after dependency changes):
-
-```bash
-cd brain-plot                       # the repository root
-pip install -e .                    # + pymatreader for EEGLAB .set: pip install -e ".[eeglab]"
-                                    # + pyvista for source maps:     pip install -e ".[source]"
-```
-
-Then, use the layered domain-namespace API (`bp.erp`, `bp.tfr`, `bp.topo`, `bp.microstate`, `bp.decoding`, `bp.stats`, `bp.source`, `bp.behavior`) or top-level polymorphic `bp.plot()`:
+### 1. Universal inspection & polymorphic `bp.plot(...)`
 
 ```python
 import brainplot as bp
 
-# Polymorphic auto-dispatch (in-process Display handle or declarative spec)
-disp = bp.plot(evoked, picks=["Cz", "Pz"])
-disp.add_window(0.30, 0.45, label="P3").caption("Cue-evoked P3").save("p3.png")
-
-# Explicit domain namespaces with kind= consolidation
-disp = bp.erp.plot(evoked, kind="waveform", picks=["Cz", "Pz"])
-disp = bp.erp.plot(epochs, kind="image", picks=["Pz"])
-disp = bp.tfr.plot(tfr_obj, kind="power", unit="dB")
-disp = bp.tfr.plot(spectrum, kind="psd", bands=True)
-disp = bp.topo.plot(evoked, times=[0.10, 0.22, 0.36, 0.50], kind="row")
-disp = bp.microstate.plot(evoked, kind="butterfly", show_gfp=True)
-disp = bp.decoding.plot(times, gen_matrix, kind="generalization", chance=0.5)
-disp = bp.stats.plot(tvals, kind="cluster", times=times, channels=ch_names)
-disp = bp.source.plot(stc, kind="timecourse")
-disp = bp.behavior.plot(df, x="Condition", y="Alpha_dB", kind="raincloud")
-
-# Declarative publication specs & shared verbs
-bp.inspect("derivatives/epochs")                 # what is in the files (dict)
-bp.erp.explore("explore.json")                   # overview figures
-bp.erp.find_windows("spec.json")                 # candidate windows (list of dicts)
-pngs = bp.erp.plot("spec.json")                  # full publication spec pipeline
-bp.compose("figure.json")                        # Figure Contract v2.0 compositor
+summary = bp.inspect("examples/demo_data")          # or any Cartool/FieldTrip/EEGLAB/BESA/MNE/CSV path
+bundle = bp.load("path/to/file_or_folder")          # AnalysisBundle with provenance
+disp = bp.plot(bundle)                              # returns Display (in-process) or list[Path] (spec)
+disp.add_window(0.30, 0.46, label="P3").save("figure.png", dpi=600)
 ```
 
-All 54 legacy flat top-level names remain available as backward-compatible aliases emitting `DeprecationWarning` (see the migration table in [docs/manual/migration.rst](docs/manual/migration.rst) and the [PDF guide](docs/brain-plot-eeg-guide.pdf)).
+Explicit domain namespaces with `kind=` consolidation are also available: `bp.erp.plot`, `bp.tfr.plot`, `bp.topo.plot`, `bp.microstate.plot`, `bp.decoding.plot`, `bp.stats.plot`, `bp.source.plot`, `bp.behavior.plot`, plus declarative verbs `bp.erp.explore(...)`, `bp.erp.find_windows(...)`, and `bp.compose(...)`.
 
-Plot functions take a JSON path (relative paths are resolved as in the corresponding CLI) or a
-JSON-compatible dict (relative to the current working directory). They write the usual output files,
-return absolute PNG paths, and preview them in Jupyter / VS Code (`show=False` disables the preview;
-`show=600` sets its width). Use `python -m pip` from the conda or other environment chosen as the kernel.
+### 2. Local non-global styling: House vs. Fidelity & PPT contexts
 
-Each declarative spec call runs in an isolated worker subprocess (`brainplot._worker`), so the notebook's backend, rcParams,
-and open figures stay untouched. Input, dependency, and rendering errors raise `bp.BrainPlotError`;
-a user interrupt still interrupts execution.
+All style overrides use thread-safe `ContextVar` + `matplotlib.rc_context` — global `mpl.rcParams` is never permanently mutated:
 
-Optional installs: `.[eeglab]` for epoched EEGLAB, `.[source]` for PyVista (provide local fsaverage
-separately), `.[neuro]` for NIfTI/surface panels and `.[excel]` for Excel tables. A source FIF can be
-passed by path; in-memory MNE source inputs are round-tripped through temporary FIF files. Use the
-original forward solution, since MNE FIF stores the original orientations. Only pass trusted specs,
-data and cache files. The original CLI and skill usage are unchanged.
+```python
+import brainplot as bp
 
-### Local plotting helpers and slide receipts
+pair = np.vstack([std_bl, tgt_bl])
 
-Use the installed `brainplot` package for the old `brainplot_api` helpers:
-`state_colour`, `to_info_order`, `shared_vmax`, `topomap` (the framed template
-map), `segment`, `common_sphere`, `STATE_COLOURS`, and `TOPO` keep their names
-and signatures. For example, use `from brainplot import segment`. The old module
-only forwards imports and emits `DeprecationWarning`; install the root package
-in the same Python environment even when calling through that older skill import.
+# House-Style Mode: borrow a reference layout, render with publication house defaults
+with bp.house_context("brain-paper", palette="lancet") as st:
+    assert not st.legacy
+    disp_house = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
+    qa_house = disp_house.qa()                      # Tier-1 + Tier-2 both enforced (house profile)
 
-`slot` with `deck_policy` and direct `slide_in: [width, height]` are alternatives.
-Relative deck-policy paths in JSON are resolved from that spec's directory.
-Existing microstate specs keep chronological merging of short state runs. Set
-`segment_merge: "shortest_first"` to use the local workflow's merge order.
-Figure provenance receipts can contain local paths and content hashes so the
-deck tooling can re-verify the inputs. Share the rendered image, not its receipt
-or run record, unless the recipients should see those paths and identifiers.
+# Fidelity Mode (Reference-to-Figure customize): local style box without polluting global defaults
+with bp.house_context(mode="fidelity", facecolor="#FAFAFA", spines=("bottom", "left"), grid=False):
+    disp_ref = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
+    qa_fid = disp_ref.qa(mode="fidelity")           # Tier-1 structural = FAIL; Tier-2 aesthetic = WARN
 
-## Input data
+# Dark/Light presentation slides (100% reversible on exit)
+with bp.ppt_context(dark=True):
+    disp_slide = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
 
-- One MNE file per subject: `*-epo.fif` (Epochs; conditions are event names) or `*-ave.fif` (Evoked; conditions are
-  comments), or an epoched EEGLAB `*.set` (+ `.fdt`; conditions are the time-locking event types, the event at latency 0;
-  a `.set` records no baseline or filter, so captions say "not recorded"). Subject ID = file name up to the first `_`, `-`
-  or `.` (BIDS: `sub-01_…` → `sub-01`).
-- Groups: sub-folders (`data/<group>/<subject>…`), a metadata column (`group_by`), or
-  `data/<condition>/<group>/<subject>…-ave.fif`. A flat folder is one group.
-- EEG in volts with channel positions (montage set). All subjects must share channels, sampling rate, time grid,
-  baseline and filter; the scripts never re-reference, resample or interpolate — they stop and tell you what differs.
-  Marked bad channels and flat channels also stop the run (a reference electrode kept at 0 µV can be allowed with
-  `flat_channels`).
+# Exact v3.1.0 appearance via style="legacy" (Style.legacy == True)
+with bp.house_context("legacy") as legacy_style:
+    assert legacy_style.legacy
+    disp_v3 = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
+```
 
-## Outputs
+### 3. Non-invasive slot rendering (`ax=` / `cax=` / `subfig=`) & top-level `bp.mosaic(...)`
 
-Everything goes to `brain_plot_<data folder name>/` **next to the data folder**, one sub-folder per kind, with names that say what the
-figure is, e.g. `ERP_topo/ERP-topo_P3_CPz-Pz_300-460ms_groups-by-condition_v01.png`; a figure of only some groups or
-conditions adds `_grp-…` / `_cond-…`. Nothing is overwritten: a re-render becomes `_v02` and older versions move to
-`_history/`. Every figure's layout is checked in code (overlapping texts, text or legend on a line, text off the
-canvas): warnings are printed and listed in `_run.json` (`layout_issues`). A cache (`brain_plot_<data folder name>/.cache/`, the 6 most
-recently used, each can be tens of MB) makes later runs fast and is rebuilt when an input file changes.
+Pass your own Matplotlib `Axes`, colorbar `cax`, or `SubFigure` into any domain renderer, or compose multi-panel figures with top-level `bp.mosaic(...)`:
 
-## Rules and tests
+```python
+import brainplot as bp
 
-- [`docs/rules.md`](docs/rules.md): the complete rule list (science, layout, style, outputs, microstate), a developer
-  reference enforced by the scripts. What the agent itself follows (interview, stops, QA checklists) is in
-  [`brain-plot/references/erp.md`](brain-plot/references/erp.md) and
-  [`brain-plot/references/microstate.md`](brain-plot/references/microstate.md).
-- Tests on synthetic data, one per module: `python brain-plot/test/test_<module>.py` (`erp_plot`, `layout`,
-  `microstate`, `tfr`, `cluster`, `source`; `test_layout` uses realistic density: 64 channels, 7 conditions, 3 groups;
-  each prints `OK`; tested with MNE 1.13 and matplotlib 3.10/3.11). `test_brainplot_api.py` checks the
-  installed API; run it after `python examples/make_demo_data.py` (drawing tests are not silently skipped).
-- A pre-commit hook runs the tests of the modules a commit touches: `git config core.hooksPath .githooks`.
-- `docs/` and `HANDOFF.md` hold the project's active guides, rules, and handoff notes.
+# Non-invasive slot rendering onto caller-owned Axes / SubFigure
+with bp.mosaic([["erp", "diff"], ["summary", "summary"]], figsize=(7.1, 4.2), subfigure_keys={"summary"}) as m:
+    bp.erp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV", ax=m["erp"])
+    bp.erp.plot(diff, times=times, labels=["Target - Standard"], unit="uV", ax=m["diff"])
+    ax_bar = m["summary"].subplots()
+    ax_bar.bar(["Standard", "Target"], [float(std_bl.max()), float(tgt_bl.max())])
+    m.label_panels()
+    disp = m.to_display()
+    disp.save("mosaic_figure.png", dpi=600)
+```
+
+For heatmaps and topomaps that include colorbars (e.g., `bp.tfr.plot(..., ax=ax, cax=cax)` or `bp.topo.plot(..., kind="row", subfig=sf)`), supplying `cax=` or `subfig=` keeps layout geometry under the caller's control without stealing neighboring axes.
+
+### 4. Two-tier QA gate (`house` vs. `fidelity`) & `Display.save(..., validate_qa=True)`
+
+- **Tier 1 (Hard structural & truthfulness checks)**: text/axis overlap, clipping, non-finite values, WCAG contrast (< 3.0), data-integrity checks — **always `FAIL`** in both `house` and `fidelity` modes.
+- **Tier 2 (House-style aesthetic & physical size checks)**: house palette/CVD rules, preset physical sizing — **`FAIL` in `house` mode**, downgraded to advisory **`WARN` in `fidelity` mode** so reference-matching figures pass cleanly while preserving structural safety.
+
+```python
+report = disp.qa(mode="house")                      # or mode="fidelity"
+disp.save("checked.png", dpi=600, validate_qa=True) # raises ValueError if fail_count > 0
+```
+
+---
+
+## What It Draws (Unified CLI & Declarative Specs)
+
+| Figure | Command / spec | What you get |
+|---|---|---|
+| ERP + topography | `brainplot erp`, `kind: "combo"` (default) | Stacked waveform panels (ROI mean) with shaded window + scalp maps on shared colour scale |
+| Topographies / waveforms | `kind: "topo"` / `kind: "erp"` | Scalp map blocks or ROI / single-channel / grid waveforms |
+| Overview & candidate windows | `bp.erp.explore(...)` / `bp.erp.find_windows(...)` | 3 × 3 overview grid and heuristic candidate windows |
+| Microstate states & across K | `brainplot microstate` | Template maps, butterfly or GFP, segmentation ribbon, or across-K rows |
+| Time-frequency & PSD | `brainplot tfr` / `brainplot psd` | Power (dB) or ITC over ROI with window boxes & topomap rows; PSD curves + band maps |
+| Cluster-permutation results | `brainplot cluster` | Channel × time t/F raster + µV topomaps, or per-cluster peak map + condition waveforms |
+| Multi-panel composition | `brainplot plot` / `brainplot compose` | Figure Contract v2.0 multi-panel compositor across any modality mix |
+| Source maps | `brainplot source` | dSPM / sLORETA / eLORETA cortical maps on fsaverage (requires `.[source]`) |
+
+Every declarative spec run writes PNG (600 dpi) and editable SVG, plus `_caption.md` and `_run.json`, versioned (`_v01`, `_v02`, …) with prior renders archived to `_history/`. Each spec call runs in an isolated worker subprocess (`brainplot._worker`), keeping your notebook's Matplotlib state untouched.
+
+All 54 legacy flat top-level names remain available as backward-compatible aliases emitting `DeprecationWarning` (see [docs/manual/migration.rst](docs/manual/migration.rst)). Full spec keys: [`brain-plot/references/spec.md`](brain-plot/references/spec.md); Reference-to-Figure guide: [`brain-plot/references/customize.md`](brain-plot/references/customize.md).
+
+---
+
+## Use with Claude Code (Agent Skill)
+
+In a Claude Code session, run `/brain-plot path/to/your/epochs` or ask *"draw the P3 of both groups with topographies"*. The agent:
+
+1. **inspects** the data (`brainplot inspect`) and reads study notes;
+2. **asks in rounds** with recommended defaults (paper vs. slide canvas, key comparison, groups, components, windows);
+3. shows the **JSON spec** for confirmation;
+4. **renders**, opens the PNG, verifies `layout_issues` and the visual QA checklist, and delivers the files and caption facts.
+
+---
+
+## Rules, Testing & Pre-Commit
+
+- [`docs/rules.md`](docs/rules.md): complete science, layout, style, and output rules enforced in code.
+- Full test suite lives under [`tests/`](tests/) (see [`docs/testing.md`](docs/testing.md) for 3D headless setup):
+  - Non-3D CI regression suite: `python tests/check_suite.py --exclude test_source`
+  - Individual pytest modules: `MPLBACKEND=Agg python -m pytest tests/`
+  - Core visual pixel parity against `main`: `MPLBACKEND=Agg python tests/check_core_pixel_parity.py --git-base main`
+  - Installed API smoke test: `python examples/make_demo_data.py && python tests/test_brainplot_api.py`
+  - Skill sync & static contract guards: `python scripts/sync_skill_docs.py --check && python scripts/check_skill_library_contract.py`
+- Enable the local pre-commit hook (runs Ruff, Skill sync & contract checks, and mapped module tests on the staged snapshot):
+  `git config core.hooksPath .githooks`
 
 ## License
 

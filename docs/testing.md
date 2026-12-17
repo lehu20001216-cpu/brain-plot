@@ -18,8 +18,8 @@ to avoid retaining large Matplotlib and VTK objects between modules. To list
 the exact commands or run the suite on a graphical workstation:
 
 ```sh
-python brain-plot/test/check_suite.py --list
-python brain-plot/test/check_suite.py
+python tests/check_suite.py --list
+python tests/check_suite.py
 ```
 
 The runner invokes script-style modules as scripts, pytest-style modules via
@@ -35,13 +35,13 @@ On a compatible Windows/conda desktop, with the source dependencies and
 fsaverage installed, run:
 
 ```powershell
-python brain-plot/test/test_source.py
+python tests/test_source.py
 ```
 
 On Linux with a working virtual X server, use Mesa plus Xvfb and xauth:
 
 ```sh
-PYVISTA_OFF_SCREEN=true xvfb-run -a python brain-plot/test/test_source.py
+PYVISTA_OFF_SCREEN=true xvfb-run -a python tests/test_source.py
 ```
 
 The restricted cloud runner could not open Xvfb's listening sockets; a printed
@@ -58,8 +58,8 @@ With a recent EGL-capable stock VTK wheel (tested VTK 9.7.2), Mesa's
 python -m pip install "vtk>=9.5" ipywidgets ipyevents trame trame-vtk trame-vuetify trame-pyvista
 PYVISTA_OFF_SCREEN=true LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 \
   VTK_DEFAULT_OPENGL_WINDOW=vtkEGLRenderWindow \
-  python brain-plot/test/test_source.py --egl
-# Or use 'python brain-plot/test/check_suite.py --egl' with the same variables.
+  python tests/test_source.py --egl
+# Or use 'python tests/check_suite.py --egl' with the same variables.
 ```
 
 `--egl` uses MNE's notebook renderer but does not open its interactive
