@@ -5,6 +5,7 @@ import io
 import json
 import os
 import sys
+import types
 from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -69,7 +70,7 @@ def _apply_style_context(name, spec, style_ctx):
         else:
             if "preset" not in spec and "style" not in spec:
                 spec["preset"] = ctx_style
-    if ctx_palette and name in _PALETTE_OPS and "palette" not in spec:
+    if isinstance(ctx_palette, str) and ctx_palette and name in _PALETTE_OPS and "palette" not in spec:
         spec["palette"] = ctx_palette
     if ctx_tone and name not in _STRICT_SPEC_OPS and "tone" not in spec:
         spec["tone"] = ctx_tone
@@ -145,6 +146,84 @@ def _reader(name):
     return None
 
 
+def _format_single_qa_failure(qa: Any) -> str | None:
+    if not isinstance(qa, dict):
+        return None
+    overall = str(qa.get("overall", "")).upper()
+    fail_count = int(qa.get("fail_count", 0) or 0)
+    if overall != "FAIL" and fail_count <= 0:
+        return None
+    failed = [
+        f"{c.get('check_id', 'unknown')}: {c.get('observed', 'failed')}"
+        for c in qa.get("checks", [])
+        if isinstance(c, dict) and str(c.get("severity", "")).upper() == "FAIL"
+    ]
+    return "; ".join(failed) if failed else f"fail_count={fail_count}"
+
+
+def _extract_qa_failure(ret: Any, written: list[Path]) -> str | None:
+    """Return a concise failure summary if any figure QA report indicates FAIL, else None."""
+    ret_qa = ret.get("qa") if isinstance(ret, dict) and isinstance(ret.get("qa"), dict) else None
+    if ret_qa is not None:
+        detail = _format_single_qa_failure(ret_qa)
+        if detail is not None:
+            return f"QA FAIL: {detail}"
+
+    failures: list[str] = []
+    seen_run_jsons: set[Path] = set()
+    for png_path in written:
+        run_json = png_path.with_name(f"{png_path.stem}_run.json")
+        if run_json in seen_run_jsons or not run_json.is_file():
+            continue
+        seen_run_jsons.add(run_json)
+        try:
+            rec = json.loads(run_json.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if isinstance(rec, dict) and isinstance(rec.get("qa"), dict):
+            detail = _format_single_qa_failure(rec["qa"])
+            if detail is not None:
+                failures.append(f"{png_path.stem}: {detail}" if len(written) > 1 else detail)
+
+    if not failures:
+        return None
+    return f"QA FAIL: {' | '.join(failures)}"
+
+
+def _build_worker_style_context(style_ctx: Any):
+    from brainplot._style import ppt_context, theme
+
+    if not isinstance(style_ctx, dict) or not style_ctx:
+        return theme("brain-paper")
+    overrides = style_ctx.get("overrides") if isinstance(style_ctx.get("overrides"), dict) else {}
+    common_kw: dict[str, Any] = {
+        "palette": style_ctx.get("palette"),
+        "tone": style_ctx.get("tone"),
+        "panel_label_case": style_ctx.get("panel_label_case"),
+        "polarity": style_ctx.get("polarity"),
+        "cmap": style_ctx.get("cmap"),
+        "accessible": style_ctx.get("accessible"),
+        "topomap_sensors": style_ctx.get("topomap_sensors"),
+        "mode": style_ctx.get("mode"),
+        "facecolor": overrides.get("facecolor"),
+        "axes_facecolor": overrides.get("axes_facecolor"),
+        "text_color": overrides.get("text_color"),
+        "linewidth": overrides.get("linewidth"),
+        "grid": overrides.get("grid"),
+        "spines": overrides.get("spines"),
+    }
+    ppt_info = style_ctx.get("ppt")
+    if isinstance(ppt_info, dict) and (ppt_info.get("theme") in ("light", "dark") or "dark" in ppt_info):
+        is_dark = bool(ppt_info["dark"]) if "dark" in ppt_info else (ppt_info.get("theme") == "dark")
+        return ppt_context(
+            dark=is_dark,
+            transparent=bool(ppt_info.get("transparent", False)),
+            style=style_ctx.get("style") or "brain-paper",
+            **common_kw,
+        )
+    return theme(style_ctx.get("style") or "brain-paper", **common_kw)
+
+
 def _do(request):
     name = request["operation"]
     value = request.get("spec")
@@ -172,21 +251,7 @@ def _do(request):
 
     module, function, reader = _PLOTS[name]
     style_ctx = request.get("style_context")
-    from brainplot._style import theme
-
-    if isinstance(style_ctx, dict) and style_ctx:
-        style_cm = theme(
-            style_ctx.get("style") or "brain-paper",
-            palette=style_ctx.get("palette"),
-            tone=style_ctx.get("tone"),
-            panel_label_case=style_ctx.get("panel_label_case"),
-            polarity=style_ctx.get("polarity"),
-            cmap=style_ctx.get("cmap"),
-            accessible=style_ctx.get("accessible"),
-            topomap_sensors=style_ctx.get("topomap_sensors"),
-        )
-    else:
-        style_cm = theme("brain-paper")
+    style_cm = _build_worker_style_context(style_ctx)
 
     with style_cm:
         spec, base = _load(value, _reader(reader))
@@ -221,13 +286,18 @@ def _do(request):
             return result
 
         Figure.savefig = recording_savefig
+        ret = None
         try:
             if name == "sequence":
                 _run_sequence(mod, spec, base)
             else:
-                getattr(mod, function)(spec, **options)
+                ret = getattr(mod, function)(spec, **options)
         finally:
             Figure.savefig = original
+        if request.get("fail_on_qa"):
+            qa_err = _extract_qa_failure(ret, written)
+            if qa_err is not None:
+                raise RuntimeError(qa_err)
         return list(dict.fromkeys(str(path) for path in written if path.is_file()))
 
 
@@ -256,6 +326,7 @@ def run_in_process(
     spec: Any = None,
     *,
     style_context: dict[str, Any] | None = None,
+    fail_on_qa: bool = False,
     **options: Any,
 ) -> Any:
     """Execute a declarative spec operation directly in-process with worker-equivalent error handling."""
@@ -263,12 +334,14 @@ def run_in_process(
 
     if spec is not None and not isinstance(spec, (dict, str, os.PathLike)):
         raise BrainPlotError("spec must be a JSON path or a dict")
-    request = {
+    request: dict[str, Any] = {
         "operation": operation,
         "spec": os.fsdecode(spec) if isinstance(spec, os.PathLike) else spec,
         "options": {k: (os.fsdecode(v) if isinstance(v, os.PathLike) else v) for k, v in options.items()},
         "style_context": active_style_context() if style_context is None else style_context,
     }
+    if fail_on_qa:
+        request["fail_on_qa"] = True
     try:
         return _do(request)
     except BrainPlotError:
@@ -291,3 +364,14 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+class _CallableWorkerModule(types.ModuleType):
+    def __call__(self, operation: str, spec: Any = None, *, fail_on_qa: bool = False, **options: Any) -> Any:
+        from brainplot import _run_worker
+
+        return _run_worker(operation, spec, fail_on_qa=fail_on_qa, **options)
+
+
+if __name__ == "brainplot._worker":
+    sys.modules[__name__].__class__ = _CallableWorkerModule

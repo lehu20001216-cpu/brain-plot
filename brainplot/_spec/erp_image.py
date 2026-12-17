@@ -11,15 +11,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import matplotlib
-
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 
 from brainplot import _safe_query as safe_query
-from brainplot._spec.standalone import resolve_path, run_standalone_cli, run_standalone_plot
 
 
 def _filter_epochs(epochs, expr: str, *, kind: str, path: Path):
@@ -366,6 +362,8 @@ def draw_erp_image_panel(
 
 def plot_erp_image(spec: dict, base_dir: Path | None = None) -> dict:
     """Standalone CLI entry point for erp_image_plot.py."""
+    from brainplot._spec.standalone import resolve_path, run_standalone_plot
+
     data_path = resolve_path(spec["data"], base_dir=base_dir)
     assert data_path is not None
 
@@ -431,4 +429,6 @@ def plot_erp_image(spec: dict, base_dir: Path | None = None) -> dict:
 
 
 if __name__ == "__main__":
+    from brainplot._spec.standalone import run_standalone_cli
+
     raise SystemExit(run_standalone_cli("erp_image_plot.py", plot_erp_image))

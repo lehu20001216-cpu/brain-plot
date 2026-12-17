@@ -18,7 +18,7 @@ from .._house import (
     register_bundled_fonts,
     x_ticks,
 )
-from .._style import resolve_style
+from .._style import resolve_active_style
 
 
 def new_ax(ax=None, *, figsize=None, mode=None, style=None):
@@ -29,11 +29,12 @@ def new_ax(ax=None, *, figsize=None, mode=None, style=None):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 
-    is_legacy = resolve_style(style).name == "legacy"
+    active = resolve_active_style(style)
+    is_legacy = active.name == "legacy"
     if figsize is None and not is_legacy and mode in PANEL_SIZE_MM:
         w_mm, h_mm = PANEL_SIZE_MM[mode]
         figsize = (w_mm * MM, h_mm * MM)
-    fig = Figure(figsize=figsize) if is_legacy else Figure(figsize=figsize, dpi=300)
+    fig = Figure(figsize=figsize) if is_legacy else Figure(figsize=figsize, dpi=300, facecolor=active.facecolor)
     FigureCanvasAgg(fig)
     if not is_legacy and mode in {"erp", "gfp", "butterfly", "cluster"}:
         # Keep the requested physical canvas, reserving room for measured text.
@@ -57,7 +58,7 @@ def house_families(*, legacy: bool = False):
 
 
 def house_font(size=None, *, legacy: bool = False):
-    return FontProperties(family=house_families(legacy=legacy), size=size or STYLE["font.size"])
+    return FontProperties(family=house_families(legacy=legacy), size=size or resolve_active_style().font_size)
 
 
 def measure_on(ax):
@@ -67,7 +68,7 @@ def measure_on(ax):
 
 
 def apply_style(ax, style=None, *, n_series=1, mode=None):
-    active = resolve_style(style)
+    active = resolve_active_style(style)
     is_legacy = active.name == "legacy"
     spine_lw = 0.6 if is_legacy else active.axes_linewidth
     spine_col = active.ink if is_legacy else active.spine
@@ -75,10 +76,14 @@ def apply_style(ax, style=None, *, n_series=1, mode=None):
     tick_size = 6.0 if is_legacy else active.tick_size
     tick_len = 2.5 if is_legacy else active.tick_length
     if not is_legacy:
-        ax.set_facecolor(active.facecolor)
+        ax.set_facecolor(active.axes_facecolor if active.axes_facecolor is not None else active.facecolor)
+    visible_spines = set(active.spines) if active.spines is not None else None
     for side in ("left", "bottom", "top", "right"):
         spine = ax.spines[side]
-        spine.set_visible(STYLE.get(f"axes.spines.{side}", True))
+        if visible_spines is not None:
+            spine.set_visible(side in visible_spines)
+        else:
+            spine.set_visible(STYLE.get(f"axes.spines.{side}", True))
         spine.set_linewidth(spine_lw)
         spine.set_edgecolor(spine_col)
     small = mode in {"microstate", "tfr"}
@@ -151,7 +156,7 @@ def check_time_unit(time_unit):
 
 
 def time_axis(ax, times, time_unit, *, mode=None, legacy: bool = False, style=None):
-    active = resolve_style(style)
+    active = resolve_active_style(style)
     lo, hi = float(times[0]), float(times[-1])
     if mode == "microstate" and len(times) > 1:
         hi += float(times[1] - times[0])

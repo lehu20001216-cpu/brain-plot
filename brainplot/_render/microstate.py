@@ -4,7 +4,6 @@ import numpy as np
 
 from .._inputs import scale_eeg, seconds
 from .._house import (
-    BUTTERFLY_COLOR,
     BUTTERFLY_GFP,
     BUTTERFLY_TRACE,
     BUTTERFLY_TRACE_LEGACY,
@@ -13,7 +12,7 @@ from .._house import (
     LANCET,
     MICROSTATE_TRACE,
     MS_LANCET,
-    STYLE,
+    resolve_butterfly_colors,
 )
 from ._axes import apply_style, check_time_unit, house_font, new_ax, time_axis
 from .waveform import _array_channels, _pick_instance
@@ -126,17 +125,15 @@ def plot_butterfly(
     active = apply_style(ax, style, mode="microstate")
     is_legacy = active.name == "legacy"
     house = active.name in ("brain-paper", "nature", "cell", "legacy")
+    trace_col, gfp_col = resolve_butterfly_colors(active)
     if is_legacy:
-        trace_col = MICROSTATE_TRACE if active.colors == tuple(LANCET) else active.colors[0]
         draw_butterfly(ax, t, amplitude, color=trace_col, **BUTTERFLY_TRACE_LEGACY)
         if show_gfp:
-            draw_gfp(ax, t, amplitude.std(axis=0), color=trace_col, **BUTTERFLY_GFP)
+            draw_gfp(ax, t, amplitude.std(axis=0), color=gfp_col, **BUTTERFLY_GFP)
         amp = float(np.abs(amplitude).max()) * 1.08
         if amp:
             ax.set_ylim(-amp, amp)
     else:
-        trace_col = BUTTERFLY_COLOR if (house and active.colors == tuple(LANCET)) else active.colors[0]
-        gfp_col = MICROSTATE_TRACE if (house and active.colors == tuple(LANCET)) else active.ink
         draw_butterfly(
             ax,
             t,
@@ -172,10 +169,15 @@ def plot_butterfly(
         if raw_max > 0:
             amp = float(np.ceil(raw_max))
             ax.set_ylim(-amp, amp)
-    time_axis(ax, t, time_unit, mode="microstate", legacy=is_legacy)
+    time_axis(ax, t, time_unit, mode="microstate", legacy=is_legacy, style=active)
     if not is_legacy:
         ax.tick_params(axis="both", which="major", pad=3.0)
-    ax.set_ylabel("Amplitude (µV)", fontproperties=house_font(STYLE["axes.labelsize"], legacy=is_legacy), labelpad=1)
+    ax.set_ylabel(
+        "Amplitude (µV)",
+        fontproperties=house_font(active.font_size, legacy=is_legacy),
+        color=active.ink,
+        labelpad=1,
+    )
     return ax
 
 
@@ -250,14 +252,19 @@ def plot_gfp(
             raise ValueError("labels must have one state per sample; times 单位为秒 (times are in seconds)")
         state_order = list(dict.fromkeys(state for state in labels if state is not None))
 
+    from .._style import _PRESETS, _current_overrides
     from .._tokens import MICROSTATE_HATCHES, OKABE_ITO_PRINT
 
     ax = new_ax(ax, mode="gfp", style=style)
     active = apply_style(ax, style, mode="microstate")
+    preset = _PRESETS.get(active.name)
     is_legacy = active.name == "legacy"
     default_ms = tuple(MS_LANCET) if not is_legacy else tuple(LANCET)
     palette = default_ms if active.colors in (tuple(LANCET), OKABE_ITO_PRINT) else active.colors
     house = active.name in ("brain-paper", "nature", "cell", "legacy")
+    has_text_override = "text_color" in _current_overrides.get() or (preset is not None and active.ink != preset.ink)
+    use_active_ink = active.ppt_theme == "dark" or active.mode == "fidelity" or has_text_override
+    gfp_color = active.ink if (use_active_ink or not house) else MICROSTATE_TRACE
     gfp_kw = GFP_TRACE_LEGACY if is_legacy else GFP_TRACE
     use_hatch = (
         bool(hatch)
@@ -268,7 +275,7 @@ def plot_gfp(
         ax,
         t,
         gfp,
-        color=MICROSTATE_TRACE if house else active.ink,
+        color=gfp_color,
         lw=gfp_kw["lw"] if house else active.linewidth,
         zorder=gfp_kw["zorder"],
     )
@@ -291,7 +298,12 @@ def plot_gfp(
     time_axis(ax, t, time_unit, mode="microstate", legacy=is_legacy, style=active)
     if not is_legacy:
         ax.tick_params(axis="both", which="major", pad=3.0)
-    ax.set_ylabel("GFP (µV)", fontproperties=house_font(STYLE["axes.labelsize"], legacy=is_legacy), labelpad=1)
+    ax.set_ylabel(
+        "GFP (µV)",
+        fontproperties=house_font(active.font_size, legacy=is_legacy),
+        color=active.ink,
+        labelpad=1,
+    )
     return ax
 
 
