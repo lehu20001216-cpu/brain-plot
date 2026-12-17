@@ -24,7 +24,6 @@ import numpy as np
 
 from brainplot._readers.tabular import (
     aggregate_behavior_table,
-    inspect_path,
     load_any_table,
     load_connectivity,
     load_continuous_timeseries,
@@ -1139,7 +1138,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     cmd, target = args[0], Path(args[1])
     if cmd == "inspect":
-        print(json.dumps(inspect_path(target), indent=2, ensure_ascii=False))
+        from brainplot import BrainPlotError, inspect as bp_inspect
+
+        try:
+            report = bp_inspect(target)
+        except (FileNotFoundError, OSError, ValueError, BrainPlotError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps(report, indent=2, ensure_ascii=False))
         return 0
     try:
         spec = json.loads(target.read_text(encoding="utf8"))

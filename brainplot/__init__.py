@@ -39,15 +39,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ._namespace import deprecate_alias
-from ._style import (
-    SELECTABLE_STYLE_PRESETS,
-    VISUAL_TONES,
-    active_style_context,
-    format_panel_label as panel_label,
-    house_context,
-    set_style,
-    theme,
-)
+from ._tokens import SELECTABLE_STYLE_PRESETS, VISUAL_TONES
 
 if TYPE_CHECKING:
     from ._display import Display
@@ -72,10 +64,15 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset(
 )
 
 _LAZY_ATTRS: dict[str, tuple[str, str]] = {
+    "load": (".ingest", "load_analysis"),
     "Display": ("._display", "Display"),
     "_load_export_utils": ("._display", "_load_export_utils"),
     "AnalysisBundle": ("._readers.schema", "AnalysisBundle"),
-    "load": (".ingest", "load_analysis"),
+    "active_style_context": ("._style", "active_style_context"),
+    "panel_label": ("._style", "format_panel_label"),
+    "house_context": ("._style", "house_context"),
+    "set_style": ("._style", "set_style"),
+    "theme": ("._style", "theme"),
 }
 
 
@@ -191,6 +188,8 @@ def _encode(obj: Any) -> str:
 def _worker(operation: str, spec: Any = None, **options: Any) -> Any:
     if spec is not None and not isinstance(spec, (dict, str, os.PathLike)):
         raise BrainPlotError("spec must be a JSON path or a dict")
+    from ._style import active_style_context
+
     request = {
         "operation": operation,
         "spec": spec,
@@ -292,7 +291,7 @@ def _run_erp_windows(spec: Spec) -> list[dict[str, Any]]:
     return _worker("erp_windows", spec)
 
 
-def _wrap_display(ax_or_fig: Any, *, kind: str) -> Display:
+def _wrap_display(ax_or_fig: Any, *, kind: str) -> Any:
     from matplotlib.figure import Figure
 
     display_cls = _get_lazy("Display")
@@ -687,7 +686,10 @@ def export_figure(
 @_public
 def check_env() -> None:
     """Print Python and package versions, registered fonts, and missing optional requirements."""
-    _worker("check_env")
+    from ._check_env import main as run_check_env
+
+    if run_check_env():
+        raise BrainPlotError("environment check failed; see the messages above")
 
 
 # ---------- backward-compatible legacy flat aliases (emit DeprecationWarning) ----------
@@ -792,4 +794,4 @@ def __getattr__(name: str) -> Any:
 
 
 def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(__all__))
+    return sorted(set(globals()) | set(__all__) | set(_LAZY_SUBMODULES) | set(_LAZY_ATTRS))
