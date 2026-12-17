@@ -14,14 +14,35 @@ import os
 from pathlib import Path
 from typing import Any
 
-from ._render.microstate_comparison import (
-    build_demo_approach_data_from_eegbci,
-    qa_check_gfp_bounds,
-    qa_check_share_bounds,
-    qa_check_topomap_circularity,
-    render_microstate_approach_gfp,
-    render_microstate_approach_share,
-)
+
+def _render_microstate_approach_gfp(*args: Any, **kwargs: Any) -> Any:
+    from ._render.microstate_comparison import render_microstate_approach_gfp
+
+    return render_microstate_approach_gfp(*args, **kwargs)
+
+
+def _render_microstate_approach_share(*args: Any, **kwargs: Any) -> Any:
+    from ._render.microstate_comparison import render_microstate_approach_share
+
+    return render_microstate_approach_share(*args, **kwargs)
+
+
+def _qa_check_topomap_circularity(*args: Any, **kwargs: Any) -> Any:
+    from ._render.microstate_comparison import qa_check_topomap_circularity
+
+    return qa_check_topomap_circularity(*args, **kwargs)
+
+
+def _qa_check_gfp_bounds(*args: Any, **kwargs: Any) -> Any:
+    from ._render.microstate_comparison import qa_check_gfp_bounds
+
+    return qa_check_gfp_bounds(*args, **kwargs)
+
+
+def _qa_check_share_bounds(*args: Any, **kwargs: Any) -> Any:
+    from ._render.microstate_comparison import qa_check_share_bounds
+
+    return qa_check_share_bounds(*args, **kwargs)
 
 
 @dataclass(frozen=True)
@@ -333,16 +354,16 @@ def _register_builtin_plugins() -> None:
                 "segmentation",
                 "templates",
             ),
-            renderer=render_microstate_approach_gfp,
+            renderer=_render_microstate_approach_gfp,
             qa_checks=(
                 PluginQARule(
                     name="topomap_circularity",
-                    check=qa_check_topomap_circularity,
+                    check=_qa_check_topomap_circularity,
                     description="All scalp topomap axes maintain 1.000 circularity.",
                 ),
                 PluginQARule(
                     name="gfp_bounds",
-                    check=qa_check_gfp_bounds,
+                    check=_qa_check_gfp_bounds,
                     description="GEV in [0, 1] and spatial correlations r in [-1, 1].",
                 ),
             ),
@@ -383,16 +404,16 @@ def _register_builtin_plugins() -> None:
                 "footnote",
                 "templates",
             ),
-            renderer=render_microstate_approach_share,
+            renderer=_render_microstate_approach_share,
             qa_checks=(
                 PluginQARule(
                     name="topomap_circularity",
-                    check=qa_check_topomap_circularity,
+                    check=_qa_check_topomap_circularity,
                     description="All scalp topomap axes maintain 1.000 circularity.",
                 ),
                 PluginQARule(
                     name="share_bounds",
-                    check=qa_check_share_bounds,
+                    check=_qa_check_share_bounds,
                     description="Stacked state share values lie in [0, 1] and sum to 1.0.",
                 ),
             ),
@@ -410,7 +431,7 @@ __all__ = [
     "PlotPlugin",
     "PluginDataSpec",
     "PluginQARule",
-    "build_demo_approach_data_from_eegbci",
+    "build_demo_approach_data_from_eegbci",  # noqa: F822 (lazy PEP 562 export)
     "get_plugin",
     "list_plugins",
     "match_plugins",
@@ -419,3 +440,16 @@ __all__ = [
     "run_plugin_qa_checks",
     "unregister_plugin",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    if name == "build_demo_approach_data_from_eegbci":
+        from ._render.microstate_comparison import build_demo_approach_data_from_eegbci
+
+        globals()[name] = build_demo_approach_data_from_eegbci
+        return build_demo_approach_data_from_eegbci
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

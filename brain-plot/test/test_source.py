@@ -69,7 +69,10 @@ def test_pure_helpers():
     assert sp.pick_decim(512, 30) == 5
     from mne.viz._brain.colormap import calculate_lut
 
-    lut = calculate_lut(sp.threshold_cmap(), 1.0, 1.0, 2.0, 3.0, transparent=False)
+    cmap1 = sp.threshold_cmap()
+    cmap2 = sp.threshold_cmap()
+    assert cmap1 is cmap2, "threshold_cmap() should return the cached ListedColormap instance"
+    lut = calculate_lut(cmap1, 1.0, 1.0, 2.0, 3.0, transparent=False)
     assert lut[0, 3] == 0 and np.all(lut[1:, 3] > 0.99), lut[:3]
     base = {"data": ".", "conditions": {"a": "A"}}
     for bad in (
@@ -104,9 +107,98 @@ def test_source_layout_selfcheck():
     print("assertion (layout) passed: brain size, aspect ratio, and minimum text size self-check")
 
 
+def test_brain_renderer_pooling():
+    """Verify lazy per-hemisphere Brain pooling, deterministic close(), and standalone usage."""
+    from unittest.mock import patch
+
+    fake_src = [{"vertno": np.arange(5)}, {"vertno": np.arange(5)}]
+    created = []
+    blank_on_call = [None]
+    screenshot_calls = [0]
+
+    class FakeBrain:
+        def __init__(self, subject, hemi, surf, **kwargs):
+            self.subject = subject
+            self.hemi = hemi
+            self.surf = surf
+            self.kwargs = kwargs
+            self.views = []
+            self.add_calls = []
+            self.close_calls = 0
+            created.append(self)
+
+        def show_view(self, view):
+            self.views.append(view)
+
+        def add_data(self, values, **kwargs):
+            self.add_calls.append((np.asarray(values).copy(), kwargs))
+
+        def screenshot(self):
+            screenshot_calls[0] += 1
+            if blank_on_call[0] == screenshot_calls[0]:
+                return np.full((64, 64, 3), 255, dtype=np.uint8)
+            img = np.full((64, 64, 3), 255, dtype=np.uint8)
+            img[8:56, 8:56] = 128
+            return img
+
+        def close(self):
+            self.close_calls += 1
+
+    with patch.object(mne.viz, "Brain", FakeBrain):
+        # 1. __init__ must not allocate any Brain scene; multi-window x multi-condition uses <= 2 scenes
+        renderer = sp.BrainRenderer("/tmp/fake_subjects", fake_src)
+        assert created == [], f"__init__ allocated scenes eagerly: {created}"
+
+        with renderer:
+            for w in range(4):
+                for c in range(2):
+                    renderer.render("lh", np.full(5, float(w + c)), 0.1, 0.5, 1.0, row=f"c{c}", col=f"w{w}")
+                    renderer.render("rh", np.full(5, float(w + c)), 0.1, 0.5, 1.0, row=f"c{c}", col=f"w{w}")
+
+        assert len(created) == 2, f"expected 2 pooled scenes, got {len(created)}"
+        assert {b.hemi for b in created} == {"lh", "rh"}
+        for b in created:
+            assert b.views == ["lateral"], f"show_view('lateral') should run once per scene, got {b.views}"
+            assert len(b.add_calls) == 8, f"expected 8 add_data calls per hemi, got {len(b.add_calls)}"
+            assert all(kw["colormap"] is sp.threshold_cmap() for _, kw in b.add_calls)
+            assert b.close_calls == 1, f"expected exactly 1 close(), got {b.close_calls}"
+
+        # Idempotent close()
+        renderer.close()
+        assert all(b.close_calls == 1 for b in created), "close() must be idempotent"
+
+        # 2. SystemExit from blank screenshot still closes every created scene deterministically
+        created.clear()
+        screenshot_calls[0] = 0
+        blank_on_call[0] = 2
+        try:
+            with sp.BrainRenderer("/tmp/fake_subjects", fake_src) as r_err:
+                r_err.render("lh", np.ones(5), 0.1, 0.5, 1.0)
+                r_err.render("rh", np.ones(5), 0.1, 0.5, 1.0)
+            raise AssertionError("blank screenshot did not raise SystemExit")
+        except SystemExit as e:
+            assert "blank brain image" in str(e), e
+        assert len(created) == 2 and all(b.close_calls == 1 for b in created), (
+            f"scenes not closed on SystemExit: {[b.close_calls for b in created]}"
+        )
+
+        # 3. Standalone usage without `with` still works and cleans up on close() / __del__
+        created.clear()
+        blank_on_call[0] = None
+        standalone = sp.BrainRenderer("/tmp/fake_subjects", fake_src)
+        img = standalone.render("lh", np.ones(5), 0.1, 0.5, 1.0)
+        assert img.shape == (48, 48, 3)
+        assert len(created) == 1 and created[0].close_calls == 0
+        del standalone
+        assert created[0].close_calls == 1, "__del__ fallback did not close standalone scene"
+
+    print("assertion (pooling unit) passed: lazy <=2 scenes, idempotent close, SystemExit cleanup, standalone fallback")
+
+
 def main():
     test_source_layout_selfcheck()
     test_pure_helpers()
+    test_brain_renderer_pooling()
     print("Setting up coarse fsaverage source space (oct4)...")
     src = mne.setup_source_space(
         "fsaverage", spacing="oct4", subjects_dir=SUBJECTS_DIR, add_dist=False, verbose="error"
@@ -230,6 +322,31 @@ def main():
         assert c_lh > c_rh, f"hemisphere check failed: lh={c_lh}, rh={c_rh}"
         print(f"assertion (a) passed: hemisphere check (lh={c_lh} > rh={c_rh})")
 
+        # (a2) pixel parity: pooled multi-window renders match single-use baseline renders
+        t_mask_2 = (times_ms >= 350) & (times_ms <= 450)
+        val_2 = grand_avg[0][:, t_mask_2].mean(axis=-1)
+        fmin_2 = float(np.percentile(val_2, 90.0))
+        fmax_2 = float(np.percentile(val_2, 99.5))
+        fmid_2 = (fmin_2 + fmax_2) / 2.0
+        with sp.BrainRenderer(SUBJECTS_DIR, src) as pooled_r:
+            p_lh1 = pooled_r.render("lh", val[: len(lh_v)], fmin, fmid, fmax)
+            p_rh1 = pooled_r.render("rh", val[len(lh_v) :], fmin, fmid, fmax)
+            p_lh2 = pooled_r.render("lh", val_2[: len(lh_v)], fmin_2, fmid_2, fmax_2)
+            p_rh2 = pooled_r.render("rh", val_2[len(lh_v) :], fmin_2, fmid_2, fmax_2)
+        with sp.BrainRenderer(SUBJECTS_DIR, src) as fresh_r:
+            f_lh2 = fresh_r.render("lh", val_2[: len(lh_v)], fmin_2, fmid_2, fmax_2)
+            f_rh2 = fresh_r.render("rh", val_2[len(lh_v) :], fmin_2, fmid_2, fmax_2)
+        for label_p, a_img, b_img in (
+            ("w1-lh", p_lh1, img_lh),
+            ("w1-rh", p_rh1, img_rh),
+            ("w2-lh", p_lh2, f_lh2),
+            ("w2-rh", p_rh2, f_rh2),
+        ):
+            assert a_img.shape == b_img.shape, f"shape mismatch for {label_p}: {a_img.shape} vs {b_img.shape}"
+            max_diff = int(np.max(np.abs(a_img.astype(int) - b_img.astype(int))))
+            assert max_diff <= 1, f"pooled render diverged from single-use baseline for {label_p}: max_diff={max_diff}"
+        print("assertion (a2) passed: pooled multi-window renders match single-use baseline pixels")
+
         # (e) rank-deficient subject must not get dSPM max > 3x full rank
         max_full = float(grand_avg.max())
         data_dir_def = Path(tmp_dir) / "data_def"
@@ -272,8 +389,19 @@ def main():
             ],
         )
 
-        orig_screenshot = mne.viz.Brain.screenshot
+        orig_brain_cls = mne.viz.Brain
+        orig_screenshot = orig_brain_cls.screenshot
+        orig_close = orig_brain_cls.close
         call_count = [0]
+        brain_events = {"created": 0, "closed": 0}
+
+        def spy_brain(*args, **kwargs):
+            brain_events["created"] += 1
+            return orig_brain_cls(*args, **kwargs)
+
+        def spy_close(self, *args, **kwargs):
+            brain_events["closed"] += 1
+            return orig_close(self, *args, **kwargs)
 
         def bad_screenshot(self, *args, **kwargs):
             call_count[0] += 1
@@ -281,22 +409,33 @@ def main():
                 return np.full((800, 800, 3), 255, dtype=np.uint8)
             return orig_screenshot(self, *args, **kwargs)
 
-        mne.viz.Brain.screenshot = bad_screenshot
+        orig_brain_cls.screenshot = bad_screenshot
+        orig_brain_cls.close = spy_close
+        mne.viz.Brain = spy_brain
         try:
             sp.plot(spec_3x2, subjects_dir=SUBJECTS_DIR, src=src, bem=bem, fwd=fwd)
             raise AssertionError("blank screenshot was not caught by render_check")
         except SystemExit as e:
             assert "blank brain image" in str(e), f"unexpected exit message: {e}"
-            print("assertion (f1) passed: monkeypatched white screenshot caught by render_check")
+            assert 1 <= brain_events["created"] <= 2, brain_events
+            assert brain_events["closed"] == brain_events["created"], brain_events
+            print("assertion (f1) passed: monkeypatched white screenshot caught and pooled scenes closed on SystemExit")
         finally:
-            mne.viz.Brain.screenshot = orig_screenshot
+            orig_brain_cls.screenshot = orig_screenshot
 
-        out_3x2 = sp.plot(spec_3x2, subjects_dir=SUBJECTS_DIR, src=src, bem=bem, fwd=fwd)[0]
+        brain_events["created"] = 0
+        brain_events["closed"] = 0
+        try:
+            out_3x2 = sp.plot(spec_3x2, subjects_dir=SUBJECTS_DIR, src=src, bem=bem, fwd=fwd)[0]
+        finally:
+            orig_brain_cls.close = orig_close
+            mne.viz.Brain = orig_brain_cls
+        assert brain_events["created"] == 2 and brain_events["closed"] == 2, brain_events
         run_3x2 = json.loads(Path(f"{out_3x2}_run.json").read_text(encoding="utf8"))
         assert run_3x2["render_check"] == "ok"
         assert run_3x2["layout_issues"] == []
         assert Path(f"{out_3x2}.png").exists()
-        print("assertion (f2) passed: 3 rows x 2 cols figure passed render_check: ok")
+        print("assertion (f2) passed: 3 rows x 2 cols figure passed render_check: ok with 2 pooled scenes")
 
         # (g) 250 Hz input, epoch to 1.5 s: real sfreq kept, no crop, peak latency right
         data_dir_250 = Path(tmp_dir) / "data_250"

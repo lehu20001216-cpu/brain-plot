@@ -22,6 +22,7 @@ HARD_GATE_CHECKS: frozenset[str] = frozenset(
         "text_overlap",
         "text_contrast",
         "topomap_circularity",
+        "empty_data_panel",
         "missing_legend",
         "missing_colorbar",
         "physical_png_size",
@@ -220,6 +221,211 @@ def _axis_has_scalar_mappable(ax) -> bool:
     return False
 
 
+def _is_reference_transform(artist, ax) -> bool:
+    """Return True if artist uses an axis-span/axes-fraction transform (e.g. axvline/axhline/axvspan)."""
+    tr = artist.get_transform()
+    return tr == ax.get_xaxis_transform() or tr == ax.get_yaxis_transform() or tr == ax.transAxes
+
+
+def _artist_effective_alpha(artist) -> float:
+    """Return effective opacity of a Matplotlib artist (0.0 if invisible or alpha <= 0.01)."""
+    if not artist.get_visible():
+        return 0.0
+    a = artist.get_alpha()
+    if a is not None:
+        try:
+            a_val = float(a)
+        except (TypeError, ValueError):
+            a_val = 1.0
+        if not np.isfinite(a_val) or a_val <= 0.01:
+            return 0.0
+        return a_val
+    return 1.0
+
+
+def _array_has_finite_values(arr) -> bool:
+    """Return True if array/masked-array contains at least one finite unmasked value."""
+    if arr is None:
+        return False
+    if np.ma.isMaskedArray(arr):
+        vals = np.asarray(arr.compressed())
+    else:
+        vals = np.asarray(arr)
+    if vals.size == 0:
+        return False
+    if np.issubdtype(vals.dtype, np.floating) or np.issubdtype(vals.dtype, np.complexfloating):
+        return bool(np.isfinite(vals).any())
+    return True
+
+
+def _inspect_axis_data_content(ax, renderer, rgba_buf: np.ndarray | None) -> tuple[bool, int, int, str | None]:
+    """Inspect a visible non-colorbar axis for plotted finite data and visible rendered content.
+
+    Returns ``(is_data_panel, total_data_artists, finite_data_artists, failure_reason)``.
+    """
+    total_artists = 0
+    finite_artists = 0
+
+    for line in ax.lines:
+        if not line.get_visible() or _is_reference_transform(line, ax):
+            continue
+        total_artists += 1
+        if _artist_effective_alpha(line) <= 0.01:
+            continue
+        try:
+            xy = np.asarray(line.get_xydata(), dtype=float)
+        except (TypeError, ValueError):
+            xy = np.empty((0, 2), dtype=float)
+        if xy.ndim == 2 and xy.shape[0] > 0 and xy.shape[1] >= 2:
+            n_fin = int((np.isfinite(xy[:, 0]) & np.isfinite(xy[:, 1])).sum())
+            marker = str(line.get_marker() or "None")
+            if n_fin >= 2 or (n_fin == 1 and marker not in ("None", "", " ")):
+                finite_artists += 1
+
+    for im in ax.images:
+        if not im.get_visible():
+            continue
+        total_artists += 1
+        if _artist_effective_alpha(im) <= 0.01:
+            continue
+        if _array_has_finite_values(im.get_array()):
+            finite_artists += 1
+
+    for coll in ax.collections:
+        if not coll.get_visible() or _is_reference_transform(coll, ax):
+            continue
+        total_artists += 1
+        if _artist_effective_alpha(coll) <= 0.01:
+            continue
+        arr = coll.get_array()
+        if arr is not None and not _array_has_finite_values(arr):
+            continue
+        if isinstance(coll, mcollections.PathCollection):
+            try:
+                offsets = np.asarray(coll.get_offsets(), dtype=float)
+            except (TypeError, ValueError):
+                offsets = np.empty((0, 2), dtype=float)
+            if offsets.ndim == 2 and offsets.shape[0] > 0 and offsets.shape[1] >= 2:
+                if (np.isfinite(offsets[:, 0]) & np.isfinite(offsets[:, 1])).any():
+                    finite_artists += 1
+            continue
+        if isinstance(coll, mcollections.QuadMesh):
+            if arr is not None and _array_has_finite_values(arr):
+                finite_artists += 1
+            continue
+        paths = coll.get_paths()
+        if any(len(p.vertices) >= 2 and np.isfinite(p.vertices).all(axis=1).any() for p in paths):
+            finite_artists += 1
+
+    for patch in ax.patches:
+        if patch is ax.patch or not patch.get_visible() or _is_reference_transform(patch, ax):
+            continue
+        total_artists += 1
+        if _artist_effective_alpha(patch) <= 0.01:
+            continue
+        if hasattr(patch, "get_width") and hasattr(patch, "get_height"):
+            try:
+                w_val = float(patch.get_width())
+                h_val = float(patch.get_height())
+                x_val = float(patch.get_x())
+                y_val = float(patch.get_y())
+            except (TypeError, ValueError):
+                continue
+            if (
+                np.isfinite(w_val)
+                and np.isfinite(h_val)
+                and np.isfinite(x_val)
+                and np.isfinite(y_val)
+                and (abs(w_val) > 0.0 or abs(h_val) > 0.0)
+            ):
+                finite_artists += 1
+        else:
+            verts = np.asarray(patch.get_path().vertices, dtype=float)
+            if verts.ndim == 2 and verts.shape[0] >= 2 and np.isfinite(verts).all():
+                finite_artists += 1
+
+    is_data_panel = bool(ax.axison or getattr(ax, "_brainplot_is_topomap", False) or total_artists > 0)
+    if not is_data_panel:
+        return False, total_artists, finite_artists, None
+
+    if finite_artists == 0:
+        reason = "no_data_artists" if total_artists == 0 else "all_non_finite_or_invisible_artists"
+        return True, total_artists, finite_artists, reason
+
+    # Raster interior check: catch invisible (e.g. white-on-white), out-of-range, or constant-fill renders.
+    if rgba_buf is not None and rgba_buf.ndim == 3 and rgba_buf.shape[0] > 10 and rgba_buf.shape[1] > 10:
+        h_px, w_px = rgba_buf.shape[:2]
+        bb = ax.get_window_extent(renderer=renderer)
+        x0 = max(0, min(w_px, int(np.ceil(bb.x0)) + 2))
+        x1 = max(0, min(w_px, int(np.floor(bb.x1)) - 2))
+        y_top = max(0, min(h_px, h_px - int(np.floor(bb.y1)) + 2))
+        y_bot = max(0, min(h_px, h_px - int(np.ceil(bb.y0)) - 2))
+        if (x1 - x0) >= 8 and (y_bot - y_top) >= 8:
+            interior = rgba_buf[y_top:y_bot, x0:x1, :]
+            if interior.size > 0 and bool(np.all(interior == interior[0, 0])):
+                return True, total_artists, finite_artists, "zero_visual_content_in_axes"
+
+    return True, total_artists, finite_artists, None
+
+
+def _visible_legend_texts(leg) -> list[str]:
+    if leg is None or not leg.get_visible():
+        return []
+    return [t.get_text().strip() for t in leg.get_texts() if t.get_visible() and (t.get_text() or "").strip()]
+
+
+def _legend_covers_labels(required_labels: list[str], legend_labels: set[str]) -> bool:
+    if not legend_labels:
+        return False
+    lowered_leg = [s.lower() for s in legend_labels]
+    for req in required_labels:
+        r = req.strip().lower()
+        if not r:
+            continue
+        if not any(r == lg or r in lg or lg in r for lg in lowered_leg):
+            return False
+    return True
+
+
+def _distinct_colored_data_curves(ax, bg_hex: str) -> int:
+    """Count distinct non-neutral colored multi-point data curves on an axis (excluding butterfly plots)."""
+    if getattr(ax, "_brainplot_is_topomap", False):
+        return 0
+    bg_rgb = mcolors.to_rgb(bg_hex)
+    data_lines = [
+        line
+        for line in ax.lines
+        if line.get_visible() and not _is_reference_transform(line, ax) and _artist_effective_alpha(line) > 0.01
+    ]
+    # Butterfly / dense spaghetti plots (> 12 traces) are not expected to carry per-trace legends.
+    if len(data_lines) < 2 or len(data_lines) > 12:
+        return 0
+    colors: set[str] = set()
+    for line in data_lines:
+        try:
+            xy = np.asarray(line.get_xydata(), dtype=float)
+        except (TypeError, ValueError):
+            continue
+        if xy.ndim != 2 or xy.shape[0] < 3:
+            continue
+        if int((np.isfinite(xy[:, 0]) & np.isfinite(xy[:, 1])).sum()) < 3:
+            continue
+        try:
+            rgba = mcolors.to_rgba(line.get_color())
+        except (TypeError, ValueError):
+            continue
+        if rgba[3] < 0.05:
+            continue
+        rgb = rgba[:3] if rgba[3] >= 0.3 else _blend_rgb(rgba, bg_rgb)
+        # Skip near-neutral/grayscale reference traces and background-matching lines
+        chroma = max(rgb) - min(rgb)
+        hx = mcolors.to_hex(rgb).lower()
+        if chroma < 0.08 or hx == bg_hex.lower():
+            continue
+        colors.add(hx)
+    return len(colors)
+
+
 def _extract_panel_series_palettes(
     fig, cbar_ids: set[int], bg_hex: str, ax_index_map: dict[int, str]
 ) -> list[tuple[str, list[str], bool]]:
@@ -313,6 +519,14 @@ def evaluate_figure(
     renderer = fig.canvas.get_renderer()
     fig_box = mtransforms.Bbox.from_bounds(0, 0, fig.get_figwidth() * fig.dpi, fig.get_figheight() * fig.dpi)
     ax_index_map = {id(ax): i for i, ax in enumerate(fig.axes)}
+    cbar_ids = _colorbar_axis_ids(fig)
+    rgba_buf = None
+    buf_fn = getattr(fig.canvas, "buffer_rgba", None) or getattr(renderer, "buffer_rgba", None)
+    if callable(buf_fn):
+        try:
+            rgba_buf = np.asarray(buf_fn())
+        except (AttributeError, RuntimeError, ValueError):
+            rgba_buf = None
     checks: list[QACheck] = []
 
     # 1. Canvas clipping & text overlap across ALL axes (including manual-mm inset/topo axes)
@@ -547,36 +761,134 @@ def evaluate_figure(
                 )
             )
 
-    # 1d. Required legend check when multiple labeled series are drawn without any visible legend
-    has_any_visible_legend = any(leg.get_visible() for leg in getattr(fig, "legends", [])) or any(
-        ax.get_visible() and ax.get_legend() is not None and ax.get_legend().get_visible() for ax in fig.axes
-    )
+    # 1c-2. Blank / empty / all-NaN data-panel check (hard gate)
+    visible_non_cbar_axes = [ax for ax in fig.axes if ax.get_visible() and id(ax) not in cbar_ids]
+    data_panel_axes = []
+    empty_data_diags: list[dict] = []
+    if not visible_non_cbar_axes:
+        empty_data_diags.append({"panel_id": "figure", "reason": "no_visible_axes"})
+    else:
+        for ax in visible_non_cbar_axes:
+            is_dp, n_tot, n_fin, reason = _inspect_axis_data_content(ax, renderer, rgba_buf)
+            if is_dp:
+                data_panel_axes.append(ax)
+                if reason is not None:
+                    empty_data_diags.append(
+                        {
+                            "panel_id": _panel_id_for_axis(ax, ax_index_map),
+                            "reason": reason,
+                            "total_data_artists": n_tot,
+                            "finite_data_artists": n_fin,
+                        }
+                    )
+        if not data_panel_axes:
+            empty_data_diags.append({"panel_id": "figure", "reason": "no_data_panels"})
+
+    if empty_data_diags:
+        checks.append(
+            QACheck(
+                check_id="empty_data_panel",
+                panel_id=empty_data_diags[0]["panel_id"]
+                if len({d["panel_id"] for d in empty_data_diags}) == 1
+                else "figure",
+                severity="FAIL",
+                observed=f"{len(empty_data_diags)} blank/empty/non-finite data panel(s): {[d['panel_id'] + ':' + d['reason'] for d in empty_data_diags[:3]]}",
+                expected="every data panel contains finite, visible plotted data",
+                fix="ensure input arrays contain finite values and data artists render visibly inside axis limits",
+                status="needs_fix",
+                diagnostics=empty_data_diags[:12],
+            )
+        )
+    else:
+        checks.append(
+            QACheck(
+                check_id="empty_data_panel",
+                panel_id="figure",
+                severity="PASS",
+                observed=f"{len(data_panel_axes)} data panel(s) contain finite visible data",
+                expected="every data panel contains finite, visible plotted data",
+                fix="none",
+                status="ok",
+            )
+        )
+
+    # 1d. Required legend check across single-panel, multi-panel, and multi-condition figures
+    fig_legend_labels: set[str] = set()
+    for leg in getattr(fig, "legends", []):
+        fig_legend_labels.update(_visible_legend_texts(leg))
+    ax_legend_labels: dict[int, list[str]] = {}
+    for ax in fig.axes:
+        if ax.get_visible():
+            entries = _visible_legend_texts(ax.get_legend())
+            if entries:
+                ax_legend_labels[id(ax)] = entries
+    all_visible_legend_labels: set[str] = set(fig_legend_labels)
+    for entries in ax_legend_labels.values():
+        all_visible_legend_labels.update(entries)
+    has_any_visible_legend = len(all_visible_legend_labels) > 0
+
+    bg_hex_for_leg = mcolors.to_hex(_canvas_base_rgb(fig, spec))
+    visible_text_set = {snippet.strip().lower() for snippet, *_ in boxes if snippet.strip()}
     missing_leg_panels: list[dict] = []
-    if not has_any_visible_legend:
-        for ax in fig.axes:
-            if not ax.get_visible():
-                continue
-            _handles, labels = ax.get_legend_handles_labels()
-            clean_labels = [lbl for lbl in labels if lbl and not str(lbl).startswith("_")]
-            if len(dict.fromkeys(clean_labels)) >= 2:
+    for ax in visible_non_cbar_axes:
+        _handles, labels = ax.get_legend_handles_labels()
+        clean_labels = list(dict.fromkeys(lbl for lbl in labels if lbl and not str(lbl).startswith("_")))
+        if len(clean_labels) >= 2:
+            own_entries = ax_legend_labels.get(id(ax), [])
+            own_ok = len(own_entries) >= 2 and (
+                len(own_entries) >= len(clean_labels) or _legend_covers_labels(clean_labels, set(own_entries))
+            )
+            shared_ok = _legend_covers_labels(clean_labels, all_visible_legend_labels)
+            inline_labels = [
+                str(s).strip() for s in getattr(ax, "_brainplot_inline_legend_labels", ()) if str(s).strip()
+            ]
+            inline_ok = (
+                len(inline_labels) >= len(clean_labels)
+                and all(lbl.lower() in visible_text_set for lbl in inline_labels)
+                and _legend_covers_labels(clean_labels, set(inline_labels))
+            )
+            if not own_ok and not shared_ok and not inline_ok:
                 missing_leg_panels.append(
                     {
                         "panel_id": _panel_id_for_axis(ax, ax_index_map),
-                        "n_labeled_series": len(dict.fromkeys(clean_labels)),
-                        "labels": list(dict.fromkeys(clean_labels))[:6],
+                        "reason": "unexplained_labeled_series",
+                        "n_labeled_series": len(clean_labels),
+                        "labels": clean_labels[:6],
                     }
                 )
+        elif len(data_panel_axes) >= 2 and not has_any_visible_legend:
+            n_colored = _distinct_colored_data_curves(ax, bg_hex_for_leg)
+            if n_colored >= 2:
+                missing_leg_panels.append(
+                    {
+                        "panel_id": _panel_id_for_axis(ax, ax_index_map),
+                        "reason": "unlabeled_multi_series_in_multipanel",
+                        "n_distinct_colored_curves": n_colored,
+                    }
+                )
+
+    spec_conds = spec.get("conditions")
+    if isinstance(spec_conds, (dict, list, tuple)) and len(spec_conds) >= 2 and not has_any_visible_legend:
+        if not any(d.get("panel_id") == "figure" for d in missing_leg_panels):
+            missing_leg_panels.append(
+                {
+                    "panel_id": "figure",
+                    "reason": "multi_condition_spec_missing_legend",
+                    "n_conditions": len(spec_conds),
+                }
+            )
+
     if missing_leg_panels:
         checks.append(
             QACheck(
                 check_id="missing_legend",
                 panel_id=missing_leg_panels[0]["panel_id"] if len(missing_leg_panels) == 1 else "figure",
                 severity="FAIL",
-                observed=f"{len(missing_leg_panels)} multi-series panel(s) without visible legend",
-                expected="visible legend when >= 2 labeled series are plotted",
-                fix="add ax.legend() or fig.legend() for plotted series",
+                observed=f"{len(missing_leg_panels)} multi-series/multi-condition panel(s) without covering legend",
+                expected="visible non-empty legend covering multi-series/multi-condition plots",
+                fix="add ax.legend() or fig.legend() covering all plotted conditions/series",
                 status="needs_fix",
-                diagnostics=missing_leg_panels,
+                diagnostics=missing_leg_panels[:12],
             )
         )
     else:
@@ -585,15 +897,14 @@ def evaluate_figure(
                 check_id="missing_legend",
                 panel_id="figure",
                 severity="PASS",
-                observed="all multi-series panels have legends (or single-series)",
-                expected="visible legend when >= 2 labeled series are plotted",
+                observed="all multi-series panels have covering legends (or single-series)",
+                expected="visible non-empty legend covering multi-series/multi-condition plots",
                 fix="none",
                 status="ok",
             )
         )
 
     # 1e. Required colorbar check for scalar-mappable axes (QuadMesh, 2D AxesImage, ContourSet)
-    cbar_ids = _colorbar_axis_ids(fig)
     all_fig_axes = list(fig.axes)
     for ax in list(fig.axes):
         all_fig_axes.extend(getattr(ax, "child_axes", ()))
@@ -634,13 +945,6 @@ def evaluate_figure(
         )
 
     # 1f. Text-vs-background WCAG contrast check (hard gate < 3.0)
-    rgba_buf = None
-    buf_fn = getattr(fig.canvas, "buffer_rgba", None) or getattr(renderer, "buffer_rgba", None)
-    if callable(buf_fn):
-        try:
-            rgba_buf = np.asarray(buf_fn())
-        except (AttributeError, RuntimeError, ValueError):
-            rgba_buf = None
     low_contrast_texts: list[dict] = []
     for snippet, bb, t, owner, pid, role in boxes:
         try:
