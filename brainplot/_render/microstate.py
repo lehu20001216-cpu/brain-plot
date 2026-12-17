@@ -4,7 +4,6 @@ import numpy as np
 
 from .._inputs import scale_eeg, seconds
 from .._house import (
-    BUTTERFLY_COLOR,
     BUTTERFLY_GFP,
     BUTTERFLY_TRACE,
     BUTTERFLY_TRACE_LEGACY,
@@ -14,6 +13,7 @@ from .._house import (
     MICROSTATE_TRACE,
     MS_LANCET,
     STYLE,
+    resolve_butterfly_colors,
 )
 from ._axes import apply_style, check_time_unit, house_font, new_ax, time_axis
 from .waveform import _array_channels, _pick_instance
@@ -126,17 +126,15 @@ def plot_butterfly(
     active = apply_style(ax, style, mode="microstate")
     is_legacy = active.name == "legacy"
     house = active.name in ("brain-paper", "nature", "cell", "legacy")
+    trace_col, gfp_col = resolve_butterfly_colors(active)
     if is_legacy:
-        trace_col = MICROSTATE_TRACE if active.colors == tuple(LANCET) else active.colors[0]
         draw_butterfly(ax, t, amplitude, color=trace_col, **BUTTERFLY_TRACE_LEGACY)
         if show_gfp:
-            draw_gfp(ax, t, amplitude.std(axis=0), color=trace_col, **BUTTERFLY_GFP)
+            draw_gfp(ax, t, amplitude.std(axis=0), color=gfp_col, **BUTTERFLY_GFP)
         amp = float(np.abs(amplitude).max()) * 1.08
         if amp:
             ax.set_ylim(-amp, amp)
     else:
-        trace_col = BUTTERFLY_COLOR if (house and active.colors == tuple(LANCET)) else active.colors[0]
-        gfp_col = MICROSTATE_TRACE if (house and active.colors == tuple(LANCET)) else active.ink
         draw_butterfly(
             ax,
             t,

@@ -514,3 +514,212 @@ def test_preset_style_shim_delegates_cleanly_to_style():
     assert _preset_style.contrast_ratio is _style.contrast_ratio
     assert _preset_style.audit_palette is _style.audit_palette
     assert _preset_style.panel_label is _style.panel_label
+
+
+# ---------------------------------------------------------------------------
+# 9. Round-1 blind review regression tests
+# ---------------------------------------------------------------------------
+
+
+def test_nested_dark_ppt_overrides_do_not_leak_into_house_or_light_ppt():
+    set_style("brain-paper")
+    with ppt_context(dark=True, facecolor="#0B1120", text_color="#F8FAFC", linewidth=2.2) as dark_st:
+        assert dark_st.facecolor == "#0B1120"
+        assert dark_st.ink == "#F8FAFC"
+        assert active_style_context()["overrides"]["facecolor"] == "#0B1120"
+        assert active_style_context()["overrides"]["text_color"] == "#F8FAFC"
+
+        # Nested light PPT must clear outer dark local overrides cleanly
+        with ppt_context(dark=False) as light_st:
+            assert light_st.ppt_theme == "light"
+            assert light_st.facecolor == "#FFFFFF"
+            assert light_st.ink != "#F8FAFC"
+            assert "overrides" not in active_style_context()
+            inherited_light = resolve_active_style("nature")
+            assert inherited_light.facecolor == "#FFFFFF"
+            assert inherited_light.ink != "#F8FAFC"
+
+        # Nested house_context() without explicit style must also clear outer dark local overrides
+        with house_context() as house_st:
+            assert house_st.ppt_theme is None
+            assert house_st.facecolor == "#FFFFFF"
+            assert house_st.ink != "#F8FAFC"
+            assert "overrides" not in active_style_context()
+            inherited_house = resolve_active_style("nature")
+            assert inherited_house.facecolor == "#FFFFFF"
+            assert inherited_house.ink != "#F8FAFC"
+
+        # Outer dark overrides are cleanly restored after nested exits
+        assert active_style_context()["overrides"]["facecolor"] == "#0B1120"
+        assert active_style_context()["overrides"]["text_color"] == "#F8FAFC"
+
+
+def test_multi_figure_qa_failure_and_isolated_cli_qa_fail(tmp_path, capsys):
+    worker_mod = _load_worker_module()
+    pass_qa = {"overall": "PASS", "fail_count": 0, "warn_count": 0, "checks": []}
+    fail_qa = {
+        "overall": "FAIL",
+        "fail_count": 1,
+        "warn_count": 0,
+        "checks": [
+            {
+                "check_id": "canvas_clip",
+                "panel_id": "panel_b",
+                "severity": "FAIL",
+                "observed": "label clipped outside canvas",
+            }
+        ],
+    }
+
+    fig1 = tmp_path / "fig1.png"
+    fig2 = tmp_path / "fig2.png"
+    fig1.write_bytes(b"png1")
+    fig2.write_bytes(b"png2")
+    (tmp_path / "fig1_run.json").write_text(json.dumps({"qa": pass_qa}), encoding="utf-8")
+    (tmp_path / "fig2_run.json").write_text(json.dumps({"qa": fail_qa}), encoding="utf-8")
+
+    # fig1 is PASS and fig2 is FAIL: _extract_qa_failure must NOT break on fig1
+    err = worker_mod._extract_qa_failure(None, [fig1, fig2])
+    assert err is not None
+    assert "QA FAIL" in err
+    assert "fig2" in err
+    assert "canvas_clip" in err
+
+    # Also verify --isolated CLI returns non-zero exit code when isolated worker reports QA FAIL
+    csv_path = tmp_path / "isolated_clip.csv"
+    csv_path.write_text("time_ms,condition,value\n0,A,1.0\n100,A,2.0\n0,B,0.5\n100,B,1.5\n", encoding="utf-8")
+    spec = {
+        "out_dir": str(tmp_path / "out_isolated_fail"),
+        "name": "isolated_qa_fail_fig",
+        "width_mm": 26,
+        "height_mm": 60,
+        "layout": {"cols": 1},
+        "datasets": {"d": {"path": str(csv_path)}},
+        "panels": [
+            {
+                "type": "erp_table",
+                "dataset": "d",
+                "x": "time_ms",
+                "y": "value",
+                "hue": "condition",
+                "title": "Very Long Panel Title That Clips Outside 26mm Canvas",
+            }
+        ],
+    }
+    spec_path = tmp_path / "isolated_fail_spec.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+    # Narrow 26mm canvas triggers real canvas_clip/text_overlap QA FAIL inside the isolated worker subprocess
+    rc = cli_main(["--isolated", "compose", str(spec_path)])
+    cap = capsys.readouterr()
+    assert rc != 0
+    assert "QA FAIL" in cap.err
+
+
+def test_custom_sequence_palette_round_trips_through_context_and_worker(tmp_path):
+    worker_mod = _load_worker_module()
+    dist_csv = tmp_path / "pal_dist.csv"
+    dist_csv.write_text(
+        "subject,condition,value\nS1,A,1.0\nS2,A,1.5\nS3,A,1.2\nS1,B,2.0\nS2,B,2.4\nS3,B,2.1\n",
+        encoding="utf-8",
+    )
+
+    custom_pal = ["#FF0000", "#00FF00"]
+    set_style("brain-paper")
+    with theme("brain-paper", mode="fidelity", palette=custom_pal):
+        ctx = active_style_context()
+        assert ctx["palette"] == custom_pal
+        # Must be JSON-serializable for subprocess worker IPC
+        assert json.loads(json.dumps(ctx))["palette"] == custom_pal
+
+    observed_colors: list[tuple[str, ...]] = []
+    observed_palettes: list[object] = []
+    from brainplot._spec import distribution as dist_mod
+
+    orig_plot_dist = dist_mod.plot_distribution
+
+    def _spy_dist(spec, **options):
+        observed_colors.append(resolve_active_style("brain-paper").colors)
+        observed_palettes.append(active_style_context()["palette"])
+        return orig_plot_dist(spec, **options)
+
+    with patch.object(dist_mod, "plot_distribution", _spy_dist):
+        worker_mod._do(
+            {
+                "operation": "distribution",
+                "spec": {
+                    "data": str(dist_csv),
+                    "kind": "ecdf",
+                    "value": "value",
+                    "group": "condition",
+                    "out": str(tmp_path / "pal_out" / "ecdf"),
+                },
+                "style_context": ctx,
+            }
+        )
+
+    assert observed_colors == [("#FF0000", "#00FF00")]
+    assert observed_palettes == [custom_pal]
+
+
+def test_render_axes_honors_active_facecolor_spines_and_butterfly_colors():
+    from brainplot._render import _axes as render_axes
+    from brainplot._render import microstate as render_microstate
+
+    set_style("brain-paper")
+    with theme(
+        "brain-paper",
+        mode="fidelity",
+        facecolor="#0F172A",
+        axes_facecolor="#1E293B",
+        spines=("left", "bottom", "top"),
+    ):
+        fig, ax = plt.subplots(figsize=(3.0, 2.0), dpi=100)
+        try:
+            render_axes.apply_style(ax, style="nature")
+            assert matplotlib.colors.to_hex(ax.get_facecolor()).upper() == "#1E293B"
+            assert ax.spines["left"].get_visible() is True
+            assert ax.spines["bottom"].get_visible() is True
+            assert ax.spines["top"].get_visible() is True
+            assert ax.spines["right"].get_visible() is False
+        finally:
+            plt.close(fig)
+
+    # Butterfly on default brain-paper uses _house.resolve_butterfly_colors (neutral charcoal, not default blue)
+    times = np.linspace(-0.1, 0.3, 41)
+    amp = np.vstack([np.sin(2 * np.pi * times), np.cos(2 * np.pi * times)])
+    ax_bf = render_microstate.plot_butterfly(amp, times=times, unit="uV", show_gfp=True)
+    try:
+        expected_trace, expected_gfp = _house.resolve_butterfly_colors("brain-paper")
+        line_colors = [matplotlib.colors.to_hex(ln.get_color()).upper() for ln in ax_bf.get_lines()]
+        assert line_colors[0] == expected_trace.upper()
+        assert line_colors[0] != "#0072B2"
+        assert line_colors[-1] == expected_gfp.upper()
+    finally:
+        plt.close(ax_bf.figure)
+
+    # Butterfly inside dark PPT context also uses resolve_butterfly_colors
+    with ppt_context(dark=True):
+        ax_dark = render_microstate.plot_butterfly(amp, times=times, unit="uV", show_gfp=True)
+        try:
+            expected_trace, expected_gfp = _house.resolve_butterfly_colors()
+            line_colors = [matplotlib.colors.to_hex(ln.get_color()).upper() for ln in ax_dark.get_lines()]
+            assert line_colors[0] == expected_trace.upper()
+            assert line_colors[-1] == expected_gfp.upper()
+            assert matplotlib.colors.to_hex(ax_dark.get_facecolor()).upper() == DARK_SLIDE_AXES_BG.upper()
+        finally:
+            plt.close(ax_dark.figure)
+
+
+def test_linewidth_validation_and_immutable_overrides_default():
+    for bad_lw in (True, False, float("nan"), float("inf"), float("-inf"), 0.0, -1.5):
+        with pytest.raises(ValueError, match="linewidth"):
+            resolve_style("brain-paper", linewidth=bad_lw)
+        with pytest.raises(ValueError, match="linewidth"):
+            with theme("brain-paper", linewidth=bad_lw):
+                pass
+
+    set_style("brain-paper")
+    default_ov = _style._current_overrides.get()
+    with pytest.raises(TypeError):
+        default_ov["facecolor"] = "#000000"  # type: ignore[index]

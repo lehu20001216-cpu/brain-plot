@@ -8,10 +8,13 @@ nested contexts remain strictly isolated.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+import math
 from numbers import Integral
+from types import MappingProxyType
 from typing import Any
 
 from ._tokens import (
@@ -161,9 +164,32 @@ def _style_from_tokens(name: str, tok: DesignTokens) -> Style:
 
 
 _PRESETS = {name: _style_from_tokens(name, tok) for name, tok in TOKEN_PRESETS.items()}
+_EMPTY_OVERRIDES: Mapping[str, Any] = MappingProxyType({})
 _current: ContextVar[Style] = ContextVar("brainplot_style", default=_PRESETS["brain-paper"])
-_current_palette_name: ContextVar[str | None] = ContextVar("brainplot_palette_name", default=None)
-_current_overrides: ContextVar[dict[str, Any]] = ContextVar("brainplot_style_overrides", default={})
+_current_palette_name: ContextVar[str | tuple[str, ...] | None] = ContextVar("brainplot_palette_name", default=None)
+_current_overrides: ContextVar[Mapping[str, Any]] = ContextVar("brainplot_style_overrides", default=_EMPTY_OVERRIDES)
+
+
+def _normalize_palette_state(palette: str | tuple[str, ...] | list[str] | None) -> str | tuple[str, ...] | None:
+    if palette is None:
+        return None
+    if isinstance(palette, str):
+        return palette
+    from matplotlib.colors import to_hex
+
+    return tuple(c if isinstance(c, str) else to_hex(c) for c in palette)
+
+
+def _validate_linewidth(value: Any) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"linewidth must be a positive finite number; got {value!r}")
+    try:
+        lw = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"linewidth must be a positive finite number; got {value!r}") from exc
+    if not math.isfinite(lw) or lw <= 0.0:
+        raise ValueError(f"linewidth must be a positive finite number; got {value!r}")
+    return lw
 
 
 def _normalize_spines(
@@ -214,25 +240,23 @@ def _collect_local_overrides(
     if text_color is not None:
         out["text_color"] = _validate_color(text_color, "text_color")
     if linewidth is not None:
-        lw = float(linewidth)
-        if lw <= 0.0:
-            raise ValueError(f"linewidth must be positive; got {linewidth!r}")
-        out["linewidth"] = lw
+        out["linewidth"] = _validate_linewidth(linewidth)
     if grid is not None:
         if not isinstance(grid, bool):
             raise ValueError("grid must be a boolean")
         out["grid"] = grid
     if spines is not None:
-        out["spines"] = list(_normalize_spines(spines) or ())
+        out["spines"] = tuple(_normalize_spines(spines) or ())
     return out
 
 
 def active_style_context() -> dict[str, Any]:
     """Return serializable active style and overrides for subprocess worker propagation."""
     st = _current.get()
+    pal = _current_palette_name.get()
     ctx: dict[str, Any] = {
         "style": st.name,
-        "palette": _current_palette_name.get(),
+        "palette": list(pal) if isinstance(pal, tuple) else pal,
         "tone": st.tone,
         "panel_label_case": st.panel_label_case,
         "polarity": st.polarity,
@@ -250,7 +274,7 @@ def active_style_context() -> dict[str, Any]:
         }
     overrides = _current_overrides.get()
     if overrides:
-        ctx["overrides"] = dict(overrides)
+        ctx["overrides"] = {k: list(v) if isinstance(v, tuple) else v for k, v in overrides.items()}
     return ctx
 
 
@@ -392,10 +416,7 @@ def _apply_overrides(
         out = replace(out, ink=tc)
 
     if linewidth is not None:
-        lw = float(linewidth)
-        if lw <= 0.0:
-            raise ValueError(f"linewidth must be positive; got {linewidth!r}")
-        out = replace(out, linewidth=lw)
+        out = replace(out, linewidth=_validate_linewidth(linewidth))
 
     if grid is not None:
         if not isinstance(grid, bool):
@@ -747,8 +768,8 @@ def set_style(
         ppt_transparent=ppt_transparent,
     )
     _current.set(resolved)
-    _current_palette_name.set(palette if isinstance(palette, str) else None)
-    _current_overrides.set(overrides)
+    _current_palette_name.set(_normalize_palette_state(palette))
+    _current_overrides.set(MappingProxyType(overrides) if overrides else _EMPTY_OVERRIDES)
 
 
 @contextmanager
@@ -807,10 +828,14 @@ def theme(
         ppt_transparent=ppt_transparent,
     )
     token = _current.set(active)
-    next_pal = palette if isinstance(palette, str) else (None if style is not None else _current_palette_name.get())
+    next_pal = (
+        _normalize_palette_state(palette)
+        if palette is not None
+        else (None if style is not None else _current_palette_name.get())
+    )
     pal_token = _current_palette_name.set(next_pal)
     next_ov = explicit_ov if style is not None else {**_current_overrides.get(), **explicit_ov}
-    ov_token = _current_overrides.set(next_ov)
+    ov_token = _current_overrides.set(MappingProxyType(next_ov) if next_ov else _EMPTY_OVERRIDES)
     try:
         yield active
     finally:
@@ -886,10 +911,14 @@ def house_context(
         active = replace(active, ppt_theme=None, ppt_transparent=False)
 
     token = _current.set(active)
-    next_pal = palette if isinstance(palette, str) else (None if style is not None else _current_palette_name.get())
+    next_pal = (
+        _normalize_palette_state(palette)
+        if palette is not None
+        else (None if base_arg is not None else _current_palette_name.get())
+    )
     pal_token = _current_palette_name.set(next_pal)
-    next_ov = explicit_ov if style is not None else {**_current_overrides.get(), **explicit_ov}
-    ov_token = _current_overrides.set(next_ov)
+    next_ov = explicit_ov if base_arg is not None else {**_current_overrides.get(), **explicit_ov}
+    ov_token = _current_overrides.set(MappingProxyType(next_ov) if next_ov else _EMPTY_OVERRIDES)
 
     rc = _build_context_rc(active, include_house_base=(active.mode != "fidelity"))
     try:
@@ -977,10 +1006,14 @@ def ppt_context(
     )
 
     token = _current.set(active)
-    next_pal = palette if isinstance(palette, str) else (None if style is not None else _current_palette_name.get())
+    next_pal = (
+        _normalize_palette_state(palette)
+        if palette is not None
+        else (None if base_arg is not None else _current_palette_name.get())
+    )
     pal_token = _current_palette_name.set(next_pal)
-    next_ov = explicit_ov if style is not None else {**_current_overrides.get(), **explicit_ov}
-    ov_token = _current_overrides.set(next_ov)
+    next_ov = explicit_ov if base_arg is not None else {**_current_overrides.get(), **explicit_ov}
+    ov_token = _current_overrides.set(MappingProxyType(next_ov) if next_ov else _EMPTY_OVERRIDES)
 
     rc = _build_context_rc(active, include_house_base=(active.mode != "fidelity"))
     rc["axes.prop_cycle"] = cycler(color=list(active.colors))
@@ -1374,7 +1407,10 @@ class IdentityRegistry:
     ) -> tuple[str, LineStyle]:
         if series_id in self.series_styles:
             return self.series_styles[series_id]
-        pal = PALETTES.get(self.palette_name, PALETTES["lancet"])
+        if isinstance(self.palette_name, (list, tuple)):
+            pal = list(self.palette_name) or PALETTES["lancet"]
+        else:
+            pal = PALETTES.get(self.palette_name, PALETTES["lancet"])
         index = len(self.series_styles)
         col = explicit_color or pal[index % len(pal)]
         style = (

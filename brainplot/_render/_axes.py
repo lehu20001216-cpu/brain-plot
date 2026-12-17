@@ -18,7 +18,7 @@ from .._house import (
     register_bundled_fonts,
     x_ticks,
 )
-from .._style import resolve_style
+from .._style import resolve_active_style, resolve_style
 
 
 def new_ax(ax=None, *, figsize=None, mode=None, style=None):
@@ -67,7 +67,7 @@ def measure_on(ax):
 
 
 def apply_style(ax, style=None, *, n_series=1, mode=None):
-    active = resolve_style(style)
+    active = resolve_active_style(style)
     is_legacy = active.name == "legacy"
     spine_lw = 0.6 if is_legacy else active.axes_linewidth
     spine_col = active.ink if is_legacy else active.spine
@@ -75,10 +75,14 @@ def apply_style(ax, style=None, *, n_series=1, mode=None):
     tick_size = 6.0 if is_legacy else active.tick_size
     tick_len = 2.5 if is_legacy else active.tick_length
     if not is_legacy:
-        ax.set_facecolor(active.facecolor)
+        ax.set_facecolor(active.axes_facecolor if active.axes_facecolor is not None else active.facecolor)
+    visible_spines = set(active.spines) if active.spines is not None else None
     for side in ("left", "bottom", "top", "right"):
         spine = ax.spines[side]
-        spine.set_visible(STYLE.get(f"axes.spines.{side}", True))
+        if visible_spines is not None:
+            spine.set_visible(side in visible_spines)
+        else:
+            spine.set_visible(STYLE.get(f"axes.spines.{side}", True))
         spine.set_linewidth(spine_lw)
         spine.set_edgecolor(spine_col)
     small = mode in {"microstate", "tfr"}

@@ -69,7 +69,7 @@ def _apply_style_context(name, spec, style_ctx):
         else:
             if "preset" not in spec and "style" not in spec:
                 spec["preset"] = ctx_style
-    if ctx_palette and name in _PALETTE_OPS and "palette" not in spec:
+    if isinstance(ctx_palette, str) and ctx_palette and name in _PALETTE_OPS and "palette" not in spec:
         spec["palette"] = ctx_palette
     if ctx_tone and name not in _STRICT_SPEC_OPS and "tone" not in spec:
         spec["tone"] = ctx_tone
@@ -145,20 +145,7 @@ def _reader(name):
     return None
 
 
-def _extract_qa_failure(ret: Any, written: list[Path]) -> str | None:
-    """Return a concise failure summary if the figure QA report indicates FAIL, else None."""
-    qa = ret.get("qa") if isinstance(ret, dict) and isinstance(ret.get("qa"), dict) else None
-    if qa is None:
-        for png_path in written:
-            run_json = png_path.with_name(f"{png_path.stem}_run.json")
-            if run_json.is_file():
-                try:
-                    rec = json.loads(run_json.read_text(encoding="utf-8"))
-                    if isinstance(rec, dict) and isinstance(rec.get("qa"), dict):
-                        qa = rec["qa"]
-                        break
-                except Exception:
-                    continue
+def _format_single_qa_failure(qa: Any) -> str | None:
     if not isinstance(qa, dict):
         return None
     overall = str(qa.get("overall", "")).upper()
@@ -170,8 +157,36 @@ def _extract_qa_failure(ret: Any, written: list[Path]) -> str | None:
         for c in qa.get("checks", [])
         if isinstance(c, dict) and str(c.get("severity", "")).upper() == "FAIL"
     ]
-    detail = "; ".join(failed) if failed else f"fail_count={fail_count}"
-    return f"QA FAIL: {detail}"
+    return "; ".join(failed) if failed else f"fail_count={fail_count}"
+
+
+def _extract_qa_failure(ret: Any, written: list[Path]) -> str | None:
+    """Return a concise failure summary if any figure QA report indicates FAIL, else None."""
+    ret_qa = ret.get("qa") if isinstance(ret, dict) and isinstance(ret.get("qa"), dict) else None
+    if ret_qa is not None:
+        detail = _format_single_qa_failure(ret_qa)
+        if detail is not None:
+            return f"QA FAIL: {detail}"
+
+    failures: list[str] = []
+    seen_run_jsons: set[Path] = set()
+    for png_path in written:
+        run_json = png_path.with_name(f"{png_path.stem}_run.json")
+        if run_json in seen_run_jsons or not run_json.is_file():
+            continue
+        seen_run_jsons.add(run_json)
+        try:
+            rec = json.loads(run_json.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if isinstance(rec, dict) and isinstance(rec.get("qa"), dict):
+            detail = _format_single_qa_failure(rec["qa"])
+            if detail is not None:
+                failures.append(f"{png_path.stem}: {detail}" if len(written) > 1 else detail)
+
+    if not failures:
+        return None
+    return f"QA FAIL: {' | '.join(failures)}"
 
 
 def _build_worker_style_context(style_ctx: Any):
