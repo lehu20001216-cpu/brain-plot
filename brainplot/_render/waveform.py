@@ -32,6 +32,127 @@ from ._axes import (
 )
 
 
+def _root_figure(obj):
+    """Return the root Matplotlib Figure for an Axes, SubFigure, or Figure."""
+    fig = getattr(obj, "figure", obj)
+    while getattr(fig, "figure", None) is not None and fig.figure is not fig:
+        fig = fig.figure
+    return fig
+
+
+def _is_legacy_style(style_obj, *, legacy: bool | None = None) -> bool:
+    """Resolve legacy rendering mode from an explicit flag or style attribute, with backwards-compatible fallback."""
+    if legacy is not None:
+        return bool(legacy)
+    explicit = getattr(style_obj, "legacy", None)
+    if explicit is not None:
+        return bool(explicit)
+    mode = getattr(style_obj, "mode", None)
+    if mode is not None:
+        return str(mode).strip().lower() == "legacy"
+    return getattr(style_obj, "name", None) == "legacy"
+
+
+def _normalize_significance_intervals(significance_mask, times) -> list[tuple[float, float]]:
+    """Convert a 1D boolean mask or sequence of (t_start, t_end) pairs into time intervals (seconds)."""
+    if significance_mask is None:
+        return []
+    ts = np.asarray(times, dtype=float) if times is not None else None
+    t_lo = float(ts[0]) if ts is not None and ts.size > 0 else -np.inf
+    t_hi = float(ts[-1]) if ts is not None and ts.size > 0 else np.inf
+
+    # Distinguish sequence of (t0, t1) intervals from a 1D boolean/binary mask.
+    if isinstance(significance_mask, (list, tuple)) and len(significance_mask) == 0:
+        return []
+
+    is_interval_seq = False
+    if isinstance(significance_mask, (list, tuple)):
+        first = significance_mask[0]
+        if isinstance(first, (tuple, list, np.ndarray)) and len(first) == 2:
+            is_interval_seq = True
+    elif isinstance(significance_mask, np.ndarray) and significance_mask.ndim == 2 and significance_mask.shape[1] == 2:
+        if significance_mask.dtype.kind != "b":
+            is_interval_seq = True
+
+    if is_interval_seq:
+        intervals: list[tuple[float, float]] = []
+        for item in significance_mask:
+            if not isinstance(item, (tuple, list, np.ndarray)) or len(item) != 2:
+                raise ValueError("Each significance_mask interval must be a (t_start, t_end) pair in seconds.")
+            a, b = float(item[0]), float(item[1])
+            if not (np.isfinite(a) and np.isfinite(b)) or a > b:
+                raise ValueError(f"significance_mask interval ({a!r}, {b!r}) must be finite with t_start <= t_end.")
+            if ts is not None and ts.size > 0:
+                a_c = max(t_lo, a)
+                b_c = min(t_hi, b)
+                if a_c <= b_c:
+                    intervals.append((a_c, b_c))
+            else:
+                intervals.append((a, b))
+        return intervals
+
+    arr = np.asarray(significance_mask)
+    if arr.ndim != 1:
+        raise ValueError(
+            "significance_mask must be a 1D boolean mask matching times or a sequence of (t_start, t_end) tuples."
+        )
+    if arr.dtype.kind == "b":
+        mask = arr
+    elif np.issubdtype(arr.dtype, np.number) and np.isin(arr, [0, 1]).all():
+        mask = arr.astype(bool)
+    else:
+        raise ValueError("1D significance_mask must contain boolean or binary (0/1) values.")
+    if ts is None or mask.size != ts.size:
+        raise ValueError(
+            f"1D significance_mask length ({mask.size}) must match times length ({0 if ts is None else ts.size})."
+        )
+    if not mask.any():
+        return []
+    dt = float(np.median(np.diff(ts))) if ts.size > 1 else 0.01
+    idx = np.flatnonzero(mask)
+    splits = np.where(np.diff(idx) > 1)[0] + 1
+    intervals = []
+    for run in np.split(idx, splits):
+        a = max(t_lo, float(ts[run[0]]) - 0.5 * dt)
+        b = min(t_hi, float(ts[run[-1]]) + 0.5 * dt)
+        intervals.append((a, b))
+    return intervals
+
+
+def draw_significance_mask_bar(
+    ax,
+    times,
+    significance_mask,
+    *,
+    color: str = "#1E293B",
+    lw: float = 2.4,
+    y_frac: float = 0.04,
+    zorder: float = 6.0,
+):
+    """Draw publication-grade horizontal significance bar(s) along the time axis without computing stats."""
+    intervals = _normalize_significance_intervals(significance_mask, times)
+    lines = []
+    trans = ax.get_xaxis_transform()
+    for a, b in intervals:
+        if a == b:
+            dt = float(np.median(np.diff(times))) if times is not None and len(times) > 1 else 0.005
+            a, b = a - 0.25 * dt, b + 0.25 * dt
+        ln = ax.plot(
+            [a, b],
+            [y_frac, y_frac],
+            transform=trans,
+            color=color,
+            lw=lw,
+            solid_capstyle="butt",
+            zorder=zorder,
+            label="_brainplot_sig_bar",
+            clip_on=True,
+        )[0]
+        ln._brainplot_sig_bar = True
+        lines.append(ln)
+    return lines
+
+
 def draw_waveform_trace(ax, x, y, *, line_kw=None, band=None, fill_kw=None, band_first=True):
     """Draw the shared one-series artist, preserving each caller's artist order."""
     if band is not None and band_first:
@@ -209,8 +330,11 @@ def plot_erp_waveform(
     legend_loc=None,
     time_unit="ms",
     roi_label=True,
+    significance_mask=None,
     ax=None,
+    subfig=None,
     style=None,
+    legacy=None,
 ):
     """Plot ERP waveform lines and optional uncertainty on one Axes.
 
@@ -291,7 +415,6 @@ def plot_erp_waveform(
     >>> ax = bp.plot_erp_waveform({"Target": [first, second]}, band="ci95")
     """
     check_time_unit(time_unit)
-    import mne
 
     if reduce not in (None, "mean"):
         raise ValueError("reduce must be None or 'mean'.")
@@ -299,9 +422,21 @@ def plot_erp_waveform(
         raise ValueError("polarity must be 'negative_up' or 'positive_up'.")
     if invert_y is not None and not isinstance(invert_y, bool):
         raise ValueError("invert_y must be a boolean or None.")
+    if ax is not None and subfig is not None:
+        raise ValueError("Cannot specify both 'ax' and 'subfig'.")
 
     limits = default_labels = roi_names = None
-    if isinstance(data, (Mapping, mne.Evoked, mne.BaseEpochs)):
+    data_mod = (type(data).__module__ or "").split(".", 1)[0]
+    is_mapping = isinstance(data, Mapping)
+    is_mne_obj = False
+    mne = None
+    if is_mapping or data_mod == "mne":
+        import mne as _mne
+
+        mne = _mne
+        is_mne_obj = isinstance(data, (mne.Evoked, mne.BaseEpochs))
+
+    if is_mapping or is_mne_obj:
         if times is not None or info is not None:
             raise ValueError("MNE data supply times and info; do not override the time grid (times 单位为秒).")
         if unit not in (None, "V"):
@@ -309,7 +444,7 @@ def plot_erp_waveform(
                 "MNE EEG data already use volts; omit unit or use 'V'; times 单位为秒 (times are in seconds)."
             )
         scale = scale_eeg("V")
-        if isinstance(data, Mapping):
+        if is_mapping:
             ts, roi_names, y, default_labels, limits = _evoked_groups(data, mne, picks, reduce, band)
         else:
             if isinstance(data, mne.BaseEpochs):
@@ -352,9 +487,16 @@ def plot_erp_waveform(
         raise ValueError("labels must contain one string per plotted series.")
     window_list = _windows(windows, ts)
 
-    ax = new_ax(ax, mode="erp", style=style)
+    if subfig is not None:
+        from matplotlib.figure import SubFigure
+
+        if not isinstance(subfig, SubFigure):
+            raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
+        ax = subfig.add_subplot(111)
+    else:
+        ax = new_ax(ax, mode="erp", style=style)
     theme = apply_style(ax, style, n_series=len(y))
-    is_legacy = theme.name == "legacy"
+    is_legacy = _is_legacy_style(theme, legacy=legacy)
     font = {"fontfamily": house_families(legacy=is_legacy), "color": theme.ink}
     if roi_label and roi_names:
         if is_legacy:
@@ -534,6 +676,8 @@ def plot_erp_waveform(
         ax.set_ylim(*(ylim[::-1] if negative_up else ylim))
         time_axis(ax, ts, time_unit, mode="tfr", legacy=True)
         ax.set_ylabel("Amplitude (µV)", fontproperties=house_font(6, legacy=True), labelpad=2)
+    if significance_mask is not None:
+        draw_significance_mask_bar(ax, ts, significance_mask, color=theme.ink if not is_legacy else "#1E293B")
     return ax
 
 
@@ -682,11 +826,11 @@ def _compute_topo_inset_boxes(xy_norm, avail_mm, fig_w_mm, fig_h_mm, target_aspe
     return boxes_fig, boxes_mm, (cx_head, cy_head, r_head), (bw, bh)
 
 
-def _draw_head_outline(ax, style):
+def _draw_head_outline(ax, style, *, legacy: bool | None = None):
     """Draw a clean 2D scalp head circle with nose and ear markers in normalized coordinates."""
     from matplotlib.patches import Circle
 
-    edge = style.spine if style.name != "legacy" else "#444444"
+    edge = "#444444" if _is_legacy_style(style, legacy=legacy) else style.spine
     lw = max(0.6, style.axes_linewidth)
     head = Circle((0.0, 0.0), 1.0, fill=False, edgecolor=edge, linewidth=lw, alpha=0.5, zorder=1)
     ax.add_patch(head)
@@ -726,6 +870,9 @@ def render_erp_topo_grid(
     dpi=150,
     style=None,
     fig=None,
+    subfig=None,
+    ax=None,
+    legacy=None,
 ):
     """Shared montage-aware 2D topographic ERP waveform grid renderer.
 
@@ -741,12 +888,17 @@ def render_erp_topo_grid(
         Per-series uncertainty envelopes, each ``None`` or ``(lo_arr, hi_arr)``
         with shape ``(n_channels, n_times)`` in µV.
     """
+    from matplotlib.axes import Axes
     from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib.figure import Figure
+    from matplotlib.figure import Figure, SubFigure
     from .._style import resolve_style
 
+    provided_targets = sum(x is not None for x in (fig, subfig, ax))
+    if provided_targets > 1:
+        raise ValueError("Specify at most one of 'fig', 'subfig', or 'ax'.")
+
     active_style = resolve_style(style)
-    is_legacy = active_style.name == "legacy"
+    is_legacy = _is_legacy_style(active_style, legacy=legacy)
     ts = np.asarray(times, dtype=float)
     y_means = np.asarray(means, dtype=float)
     if y_means.ndim != 3:
@@ -801,11 +953,40 @@ def render_erp_topo_grid(
             y_lo, y_hi = y_lo - 1.0, y_hi + 1.0
 
     w_mm, h_mm = float(figsize_mm[0]), float(figsize_mm[1])
-    if fig is None:
+    container = None
+    host_ax = None
+    if ax is not None:
+        if not isinstance(ax, Axes):
+            raise TypeError("ax must be a matplotlib.axes.Axes.")
+        host_ax = ax
+        root_fig = _root_figure(ax)
+        pos_box = ax.get_position()
+        fig_w_in, fig_h_in = root_fig.get_size_inches()
+        w_mm = max(25.0, float(pos_box.width * fig_w_in) / MM)
+        h_mm = max(25.0, float(pos_box.height * fig_h_in) / MM)
+        ax.set_axis_off()
+    elif subfig is not None:
+        if not isinstance(subfig, SubFigure):
+            raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
+        container = subfig
+        root_fig = _root_figure(subfig)
+        fig_w_in, fig_h_in = root_fig.get_size_inches()
+        rel = subfig.bbox_relative
+        w_mm = max(25.0, float(rel.width * fig_w_in) / MM)
+        h_mm = max(25.0, float(rel.height * fig_h_in) / MM)
+    elif fig is None:
         fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=dpi, facecolor=active_style.facecolor)
         FigureCanvasAgg(fig)
+        container = fig
+        root_fig = fig
     else:
-        fig.set_facecolor(active_style.facecolor)
+        container = fig
+        root_fig = _root_figure(fig)
+
+    def _add_slot_axes(rect, *, zorder):
+        if host_ax is not None:
+            return host_ax.inset_axes(rect, zorder=zorder)
+        return container.add_axes(rect, zorder=zorder)
 
     # Reserve margins for optional title (top) and shared legend (bottom).
     top_margin_mm = 9.0 if title else 3.5
@@ -843,9 +1024,9 @@ def render_erp_topo_grid(
         (2.0 * head_half_x) / w_mm,
         (head_half_y_bot + head_half_y_top) / h_mm,
     ]
-    head_ax = fig.add_axes(head_rect, zorder=0)
+    head_ax = _add_slot_axes(head_rect, zorder=0)
     head_ax.set_facecolor("none")
-    _draw_head_outline(head_ax, active_style)
+    _draw_head_outline(head_ax, active_style, legacy=is_legacy)
 
     # 2. Per-channel inset Axes.
     win_style = (
@@ -862,7 +1043,7 @@ def render_erp_topo_grid(
     legend_handles = []
     n_lines = 0
     for ch_idx, (ch_name, rect) in enumerate(zip(info["ch_names"], boxes_fig)):
-        ax = fig.add_axes(rect, zorder=2)
+        ax = _add_slot_axes(rect, zorder=2)
         ax.set_facecolor("none")
         ax._brainplot_topo_inset = True
         for start, end, _wlab in windows:
@@ -933,7 +1114,7 @@ def render_erp_topo_grid(
     else:
         ref_w_mm, ref_h_mm = ref_w_mm * 0.6, ref_h_mm * 0.6
 
-    scale_ax = fig.add_axes([ref_x0 / w_mm, ref_y0 / h_mm, ref_w_mm / w_mm, ref_h_mm / h_mm], zorder=3)
+    scale_ax = _add_slot_axes([ref_x0 / w_mm, ref_y0 / h_mm, ref_w_mm / w_mm, ref_h_mm / h_mm], zorder=3)
     scale_ax.set_facecolor(active_style.facecolor)
     scale_ax._brainplot_topo_scale = True
     for start, end, _wlab in windows:
@@ -975,7 +1156,8 @@ def render_erp_topo_grid(
 
     # 4. Shared legend centered at the bottom.
     if legend_handles and labels:
-        fig.legend(
+        leg_target = host_ax if host_ax is not None else container
+        leg_target.legend(
             legend_handles,
             list(labels),
             loc="lower center",
@@ -987,18 +1169,31 @@ def render_erp_topo_grid(
 
     # 5. Optional title.
     if title:
-        fig.text(
-            0.5,
-            1.0 - 2.5 / h_mm,
-            str(title),
-            ha="center",
-            va="top",
-            fontsize=active_style.title_size + 0.5,
-            fontweight="bold",
-            **font_kw,
-        )
+        if host_ax is not None:
+            host_ax.text(
+                0.5,
+                1.0 - 2.5 / h_mm,
+                str(title),
+                transform=host_ax.transAxes,
+                ha="center",
+                va="top",
+                fontsize=active_style.title_size + 0.5,
+                fontweight="bold",
+                **font_kw,
+            )
+        else:
+            container.text(
+                0.5,
+                1.0 - 2.5 / h_mm,
+                str(title),
+                ha="center",
+                va="top",
+                fontsize=active_style.title_size + 0.5,
+                fontweight="bold",
+                **font_kw,
+            )
 
-    return fig, {
+    return root_fig, {
         "channel_axes": channel_axes,
         "head_ax": head_ax,
         "scale_ax": scale_ax,
@@ -1087,11 +1282,13 @@ def plot_erp_topo_grid(
     time_unit="ms",
     title=None,
     figsize=None,
+    ax=None,
+    subfig=None,
     style=None,
+    legacy=None,
 ):
     """Plot multi-condition ERP waveforms arranged at 2D scalp electrode coordinates."""
     check_time_unit(time_unit)
-    import mne
     from .._style import resolve_style
 
     if polarity is not None and polarity not in ("negative_up", "positive_up"):
@@ -1101,14 +1298,24 @@ def plot_erp_topo_grid(
 
     bands_err = None
     default_labels = None
-    if isinstance(data, (Mapping, mne.Evoked, mne.BaseEpochs)):
+    data_mod = (type(data).__module__ or "").split(".", 1)[0]
+    is_mapping = isinstance(data, Mapping)
+    is_mne_obj = False
+    mne = None
+    if is_mapping or data_mod == "mne":
+        import mne as _mne
+
+        mne = _mne
+        is_mne_obj = isinstance(data, (mne.Evoked, mne.BaseEpochs))
+
+    if is_mapping or is_mne_obj:
         if times is not None or info is not None:
             raise ValueError("MNE data supply times and info; do not override the time grid (times 单位为秒).")
         if unit not in (None, "V"):
             raise ValueError(
                 "MNE EEG data already use volts; omit unit or use 'V'; times 单位为秒 (times are in seconds)."
             )
-        if isinstance(data, Mapping):
+        if is_mapping:
             ts, picked_info, means, default_labels, bands_err = _evoked_topo_groups(data, mne, picks, band)
         else:
             if isinstance(data, mne.BaseEpochs):
@@ -1125,6 +1332,9 @@ def plot_erp_topo_grid(
     else:
         if np.iscomplexobj(data):
             raise ValueError("ERP waveform amplitudes must be real.")
+        import mne as _mne
+
+        mne = _mne
         if info is None or not isinstance(info, mne.Info):
             raise ValueError("Array input for topo_grid requires an mne.Info with montage positions.")
         if times is None:
@@ -1174,7 +1384,7 @@ def plot_erp_topo_grid(
     else:
         negative_up = active_style.polarity == "negative_up"
 
-    is_legacy = active_style.name == "legacy"
+    is_legacy = _is_legacy_style(active_style, legacy=legacy)
     n_series = means.shape[0]
     auto_dash = (not is_legacy) and (dash_redundancy is True or (dash_redundancy is None and n_series >= 4))
     if linestyles is not None:
@@ -1206,5 +1416,8 @@ def plot_erp_topo_grid(
         title=title,
         figsize_mm=figsize_mm,
         style=active_style,
+        ax=ax,
+        subfig=subfig,
+        legacy=is_legacy,
     )
     return fig

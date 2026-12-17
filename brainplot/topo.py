@@ -34,6 +34,13 @@ __all__ = [
 _TOPO_KINDS = ("auto", "single", "row", "psd", "uncertainty", "template")
 
 
+def _root_figure(obj: Any) -> Any:
+    fig = getattr(obj, "figure", obj)
+    while getattr(fig, "figure", None) is not None and fig.figure is not fig:
+        fig = fig.figure
+    return fig
+
+
 def _plot_uncertainty_direct(
     data: Any,
     uncertainty: Any,
@@ -70,9 +77,19 @@ def _plot_uncertainty_direct(
         raise ValueError("uncertainty values must be finite and non-negative.")
 
     axes = kwargs.pop("axes", None)
-    if axes is not None:
+    subfig = kwargs.pop("subfig", None)
+    if axes is not None and subfig is not None:
+        raise ValueError("Cannot specify both 'axes' and 'subfig'.")
+    if subfig is not None:
+        from matplotlib.figure import SubFigure
+
+        if not isinstance(subfig, SubFigure):
+            raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
+        ax_mean, ax_unc = subfig.subplots(1, 2)
+        fig = _root_figure(subfig)
+    elif axes is not None:
         ax_mean, ax_unc = axes
-        fig = ax_mean.figure
+        fig = _root_figure(ax_mean)
     else:
         fig, (ax_mean, ax_unc) = plt.subplots(1, 2, figsize=(4.8, 2.3), dpi=150, layout="constrained")
 
@@ -309,10 +326,17 @@ def plot(
         kwargs.pop("time", None)
         from ._render.topomap import plot_topomap_row
 
+        subfig_arg = kwargs.get("subfig")
         fig = plot_topomap_row(data, **kwargs)
+        if subfig_arg is not None:
+            row_axes = getattr(subfig_arg, "_brainplot_map_axes", list(subfig_arg.axes))
+            return Display(fig, list(row_axes), kind="topomap")
         return Display(fig, list(fig.axes), kind="topomap")
 
     from ._render.topomap import plot_topomap
 
+    subfig_arg = kwargs.get("subfig")
     ax = plot_topomap(data, **kwargs)
+    if subfig_arg is not None:
+        return Display(_root_figure(ax), ax, kind="topomap")
     return _bp._wrap_display(ax, kind="topomap")

@@ -350,6 +350,18 @@ class AnalysisBundle:
             data_2d = cube[idx]
         else:
             data_2d = cube.mean(axis=0)
+        measure = str(self.aux.get("measure", "power"))
+        raw_unit = self.units.power_unit
+        if not raw_unit or raw_unit.strip().lower() in ("a.u.", "au", "arbitrary"):
+            aux_unit = self.aux.get("unit") or self.aux.get("label")
+            if measure == "itc":
+                resolved_unit = "fraction"
+            elif isinstance(aux_unit, str) and aux_unit.strip() and aux_unit.strip().lower() not in ("a.u.", "au"):
+                resolved_unit = aux_unit.strip()
+            else:
+                resolved_unit = "uV^2/Hz"
+        else:
+            resolved_unit = raw_unit
         return {
             "data": arr,
             "data_2d": data_2d,
@@ -357,8 +369,11 @@ class AnalysisBundle:
             "times_ms": self.times_ms,
             "freqs": self.freqs_hz,
             "ch_names": list(self.ch_names),
-            "unit": self.units.power_unit or "a.u.",
-            "measure": str(self.aux.get("measure", "power")),
+            "unit": resolved_unit,
+            "power_unit": resolved_unit,
+            "time_unit": self.units.time_unit or "ms",
+            "freq_unit": "Hz",
+            "measure": measure,
             "info": self._build_mne_info(),
             "provenance": self.provenance.to_dict(),
             "recomputed": self.provenance.recomputed,
@@ -366,6 +381,9 @@ class AnalysisBundle:
 
     def to_microstate_payload(self) -> dict[str, Any]:
         """Export lossless microstate payload (templates, external segmentation, or GFP/butterfly waveforms)."""
+        v_unit = self.units.voltage_unit or "uV"
+        t_unit = self.units.time_unit or "ms"
+        c_unit = self.units.coord_unit or "m"
         if self.artifact_type == "templates":
             state_names = self.state_names or [f"S{i + 1}" for i in range(self.data.shape[0])]
             return {
@@ -375,7 +393,9 @@ class AnalysisBundle:
                 "ch_names": list(self.ch_names),
                 "info": self._build_mne_info(),
                 "sfreq": self.sfreq,
-                "unit": self.units.voltage_unit,
+                "unit": v_unit,
+                "voltage_unit": v_unit,
+                "coord_unit": c_unit,
                 "provenance": self.provenance.to_dict(),
                 "recomputed": self.provenance.recomputed,
             }
@@ -394,6 +414,9 @@ class AnalysisBundle:
                 "times": self.times_s,
                 "times_ms": self.times_ms,
                 "sfreq": self.sfreq,
+                "unit": v_unit,
+                "voltage_unit": v_unit,
+                "time_unit": t_unit,
                 "provenance": self.provenance.to_dict(),
                 "recomputed": self.provenance.recomputed,
             }
@@ -405,7 +428,9 @@ class AnalysisBundle:
                 "times": erp["times"],
                 "times_ms": erp["times_ms"],
                 "ch_names": erp["ch_names"],
-                "unit": erp["unit"],
+                "unit": erp["unit"] or v_unit,
+                "voltage_unit": erp["unit"] or v_unit,
+                "time_unit": t_unit,
                 "info": erp["info"],
                 "sfreq": erp["sfreq"],
                 "provenance": self.provenance.to_dict(),
