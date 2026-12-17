@@ -12,7 +12,7 @@ import warnings
 
 import pytest
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = REPO_ROOT / "scripts"
 
 
@@ -122,11 +122,11 @@ def test_skill_library_contract_fails_on_synthetic_reverse_references(tmp_path: 
     assert any("SKILL.md reference" in e and "bad_skill_ref.py" in e for e in errors), errors
     bad_skill_ref.unlink()
 
-    # 2. Reverse reference to brain-plot/test/ fixture in brainplot/
+    # 2. Reverse reference to tests/ fixture in brainplot/
     bad_fixture_ref = repo / "brainplot" / "bad_fixture_ref.py"
-    bad_fixture_ref.write_text('FIXTURE = "brain-plot/test/data/eeglab/sample.set"\n', encoding="utf-8")
+    bad_fixture_ref.write_text('FIXTURE = "tests/data/eeglab/sample.set"\n', encoding="utf-8")
     errors = guard.check_contract(repo)
-    assert any("brain-plot/test fixture reference" in e and "bad_fixture_ref.py" in e for e in errors), errors
+    assert any("tests/ fixture reference" in e and "bad_fixture_ref.py" in e for e in errors), errors
     bad_fixture_ref.unlink()
 
     # 3. Forbidden import from test package

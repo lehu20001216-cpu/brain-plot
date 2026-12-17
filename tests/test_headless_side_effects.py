@@ -21,7 +21,7 @@ import pytest
 from brainplot import _provenance as provenance
 from brainplot._spec import erp as ep
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[1]
 SPEC_DIR = REPO_ROOT / "brainplot" / "_spec"
 EXCLUDED_SPEC_FILES = {"erp_image.py"}
 

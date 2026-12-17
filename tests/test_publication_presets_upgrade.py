@@ -13,7 +13,7 @@ import mne
 import numpy as np
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "brain-plot"
 for p in (str(ROOT), str(SCRIPTS)):
     if p not in sys.path:

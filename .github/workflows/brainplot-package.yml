@@ -25,6 +25,10 @@ jobs:
         run: ruff check .
       - name: Run Ruff format check
         run: ruff format --check .
+      - name: Verify SKILL.md sync
+        run: python scripts/sync_skill_docs.py --check
+      - name: Verify Skill-Library static contract
+        run: python scripts/check_skill_library_contract.py
       - name: Verify .githooks executable mode
         run: |
           bad_hooks=$(git ls-files --stage -- .githooks | awk '$1 != "100755" {print $1, $4}')
@@ -59,7 +63,7 @@ jobs:
       - run: python examples/make_demo_data.py
       - name: Run installed API outside the repository
         working-directory: ${{ runner.temp }}
-        run: python "$GITHUB_WORKSPACE/brain-plot/test/test_brainplot_api.py"
+        run: python "$GITHUB_WORKSPACE/tests/test_brainplot_api.py"
       - name: Verify the regular wheel without editable fallback
         if: ${{ !matrix.lower }}
         run: |
@@ -67,7 +71,7 @@ jobs:
           python -m pip uninstall -y brainplot
           python -m pip install --no-deps "$RUNNER_TEMP"/wheels/*.whl
           cd "$RUNNER_TEMP"
-          python "$GITHUB_WORKSPACE/brain-plot/test/test_brainplot_api.py"
+          python "$GITHUB_WORKSPACE/tests/test_brainplot_api.py"
       - run: brainplot inspect examples/demo_data
   synthetic-regressions:
     runs-on: ubuntu-latest
@@ -90,11 +94,11 @@ jobs:
       - run: python -m pip check
       - run: python examples/make_demo_data.py
       - name: Run full non-3D regression suite (real EEGLAB + golden fixtures + hard-gate QA)
-        run: python brain-plot/test/check_suite.py --exclude test_source
+        run: python tests/check_suite.py --exclude test_source
       - name: Run core visual pixel parity check against base branch
         env:
           BASE_REF: ${{ github.event.pull_request.base.sha || 'HEAD~1' }}
-        run: python brain-plot/test/check_core_pixel_parity.py --git-base "$BASE_REF"
+        run: python tests/check_core_pixel_parity.py --git-base "$BASE_REF"
   source-3d:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -131,7 +135,7 @@ jobs:
         env:
           PYVISTA_OFF_SCREEN: 'true'
           LIBGL_ALWAYS_SOFTWARE: '1'
-        run: xvfb-run -a -s "-screen 0 1280x960x24" python brain-plot/test/test_source.py --egl
+        run: xvfb-run -a -s "-screen 0 1280x960x24" python tests/test_source.py --egl
   windows-conda:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -165,6 +169,6 @@ jobs:
       - run: python examples/make_demo_data.py
       - name: Run installed API outside the repository
         run: |
-          script="$(pwd)/brain-plot/test/test_brainplot_api.py"
+          script="$(pwd)/tests/test_brainplot_api.py"
           cd "$(mktemp -d)"
           python "$script"

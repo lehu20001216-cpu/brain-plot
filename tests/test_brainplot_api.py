@@ -18,7 +18,7 @@ import matplotlib.pyplot as plt
 
 import brainplot as bp
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 SPECS = ROOT / "examples" / "specs"
 DEMO = ROOT / "examples" / "demo_data"
 

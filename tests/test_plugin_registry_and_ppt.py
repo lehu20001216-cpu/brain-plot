@@ -16,9 +16,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-REPO_ROOT = ROOT.parent
-sys.path.insert(0, str(ROOT))
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
 
 from brainplot._readers import tabular as brain_adapters
 from brainplot import _qa as brain_qa

@@ -8,7 +8,7 @@ IMPORTANT PROVENANCE NOTE:
 These files are standards-compliant fixtures serialized by Python/SciPy/h5py/MNE
 from real human EEG recordings — they are NOT native exports from commercial
 Cartool, MATLAB FieldTrip, or BESA desktop GUIs. Native MATLAB/EEGLAB-authored
-exports already live under ``brain-plot/test/data/eeglab/`` (read-only).
+exports already live under ``tests/data/eeglab/`` (read-only).
 See ``MANIFEST.md`` in this directory for complete provenance and the pending
 native desktop-software export checklist.
 """
@@ -23,7 +23,7 @@ import mne
 import numpy as np
 from scipy.io import savemat
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 EEGBCI_NPZ = REPO_ROOT / "examples" / "data" / "eegbci_real_fixture.npz"
 OUT_ROOT = Path(__file__).resolve().parent
 

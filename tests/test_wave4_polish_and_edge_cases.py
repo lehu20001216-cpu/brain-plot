@@ -25,7 +25,7 @@ from brainplot._adapters import is_spec_input
 from brainplot._render.topomap import draw_topomap
 from brainplot.ppt import ppt_context
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 # ---------------------------------------------------------------------------

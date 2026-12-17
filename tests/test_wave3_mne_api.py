@@ -21,7 +21,7 @@ import matplotlib.pyplot as plt
 import brainplot as bp
 from brainplot import _adapters, _style
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[1]
 DOCS_MANUAL = REPO_ROOT / "docs" / "manual"
 MONTAGE_NAME = "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"
 

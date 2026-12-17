@@ -156,7 +156,7 @@ def run_tests():
         }
         assert brain_plot.validate_contract(comp_spec, base_dir=td) == []
         comp_rec = brain_plot.compose_figure(comp_spec, base_dir=td)
-        out_dir_prev = ROOT / "test" / "out" / "behavior_showcase"
+        out_dir_prev = Path(__file__).resolve().parent / "out" / "behavior_showcase"
         out_dir_prev.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(comp_rec["outputs"]["png"], out_dir_prev / "fig_erpimage_showcase.png")
         assert comp_rec["qa"]["fail_count"] == 0, comp_rec["qa"]

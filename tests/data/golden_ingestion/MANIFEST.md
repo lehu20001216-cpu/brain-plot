@@ -1,6 +1,6 @@
 # Golden Ingestion Fixtures Manifest
 
-This manifest documents the **exact provenance** of every external-ecosystem golden fixture used by `brain-plot/test/test_universal_ingestion.py` and the real-data gallery examples.
+This manifest documents the **exact provenance** of every external-ecosystem golden fixture used by `tests/test_universal_ingestion.py` and the real-data gallery examples.
 
 We strictly distinguish between:
 1. **Native Desktop-Software Verified** — byte-authentic files exported directly by commercial/desktop MATLAB/EEGLAB/Cartool/BESA software.
@@ -12,9 +12,9 @@ We strictly distinguish between:
 
 | Ecosystem | Path | Format | Provenance / Exporter | Status |
 |---|---|---|---|---|
-| **EEGLAB** | `brain-plot/test/data/eeglab/G1/sub01.set` | Embedded `.set` | Exported via MATLAB + EEGLAB 2025.0.0 (`make_eeglab_fixture.m`) | **Native desktop export verified** |
-| **EEGLAB** | `brain-plot/test/data/eeglab/G1/sub02.set` + `sub02.fdt` | Split `.set` + float32 `.fdt` | Exported via MATLAB + EEGLAB 2025.0.0 (`make_eeglab_fixture.m`) | **Native desktop export verified** |
-| **EEGLAB** | `brain-plot/test/data/eeglab/G2/sub03.set`, `sub04.set` | Embedded `.set` | Exported via MATLAB + EEGLAB 2025.0.0 (`make_eeglab_fixture.m`) | **Native desktop export verified** |
+| **EEGLAB** | `tests/data/eeglab/G1/sub01.set` | Embedded `.set` | Exported via MATLAB + EEGLAB 2025.0.0 (`make_eeglab_fixture.m`) | **Native desktop export verified** |
+| **EEGLAB** | `tests/data/eeglab/G1/sub02.set` + `sub02.fdt` | Split `.set` + float32 `.fdt` | Exported via MATLAB + EEGLAB 2025.0.0 (`make_eeglab_fixture.m`) | **Native desktop export verified** |
+| **EEGLAB** | `tests/data/eeglab/G2/sub03.set`, `sub04.set` | Embedded `.set` | Exported via MATLAB + EEGLAB 2025.0.0 (`make_eeglab_fixture.m`) | **Native desktop export verified** |
 
 ---
 

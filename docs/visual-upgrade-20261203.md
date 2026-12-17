@@ -69,7 +69,7 @@ New standalone exports include PNG, editable SVG and run metadata.
 Run the focused regression suite with:
 
 ```bash
-MPLBACKEND=Agg python -m unittest discover -s brain-plot/test -p 'test_*upgrade.py' -v
+MPLBACKEND=Agg python -m unittest discover -s tests -p 'test_*upgrade.py' -v
 ```
 
 Cloud verification: **22 focused tests passed**. The pre-existing behavior,

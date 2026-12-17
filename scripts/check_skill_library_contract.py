@@ -3,7 +3,7 @@
 
 Verifies three architectural invariants without importing heavy scientific dependencies:
 1. One-way dependency (Skill -> Library): ``brainplot/`` never imports or references
-   ``SKILL.md`` or ``brain-plot/test/`` fixtures.
+   ``SKILL.md`` or ``tests/`` fixtures.
 2. Dual-track sync: root ``SKILL.md`` and ``brain-plot/SKILL.md`` are byte-identical,
    and all referenced ``references/*.md`` guides exist under ``brain-plot/references/``.
 3. CLI / Worker / SKILL consistency: documented ``brainplot <subcommand>`` entries in
@@ -39,7 +39,8 @@ _FORBIDDEN_IMPORT_PREFIXES = (
 
 _FORBIDDEN_TEXT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("SKILL.md reference", re.compile(r"\bSKILL\.md\b")),
-    ("brain-plot/test fixture reference", re.compile(r"brain-plot[/\\]test(?:[/\\]|$|\b)")),
+    ("tests/ fixture reference", re.compile(r"(?:^|[\"'\\s])tests[/\\](?:data|baseline_legacy)(?:[/\\]|$|\b)")),
+    ("legacy test fixture reference", re.compile(r"brain-plot[/\\]test(?:[/\\]|$|\b)")),
     ("baseline_legacy fixture reference", re.compile(r"\bbaseline_legacy\b")),
     ("evals reference", re.compile(r"brain-plot[/\\]evals(?:[/\\]|$|\b)")),
 )

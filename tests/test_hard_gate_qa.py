@@ -36,7 +36,7 @@ from brainplot import _qa as brain_qa
 from brainplot import plugins, ppt
 from brainplot.ingest import load_analysis, plot_loaded
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[1]
 EEGBCI_NPZ = REPO_ROOT / "examples" / "data" / "eegbci_real_fixture.npz"
 GOLDEN_ROOT = Path(__file__).resolve().parent / "data" / "golden_ingestion"
 EEGLAB_NATIVE = Path(__file__).resolve().parent / "data" / "eeglab" / "G1" / "sub01.set"

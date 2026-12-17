@@ -20,7 +20,7 @@ from brainplot._readers.validation import IngestionValidationError
 from brainplot._spec import compose as compose_mod
 from brainplot.cli import main as cli_main
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[1]
 GOLDEN_ROOT = Path(__file__).resolve().parent / "data" / "golden_ingestion"
 
 CORE_PACKAGES = ("mne", "matplotlib", "numpy", "scipy", "pandas", "h5py")

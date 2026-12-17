@@ -59,7 +59,7 @@ def main():
         cmd = jobs[name]
         print(f"{name}: {subprocess.list2cmdline(cmd)}", flush=True)
         if not args.list:
-            code = subprocess.run(cmd, cwd=here.parents[1], check=False).returncode
+            code = subprocess.run(cmd, cwd=here.parent, check=False).returncode
             if code == 5 and "pytest" in cmd:
                 print(f"{name}: exit {code} (ERROR: pytest collected 0 tests)", flush=True)
             else:

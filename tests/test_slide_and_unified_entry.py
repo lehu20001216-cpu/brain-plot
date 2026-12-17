@@ -23,7 +23,7 @@ import brainplot as bp
 import brainplot._spec.erp as ep
 import brainplot._spec.microstate as msp
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 NAMES = ["S1-P1N1", "S2-N2", "S3-P3", "S4-NoGo late", "S5-Go late"]
 
 

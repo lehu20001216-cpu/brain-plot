@@ -872,7 +872,7 @@ class TestRound1ReviewRegressions:
 
         import brainplot._readers  # noqa: F401
 
-        repo_root = Path(__file__).resolve().parents[2]
+        repo_root = Path(__file__).resolve().parents[1]
         pyproject = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf8"))
         packages = pyproject["tool"]["setuptools"]["packages"]
         assert "brainplot._readers" in packages
@@ -1503,7 +1503,7 @@ class TestMNEAndTabularIngestion:
 _DATA_ROOT = Path(__file__).resolve().parent / "data"
 _GOLDEN_ROOT = _DATA_ROOT / "golden_ingestion"
 _EEGLAB_NATIVE_ROOT = _DATA_ROOT / "eeglab"
-_EEGBCI_NPZ = Path(__file__).resolve().parents[2] / "examples" / "data" / "eegbci_real_fixture.npz"
+_EEGBCI_NPZ = Path(__file__).resolve().parents[1] / "examples" / "data" / "eegbci_real_fixture.npz"
 
 
 class TestRealGoldenFixtures:
@@ -2200,7 +2200,7 @@ class TestStrictPluginContractsAndAdapters:
         from brainplot._render.microstate_comparison import build_demo_approach_data_from_eegbci
         from brainplot.ingest import Provenance
 
-        fixture = Path(__file__).resolve().parents[2] / "examples" / "data" / "eegbci_real_fixture.npz"
+        fixture = Path(__file__).resolve().parents[1] / "examples" / "data" / "eegbci_real_fixture.npz"
         demo14 = build_demo_approach_data_from_eegbci(fixture, kind="gfp", n_approaches=2)
         demo15 = build_demo_approach_data_from_eegbci(fixture, kind="share", n_approaches=2)
 

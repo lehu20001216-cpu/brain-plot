@@ -120,7 +120,7 @@ class HouseStyleTest(unittest.TestCase):
             )
 
     def test_public_spec_vs_primitive(self):
-        example = Path(__file__).resolve().parents[2] / "docs/gallery_examples/plot_08_compare_spec.py"
+        example = Path(__file__).resolve().parents[1] / "docs/gallery_examples/plot_08_compare_spec.py"
         with mock.patch("matplotlib.pyplot.show"):
             result = runpy.run_path(str(example))
         self.assertGreater(result["primitive_image"].shape[1], 500)

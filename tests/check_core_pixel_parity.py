@@ -1,6 +1,6 @@
 """One-off Stage 2 acceptance check: synthetic legacy PNG parity.
 
-Usage: python brain-plot/test/check_core_pixel_parity.py BASELINE_CHECKOUT CANDIDATE_CHECKOUT
+Usage: python tests/check_core_pixel_parity.py BASELINE_CHECKOUT CANDIDATE_CHECKOUT
 Runs both checkouts with this interpreter, one Matplotlib config, and temporary
 synthetic inputs. Neither checkout is modified. The comparison is decoded RGBA,
 not PNG metadata or file hashes. This is separate from the future pytest-mpl suite.
@@ -17,7 +17,10 @@ import tempfile
 def render(tree, dest):
     dest.mkdir(parents=True, exist_ok=True)
     sys.path.insert(0, str(tree))
-    sys.path.insert(0, str(tree / "brain-plot" / "test"))
+    test_dir = tree / "tests"
+    if not test_dir.is_dir():
+        test_dir = tree / "brain-plot" / "test"
+    sys.path.insert(0, str(test_dir))
     from test_tfr import make_synthetic_dataset
     from test_cluster import make_synthetic_run, T01, T03
     import brainplot._spec.erp as ep
@@ -199,7 +202,7 @@ def compare(baseline, candidate, *, allow_self=False):
 
 
 def compare_git_base(base_ref, repo_dir=None):
-    repo = Path(repo_dir or Path(__file__).resolve().parents[2]).resolve()
+    repo = Path(repo_dir or Path(__file__).resolve().parents[1]).resolve()
     base_sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "--verify", base_ref], text=True).strip()
     head_sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
     print(f"Comparing baseline {base_ref} ({base_sha[:12]}) vs working tree at {head_sha[:12]}", flush=True)

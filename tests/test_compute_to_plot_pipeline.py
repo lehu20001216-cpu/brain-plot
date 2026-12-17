@@ -15,9 +15,8 @@ import pandas as pd
 import pytest
 from scipy import stats as sp_stats
 
-ROOT = Path(__file__).resolve().parents[1]
-REPO_ROOT = ROOT.parent
-sys.path.insert(0, str(ROOT))
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
 
 from brainplot import _qa as brain_qa
 import brainplot as bp

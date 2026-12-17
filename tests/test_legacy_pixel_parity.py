@@ -16,9 +16,8 @@ import mne
 import numpy as np
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parents[1]
-REPO = ROOT.parent
-BASE_DIR = ROOT / "test" / "baseline_legacy"
+REPO = Path(__file__).resolve().parents[1]
+BASE_DIR = Path(__file__).resolve().parent / "baseline_legacy"
 sys.path.insert(0, str(REPO))
 
 import brainplot as bp  # noqa: E402

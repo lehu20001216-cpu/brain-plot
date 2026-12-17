@@ -37,7 +37,7 @@ def _make_nifti(path: Path) -> None:
 
 def run_tests() -> None:
     rng = np.random.default_rng(2026)
-    out_prev_dir = ROOT / "test" / "out" / "behavior_showcase"
+    out_prev_dir = Path(__file__).resolve().parent / "out" / "behavior_showcase"
     out_prev_dir.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory() as tmp:

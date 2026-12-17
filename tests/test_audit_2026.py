@@ -7,7 +7,7 @@ import mne
 import numpy as np
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "brain-plot"), str(ROOT / "examples")]
 import brainplot as bp
 import brainplot._spec.erp as ep
