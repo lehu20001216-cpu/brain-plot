@@ -456,30 +456,187 @@ class AnalysisBundle:
             "recomputed": self.provenance.recomputed,
         }
 
+    def _resolve_topomap_info(self) -> Any | None:
+        """Return an ``mne.Info`` only when usable sensor locations are attached."""
+        if self.montage is not None:
+            try:
+                return self.montage.to_mne_info(sfreq=self.sfreq or 250.0)
+            except Exception:
+                return None
+        aux_info = self.aux.get("info")
+        if aux_info is not None:
+            try:
+                chs = aux_info["chs"]
+                if chs and any(np.any(np.abs(np.asarray(ch["loc"][:3], dtype=float)) > 0) for ch in chs):
+                    return aux_info
+            except Exception:
+                pass
+        return None
+
+    def to_montage_payload(self) -> dict[str, Any]:
+        """Export lossless electrode montage payload."""
+        if self.artifact_type != "montage":
+            raise IngestionValidationError(
+                f"to_montage_payload() requires artifact_type='montage', got {self.artifact_type!r}."
+            )
+        pos = np.asarray(self.data, dtype=np.float64)
+        return {
+            "positions": pos,
+            "ch_names": list(self.ch_names),
+            "coord_frame": self.montage.coord_frame if self.montage is not None else "head",
+            "coord_unit": self.units.coord_unit,
+            "is_3d": bool(self.montage.is_3d) if self.montage is not None else (pos.ndim == 2 and pos.shape[1] == 3),
+            "info": self._build_mne_info(),
+            "montage": self.montage,
+            "provenance": self.provenance.to_dict(),
+            "recomputed": self.provenance.recomputed,
+        }
+
+    def to_plugin_payload(self, plugin: str | None = None) -> dict[str, Any]:
+        """Export an artifact-aware payload dictionary for a built-in or custom plugin.
+
+        Dispatches Slide 14/15 built-in plugins to :meth:`to_slide14_payload` and
+        :meth:`to_slide15_payload`, and dispatches all other plugins cleanly by
+        ``self.artifact_type`` while preserving lossless provenance.
+        """
+        if plugin == "microstate_approach_gfp":
+            payload = self.to_slide14_payload()
+        elif plugin == "microstate_approach_share":
+            payload = self.to_slide15_payload()
+        elif self.artifact_type in ("waveforms", "epochs"):
+            payload = self.to_erp_payload()
+        elif self.artifact_type in ("templates", "segmentation"):
+            payload = self.to_microstate_payload()
+        elif self.artifact_type == "tfr":
+            payload = self.to_tfr_payload()
+        elif self.artifact_type == "stats":
+            payload = self.to_stats_payload()
+        elif self.artifact_type == "source":
+            payload = self.to_source_payload()
+        elif self.artifact_type == "montage":
+            payload = self.to_montage_payload()
+        elif self.artifact_type == "table":
+            payload = {
+                "data": np.asarray(self.data, dtype=np.float64),
+                "columns": list(self.aux.get("columns", self.ch_names)),
+                "ch_names": list(self.ch_names),
+                "dataframe": self.aux.get("dataframe"),
+                "table_layout": self.aux.get("table_layout", "generic"),
+                "provenance": self.provenance.to_dict(),
+                "recomputed": self.provenance.recomputed,
+            }
+        else:
+            raise IngestionValidationError(
+                f"to_plugin_payload() is not supported for artifact_type={self.artifact_type!r}."
+            )
+        payload.setdefault("artifact_type", self.artifact_type)
+        payload.setdefault("provenance", self.provenance.to_dict())
+        payload.setdefault("recomputed", self.provenance.recomputed)
+        return payload
+
     def to_slide14_payload(self) -> dict[str, Any]:
         """Export payload for Slide 14 GFP / approach comparison plugin (``microstate_approach_gfp``)."""
         ms = self.to_microstate_payload()
         gfp = ms.get("gfp")
+        if gfp is None and self.aux.get("gfp") is not None:
+            gfp = np.asarray(self.aux["gfp"], dtype=np.float64)
         if gfp is None and ms["kind"] == "waveforms":
             gfp = np.std(ms["data"], axis=0, ddof=0)
-        return {
+
+        labels = ms.get("labels")
+        if labels is None:
+            raw_labels = self.aux.get("labels", self.aux.get("segmentation"))
+            if raw_labels is not None:
+                labels = np.asarray(raw_labels, dtype=int)
+
+        templates = ms.get("centers")
+        if templates is None and self.aux.get("templates") is not None:
+            templates = np.asarray(self.aux["templates"], dtype=np.float64)
+
+        info = self._resolve_topomap_info()
+        ch_names = list(self.ch_names) if self.ch_names else list(self.aux.get("ch_names") or [])
+
+        approaches: list[dict[str, Any]] | None = None
+        if self.aux.get("approaches") is not None:
+            approaches = [dict(a) for a in self.aux["approaches"]]
+        elif templates is not None and gfp is not None and labels is not None:
+            tpl_arr = np.asarray(templates, dtype=np.float64)
+            n_states = int(tpl_arr.shape[0])
+            seg_zero = _normalize_zero_based_labels(np.asarray(labels, dtype=int), n_states)
+            app: dict[str, Any] = {
+                "title": str(self.aux.get("approach_title", f"{self.software.upper()} Microstates")),
+                "templates": tpl_arr,
+                "gfp": np.asarray(gfp, dtype=np.float64),
+                "segmentation": seg_zero,
+            }
+            if self.aux.get("approach_subtitle"):
+                app["subtitle"] = str(self.aux["approach_subtitle"])
+            gev_raw = ms.get("gev", self.aux.get("gev"))
+            if gev_raw is not None:
+                gev_arr = np.asarray(gev_raw, dtype=np.float64)
+                app["gev"] = float(np.mean(gev_arr)) if gev_arr.ndim > 0 else float(gev_arr)
+            corrs_raw = self.aux.get("correlations")
+            if corrs_raw is not None:
+                corrs_arr = np.asarray(corrs_raw, dtype=np.float64)
+                if corrs_arr.ndim == 1 and corrs_arr.shape[0] == n_states:
+                    app["correlations"] = corrs_arr
+            approaches = [app]
+
+        n_states_resolved = (
+            int(np.asarray(approaches[0]["templates"]).shape[0])
+            if approaches and isinstance(approaches[0], dict) and approaches[0].get("templates") is not None
+            else (int(np.asarray(templates).shape[0]) if templates is not None else 0)
+        )
+        state_names = self.state_names or self.aux.get("state_names") or ms.get("state_names")
+        if n_states_resolved > 0 and (not state_names or len(state_names) < n_states_resolved):
+            state_names = [f"S{i + 1}" for i in range(n_states_resolved)]
+        elif state_names is not None:
+            state_names = list(state_names)
+
+        payload: dict[str, Any] = {
             "plugin": "microstate_approach_gfp",
             "times_ms": self.times_ms,
             "times": self.times_s,
             "gfp": gfp,
-            "labels": ms.get("labels"),
-            "state_names": ms.get("state_names"),
-            "templates": ms.get("centers"),
+            "labels": labels,
+            "state_names": state_names,
+            "templates": templates,
             "conditions": self.conditions,
             "provenance": self.provenance.to_dict(),
             "recomputed": self.provenance.recomputed,
         }
+        if info is not None:
+            payload["info"] = info
+        if ch_names:
+            payload["ch_names"] = ch_names
+        if self.sfreq is not None:
+            payload["sfreq"] = self.sfreq
+        if approaches is not None:
+            payload["approaches"] = approaches
+        if self.aux.get("subjects_data") is not None:
+            payload["subjects_data"] = self.aux["subjects_data"]
+        for opt_key in ("title", "footnote", "sphere", "state_colors", "montage", "k_states"):
+            if self.aux.get(opt_key) is not None:
+                payload[opt_key] = self.aux[opt_key]
+        return payload
 
     def to_slide15_payload(self) -> dict[str, Any]:
         """Export payload for Slide 15 microstate share/occupancy plugin (``microstate_approach_share``)."""
         ms = self.to_microstate_payload()
         labels = ms.get("labels")
+        if labels is None:
+            raw_labels = self.aux.get("labels", self.aux.get("segmentation"))
+            if raw_labels is not None:
+                labels = np.asarray(raw_labels, dtype=int)
+
+        templates = ms.get("centers")
+        if templates is None and self.aux.get("templates") is not None:
+            templates = np.asarray(self.aux["templates"], dtype=np.float64)
+
         state_names = ms.get("state_names")
+        if state_names is None and templates is not None:
+            state_names = [f"S{i + 1}" for i in range(np.asarray(templates).shape[0])]
+
         occupancy: dict[str, float] | None = None
         if labels is not None and len(labels) > 0:
             arr = np.asarray(labels, dtype=int)
@@ -491,10 +648,62 @@ class AnalysisBundle:
                 idx = uid - 1 if (uid >= 1 and state_names and uid <= len(state_names)) else uid
                 name = state_names[idx] if (state_names and 0 <= idx < len(state_names)) else f"S{uid}"
                 occupancy[name] = float(np.sum(valid == uid)) / total
-        return {
+
+        info = self._resolve_topomap_info()
+        ch_names = list(self.ch_names) if self.ch_names else list(self.aux.get("ch_names") or [])
+
+        n_states = (
+            int(np.asarray(templates).shape[0]) if templates is not None else (len(state_names) if state_names else 0)
+        )
+        subject_sequences: np.ndarray | None = None
+        if self.aux.get("subject_sequences") is not None:
+            raw_seq = np.asarray(self.aux["subject_sequences"], dtype=int)
+            if raw_seq.ndim == 1:
+                raw_seq = raw_seq[np.newaxis, :]
+            subject_sequences = _normalize_zero_based_labels(raw_seq, n_states) if n_states > 0 else raw_seq
+        elif labels is not None and len(labels) > 0 and n_states > 0:
+            seg_zero = _normalize_zero_based_labels(np.asarray(labels, dtype=int), n_states)
+            subject_sequences = seg_zero[np.newaxis, :]
+
+        share: np.ndarray | None = None
+        if self.aux.get("share") is not None:
+            share = np.asarray(self.aux["share"], dtype=np.float64)
+        elif subject_sequences is not None and n_states > 0:
+            share = _compute_state_share(subject_sequences, n_states)
+
+        approaches: list[dict[str, Any]] | None = None
+        if self.aux.get("approaches") is not None:
+            approaches = [dict(a) for a in self.aux["approaches"]]
+            if subject_sequences is None and approaches and "subject_sequences" in approaches[0]:
+                subject_sequences = np.asarray(approaches[0]["subject_sequences"], dtype=int)
+            if share is None and approaches and "share" in approaches[0]:
+                share = np.asarray(approaches[0]["share"], dtype=np.float64)
+        elif templates is not None and subject_sequences is not None and share is not None:
+            approaches = [
+                {
+                    "title": str(self.aux.get("approach_title", f"{self.software.upper()} Microstates")),
+                    "templates": np.asarray(templates, dtype=np.float64),
+                    "subject_sequences": subject_sequences,
+                    "share": share,
+                }
+            ]
+
+        n_states_resolved = (
+            int(np.asarray(approaches[0]["templates"]).shape[0])
+            if approaches and isinstance(approaches[0], dict) and approaches[0].get("templates") is not None
+            else n_states
+        )
+        state_names = self.state_names or self.aux.get("state_names") or state_names
+        if n_states_resolved > 0 and (not state_names or len(state_names) < n_states_resolved):
+            state_names = [f"S{i + 1}" for i in range(n_states_resolved)]
+        elif state_names is not None:
+            state_names = list(state_names)
+
+        payload: dict[str, Any] = {
             "plugin": "microstate_approach_share",
             "labels": labels,
             "state_names": state_names,
+            "templates": templates,
             "occupancy": occupancy,
             "gev": ms.get("gev"),
             "times_ms": self.times_ms,
@@ -502,6 +711,24 @@ class AnalysisBundle:
             "provenance": self.provenance.to_dict(),
             "recomputed": self.provenance.recomputed,
         }
+        if info is not None:
+            payload["info"] = info
+        if ch_names:
+            payload["ch_names"] = ch_names
+        if self.sfreq is not None:
+            payload["sfreq"] = self.sfreq
+        if subject_sequences is not None:
+            payload["subject_sequences"] = subject_sequences
+        if share is not None:
+            payload["share"] = share
+        if approaches is not None:
+            payload["approaches"] = approaches
+        if self.aux.get("subjects_data") is not None:
+            payload["subjects_data"] = self.aux["subjects_data"]
+        for opt_key in ("title", "footnote", "sphere", "state_colors", "montage", "subject_order", "k_states"):
+            if self.aux.get(opt_key) is not None:
+                payload[opt_key] = self.aux[opt_key]
+        return payload
 
     def to_cartool_backfit_payload(self) -> dict[str, Any]:
         """Export external Cartool templates (or waveforms) for handoff to ``brainplot.microstate.segment``."""
@@ -538,6 +765,38 @@ class AnalysisBundle:
         from ..ingest import plot_loaded
 
         return plot_loaded(self, kind=kind, plugin=plugin, ppt=ppt, **kwargs)
+
+
+def _normalize_zero_based_labels(labels: np.ndarray, n_states: int) -> np.ndarray:
+    """Convert 1-based segmentation labels (``1..K``, ``0`` unassigned) to 0-based (``0..K-1``, ``-1`` unassigned)."""
+    arr = np.asarray(labels, dtype=int)
+    if arr.size == 0 or n_states <= 0:
+        return arr
+    min_val = int(arr.min())
+    max_val = int(arr.max())
+    if min_val < 0:
+        return arr
+    if (min_val >= 1 and max_val <= n_states) or (min_val == 0 and max_val == n_states):
+        return arr - 1
+    return arr
+
+
+def _compute_state_share(seq_mat: np.ndarray, n_states: int) -> np.ndarray:
+    """Compute per-timepoint state share matrix ``(n_states[, +1], n_times)`` summing to 1.0."""
+    mat = np.asarray(seq_mat, dtype=int)
+    if mat.ndim == 1:
+        mat = mat[np.newaxis, :]
+    n_subj, n_times = mat.shape
+    has_unassigned = bool(np.any(mat < 0))
+    n_rows = n_states + 1 if has_unassigned else n_states
+    share = np.zeros((n_rows, n_times), dtype=np.float64)
+    if n_subj == 0 or n_times == 0:
+        return share
+    for k in range(n_states):
+        share[k] = np.mean(mat == k, axis=0)
+    if has_unassigned:
+        share[n_states] = np.mean(mat < 0, axis=0)
+    return share
 
 
 def make_source_list(*paths: str | Path | None) -> list[str]:
