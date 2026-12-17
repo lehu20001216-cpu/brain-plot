@@ -1098,3 +1098,79 @@ def test_compose_accessible_inherits_colorblind_safe_palette_without_explicit_pa
         assert "#00468B" not in acc_cols
     finally:
         set_style("brain-paper")
+
+
+def test_topomap_sensors_propagates_through_resolve_active_style_and_worker_do(tmp_path):
+    import importlib.util
+
+    import brainplot as bp
+    from brainplot._style import active_style_context
+
+    worker_path = Path(bp.__file__).resolve().with_name("_worker.py")
+    spec_loader = importlib.util.spec_from_file_location("_brainplot_worker_topomap_sensors_test", worker_path)
+    worker_mod = importlib.util.module_from_spec(spec_loader)
+    assert spec_loader is not None and spec_loader.loader is not None
+    spec_loader.loader.exec_module(worker_mod)
+    _do = worker_mod._do
+
+    try:
+        set_style("brain-paper", topomap_sensors=True)
+
+        # Preserved when resolving non-legacy presets
+        resolved = resolve_active_style("brain-paper")
+        assert resolved.topomap_sensors is True
+        resolved_other = resolve_active_style("seaborn-paper")
+        assert resolved_other.topomap_sensors is True
+
+        # Explicit call-site override wins over inherited value
+        assert resolve_active_style("brain-paper", topomap_sensors=False).topomap_sensors is False
+        assert resolve_active_style("brain-paper", topomap_sensors="o").topomap_sensors == "o"
+
+        # Legacy preset stays unaffected unless explicitly overridden
+        legacy = resolve_active_style("legacy")
+        assert legacy.topomap_sensors is False
+        assert legacy == resolve_style("legacy")
+        assert resolve_active_style("legacy", topomap_sensors=True).topomap_sensors is True
+
+        # Propagates through _worker._do() style_context restoration and resets cleanly afterward
+        ctx = active_style_context()
+        assert ctx["topomap_sensors"] is True
+
+        set_style("brain-paper")
+        assert resolve_style().topomap_sensors is False
+
+        observed_in_worker: list[tuple[bool | str, bool | str]] = []
+        orig_plot_dist = dist_mod.plot_distribution
+
+        def _spy_plot_dist(spec, **options):
+            observed_in_worker.append(
+                (
+                    resolve_active_style("brain-paper").topomap_sensors,
+                    resolve_active_style("legacy").topomap_sensors,
+                )
+            )
+            return orig_plot_dist(spec, **options)
+
+        dist_csv = _make_distribution_csv(tmp_path)
+        out_path = tmp_path / "w_topomap_sensors" / "ecdf"
+        with patch.object(dist_mod, "plot_distribution", _spy_plot_dist):
+            _do(
+                {
+                    "operation": "distribution",
+                    "spec": {
+                        "data": str(dist_csv),
+                        "kind": "ecdf",
+                        "value": "value",
+                        "group": "condition",
+                        "out": str(out_path),
+                    },
+                    "style_context": ctx,
+                }
+            )
+
+        assert observed_in_worker == [(True, False)]
+        # Active style must not leak after _do() completes
+        assert resolve_style().topomap_sensors is False
+        assert resolve_active_style("brain-paper").topomap_sensors is False
+    finally:
+        set_style("brain-paper")

@@ -183,6 +183,7 @@ def _do(request):
             polarity=style_ctx.get("polarity"),
             cmap=style_ctx.get("cmap"),
             accessible=style_ctx.get("accessible"),
+            topomap_sensors=style_ctx.get("topomap_sensors"),
         )
     else:
         style_cm = theme("brain-paper")
