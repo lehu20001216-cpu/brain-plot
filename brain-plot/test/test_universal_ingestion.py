@@ -754,8 +754,9 @@ class TestInspectPathTriage:
         assert rep.software == "cartool"
         assert rep.artifact_type == "templates"
         assert "brainplot.microstate" in rep.recommended_modules
-        assert "microstate_approach_gfp" in rep.recommended_plugins
-        assert "microstate_approach_share" in rep.recommended_plugins
+        # Standalone template file lacks GFP/segmentation/approach data, so Slide 14/15 must not be recommended
+        assert "microstate_approach_gfp" not in rep.recommended_plugins
+        assert "microstate_approach_share" not in rep.recommended_plugins
 
 
 # ===========================================================================
@@ -792,11 +793,13 @@ class TestEndToEndPlotting:
         b_seg = load_analysis(seg_path, sfreq=200.0)
         for disp in (
             plot_loaded(b_seg, kind="ribbon"),
-            plot_loaded(b_seg, plugin="microstate_approach_gfp"),
-            plot_loaded(b_seg, plugin="microstate_approach_share"),
+            plot_loaded(b_seg, kind="gfp"),
         ):
             assert disp.fig is not None
             plt.close(disp.fig)
+        for pname in ("microstate_approach_gfp", "microstate_approach_share"):
+            with pytest.raises(IngestionValidationError, match="kind='gfp'"):
+                plot_loaded(b_seg, plugin=pname)
 
         # 2. FieldTrip TFR + Source + Stat
         p_tfr = tmp_path / "ft_tfr.mat"
@@ -1150,7 +1153,7 @@ class TestRound1ReviewRegressions:
             return Display(fig, ax, kind=name)
 
         monkeypatch.setattr(bp, "ppt", types.SimpleNamespace(apply_ppt_figure=fake_apply_ppt_figure), raising=False)
-        monkeypatch.setattr(bp, "plugins", types.SimpleNamespace(render_plugin=fake_render_plugin), raising=False)
+        monkeypatch.setattr(bp.plugins, "render_plugin", fake_render_plugin)
 
         seg_path = _write_cartool_seg(
             tmp_path / "hook.seg",
@@ -1159,7 +1162,12 @@ class TestRound1ReviewRegressions:
             np.array([(i // 5) + 1 for i in range(20)]),
             np.full(20, 0.75),
         )
+        xyz_path = _write_cartool_xyz(tmp_path / "hook.xyz")
         bundle = read_cartool(seg_path, sfreq=100.0)
+        montage_bundle = read_cartool(xyz_path)
+        bundle.ch_names = list(montage_bundle.ch_names)
+        bundle.montage = montage_bundle.montage
+        bundle.aux["templates"] = np.random.default_rng(7).normal(0.0, 1.0, (4, 4))
         disp = plot_loaded(bundle, plugin="microstate_approach_gfp", ppt=True)
         assert "render_plugin:microstate_approach_gfp" in calls
         assert "apply_ppt_figure" in calls
@@ -1631,3 +1639,333 @@ class TestRealGoldenFixtures:
         disp_avr = plot_loaded(b_avr)
         assert disp_avr.fig is not None
         plt.close(disp_avr.fig)
+
+
+# ===========================================================================
+# 10. Strict Plugin Contracts & Artifact-Aware Payload Adapter Regressions
+# ===========================================================================
+
+
+class TestStrictPluginContractsAndAdapters:
+    def _build_complete_microstate_bundle(self, tmp_path: Path, *, gev: float = 0.78) -> AnalysisBundle:
+        rng = np.random.default_rng(2026)
+        n_tf = 40
+        gfp = np.linspace(1.2, 4.2, n_tf)
+        dis = np.linspace(0.15, 0.75, n_tf)
+        labels = np.array([(i // 10) + 1 for i in range(n_tf)], dtype=int)
+        gev_vec = np.full(n_tf, gev)
+        seg_path = _write_cartool_seg(tmp_path / "complete.seg", gfp, dis, labels, gev_vec, n_clusters=4)
+        xyz_path = _write_cartool_xyz(tmp_path / "complete.xyz")
+
+        bundle = read_cartool(seg_path, sfreq=200.0, tmin_ms=0.0)
+        montage_bundle = read_cartool(xyz_path)
+        bundle.ch_names = list(montage_bundle.ch_names)
+        bundle.montage = montage_bundle.montage
+        bundle.aux["templates"] = rng.normal(0.0, 1.0, (4, 4))
+        bundle.aux["correlations"] = np.array([0.85, 0.78, 0.82, 0.74])
+        bundle.aux["subject_sequences"] = np.vstack(
+            [
+                (labels - 1),
+                np.roll(labels - 1, 3),
+                np.roll(labels - 1, 7),
+            ]
+        )
+        bundle.aux["title"] = "Cartool Complete Bundle"
+        return bundle
+
+    def test_unknown_plugin_raises_with_registered_list(self, tmp_path: Path) -> None:
+        ep_path = _write_cartool_ep(tmp_path / "u.ep", np.ones((10, 4)))
+        bundle = read_cartool(ep_path, sfreq=100.0)
+        with pytest.raises(IngestionValidationError) as exc_info:
+            plot_loaded(bundle, plugin="nonexistent_plugin_xyz")
+        msg = str(exc_info.value)
+        assert "nonexistent_plugin_xyz" in msg
+        assert "microstate_approach_gfp" in msg
+        assert "microstate_approach_share" in msg
+
+    def test_custom_plugins_across_all_artifact_types_and_error_propagation(self, tmp_path: Path) -> None:
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        from matplotlib.figure import Figure
+
+        from brainplot import plugins as plugins_mod
+
+        rng = np.random.default_rng(42)
+        xyz_path = _write_cartool_xyz(tmp_path / "cap4.xyz")
+        montage_b = read_cartool(xyz_path)
+        ep_b = read_cartool(
+            _write_cartool_ep(tmp_path / "w.ep", rng.normal(0, 1, (20, 4))), coords_path=xyz_path, sfreq=100.0
+        )
+        tpl_b = read_cartool(
+            _write_cartool_eph(tmp_path / "t.eph", rng.normal(0, 1, (4, 4)), sfreq=0.0), coords_path=xyz_path
+        )
+        seg_b = read_cartool(
+            _write_cartool_seg(
+                tmp_path / "s.seg",
+                np.linspace(1.0, 3.0, 20),
+                np.linspace(0.1, 0.5, 20),
+                np.array([(i // 5) + 1 for i in range(20)]),
+                np.full(20, 0.7),
+            ),
+            sfreq=100.0,
+        )
+
+        p_set = tmp_path / "ep.set"
+        savemat(
+            p_set,
+            {
+                "EEG": {
+                    "nbchan": 4,
+                    "pnts": 20,
+                    "trials": 3,
+                    "srate": 100.0,
+                    "times": np.linspace(0.0, 190.0, 20),
+                    "data": rng.normal(0, 1, (4, 20, 3)),
+                }
+            },
+        )
+        epochs_b = read_eeglab(p_set)
+
+        p_tfr = tmp_path / "tfr.mat"
+        savemat(
+            p_tfr,
+            {
+                "tfr": {
+                    "powspctrm": rng.normal(0, 1, (4, 6, 15)),
+                    "freq": np.linspace(4.0, 24.0, 6),
+                    "time": np.linspace(0.0, 0.28, 15),
+                    "label": np.array(CH_4, dtype=object),
+                    "dimord": "chan_freq_time",
+                }
+            },
+        )
+        tfr_b = read_fieldtrip(p_tfr)
+
+        besa_dir = tmp_path / "stats_proj"
+        _write_besa_cluster_project(besa_dir)
+        stats_b = read_besa(besa_dir)
+
+        p_src = tmp_path / "src.mat"
+        savemat(
+            p_src,
+            {
+                "src": {
+                    "pos": np.array([[0.01, 0.02, 0.03], [-0.01, 0.02, 0.03], [0.0, -0.02, 0.04]]),
+                    "time": np.linspace(0.0, 0.2, 10),
+                    "avg": {"pow": np.abs(rng.normal(1.0, 0.2, (3, 10)))},
+                }
+            },
+        )
+        src_b = read_fieldtrip(p_src)
+
+        captured: dict[str, dict[str, Any]] = {}
+
+        def _custom_ok(data: dict[str, Any], *, ax=None, fig=None, ppt=None, **kwargs):
+            del ax, ppt, kwargs
+            captured[data["artifact_type"]] = data
+            fig = fig or Figure(figsize=(4.0, 2.5), dpi=100)
+            FigureCanvasAgg(fig)
+            ax0 = fig.add_subplot(111)
+            ax0.plot([0, 1], [0, 1])
+            return fig
+
+        def _custom_boom(data: dict[str, Any], *, ax=None, fig=None, ppt=None, **kwargs):
+            del data, ax, fig, ppt, kwargs
+            raise RuntimeError("custom plugin exploded intentionally")
+
+        ok_name = "test_artifact_dispatch_ok"
+        boom_name = "test_artifact_dispatch_boom"
+        plugins_mod.register_plugin(
+            plugins_mod.PlotPlugin(
+                name=ok_name,
+                title="Test Artifact Dispatch",
+                description="Verifies artifact-aware payload dispatch.",
+                domain="test",
+                data_formats=("dict",),
+                required_fields=("provenance",),
+                renderer=_custom_ok,
+            ),
+            overwrite=True,
+        )
+        plugins_mod.register_plugin(
+            plugins_mod.PlotPlugin(
+                name=boom_name,
+                title="Test Failing Custom Plugin",
+                description="Verifies exception propagation.",
+                domain="test",
+                data_formats=("dict",),
+                required_fields=("provenance",),
+                renderer=_custom_boom,
+            ),
+            overwrite=True,
+        )
+        try:
+            bundles = [ep_b, epochs_b, tpl_b, seg_b, tfr_b, stats_b, src_b, montage_b]
+            expected_keys = {
+                "waveforms": "data",
+                "epochs": "epochs",
+                "templates": "centers",
+                "segmentation": "labels",
+                "tfr": "freqs",
+                "stats": "values",
+                "source": "pos",
+                "montage": "positions",
+            }
+            for b in bundles:
+                fig = plot_loaded(b, plugin=ok_name)
+                assert getattr(fig, "_brainplot_plugin", None) == ok_name
+                payload = captured[b.artifact_type]
+                assert expected_keys[b.artifact_type] in payload
+                assert payload["recomputed"] is False
+                plt.close(fig)
+
+            # Custom plugin runtime exception must propagate verbatim (not turned into unknown-plugin error)
+            with pytest.raises(RuntimeError, match="custom plugin exploded intentionally"):
+                plot_loaded(tfr_b, plugin=boom_name)
+        finally:
+            plugins_mod.unregister_plugin(ok_name)
+            plugins_mod.unregister_plugin(boom_name)
+
+    def test_complete_microstate_bundle_renders_via_render_plugin_with_style_and_qa(self, tmp_path: Path) -> None:
+        bundle = self._build_complete_microstate_bundle(tmp_path, gev=0.78)
+
+        with bp.theme("nature", palette="okabe_ito"):
+            fig14 = plot_loaded(bundle, plugin="microstate_approach_gfp", ppt=True, validate_qa=True)
+            assert getattr(fig14, "_brainplot_plugin", None) == "microstate_approach_gfp"
+            assert hasattr(fig14, "_brainplot_qa")
+            assert fig14._brainplot_qa["fail_count"] == 0
+            topo_axes_14 = [ax for ax in fig14.axes if getattr(ax, "_brainplot_is_topomap", False)]
+            assert len(topo_axes_14) == 4
+            plt.close(fig14)
+
+            fig15 = plot_loaded(bundle, plugin="microstate_approach_share", ppt=True, validate_qa=True)
+            assert getattr(fig15, "_brainplot_plugin", None) == "microstate_approach_share"
+            assert hasattr(fig15, "_brainplot_qa")
+            assert fig15._brainplot_qa["fail_count"] == 0
+            topo_axes_15 = [ax for ax in fig15.axes if getattr(ax, "_brainplot_is_topomap", False)]
+            assert len(topo_axes_15) == 4
+            plt.close(fig15)
+
+    def test_validate_qa_hard_gate_failure_propagates_value_error(self, tmp_path: Path) -> None:
+        # Out-of-bounds GEV (1.5 > 1.0) triggers plugin_gfp_bounds FAIL in evaluate_figure()
+        bad_bundle = self._build_complete_microstate_bundle(tmp_path, gev=1.5)
+        with pytest.raises(ValueError, match="failed hard-gate QA"):
+            plot_loaded(bad_bundle, plugin="microstate_approach_gfp", ppt=True, validate_qa=True)
+
+    def test_standalone_seg_raises_actionable_error_while_gfp_and_ribbon_work(self, tmp_path: Path) -> None:
+        seg_path = _write_cartool_seg(
+            tmp_path / "standalone.seg",
+            np.linspace(1.0, 4.0, 40),
+            np.linspace(0.1, 0.8, 40),
+            np.array([(i // 10) + 1 for i in range(40)]),
+            np.full(40, 0.72),
+        )
+        b_seg = load_analysis(seg_path, sfreq=200.0)
+
+        for pname in ("microstate_approach_gfp", "microstate_approach_share"):
+            with pytest.raises(IngestionValidationError) as exc_info:
+                plot_loaded(b_seg, plugin=pname)
+            msg = str(exc_info.value)
+            assert "approaches" in msg
+            assert "templates" in msg
+            assert "info/ch_names" in msg
+            assert "kind='gfp'" in msg
+
+        d_gfp = bp.plot(b_seg, kind="gfp")
+        assert d_gfp.fig is not None
+        plt.close(d_gfp.fig)
+
+        d_rib = bp.plot(b_seg, kind="ribbon")
+        assert d_rib.fig is not None
+        plt.close(d_rib.fig)
+
+    def test_inspect_path_only_recommends_slide_plugins_when_contract_satisfied(self, tmp_path: Path) -> None:
+        # Standalone .seg and .eph must NOT recommend Slide 14/15 plugins
+        seg_path = _write_cartool_seg(
+            tmp_path / "only.seg",
+            np.linspace(1.0, 3.0, 20),
+            np.linspace(0.1, 0.5, 20),
+            np.array([(i // 5) + 1 for i in range(20)]),
+            np.full(20, 0.7),
+        )
+        rep_seg = inspect_path(seg_path)
+        assert "microstate_approach_gfp" not in rep_seg.recommended_plugins
+        assert "microstate_approach_share" not in rep_seg.recommended_plugins
+
+        eph_path = _write_cartool_eph(tmp_path / "only_tpl.eph", np.ones((4, 4)), sfreq=0.0)
+        rep_eph = inspect_path(eph_path)
+        assert "microstate_approach_gfp" not in rep_eph.recommended_plugins
+        assert "microstate_approach_share" not in rep_eph.recommended_plugins
+
+        # A JSON artifact satisfying the plugin contract DOES recommend Slide 14/15 plugins
+        import json
+
+        complete_json = tmp_path / "multi_approach.json"
+        complete_json.write_text(
+            json.dumps(
+                {
+                    "times_ms": [0.0, 10.0, 20.0],
+                    "gfp": [1.0, 2.0, 1.5],
+                    "approaches": [
+                        {
+                            "title": "A1",
+                            "templates": [[1.0, -1.0], [-1.0, 1.0]],
+                            "gfp": [1.0, 2.0, 1.5],
+                            "segmentation": [0, 1, 0],
+                            "subject_sequences": [[0, 1, 0]],
+                            "share": [[1.0, 0.0, 1.0], [0.0, 1.0, 0.0]],
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        rep_complete = inspect_path(complete_json)
+        assert "microstate_approach_gfp" in rep_complete.recommended_plugins
+        assert "microstate_approach_share" in rep_complete.recommended_plugins
+
+    def test_multi_approach_zero_based_bundle_preserves_state_names_and_qa(self) -> None:
+        from brainplot._render.microstate_comparison import build_demo_approach_data_from_eegbci
+        from brainplot.ingest import Provenance
+
+        fixture = Path(__file__).resolve().parents[2] / "examples" / "data" / "eegbci_real_fixture.npz"
+        demo14 = build_demo_approach_data_from_eegbci(fixture, kind="gfp", n_approaches=2)
+        demo15 = build_demo_approach_data_from_eegbci(fixture, kind="share", n_approaches=2)
+
+        b14 = AnalysisBundle(
+            data=np.asarray(demo14["approaches"][0]["segmentation"], dtype=int),
+            ch_names=list(demo14["ch_names"]),
+            times_ms=np.asarray(demo14["times_ms"], dtype=float),
+            sfreq=float(demo14.get("sfreq", 160.0)),
+            provenance=Provenance(source_software="cartool", artifact_type="segmentation", recomputed=False),
+            aux={
+                "gfp": np.asarray(demo14["approaches"][0]["gfp"], dtype=float),
+                "approaches": demo14["approaches"],
+                "info": demo14["info"],
+            },
+        )
+        b15 = AnalysisBundle(
+            data=np.asarray(demo14["approaches"][0]["segmentation"], dtype=int),
+            ch_names=list(demo15["ch_names"]),
+            times_ms=np.asarray(demo15["times_ms"], dtype=float),
+            sfreq=float(demo15.get("sfreq", 160.0)),
+            provenance=Provenance(source_software="cartool", artifact_type="segmentation", recomputed=False),
+            aux={
+                "approaches": demo15["approaches"],
+                "info": demo15["info"],
+            },
+        )
+        p14 = b14.to_slide14_payload()
+        assert len(p14["state_names"]) == np.asarray(demo14["approaches"][0]["templates"]).shape[0]
+        assert p14["recomputed"] is False
+
+        p15 = b15.to_slide15_payload()
+        assert len(p15["state_names"]) == np.asarray(demo15["approaches"][0]["templates"]).shape[0]
+        assert p15["recomputed"] is False
+
+        fig14 = plot_loaded(b14, plugin="microstate_approach_gfp", validate_qa=True)
+        assert fig14._brainplot_qa["fail_count"] == 0
+        plt.close(fig14)
+
+        fig15 = plot_loaded(b15, plugin="microstate_approach_share", validate_qa=True)
+        assert fig15._brainplot_qa["fail_count"] == 0
+        plt.close(fig15)
