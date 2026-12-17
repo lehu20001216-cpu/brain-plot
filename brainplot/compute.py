@@ -26,10 +26,6 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
-from scipy import signal, stats
-from scipy.cluster.hierarchy import leaves_list, linkage, optimal_leaf_ordering
-from scipy.optimize import linear_sum_assignment
-from scipy.spatial.distance import pdist
 
 from ._slide_helpers import _merge_short_runs
 from ._slide_helpers import runs as _label_runs
@@ -255,6 +251,8 @@ def extract_gfp_peaks(
         raise ValueError(f"extract_gfp_peaks expects 1-D GFP or 2-D (n_ch, n_times) data; got shape {arr.shape}.")
     if float(sfreq) <= 0:
         raise ValueError("sfreq must be positive.")
+    from scipy import signal
+
     distance = max(1, int(round(float(min_peak_distance_ms) * float(sfreq) / 1000.0)))
     height = float(np.percentile(gfp, float(gfp_percentile))) if float(gfp_percentile) > 0.0 else None
     peaks, _ = signal.find_peaks(gfp, distance=distance, height=height)
@@ -292,6 +290,8 @@ def align_templates(
     R = _unit_average_ref(np.asarray(ref_templates, dtype=float))
     if T.ndim != 2 or R.ndim != 2 or T.shape != R.shape:
         raise ValueError(f"templates {T.shape} and ref_templates {R.shape} must be 2-D with identical shape.")
+
+    from scipy.optimize import linear_sum_assignment
 
     corr_mat = R @ T.T
     cost = -corr_mat if polarity_sensitive else -np.abs(corr_mat)
@@ -583,6 +583,9 @@ def order_subject_sequences(
     if n_subj <= 2:
         idx = np.arange(n_subj, dtype=int)
         return mat.copy(), idx
+    from scipy.cluster.hierarchy import leaves_list, linkage, optimal_leaf_ordering
+    from scipy.spatial.distance import pdist
+
     dists = pdist(mat, metric="hamming")
     if float(np.max(dists)) <= 1e-12:
         idx = np.arange(n_subj, dtype=int)
@@ -862,6 +865,8 @@ def compute_paired_or_onesample_stats(
     if a.ndim < 1 or a.shape[0] < 2:
         raise ValueError(f"cond_a must have at least 2 observations along axis 0; got shape {a.shape}.")
 
+    from scipy import stats
+
     if cond_b is not None:
         b = np.asarray(cond_b, dtype=float)
         if b.shape != a.shape:
@@ -1072,6 +1077,8 @@ def compute_summary_stats(
     n = int(xv.size)
     if n < 2:
         raise ValueError("At least 2 finite paired observations are required.")
+
+    from scipy import stats
 
     kind_key = str(kind).strip().lower()
     if kind_key == "paired":
