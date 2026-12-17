@@ -181,7 +181,7 @@ def plot(
 
     if resolved == "template":
         ax = template(data, second, **kwargs)
-        return _bp._wrap_display(ax, kind="topomap")
+        return Display(_root_figure(ax), ax, kind="topomap")
 
     if resolved == "uncertainty":
         import numpy as np
@@ -262,6 +262,15 @@ def plot(
 
         fmin = kwargs.pop("fmin", None)
         fmax = kwargs.pop("fmax", None)
+        subfig = kwargs.pop("subfig", None)
+        if subfig is not None:
+            from matplotlib.figure import SubFigure
+
+            if kwargs.get("ax") is not None:
+                raise ValueError("Cannot specify both 'ax' and 'subfig'.")
+            if not isinstance(subfig, SubFigure):
+                raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
+            kwargs["ax"] = subfig.add_subplot(111)
         if hasattr(data, "freqs") and hasattr(data, "get_data") and hasattr(data, "info"):
             info = kwargs.pop("info", data.info)
             freqs_arr = np.asarray(data.freqs, dtype=float)
@@ -277,7 +286,8 @@ def plot(
             if "band_label" not in kwargs and (fmin is not None or fmax is not None):
                 kwargs["band_label"] = f"{lo_f:g}–{hi_f:g} Hz"
             ax = plot_psd_topomap(band_power, info, **kwargs)
-            ax.figure._brainplot_provenance = {
+            root_fig = _root_figure(ax)
+            root_fig._brainplot_provenance = {
                 "steps": [
                     {
                         "step": "topo_psd_band_integration",
@@ -286,13 +296,13 @@ def plot(
                     }
                 ]
             }
-            return _bp._wrap_display(ax, kind="psd_topomap")
+            return Display(root_fig, ax, kind="psd_topomap")
 
         info = kwargs.pop("info", second)
         if info is None:
             raise ValueError("bp.topo.plot(..., kind='psd') requires info= (mne.Info).")
         ax = plot_psd_topomap(data, info, **kwargs)
-        return _bp._wrap_display(ax, kind="psd_topomap")
+        return Display(_root_figure(ax), ax, kind="psd_topomap")
 
     # Normalize optional second positional argument (mne.Info or scalar time)
     if second is not None:
@@ -335,8 +345,5 @@ def plot(
 
     from ._render.topomap import plot_topomap
 
-    subfig_arg = kwargs.get("subfig")
     ax = plot_topomap(data, **kwargs)
-    if subfig_arg is not None:
-        return Display(_root_figure(ax), ax, kind="topomap")
-    return _bp._wrap_display(ax, kind="topomap")
+    return Display(_root_figure(ax), ax, kind="topomap")

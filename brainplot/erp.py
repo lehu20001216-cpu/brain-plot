@@ -97,10 +97,26 @@ def plot(
                 kwargs["cax"] = cax_img
             else:
                 kwargs["ax"] = subfig.add_subplot(111)
+        external_cax = None
+        if kwargs.get("ax") is not None and kwargs.get("cax") is not None:
+            from matplotlib.axes import Axes
+
+            cand_ax = kwargs["ax"]
+            cand_cax = kwargs["cax"]
+            if not isinstance(cand_cax, Axes) or cand_cax is cand_ax:
+                raise ValueError("cax must be a separate Matplotlib Axes in the same Figure as ax.")
+            if cand_cax.figure is not cand_ax.figure:
+                if _root_figure(cand_cax) is not _root_figure(cand_ax):
+                    raise ValueError("cax must be a separate Matplotlib Axes in the same Figure as ax.")
+                external_cax = kwargs.pop("cax")
         ax = plot_erp_image(data, **kwargs)
-        if subfig is not None:
-            return Display(_root_figure(subfig), ax, kind="erp_image")
-        return _bp._wrap_display(ax, kind="erp_image")
+        if external_cax is not None and ax.images:
+            from ._render._axes import style_colorbar
+
+            im = ax.images[0]
+            bar = _root_figure(ax).colorbar(im, cax=external_cax)
+            style_colorbar(bar, vlim=im.get_clim(), label="µV")
+        return Display(_root_figure(ax), ax, kind="erp_image")
 
     if kind == "topo_grid":
         if is_spec_input(data):
@@ -240,7 +256,6 @@ def plot(
             kwargs.setdefault("unit", "uV")
             plot_data = means
 
-    subfig_arg = kwargs.get("subfig")
     ax = plot_erp_waveform(plot_data, **kwargs)
     if stat_result is not None and stat_times is not None:
         sig_mask = np.asarray(stat_result["sig_mask"], dtype=bool)
@@ -264,9 +279,7 @@ def plot(
     root_fig = _root_figure(ax)
     if prov_steps:
         root_fig._brainplot_provenance = {"steps": prov_steps}
-    if subfig_arg is not None:
-        return Display(root_fig, ax, kind="erp")
-    return _bp._wrap_display(ax, kind="erp")
+    return Display(root_fig, ax, kind="erp")
 
 
 def waveform(data: Any, *, show: bool | int = True, **kwargs: Any) -> Display | list[Path]:

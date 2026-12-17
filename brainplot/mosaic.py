@@ -92,6 +92,20 @@ def _extract_spans(grid: list[list[Any]], *, empty_sentinel: Any = ".") -> dict[
     return {key: (slice(b[0], b[1] + 1), slice(b[2], b[3] + 1)) for key, b in bounds.items()}
 
 
+def _index_to_panel_label(idx: int, *, upper: bool = False) -> str:
+    """Convert 0-based panel index to Excel-style letters (a..z, aa..az, ... or A..Z, AA..AZ, ...)."""
+    base = ord("A") if upper else ord("a")
+    chars: list[str] = []
+    n = idx
+    while True:
+        n, rem = divmod(n, 26)
+        chars.append(chr(base + rem))
+        if n == 0:
+            break
+        n -= 1
+    return "".join(reversed(chars))
+
+
 class Mosaic:
     """Composable multi-panel Figure container holding named ``Axes`` and ``SubFigure`` slots."""
 
@@ -175,8 +189,8 @@ class Mosaic:
         use_case = (case or active.panel_label_case or "lower").strip().lower()
         slot_keys = list(self.slots.keys())
         if labels is None:
-            base = ord("A") if use_case == "upper" else ord("a")
-            label_map = {k: chr(base + idx) for idx, k in enumerate(slot_keys)}
+            upper = use_case == "upper"
+            label_map = {k: _index_to_panel_label(idx, upper=upper) for idx, k in enumerate(slot_keys)}
         elif isinstance(labels, Mapping):
             label_map = {k: str(v) for k, v in labels.items()}
         else:

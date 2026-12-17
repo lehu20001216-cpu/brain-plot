@@ -494,3 +494,185 @@ def test_waveform_explicit_legacy_style_attribute_and_parameter() -> None:
     ax = plot_erp_waveform(np.sin(2.0 * np.pi * times), times=times, unit="uV", legacy=True)
     assert ax is not None
     plt.close(ax.figure)
+
+
+# ===========================================================================
+# 6. Round-1 blind review regression tests (SubFigure Display, legacy SubFigure,
+#    cross-SubFigure ERP image cax, topo kind="psd" subfig, and minor cleanups)
+# ===========================================================================
+
+
+def test_subfigure_hosted_ax_display_wraps_root_figure_and_saves(tmp_path: Path) -> None:
+    evoked = _make_evoked()
+    info = evoked.info
+    times = np.linspace(-0.2, 0.6, 41)
+    freqs = np.linspace(4.0, 30.0, 10)
+    tfr_mat = np.sin(np.outer(np.linspace(0, np.pi, freqs.size), times * 4.0))
+    trials = np.sin(2.0 * np.pi * 2.0 * times)[None, :] + np.zeros((10, 1))
+    psd_vals = np.linspace(1.0, 0.2, freqs.size)
+    band_power = np.linspace(-1.0, 1.0, len(_CHANNELS_7))
+    tvals = np.sin(np.outer(np.linspace(0, np.pi, len(_CHANNELS_7)), times * 3.0))
+
+    fig = Figure(figsize=(10.0, 8.0), dpi=100)
+    FigureCanvasAgg(fig)
+    subfigs = fig.subfigures(3, 3)
+
+    displays = [
+        bp.erp.plot(evoked, picks=["Cz"], ax=subfigs[0, 0].add_subplot(111)),
+        bp.erp.plot(trials, kind="image", times=times, unit="uV", ax=subfigs[0, 1].add_subplot(111)),
+        bp.tfr.plot(tfr_mat, kind="power", times=times, freqs=freqs, unit="dB", ax=subfigs[0, 2].add_subplot(111)),
+        bp.tfr.plot(np.abs(tfr_mat), kind="itc", times=times, freqs=freqs, ax=subfigs[1, 0].add_subplot(111)),
+        bp.tfr.plot(freqs, psd_vals, kind="psd", ax=subfigs[1, 1].add_subplot(111)),
+        bp.tfr.plot(band_power, info, kind="psd_topomap", ax=subfigs[1, 2].add_subplot(111)),
+        bp.tfr.plot(tvals, kind="cluster", times=times, channels=_CHANNELS_7, ax=subfigs[2, 0].add_subplot(111)),
+        bp.topo.plot(evoked, time=0.25, kind="single", ax=subfigs[2, 1].add_subplot(111)),
+        bp.topo.plot(band_power, info, kind="psd", ax=subfigs[2, 2].add_subplot(111)),
+    ]
+
+    for idx, disp in enumerate(displays):
+        assert disp.fig is fig, f"Display #{idx} ({disp.kind}) did not wrap root Figure"
+        png_bytes = disp._repr_png_()
+        assert png_bytes[:8] == b"\x89PNG\r\n\x1a\n"
+    out_png = tmp_path / "subfig_hosted_ax.png"
+    displays[0].save(out_png, dpi=100)
+    assert out_png.exists() and out_png.stat().st_size > 0
+
+
+def test_erp_waveform_legacy_on_subfigure_and_subfig_ax() -> None:
+    times = np.linspace(-0.2, 0.6, 41)
+    wave = np.sin(2.0 * np.pi * 2.5 * times) * 3.0
+
+    fig = Figure(figsize=(8.0, 3.6), dpi=100)
+    FigureCanvasAgg(fig)
+    sf1, sf2 = fig.subfigures(1, 2)
+    before = _snapshot_fig_state(fig)
+
+    ax1 = plot_erp_waveform(wave, times=times, unit="uV", subfig=sf1, legacy=True)
+    assert ax1 in sf1.axes
+    _assert_fig_state_preserved(fig, before)
+
+    ax_hosted = sf2.add_subplot(111)
+    disp2 = bp.erp.plot(wave, times=times, unit="uV", ax=ax_hosted, style="legacy")
+    assert disp2.fig is fig
+    assert disp2.ax is ax_hosted
+    _assert_fig_state_preserved(fig, before)
+    assert disp2._repr_png_()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_erp_image_cross_subfigure_cax() -> None:
+    times = np.linspace(-0.2, 0.6, 41)
+    trials = np.sin(2.0 * np.pi * 2.0 * times)[None, :] + np.linspace(-1.0, 1.0, 12)[:, None]
+
+    # Case 1: subfig=sf + cax on root Figure
+    fig1 = Figure(figsize=(7.0, 3.6), dpi=100)
+    FigureCanvasAgg(fig1)
+    gs1 = fig1.add_gridspec(1, 2, width_ratios=[1.0, 0.06])
+    sf1 = fig1.add_subfigure(gs1[0, 0])
+    ext_cax1 = fig1.add_subplot(gs1[0, 1])
+    before1 = _snapshot_fig_state(fig1)
+
+    disp1 = bp.erp.plot(trials, kind="image", times=times, unit="uV", subfig=sf1, cax=ext_cax1)
+    assert disp1.fig is fig1
+    assert len(ext_cax1.get_yticks()) >= 2
+    _assert_fig_state_preserved(fig1, before1)
+
+    # Case 2: ax on SubFigure A + cax on SubFigure B
+    fig2 = Figure(figsize=(7.0, 3.6), dpi=100)
+    FigureCanvasAgg(fig2)
+    sf_a, sf_b = fig2.subfigures(1, 2, width_ratios=[1.0, 0.08])
+    ax_a = sf_a.add_subplot(111)
+    cax_b = sf_b.add_subplot(111)
+    before2 = _snapshot_fig_state(fig2)
+
+    disp2 = bp.erp.plot(trials, kind="image", times=times, unit="uV", ax=ax_a, cax=cax_b)
+    assert disp2.fig is fig2
+    assert len(cax_b.get_yticks()) >= 2
+    _assert_fig_state_preserved(fig2, before2)
+
+
+def test_topo_psd_subfig_and_root_provenance() -> None:
+    evoked = _make_evoked()
+    info = evoked.info
+    band_power = np.linspace(0.5, 2.5, len(_CHANNELS_7))
+
+    class _FakeSpectrum:
+        def __init__(self, spec_info: mne.Info) -> None:
+            self.info = spec_info
+            self.freqs = np.linspace(4.0, 30.0, 14)
+
+        def get_data(self) -> np.ndarray:
+            return np.ones((len(_CHANNELS_7), self.freqs.size), dtype=float) * 1.5
+
+    fig = Figure(figsize=(7.0, 3.6), dpi=100)
+    FigureCanvasAgg(fig)
+    sf1, sf2 = fig.subfigures(1, 2)
+    before = _snapshot_fig_state(fig)
+
+    disp_arr = bp.topo.plot(band_power, info, kind="psd", subfig=sf1, band_label="Alpha")
+    assert disp_arr.fig is fig
+    assert disp_arr.ax in sf1.axes
+    _assert_fig_state_preserved(fig, before)
+
+    disp_spec = bp.topo.plot(_FakeSpectrum(info), kind="psd", fmin=8.0, fmax=12.0, subfig=sf2)
+    assert disp_spec.fig is fig
+    assert disp_spec.ax in sf2.axes
+    assert hasattr(fig, "_brainplot_provenance")
+    assert fig._brainplot_provenance["steps"][0]["step"] == "topo_psd_band_integration"
+    assert not hasattr(sf2, "_brainplot_provenance")
+    _assert_fig_state_preserved(fig, before)
+
+
+def test_minor_cleanups_mosaic_labels_ingest_overrides_schema_arbitrary_and_sig_bar_autoscale() -> None:
+    # 1. Mosaic.label_panels supports >26 panels (Excel-style a..z, aa, ab / A..Z, AA, AB)
+    grid_keys = [[f"p{r}_{c}" for c in range(7)] for r in range(4)]  # 28 panels
+    m_low = mosaic(grid_keys, figsize=(10.0, 6.0))
+    m_low.label_panels(case="lower")
+    texts_low = [m_low.ax(k).texts[0].get_text() for k in m_low.keys()]
+    assert texts_low[0] == "a"
+    assert texts_low[25] == "z"
+    assert texts_low[26] == "aa"
+    assert texts_low[27] == "ab"
+
+    m_up = mosaic(grid_keys, figsize=(10.0, 6.0))
+    m_up.label_panels(case="upper")
+    texts_up = [m_up.ax(k).texts[0].get_text() for k in m_up.keys()]
+    assert texts_up[25] == "Z"
+    assert texts_up[26] == "AA"
+    assert texts_up[27] == "AB"
+
+    # 2. ingest.py montage allows overriding unit/sensors/names/vlim without duplicate kwarg TypeError
+    info = _make_info()
+    pos = np.array([ch["loc"][:3] for ch in info["chs"]], dtype=np.float64)
+    montage = ElectrodeMontage(ch_names=list(_CHANNELS_7), positions=pos, coord_frame="head", coord_unit="m")
+    b_mtg = AnalysisBundle(
+        data=pos,
+        ch_names=list(_CHANNELS_7),
+        montage=montage,
+        provenance=Provenance(source_software="cartool", artifact_type="montage"),
+    )
+    d_mtg = plot_loaded(b_mtg, unit="mV", sensors=False, names=False, vlim=(-2.0, 2.0))
+    assert d_mtg.fig is not None
+    plt.close(d_mtg.fig)
+
+    # 3. schema.py filters 'arbitrary' aux unit to real physical unit
+    tfr_bundle = AnalysisBundle(
+        data=np.ones((4, 6, 20), dtype=np.float64),
+        ch_names=["Fz", "Cz", "Pz", "Oz"],
+        times_ms=np.linspace(-100.0, 500.0, 20),
+        freqs_hz=np.linspace(4.0, 24.0, 6),
+        units=PhysicalUnits(power_unit=None),
+        provenance=Provenance(source_software="fieldtrip", artifact_type="tfr"),
+        aux={"unit": "arbitrary"},
+    )
+    assert tfr_bundle.to_tfr_payload()["unit"] == "uV^2/Hz"
+
+    # 4. draw_significance_mask_bar does not perturb y/x autoscale limits
+    times = np.linspace(-0.2, 0.6, 21)
+    freqs = np.array([10.0])  # 1-frequency TFR
+    mat = np.ones((1, times.size), dtype=float)
+    disp_base = bp.tfr.plot(mat, times=times, freqs=freqs, unit="dB")
+    disp_sig = bp.tfr.plot(mat, times=times, freqs=freqs, unit="dB", significance_mask=[(0.0, 0.3)])
+    assert np.allclose(disp_sig.ax.get_xlim(), disp_base.ax.get_xlim())
+    assert np.allclose(disp_sig.ax.get_ylim(), disp_base.ax.get_ylim())
+    plt.close(disp_base.fig)
+    plt.close(disp_sig.fig)

@@ -118,9 +118,7 @@ def plot(
         if subfig is not None:
             _prepare_subfig_axes(subfig, kwargs, with_cax=False)
         ax = _plot_psd_direct(data, values, **kwargs)
-        if subfig is not None:
-            return Display(_root_figure(ax), ax, kind="psd")
-        return _bp._wrap_display(ax, kind="psd")
+        return Display(_root_figure(ax), ax, kind="psd")
 
     if kind == "psd_topomap":
         from ._render.spectral import plot_psd_topomap
@@ -132,9 +130,7 @@ def plot(
         if subfig is not None:
             _prepare_subfig_axes(subfig, kwargs, with_cax=False)
         ax = plot_psd_topomap(data, info, **kwargs)
-        if subfig is not None:
-            return Display(_root_figure(ax), ax, kind="psd_topomap")
-        return _bp._wrap_display(ax, kind="psd_topomap")
+        return Display(_root_figure(ax), ax, kind="psd_topomap")
 
     if kind == "cluster":
         if is_spec_input(data):
@@ -170,9 +166,7 @@ def plot(
             stat_lbl = kwargs.get("statistic", "t")
             cb = ax.figure.colorbar(ax.images[0], ax=ax, fraction=0.055, pad=0.04)
             style_colorbar(cb, vlim=ax.images[0].get_clim(), label=str(stat_lbl))
-        if subfig is not None:
-            return Display(_root_figure(ax), ax, kind="cluster")
-        return _bp._wrap_display(ax, kind="cluster")
+        return Display(_root_figure(ax), ax, kind="cluster")
 
     # kind in ("power", "itc")
     if is_spec_input(data):
@@ -260,9 +254,7 @@ def plot(
     root_fig = _root_figure(ax)
     if prov_steps:
         root_fig._brainplot_provenance = {"steps": prov_steps}
-    if subfig is not None:
-        return Display(root_fig, ax, kind="tfr")
-    return _bp._wrap_display(ax, kind="tfr")
+    return Display(root_fig, ax, kind="tfr")
 
 
 def power(data: Any, *, show: bool | int = True, **kwargs: Any) -> Display | list[Path]:

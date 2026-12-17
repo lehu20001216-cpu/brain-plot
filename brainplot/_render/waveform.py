@@ -147,6 +147,8 @@ def draw_significance_mask_bar(
             zorder=zorder,
             label="_brainplot_sig_bar",
             clip_on=True,
+            scalex=False,
+            scaley=False,
         )[0]
         ln._brainplot_sig_bar = True
         lines.append(ln)
@@ -571,7 +573,8 @@ def plot_erp_waveform(
         series.append(((high + low) / 2, (high - low) / 2))
 
     renderer = measure_on(ax)
-    height_pt = ax.get_window_extent(renderer).height * 72 / ax.figure.dpi
+    root_fig = _root_figure(ax)
+    height_pt = ax.get_window_extent(renderer).height * 72 / root_fig.dpi
     ylim = data_ylim(dict(enumerate(series)), height_pt, negative_up)
     lo, hi = ts[0], ts[-1]
     if labels and len(labels) > 1:
@@ -633,7 +636,7 @@ def plot_erp_waveform(
     if is_legacy and lo <= 0 <= hi and hi > lo:
         cross_axes(
             ax,
-            ax.figure,
+            root_fig,
             lo,
             hi,
             ylim,
@@ -650,7 +653,7 @@ def plot_erp_waveform(
     elif not is_legacy:
         journal_l_axes(
             ax,
-            ax.figure,
+            root_fig,
             lo,
             hi,
             ylim,

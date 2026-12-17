@@ -356,7 +356,11 @@ class AnalysisBundle:
             aux_unit = self.aux.get("unit") or self.aux.get("label")
             if measure == "itc":
                 resolved_unit = "fraction"
-            elif isinstance(aux_unit, str) and aux_unit.strip() and aux_unit.strip().lower() not in ("a.u.", "au"):
+            elif (
+                isinstance(aux_unit, str)
+                and aux_unit.strip()
+                and aux_unit.strip().lower() not in ("a.u.", "au", "arbitrary")
+            ):
                 resolved_unit = aux_unit.strip()
             else:
                 resolved_unit = "uV^2/Hz"

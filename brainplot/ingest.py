@@ -1086,13 +1086,14 @@ def plot_loaded(
         state_names = payload["state_names"]
         info = payload["info"]
         if bundle.montage is not None and info is not None:
+            topo_kw = dict(kwargs)
+            topo_kw.setdefault("labels", state_names)
+            topo_kw.setdefault("unit", payload["unit"])
             disp = bp.topo.plot(
                 centers,
                 info=info,
                 kind="row",
-                labels=state_names,
-                unit=payload["unit"],
-                **kwargs,
+                **topo_kw,
             )
             return _apply_ppt_sizing(disp, ppt)
         grouped = {sname: centers[idx] for idx, sname in enumerate(state_names)}
@@ -1115,15 +1116,16 @@ def plot_loaded(
         title = kwargs.pop("title", f"{bundle.software.upper()} Electrode Montage ({len(bundle.ch_names)} ch)")
         if info is not None:
             try:
+                topo_kw = dict(kwargs)
+                topo_kw.setdefault("unit", "uV")
+                topo_kw.setdefault("sensors", True)
+                topo_kw.setdefault("names", True)
+                topo_kw.setdefault("vlim", (-1.0, 1.0))
                 disp = bp.topo.plot(
                     np.zeros(len(bundle.ch_names), dtype=float),
                     info=info,
                     kind="single",
-                    unit="uV",
-                    sensors=True,
-                    names=True,
-                    vlim=(-1.0, 1.0),
-                    **kwargs,
+                    **topo_kw,
                 )
                 if title:
                     disp.ax.set_title(title)
