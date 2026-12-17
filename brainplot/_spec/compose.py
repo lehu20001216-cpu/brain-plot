@@ -1052,11 +1052,11 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                 )
             return fig
 
-    fig, qa = auto_repair_layout(_render, spec=spec, preset_name=preset)
-    out_dir = _resolve_path(spec.get("out_dir", "brain_plot_out"), base_dir)
-    stem = spec.get("name", "figure")
-    out_stem = _next_versioned_stem(out_dir, stem)
     with plt.rc_context(rc_use):
+        fig, qa = auto_repair_layout(_render, spec=spec, preset_name=preset)
+        out_dir = _resolve_path(spec.get("out_dir", "brain_plot_out"), base_dir)
+        stem = spec.get("name", "figure")
+        out_stem = _next_versioned_stem(out_dir, stem)
         export_res = export_utils.export_figure(
             fig,
             out_stem,
@@ -1064,20 +1064,20 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
             style=preset,
             dpi=p_cfg["dpi"],
         )
-    written = export_res["outputs"]
-    outputs = {fmt: str(path) for fmt, path in written.items()}
+        written = export_res["outputs"]
+        outputs = {fmt: str(path) for fmt, path in written.items()}
 
-    # Evaluate exported artifacts (PNG physical size + vector/TIFF checks) on the actual repaired figure
-    qa_final = evaluate_figure(
-        fig,
-        spec=spec,
-        preset_name=preset,
-        png_path=written.get("png"),
-        svg_path=written.get("svg"),
-        pdf_path=written.get("pdf"),
-        eps_path=written.get("eps"),
-        tiff_path=written.get("tiff"),
-    )
+        # Evaluate exported artifacts (PNG physical size + vector/TIFF checks) on the actual repaired figure
+        qa_final = evaluate_figure(
+            fig,
+            spec=spec,
+            preset_name=preset,
+            png_path=written.get("png"),
+            svg_path=written.get("svg"),
+            pdf_path=written.get("pdf"),
+            eps_path=written.get("eps"),
+            tiff_path=written.get("tiff"),
+        )
     qa_final["repairs_applied"] = qa.get("repairs_applied", [])
     plt.close(fig)
     plt.close("all")
