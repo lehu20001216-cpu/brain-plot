@@ -7,8 +7,8 @@ using Matplotlib and Pillow without external binaries.
 from __future__ import annotations
 
 import io
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 SUPPORTED_FORMATS: tuple[str, ...] = ("png", "svg", "pdf", "eps", "tiff")
 

@@ -5,7 +5,8 @@ from __future__ import annotations
 import sys
 import types
 import warnings
-from typing import Any, Callable, Iterable
+from collections.abc import Callable, Iterable
+from typing import Any
 
 
 def deprecate_alias(old_name: str, new_target: str, *, stacklevel: int = 3) -> None:
