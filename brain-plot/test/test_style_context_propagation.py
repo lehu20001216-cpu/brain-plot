@@ -869,3 +869,229 @@ def test_compose_inherits_active_palette_when_spec_palette_unset(tmp_path):
         assert not np.array_equal(_rgba(p_def), _rgba(p_alt))
     finally:
         set_style("brain-paper")
+
+
+def test_erp_kind_topo_honors_tone_warm_and_preserves_cool_default(tmp_path):
+    data_cool = _make_erp_dataset(tmp_path / "topo_cool")
+    data_warm = _make_erp_dataset(tmp_path / "topo_warm")
+    base_spec = {
+        "kind": "topo",
+        "conditions": {"std": "Standard", "tgt": "Target"},
+        "groups": ["Control", "Patient"],
+        "components": [{"name": "P3", "channels": ["Cz", "Pz"], "tmin_ms": 300, "tmax_ms": 460}],
+    }
+    orig_savefig = matplotlib.figure.Figure.savefig
+
+    def _collect_text_colors(data_dir: Path) -> tuple[Path, list[tuple]]:
+        colors: list[tuple] = []
+
+        def _spy(self, fname, *a, **kw):
+            if str(fname).endswith(".png"):
+                for txt in self.texts:
+                    colors.append(matplotlib.colors.to_rgba(txt.get_color()))
+                for ax in self.axes:
+                    for txt in ax.texts:
+                        colors.append(matplotlib.colors.to_rgba(txt.get_color()))
+            return orig_savefig(self, fname, *a, **kw)
+
+        with patch.object(matplotlib.figure.Figure, "savefig", _spy):
+            erp_mod.plot({**base_spec, "data": str(data_dir)})
+        return next(data_dir.parent.rglob("*.png")), colors
+
+    try:
+        set_style("brain-paper", tone="cool")
+        p_cool, cool_colors = _collect_text_colors(data_cool)
+
+        set_style("brain-paper", tone="warm")
+        p_warm, warm_colors = _collect_text_colors(data_warm)
+
+        assert p_cool.exists() and p_warm.exists()
+        assert not np.array_equal(_rgba(p_cool), _rgba(p_warm))
+        warm_ink = matplotlib.colors.to_rgba(resolve_style("brain-paper", tone="warm").ink)
+        assert any(np.allclose(c, warm_ink) for c in warm_colors)
+        assert not any(np.allclose(c, warm_ink) for c in cool_colors)
+    finally:
+        set_style("brain-paper")
+
+
+def test_topo_uncertainty_legacy_preserves_lowercase_panel_labels_when_upper_active(tmp_path):
+    orig_savefig = matplotlib.figure.Figure.savefig
+    try:
+        set_style("brain-paper", panel_label_case="upper")
+        for encoding in ("adjacent", "bounds"):
+            data_dir = _make_erp_dataset(tmp_path / f"tu_leg_{encoding}")
+            spec = {
+                "kind": "topo",
+                "style": "legacy",
+                "data": str(data_dir),
+                "conditions": {"std": "Standard", "tgt": "Target"},
+                "groups": ["Control", "Patient"],
+                "components": [{"name": "P3", "channels": ["Cz", "Pz"], "tmin_ms": 300, "tmax_ms": 460}],
+                "uncertainty": {"encoding": encoding, "metric": "sem"},
+            }
+            captured_texts: list[str] = []
+
+            def _spy(self, fname, *a, **kw):
+                if str(fname).endswith(".png"):
+                    for txt in self.texts:
+                        captured_texts.append(txt.get_text())
+                    for ax in self.axes:
+                        for txt in ax.texts:
+                            captured_texts.append(txt.get_text())
+                return orig_savefig(self, fname, *a, **kw)
+
+            with patch.object(matplotlib.figure.Figure, "savefig", _spy):
+                erp_mod.plot(spec)
+
+            assert "a" in captured_texts and "b" in captured_texts
+            assert "A" not in captured_texts and "B" not in captured_texts
+    finally:
+        set_style("brain-paper")
+
+
+def test_cluster_plot_columns_accessible_1channel_region_group_no_crash(tmp_path):
+    # Sparse 3-channel montage: 1 Left (C3), 1 Midline (Fz), 1 Right (C4),
+    # with significant cluster on the 1-channel Midline group (Fz).
+    ch_names = ["Fz", "C3", "C4"]
+    sfreq = 250.0
+    t = np.arange(-0.2, 0.8, 1 / sfreq)
+    times_ms = np.arange(4, 601, 4, dtype=float)
+    info = mne.create_info(ch_names, sfreq, "eeg")
+    info.set_montage(mne.channels.make_standard_montage(MONTAGE))
+    signal = np.zeros((len(ch_names), len(t)))
+    win = (t >= 0.3) & (t <= 0.5)
+    signal[ch_names.index("Fz"), win] = 2.5e-6
+    rng = np.random.default_rng(19)
+    manifest = []
+    for grp in ("TD", "MD"):
+        for i in range(1, 3):
+            pid = f"{grp.lower()}{i:02d}"
+            go = rng.normal(0, 0.1e-6, signal.shape)
+            nogo = go + signal + rng.normal(0, 0.1e-6, signal.shape)
+            for cond, data in (("GO", go), ("NoGO", nogo)):
+                d = tmp_path / "sparse_cl" / "ev" / cond / grp
+                d.mkdir(parents=True, exist_ok=True)
+                mne.EvokedArray(data, info, tmin=-0.2, comment=cond).save(d / f"{pid}_{cond}-ave.fif", overwrite=True)
+                manifest.append([grp, cond, pid, f"ev/{cond}/{grp}/{pid}_{cond}-ave.fif", 20])
+    run = tmp_path / "sparse_cl" / "stats" / "run1"
+    run.mkdir(parents=True, exist_ok=True)
+    (run / "run_metadata.json").write_text(
+        json.dumps(
+            {
+                "groups": ["TD", "MD"],
+                "conditions": ["GO", "NoGO"],
+                "difference_definition": "NoGO minus GO within each participant",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def _wcsv(p: Path, header: list[str], rows: list[list]):
+        with open(p, "w", newline="", encoding="utf-8") as fh:
+            w = csv.writer(fh)
+            w.writerow(header)
+            w.writerows(rows)
+
+    _wcsv(run / "time_axis.csv", ["time_index", "time_ms"], [[i, float(v)] for i, v in enumerate(times_ms)])
+    _wcsv(run / "channel_order.csv", ["channel_index", "channel"], [[i, c] for i, c in enumerate(ch_names)])
+    _wcsv(run / "input_manifest.csv", ["group", "condition", "participant_id", "file", "nave"], manifest)
+
+    stat = np.full((len(times_ms), len(ch_names)), 0.4)
+    mask = np.zeros((len(times_ms), len(ch_names)), dtype=bool)
+    sig_rows = (times_ms >= 300) & (times_ms <= 500)
+    ci = ch_names.index("Fz")
+    stat[sig_rows, ci] = 3.5
+    mask[sig_rows, ci] = True
+
+    tname = "01_sparse_single_ch"
+    tdir = run / tname
+    tdir.mkdir()
+    np.save(tdir / "observed_statistic.npy", stat.astype(np.float32))
+    np.save(tdir / "significant_cluster_union_mask.npy", mask)
+    (tdir / "test_metadata.json").write_text(
+        json.dumps(
+            {
+                "name": "Sparse 1-channel group",
+                "kind": "condition_pooled",
+                "statistic": "t",
+                "tail": "two-tailed",
+                "cluster_forming_threshold": 2.0,
+                "cluster_level_alpha": 0.05,
+                "n_permutations": 1000,
+                "df1": 3,
+                "df2": None,
+                "n_significant_clusters": 1,
+            }
+        ),
+        encoding="utf-8",
+    )
+    _wcsv(
+        tdir / "cluster_summary_significant.csv",
+        ["cluster_id", "p_cluster", "time_start_ms", "time_end_ms", "channels"],
+        [[1, 0.004, 300.0, 500.0, "Fz"]],
+    )
+
+    dashed_lines = 0
+    orig_savefig = matplotlib.figure.Figure.savefig
+
+    def _spy(self, fname, *a, **kw):
+        nonlocal dashed_lines
+        if str(fname).endswith(".png"):
+            for ax in self.axes:
+                for line in ax.get_lines():
+                    if line.get_linestyle() == "--":
+                        dashed_lines += 1
+        return orig_savefig(self, fname, *a, **kw)
+
+    try:
+        set_style("brain-paper", accessible=True)
+        with patch.object(matplotlib.figure.Figure, "savefig", _spy):
+            cluster_mod.plot({"data": str(run), "tests": [tname], "layout": "columns"})
+        pngs = list((tmp_path / "sparse_cl").rglob("*.png"))
+        assert len(pngs) >= 1
+        assert dashed_lines >= 1
+    finally:
+        set_style("brain-paper")
+
+
+def test_compose_accessible_inherits_colorblind_safe_palette_without_explicit_palette(tmp_path):
+    spec_def_path = _make_compose_spec(tmp_path, tmp_path / "comp_acc_def")
+    spec_acc_path = _make_compose_spec(tmp_path, tmp_path / "comp_acc_on")
+    spec_def = json.loads(spec_def_path.read_text(encoding="utf-8"))
+    spec_acc = json.loads(spec_acc_path.read_text(encoding="utf-8"))
+    # brain-editorial defaults to Lancet (red/green); accessible mode must switch to CVD-safe palette
+    spec_def["preset"] = "brain-editorial"
+    spec_acc["preset"] = "brain-editorial"
+
+    orig_savefig = matplotlib.figure.Figure.savefig
+
+    def _capture_line_colors(spec: dict, base_dir: Path) -> list[str]:
+        cols: list[str] = []
+
+        def _spy(self, fname, *a, **kw):
+            if str(fname).endswith(".png"):
+                for ax in self.axes:
+                    for line in ax.get_lines():
+                        cols.append(matplotlib.colors.to_hex(line.get_color()).upper())
+            return orig_savefig(self, fname, *a, **kw)
+
+        with patch.object(matplotlib.figure.Figure, "savefig", _spy):
+            compose_mod.compose_figure(spec, base_dir=base_dir)
+        return cols
+
+    try:
+        set_style("brain-paper")
+        def_cols = _capture_line_colors(spec_def, spec_def_path.parent)
+        p_def = next((tmp_path / "comp_acc_def").rglob("*.png"))
+
+        set_style("brain-paper", accessible=True)
+        acc_cols = _capture_line_colors(spec_acc, spec_acc_path.parent)
+        p_acc = next((tmp_path / "comp_acc_on").rglob("*.png"))
+
+        assert p_def.exists() and p_acc.exists()
+        assert not np.array_equal(_rgba(p_def), _rgba(p_acc))
+        assert "#00468B" in def_cols
+        assert "#0072B2" in acc_cols
+        assert "#00468B" not in acc_cols
+    finally:
+        set_style("brain-paper")

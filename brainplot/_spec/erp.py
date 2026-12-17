@@ -2322,86 +2322,88 @@ def draw_topo(spec, comp, panels, lines, topo, v, info, sphere):
     n, m = len(panels), len(lines)
     is_legacy = spec.get("style") == "legacy"
     active_style = None if is_legacy else resolve_active_style(spec.get("style"))
-    panel_case = None if active_style is None else active_style.panel_label_case
+    rc_ov = style_rc_overrides(active_style) if (active_style is not None and active_style.tone != "cool") else {}
+    panel_case = "lower" if is_legacy else active_style.panel_label_case
     label_mm, top_mm = 10.0, 12.0
     W, H = canvas_size(spec)  # rule T6: fixed canvas; the maps shrink or grow to fit it
     nrow_t, ncol_t = topo_block(m, n, W, H)
-    fig = plt.figure(figsize=(W * MM, H * MM))
-    gs = GridSpec(
-        n,
-        4,
-        figure=fig,
-        width_ratios=[label_mm, W - 26 - label_mm - CBAR_PAD_MM - CBAR_MM, CBAR_PAD_MM, CBAR_MM],
-        hspace=0.25,
-        wspace=0,
-        left=12 / W,
-        right=1 - 14 / W,
-        top=1 - top_mm / H,
-        bottom=6 / H,
-    )
-    levels = np.linspace(-v, v, TOPO["contours"] + 1)
-    peak, n_maps = 0.0, 0
-    for r_i, (p, plabel) in enumerate(panels):
-        sub = gs[r_i, 1].subgridspec(
-            nrow_t, ncol_t, wspace=0.05, hspace=map_hspace(gs[r_i, 1].get_position(fig).height * H, nrow_t, 0.3)
+    with plt.rc_context(rc_ov):
+        fig = plt.figure(figsize=(W * MM, H * MM))
+        gs = GridSpec(
+            n,
+            4,
+            figure=fig,
+            width_ratios=[label_mm, W - 26 - label_mm - CBAR_PAD_MM - CBAR_MM, CBAR_PAD_MM, CBAR_MM],
+            hspace=0.25,
+            wspace=0,
+            left=12 / W,
+            right=1 - 14 / W,
+            top=1 - top_mm / H,
+            bottom=6 / H,
         )
-        for j, (l, lab) in enumerate(lines):
-            tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
-            if j == 0:
-                letter(tax, r_i, x=0.0, y=0.95, legacy=is_legacy, case=panel_case)
-            im, _ = draw_topomap(
-                topo[p, l],
-                info,
-                axes=tax,
-                show=False,
-                cmap=spec.get("cmap", ERP_CMAP),
-                vlim=(-v, v),
-                contours=levels,
-                sensors=False,
-                extrapolate=TOPO["extrapolate"],
-                image_interp=TOPO["image_interp"],
-                sphere=sphere,
-                mask_params=dict(markeredgewidth=0.3),
-            )  # rule L11: no marks; MNE takes the
-            # contour width (0.15 pt) from this parameter even without a mask
-            a = im.get_array()
-            if np.ma.count(a):
-                peak = max(peak, float(np.ma.abs(a).max()))
-            tax.text(0.5, -0.04, lab, transform=tax.transAxes, ha="center", va="top", fontsize=6)
-            n_maps += 1
-        lab_ax = fig.add_subplot(gs[r_i, 0])
-        lab_ax.axis("off")
-        lab_ax.text(
-            0.5,
-            0.5,
-            plabel,
-            rotation=90,
-            ha="center",
-            va="center",
-            fontsize=7.5,
-            fontweight="bold",
-            transform=lab_ax.transAxes,
-        )  # facet name at the left of its row
-        if r_i == 0:  # one component per figure: window title once, above the first block
-            pos = gs[0, 1].get_position(fig)
-            fig.text(
-                (pos.x0 + pos.x1) / 2,
-                pos.y1 + 0.005,
-                f"{comp['name']}  {comp['tmin_ms']:g}–{comp['tmax_ms']:g} ms",
-                ha="center",
-                va="bottom",
-                fontsize=6.5,
+        levels = np.linspace(-v, v, TOPO["contours"] + 1)
+        peak, n_maps = 0.0, 0
+        for r_i, (p, plabel) in enumerate(panels):
+            sub = gs[r_i, 1].subgridspec(
+                nrow_t, ncol_t, wspace=0.05, hspace=map_hspace(gs[r_i, 1].get_position(fig).height * H, nrow_t, 0.3)
             )
-    cax = fig.add_subplot(gs[:, 3])
-    cp = cax.get_position()
-    h = min(0.6, cp.height)
-    cax.set_position([cp.x0, 0.5 - h / 2 * (1 - 0) - 0.02, cp.width, h])
-    cb = fig.colorbar(im, cax=cax, ticks=[-v, 0, v])
-    cb.ax.set_yticklabels([f"{-v:.1f}".replace("-", "−"), "0", f"{v:.1f}"])
-    cb.set_label("µV", fontsize=6, labelpad=1)
-    cb.outline.set_linewidth(0.4)
-    cb.ax.tick_params(labelsize=6, width=0.4, length=2)
-    return fig, peak, n_maps, [W, H]
+            for j, (l, lab) in enumerate(lines):
+                tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
+                if j == 0:
+                    letter(tax, r_i, x=0.0, y=0.95, legacy=is_legacy, case=panel_case)
+                im, _ = draw_topomap(
+                    topo[p, l],
+                    info,
+                    axes=tax,
+                    show=False,
+                    cmap=spec.get("cmap", ERP_CMAP),
+                    vlim=(-v, v),
+                    contours=levels,
+                    sensors=False,
+                    extrapolate=TOPO["extrapolate"],
+                    image_interp=TOPO["image_interp"],
+                    sphere=sphere,
+                    mask_params=dict(markeredgewidth=0.3),
+                )  # rule L11: no marks; MNE takes the
+                # contour width (0.15 pt) from this parameter even without a mask
+                a = im.get_array()
+                if np.ma.count(a):
+                    peak = max(peak, float(np.ma.abs(a).max()))
+                tax.text(0.5, -0.04, lab, transform=tax.transAxes, ha="center", va="top", fontsize=6)
+                n_maps += 1
+            lab_ax = fig.add_subplot(gs[r_i, 0])
+            lab_ax.axis("off")
+            lab_ax.text(
+                0.5,
+                0.5,
+                plabel,
+                rotation=90,
+                ha="center",
+                va="center",
+                fontsize=7.5,
+                fontweight="bold",
+                transform=lab_ax.transAxes,
+            )  # facet name at the left of its row
+            if r_i == 0:  # one component per figure: window title once, above the first block
+                pos = gs[0, 1].get_position(fig)
+                fig.text(
+                    (pos.x0 + pos.x1) / 2,
+                    pos.y1 + 0.005,
+                    f"{comp['name']}  {comp['tmin_ms']:g}–{comp['tmax_ms']:g} ms",
+                    ha="center",
+                    va="bottom",
+                    fontsize=6.5,
+                )
+        cax = fig.add_subplot(gs[:, 3])
+        cp = cax.get_position()
+        h = min(0.6, cp.height)
+        cax.set_position([cp.x0, 0.5 - h / 2 * (1 - 0) - 0.02, cp.width, h])
+        cb = fig.colorbar(im, cax=cax, ticks=[-v, 0, v])
+        cb.ax.set_yticklabels([f"{-v:.1f}".replace("-", "−"), "0", f"{v:.1f}"])
+        cb.set_label("µV", fontsize=6, labelpad=1)
+        cb.outline.set_linewidth(0.4)
+        cb.ax.tick_params(labelsize=6, width=0.4, length=2)
+        return fig, peak, n_maps, [W, H]
 
 
 def open_items(spec):

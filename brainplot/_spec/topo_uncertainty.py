@@ -596,7 +596,7 @@ def draw_topo_uncertainty(
     active_style = None if is_legacy else resolve_active_style(spec.get("style"))
     rc_ov = style_rc_overrides(active_style) if (active_style is not None and active_style.tone != "cool") else {}
     use_acc = bool(active_style is not None and active_style.accessible)
-    panel_case = None if active_style is None else active_style.panel_label_case
+    panel_case = "lower" if is_legacy else active_style.panel_label_case
     cmap = spec.get("cmap", ERP_CMAP)
     W, H = canvas_size_fn(spec)
 

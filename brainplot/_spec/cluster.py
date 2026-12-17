@@ -1060,16 +1060,33 @@ def plot_columns(spec, run, tests, rows, info, sphere, color, display, topo_part
                 ax = axs[c][gi]
                 arr, sig = raster_array(t, grows, values)
                 raster_im = draw_raster(ax, arr, sig, display, times, cmap_obj, rvmin, rvmax)
-                if use_acc and np.any(sig) and np.any(~sig):
-                    ax.contour(
-                        times,
-                        np.arange(len(grows)),
-                        sig.astype(float),
-                        levels=[0.5],
-                        colors=[active_style.ink],
-                        linewidths=0.6,
-                        zorder=4,
-                    )
+                if use_acc and np.any(sig):
+                    if sig.shape[0] >= 2 and sig.shape[1] >= 2 and np.any(~sig):
+                        ax.contour(
+                            times,
+                            np.arange(len(grows)),
+                            sig.astype(float),
+                            levels=[0.5],
+                            colors=[active_style.ink],
+                            linewidths=0.6,
+                            zorder=4,
+                        )
+                    elif sig.shape[0] == 1:
+                        row_sig = sig[0]
+                        dt = float(np.median(np.diff(times))) if len(times) > 1 else 1.0
+                        starts = np.flatnonzero(row_sig & ~np.r_[False, row_sig[:-1]])
+                        ends = np.flatnonzero(row_sig & ~np.r_[row_sig[1:], False])
+                        for s_i, e_i in zip(starts, ends):
+                            x0 = float(times[s_i]) - 0.5 * dt
+                            x1 = float(times[e_i]) + 0.5 * dt
+                            ax.plot(
+                                [x0, x1, x1, x0, x0],
+                                [-0.45, -0.45, 0.45, 0.45, -0.45],
+                                color=active_style.ink,
+                                lw=0.6,
+                                ls="--",
+                                zorder=4,
+                            )
                 ax.set_yticks(np.arange(len(grows)))
                 ax.set_yticklabels([lab or "" for lab, _, _ in grows], fontsize=5)
                 ax.set_xticks(xt)

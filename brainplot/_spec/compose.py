@@ -458,6 +458,10 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
     rows = int(layout.get("rows", int(np.ceil(n_panels / cols))))
     datasets = spec.get("datasets", {})
     palette_override = spec.get("palette") or active_style_context().get("palette")
+    if palette_override is None and active_style.accessible:
+        preset_pal = p_cfg.get("palette", "okabe_ito_print")
+        if preset_pal not in {"okabe_ito_print", "okabe_ito", "colorblind", "contrast", "tol_bright", "tol_muted"}:
+            palette_override = "okabe_ito_print"
     reg = IdentityRegistry.for_preset(preset, palette_name=palette_override)
     if active_style.redundant:
         reg.redundant_series = True
