@@ -1,4 +1,4 @@
-"""Regression checks on synthetic data: python test/test_erp_plot.py  (prints OK or fails on an assert)."""
+"""Regression checks on synthetic data: python tests/test_erp_plot.py  (prints OK or fails on an assert)."""
 
 import contextlib
 import io

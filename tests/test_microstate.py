@@ -1,4 +1,4 @@
-"""Regression checks for microstate_plot.py on synthetic data: python test/test_microstate.py  (prints OK)."""
+"""Regression checks for microstate_plot.py on synthetic data: python tests/test_microstate.py  (prints OK)."""
 
 import contextlib
 import io

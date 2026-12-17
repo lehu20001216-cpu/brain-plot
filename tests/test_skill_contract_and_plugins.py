@@ -122,11 +122,19 @@ def test_skill_library_contract_fails_on_synthetic_reverse_references(tmp_path: 
     assert any("SKILL.md reference" in e and "bad_skill_ref.py" in e for e in errors), errors
     bad_skill_ref.unlink()
 
-    # 2. Reverse reference to tests/ fixture in brainplot/
+    # 2. Reverse references to tests/ fixtures in brainplot/ (whitespace, slash, quote, and non-boundary)
     bad_fixture_ref = repo / "brainplot" / "bad_fixture_ref.py"
-    bad_fixture_ref.write_text('FIXTURE = "tests/data/eeglab/sample.set"\n', encoding="utf-8")
-    errors = guard.check_contract(repo)
-    assert any("tests/ fixture reference" in e and "bad_fixture_ref.py" in e for e in errors), errors
+    for snippet in (
+        'FIXTURE = "tests/data/eeglab/sample.set"\n',
+        "# see tests/data/eeglab/sub01.set\n",
+        'ABS_FIXTURE = "/abs/path/tests/data/eeglab/sub01.set"\n',
+        'LEGACY_BASELINE = "tests/baseline_legacy/foo.png"\n',
+    ):
+        bad_fixture_ref.write_text(snippet, encoding="utf-8")
+        errors = guard.check_contract(repo)
+        assert any("tests/ fixture reference" in e and "bad_fixture_ref.py" in e for e in errors), (snippet, errors)
+    bad_fixture_ref.write_text('SAFE_PATH = "astests/data/foo"\n', encoding="utf-8")
+    assert guard.check_contract(repo) == []
     bad_fixture_ref.unlink()
 
     # 3. Forbidden import from test package

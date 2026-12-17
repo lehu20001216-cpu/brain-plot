@@ -1,4 +1,4 @@
-"""Test for the cluster-permutation result module: python test/test_cluster.py (prints OK on success)."""
+"""Test for the cluster-permutation result module: python tests/test_cluster.py (prints OK on success)."""
 
 import csv
 import json

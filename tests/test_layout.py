@@ -1,4 +1,4 @@
-"""Layout regression at realistic density: python test/test_layout.py  (prints OK or fails on an assert).
+"""Layout regression at realistic density: python tests/test_layout.py  (prints OK or fails on an assert).
 
 Synthetic data shaped like a real study: 64 channels (10-10, incl. TP9/TP10), 3 groups × 4 subjects, 7 conditions,
 500 Hz, −200 to 1000 ms, with P1/N1/frontal/N400/late components. Every figure the matrix draws must pass the scripts'

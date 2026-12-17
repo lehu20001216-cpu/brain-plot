@@ -1,4 +1,4 @@
-"""Test for time-frequency module: python test/test_tfr.py (prints OK on success)."""
+"""Test for time-frequency module: python tests/test_tfr.py (prints OK on success)."""
 
 import json
 import sys

@@ -153,7 +153,6 @@ with bp.house_context("legacy") as legacy_style:
 Pass your own Matplotlib `Axes`, colorbar `cax`, or `SubFigure` into any domain renderer, or compose multi-panel figures with top-level `bp.mosaic(...)`:
 
 ```python
-import matplotlib.pyplot as plt
 import brainplot as bp
 
 # Non-invasive slot rendering onto caller-owned Axes / SubFigure

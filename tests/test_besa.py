@@ -1,4 +1,4 @@
-"""Test for the BESA-to-run converter: python test/test_besa.py (prints OK on success)."""
+"""Test for the BESA-to-run converter: python tests/test_besa.py (prints OK on success)."""
 
 import csv
 import json

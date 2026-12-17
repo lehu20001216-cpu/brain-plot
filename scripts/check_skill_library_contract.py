@@ -39,7 +39,7 @@ _FORBIDDEN_IMPORT_PREFIXES = (
 
 _FORBIDDEN_TEXT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("SKILL.md reference", re.compile(r"\bSKILL\.md\b")),
-    ("tests/ fixture reference", re.compile(r"(?:^|[\"'\\s])tests[/\\](?:data|baseline_legacy)(?:[/\\]|$|\b)")),
+    ("tests/ fixture reference", re.compile(r"(?:^|[\"'/\s\\])tests[/\\](?:data|baseline_legacy)(?:[/\\]|$|\b)")),
     ("legacy test fixture reference", re.compile(r"brain-plot[/\\]test(?:[/\\]|$|\b)")),
     ("baseline_legacy fixture reference", re.compile(r"\bbaseline_legacy\b")),
     ("evals reference", re.compile(r"brain-plot[/\\]evals(?:[/\\]|$|\b)")),
