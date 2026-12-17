@@ -1250,6 +1250,8 @@ def _validate_time_axis(times: Any, expected_len: int, *, name: str = "times") -
         raise ValueError(f"{name} must contain only finite values (no NaN/Inf).")
     if t_arr.size != expected_len:
         raise ValueError(f"{name} length ({t_arr.size}) must match data time axis ({expected_len}).")
+    if t_arr.size > 1 and np.any(np.diff(t_arr) < 0):
+        raise ValueError(f"{name} must be monotonically non-decreasing (sorted ascending).")
     return t_arr
 
 
@@ -1261,14 +1263,19 @@ def _resolve_time_mask(
     name: str,
 ) -> tuple[np.ndarray, float, float]:
     """Validate a ``(tmin, tmax)`` interval and return ``(sample_mask, lo, hi)``."""
-    if (
+    if isinstance(interval, np.ndarray):
+        if interval.ndim != 1 or interval.size != 2:
+            raise ValueError(f"{name} must be a 2-tuple (tmin, tmax); got array with shape {interval.shape}.")
+        tmin, tmax = interval[0], interval[1]
+    elif (
         interval is None
         or isinstance(interval, (str, bytes))
         or not isinstance(interval, Sequence)
         or len(interval) != 2
     ):
         raise ValueError(f"{name} must be a 2-tuple (tmin, tmax); got {interval!r}.")
-    tmin, tmax = interval[0], interval[1]
+    else:
+        tmin, tmax = interval[0], interval[1]
     if tmin is None:
         if not allow_none:
             raise ValueError(f"{name} bounds must be finite numbers (tmin is None).")
@@ -1369,11 +1376,13 @@ def apply_erp_baseline(
             if not np.allclose(t_arr, inst_times, rtol=1e-5, atol=1e-8):
                 raise ValueError("Provided times do not match the MNE object's time grid.")
 
+        _, lo, hi = _resolve_time_mask(t_arr, baseline, allow_none=True, name="baseline")
         corrected = apply_erp_baseline(arr, t_arr, baseline=baseline, mode=mode_key, axis=norm_axis)
         if is_evoked:
             inst.data = corrected
         else:
             inst._data = corrected
+        inst.baseline = (lo, hi)
         return inst
 
     arr = np.asarray(data, dtype=float)
@@ -1478,6 +1487,17 @@ def compute_difference_wave(
 
         diff_ev = cond_a.copy()
         diff_ev.data = data_a - data_b
+        nave_a = getattr(cond_a, "nave", None)
+        nave_b = getattr(cond_b, "nave", None)
+        if (
+            nave_a is not None
+            and nave_b is not None
+            and np.isfinite(float(nave_a))
+            and np.isfinite(float(nave_b))
+            and float(nave_a) > 0
+            and float(nave_b) > 0
+        ):
+            diff_ev.nave = 1.0 / (1.0 / float(nave_a) + 1.0 / float(nave_b))
         ca_comment = str(getattr(cond_a, "comment", "") or "").strip()
         cb_comment = str(getattr(cond_b, "comment", "") or "").strip()
         if ca_comment and cb_comment:
@@ -1519,6 +1539,8 @@ def _extract_window_ndarray(
     sub = np.take(arr, win_idx, axis=norm_axis)
     t_sub = t_arr[win_idx]
 
+    if np.any(np.isinf(sub)):
+        raise ValueError("Window contains non-finite Inf values.")
     if np.any(np.all(np.isnan(sub), axis=norm_axis)):
         raise ValueError("Window contains only NaN values for at least one slice.")
 
@@ -1544,7 +1566,7 @@ def _extract_window_ndarray(
             vals = np.empty(flat.shape[0], dtype=float)
             for i in range(flat.shape[0]):
                 row = flat[i]
-                ok = np.isfinite(row)
+                ok = ~np.isnan(row)
                 vals[i] = float(_trapezoid(row[ok], x=t_sub[ok])) if np.any(ok) else np.nan
             res = vals.reshape(out_shape) if out_shape else vals[0]
 
@@ -1608,10 +1630,21 @@ def extract_window_amplitude(
             f"Unsupported extraction method {method!r}; expected 'mean', 'peak_pos', 'peak_neg', 'peak_abs', or 'auc'."
         )
 
-    if labels is not None and isinstance(labels, (str, bytes)):
-        raise ValueError("labels must be a sequence of strings, not a single string.")
-    if ch_names is not None and isinstance(ch_names, (str, bytes)):
-        raise ValueError("ch_names must be a sequence of strings, not a single string.")
+    labels_list: list[str] | None = None
+    if labels is not None:
+        if isinstance(labels, (str, bytes)):
+            raise ValueError("labels must be a sequence of strings, not a single string.")
+        labels_list = [str(lbl) for lbl in labels]
+        if len(set(labels_list)) != len(labels_list):
+            raise ValueError(f"labels must not contain duplicate entries; got {labels_list}.")
+
+    ch_names_list: list[str] | None = None
+    if ch_names is not None:
+        if isinstance(ch_names, (str, bytes)):
+            raise ValueError("ch_names must be a sequence of strings, not a single string.")
+        ch_names_list = [str(c) for c in ch_names]
+        if len(set(ch_names_list)) != len(ch_names_list):
+            raise ValueError(f"ch_names must not contain duplicate entries; got {ch_names_list}.")
 
     if isinstance(data, Mapping):
         if len(data) == 0:
@@ -1623,8 +1656,8 @@ def extract_window_amplitude(
                 window,
                 method=method_key,
                 axis=axis,
-                labels=labels,
-                ch_names=ch_names,
+                labels=labels_list,
+                ch_names=ch_names_list,
             )
             for cond, item in data.items()
         }
@@ -1642,25 +1675,25 @@ def extract_window_amplitude(
             if not np.allclose(t_arr, ev_times, rtol=1e-5, atol=1e-8):
                 raise ValueError("Provided times do not match the MNE Evoked time grid.")
 
-        if ch_names is not None:
-            ch_list = [str(c) for c in ch_names]
-            if len(ch_list) == 0:
+        if ch_names_list is not None:
+            if len(ch_names_list) == 0:
                 raise ValueError("ch_names must not be empty.")
             ev_ch_map = {name: i for i, name in enumerate(data.ch_names)}
-            missing = [c for c in ch_list if c not in ev_ch_map]
+            missing = [c for c in ch_names_list if c not in ev_ch_map]
             if missing:
                 raise ValueError(f"Requested ch_names not found in Evoked: {missing}.")
-            picks = [ev_ch_map[c] for c in ch_list]
+            picks = [ev_ch_map[c] for c in ch_names_list]
             arr = arr[picks, :]
 
         mask, _, _ = _resolve_time_mask(t_arr, window, allow_none=False, name="window")
         out = _extract_window_ndarray(arr, t_arr, mask, method_key=method_key, norm_axis=norm_axis)
 
-        if labels is not None:
-            lbl_list = [str(lbl) for lbl in labels]
-            if np.ndim(out) < 1 or len(lbl_list) != out.shape[0]:
-                raise ValueError(f"labels length ({len(lbl_list)}) must match extracted axis-0 size ({np.shape(out)}).")
-            return {lbl: float(val) for lbl, val in zip(lbl_list, out)}
+        if labels_list is not None:
+            if np.ndim(out) < 1 or len(labels_list) != out.shape[0]:
+                raise ValueError(
+                    f"labels length ({len(labels_list)}) must match extracted axis-0 size ({np.shape(out)})."
+                )
+            return {lbl: float(val) for lbl, val in zip(labels_list, out)}
         return out
 
     arr = np.asarray(data, dtype=float)
@@ -1672,13 +1705,12 @@ def extract_window_amplitude(
     mask, _, _ = _resolve_time_mask(t_arr, window, allow_none=False, name="window")
     out = _extract_window_ndarray(arr, t_arr, mask, method_key=method_key, norm_axis=norm_axis)
 
-    key_seq = labels if labels is not None else ch_names
+    key_seq = labels_list if labels_list is not None else ch_names_list
     if key_seq is not None:
-        key_name = "labels" if labels is not None else "ch_names"
-        keys = [str(k) for k in key_seq]
-        if np.ndim(out) < 1 or len(keys) != out.shape[0]:
-            raise ValueError(f"{key_name} length ({len(keys)}) must match extracted axis-0 size ({np.shape(out)}).")
-        return {k: (float(out[i]) if out.ndim == 1 else out[i]) for i, k in enumerate(keys)}
+        key_name = "labels" if labels_list is not None else "ch_names"
+        if np.ndim(out) < 1 or len(key_seq) != out.shape[0]:
+            raise ValueError(f"{key_name} length ({len(key_seq)}) must match extracted axis-0 size ({np.shape(out)}).")
+        return {k: (float(out[i]) if out.ndim == 1 else out[i]) for i, k in enumerate(key_seq)}
     return out
 
 
