@@ -19,6 +19,31 @@ if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
 
+def _resolve_root_figure(obj: Any) -> Figure:
+    """Resolve the root ``matplotlib.figure.Figure`` from a Figure, SubFigure, or Axes."""
+    from matplotlib.figure import Figure
+
+    cur = obj
+    seen: set[int] = set()
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, Figure):
+            return cur
+        get_fig = getattr(cur, "get_figure", None)
+        nxt = None
+        if callable(get_fig):
+            try:
+                nxt = get_fig(root=True)
+            except TypeError:
+                nxt = get_fig()
+        if nxt is None or nxt is cur:
+            nxt = getattr(cur, "figure", None)
+        if nxt is None or nxt is cur:
+            break
+        cur = nxt
+    return cur
+
+
 def _load_export_utils():
     """Return the internal publication export module ``brainplot._export``."""
     from . import _export
@@ -66,11 +91,45 @@ class Display:
         caption: str | None = None,
         meta: dict[str, Any] | None = None,
     ) -> None:
-        self.fig: Figure = fig
+        self.fig: Figure = _resolve_root_figure(fig)
         self.axes: Axes | list[Axes] | dict[str, Axes] = axes
         self.kind: str = kind
         self._caption: str | None = caption
         self.meta: dict[str, Any] = dict(meta or {})
+
+    @classmethod
+    def _wrap_display(
+        cls,
+        ax_or_fig: Any,
+        *,
+        kind: str = "figure",
+        caption: str | None = None,
+        meta: dict[str, Any] | None = None,
+    ) -> Display:
+        """Wrap a Figure, SubFigure, Axes, or collection of Axes in a :class:`Display`."""
+        from matplotlib.figure import Figure, FigureBase
+
+        if isinstance(ax_or_fig, Figure):
+            return cls(ax_or_fig, list(ax_or_fig.axes), kind=kind, caption=caption, meta=meta)
+        if isinstance(ax_or_fig, FigureBase):
+            root_fig = _resolve_root_figure(ax_or_fig)
+            sub_axes = list(getattr(ax_or_fig, "axes", ()))
+            return cls(root_fig, sub_axes, kind=kind, caption=caption, meta=meta)
+        if isinstance(ax_or_fig, dict):
+            first = next(iter(ax_or_fig.values()), None)
+            if first is None:
+                raise ValueError("Cannot wrap an empty axes mapping into Display.")
+            return cls(_resolve_root_figure(first), ax_or_fig, kind=kind, caption=caption, meta=meta)
+        if isinstance(ax_or_fig, (list, tuple, np.ndarray)):
+            flat = (
+                list(np.asarray(ax_or_fig, dtype=object).ravel())
+                if isinstance(ax_or_fig, np.ndarray)
+                else list(ax_or_fig)
+            )
+            if not flat:
+                raise ValueError("Cannot wrap an empty axes sequence into Display.")
+            return cls(_resolve_root_figure(flat[0]), flat, kind=kind, caption=caption, meta=meta)
+        return cls(_resolve_root_figure(ax_or_fig), ax_or_fig, kind=kind, caption=caption, meta=meta)
 
     @property
     def ax(self) -> Axes:
@@ -207,6 +266,18 @@ class Display:
         """
         from ._qa import evaluate_figure
 
+        resolved_mode = (
+            mode if mode is not None else self.meta.get("mode", getattr(self.fig, "_brainplot_qa_mode", None))
+        )
+        resolved_free_aspect = (
+            free_aspect
+            if free_aspect is not None
+            else self.meta.get("free_aspect", getattr(self.fig, "_brainplot_ppt_free_aspect", None))
+        )
+        resolved_plugin = (
+            plugin if plugin is not None else self.meta.get("plugin", getattr(self.fig, "_brainplot_plugin", None))
+        )
+
         report = evaluate_figure(
             self.fig,
             spec=spec,
@@ -217,9 +288,9 @@ class Display:
             eps_path=eps_path,
             tiff_path=tiff_path,
             dpi=dpi,
-            plugin=plugin,
-            free_aspect=free_aspect,
-            mode=mode,
+            plugin=resolved_plugin,
+            free_aspect=resolved_free_aspect,
+            mode=resolved_mode,
         )
         self.meta["qa"] = report
         self.fig._brainplot_qa = report
@@ -237,6 +308,9 @@ class Display:
         style: str | None = None,
         bbox_inches: str | None = "tight",
         validate_qa: bool = False,
+        mode: str | None = None,
+        free_aspect: bool | None = None,
+        plugin: str | None = None,
         **savefig_kwargs: Any,
     ) -> Path | dict[str, Path]:
         """Save the figure to disk in PNG, SVG, PDF, EPS, or LZW TIFF format.
@@ -276,6 +350,18 @@ class Display:
 
         qa_preset = resolve_style(style).name if style is not None else resolve_style().name
 
+        resolved_mode = (
+            mode if mode is not None else self.meta.get("mode", getattr(self.fig, "_brainplot_qa_mode", None))
+        )
+        resolved_free_aspect = (
+            free_aspect
+            if free_aspect is not None
+            else self.meta.get("free_aspect", getattr(self.fig, "_brainplot_ppt_free_aspect", None))
+        )
+        resolved_plugin = (
+            plugin if plugin is not None else self.meta.get("plugin", getattr(self.fig, "_brainplot_plugin", None))
+        )
+
         dest = Path(path)
         if formats is not None:
             fmt_list = [formats] if isinstance(formats, str) else list(formats)
@@ -297,6 +383,9 @@ class Display:
                 preset_name=qa_preset,
                 spec=qa_spec,
                 dpi=dpi,
+                mode=resolved_mode,
+                free_aspect=resolved_free_aspect,
+                plugin=resolved_plugin,
                 strict=validate_qa,
                 png_path=outputs.get("png"),
                 svg_path=outputs.get("svg"),
@@ -326,6 +415,9 @@ class Display:
             preset_name=qa_preset,
             spec=qa_spec,
             dpi=dpi,
+            mode=resolved_mode,
+            free_aspect=resolved_free_aspect,
+            plugin=resolved_plugin,
             strict=validate_qa,
             **{f"{fmt}_path": out_path},
         )
