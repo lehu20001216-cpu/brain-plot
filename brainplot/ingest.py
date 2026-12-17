@@ -129,7 +129,10 @@ def _delegate_legacy_inspect(p: Path) -> InspectionReport:
         "source_stc",
     ):
         software = "mne"
-    elif suf in (".csv", ".tsv", ".xlsx", ".xls", ".parquet", ".json", ".sav") or "table" in kind:
+    elif (
+        suf in (".csv", ".tsv", ".txt", ".xlsx", ".xls", ".parquet", ".json", ".sav")
+        and (suf != ".txt" or kind != "unknown")
+    ) or "table" in kind:
         software = "tabular"
     else:
         software = "unknown"

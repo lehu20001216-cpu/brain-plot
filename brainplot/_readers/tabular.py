@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import io
 import json
 import math
@@ -82,24 +83,64 @@ def _count_text_rows_bounded(
     return est_rows, True, "estimated_from_sample"
 
 
+def _json_safe_value(v):
+    """Recursively normalize Python/NumPy/Pandas values into JSON-serializable primitives."""
+    if v is None:
+        return None
+    if isinstance(v, dict):
+        return {str(k): _json_safe_value(val) for k, val in v.items()}
+    if isinstance(v, (list, tuple, set, frozenset)):
+        return [_json_safe_value(item) for item in v]
+    if isinstance(v, np.ndarray):
+        if v.ndim == 0:
+            return _json_safe_value(v.item())
+        return [_json_safe_value(item) for item in v.tolist()]
+    if isinstance(v, (bool, np.bool_)):
+        return bool(v)
+    if isinstance(v, float):
+        return None if not math.isfinite(v) else v
+    if isinstance(v, (int, str)):
+        return v
+    if isinstance(v, (bytes, bytearray)):
+        return v.decode("utf-8", errors="replace")
+    if isinstance(v, np.floating):
+        val = float(v)
+        return None if not math.isfinite(val) else val
+    if isinstance(v, np.integer):
+        return int(v)
+    if isinstance(v, (np.datetime64, np.timedelta64)):
+        return None if pd.isna(v) else str(v)
+    if isinstance(v, np.generic):
+        item = v.item()
+        return str(item) if isinstance(item, complex) else _json_safe_value(item)
+    if isinstance(v, (pd.Timestamp, datetime.datetime, datetime.date, datetime.time)):
+        try:
+            if pd.isna(v):
+                return None
+        except (TypeError, ValueError):
+            pass
+        return v.isoformat()
+    if isinstance(v, (pd.Timedelta, datetime.timedelta)):
+        try:
+            if pd.isna(v):
+                return None
+        except (TypeError, ValueError):
+            pass
+        return str(v)
+    try:
+        na = pd.isna(v)
+        if isinstance(na, (bool, np.bool_)) and bool(na):
+            return None
+    except (TypeError, ValueError):
+        pass
+    return str(v)
+
+
 def _df_preview_records(df: pd.DataFrame, max_rows: int = 5) -> list[dict]:
     """Return up to *max_rows* JSON-safe preview records from a sampled DataFrame."""
     records: list[dict] = []
     for row in df.head(max_rows).to_dict(orient="records"):
-        clean: dict = {}
-        for k, v in row.items():
-            if v is None or (isinstance(v, float) and not math.isfinite(v)):
-                clean[str(k)] = None
-            elif isinstance(v, (np.floating, np.integer)):
-                val = v.item()
-                clean[str(k)] = None if (isinstance(val, float) and not math.isfinite(val)) else val
-            elif isinstance(v, np.bool_):
-                clean[str(k)] = bool(v)
-            elif pd.isna(v):
-                clean[str(k)] = None
-            else:
-                clean[str(k)] = v
-        records.append(clean)
+        records.append({str(k): _json_safe_value(v) for k, v in row.items()})
     return records
 
 
@@ -248,6 +289,10 @@ def inspect_path(target: str | Path) -> dict:
                     row_count_method = "exact"
                 except Exception:
                     pass
+            elif suf == ".json":
+                n_rows = len(df)
+                row_count_estimated = file_size_bytes > _JSON_FULL_READ_LIMIT_BYTES or len(df) >= 200
+                row_count_method = "sampled_bound" if row_count_estimated else "exact"
             else:
                 n_rows = len(df)
                 row_count_estimated = len(df) >= 200

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import datetime
+import json
 import struct
 import subprocess
 import sys
@@ -126,6 +128,24 @@ def test_streaming_inspect_large_csv_and_sef_bounded_memory(tmp_path: Path) -> N
     assert rep_txt["details"]["legacy_inspect"]["columns"] == ["subject_id", "rt_ms", "condition"]
     assert rep_txt["details"]["legacy_inspect"]["n_rows"] == 2
 
+    # Delimited .txt connectivity matrix should also be attributed to software='tabular'
+    txt_conn = tmp_path / "conn_matrix.txt"
+    txt_conn.write_text(
+        "label\tFz\tCz\tPz\nFz\t1.0\t0.6\t0.2\nCz\t0.6\t1.0\t0.5\nPz\t0.2\t0.5\t1.0\n",
+        encoding="utf-8",
+    )
+    rep_conn = bp.inspect(txt_conn)
+    assert rep_conn["software"] == "tabular"
+    assert rep_conn["artifact_type"] == "connectivity_matrix"
+    assert rep_conn["details"]["legacy_inspect"]["n_rows"] == 3
+
+    # Non-tabular plain-text .txt file should remain unknown
+    prose_txt = tmp_path / "notes.txt"
+    prose_txt.write_text("Just a plain sentence without tabular delimiters.\n", encoding="utf-8")
+    rep_prose = bp.inspect(prose_txt)
+    assert rep_prose["software"] == "unknown"
+    assert rep_prose["artifact_type"] == "unknown"
+
     # Large Cartool .sef file should only read 34-byte header, not whole file
     large_sef = tmp_path / "large.sef"
     hdr = struct.pack("<4siiif", b"SE01", 64, 0, 50000, 500.0) + b"\x00" * 14
@@ -214,6 +234,12 @@ def test_single_channel_topomap_raises_informative_value_error() -> None:
     try:
         with pytest.raises(ValueError, match="at least 2 channels"):
             draw_topomap([2.0], info1, axes=ax)
+        with pytest.raises(ValueError, match="at least 2 channels"):
+            bp._slide_helpers.topomap(ax, np.array([2.0]), info1, vmax=3.0)
+        with pytest.raises(ValueError, match="at least 2 channels"):
+            bp.topomap(ax, np.array([2.0]), info1, vmax=3.0)
+        with pytest.raises(ValueError, match="at least 2 channels"):
+            bp._slide_helpers.topomap_grid(np.array([2.0]), info1, None)
     finally:
         plt.close(fig)
 
@@ -332,3 +358,89 @@ def test_butterfly_64ch_png_svg_performance_and_qa(tmp_path: Path) -> None:
             assert mcolors.to_hex(disp_dark.ax.lines[-1].get_color()).upper() == expected_gfp_d.upper()
         finally:
             disp_dark.close()
+
+
+# ---------------------------------------------------------------------------
+# 7. JSON preview normalization (lists/arrays/timestamps) & >8 MB JSON row-count
+# ---------------------------------------------------------------------------
+
+
+def test_json_inspect_list_valued_cells_and_non_json_scalars(tmp_path: Path) -> None:
+    from brainplot._readers.tabular import _df_preview_records
+
+    json_path = tmp_path / "nested_table.json"
+    rows = [
+        {"id": 1, "tags": ["a", "b"], "scores": [1.0, 2.5], "meta": {"group": "ctrl", "valid": True}},
+        {"id": 2, "tags": ["c"], "scores": [3.0], "meta": {"group": "exp", "valid": False}},
+    ]
+    json_path.write_text(json.dumps(rows), encoding="utf-8")
+
+    rep = bp.inspect(json_path)
+    assert rep["software"] == "tabular"
+    assert rep["artifact_type"] != "unknown"
+    serialized = json.dumps(rep)
+    assert isinstance(serialized, str) and len(serialized) > 0
+    leg = rep["details"]["legacy_inspect"]
+    assert leg["n_rows"] == 2
+    assert leg["row_count_estimated"] is False
+    assert leg["row_count_method"] == "exact"
+    assert leg["preview"][0]["tags"] == ["a", "b"]
+    assert leg["preview"][0]["meta"] == {"group": "ctrl", "valid": True}
+
+    # Direct unit test on _df_preview_records with containers, arrays, timestamps, bytes, NaNs/Infs
+    df_mixed = pd.DataFrame(
+        [
+            {
+                "list_col": ["x", float("nan"), np.int64(7)],
+                "tuple_col": (1, float("inf")),
+                "dict_col": {"arr": np.array([1.5, np.nan]), "flag": np.bool_(True)},
+                "arr_col": np.array([10, 20]),
+                "ts_col": pd.Timestamp("2026-01-15T12:30:00"),
+                "dt_col": datetime.datetime(2026, 1, 15, 8, 0, 0),
+                "nat_col": pd.NaT,
+                "bytes_col": b"eeg-bytes",
+                "nan_col": float("nan"),
+                "np_val": np.float32(2.5),
+            }
+        ]
+    )
+    preview = _df_preview_records(df_mixed, max_rows=5)
+    assert len(preview) == 1
+    row0 = preview[0]
+    assert row0["list_col"] == ["x", None, 7]
+    assert row0["tuple_col"] == [1, None]
+    assert row0["dict_col"] == {"arr": [1.5, None], "flag": True}
+    assert row0["arr_col"] == [10, 20]
+    assert row0["ts_col"].startswith("2026-01-15T12:30:00")
+    assert row0["dt_col"] == "2026-01-15T08:00:00"
+    assert row0["nat_col"] is None
+    assert row0["bytes_col"] == "eeg-bytes"
+    assert row0["nan_col"] is None
+    assert row0["np_val"] == pytest.approx(2.5)
+    # Must serialize cleanly to strict JSON (allow_nan=False)
+    json.dumps(preview, allow_nan=False)
+
+
+def test_large_json_with_few_large_records_marks_row_count_estimated(tmp_path: Path) -> None:
+    # Create a >8 MB JSON array with 90 records of ~100 KB each (~9 MB total).
+    # Only ~5 records fit in the 512 KB bounded head chunk (< 200), so row_count_estimated MUST be True.
+    large_json = tmp_path / "large_records.json"
+    pad = "x" * (100 * 1024)
+    n_total = 90
+    with open(large_json, "w", encoding="utf-8") as fh:
+        fh.write("[\n")
+        for i in range(n_total):
+            rec = json.dumps({"id": i, "payload": pad})
+            fh.write(rec + (",\n" if i < n_total - 1 else "\n"))
+        fh.write("]\n")
+    assert large_json.stat().st_size > 8 * 1024 * 1024
+
+    rep = bp.inspect(large_json)
+    assert rep["software"] == "tabular"
+    assert rep["artifact_type"] != "unknown"
+    leg = rep["details"]["legacy_inspect"]
+    assert 1 <= leg["n_rows_sampled"] < 200
+    assert leg["row_count_estimated"] is True
+    assert leg["row_count_method"] != "exact"
+    assert leg["row_count_method"] == "sampled_bound"
+    json.dumps(rep, allow_nan=False)
