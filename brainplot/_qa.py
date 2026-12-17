@@ -534,6 +534,69 @@ def _inspect_axis_data_content(
             return False
         return _color_rows_visible_against_bg(color_rows, mult_alpha=1.0)
 
+    def _collection_has_in_view_path(coll) -> bool:
+        paths = coll.get_paths()
+        if not paths:
+            return False
+        check_data_limits = has_valid_limits and coll.get_transform() == ax.transData
+        xpad = max(1e-9, 0.02 * abs(xhi - xlo))
+        ypad = max(1e-9, 0.02 * abs(yhi - ylo))
+        for p in paths:
+            try:
+                verts = np.asarray(p.vertices, dtype=float)
+            except (TypeError, ValueError):
+                continue
+            if verts.ndim != 2 or verts.shape[0] < 2 or verts.shape[1] < 2:
+                continue
+            fin_mask = np.isfinite(verts[:, 0]) & np.isfinite(verts[:, 1])
+            if not fin_mask.any():
+                continue
+            if check_data_limits:
+                fx = verts[fin_mask, 0]
+                fy = verts[fin_mask, 1]
+                if float(fx.max()) < xlo - xpad or float(fx.min()) > xhi + xpad:
+                    continue
+                if float(fy.max()) < ylo - ypad or float(fy.min()) > yhi + ypad:
+                    continue
+            return True
+        return False
+
+    def _collection_has_visible_color(coll) -> bool:
+        if coll.get_array() is not None:
+            return True
+        lw_arr = coll.get_linewidth()
+        has_edge_lw = True
+        if lw_arr is not None:
+            try:
+                lw_np = np.asarray(lw_arr, dtype=float)
+                has_edge_lw = bool(lw_np.size == 0 or np.any(lw_np > 0.0))
+            except (TypeError, ValueError):
+                has_edge_lw = True
+        if isinstance(coll, mcollections.LineCollection):
+            if not has_edge_lw:
+                return False
+            colors = coll.get_colors()
+            if colors is None or len(colors) == 0:
+                colors = coll.get_edgecolor()
+            if colors is None or len(colors) == 0:
+                return False
+            return _color_rows_visible_against_bg(list(colors), mult_alpha=1.0)
+        color_rows: list = []
+        fc_arr = coll.get_facecolor()
+        if fc_arr is not None and len(fc_arr) > 0:
+            color_rows.extend(fc_arr)
+        if has_edge_lw:
+            ec_arr = coll.get_edgecolor()
+            if ec_arr is not None and len(ec_arr) > 0:
+                color_rows.extend(ec_arr)
+        if not color_rows and hasattr(coll, "get_colors"):
+            c_arr = coll.get_colors()
+            if c_arr is not None and len(c_arr) > 0:
+                color_rows.extend(c_arr)
+        if not color_rows:
+            return False
+        return _color_rows_visible_against_bg(color_rows, mult_alpha=1.0)
+
     has_image_backdrop = bool(
         any(im.get_visible() and _artist_effective_alpha(im) > 0.01 for im in ax.images)
         or any(
@@ -547,9 +610,11 @@ def _inspect_axis_data_content(
         has_image_backdrop
         or any(
             c.get_visible()
+            and not _is_reference_transform(c, ax)
             and _artist_effective_alpha(c) > 0.01
             and isinstance(c, mcollections.PolyCollection)
             and _poly_has_visible_color(c)
+            and _collection_has_in_view_path(c)
             for c in ax.collections
         )
     )
@@ -660,13 +725,11 @@ def _inspect_axis_data_content(
             if arr is not None and _array_has_finite_values(arr):
                 finite_artists += 1
             continue
-        paths = coll.get_paths()
-        if any(len(p.vertices) >= 2 and np.isfinite(p.vertices).all(axis=1).any() for p in paths):
-            if (
-                isinstance(coll, mcollections.PolyCollection)
-                and not has_image_backdrop
-                and not _poly_has_visible_color(coll)
-            ):
+        if _collection_has_in_view_path(coll):
+            if isinstance(coll, mcollections.PolyCollection):
+                if not has_image_backdrop and not _poly_has_visible_color(coll):
+                    continue
+            elif not has_backdrop_fill and not _collection_has_visible_color(coll):
                 continue
             finite_artists += 1
 

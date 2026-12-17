@@ -44,6 +44,28 @@ def _resolve_root_figure(obj: Any) -> Figure:
     return cur
 
 
+def _collect_figure_axes(fig_or_subfig: Any) -> list[Axes]:
+    """Recursively collect axes from a Figure or SubFigure and any nested subfigures."""
+    collected: list[Axes] = []
+    seen: set[int] = set()
+    visited_figs: set[int] = set()
+
+    def _walk(node: Any) -> None:
+        if node is None or id(node) in visited_figs:
+            return
+        visited_figs.add(id(node))
+        for ax in getattr(node, "axes", ()):
+            ax_id = id(ax)
+            if ax_id not in seen:
+                seen.add(ax_id)
+                collected.append(ax)
+        for sf in getattr(node, "subfigs", ()):
+            _walk(sf)
+
+    _walk(fig_or_subfig)
+    return collected
+
+
 def _load_export_utils():
     """Return the internal publication export module ``brainplot._export``."""
     from . import _export
@@ -110,10 +132,10 @@ class Display:
         from matplotlib.figure import Figure, FigureBase
 
         if isinstance(ax_or_fig, Figure):
-            return cls(ax_or_fig, list(ax_or_fig.axes), kind=kind, caption=caption, meta=meta)
+            return cls(ax_or_fig, _collect_figure_axes(ax_or_fig), kind=kind, caption=caption, meta=meta)
         if isinstance(ax_or_fig, FigureBase):
             root_fig = _resolve_root_figure(ax_or_fig)
-            sub_axes = list(getattr(ax_or_fig, "axes", ()))
+            sub_axes = _collect_figure_axes(ax_or_fig)
             return cls(root_fig, sub_axes, kind=kind, caption=caption, meta=meta)
         if isinstance(ax_or_fig, dict):
             first = next(iter(ax_or_fig.values()), None)

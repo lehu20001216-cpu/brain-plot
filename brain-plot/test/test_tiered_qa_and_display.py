@@ -450,10 +450,8 @@ def test_display_save_and_auto_repair_preserve_qa_context_and_rcparams(tmp_path:
     assert _checks_by_id(qa)["topomap_circularity"]["severity"] == "PASS"
     assert qa["fail_count"] == 0
 
-    # Ensure plugin context from meta / explicit arg is forwarded to evaluate_figure
-    disp_plugin = Display(
-        fig, ax, kind="topomap", meta={"mode": "fidelity", "free_aspect": True, "plugin": "__missing_plugin__"}
-    )
+    # Ensure an explicit plugin argument on Display.save is forwarded to evaluate_figure
+    disp_plugin = Display(fig, ax, kind="topomap", meta={"mode": "fidelity", "free_aspect": True})
     try:
         disp_plugin.save(tmp_path / "plugin_save.png", dpi=150, bbox_inches=None, plugin="__missing_plugin__")
         raise AssertionError("Expected KeyError for unknown explicit plugin")
@@ -635,3 +633,83 @@ def test_display_qa_unknown_plugin_lenient_missing_png_fidelity_and_free_aspect_
     qa_override = brain_qa.evaluate_figure(fig, free_aspect=False)
     assert _checks_by_id(qa_override)["topomap_circularity"]["severity"] == "FAIL", qa_override
     plt.close(fig)
+
+
+# ---------------------------------------------------------------------------
+# 7. Round 2 Review Regression Tests
+# ---------------------------------------------------------------------------
+
+
+def test_out_of_view_poly_and_line_collections_and_white_line_collection_fail_empty_panel() -> None:
+    from matplotlib.collections import LineCollection
+
+    x = np.linspace(0.0, 1.0, 40)
+
+    # (a) Out-of-view PolyCollection (fill_between shifted +100) + grid + axvline -> FAIL empty_data_panel
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    ax.grid(True, color="#CBD5E1")
+    ax.axvline(0.5, color="#64748B", ls="--")
+    ax.fill_between(x + 100.0, 0.0, np.sin(np.pi * x), color="#0072B2", alpha=0.5)
+    # Also add a white-on-white line to confirm out-of-view PolyCollection does NOT set has_backdrop_fill
+    ax.plot(x, np.sin(np.pi * x), color="#FFFFFF")
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(-0.2, 1.2)
+    qa_poly_oov = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_poly_oov)["empty_data_panel"]["severity"] == "FAIL", qa_poly_oov
+    plt.close(fig)
+
+    # (b) Out-of-view LineCollection (vlines shifted +100) + grid + axvline -> FAIL empty_data_panel
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    ax.grid(True, color="#CBD5E1")
+    ax.axvline(0.5, color="#64748B", ls="--")
+    ax.vlines([100.2, 100.5, 100.8], 0.0, 1.0, color="#0072B2", lw=2.0)
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.2)
+    qa_lc_oov = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_lc_oov)["empty_data_panel"]["severity"] == "FAIL", qa_lc_oov
+    plt.close(fig)
+
+    # (c) White-on-white LineCollection (in-view vlines / LineCollection) + grid + axvline -> FAIL empty_data_panel
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    ax.grid(True, color="#CBD5E1")
+    ax.axvline(0.5, color="#64748B", ls="--")
+    ax.vlines([0.2, 0.5, 0.8], 0.0, 1.0, color="#FFFFFF", lw=2.0)
+    lc = LineCollection([[(0.1, 0.2), (0.9, 0.8)]], colors=["#FFFFFF"], linewidths=2.0)
+    ax.add_collection(lc)
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.2)
+    qa_lc_white = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_lc_white)["empty_data_panel"]["severity"] == "FAIL", qa_lc_white
+    plt.close(fig)
+
+    # (d) Control: visible in-view LineCollection -> PASS empty_data_panel
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    ax.vlines([0.2, 0.5, 0.8], 0.0, 1.0, color="#0072B2", lw=2.0)
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.2)
+    qa_lc_ok = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_lc_ok)["empty_data_panel"]["severity"] == "PASS", qa_lc_ok
+    plt.close(fig)
+
+
+def test_wrap_display_outer_subfigure_with_nested_subfigures() -> None:
+    root_fig = _make_fig(figsize=(6.0, 4.0), dpi=100.0)
+    outer_sf = root_fig.subfigures(1, 1)
+    inner_left, inner_right = outer_sf.subfigures(1, 2)
+    ax_left = inner_left.add_subplot(111)
+    ax_right = inner_right.add_subplot(111)
+    ax_left.plot([0, 1], [0, 1], color="#0072B2")
+    ax_right.plot([0, 1], [1, 0], color="#D55E00")
+
+    # Outer SubFigure owns no direct axes, only nested subfigures
+    assert list(outer_sf.axes) == []
+
+    disp = Display._wrap_display(outer_sf, kind="erp")
+    assert disp.fig is root_fig
+    assert disp.axes == [ax_left, ax_right]
+    assert disp.ax is ax_left
+    plt.close(root_fig)
