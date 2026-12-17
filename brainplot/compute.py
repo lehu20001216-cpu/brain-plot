@@ -31,6 +31,7 @@ from scipy.cluster.hierarchy import leaves_list, linkage, optimal_leaf_ordering
 from scipy.optimize import linear_sum_assignment
 from scipy.spatial.distance import pdist
 
+from ._slide_helpers import _merge_short_runs
 from ._slide_helpers import runs as _label_runs
 
 
@@ -361,27 +362,7 @@ def _eliminate_short_segments(
     min_samples: int,
 ) -> tuple[np.ndarray, int]:
     """Cartool shortest-segment elimination: reassign runs < ``min_samples`` to best neighbor."""
-    lab = np.asarray(labels, dtype=int).copy()
-    if min_samples <= 1 or lab.size <= 1:
-        return lab, 0
-
-    n_merged = 0
-    while True:
-        rs = _label_runs(lab)
-        if len(rs) <= 1:
-            break
-        short = [(b - a, i, a, b) for i, (a, b, _) in enumerate(rs) if (b - a) < min_samples]
-        if not short:
-            break
-        short.sort(key=lambda item: (item[0], item[2]))
-        _, i, a, b = short[0]
-        neighbors = [rs[j][2] for j in (i - 1, i + 1) if 0 <= j < len(rs)]
-        if not neighbors:
-            break
-        best_nb = max(neighbors, key=lambda t: float(sim[a:b, t].mean()))
-        lab[a:b] = best_nb
-        n_merged += 1
-    return lab, n_merged
+    return _merge_short_runs(labels, sim, min_samples)
 
 
 def backfit_microstates(
