@@ -39,10 +39,12 @@ _FORBIDDEN_TEXT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("evals reference", re.compile(r"brain-plot[/\\]+evals(?:[/\\]|$|\b)")),
 )
 
+_FORBIDDEN_DYNAMIC_PATH_RE = re.compile(r"(?<![A-Za-z0-9_])(?:tests?|brain-plot|evals)[/\\]")
+
 _REF_DOC_RE = re.compile(r"`(?:brain-plot/)?(references/[a-zA-Z0-9_.-]+\.md)`")
 
 _FENCE_OPEN_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
-_INLINE_BACKTICK_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
+_INLINE_BACKTICK_RE = re.compile(r"(?<!`)``(?!`)(.+?)(?<!`)``(?!`)|(?<!`)`([^`\n]+)`(?!`)")
 _SHELL_SEP_RE = re.compile(r"\s*(?:&&|\|\||;|\|)\s*")
 _ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=\S*\s+")
 _PYTHON_CLI_RE = re.compile(r"^python(?:\d+(?:\.\d+)*)?\s+-m\s+brainplot\.cli(?:\s+|$)")
@@ -50,6 +52,25 @@ _BRAINPLOT_CMD_RE = re.compile(r"^brainplot(?:\s+|$)")
 _SUBCMD_TOKEN_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]*$")
 
 _SHELL_FENCE_LANGS: frozenset[str] = frozenset({"", "bash", "sh", "shell", "console"})
+_DEFAULT_GLOBAL_VALUE_OPTIONS: frozenset[str] = frozenset(
+    {
+        "--style",
+        "--tone",
+        "--panel-label-case",
+        "--polarity",
+    }
+)
+_FLAG_ONLY_ARGPARSE_ACTIONS: frozenset[str] = frozenset(
+    {
+        "store_true",
+        "store_false",
+        "store_const",
+        "append_const",
+        "count",
+        "help",
+        "version",
+    }
+)
 
 
 def _fold_const_str(node: ast.AST | None) -> str | None:
@@ -243,7 +264,10 @@ def check_library_reverse_references(repo_root: Path = DEFAULT_REPO_ROOT) -> lis
                         )
                     loc_val = _fold_const_str(_get_call_arg(node, 1, "location"))
                     if loc_val is not None:
-                        for label in _check_text_patterns(loc_val):
+                        matched_labels = _check_text_patterns(loc_val)
+                        if not matched_labels and _FORBIDDEN_DYNAMIC_PATH_RE.search(loc_val):
+                            matched_labels = ["forbidden module path"]
+                        for label in matched_labels:
                             key = (node.lineno, label)
                             if key not in seen_text_violations:
                                 seen_text_violations.add(key)
@@ -251,8 +275,9 @@ def check_library_reverse_references(repo_root: Path = DEFAULT_REPO_ROOT) -> lis
                                     f"{rel}:{node.lineno}: forbidden dynamic import path ({label}) via {callee}: {loc_val!r}"
                                 )
 
-            # Check folded string expressions (catches `"SKILL" + ".md"`, f-strings, `"".join([...])`)
-            if isinstance(node, (ast.BinOp, ast.JoinedStr, ast.Call)):
+            # Check folded string expressions (catches adjacent/multiline/escaped literals,
+            # `"SKILL" + ".md"`, f-strings, and `"".join([...])`)
+            if isinstance(node, (ast.Constant, ast.BinOp, ast.JoinedStr, ast.Call)):
                 folded = _fold_const_str(node)
                 if folded is not None:
                     for label in _check_text_patterns(folded):
@@ -300,7 +325,16 @@ def check_skill_mirror_and_references(repo_root: Path = DEFAULT_REPO_ROOT) -> li
     return errors
 
 
-def _extract_subcommands_from_command_snippet(snippet: str) -> set[str]:
+def _iter_inline_code_spans(line: str) -> list[str]:
+    """Return single- and double-backtick inline code spans from a Markdown line."""
+    return [m.group(1) if m.group(1) is not None else m.group(2) for m in _INLINE_BACKTICK_RE.finditer(line)]
+
+
+def _extract_subcommands_from_command_snippet(
+    snippet: str,
+    *,
+    global_value_options: frozenset[str] = _DEFAULT_GLOBAL_VALUE_OPTIONS,
+) -> set[str]:
     """Extract CLI subcommand names from a single inline code span or shell line."""
     found: set[str] = set()
     stripped = snippet.strip()
@@ -335,9 +369,13 @@ def _extract_subcommands_from_command_snippet(snippet: str) -> set[str]:
 
         tokens = rest.split()
         idx = 0
-        # Skip leading global CLI flags before the subcommand (e.g. `--accessible`, `--style=foo`)
+        # Skip leading global CLI flags/options before the subcommand
+        # (e.g. `--accessible`, `--style=brain-paper`, `--style brain-paper`)
         while idx < len(tokens) and tokens[idx].startswith("-"):
+            opt = tokens[idx]
             idx += 1
+            if "=" not in opt and opt in global_value_options:
+                idx += 1
         if idx >= len(tokens):
             continue
 
@@ -353,10 +391,14 @@ def _extract_subcommands_from_command_snippet(snippet: str) -> set[str]:
     return found
 
 
-def extract_documented_cli_subcommands(markdown_text: str) -> set[str]:
+def extract_documented_cli_subcommands(
+    markdown_text: str,
+    *,
+    global_value_options: frozenset[str] = _DEFAULT_GLOBAL_VALUE_OPTIONS,
+) -> set[str]:
     """Extract ``brainplot <subcmd>`` and ``python -m brainplot.cli <subcmd>`` from Markdown.
 
-    Uses a line-based state machine to scan both inline single-backtick code spans and
+    Uses a line-based state machine to scan both inline single/double-backtick code spans and
     fenced code blocks (``bash``, ``sh``, ``shell``, ``console``, and unlabeled fences).
     """
     commands: set[str] = set()
@@ -373,8 +415,13 @@ def extract_documented_cli_subcommands(markdown_text: str) -> set[str]:
                 info = m_open.group(2).strip()
                 # Inline triple backticks on a single line are not a fenced block
                 if marker[0] == "`" and "`" in info:
-                    for span in _INLINE_BACKTICK_RE.findall(line):
-                        commands.update(_extract_subcommands_from_command_snippet(span))
+                    for span in _iter_inline_code_spans(line):
+                        commands.update(
+                            _extract_subcommands_from_command_snippet(
+                                span,
+                                global_value_options=global_value_options,
+                            )
+                        )
                     continue
                 in_fence = True
                 fence_char = marker[0]
@@ -383,8 +430,13 @@ def extract_documented_cli_subcommands(markdown_text: str) -> set[str]:
                 fence_active = lang in _SHELL_FENCE_LANGS
                 continue
 
-            for span in _INLINE_BACKTICK_RE.findall(line):
-                commands.update(_extract_subcommands_from_command_snippet(span))
+            for span in _iter_inline_code_spans(line):
+                commands.update(
+                    _extract_subcommands_from_command_snippet(
+                        span,
+                        global_value_options=global_value_options,
+                    )
+                )
         else:
             stripped = line.strip()
             if stripped and set(stripped) == {fence_char} and len(stripped) >= fence_len:
@@ -394,7 +446,12 @@ def extract_documented_cli_subcommands(markdown_text: str) -> set[str]:
                 fence_active = False
                 continue
             if fence_active:
-                commands.update(_extract_subcommands_from_command_snippet(line))
+                commands.update(
+                    _extract_subcommands_from_command_snippet(
+                        line,
+                        global_value_options=global_value_options,
+                    )
+                )
 
     return commands
 
@@ -421,8 +478,34 @@ def _extract_dict_string_items(tree: ast.AST, target_name: str) -> dict[str, str
     return {}
 
 
-def _extract_cli_subcommands(cli_path: Path) -> tuple[set[str], dict[str, str]]:
-    """Read ``brainplot/cli.py`` via AST to return ``(all_subcommands, spec_operations)``."""
+def _extract_cli_global_value_options(tree: ast.AST) -> frozenset[str]:
+    """Extract value-taking global options registered on the top-level parser in ``brainplot/cli.py``."""
+    opts: set[str] = set()
+    for node in getattr(tree, "body", []):
+        if not isinstance(node, ast.FunctionDef) or node.name not in {"_add_style_arguments", "_build_parser"}:
+            continue
+        for subnode in ast.walk(node):
+            if (
+                isinstance(subnode, ast.Call)
+                and isinstance(subnode.func, ast.Attribute)
+                and subnode.func.attr == "add_argument"
+                and isinstance(subnode.func.value, ast.Name)
+                and subnode.func.value.id == "parser"
+            ):
+                action_val: str | None = None
+                for kw in subnode.keywords:
+                    if kw.arg == "action" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str):
+                        action_val = kw.value.value
+                if action_val in _FLAG_ONLY_ARGPARSE_ACTIONS:
+                    continue
+                for arg in subnode.args:
+                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value.startswith("-"):
+                        opts.add(arg.value)
+    return frozenset(opts) if opts else _DEFAULT_GLOBAL_VALUE_OPTIONS
+
+
+def _extract_cli_subcommands(cli_path: Path) -> tuple[set[str], dict[str, str], frozenset[str]]:
+    """Read ``brainplot/cli.py`` via AST to return ``(all_subcommands, spec_operations, global_value_options)``."""
     tree = ast.parse(cli_path.read_text(encoding="utf-8"), filename=str(cli_path))
     spec_ops = _extract_dict_string_items(tree, "_SPEC_OPERATIONS")
     subcommands = set(spec_ops.keys())
@@ -432,7 +515,8 @@ def _extract_cli_subcommands(cli_path: Path) -> tuple[set[str], dict[str, str]]:
             if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
                 subcommands.add(node.args[0].value)
 
-    return subcommands, spec_ops
+    global_value_options = _extract_cli_global_value_options(tree)
+    return subcommands, spec_ops, global_value_options
 
 
 def _extract_worker_plots(worker_path: Path) -> set[str]:
@@ -457,7 +541,7 @@ def check_cli_worker_skill_consistency(repo_root: Path = DEFAULT_REPO_ROOT) -> l
     if errors:
         return errors
 
-    cli_subcommands, spec_ops = _extract_cli_subcommands(cli_path)
+    cli_subcommands, spec_ops, global_value_options = _extract_cli_subcommands(cli_path)
     worker_plots = _extract_worker_plots(worker_path)
 
     for cmd_name, op_name in sorted(spec_ops.items()):
@@ -468,7 +552,10 @@ def check_cli_worker_skill_consistency(repo_root: Path = DEFAULT_REPO_ROOT) -> l
             )
 
     skill_text = skill_path.read_text(encoding="utf-8")
-    documented_in_skill = extract_documented_cli_subcommands(skill_text)
+    documented_in_skill = extract_documented_cli_subcommands(
+        skill_text,
+        global_value_options=global_value_options,
+    )
 
     unknown_in_skill = sorted(documented_in_skill - cli_subcommands)
     if unknown_in_skill:
@@ -489,7 +576,10 @@ def check_cli_worker_skill_consistency(repo_root: Path = DEFAULT_REPO_ROOT) -> l
 
     for doc_path in extra_docs:
         doc_rel = doc_path.relative_to(root).as_posix()
-        doc_cmds = extract_documented_cli_subcommands(doc_path.read_text(encoding="utf-8"))
+        doc_cmds = extract_documented_cli_subcommands(
+            doc_path.read_text(encoding="utf-8"),
+            global_value_options=global_value_options,
+        )
         unknown_in_doc = sorted(doc_cmds - cli_subcommands)
         if unknown_in_doc:
             errors.append(

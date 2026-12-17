@@ -513,7 +513,7 @@ def test_contract_guard_fenced_and_reference_doc_commands(tmp_path: Path):
     (repo / "brain-plot" / "SKILL.md").write_text(original_skill, encoding="utf-8")
     assert guard.check_contract(repo) == []
 
-    # 4. Fake command in brain-plot/references/erp.md (fenced + inline)
+    # 4. Fake command in brain-plot/references/erp.md (fenced + inline + double-backtick)
     erp_ref = repo / "brain-plot" / "references" / "erp.md"
     erp_ref.write_text(
         "# ERP\n\n```bash\nbrainplot fake-ref-cmd spec.json\n```\n",
@@ -521,8 +521,38 @@ def test_contract_guard_fenced_and_reference_doc_commands(tmp_path: Path):
     )
     errors = guard.check_contract(repo)
     assert any("brain-plot/references/erp.md" in e and "fake-ref-cmd" in e for e in errors), errors
+
+    erp_ref.write_text(
+        "# ERP\n\nRun `brainplot fake-inline-ref-cmd spec.json` or ``brainplot fake-double-bt spec.json``.\n",
+        encoding="utf-8",
+    )
+    errors = guard.check_contract(repo)
+    assert any("brain-plot/references/erp.md" in e and "fake-inline-ref-cmd" in e for e in errors), errors
+    assert any("brain-plot/references/erp.md" in e and "fake-double-bt" in e for e in errors), errors
     erp_ref.unlink()
     assert guard.check_contract(repo) == []
+
+    # 5. Space-separated value-taking global CLI options before <subcommand>
+    assert guard.extract_documented_cli_subcommands("`brainplot --style brain-paper plot spec.json`") == {"plot"}
+    assert guard.extract_documented_cli_subcommands(
+        "`brainplot --tone warm --polarity negative_up plot spec.json`"
+    ) == {"plot"}
+    assert guard.extract_documented_cli_subcommands("`brainplot --style=brain-paper --accessible plot spec.json`") == {
+        "plot"
+    }
+    assert guard.extract_documented_cli_subcommands("`brainplot --style plot fake-cmd`") == {"fake-cmd"}
+    assert guard.extract_documented_cli_subcommands("``brainplot --panel-label-case upper plot spec.json``") == {"plot"}
+
+    valid_global_opt = original_skill + "\nTry `brainplot --style brain-paper plot spec.json`.\n"
+    (repo / "SKILL.md").write_text(valid_global_opt, encoding="utf-8")
+    (repo / "brain-plot" / "SKILL.md").write_text(valid_global_opt, encoding="utf-8")
+    assert guard.check_contract(repo) == []
+
+    bypass_global_opt = original_skill + "\nTry `brainplot --style plot fake-cmd`.\n"
+    (repo / "SKILL.md").write_text(bypass_global_opt, encoding="utf-8")
+    (repo / "brain-plot" / "SKILL.md").write_text(bypass_global_opt, encoding="utf-8")
+    errors = guard.check_contract(repo)
+    assert any("fake-cmd" in e for e in errors), errors
 
 
 def test_contract_guard_dynamic_imports_constant_folding_and_windows_delimiters(tmp_path: Path):
@@ -540,6 +570,10 @@ def test_contract_guard_dynamic_imports_constant_folding_and_windows_delimiters(
         'import importlib\nmod = importlib.import_module(".sub", package="tests")\n',
         'import importlib.util\nspec = importlib.util.spec_from_file_location("tests.bad", "/tmp/x.py")\n',
         'import importlib.util\nspec = importlib.util.spec_from_file_location("ok_mod", "tests/" + "data/foo.py")\n',
+        'import importlib.util\nspec = importlib.util.spec_from_file_location("ok_mod", "tests/conftest.py")\n',
+        'import importlib.util\nspec = importlib.util.spec_from_file_location("ok_mod", "test/helpers.py")\n',
+        'import importlib.util\nspec = importlib.util.spec_from_file_location("ok_mod", "brain-plot/helper.py")\n',
+        'import importlib.util\nspec = importlib.util.spec_from_file_location("ok_mod", "evals/runner.py")\n',
         'import runpy\nrunpy.run_module("tests.runner")\n',
     ]
     for snippet in dynamic_cases:
@@ -547,9 +581,12 @@ def test_contract_guard_dynamic_imports_constant_folding_and_windows_delimiters(
         errors = guard.check_contract(repo)
         assert any("forbidden dynamic import" in e and "adversarial_probe.py" in e for e in errors), (snippet, errors)
 
-    # 2. Constant-folded forbidden string references
+    # 2. Constant-folded & implicit/escaped string references
     folded_cases = [
         ('GUIDE = "SKILL" + ".md"\n', "SKILL.md reference"),
+        ('GUIDE = "SKILL" ".md"\n', "SKILL.md reference"),
+        ('GUIDE = "\\x53KILL.md"\n', "SKILL.md reference"),
+        ('FIX = (\n    "tests/"\n    "data/foo.set"\n)\n', "tests/ fixture reference"),
         ("GUIDE = f\"{'SKILL'}.md\"\n", "SKILL.md reference"),
         ('GUIDE = "".join(["SKILL", ".md"])\n', "SKILL.md reference"),
         ('EVAL_DIR = "/".join(["brain-plot", "evals"])\n', "evals reference"),
@@ -674,6 +711,53 @@ def test_pre_commit_routing_coverage_guard():
         f"Top-level test suite(s) are not routed in .githooks/pre-commit: {unrouted_new}. "
         "Add a routing rule in .githooks/pre-commit (or document as CI-only if genuinely cross-cutting)."
     )
+
+
+def test_pre_commit_deletion_only_staged_changes_trigger_contract_and_routing():
+    hook = _load_pre_commit_module()
+
+    # Deletion-only staged changes (empty ACMR, non-empty ACMRD) must still run
+    # Skill-Library contract checks and route tests, while skipping .md ctrl scan & ruff.
+    deleted_only = ["brain-plot/references/erp.md"]
+    assert hook.should_run_skill_contract(deleted_only)
+    assert "tests/test_skill_contract_and_plugins.py" in hook.route_tests(deleted_only)
+
+    deleted_skill = ["brain-plot/SKILL.md"]
+    assert hook.should_run_skill_contract(deleted_skill)
+    assert "tests/test_skill_contract_and_plugins.py" in hook.route_tests(deleted_skill)
+
+    # Verify main() queries ACMR for existing-file checks and ACMRD for contract/test routing
+    recorded_cmds: list[list[str]] = []
+    git_calls: list[tuple[str, ...]] = []
+
+    def _fake_git(*args: str) -> bytes:
+        git_calls.append(args)
+        if args == ("diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"):
+            return b""
+        if args == ("diff", "--cached", "--name-only", "--diff-filter=ACMRD", "-z"):
+            return b"brain-plot/references/erp.md\x00"
+        if args[:2] == ("checkout-index", "-a"):
+            prefix = args[2].split("--prefix=", 1)[1]
+            snap_tests = Path(prefix) / "tests"
+            snap_tests.mkdir(parents=True, exist_ok=True)
+            (snap_tests / "test_skill_contract_and_plugins.py").write_text("def test_ok(): pass\n", encoding="utf-8")
+            return b""
+        raise AssertionError(f"Unexpected git call for deletion-only commit: {args}")
+
+    def _fake_run(cmd: list[str], **kwargs):
+        recorded_cmds.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    with patch.object(hook, "git", side_effect=_fake_git), patch.object(hook.subprocess, "run", side_effect=_fake_run):
+        rc = hook.main()
+
+    assert rc == 0
+    assert ("diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z") in git_calls
+    assert ("diff", "--cached", "--name-only", "--diff-filter=ACMRD", "-z") in git_calls
+    assert not any(call[0] == "show" for call in git_calls)
+    assert any("scripts/sync_skill_docs.py" in cmd for cmd in recorded_cmds), recorded_cmds
+    assert any("scripts/check_skill_library_contract.py" in cmd for cmd in recorded_cmds), recorded_cmds
+    assert any("tests/test_skill_contract_and_plugins.py" in cmd for cmd in recorded_cmds), recorded_cmds
 
 
 if __name__ == "__main__":

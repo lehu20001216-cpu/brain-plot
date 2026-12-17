@@ -166,10 +166,19 @@ def test_command(snap_root: str, test: str, has_pytest: bool) -> list[str]:
     return [sys.executable, test]
 
 
-def main() -> int:
-    staged = [
-        f for f in git("diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z").decode("utf-8").split("\0") if f
+def get_staged_files(diff_filter: str = "ACMR") -> list[str]:
+    return [
+        f
+        for f in git("diff", "--cached", "--name-only", f"--diff-filter={diff_filter}", "-z")
+        .decode("utf-8")
+        .split("\0")
+        if f
     ]
+
+
+def main() -> int:
+    staged = get_staged_files("ACMR")
+    staged_all = get_staged_files("ACMRD")
     fail = False
 
     for f in staged:
@@ -202,7 +211,7 @@ def main() -> int:
                     print("pre-commit: ruff format --check failed", file=sys.stderr)
                     fail = True
 
-        if should_run_skill_contract(staged):
+        if should_run_skill_contract(staged_all):
             print("pre-commit: verifying SKILL.md sync and Skill-Library contract")
             if subprocess.run([sys.executable, "scripts/sync_skill_docs.py", "--check"], cwd=snap.name).returncode:
                 print("pre-commit: sync_skill_docs.py --check failed", file=sys.stderr)
@@ -211,7 +220,7 @@ def main() -> int:
                 print("pre-commit: check_skill_library_contract.py failed", file=sys.stderr)
                 fail = True
 
-        scheduled_tests = route_tests(staged)
+        scheduled_tests = route_tests(staged_all)
         snap_env = os.environ.copy()
         existing_pythonpath = snap_env.get("PYTHONPATH", "")
         snap_env["PYTHONPATH"] = f"{snap.name}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else snap.name
