@@ -372,5 +372,122 @@ def test_source_load_and_compute_blocks_pickled_npz_cache(capsys: pytest.Capture
         assert "PICKLE_DESERIALIZED_MARKER" not in (captured.out + captured.err)
 
 
+def test_erp_image_condition_rejects_file_write_and_unsafe_payloads() -> None:
+    """Verify erp_image condition filtering cannot bypass safe_query into MNE metadata.query()."""
+    with tempfile.TemporaryDirectory() as tmp:
+        td = Path(tmp)
+        epo_path = td / "sub01-epo.fif"
+        _make_synthetic_epochs(epo_path)
+
+        canary_open = td / "canary_open.txt"
+        canary_path = td / "canary_path.txt"
+        payloads = [
+            f"(@open('{canary_open.as_posix()}', 'w').write('PWNED') > 0)",
+            f"(@Path('{canary_path.as_posix()}').write_text('PWNED') > 0) and (acc == 1)",
+            "acc.__class__ == int",
+            "len(condition) > 0",
+            "__import__('os').system('true')",
+        ]
+        for payload in payloads:
+            with pytest.raises(ValueError):
+                eip.load_erp_image_data(epo_path, channels=["Cz"], condition=payload)
+        assert not canary_open.exists()
+        assert not canary_path.exists()
+
+        # Legitimate event_id and safe metadata expressions still work via condition.
+        ev_data = eip.load_erp_image_data(epo_path, channels=["Cz"], condition="Go")
+        assert ev_data["n_trials_used"] == 3
+        meta_data = eip.load_erp_image_data(epo_path, channels=["Cz"], condition="acc == 1 and rt_ms < 500")
+        assert meta_data["n_trials_used"] == 4
+
+
+def test_erp_image_condition_hierarchical_event_id() -> None:
+    """Verify hierarchical MNE event_id tags work in erp_image without falling back to metadata.query()."""
+    with tempfile.TemporaryDirectory() as tmp:
+        td = Path(tmp)
+        info = mne.create_info(["Cz"], sfreq=100.0, ch_types="eeg")
+        rng = np.random.default_rng(11)
+        data = rng.normal(0.0, 2e-6, size=(4, 1, 21))
+        events = np.column_stack([np.arange(4) * 50, np.zeros(4, dtype=int), [1, 1, 2, 3]])
+        event_id = {"stim/Go": 1, "stim/NoGo": 2, "ctrl/Rest": 3}
+        metadata = pd.DataFrame({"rt_ms": [250.0, 310.0, 420.0, 500.0]})
+        epochs = mne.EpochsArray(
+            data, info, events=events, tmin=-0.1, event_id=event_id, metadata=metadata, verbose="error"
+        )
+        epo_path = td / "hier-epo.fif"
+        epochs.save(epo_path, overwrite=True, verbose="error")
+
+        stim_data = eip.load_erp_image_data(epo_path, channels=["Cz"], condition="stim")
+        assert stim_data["n_trials_used"] == 3
+        go_data = eip.load_erp_image_data(epo_path, channels=["Cz"], condition="stim/Go")
+        assert go_data["n_trials_used"] == 2
+
+
+def test_safe_query_deep_nesting_raises_value_error_not_recursion_error() -> None:
+    """Verify 1500+ nested `not` and deeply nested boolean expressions fail with ValueError."""
+    df = pd.DataFrame({"acc": [1, 0], "rt_ms": [300.0, 400.0]})
+    deep_queries = [
+        "not " * 1500 + "acc == 1",
+        "not " * 2000 + "rt_ms > 200",
+        "(" * 1500 + "acc == 1" + ")" * 1500,
+        "(acc == 1 and " * 1500 + "acc == 1" + ")" * 1500,
+        "not (" * 100 + "acc == 1" + ")" * 100,
+    ]
+    for bad in deep_queries:
+        with pytest.raises(ValueError):
+            sq.validate_query(bad)
+        with pytest.raises(ValueError):
+            sq.eval_query_mask(df, bad)
+
+    # Moderate legitimate nesting still works.
+    assert sq.eval_query_mask(df, "not (not (acc == 1))").tolist() == [True, False]
+
+
+def test_safe_query_triple_quoted_strings_and_backtick_columns() -> None:
+    """Verify triple-quoted strings and backtick-quoted columns are parsed accurately without silent corruption."""
+    df = pd.DataFrame(
+        {
+            "note": [
+                'a"b`x`c',
+                "a'b`x`c",
+                'a"b__bp_col_0__c',
+                'say "hi" @user',
+                "plain",
+            ],
+            "rt ms": [100.0, 200.0, 300.0, 400.0, 500.0],
+            "flag col": [True, False, True, False, True],
+        }
+    )
+
+    # Triple double-quoted string with embedded quote and backticks must not be rewritten as a column identifier.
+    assert sq.eval_query_mask(df, 'note == """a"b`x`c"""').tolist() == [True, False, False, False, False]
+    # Triple single-quoted string with embedded single quote and backticks.
+    assert sq.eval_query_mask(df, "note == '''a'b`x`c'''").tolist() == [False, True, False, False, False]
+    # Triple-quoted string containing both quotes and '@' followed by a backtick-quoted column name.
+    assert sq.eval_query_mask(df, 'note == """say "hi" @user""" and `rt ms` == 400.0').tolist() == [
+        False,
+        False,
+        False,
+        True,
+        False,
+    ]
+    # Backtick-quoted column names adjacent to operators/keywords without spaces.
+    assert sq.eval_query_mask(df, "not`flag col` and `rt ms` <= 200.0").tolist() == [
+        False,
+        True,
+        False,
+        False,
+        False,
+    ]
+    assert sq.eval_query_mask(df, "`flag col`and`rt ms`==100.0").tolist() == [True, False, False, False, False]
+
+    # Unclosed triple-quoted strings and backticks must raise ValueError.
+    for bad in ('note == """unclosed', "note == '''unclosed", "`rt ms == 100.0"):
+        with pytest.raises(ValueError):
+            sq.validate_query(bad)
+        with pytest.raises(ValueError):
+            sq.eval_query_mask(df, bad)
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
