@@ -970,17 +970,101 @@ def test_multi_axes_unlabeled_colored_curves_not_masked_by_other_subplot_legend(
     assert qa_shared["fail_count"] == 0, qa_shared
     plt.close(fig)
 
-    # (c) Duplicate legend strings like ["A", "A"] must NOT satisfy >= 2 distinct colored curves
-    fig = _make_fig(figsize=(4.5, 3.0), dpi=100.0)
+    # (c) Duplicate legend strings like ["A", "A"] and ["A", "a"] must NOT satisfy >= 2 distinct colored curves
+    for dup_labels in (["A", "A"], ["A", "a"]):
+        fig = _make_fig(figsize=(4.5, 3.0), dpi=100.0)
+        ax = fig.add_subplot(111)
+        (l0,) = ax.plot(x, np.sin(4 * x), color="#0072B2")
+        (l1,) = ax.plot(x, np.cos(4 * x), color="#D55E00")
+        ax.legend([l0, l1], dup_labels)
+        fig.tight_layout()
+
+        qa_dup_leg = brain_qa.evaluate_figure(fig)
+        assert _checks_by_id(qa_dup_leg)["missing_legend"]["severity"] == "FAIL", (dup_labels, qa_dup_leg)
+        plt.close(fig)
+
+    # (d) Case-insensitive duplicate figure-level shared legend ["A", "a"] must NOT satisfy >= 2 colored curves
+    fig = _make_fig(figsize=(4.5, 3.4), dpi=100.0)
     ax = fig.add_subplot(111)
     (l0,) = ax.plot(x, np.sin(4 * x), color="#0072B2")
     (l1,) = ax.plot(x, np.cos(4 * x), color="#D55E00")
-    ax.legend([l0, l1], ["A", "A"])
+    fig.legend([l0, l1], ["A", "a"], loc="upper center", ncol=2)
+    fig.tight_layout(rect=[0.0, 0.0, 1.0, 0.88])
+
+    qa_dup_fig_leg = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_dup_fig_leg)["missing_legend"]["severity"] == "FAIL", qa_dup_fig_leg
+    plt.close(fig)
+
+
+def test_axvspan_and_axhspan_cannot_bypass_empty_data_panel_and_restore_canvas() -> None:
+    # (a) Off-viewport diagonal + ax.axvspan(...) -> FAIL empty_data_panel
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    ax.plot([0.0, 3.0], [3.0, 0.0], color="#0072B2", lw=2.0)
+    vspan = ax.axvspan(0.2, 0.4, color="#00FF00", alpha=0.3)
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.0)
+
+    qa_vspan = brain_qa.evaluate_figure(fig)
+    assert vspan.get_visible() is True, "axvspan visibility must be restored after QA"
+    assert qa_vspan["fail_count"] > 0, qa_vspan
+    assert _checks_by_id(qa_vspan)["empty_data_panel"]["severity"] == "FAIL", qa_vspan
+    plt.close(fig)
+
+    # (b) Blank panel + ax.axhspan(...) -> FAIL empty_data_panel
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    hspan = ax.axhspan(0.2, 0.4, color="#00FF00", alpha=0.3)
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.0)
+
+    qa_hspan = brain_qa.evaluate_figure(fig)
+    assert hspan.get_visible() is True, "axhspan visibility must be restored after QA"
+    assert qa_hspan["fail_count"] > 0, qa_hspan
+    assert _checks_by_id(qa_hspan)["empty_data_panel"]["severity"] == "FAIL", qa_hspan
+    plt.close(fig)
+
+    # (c) Normal plot with ax.axvspan(...) -> PASS, span visibility AND canvas RGBA buffer cleanly restored
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=100.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    x = np.linspace(0.0, 1.0, 80)
+    ax.plot(x, 0.25 + 0.1 * np.sin(6.0 * x), color="#0072B2", lw=1.8)
+    span = ax.axvspan(0.2, 0.4, color="#00FF00", alpha=0.3)
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.0)
     fig.tight_layout()
 
-    qa_dup_leg = brain_qa.evaluate_figure(fig)
-    assert _checks_by_id(qa_dup_leg)["missing_legend"]["severity"] == "FAIL", qa_dup_leg
+    fig.canvas.draw()
+    before_rgba = np.asarray(fig.canvas.buffer_rgba()).copy()
+    green_before = (before_rgba[:, :, 1] > 230) & (before_rgba[:, :, 0] < 210) & (before_rgba[:, :, 2] < 210)
+    assert int(green_before.sum()) > 100, "Precondition: green axvspan must be rendered"
+
+    qa_ok = brain_qa.evaluate_figure(fig)
+    assert qa_ok["fail_count"] == 0, qa_ok
+    assert _checks_by_id(qa_ok)["empty_data_panel"]["severity"] == "PASS", qa_ok
+    assert span.get_visible() is True
+    after_rgba = np.asarray(fig.canvas.buffer_rgba()).copy()
+    assert np.array_equal(after_rgba, before_rgba), (
+        "axvspan pixels were not cleanly restored in fig.canvas.buffer_rgba() after evaluate_figure()"
+    )
     plt.close(fig)
+
+    # (d) Normal bar plot via ax.bar(...) (including unit-square limits) still passes as real data
+    for unit_limits in (False, True):
+        fig = _make_fig(figsize=(4.5, 3.0), dpi=100.0, facecolor="#FFFFFF")
+        ax = fig.add_subplot(111, facecolor="#FFFFFF")
+        if unit_limits:
+            ax.bar([0.25, 0.55, 0.8], [0.4, 0.7, 0.5], width=0.18, color="#0072B2")
+            ax.set_xlim(0.0, 1.0)
+            ax.set_ylim(0.0, 1.0)
+        else:
+            ax.bar([0, 1, 2], [1.2, 2.4, 1.8], color="#0072B2")
+        fig.tight_layout()
+
+        qa_bar = brain_qa.evaluate_figure(fig)
+        assert _checks_by_id(qa_bar)["empty_data_panel"]["severity"] == "PASS", (unit_limits, qa_bar)
+        assert qa_bar["fail_count"] == 0, (unit_limits, qa_bar)
+        plt.close(fig)
 
 
 def test_evaluate_figure_restores_canvas_buffer_after_hiding_reference_artists() -> None:

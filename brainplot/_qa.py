@@ -419,8 +419,18 @@ def _axis_has_covering_colorbar(ax, all_axes: list, cbar_ids: set[int]) -> bool:
 
 def _is_reference_transform(artist, ax) -> bool:
     """Return True if artist uses an axis-span/axes-fraction transform (e.g. axvline/axhline/axvspan)."""
-    tr = artist.get_transform()
-    return tr == ax.get_xaxis_transform() or tr == ax.get_yaxis_transform() or tr == ax.transAxes
+    x_tr = ax.get_xaxis_transform()
+    y_tr = ax.get_yaxis_transform()
+    ax_tr = ax.transAxes
+    transforms = [artist.get_transform()]
+    if hasattr(artist, "get_data_transform"):
+        transforms.append(artist.get_data_transform())
+    for tr in transforms:
+        if tr is None or tr is ax.transData:
+            continue
+        if tr == x_tr or tr == y_tr or tr == ax_tr:
+            return True
+    return False
 
 
 def _line_intersects_viewport(
@@ -1588,7 +1598,10 @@ def evaluate_figure(
         has_any_visible_legend = len(all_visible_legend_labels) > 0
 
         bg_hex_for_leg = mcolors.to_hex(fig_bg_rgb)
-        visible_text_set = {snippet.strip().lower() for snippet, *_ in boxes if snippet.strip()}
+        visible_text_set = {
+            _normalize_legend_label(snippet) for snippet, *_ in boxes if _normalize_legend_label(snippet)
+        }
+        fig_legend_norm = {_normalize_legend_label(s) for s in fig_legend_labels if _normalize_legend_label(s)}
         missing_leg_panels: list[dict] = []
         for ax in visible_non_cbar_axes:
             _handles, labels = ax.get_legend_handles_labels()
@@ -1602,7 +1615,7 @@ def evaluate_figure(
                 ]
                 inline_ok = (
                     len(inline_labels) >= len(clean_labels)
-                    and all(lbl.lower() in visible_text_set for lbl in inline_labels)
+                    and all(_normalize_legend_label(lbl) in visible_text_set for lbl in inline_labels)
                     and _legend_covers_labels(clean_labels, set(inline_labels))
                 )
                 if not own_ok and not shared_ok and not inline_ok:
@@ -1617,14 +1630,20 @@ def evaluate_figure(
             else:
                 n_colored = _distinct_colored_data_curves(ax, bg_hex_for_leg)
                 if n_colored >= 2:
-                    own_entries = set(ax_legend_labels.get(id(ax), []))
+                    own_entries = {
+                        _normalize_legend_label(s)
+                        for s in ax_legend_labels.get(id(ax), [])
+                        if _normalize_legend_label(s)
+                    }
                     own_ok = len(own_entries) >= n_colored
-                    fig_shared_ok = len(fig_legend_labels) >= n_colored
+                    fig_shared_ok = len(fig_legend_norm) >= n_colored
                     inline_labels = {
-                        str(s).strip() for s in getattr(ax, "_brainplot_inline_legend_labels", ()) if str(s).strip()
+                        _normalize_legend_label(str(s))
+                        for s in getattr(ax, "_brainplot_inline_legend_labels", ())
+                        if _normalize_legend_label(str(s))
                     }
                     inline_ok = len(inline_labels) >= n_colored and all(
-                        lbl.lower() in visible_text_set for lbl in inline_labels
+                        lbl in visible_text_set for lbl in inline_labels
                     )
                     if not (own_ok or fig_shared_ok or inline_ok):
                         missing_leg_panels.append(
