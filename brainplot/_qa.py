@@ -628,7 +628,17 @@ def _inspect_axis_data_content(
             continue
         ls = str(line.get_linestyle() or "None")
         marker = str(line.get_marker() or "None")
-        if ls in ("None", "none", "", " ") and marker in ("None", "none", "", " "):
+        try:
+            lw = float(line.get_linewidth())
+        except (TypeError, ValueError):
+            lw = 1.0
+        try:
+            ms = float(line.get_markersize())
+        except (TypeError, ValueError):
+            ms = 1.0
+        has_line_stroke = ls not in ("None", "none", "", " ") and np.isfinite(lw) and lw > 0.0
+        has_visible_marker = marker not in ("None", "none", "", " ") and np.isfinite(ms) and ms > 0.0
+        if not has_line_stroke and not has_visible_marker:
             continue
         try:
             xy = np.asarray(line.get_xydata(), dtype=float)
@@ -637,7 +647,7 @@ def _inspect_axis_data_content(
         if xy.ndim == 2 and xy.shape[0] > 0 and xy.shape[1] >= 2:
             fin_mask = np.isfinite(xy[:, 0]) & np.isfinite(xy[:, 1])
             n_fin = int(fin_mask.sum())
-            if n_fin >= 2 or (n_fin == 1 and marker not in ("None", "none", "", " ")):
+            if n_fin >= 2 or (n_fin == 1 and has_visible_marker):
                 # Verify line overlaps axis view limits when drawn in data coordinates
                 if has_valid_limits and line.get_transform() == ax.transData:
                     fx = xy[fin_mask, 0]
@@ -678,6 +688,14 @@ def _inspect_axis_data_content(
         if arr is not None and not _array_has_finite_values(arr):
             continue
         if isinstance(coll, mcollections.PathCollection):
+            sizes = coll.get_sizes()
+            if sizes is not None:
+                try:
+                    sizes_np = np.asarray(sizes, dtype=float)
+                    if sizes_np.size > 0 and not np.any(np.isfinite(sizes_np) & (sizes_np > 0.0)):
+                        continue
+                except (TypeError, ValueError):
+                    pass
             try:
                 offsets = np.asarray(coll.get_offsets(), dtype=float)
             except (TypeError, ValueError):
@@ -685,7 +703,9 @@ def _inspect_axis_data_content(
             if offsets.ndim == 2 and offsets.shape[0] > 0 and offsets.shape[1] >= 2:
                 fin_mask = np.isfinite(offsets[:, 0]) & np.isfinite(offsets[:, 1])
                 if fin_mask.any():
-                    if has_valid_limits and coll.get_transform() == ax.transData:
+                    if has_valid_limits and (
+                        coll.get_offset_transform() == ax.transData or coll.get_transform() == ax.transData
+                    ):
                         ox = offsets[fin_mask, 0]
                         oy = offsets[fin_mask, 1]
                         xpad = max(1e-9, 0.05 * abs(xhi - xlo))
@@ -694,31 +714,24 @@ def _inspect_axis_data_content(
                         if not in_view.any():
                             continue
                     if not has_backdrop_fill and arr is None:
-                        coll_alpha = _artist_effective_alpha(coll)
                         fc_arr = coll.get_facecolor()
-                        ec_arr = coll.get_edgecolor()
-                        color_rows = []
+                        lw_arr = coll.get_linewidth()
+                        has_edge_lw = True
+                        if lw_arr is not None:
+                            try:
+                                lw_np = np.asarray(lw_arr, dtype=float)
+                                has_edge_lw = bool(lw_np.size == 0 or np.any(np.isfinite(lw_np) & (lw_np > 0.0)))
+                            except (TypeError, ValueError):
+                                has_edge_lw = True
+                        color_rows: list = []
                         if fc_arr is not None and len(fc_arr) > 0:
                             color_rows.extend(fc_arr)
-                        if ec_arr is not None and len(ec_arr) > 0:
-                            color_rows.extend(ec_arr)
-                        if color_rows:
-                            any_visible_diff = False
-                            for row in color_rows:
-                                try:
-                                    crgba = mcolors.to_rgba(row)
-                                except (TypeError, ValueError):
-                                    any_visible_diff = True
-                                    break
-                                ea = crgba[3] * coll_alpha
-                                if ea <= 0.01:
-                                    continue
-                                blended = _blend_rgb((crgba[0], crgba[1], crgba[2], ea), ax_bg)
-                                if max(abs(c - b) for c, b in zip(blended, ax_bg)) >= 0.02:
-                                    any_visible_diff = True
-                                    break
-                            if not any_visible_diff:
-                                continue
+                        if has_edge_lw:
+                            ec_arr = coll.get_edgecolor()
+                            if ec_arr is not None and len(ec_arr) > 0:
+                                color_rows.extend(ec_arr)
+                        if not color_rows or not _color_rows_visible_against_bg(color_rows, mult_alpha=1.0):
+                            continue
                     finite_artists += 1
             continue
         if isinstance(coll, mcollections.QuadMesh):

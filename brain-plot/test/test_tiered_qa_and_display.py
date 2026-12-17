@@ -713,3 +713,81 @@ def test_wrap_display_outer_subfigure_with_nested_subfigures() -> None:
     assert disp.axes == [ax_left, ax_right]
     assert disp.ax is ax_left
     plt.close(root_fig)
+
+
+# ---------------------------------------------------------------------------
+# 8. Round 3 Review Regression Tests
+# ---------------------------------------------------------------------------
+
+
+def test_out_of_view_and_invisible_scatter_and_line_fail_empty_panel() -> None:
+    # (a) Out-of-view scatter with color= + grid + axvline -> FAIL empty_data_panel
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    ax.grid(True, color="#CBD5E1")
+    ax.axvline(0.5, color="#64748B", ls="--")
+    ax.scatter([100.2, 100.5, 100.8], [0.2, 0.5, 0.8], color="#0072B2")
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.0)
+    qa_sc_oov = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_sc_oov)["empty_data_panel"]["severity"] == "FAIL", qa_sc_oov
+    plt.close(fig)
+
+    # (b) Out-of-view scatter with c=array + grid + axvline -> FAIL empty_data_panel
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    ax.grid(True, color="#CBD5E1")
+    ax.axvline(0.5, color="#64748B", ls="--")
+    sc_oov_c = ax.scatter([100.2, 100.5, 100.8], [0.2, 0.5, 0.8], c=[1.0, 2.0, 3.0], cmap="viridis")
+    fig.colorbar(sc_oov_c, ax=ax)
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.0)
+    qa_sc_oov_c = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_sc_oov_c)["empty_data_panel"]["severity"] == "FAIL", qa_sc_oov_c
+    plt.close(fig)
+
+    # (c) White-on-white scatter with non-white edgecolor but linewidths=0.0 + grid -> FAIL empty_data_panel
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    ax.grid(True, color="#CBD5E1")
+    ax.scatter([0.2, 0.5, 0.8], [0.2, 0.6, 0.4], facecolor="#FFFFFF", edgecolor="#0072B2", linewidths=0.0)
+    qa_sc_lw0 = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_sc_lw0)["empty_data_panel"]["severity"] == "FAIL", qa_sc_lw0
+    plt.close(fig)
+
+    # (d) Zero-size scatter (s=0.0) + grid -> FAIL empty_data_panel
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    ax.grid(True, color="#CBD5E1")
+    ax.scatter([0.2, 0.5, 0.8], [0.2, 0.6, 0.4], s=0.0, color="#0072B2")
+    qa_sc_s0 = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_sc_s0)["empty_data_panel"]["severity"] == "FAIL", qa_sc_s0
+    plt.close(fig)
+
+    # (e) Invisible Line2D (linewidth=0.0, marker="None") + grid -> FAIL empty_data_panel
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    ax.grid(True, color="#CBD5E1")
+    ax.plot([0.1, 0.5, 0.9], [0.2, 0.8, 0.4], color="#0072B2", linewidth=0.0, marker="None")
+    qa_line_lw0 = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_line_lw0)["empty_data_panel"]["severity"] == "FAIL", qa_line_lw0
+    plt.close(fig)
+
+    # (f) Control: legitimate visible scatter (color= and c=array with colorbar) -> PASS
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    ax.scatter([0.2, 0.5, 0.8], [0.2, 0.6, 0.4], color="#0072B2")
+    qa_sc_ok = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_sc_ok)["empty_data_panel"]["severity"] == "PASS", qa_sc_ok
+    assert qa_sc_ok["fail_count"] == 0, qa_sc_ok
+    plt.close(fig)
+
+    fig = _make_fig(figsize=(5.0, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    sc_c = ax.scatter([0.2, 0.5, 0.8], [0.2, 0.6, 0.4], c=[1.0, 2.0, 3.0], cmap="viridis")
+    fig.colorbar(sc_c, ax=ax)
+    fig.tight_layout()
+    qa_sc_c_ok = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_sc_c_ok)["empty_data_panel"]["severity"] == "PASS", qa_sc_c_ok
+    assert qa_sc_c_ok["fail_count"] == 0, qa_sc_c_ok
+    plt.close(fig)
