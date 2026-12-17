@@ -1045,3 +1045,37 @@ def test_save_ppt_figure_extensionless_path_under_default_validate_qa(tmp_path: 
     assert not fail_no_ext.exists()
     assert not (tmp_path / "blank_slide_no_ext.png").exists()
     plt.close(blank_fig)
+
+
+def test_evaluate_figure_preserves_constrained_layout_engine_and_axes_positions() -> None:
+    def _build_constrained_fig():
+        fig, axes = plt.subplots(1, 2, figsize=(6.0, 3.0), dpi=100.0, layout="constrained")
+        x = np.linspace(-0.2, 0.6, 81)
+        for ax, title in zip(axes, ("Compatible", "Conflict")):
+            ax.plot(x, np.sin(6.0 * x), color="#0072B2", lw=1.6, label="Group A")
+            ax.plot(x, np.cos(6.0 * x), color="#D55E00", lw=1.6, label="Group B")
+            ax.axvline(0.0, color="#666666", lw=0.8, ls="--")
+            ax.axhline(0.0, color="#666666", lw=0.8, ls=":")
+            ax.axvspan(0.18, 0.25, color="#CBD5E1", alpha=0.25)
+            ax.set_title(title)
+        handles, labels = axes[0].get_legend_handles_labels()
+        fig.legend(handles, labels, loc="outside lower center", frameon=False, ncol=2)
+        fig.suptitle("Constrained layout parity")
+        return fig, axes
+
+    fig_ref, axes_ref = _build_constrained_fig()
+    fig_ref.canvas.draw()
+    ref_pos = [tuple(ax.get_position().bounds) for ax in axes_ref]
+    ref_rgba = np.asarray(fig_ref.canvas.buffer_rgba()).copy()
+    plt.close(fig_ref)
+
+    fig, axes = _build_constrained_fig()
+    orig_engine = fig.get_layout_engine()
+    assert orig_engine is not None
+
+    qa = brain_qa.evaluate_figure(fig)
+    assert qa["fail_count"] == 0, qa
+    assert fig.get_layout_engine() is orig_engine
+    assert [tuple(ax.get_position().bounds) for ax in axes] == ref_pos
+    assert np.array_equal(np.asarray(fig.canvas.buffer_rgba()), ref_rgba)
+    plt.close(fig)

@@ -1502,6 +1502,9 @@ def evaluate_figure(
             if ref_artists and callable(buf_fn):
                 rgba_buf = rgba_buf.copy()
                 saved_vis = [(artist, artist.get_visible()) for artist in ref_artists]
+                saved_layout = fig.get_layout_engine()
+                if saved_layout is not None:
+                    fig.set_layout_engine("none")
                 try:
                     for artist, _ in saved_vis:
                         artist.set_visible(False)
@@ -1511,9 +1514,13 @@ def evaluate_figure(
                     except (AttributeError, RuntimeError, ValueError):
                         data_only_rgba_buf = rgba_buf
                 finally:
-                    for artist, orig_vis in saved_vis:
-                        artist.set_visible(orig_vis)
-                    fig.canvas.draw()
+                    try:
+                        for artist, orig_vis in saved_vis:
+                            artist.set_visible(orig_vis)
+                        fig.canvas.draw()
+                    finally:
+                        if saved_layout is not None:
+                            fig.set_layout_engine(saved_layout)
 
             for ax in visible_non_cbar_axes:
                 is_dp, n_tot, n_fin, reason = _inspect_axis_data_content(
