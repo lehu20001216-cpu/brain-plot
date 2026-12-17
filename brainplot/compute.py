@@ -16,6 +16,9 @@ last-mile computations with provenance tracking:
   and shortest-first segment merging (:func:`backfit_microstates`,
   :func:`order_subject_sequences`, :func:`compare_microstate_approaches`)
 * Time-frequency baseline normalization (:func:`apply_tfr_baseline`)
+* ERP baseline correction, difference waves, and window amplitude extraction
+  (:func:`apply_erp_baseline`, :func:`compute_difference_wave`,
+  :func:`extract_window_amplitude`)
 * Pre-plot statistical testing & group summary stats
   (:func:`compute_paired_or_onesample_stats`, :func:`compute_summary_stats`)
 """
@@ -1219,15 +1222,478 @@ def compute_summary_stats(
     raise ValueError(f"Unsupported summary stats kind {kind!r}; expected 'paired' or 'scatter'.")
 
 
+# ---------------------------------------------------------------------------
+# 4. Last-Mile ERP & Assembly Compute Helpers
+# ---------------------------------------------------------------------------
+
+
+def _normalize_axis(axis: int, ndim: int) -> int:
+    """Validate and normalize an integer axis index for an ``ndim``-D array."""
+    if isinstance(axis, bool) or not isinstance(axis, (int, np.integer)):
+        raise ValueError(f"axis must be an integer; got {axis!r}.")
+    norm = int(axis)
+    if norm < 0:
+        norm += ndim
+    if norm < 0 or norm >= ndim:
+        raise ValueError(f"axis {axis} is out of bounds for array of dimension {ndim}.")
+    return norm
+
+
+def _validate_time_axis(times: Any, expected_len: int, *, name: str = "times") -> np.ndarray:
+    """Validate a 1-D finite time vector matching ``expected_len``."""
+    if times is None:
+        raise ValueError(f"{name} is required and must be a 1-D finite array.")
+    t_arr = np.asarray(times, dtype=float)
+    if t_arr.ndim != 1 or t_arr.size == 0:
+        raise ValueError(f"{name} must be a non-empty 1-D array; got shape {t_arr.shape}.")
+    if not np.all(np.isfinite(t_arr)):
+        raise ValueError(f"{name} must contain only finite values (no NaN/Inf).")
+    if t_arr.size != expected_len:
+        raise ValueError(f"{name} length ({t_arr.size}) must match data time axis ({expected_len}).")
+    return t_arr
+
+
+def _resolve_time_mask(
+    t_arr: np.ndarray,
+    interval: Any,
+    *,
+    allow_none: bool,
+    name: str,
+) -> tuple[np.ndarray, float, float]:
+    """Validate a ``(tmin, tmax)`` interval and return ``(sample_mask, lo, hi)``."""
+    if (
+        interval is None
+        or isinstance(interval, (str, bytes))
+        or not isinstance(interval, Sequence)
+        or len(interval) != 2
+    ):
+        raise ValueError(f"{name} must be a 2-tuple (tmin, tmax); got {interval!r}.")
+    tmin, tmax = interval[0], interval[1]
+    if tmin is None:
+        if not allow_none:
+            raise ValueError(f"{name} bounds must be finite numbers (tmin is None).")
+        lo = float(np.min(t_arr))
+    else:
+        lo = float(tmin)
+        if not np.isfinite(lo):
+            raise ValueError(f"{name} lower bound must be finite; got {tmin!r}.")
+
+    if tmax is None:
+        if not allow_none:
+            raise ValueError(f"{name} bounds must be finite numbers (tmax is None).")
+        hi = float(np.max(t_arr))
+    else:
+        hi = float(tmax)
+        if not np.isfinite(hi):
+            raise ValueError(f"{name} upper bound must be finite; got {tmax!r}.")
+
+    if lo > hi:
+        raise ValueError(f"{name} requires tmin <= tmax; got ({lo}, {hi}).")
+
+    mask = (t_arr >= lo - 1e-12) & (t_arr <= hi + 1e-12)
+    if not np.any(mask):
+        raise ValueError(f"{name} ({lo}, {hi}) contains no samples within times [{t_arr.min()}, {t_arr.max()}].")
+    return mask, lo, hi
+
+
+def _trapezoid(y: np.ndarray, x: np.ndarray, axis: int = -1) -> np.ndarray:
+    """NumPy 1.23+ / 2.x compatible trapezoidal integration along ``axis``."""
+    fn = getattr(np, "trapezoid", None)
+    if fn is not None:
+        return fn(y, x=x, axis=axis)
+    return np.trapz(y, x=x, axis=axis)
+
+
+def apply_erp_baseline(
+    data: Any,
+    times: np.ndarray | Sequence[float] | None = None,
+    baseline: tuple[float | None, float | None] = (-0.2, 0.0),
+    *,
+    mode: str = "mean",
+    axis: int = -1,
+) -> Any:
+    """Apply baseline correction to an ERP array or MNE ``Evoked`` / ``Epochs`` object.
+
+    Pure, deterministic helper that never mutates the caller's input and preserves
+    physical units (for ``mode='mean'``).
+
+    Parameters
+    ----------
+    data : mne.Evoked | mne.BaseEpochs | array-like
+        1-D, 2-D, or N-D NumPy array, or an MNE ``Evoked`` / ``Epochs`` instance.
+    times : array-like | None, optional
+        1-D time vector in seconds matching ``data`` along ``axis``. Optional for
+        MNE ``Evoked`` / ``Epochs`` (defaults to ``data.times``); required for arrays.
+    baseline : tuple[float | None, float | None], default (-0.2, 0.0)
+        Baseline interval ``(tmin, tmax)`` in seconds. ``None`` denotes an open
+        start or end (matching MNE convention).
+    mode : {'mean', 'zscore', 'percent'}, default 'mean'
+        - ``'mean'``: subtract baseline mean (``x - mean``).
+        - ``'zscore'``: ``(x - mean) / std`` (raises ``ValueError`` on zero std).
+        - ``'percent'``: ``(x - mean) / mean * 100`` (raises ``ValueError`` on zero mean).
+    axis : int, default -1
+        Time axis along which baseline correction is applied. For MNE objects,
+        this must refer to the last axis.
+
+    Returns
+    -------
+    mne.Evoked | mne.BaseEpochs | np.ndarray
+        Baseline-corrected copy of the input data.
+    """
+    mode_key = str(mode).strip().lower()
+    if mode_key not in ("mean", "zscore", "percent"):
+        raise ValueError(f"Unsupported baseline mode {mode!r}; expected 'mean', 'zscore', or 'percent'.")
+
+    is_evoked = _is_mne_evoked(data)
+    is_epochs = _is_mne_epochs(data)
+
+    if is_evoked or is_epochs:
+        inst = data.copy()
+        if is_epochs:
+            inst.load_data()
+            arr = np.asarray(inst._data, dtype=float)
+        else:
+            arr = np.asarray(inst.data, dtype=float)
+
+        norm_axis = _normalize_axis(axis, arr.ndim)
+        if norm_axis != arr.ndim - 1:
+            raise ValueError(
+                f"For MNE Evoked/Epochs, axis must refer to the time axis (-1 or {arr.ndim - 1}); got {axis}."
+            )
+
+        inst_times = np.asarray(inst.times, dtype=float)
+        if times is None:
+            t_arr = _validate_time_axis(inst_times, arr.shape[norm_axis], name="times")
+        else:
+            t_arr = _validate_time_axis(times, arr.shape[norm_axis], name="times")
+            if not np.allclose(t_arr, inst_times, rtol=1e-5, atol=1e-8):
+                raise ValueError("Provided times do not match the MNE object's time grid.")
+
+        corrected = apply_erp_baseline(arr, t_arr, baseline=baseline, mode=mode_key, axis=norm_axis)
+        if is_evoked:
+            inst.data = corrected
+        else:
+            inst._data = corrected
+        return inst
+
+    arr = np.asarray(data, dtype=float)
+    if arr.ndim < 1:
+        raise ValueError(f"apply_erp_baseline expects at least 1-D data; got shape {arr.shape}.")
+
+    norm_axis = _normalize_axis(axis, arr.ndim)
+    t_arr = _validate_time_axis(times, arr.shape[norm_axis], name="times")
+    mask, _, _ = _resolve_time_mask(t_arr, baseline, allow_none=True, name="baseline")
+
+    bl_idx = np.flatnonzero(mask)
+    bl_slice = np.take(arr, bl_idx, axis=norm_axis)
+
+    if np.any(np.isinf(bl_slice)):
+        raise ValueError("Baseline window contains non-finite Inf values.")
+    if np.any(np.all(np.isnan(bl_slice), axis=norm_axis)):
+        raise ValueError("Baseline window contains only NaN values for at least one slice.")
+
+    b_mean = np.nanmean(bl_slice, axis=norm_axis, keepdims=True)
+
+    if mode_key == "mean":
+        return arr - b_mean
+    if mode_key == "zscore":
+        b_std = np.nanstd(bl_slice, axis=norm_axis, keepdims=True)
+        if np.any(~np.isfinite(b_std)) or np.any(b_std <= np.finfo(float).tiny):
+            raise ValueError("Baseline standard deviation is zero; cannot compute 'zscore' baseline.")
+        return (arr - b_mean) / b_std
+
+    # mode_key == "percent"
+    if np.any(~np.isfinite(b_mean)) or np.any(np.abs(b_mean) <= np.finfo(float).tiny):
+        raise ValueError("Baseline mean is zero; cannot compute 'percent' baseline.")
+    return (arr - b_mean) / b_mean * 100.0
+
+
+def compute_difference_wave(
+    cond_a: Any,
+    cond_b: Any,
+    *,
+    times: np.ndarray | Sequence[float] | None = None,
+    times_b: np.ndarray | Sequence[float] | None = None,
+    rtol: float = 1e-5,
+    atol: float = 1e-8,
+) -> Any:
+    """Compute ``cond_a - cond_b`` with strict shape, channel, and time-grid validation.
+
+    Supports 1-D, 2-D (e.g. ``(n_subjects, n_times)`` or ``(n_ch, n_times)``),
+    and N-D NumPy arrays as well as MNE ``Evoked`` objects. Never mutates inputs
+    and never silently broadcasts incompatible shapes or misaligned time axes.
+
+    Parameters
+    ----------
+    cond_a : mne.Evoked | array-like
+        First condition (minuend).
+    cond_b : mne.Evoked | array-like
+        Second condition (subtrahend). Must match ``cond_a`` in type, shape,
+        and (for ``Evoked``) channel names/order and time grid.
+    times : array-like | None, optional
+        Optional 1-D time vector in seconds for ``cond_a``.
+    times_b : array-like | None, optional
+        Optional 1-D time vector in seconds for ``cond_b``; compared against
+        ``times`` using ``rtol`` and ``atol``.
+    rtol : float, default 1e-5
+        Relative tolerance for time-grid equality checks.
+    atol : float, default 1e-8
+        Absolute tolerance for time-grid equality checks.
+
+    Returns
+    -------
+    mne.Evoked | np.ndarray
+        Difference wave ``cond_a - cond_b`` in the same type and physical units.
+    """
+    a_is_ev = _is_mne_evoked(cond_a)
+    b_is_ev = _is_mne_evoked(cond_b)
+    if a_is_ev != b_is_ev:
+        raise ValueError(
+            "cond_a and cond_b must both be MNE Evoked objects or both be array-like; "
+            f"got {type(cond_a).__name__} and {type(cond_b).__name__}."
+        )
+
+    if a_is_ev and b_is_ev:
+        ch_a = list(cond_a.ch_names)
+        ch_b = list(cond_b.ch_names)
+        if ch_a != ch_b:
+            raise ValueError(f"Channel names/order mismatch between cond_a {ch_a} and cond_b {ch_b}.")
+        data_a = np.asarray(cond_a.data, dtype=float)
+        data_b = np.asarray(cond_b.data, dtype=float)
+        if data_a.shape != data_b.shape:
+            raise ValueError(f"cond_a data shape {data_a.shape} and cond_b data shape {data_b.shape} must match.")
+
+        ta = _validate_time_axis(cond_a.times, data_a.shape[-1], name="cond_a.times")
+        tb = _validate_time_axis(cond_b.times, data_b.shape[-1], name="cond_b.times")
+        if times is not None:
+            t_in = _validate_time_axis(times, data_a.shape[-1], name="times")
+            if not np.allclose(t_in, ta, rtol=rtol, atol=atol):
+                raise ValueError("Provided times do not match cond_a.times.")
+        if times_b is not None:
+            tb_in = _validate_time_axis(times_b, data_b.shape[-1], name="times_b")
+            if not np.allclose(tb_in, tb, rtol=rtol, atol=atol):
+                raise ValueError("Provided times_b do not match cond_b.times.")
+        if not np.allclose(ta, tb, rtol=rtol, atol=atol):
+            raise ValueError("Time grids of cond_a and cond_b do not match.")
+
+        diff_ev = cond_a.copy()
+        diff_ev.data = data_a - data_b
+        ca_comment = str(getattr(cond_a, "comment", "") or "").strip()
+        cb_comment = str(getattr(cond_b, "comment", "") or "").strip()
+        if ca_comment and cb_comment:
+            diff_ev.comment = f"{ca_comment} - {cb_comment}"
+        else:
+            diff_ev.comment = "difference"
+        return diff_ev
+
+    a = np.asarray(cond_a, dtype=float)
+    b = np.asarray(cond_b, dtype=float)
+    if a.ndim < 1 or b.ndim < 1:
+        raise ValueError(f"compute_difference_wave expects at least 1-D arrays; got {a.shape} and {b.shape}.")
+    if a.shape != b.shape:
+        raise ValueError(f"cond_a shape {a.shape} and cond_b shape {b.shape} must match exactly (no broadcasting).")
+
+    ta_arr: np.ndarray | None = None
+    if times is not None:
+        ta_arr = _validate_time_axis(times, a.shape[-1], name="times")
+    if times_b is not None:
+        tb_arr = _validate_time_axis(times_b, b.shape[-1], name="times_b")
+        if ta_arr is None:
+            raise ValueError("times must be provided whenever times_b is specified.")
+        if not np.allclose(ta_arr, tb_arr, rtol=rtol, atol=atol):
+            raise ValueError("Time grids times and times_b do not match.")
+
+    return a - b
+
+
+def _extract_window_ndarray(
+    arr: np.ndarray,
+    t_arr: np.ndarray,
+    mask: np.ndarray,
+    *,
+    method_key: str,
+    norm_axis: int,
+) -> np.ndarray | float:
+    """Compute scalar window amplitude along ``norm_axis`` for a validated ndarray."""
+    win_idx = np.flatnonzero(mask)
+    sub = np.take(arr, win_idx, axis=norm_axis)
+    t_sub = t_arr[win_idx]
+
+    if np.any(np.all(np.isnan(sub), axis=norm_axis)):
+        raise ValueError("Window contains only NaN values for at least one slice.")
+
+    if method_key == "mean":
+        res = np.nanmean(sub, axis=norm_axis)
+    elif method_key == "peak_pos":
+        res = np.nanmax(sub, axis=norm_axis)
+    elif method_key == "peak_neg":
+        res = np.nanmin(sub, axis=norm_axis)
+    elif method_key == "peak_abs":
+        sub_last = np.moveaxis(sub, norm_axis, -1)
+        abs_sub = np.abs(sub_last)
+        safe_abs = np.where(np.isnan(abs_sub), -np.inf, abs_sub)
+        peak_idx = np.argmax(safe_abs, axis=-1)
+        res = np.take_along_axis(sub_last, peak_idx[..., None], axis=-1)[..., 0]
+    else:  # method_key == "auc"
+        if not np.any(np.isnan(sub)):
+            res = _trapezoid(sub, x=t_sub, axis=norm_axis)
+        else:
+            sub_last = np.moveaxis(sub, norm_axis, -1)
+            out_shape = sub_last.shape[:-1]
+            flat = sub_last.reshape(-1, sub_last.shape[-1])
+            vals = np.empty(flat.shape[0], dtype=float)
+            for i in range(flat.shape[0]):
+                row = flat[i]
+                ok = np.isfinite(row)
+                vals[i] = float(_trapezoid(row[ok], x=t_sub[ok])) if np.any(ok) else np.nan
+            res = vals.reshape(out_shape) if out_shape else vals[0]
+
+    if np.ndim(res) == 0:
+        return np.float64(res)
+    return np.asarray(res, dtype=float)
+
+
+def extract_window_amplitude(
+    data: Any,
+    times: np.ndarray | Sequence[float] | None,
+    window: tuple[float, float],
+    *,
+    method: str = "mean",
+    axis: int = -1,
+    labels: Sequence[str] | None = None,
+    ch_names: Sequence[str] | None = None,
+) -> Any:
+    """Extract scalar window amplitudes over ``window=(tmin, tmax)`` in seconds.
+
+    Designed for downstream bar, violin, raincloud, and summary plots. Works
+    with 1-D/2-D/N-D NumPy arrays, MNE ``Evoked`` objects, and mappings of
+    ``{condition: array_or_evoked}``.
+
+    Parameters
+    ----------
+    data : mne.Evoked | Mapping[str, Any] | array-like
+        Input waveform(s), MNE ``Evoked``, or dict of ``{condition: array_or_evoked}``.
+    times : array-like | None
+        1-D time vector in seconds. May be ``None`` when ``data`` is an MNE
+        ``Evoked`` (or dict of ``Evoked`` objects), in which case ``evoked.times``
+        is used.
+    window : tuple[float, float]
+        Measurement window ``(tmin, tmax)`` in seconds with ``tmin <= tmax``.
+    method : {'mean', 'peak_pos', 'peak_neg', 'peak_abs', 'auc'}, default 'mean'
+        - ``'mean'``: mean amplitude within the window.
+        - ``'peak_pos'``: maximum value within the window.
+        - ``'peak_neg'``: minimum value within the window.
+        - ``'peak_abs'``: signed value at ``argmax(|x|)`` within the window.
+        - ``'auc'``: trapezoidal integral over seconds (units: amplitude * s).
+    axis : int, default -1
+        Time axis for NumPy array inputs (must refer to the last axis for ``Evoked``).
+    labels : sequence of str | None, optional
+        Optional labels for axis 0 of the extracted result; when provided, returns
+        a ``dict[str, float | np.ndarray]`` keyed by ``labels``.
+    ch_names : sequence of str | None, optional
+        For MNE ``Evoked``, selects and orders the specified channels before
+        extraction. For NumPy arrays (when ``labels`` is None), labels axis 0
+        and returns a ``dict`` keyed by ``ch_names``.
+
+    Returns
+    -------
+    np.float64 | np.ndarray | dict[str, Any]
+        Extracted window amplitude(s) as a numeric scalar/array, or a structured
+        dictionary when ``data`` is a mapping or ``labels`` (or array ``ch_names``)
+        is supplied.
+    """
+    method_key = str(method).strip().lower()
+    if method_key not in ("mean", "peak_pos", "peak_neg", "peak_abs", "auc"):
+        raise ValueError(
+            f"Unsupported extraction method {method!r}; expected 'mean', 'peak_pos', 'peak_neg', 'peak_abs', or 'auc'."
+        )
+
+    if labels is not None and isinstance(labels, (str, bytes)):
+        raise ValueError("labels must be a sequence of strings, not a single string.")
+    if ch_names is not None and isinstance(ch_names, (str, bytes)):
+        raise ValueError("ch_names must be a sequence of strings, not a single string.")
+
+    if isinstance(data, Mapping):
+        if len(data) == 0:
+            raise ValueError("data mapping must not be empty.")
+        return {
+            str(cond): extract_window_amplitude(
+                item,
+                times,
+                window,
+                method=method_key,
+                axis=axis,
+                labels=labels,
+                ch_names=ch_names,
+            )
+            for cond, item in data.items()
+        }
+
+    if _is_mne_evoked(data):
+        arr = np.asarray(data.data, dtype=float)
+        norm_axis = _normalize_axis(axis, arr.ndim)
+        if norm_axis != arr.ndim - 1:
+            raise ValueError(f"For MNE Evoked, axis must refer to the time axis (-1 or {arr.ndim - 1}); got {axis}.")
+        ev_times = np.asarray(data.times, dtype=float)
+        if times is None:
+            t_arr = _validate_time_axis(ev_times, arr.shape[-1], name="times")
+        else:
+            t_arr = _validate_time_axis(times, arr.shape[-1], name="times")
+            if not np.allclose(t_arr, ev_times, rtol=1e-5, atol=1e-8):
+                raise ValueError("Provided times do not match the MNE Evoked time grid.")
+
+        if ch_names is not None:
+            ch_list = [str(c) for c in ch_names]
+            if len(ch_list) == 0:
+                raise ValueError("ch_names must not be empty.")
+            ev_ch_map = {name: i for i, name in enumerate(data.ch_names)}
+            missing = [c for c in ch_list if c not in ev_ch_map]
+            if missing:
+                raise ValueError(f"Requested ch_names not found in Evoked: {missing}.")
+            picks = [ev_ch_map[c] for c in ch_list]
+            arr = arr[picks, :]
+
+        mask, _, _ = _resolve_time_mask(t_arr, window, allow_none=False, name="window")
+        out = _extract_window_ndarray(arr, t_arr, mask, method_key=method_key, norm_axis=norm_axis)
+
+        if labels is not None:
+            lbl_list = [str(lbl) for lbl in labels]
+            if np.ndim(out) < 1 or len(lbl_list) != out.shape[0]:
+                raise ValueError(f"labels length ({len(lbl_list)}) must match extracted axis-0 size ({np.shape(out)}).")
+            return {lbl: float(val) for lbl, val in zip(lbl_list, out)}
+        return out
+
+    arr = np.asarray(data, dtype=float)
+    if arr.ndim < 1:
+        raise ValueError(f"extract_window_amplitude expects at least 1-D data; got shape {arr.shape}.")
+
+    norm_axis = _normalize_axis(axis, arr.ndim)
+    t_arr = _validate_time_axis(times, arr.shape[norm_axis], name="times")
+    mask, _, _ = _resolve_time_mask(t_arr, window, allow_none=False, name="window")
+    out = _extract_window_ndarray(arr, t_arr, mask, method_key=method_key, norm_axis=norm_axis)
+
+    key_seq = labels if labels is not None else ch_names
+    if key_seq is not None:
+        key_name = "labels" if labels is not None else "ch_names"
+        keys = [str(k) for k in key_seq]
+        if np.ndim(out) < 1 or len(keys) != out.shape[0]:
+            raise ValueError(f"{key_name} length ({len(keys)}) must match extracted axis-0 size ({np.shape(out)}).")
+        return {k: (float(out[i]) if out.ndim == 1 else out[i]) for i, k in enumerate(keys)}
+    return out
+
+
 __all__ = [
     "align_templates",
+    "apply_erp_baseline",
     "apply_tfr_baseline",
     "backfit_microstates",
     "compare_microstate_approaches",
+    "compute_difference_wave",
     "compute_gfp",
     "compute_paired_or_onesample_stats",
     "compute_summary_stats",
     "ensure_average_ref",
     "extract_gfp_peaks",
+    "extract_window_amplitude",
     "order_subject_sequences",
 ]
