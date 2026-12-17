@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""pre-commit: run Ruff, Skill contract checks, and mapped module tests on staged snapshot; block control characters in staged *.md."""
+"""pre-commit: run Ruff, Skill contract checks, and rule-routed module tests on staged snapshot; block control characters in staged *.md."""
+
+from __future__ import annotations
 
 import ast
 import os
@@ -12,115 +14,126 @@ import tempfile
 
 CTRL = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
-EXPLICIT_TEST_MAP = {
-    "brainplot/_safe_query.py": "tests/test_security.py",
-    "brainplot/_qa.py": "tests/test_tokens_grammar_qa_provenance.py",
-    "brainplot/_tokens.py": "tests/test_tokens_grammar_qa_provenance.py",
-    "brainplot/_provenance.py": "tests/test_tokens_grammar_qa_provenance.py",
-    "brainplot/_preset_style.py": "tests/test_publication_presets_upgrade.py",
-    "brainplot/_style.py": "tests/test_publication_presets_upgrade.py",
-    "brainplot/_spec/compose.py": "tests/test_universal.py",
-    "brainplot/_spec/erp.py": "tests/test_erp_plot.py",
-    "brainplot/_spec/erp_image.py": "tests/test_erp_image.py",
-    "brainplot/_spec/tfr.py": "tests/test_tfr.py",
-    "brainplot/_spec/microstate.py": "tests/test_microstate.py",
-    "brainplot/_spec/cluster.py": "tests/test_cluster.py",
-    "brainplot/_spec/source.py": "tests/test_source.py",
-    "brainplot/_spec/behavior.py": "tests/test_behavior.py",
-    "brainplot/_spec/grammar.py": "tests/test_v3_universal.py",
-    "brainplot/_spec/neuro_map.py": "tests/test_v3_universal.py",
-    "brainplot/_spec/stats.py": "tests/test_universal.py",
-    "brainplot/_spec/conn.py": "tests/test_universal.py",
-    "brainplot/_spec/psd.py": "tests/test_spec_panels_upgrade.py",
-    "brainplot/_spec/mvpa.py": "tests/test_spec_panels_upgrade.py",
-    "brainplot/_spec/distribution.py": "tests/test_spec_panels_upgrade.py",
-    "brainplot/_spec/sequence.py": "tests/test_spec_panels_upgrade.py",
-    "brainplot/_spec/topo_uncertainty.py": "tests/test_topo_uncertainty.py",
-    "brainplot/_readers/besa_run.py": "tests/test_besa.py",
-    "brainplot/_readers/tabular.py": "tests/test_universal.py",
-    "brainplot/ingest.py": "tests/test_universal_ingestion.py",
-    "brainplot/compute.py": "tests/test_compute_to_plot_pipeline.py",
-    "brainplot/ppt.py": "tests/test_plugin_registry_and_ppt.py",
-    "brainplot/plugins.py": "tests/test_plugin_registry_and_ppt.py",
-    "scripts/build_blind_review_bundle.py": "tests/test_blind_review_governance.py",
-    "scripts/sync_skill_docs.py": "tests/test_skill_contract_and_plugins.py",
-    "scripts/check_skill_library_contract.py": "tests/test_skill_contract_and_plugins.py",
+EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
+    ".githooks/pre-commit": ("tests/test_skill_contract_and_plugins.py",),
+    "SKILL.md": ("tests/test_skill_contract_and_plugins.py",),
+    "brain-plot/SKILL.md": ("tests/test_skill_contract_and_plugins.py",),
+    "scripts/sync_skill_docs.py": ("tests/test_skill_contract_and_plugins.py",),
+    "scripts/check_skill_library_contract.py": ("tests/test_skill_contract_and_plugins.py",),
+    "scripts/build_blind_review_bundle.py": ("tests/test_blind_review_governance.py",),
+    "brainplot/__init__.py": ("tests/test_lazy_imports_and_cli.py", "tests/test_brainplot_api.py"),
+    "brainplot/_safe_query.py": ("tests/test_security.py",),
+    "brainplot/_qa.py": ("tests/test_tokens_grammar_qa_provenance.py", "tests/test_tiered_qa_and_display.py"),
+    "brainplot/_display.py": ("tests/test_tiered_qa_and_display.py",),
+    "brainplot/_export.py": ("tests/test_headless_side_effects.py",),
+    "brainplot/_worker.py": ("tests/test_lazy_imports_and_cli.py", "tests/test_headless_side_effects.py"),
+    "brainplot/cli.py": ("tests/test_lazy_imports_and_cli.py", "tests/test_cli_inspect_and_env.py"),
+    "brainplot/_tokens.py": ("tests/test_tokens_grammar_qa_provenance.py",),
+    "brainplot/_provenance.py": ("tests/test_tokens_grammar_qa_provenance.py",),
+    "brainplot/_preset_style.py": (
+        "tests/test_publication_presets_upgrade.py",
+        "tests/test_local_style_box_and_ppt.py",
+    ),
+    "brainplot/_style.py": (
+        "tests/test_publication_presets_upgrade.py",
+        "tests/test_local_style_box_and_ppt.py",
+    ),
+    "brainplot/mosaic.py": ("tests/test_canvas_blocks_and_mosaic.py",),
+    "brainplot/_spec/compose.py": ("tests/test_universal.py", "tests/test_canvas_blocks_and_mosaic.py"),
+    "brainplot/_spec/erp.py": ("tests/test_erp_plot.py",),
+    "brainplot/_spec/erp_image.py": ("tests/test_erp_image.py",),
+    "brainplot/_spec/tfr.py": ("tests/test_tfr.py",),
+    "brainplot/_spec/microstate.py": ("tests/test_microstate.py",),
+    "brainplot/_spec/cluster.py": ("tests/test_cluster.py",),
+    "brainplot/_spec/source.py": ("tests/test_source.py",),
+    "brainplot/_spec/behavior.py": ("tests/test_behavior.py",),
+    "brainplot/_spec/grammar.py": ("tests/test_v3_universal.py",),
+    "brainplot/_spec/neuro_map.py": ("tests/test_v3_universal.py",),
+    "brainplot/_spec/stats.py": ("tests/test_universal.py",),
+    "brainplot/_spec/conn.py": ("tests/test_universal.py",),
+    "brainplot/_spec/psd.py": ("tests/test_spec_panels_upgrade.py",),
+    "brainplot/_spec/mvpa.py": ("tests/test_spec_panels_upgrade.py",),
+    "brainplot/_spec/distribution.py": ("tests/test_spec_panels_upgrade.py",),
+    "brainplot/_spec/sequence.py": ("tests/test_spec_panels_upgrade.py",),
+    "brainplot/_spec/topo_uncertainty.py": ("tests/test_topo_uncertainty.py",),
+    "brainplot/_readers/besa_run.py": ("tests/test_besa.py",),
+    "brainplot/_readers/tabular.py": ("tests/test_universal.py",),
+    "brainplot/ingest.py": ("tests/test_universal_ingestion.py",),
+    "brainplot/compute.py": ("tests/test_compute_to_plot_pipeline.py", "tests/test_last_mile_compute.py"),
+    "brainplot/ppt.py": ("tests/test_plugin_registry_and_ppt.py", "tests/test_local_style_box_and_ppt.py"),
+    "brainplot/plugins.py": ("tests/test_plugin_registry_and_ppt.py", "tests/test_skill_contract_and_plugins.py"),
 }
 
+PATTERN_TEST_RULES: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...] = (
+    (re.compile(r"^brain-plot/references/[^/]+\.md$"), ("tests/test_skill_contract_and_plugins.py",)),
+    (re.compile(r"^brainplot/_readers/[^/]+\.py$"), ("tests/test_universal_ingestion.py",)),
+    (re.compile(r"^brainplot/_spec/[^/]+\.py$"), ("tests/test_universal.py",)),
+    (
+        re.compile(r"^brainplot/_render/[^/]+\.py$"),
+        ("tests/test_render_primitives_api.py", "tests/test_brainplot_api.py"),
+    ),
+    (re.compile(r"^brainplot/[^/]+\.py$"), ("tests/test_brainplot_api.py",)),
+)
 
-def git(*a):
-    return subprocess.run(["git", *a], capture_output=True, check=True).stdout
+_CONTRACT_EXACT_FILES: frozenset[str] = frozenset(
+    {
+        "SKILL.md",
+        "brain-plot/SKILL.md",
+        "scripts/check_skill_library_contract.py",
+        "scripts/sync_skill_docs.py",
+    }
+)
+_CONTRACT_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^brain-plot/references/[^/]+\.md$"),
+    re.compile(r"^brainplot/.+\.py$"),
+)
 
 
-root = git("rev-parse", "--show-toplevel").decode().strip()
-staged = [
-    f for f in git("diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z").decode("utf-8").split("\0") if f
-]
-fail = False
+def should_run_skill_contract(staged_files: list[str] | tuple[str, ...]) -> bool:
+    """Return True if staged files require running Skill-Library contract & doc sync checks."""
+    for raw in staged_files:
+        f = raw.replace("\\", "/")
+        if f in _CONTRACT_EXACT_FILES:
+            return True
+        if any(pat.match(f) for pat in _CONTRACT_PATTERNS):
+            return True
+    return False
 
-for f in staged:
-    if f.endswith(".md"):
-        for n, line in enumerate(git("show", ":" + f).split(b"\n"), 1):
-            if CTRL.search(line):
-                print(f"pre-commit: control character in {f}:{n}", file=sys.stderr)
-                fail = True
 
-snap = tempfile.TemporaryDirectory()  # checks and tests run on the staged snapshot, not the working tree
-git("checkout-index", "-a", "--prefix=" + snap.name + os.sep)
+def route_tests(staged_files: list[str] | tuple[str, ...]) -> list[str]:
+    """Return ordered, deduplicated test targets routed from ``staged_files``."""
+    tests_to_run: list[str] = []
+    for raw in staged_files:
+        f = raw.replace("\\", "/")
+        if f in EXPLICIT_TEST_MAP:
+            targets = EXPLICIT_TEST_MAP[f]
+            if isinstance(targets, str):
+                tests_to_run.append(targets)
+            else:
+                tests_to_run.extend(targets)
+            continue
+        for pattern, targets in PATTERN_TEST_RULES:
+            if pattern.match(f):
+                tests_to_run.extend(targets)
+                break
+    return list(dict.fromkeys(tests_to_run))
 
-staged_py = [f for f in staged if f.endswith(".py")]
-if staged_py:
-    ruff_bin = shutil.which("ruff")
-    if ruff_bin is None:
-        print(
-            "pre-commit: 'ruff' is not installed on PATH; install with `pip install -e '.[dev]'` or `pip install ruff`",
-            file=sys.stderr,
-        )
-        fail = True
-    else:
-        print(f"pre-commit: running ruff check on {len(staged_py)} staged Python file(s)")
-        if subprocess.run([ruff_bin, "check", *staged_py], cwd=snap.name).returncode:
-            print("pre-commit: ruff check failed", file=sys.stderr)
-            fail = True
-        print(f"pre-commit: running ruff format --check on {len(staged_py)} staged Python file(s)")
-        if subprocess.run([ruff_bin, "format", "--check", *staged_py], cwd=snap.name).returncode:
-            print("pre-commit: ruff format --check failed", file=sys.stderr)
-            fail = True
 
-print("pre-commit: verifying SKILL.md sync and Skill-Library contract")
-if subprocess.run([sys.executable, "scripts/sync_skill_docs.py", "--check"], cwd=snap.name).returncode:
-    print("pre-commit: sync_skill_docs.py --check failed", file=sys.stderr)
-    fail = True
-if subprocess.run([sys.executable, "scripts/check_skill_library_contract.py"], cwd=snap.name).returncode:
-    print("pre-commit: check_skill_library_contract.py failed", file=sys.stderr)
-    fail = True
-
-tests_to_run = []
-for f in staged:
-    if f in EXPLICIT_TEST_MAP:
-        targets = EXPLICIT_TEST_MAP[f]
+def all_routed_test_targets() -> set[str]:
+    """Return the union of all test targets declared in explicit and pattern routing rules."""
+    out: set[str] = set()
+    for targets in EXPLICIT_TEST_MAP.values():
         if isinstance(targets, str):
-            tests_to_run.append(targets)
+            out.add(targets)
         else:
-            tests_to_run.extend(targets)
-        continue
-    if re.match(r"^brainplot/_readers/[^/]+\.py$", f):
-        tests_to_run.append("tests/test_universal_ingestion.py")
-        continue
-    if re.match(r"^brainplot/_spec/[^/]+\.py$", f):
-        tests_to_run.append("tests/test_universal.py")
-        continue
-    if re.match(r"^brainplot/_render/[^/]+\.py$", f):
-        tests_to_run.extend(
-            [
-                "tests/test_render_primitives_api.py",
-                "tests/test_brainplot_api.py",
-            ]
-        )
-        continue
-    if re.match(r"^brainplot/[^/]+\.py$", f):
-        tests_to_run.append("tests/test_brainplot_api.py")
-        continue
+            out.update(targets)
+    for _, targets in PATTERN_TEST_RULES:
+        out.update(targets)
+    return out
+
+
+def git(*a: str) -> bytes:
+    return subprocess.run(["git", *a], capture_output=True, check=True).stdout
 
 
 def _has_pytest_targets(source: str) -> bool:
@@ -153,28 +166,87 @@ def test_command(snap_root: str, test: str, has_pytest: bool) -> list[str]:
     return [sys.executable, test]
 
 
-snap_env = os.environ.copy()
-existing_pythonpath = snap_env.get("PYTHONPATH", "")
-snap_env["PYTHONPATH"] = f"{snap.name}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else snap.name
+def get_staged_files(diff_filter: str = "ACMR") -> list[str]:
+    return [
+        f
+        for f in git("diff", "--cached", "--name-only", f"--diff-filter={diff_filter}", "-z")
+        .decode("utf-8")
+        .split("\0")
+        if f
+    ]
 
-scheduled_tests = list(dict.fromkeys(tests_to_run))
-demo_ready = True
-if "tests/test_brainplot_api.py" in scheduled_tests:
-    print("pre-commit: generating demo data in staged snapshot")
-    if subprocess.run([sys.executable, "examples/make_demo_data.py"], cwd=snap.name, env=snap_env).returncode:
-        print("pre-commit: examples/make_demo_data.py failed", file=sys.stderr)
-        fail = True
-        demo_ready = False
 
-has_pytest = subprocess.run([sys.executable, "-m", "pytest", "--version"], capture_output=True).returncode == 0
-for test in scheduled_tests:
-    if test == "tests/test_brainplot_api.py" and not demo_ready:
-        continue
-    print(f"pre-commit: running {test}")
-    cmd = test_command(snap.name, test, has_pytest)
-    if subprocess.run(cmd, cwd=snap.name, env=snap_env).returncode:
-        print(f"pre-commit: {test} failed", file=sys.stderr)
-        fail = True
+def main() -> int:
+    staged = get_staged_files("ACMR")
+    staged_all = get_staged_files("ACMRD")
+    fail = False
 
-snap.cleanup()
-sys.exit(1 if fail else 0)
+    for f in staged:
+        if f.endswith(".md"):
+            for n, line in enumerate(git("show", ":" + f).split(b"\n"), 1):
+                if CTRL.search(line):
+                    print(f"pre-commit: control character in {f}:{n}", file=sys.stderr)
+                    fail = True
+
+    snap = tempfile.TemporaryDirectory()  # checks and tests run on the staged snapshot, not the working tree
+    try:
+        git("checkout-index", "-a", "--prefix=" + snap.name + os.sep)
+
+        staged_py = [f for f in staged if f.endswith(".py")]
+        if staged_py:
+            ruff_bin = shutil.which("ruff")
+            if ruff_bin is None:
+                print(
+                    "pre-commit: 'ruff' is not installed on PATH; install with `pip install -e '.[dev]'` or `pip install ruff`",
+                    file=sys.stderr,
+                )
+                fail = True
+            else:
+                print(f"pre-commit: running ruff check on {len(staged_py)} staged Python file(s)")
+                if subprocess.run([ruff_bin, "check", *staged_py], cwd=snap.name).returncode:
+                    print("pre-commit: ruff check failed", file=sys.stderr)
+                    fail = True
+                print(f"pre-commit: running ruff format --check on {len(staged_py)} staged Python file(s)")
+                if subprocess.run([ruff_bin, "format", "--check", *staged_py], cwd=snap.name).returncode:
+                    print("pre-commit: ruff format --check failed", file=sys.stderr)
+                    fail = True
+
+        if should_run_skill_contract(staged_all):
+            print("pre-commit: verifying SKILL.md sync and Skill-Library contract")
+            if subprocess.run([sys.executable, "scripts/sync_skill_docs.py", "--check"], cwd=snap.name).returncode:
+                print("pre-commit: sync_skill_docs.py --check failed", file=sys.stderr)
+                fail = True
+            if subprocess.run([sys.executable, "scripts/check_skill_library_contract.py"], cwd=snap.name).returncode:
+                print("pre-commit: check_skill_library_contract.py failed", file=sys.stderr)
+                fail = True
+
+        scheduled_tests = route_tests(staged_all)
+        snap_env = os.environ.copy()
+        existing_pythonpath = snap_env.get("PYTHONPATH", "")
+        snap_env["PYTHONPATH"] = f"{snap.name}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else snap.name
+
+        demo_ready = True
+        if "tests/test_brainplot_api.py" in scheduled_tests:
+            print("pre-commit: generating demo data in staged snapshot")
+            if subprocess.run([sys.executable, "examples/make_demo_data.py"], cwd=snap.name, env=snap_env).returncode:
+                print("pre-commit: examples/make_demo_data.py failed", file=sys.stderr)
+                fail = True
+                demo_ready = False
+
+        has_pytest = subprocess.run([sys.executable, "-m", "pytest", "--version"], capture_output=True).returncode == 0
+        for test in scheduled_tests:
+            if test == "tests/test_brainplot_api.py" and not demo_ready:
+                continue
+            print(f"pre-commit: running {test}")
+            cmd = test_command(snap.name, test, has_pytest)
+            if subprocess.run(cmd, cwd=snap.name, env=snap_env).returncode:
+                print(f"pre-commit: {test} failed", file=sys.stderr)
+                fail = True
+    finally:
+        snap.cleanup()
+
+    return 1 if fail else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
