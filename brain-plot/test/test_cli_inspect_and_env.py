@@ -172,6 +172,40 @@ class TestUnifiedCliInspect:
         assert rc_compose == 0, cap_compose.err
         assert json.loads(cap_compose.out) == expected
 
+    def test_non_mne_and_empty_directories_use_universal_inspect(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from brainplot import cli as cli_mod
+
+        tabular_dir = tmp_path / "tabular_only"
+        tabular_dir.mkdir()
+        (tabular_dir / "erp_table.csv").write_text("time_ms,Fz\n0,1.2\n10,1.5\n", encoding="utf-8")
+        np.save(tabular_dir / "signal.npy", np.zeros((2, 10)))
+
+        empty_dir = tmp_path / "empty_dir"
+        empty_dir.mkdir()
+
+        for target in (tabular_dir, empty_dir):
+            expected = bp.inspect(target)
+            assert "legacy_inspect" in expected.get("details", {})
+
+            with patch.object(
+                cli_mod,
+                "_run_spec_operation",
+                side_effect=AssertionError("non-MNE directory must not route to _run_spec_operation"),
+            ) as mock_spec_op:
+                rc_cli = cli_main(["inspect", str(target)])
+                cap_cli = capsys.readouterr()
+                assert rc_cli == 0, cap_cli.err
+                assert json.loads(cap_cli.out) == expected
+
+                rc_erp = cli_main(["erp", "inspect", str(target)])
+                cap_erp = capsys.readouterr()
+                assert rc_erp == 0, cap_erp.err
+                assert json.loads(cap_erp.out) == expected
+
+                mock_spec_op.assert_not_called()
+
     def test_legacy_csv_and_npz_fallback_parity(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         csv_path = tmp_path / "erp_table.csv"
         csv_path.write_text("time_ms,condition,Fz,Pz\n0,Target,1.2,2.3\n10,Target,1.5,2.6\n", encoding="utf-8")
