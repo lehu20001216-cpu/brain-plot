@@ -82,10 +82,17 @@ def _benjamini_hochberg(pvals: np.ndarray) -> np.ndarray:
 
 def _is_zero_mean_across_channels(arr: np.ndarray, *, tol: float = 1e-12) -> bool:
     """Return True if ``arr`` (..., n_ch, n_times) already has zero channel mean."""
-    scale = float(np.max(np.abs(arr))) if arr.size else 0.0
+    if arr.size == 0:
+        return True
+    finite_t = np.all(np.isfinite(arr), axis=-2)
+    if not np.any(finite_t):
+        return False
+    valid_vals = np.broadcast_to(finite_t[..., None, :], arr.shape)
+    scale = float(np.max(np.abs(arr[valid_vals])))
     if scale == 0.0:
         return True
-    max_mean = float(np.max(np.abs(arr.mean(axis=-2))))
+    ch_mean = arr.mean(axis=-2)
+    max_mean = float(np.max(np.abs(ch_mean[finite_t])))
     return max_mean <= tol * scale
 
 
@@ -100,6 +107,10 @@ def ensure_average_ref(
 
     Supports ``mne.Evoked``, ``mne.BaseEpochs``, and 2-D ``(n_ch, n_times)`` or
     3-D ``(n_subj, n_ch, n_times)`` NumPy arrays without mutating the input.
+    For MNE objects, channels marked in ``info['bads']`` are excluded from both
+    the zero-mean check and the average reference calculation, and single-electrode
+    or other custom references (``info['custom_ref_applied']``) are not mistaken
+    for an average reference.
 
     Parameters
     ----------
@@ -124,23 +135,36 @@ def ensure_average_ref(
         import mne
 
         inst = data.copy()
-        eeg_picks = mne.pick_types(inst.info, eeg=True, exclude=[])
-        if len(eeg_picks) == 0:
-            eeg_picks = np.arange(len(inst.ch_names))
+        bads_list = list(inst.info.get("bads") or [])
+        bads_set = set(bads_list)
+        all_eeg_picks = mne.pick_types(inst.info, eeg=True, exclude=[])
+        if len(all_eeg_picks) > 0:
+            eeg_picks = mne.pick_types(inst.info, eeg=True, exclude="bads")
+            if len(eeg_picks) == 0:
+                raise ValueError("Cannot compute average reference: all EEG channels are marked in info['bads'].")
+        else:
+            eeg_picks = np.array([i for i, ch in enumerate(inst.ch_names) if ch not in bads_set], dtype=int)
+            if len(eeg_picks) == 0:
+                raise ValueError("Cannot compute average reference: all channels are marked in info['bads'].")
+
         if _is_mne_evoked(inst):
             eeg_view = inst.data[eeg_picks]
         else:
             inst.load_data()
             eeg_view = inst._data[:, eeg_picks, :]
 
-        has_custom_ref = bool(inst.info.get("custom_ref_applied"))
-        already_ref = has_custom_ref or _is_zero_mean_across_channels(eeg_view)
+        # Do NOT trust info['custom_ref_applied'] alone: single-electrode or mastoid
+        # custom references (e.g. set_eeg_reference(['Cz'])) also set custom_ref_applied=1.
+        already_ref = _is_zero_mean_across_channels(eeg_view)
+        step_params: dict[str, Any] = {"force": bool(force)}
+        if bads_list:
+            step_params["excluded_bads"] = bads_list
         if guard_double_process and not force and already_ref:
             steps.append(
                 {
                     "step": "average_ref",
                     "status": "skipped_already_applied",
-                    "params": {"force": bool(force)},
+                    "params": step_params,
                 }
             )
         else:
@@ -162,7 +186,7 @@ def ensure_average_ref(
                 {
                     "step": "average_ref",
                     "status": "applied",
-                    "params": {"force": bool(force)},
+                    "params": step_params,
                 }
             )
         prov = {"steps": steps}
@@ -377,11 +401,14 @@ def backfit_microstates(
     average_ref: bool = True,
     force_ref: bool = False,
 ) -> dict[str, Any]:
-    """Back-fit microstate templates onto ALL time points using Cartool smoothing.
+    """Back-fit microstate templates onto finite time points using Cartool smoothing.
 
-    Implements full-time-point Cartool backfitting with **no unassigned ``-1`` gaps**:
+    Implements full-time-point Cartool backfitting on all finite time points (with no
+    unassigned ``-1`` gaps among finite samples), while explicitly masking non-finite
+    (``NaN``/``Inf``) time points to ``-1`` (and running smoothing and short-segment
+    elimination independently per contiguous finite span):
 
-    1. Assign every time point ``t`` to the template with maximum spatial correlation
+    1. Assign every finite time point ``t`` to the template with maximum spatial correlation
        (``|r|`` if polarity-insensitive, signed ``r`` if polarity-sensitive).
     2. Apply Besag / Pascual-Marqui (1995) iterative window smoothing with half-window
        ``smooth_window`` and smoothness factor ``smooth_lambda``.
@@ -413,7 +440,8 @@ def backfit_microstates(
     Returns
     -------
     dict[str, Any]
-        Dictionary containing ``labels`` (all in ``0..K-1``), ``correlations``,
+        Dictionary containing ``labels`` (in ``0..K-1`` for finite time points,
+        ``-1`` for non-finite ``NaN``/``Inf`` time points), ``correlations``,
         ``gfp``, ``gev``, ``gev_per_state``, ``coverage``, ``mean_duration_ms``,
         ``occurrence_per_s``, and ``provenance``.
     """
@@ -423,6 +451,8 @@ def backfit_microstates(
     tpls = np.asarray(templates, dtype=float)
     if tpls.ndim != 2 or tpls.shape[1] != eeg_raw.shape[0]:
         raise ValueError(f"templates shape {tpls.shape} incompatible with data channels {eeg_raw.shape[0]}.")
+    if not np.all(np.isfinite(tpls)):
+        raise ValueError("templates must contain only finite values (no NaN/Inf).")
     if float(sfreq) <= 0:
         raise ValueError("sfreq must be positive.")
 
@@ -430,15 +460,42 @@ def backfit_microstates(
     n_t = eeg_raw.shape[1]
     prov_steps: list[dict[str, Any]] = []
 
+    valid_t = np.all(np.isfinite(eeg_raw), axis=0)
+    n_valid = int(np.count_nonzero(valid_t))
+    n_invalid = int(n_t - n_valid)
+
+    if n_valid == 0:
+        prov_steps.append(
+            {
+                "step": "nan_masking",
+                "status": "all_invalid",
+                "params": {"n_nan_timepoints": n_invalid, "n_valid_timepoints": 0},
+            }
+        )
+        return {
+            "labels": np.full(n_t, -1, dtype=int),
+            "correlations": np.full(n_t, np.nan, dtype=float),
+            "gfp": np.full(n_t, np.nan, dtype=float),
+            "gev": 0.0,
+            "gev_per_state": np.zeros(n_states, dtype=float),
+            "coverage": np.zeros(n_states, dtype=float),
+            "mean_duration_ms": np.zeros(n_states, dtype=float),
+            "occurrence_per_s": np.zeros(n_states, dtype=float),
+            "provenance": {"steps": prov_steps},
+        }
+
+    x_ref = np.full_like(eeg_raw, np.nan, dtype=float)
+    eeg_valid = eeg_raw[:, valid_t]
     if average_ref:
-        x_ref, ref_prov = ensure_average_ref(
-            eeg_raw,
+        x_valid_ref, ref_prov = ensure_average_ref(
+            eeg_valid,
             force=force_ref,
             return_provenance=True,
         )
+        x_ref[:, valid_t] = x_valid_ref
         prov_steps.extend(ref_prov["steps"])
     else:
-        x_ref = eeg_raw
+        x_ref[:, valid_t] = eeg_valid
         prov_steps.append(
             {
                 "step": "average_ref",
@@ -447,22 +504,44 @@ def backfit_microstates(
             }
         )
 
-    # Step 1: Full-time-point spatial correlation assignment
-    u = x_ref.T
-    u = u / np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-12)
+    if n_invalid > 0:
+        prov_steps.append(
+            {
+                "step": "nan_masking",
+                "status": "applied",
+                "params": {"n_nan_timepoints": n_invalid, "n_valid_timepoints": n_valid},
+            }
+        )
+
+    # Step 1: Spatial correlation assignment on finite timepoints (NaN timepoints stay -1)
+    u_valid = x_ref[:, valid_t].T
+    u_valid = u_valid / np.maximum(np.linalg.norm(u_valid, axis=1, keepdims=True), 1e-12)
     t_unit = _unit_average_ref(tpls)
 
-    raw_sim = u @ t_unit.T
-    sim = raw_sim if polarity_sensitive else np.abs(raw_sim)
-    raw_labels = sim.argmax(axis=1).astype(int)
+    raw_sim_valid = u_valid @ t_unit.T
+    sim_valid = raw_sim_valid if polarity_sensitive else np.abs(raw_sim_valid)
 
-    # Step 2: Cartool / Besag iterative window smoothing
-    smoothed_labels, n_smooth_iters = _cartool_window_smooth(
-        raw_labels,
-        sim,
-        smooth_window=smooth_window,
-        smooth_lambda=smooth_lambda,
-    )
+    sim = np.full((n_t, n_states), np.nan, dtype=float)
+    sim[valid_t] = sim_valid
+
+    raw_labels = np.full(n_t, -1, dtype=int)
+    raw_labels[valid_t] = sim_valid.argmax(axis=1).astype(int)
+
+    # Identify contiguous finite runs so smoothing & short-segment merging never bleed across NaN gaps
+    valid_spans = [(a, b) for a, b, is_ok in _label_runs(valid_t.astype(int)) if is_ok == 1]
+
+    # Step 2: Cartool / Besag iterative window smoothing (per contiguous finite span)
+    smoothed_labels = np.full(n_t, -1, dtype=int)
+    n_smooth_iters = 0
+    for a, b in valid_spans:
+        seg_smooth, seg_iters = _cartool_window_smooth(
+            raw_labels[a:b],
+            sim[a:b],
+            smooth_window=smooth_window,
+            smooth_lambda=smooth_lambda,
+        )
+        smoothed_labels[a:b] = seg_smooth
+        n_smooth_iters = max(n_smooth_iters, seg_iters)
     prov_steps.append(
         {
             "step": "cartool_window_smoothing",
@@ -475,9 +554,14 @@ def backfit_microstates(
         }
     )
 
-    # Step 3: Short-segment elimination (< min_ms)
+    # Step 3: Short-segment elimination (< min_ms) per contiguous finite span
     min_samples = max(1, int(round(float(min_ms) * float(sfreq) / 1000.0)))
-    labels, n_merged = _eliminate_short_segments(smoothed_labels, sim, min_samples)
+    labels = np.full(n_t, -1, dtype=int)
+    n_merged = 0
+    for a, b in valid_spans:
+        seg_labels, seg_merged = _eliminate_short_segments(smoothed_labels[a:b], sim[a:b], min_samples)
+        labels[a:b] = seg_labels
+        n_merged += int(seg_merged)
     prov_steps.append(
         {
             "step": "short_segment_elimination",
@@ -490,22 +574,25 @@ def backfit_microstates(
         }
     )
 
-    assigned_corr = sim[np.arange(n_t), labels]
+    assigned_corr = np.full(n_t, np.nan, dtype=float)
+    valid_idx = np.flatnonzero(valid_t)
+    assigned_corr[valid_idx] = sim[valid_idx, labels[valid_idx]]
 
-    gfp = np.std(x_ref, axis=0)
-    gfp2 = gfp**2
-    denom = float(np.sum(gfp2))
+    gfp = np.full(n_t, np.nan, dtype=float)
+    gfp[valid_t] = np.std(x_ref[:, valid_t], axis=0)
+    gfp2_valid = gfp[valid_t] ** 2
+    denom = float(np.sum(gfp2_valid))
     gev_per_state = np.zeros(n_states, dtype=float)
     if denom > 1e-18:
         for k_i in range(n_states):
-            m = labels == k_i
+            m = valid_t & (labels == k_i)
             if np.any(m):
-                gev_per_state[k_i] = float(np.sum(gfp2[m] * (assigned_corr[m] ** 2)) / denom)
+                gev_per_state[k_i] = float(np.sum((gfp[m] ** 2) * (assigned_corr[m] ** 2)) / denom)
     gev = float(np.clip(np.sum(gev_per_state), 0.0, 1.0))
 
-    coverage = np.array([float(np.mean(labels == k_i)) for k_i in range(n_states)], dtype=float)
+    coverage = np.array([float(np.sum(labels[valid_t] == k_i) / n_valid) for k_i in range(n_states)], dtype=float)
 
-    total_sec = max(n_t / float(sfreq), 1e-12)
+    valid_sec = max(n_valid / float(sfreq), 1e-12)
     mean_duration_ms = np.zeros(n_states, dtype=float)
     occurrence_per_s = np.zeros(n_states, dtype=float)
     all_runs = _label_runs(labels)
@@ -513,7 +600,7 @@ def backfit_microstates(
         k_runs = [b - a for a, b, s in all_runs if s == k_i]
         if k_runs:
             mean_duration_ms[k_i] = float(np.mean(k_runs) * 1000.0 / float(sfreq))
-            occurrence_per_s[k_i] = float(len(k_runs) / total_sec)
+            occurrence_per_s[k_i] = float(len(k_runs) / valid_sec)
 
     return {
         "labels": labels,
@@ -569,7 +656,8 @@ def order_subject_sequences(
         keys: list[tuple[int, int, float, int]] = []
         for s in range(n_subj):
             row = mat[s]
-            vals, counts = np.unique(row, return_counts=True)
+            valid_row = row[row >= 0]
+            vals, counts = np.unique(valid_row if valid_row.size else row, return_counts=True)
             dom_state = int(vals[int(np.argmax(counts))])
             hits = np.flatnonzero(row == dom_state)
             onset = int(hits[0]) if hits.size else n_t
@@ -784,11 +872,17 @@ def compare_microstate_approaches(
                 ]
             )
             ordered_seq, row_idx = order_subject_sequences(seq_rows, subject_order=order_key)
-            share_mat = np.zeros((k, n_t), dtype=float)
-            for k_i in range(k):
-                share_mat[k_i] = np.mean(ordered_seq == k_i, axis=0)
-            col_sum = np.maximum(share_mat.sum(axis=0, keepdims=True), 1e-12)
-            share_mat = share_mat / col_sum
+            if np.any(ordered_seq < 0):
+                share_mat = np.zeros((k + 1, n_t), dtype=float)
+                for k_i in range(k):
+                    share_mat[k_i] = np.mean(ordered_seq == k_i, axis=0)
+                share_mat[k] = np.mean(ordered_seq < 0, axis=0)
+            else:
+                share_mat = np.zeros((k, n_t), dtype=float)
+                for k_i in range(k):
+                    share_mat[k_i] = np.mean(ordered_seq == k_i, axis=0)
+                col_sum = np.maximum(share_mat.sum(axis=0, keepdims=True), 1e-12)
+                share_mat = share_mat / col_sum
             entry["subject_sequences"] = ordered_seq
             entry["subject_order_indices"] = row_idx
             entry["share"] = share_mat
@@ -992,16 +1086,19 @@ def apply_tfr_baseline(
         raise ValueError(f"baseline window ({lo}, {hi}) contains no samples.")
 
     b_mean = arr[..., mask].mean(axis=-1, keepdims=True)
-    scale = float(np.max(np.abs(arr))) if arr.size else 0.0
+    finite_vals = arr[np.isfinite(arr)]
+    scale = float(np.max(np.abs(finite_vals))) if finite_vals.size else 0.0
+    b_mean_max = float(np.max(np.abs(b_mean[np.isfinite(b_mean)]))) if np.any(np.isfinite(b_mean)) else 0.0
     already_bl = False
     if guard_double_process and not force:
         if mode_key in ("mean", "percent", "zscore"):
-            already_bl = scale == 0.0 or float(np.max(np.abs(b_mean))) <= 1e-12 * max(scale, 1.0)
+            already_bl = scale == 0.0 or b_mean_max <= 1e-12 * scale
         elif mode_key == "ratio":
             already_bl = float(np.max(np.abs(b_mean - 1.0))) <= 1e-12
         elif mode_key == "logratio":
-            # Raw power is strictly positive; negative values or near-zero baseline mean indicate prior logratio
-            already_bl = bool(np.any(arr <= 0.0)) or float(np.max(np.abs(b_mean))) <= 1e-12
+            # Raw power is strictly positive (and can be ~1e-13..1e-12 V^2 for EEG);
+            # compare baseline mean relative to array scale rather than an absolute 1e-12 floor.
+            already_bl = scale == 0.0 or bool(np.any(arr <= 0.0)) or b_mean_max <= 1e-12 * scale
 
     if already_bl:
         prov = {
@@ -1015,16 +1112,17 @@ def apply_tfr_baseline(
         }
         return (arr, prov) if return_provenance else arr
 
+    eps = float(np.finfo(float).tiny)
     if mode_key == "mean":
         out_arr = arr - b_mean
     elif mode_key == "ratio":
-        out_arr = arr / np.maximum(b_mean, 1e-30)
+        out_arr = arr / np.maximum(b_mean, eps)
     elif mode_key == "logratio":
-        out_arr = np.log10(np.maximum(arr, 1e-30) / np.maximum(b_mean, 1e-30))
+        out_arr = np.log10(np.maximum(arr, eps)) - np.log10(np.maximum(b_mean, eps))
     elif mode_key == "percent":
-        out_arr = (arr - b_mean) / np.maximum(b_mean, 1e-30)
+        out_arr = (arr - b_mean) / np.maximum(b_mean, eps)
     else:  # zscore
-        b_std = np.maximum(arr[..., mask].std(axis=-1, keepdims=True), 1e-30)
+        b_std = np.maximum(arr[..., mask].std(axis=-1, keepdims=True), eps)
         out_arr = (arr - b_mean) / b_std
 
     prov = {

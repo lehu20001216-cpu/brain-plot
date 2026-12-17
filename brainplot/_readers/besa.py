@@ -48,7 +48,7 @@ def read_elp(path: str | Path, *, coord_unit: str | None = None) -> tuple[Electr
     p = Path(path)
     if not p.is_file():
         raise IngestionValidationError(f"{p}: BESA .elp file not found.")
-    lines = [ln.strip() for ln in p.read_text(encoding="utf8", errors="replace").splitlines() if ln.strip()]
+    lines = [ln.strip() for ln in p.read_text(encoding="utf-8-sig", errors="replace").splitlines() if ln.strip()]
     names: list[str] = []
     spherical: dict[str, tuple[float, float]] = {}
     cartesian: list[list[float]] = []
@@ -167,7 +167,7 @@ def read_avr(
     p = Path(path)
     if not p.is_file():
         raise IngestionValidationError(f"{p}: BESA .avr file not found.")
-    lines = [ln for ln in p.read_text(encoding="utf8", errors="replace").splitlines() if ln.strip()]
+    lines = [ln for ln in p.read_text(encoding="utf-8-sig", errors="replace").splitlines() if ln.strip()]
     if len(lines) < 2:
         raise IngestionValidationError(f"{p}: BESA .avr file is truncated.")
 
@@ -271,7 +271,7 @@ def read_mul(
     p = Path(path)
     if not p.is_file():
         raise IngestionValidationError(f"{p}: BESA .mul file not found.")
-    lines = [ln for ln in p.read_text(encoding="utf8", errors="replace").splitlines() if ln.strip()]
+    lines = [ln for ln in p.read_text(encoding="utf-8-sig", errors="replace").splitlines() if ln.strip()]
     if len(lines) < 3:
         raise IngestionValidationError(f"{p}: BESA .mul file is truncated.")
 
@@ -362,7 +362,7 @@ def read_tfc(
     p = Path(path)
     if not p.is_file():
         raise IngestionValidationError(f"{p}: BESA .tfc file not found.")
-    lines = [ln for ln in p.read_text(encoding="utf8", errors="replace").splitlines() if ln.strip()]
+    lines = [ln for ln in p.read_text(encoding="utf-8-sig", errors="replace").splitlines() if ln.strip()]
     if len(lines) < 3:
         raise IngestionValidationError(f"{p}: BESA .tfc file is truncated.")
 
@@ -464,7 +464,7 @@ def _parse_besa_xml_block(txt: str, tag: str, path: Path) -> np.ndarray:
 
 
 def _read_besa_results_dat(path: Path) -> dict[str, np.ndarray]:
-    txt = path.read_text(encoding="utf8", errors="replace")
+    txt = path.read_text(encoding="utf-8-sig", errors="replace")
     t_map = _parse_besa_xml_block(txt, "TValues", path)
     ids = np.round(_parse_besa_xml_block(txt, "ClusterIDs", path)).astype(int)
     cluster_p = _parse_besa_xml_block(txt, "ClusterProbabilities", path)
@@ -485,7 +485,7 @@ def _read_besa_results_dat(path: Path) -> dict[str, np.ndarray]:
 
 
 def _read_besa_summary_csv(path: Path) -> dict[str, Any]:
-    lines = path.read_text(encoding="utf8", errors="replace").splitlines()
+    lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
     start = next((i for i, line in enumerate(lines) if line.split(";")[0].strip() == "Cluster ID"), None)
     if start is None:
         raise IngestionValidationError(f"{path}: no BESA cluster table ('Cluster ID;...') found.")

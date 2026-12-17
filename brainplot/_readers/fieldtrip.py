@@ -165,15 +165,43 @@ def _mat_str_list(val: Any, *, context: str, path: Path) -> list[str]:
     return validate_channel_names(names, context=context, path=path)
 
 
+def _as_real_float64(
+    val: Any,
+    name: str,
+    path: Path,
+    *,
+    allow_nan: bool = False,
+) -> np.ndarray:
+    """Validate that a FieldTrip array is real/finite before converting to float64."""
+    raw = np.asarray(val)
+    if raw.dtype.names and set(raw.dtype.names) >= {"real", "imag"}:
+        raw = raw["real"] + 1j * raw["imag"]
+    validate_finite(raw, name, path, allow_nan=allow_nan)
+    return raw.astype(np.float64, copy=False)
+
+
+_ALS_COORDSYS = frozenset({"ctf", "4d", "bti", "als"})
+
+
+def _normalize_ft_coordsys(pos_m: np.ndarray, coordsys: str) -> tuple[np.ndarray, str, str | None]:
+    """Rotate FieldTrip ALS/CTF/MEG coordinates (+X anterior, +Y left, +Z up) 90° to MNE head RAS (+X right, +Y anterior, +Z up)."""
+    key = coordsys.strip().lower()
+    if key in _ALS_COORDSYS:
+        rot = pos_m.copy()
+        rot[:, 0] = -pos_m[:, 1]
+        rot[:, 1] = pos_m[:, 0]
+        return rot, "head", f"coord_frame:{key}->head(rot_z_90)"
+    return pos_m, coordsys, None
+
+
 def _mat_1d_float(val: Any, name: str, path: Path) -> np.ndarray:
-    arr = np.asarray(val, dtype=np.float64)
+    arr = _as_real_float64(val, name, path)
     if arr.ndim == 0:
         arr = arr.reshape(1)
     elif arr.ndim > 1:
         arr = arr.squeeze()
         if arr.ndim != 1:
             raise IngestionValidationError(f"{path}: {name} must be 1-D, got shape {arr.shape}.")
-    validate_finite(arr, name, path)
     return arr
 
 
@@ -220,7 +248,7 @@ def _parse_elec_struct(
             f"{path}: FieldTrip sensor struct requires 'label' and one of 'elecpos'/'chanpos'/'pos'."
         )
     labels = _mat_str_list(_get_field(elec, "label"), context="FieldTrip elec.label", path=path)
-    pos = np.asarray(_get_field(elec, pos_key), dtype=np.float64)
+    pos = _as_real_float64(_get_field(elec, pos_key), f"FieldTrip {pos_key}", path)
     if len(labels) == 1 and pos.ndim == 1 and pos.shape[0] in (2, 3):
         pos = pos.reshape(1, -1)
     if pos.ndim != 2 or pos.shape[1] not in (2, 3):
@@ -228,12 +256,14 @@ def _parse_elec_struct(
             f"{path}: FieldTrip {pos_key} must have shape (n_channels, 2|3), got {tuple(pos.shape)}."
         )
     validate_channel_count(pos.shape[0], len(labels), f"FieldTrip {pos_key} vs label", path)
-    validate_finite(pos, f"FieldTrip {pos_key}", path)
 
     raw_unit = _mat_str(_get_field(elec, "unit", default_unit)) if _has_field(elec, "unit") else default_unit
     pos_m, tr = convert_coords_to_m(pos, raw_unit)
     transforms = [tr] if tr else []
-    coord_frame = _mat_str(_get_field(elec, "coordsys", "head")) if _has_field(elec, "coordsys") else "head"
+    raw_frame = _mat_str(_get_field(elec, "coordsys", "head")) if _has_field(elec, "coordsys") else "head"
+    pos_m, coord_frame, rot_tr = _normalize_ft_coordsys(pos_m, raw_frame)
+    if rot_tr:
+        transforms.append(rot_tr)
     radius_m = float(np.linalg.norm(pos_m, axis=1).max()) if pos_m.size else None
     return (
         ElectrodeMontage(
@@ -810,24 +840,26 @@ def read_fieldtrip(
 
     # --- 2. Source estimate (source) ---
     if ft_type == "source":
-        pos = np.asarray(_get_field(struct, "pos"), dtype=np.float64)
+        pos = _as_real_float64(_get_field(struct, "pos"), "source.pos", p)
         if pos.ndim != 2 or pos.shape[1] != 3:
             raise IngestionValidationError(
                 f"{p}: FieldTrip source.pos must have shape (n_sources, 3), got {pos.shape}."
             )
-        validate_finite(pos, "source.pos", p)
         unit_str = _mat_str(_get_field(struct, "unit", "m")) if _has_field(struct, "unit") else "m"
         pos_m, coord_tr = convert_coords_to_m(pos, unit_str)
         if coord_tr:
             transforms.append(coord_tr)
+        if _has_field(struct, "coordsys"):
+            pos_m, _, rot_tr = _normalize_ft_coordsys(pos_m, _mat_str(_get_field(struct, "coordsys")))
+            if rot_tr:
+                transforms.append(rot_tr)
 
         raw_pow = (
             _get_field(_get_field(struct, "avg"), "pow")
             if _has_field(struct, "avg") and _has_field(_get_field(struct, "avg"), "pow")
             else _get_field(struct, "pow")
         )
-        pow_arr = np.asarray(raw_pow, dtype=np.float64)
-        validate_finite(pow_arr, "source.pow", p, allow_nan=True)
+        pow_arr = _as_real_float64(raw_pow, "source.pow", p, allow_nan=True)
         orig_shape = pow_arr.shape
         if pow_arr.ndim == 1:
             if pow_arr.shape[0] != pos_m.shape[0]:
@@ -900,8 +932,7 @@ def read_fieldtrip(
         assert times_ms is not None
         use_trial = (prefer_trial and _has_field(struct, "trial")) or not _has_field(struct, "avg")
         field_key = "trial" if use_trial else "avg"
-        arr = np.asarray(_get_field(struct, field_key), dtype=np.float64)
-        validate_finite(arr, f"timelock.{field_key}", p)
+        arr = _as_real_float64(_get_field(struct, field_key), f"timelock.{field_key}", p)
         orig_shape = arr.shape
         dimord = (
             _mat_str(_get_field(struct, "dimord"))
@@ -989,8 +1020,7 @@ def read_fieldtrip(
 
     # --- 4. Freq / TFR or PSD ---
     if ft_type == "freq":
-        arr = np.asarray(_get_field(struct, "powspctrm"), dtype=np.float64)
-        validate_finite(arr, "freq.powspctrm", p, allow_nan=True)
+        arr = _as_real_float64(_get_field(struct, "powspctrm"), "freq.powspctrm", p, allow_nan=True)
         orig_shape = arr.shape
         freqs_hz = _mat_1d_float(_get_field(struct, "freq"), "freq.freq", p)
         if not _has_field(struct, "dimord"):
@@ -1084,8 +1114,7 @@ def read_fieldtrip(
 
     # --- 5. Stat (cluster permutation / t-map / F-map) ---
     assert times_ms is not None
-    arr = np.asarray(_get_field(struct, "stat"), dtype=np.float64)
-    validate_finite(arr, "stat.stat", p, allow_nan=True)
+    arr = _as_real_float64(_get_field(struct, "stat"), "stat.stat", p, allow_nan=True)
     orig_shape = arr.shape
     dimord = _mat_str(_get_field(struct, "dimord")) if _has_field(struct, "dimord") else "chan_time"
     raw_dims = [d.strip().lower() for d in dimord.strip().split("_") if d.strip()]

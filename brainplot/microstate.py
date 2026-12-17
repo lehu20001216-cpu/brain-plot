@@ -144,7 +144,10 @@ def plot(
                 force_ref=force_ref,
             )
             prov_steps.extend(bf_res["provenance"]["steps"])
-            labels_arr = np.array([f"S{int(v) + 1}" for v in bf_res["labels"]], dtype=object)
+            labels_arr = np.array(
+                ["Unassigned" if int(v) < 0 else f"S{int(v) + 1}" for v in bf_res["labels"]],
+                dtype=object,
+            )
             kwargs["labels"] = labels_arr
 
         ax = plot_gfp(plot_data, **kwargs)
