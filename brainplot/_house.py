@@ -70,6 +70,9 @@ CLUSTER_CMAP = {"signed": "RdBu_r", "F": "Reds"}
 # Canonical physical panel sizes (mm) shared between spec renderers and bp.plot_*
 PANEL_SIZE_MM: dict[str, tuple[float, float]] = {
     "erp": (89.0, 60.0),
+    "waveform": (89.0, 80.0),
+    "psd": (89.0, 80.0),
+    "decoding": (89.0, 80.0),
     "topomap": (38.0, 38.0),
     "topomap_row": (120.0, 42.0),
     "butterfly": (89.0, 44.0),
@@ -77,6 +80,23 @@ PANEL_SIZE_MM: dict[str, tuple[float, float]] = {
     "tfr": (89.0, 62.0),
     "cluster": (89.0, 66.0),
 }
+
+
+def resolve_butterfly_colors(style=None) -> tuple[str, str]:
+    """Return canonical ``(trace_color, gfp_color)`` avoiding default-blue regression on house presets."""
+    from ._style import DARK_SLIDE_INK, DARK_SLIDE_MUTED, resolve_active_style
+
+    active = resolve_active_style(style)
+    if active.ppt_theme == "dark":
+        return DARK_SLIDE_MUTED, DARK_SLIDE_INK
+    if active.name == "legacy":
+        trace_col = MICROSTATE_TRACE if active.colors == tuple(LANCET) else active.colors[0]
+        return trace_col, trace_col
+    house = active.name in ("brain-paper", "nature", "cell", "neuroimage", "elife")
+    if house:
+        return active.butterfly_color, MICROSTATE_TRACE
+    return active.colors[0], active.ink
+
 
 WIDTH_PRESETS_MM: dict[str, float] = {
     "nature-89": TOKEN_PRESETS["nature"].canvas.single_col_mm,
@@ -325,9 +345,16 @@ def cross_axes(
         if on_curve(pts, ub) or any(ub.overlaps(t.get_window_extent(renderer)) for t in ylabels):
             unit.xyann = (3.5, 0)
             unit.set_ha("left")
+    from ._style import DARK_SLIDE_BG, resolve_active_style
+
+    active = resolve_active_style()
+    mask_fc = active.axes_facecolor if active.axes_facecolor is not None else active.facecolor
+    if not mask_fc or str(mask_fc).lower() == "none":
+        mask_fc = DARK_SLIDE_BG if active.ppt_theme == "dark" else "white"
+    mask_kw = dict(boxstyle="square,pad=0.15", fc=mask_fc, ec="none")
     for t in ylabels + xlabels + [unit]:
         if on_curve(pts, t.get_window_extent(renderer).shrunk(0.9, 0.8)):
-            t.set_bbox(MASK)
+            t.set_bbox(mask_kw)
 
 
 LEGEND_KW = dict(handlelength=1.2, labelspacing=0.3, borderaxespad=0.3)
@@ -406,18 +433,21 @@ def journal_l_axes(
     zero_h_lw=None,
 ):
     """Default journal L-shaped axes: left+bottom spines outward with tone-aware ink/spine/zero hierarchy."""
+    from ._style import resolve_active_style
+
+    active = resolve_active_style()
     renderer = renderer or _safe_renderer(fig)
     text_style = text_style or {}
-    use_ink = ink if ink is not None else STYLE.get("text.color", "#1A222C")
-    use_spine = spine if spine is not None else STYLE.get("axes.edgecolor", "#3F4D5C")
-    use_muted = muted if muted is not None else STYLE.get("xtick.color", use_spine)
-    use_lw = axes_linewidth if axes_linewidth is not None else STYLE["axes.linewidth"]
-    use_tick_len = tick_length if tick_length is not None else STYLE["xtick.major.size"]
-    use_font_size = font_size if font_size is not None else STYLE["axes.labelsize"]
-    use_zv_col = zero_v_color if zero_v_color is not None else "#8C99A6"
-    use_zv_lw = zero_v_lw if zero_v_lw is not None else 0.6
-    use_zh_col = zero_h_color if zero_h_color is not None else "#C5CFD9"
-    use_zh_lw = zero_h_lw if zero_h_lw is not None else 0.5
+    use_ink = ink if ink is not None else active.ink
+    use_spine = spine if spine is not None else active.spine
+    use_muted = muted if muted is not None else active.muted
+    use_lw = axes_linewidth if axes_linewidth is not None else active.axes_linewidth
+    use_tick_len = tick_length if tick_length is not None else active.tick_length
+    use_font_size = font_size if font_size is not None else active.font_size
+    use_zv_col = zero_v_color if zero_v_color is not None else active.zero_v_color
+    use_zv_lw = zero_v_lw if zero_v_lw is not None else active.zero_v_lw
+    use_zh_col = zero_h_color if zero_h_color is not None else active.zero_h_color
+    use_zh_lw = zero_h_lw if zero_h_lw is not None else active.zero_h_lw
 
     ax.set_xlim(lo, hi)
     ax.set_ylim(*(ylim[::-1] if negative_up else ylim))

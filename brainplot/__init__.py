@@ -71,6 +71,7 @@ _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "active_style_context": ("._style", "active_style_context"),
     "panel_label": ("._style", "format_panel_label"),
     "house_context": ("._style", "house_context"),
+    "ppt_context": ("._style", "ppt_context"),
     "set_style": ("._style", "set_style"),
     "theme": ("._style", "theme"),
 }
@@ -185,17 +186,19 @@ def _encode(obj: Any) -> str:
     raise TypeError(f"expected a JSON-compatible spec, got {type(obj).__name__}")
 
 
-def _worker(operation: str, spec: Any = None, **options: Any) -> Any:
+def _worker(operation: str, spec: Any = None, *, fail_on_qa: bool = False, **options: Any) -> Any:
     if spec is not None and not isinstance(spec, (dict, str, os.PathLike)):
         raise BrainPlotError("spec must be a JSON path or a dict")
     from ._style import active_style_context
 
-    request = {
+    request: dict[str, Any] = {
         "operation": operation,
         "spec": spec,
         "options": options,
         "style_context": active_style_context(),
     }
+    if fail_on_qa:
+        request["fail_on_qa"] = True
     with tempfile.TemporaryDirectory(prefix="brainplot-") as directory:
         root = Path(directory)
         if operation == "source":
@@ -301,7 +304,7 @@ def _wrap_display(ax_or_fig: Any, *, kind: str) -> Any:
 
 
 # ---------- polymorphic top-level plot() dispatcher ----------
-def _dispatch_spec(spec: Any, *, kind: str | None, show: Show) -> list[Path]:
+def _dispatch_spec(spec: Any, *, kind: str | None, show: Show, **kwargs: Any) -> list[Path]:
     """Route a declarative JSON path or spec dict to the appropriate pipeline."""
     if kind is not None:
         mapping = {
@@ -334,16 +337,16 @@ def _dispatch_spec(spec: Any, *, kind: str | None, show: Show) -> list[Path]:
         op = mapping.get(kind)
         if op is None:
             raise ValueError(f"Unsupported spec kind={kind!r} in brainplot.plot().")
-        return _plot(op, spec, show)
+        return _plot(op, spec, show, **kwargs)
 
     if isinstance(spec, Mapping):
         if "panels" in spec:
-            return _plot("compose", spec, show)
+            return _plot("compose", spec, show, **kwargs)
         if "templates" in spec or "blocks" in spec:
-            return _plot("microstate", spec, show)
+            return _plot("microstate", spec, show, **kwargs)
         spec_kind = spec.get("kind")
         if spec_kind in ("erp", "topo", "combo"):
-            return _plot("erp", spec, show)
+            return _plot("erp", spec, show, **kwargs)
         if spec_kind in (
             "tfr",
             "cluster",
@@ -359,8 +362,8 @@ def _dispatch_spec(spec: Any, *, kind: str | None, show: Show) -> list[Path]:
             "neuro_map",
             "sequence",
         ):
-            return _plot(str(spec_kind), spec, show)
-    return _plot("erp", spec, show)
+            return _plot(str(spec_kind), spec, show, **kwargs)
+    return _plot("erp", spec, show, **kwargs)
 
 
 def plot(data: Any, *args: Any, kind: str | None = None, show: Show = True, **kwargs: Any) -> Display | list[Path]:
@@ -406,13 +409,29 @@ def plot(data: Any, *args: Any, kind: str | None = None, show: Show = True, **kw
     Display | list[Path]
         :class:`Display` in direct in-process mode; ``list[Path]`` in declarative spec mode.
     """
+    mpl_mod = sys.modules.get("matplotlib")
+    prev_backend = mpl_mod.get_backend() if mpl_mod is not None else None
+    try:
+        return _plot_dispatch_impl(data, *args, kind=kind, show=show, **kwargs)
+    finally:
+        if prev_backend is not None:
+            cur_mpl = sys.modules.get("matplotlib")
+            if cur_mpl is not None and cur_mpl.get_backend().lower() != prev_backend.lower():
+                cur_mpl.use(prev_backend, force=True)
+
+
+def _plot_dispatch_impl(
+    data: Any, *args: Any, kind: str | None = None, show: Show = True, **kwargs: Any
+) -> Display | list[Path]:
     if type(data).__name__ == "AnalysisBundle" and isinstance(data, _get_lazy("AnalysisBundle")):
         return _get_lazy("ingest").plot_loaded(data, kind=kind, **kwargs)
 
     from ._adapters import is_spec_input
 
     if is_spec_input(data):
-        return _dispatch_spec(data, kind=kind, show=show)
+        if args:
+            raise TypeError("brainplot.plot() does not accept extra positional arguments for declarative specs")
+        return _dispatch_spec(data, kind=kind, show=show, **kwargs)
 
     mod = (type(data).__module__ or "").split(".", 1)[0]
     cls_name = type(data).__name__

@@ -220,16 +220,16 @@ def _load_worker_module():
     return mod
 
 
-def _run_spec_operation(operation: str, spec: Any = None, *, isolated: bool = False) -> Any:
+def _run_spec_operation(operation: str, spec: Any = None, *, isolated: bool = False, fail_on_qa: bool = False) -> Any:
     if isolated:
         from . import _worker as run_worker
 
-        return run_worker(operation, spec)
+        return run_worker(operation, spec, fail_on_qa=fail_on_qa)
     if operation not in {"check_env", "inspect"}:
         import importlib
 
         importlib.import_module("matplotlib")
-    return _load_worker_module().run_in_process(operation, spec)
+    return _load_worker_module().run_in_process(operation, spec, fail_on_qa=fail_on_qa)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -276,13 +276,13 @@ def main(argv: list[str] | None = None) -> int:
             return _run_inspect(Path(raw[1]), isolated=isolated)
         try:
             if len(raw) == 1:
-                _run_spec_operation("erp", Path(raw[0]), isolated=isolated)
+                _run_spec_operation("erp", Path(raw[0]), isolated=isolated, fail_on_qa=True)
             elif len(raw) == 2 and raw[0] in ("plot", "explore", "windows"):
                 subcmd, target = raw[0], Path(raw[1])
                 if subcmd == "plot":
-                    _run_spec_operation("erp", target, isolated=isolated)
+                    _run_spec_operation("erp", target, isolated=isolated, fail_on_qa=True)
                 elif subcmd == "explore":
-                    _run_spec_operation("erp_explore", target, isolated=isolated)
+                    _run_spec_operation("erp_explore", target, isolated=isolated, fail_on_qa=True)
                 elif subcmd == "windows":
                     _run_spec_operation("erp_windows", target, isolated=isolated)
             else:
@@ -297,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: unknown subcommand {cmd!r}", file=sys.stderr)
         return 2
     try:
-        _run_spec_operation(operation, Path(args.spec), isolated=isolated)
+        _run_spec_operation(operation, Path(args.spec), isolated=isolated, fail_on_qa=True)
         return 0
     except (ModuleNotFoundError, FileNotFoundError, OSError, ValueError, BrainPlotError) as exc:
         return _handle_cli_error(exc)

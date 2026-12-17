@@ -1,0 +1,516 @@
+"""Focused regression tests for ContextVar local style box, PPT/SVG fixes, bp.plot(), and CLI QA exit code."""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import threading
+from unittest.mock import patch
+
+import matplotlib
+import matplotlib.pyplot as plt
+import numpy as np
+import pytest
+
+import brainplot as bp
+from brainplot import _house, _preset_style, _style
+from brainplot._style import (
+    DARK_SLIDE_AXES_BG,
+    DARK_SLIDE_BG,
+    DARK_SLIDE_INK,
+    active_style_context,
+    contrast_ratio,
+    house_context,
+    ppt_context,
+    resolve_active_style,
+    resolve_style,
+    set_style,
+    svg_editable_context,
+    theme,
+)
+from brainplot.cli import main as cli_main
+
+
+def _load_worker_module():
+    worker_path = Path(bp.__file__).resolve().with_name("_worker.py")
+    spec = importlib.util.spec_from_file_location("_brainplot_worker_local_style_test", worker_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# ---------------------------------------------------------------------------
+# 1. Fidelity local style overrides: no global rcParams leak & thread-safe
+# ---------------------------------------------------------------------------
+
+
+def test_fidelity_local_style_overrides_do_not_leak_globally_or_across_threads():
+    set_style("brain-paper")
+    rc_before = dict(matplotlib.rcParams)
+
+    with theme(
+        "brain-paper",
+        mode="fidelity",
+        facecolor="#F8FAFC",
+        axes_facecolor="#FFFFFF",
+        text_color="#111827",
+        palette="okabe_ito",
+        linewidth=2.25,
+        grid=True,
+        spines=("left", "bottom", "top"),
+        topomap_sensors="o",
+    ) as st:
+        assert st.mode == "fidelity"
+        assert st.facecolor == "#F8FAFC"
+        assert st.axes_facecolor == "#FFFFFF"
+        assert st.ink == "#111827"
+        assert st.linewidth == pytest.approx(2.25)
+        assert st.grid is True
+        assert st.spines == ("top", "bottom", "left")
+        assert st.topomap_sensors == "o"
+        assert dict(matplotlib.rcParams) == rc_before
+
+        ctx = active_style_context()
+        assert ctx["mode"] == "fidelity"
+        assert ctx["topomap_sensors"] == "o"
+        assert ctx["overrides"]["facecolor"] == "#F8FAFC"
+        assert ctx["overrides"]["axes_facecolor"] == "#FFFFFF"
+        assert ctx["overrides"]["text_color"] == "#111827"
+        assert ctx["overrides"]["linewidth"] == pytest.approx(2.25)
+        assert ctx["overrides"]["grid"] is True
+        assert ctx["overrides"]["spines"] == ["top", "bottom", "left"]
+
+        # resolve_active_style preserves fidelity mode & overrides for non-legacy presets
+        inherited = resolve_active_style("nature")
+        assert inherited.mode == "fidelity"
+        assert inherited.facecolor == "#F8FAFC"
+        assert inherited.axes_facecolor == "#FFFFFF"
+        assert inherited.ink == "#111827"
+        assert inherited.linewidth == pytest.approx(2.25)
+        assert inherited.grid is True
+        assert inherited.topomap_sensors == "o"
+
+        # legacy preset remains untouched
+        leg = resolve_active_style("legacy")
+        assert leg.mode == "house"
+        assert leg.topomap_sensors is False
+
+    # Restored cleanly on exit
+    assert resolve_style().mode == "house"
+    assert active_style_context().get("mode") is None
+    assert "overrides" not in active_style_context()
+    assert dict(matplotlib.rcParams) == rc_before
+
+    # Concurrent threads with distinct ContextVar style boxes must never stomp on each other
+    barrier = threading.Barrier(2)
+
+    def _worker_a():
+        with theme(
+            "brain-paper",
+            mode="fidelity",
+            facecolor="#101828",
+            text_color="#F9FAFB",
+            linewidth=2.5,
+            topomap_sensors=True,
+        ):
+            barrier.wait(timeout=5)
+            cur = resolve_style()
+            ctx_a = active_style_context()
+            return (cur.mode, cur.facecolor, cur.ink, cur.linewidth, cur.topomap_sensors, ctx_a["mode"])
+
+    def _worker_b():
+        with theme(
+            "seaborn-paper",
+            mode="house",
+            facecolor="#FFFBEB",
+            text_color="#1F2937",
+            linewidth=1.1,
+            topomap_sensors=False,
+        ):
+            barrier.wait(timeout=5)
+            cur = resolve_style()
+            ctx_b = active_style_context()
+            return (cur.mode, cur.facecolor, cur.ink, cur.linewidth, cur.topomap_sensors, ctx_b.get("mode"))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fut_a = pool.submit(_worker_a)
+        fut_b = pool.submit(_worker_b)
+        res_a = fut_a.result(timeout=10)
+        res_b = fut_b.result(timeout=10)
+
+    assert res_a == ("fidelity", "#101828", "#F9FAFB", 2.5, True, "fidelity")
+    assert res_b == ("house", "#FFFBEB", "#1F2937", 1.1, False, None)
+    assert dict(matplotlib.rcParams) == rc_before
+
+
+# ---------------------------------------------------------------------------
+# 2. Dark PPT -> light/house reversible switch & high contrast
+# ---------------------------------------------------------------------------
+
+
+def test_ppt_dark_to_light_and_house_switch_is_reversible_with_high_contrast():
+    set_style("brain-paper")
+    rc_before = dict(matplotlib.rcParams)
+    ctx_before = active_style_context()
+
+    with ppt_context(dark=True, transparent=False) as dark_st:
+        assert dark_st.ppt_theme == "dark"
+        assert dark_st.facecolor == DARK_SLIDE_BG
+        assert dark_st.axes_facecolor == DARK_SLIDE_AXES_BG
+        assert dark_st.ink == DARK_SLIDE_INK
+        assert matplotlib.rcParams["figure.facecolor"] == DARK_SLIDE_BG
+        assert matplotlib.rcParams["axes.facecolor"] == DARK_SLIDE_AXES_BG
+        assert matplotlib.rcParams["text.color"] == DARK_SLIDE_INK
+        assert matplotlib.rcParams["axes.labelcolor"] == DARK_SLIDE_INK
+        assert matplotlib.rcParams["axes.titlecolor"] == DARK_SLIDE_INK
+        assert matplotlib.rcParams["legend.labelcolor"] == DARK_SLIDE_INK
+
+        # Verify high WCAG contrast (> 10:1) on dark slide — no black-on-dark text
+        assert contrast_ratio(dark_st.ink, dark_st.facecolor) >= 12.0
+        assert contrast_ratio(dark_st.ink, dark_st.axes_facecolor) >= 10.0
+        assert contrast_ratio(dark_st.muted, dark_st.axes_facecolor) >= 8.0
+        assert contrast_ratio(dark_st.spine, dark_st.axes_facecolor) >= 8.0
+
+        # Nested switch: dark PPT -> light PPT
+        with ppt_context(dark=False, transparent=False) as light_st:
+            assert light_st.ppt_theme == "light"
+            assert light_st.facecolor == "#FFFFFF"
+            assert light_st.ink != DARK_SLIDE_INK
+            assert matplotlib.rcParams["figure.facecolor"] == "#FFFFFF"
+            assert matplotlib.rcParams["axes.facecolor"] == "#FFFFFF"
+            assert matplotlib.rcParams["text.color"] == light_st.ink
+            assert contrast_ratio(light_st.ink, light_st.facecolor) >= 10.0
+
+        # Back in dark PPT after exiting light PPT
+        assert resolve_style().ppt_theme == "dark"
+        assert matplotlib.rcParams["figure.facecolor"] == DARK_SLIDE_BG
+        assert matplotlib.rcParams["text.color"] == DARK_SLIDE_INK
+
+        # Nested switch: dark PPT -> house_context()
+        with house_context("brain-paper") as house_st:
+            assert house_st.ppt_theme is None
+            assert house_st.ppt_transparent is False
+            assert house_st.facecolor == "#FFFFFF"
+            assert matplotlib.rcParams["figure.facecolor"] == "#FFFFFF"
+            assert matplotlib.rcParams["axes.facecolor"] == "#FFFFFF"
+            assert matplotlib.rcParams["savefig.transparent"] is False
+            assert matplotlib.rcParams["text.color"] == house_st.ink
+            assert contrast_ratio(house_st.ink, house_st.facecolor) >= 10.0
+
+        # Back in dark PPT after exiting house_context
+        assert resolve_style().ppt_theme == "dark"
+        assert matplotlib.rcParams["figure.facecolor"] == DARK_SLIDE_BG
+
+    # Fully restored after exiting outer dark PPT context
+    assert active_style_context() == ctx_before
+    assert dict(matplotlib.rcParams) == rc_before
+
+    # Sequential dark -> light -> house check
+    with ppt_context(dark=True, transparent=True) as dark_trans:
+        assert dark_trans.ppt_theme == "dark"
+        assert dark_trans.ppt_transparent is True
+        assert matplotlib.rcParams["figure.facecolor"] == "none"
+        assert matplotlib.rcParams["axes.facecolor"] == "none"
+        assert matplotlib.rcParams["savefig.transparent"] is True
+        assert matplotlib.rcParams["text.color"] == DARK_SLIDE_INK
+    assert dict(matplotlib.rcParams) == rc_before
+
+    with house_context() as hc:
+        assert hc.ppt_theme is None
+        assert matplotlib.rcParams["figure.facecolor"] == "#FFFFFF"
+        assert matplotlib.rcParams["savefig.transparent"] is False
+    assert dict(matplotlib.rcParams) == rc_before
+
+
+# ---------------------------------------------------------------------------
+# 3. SVG editable text (scoped rc_context, no global rcParams mutation)
+# ---------------------------------------------------------------------------
+
+
+def test_svg_export_preserves_editable_text_without_mutating_global_rcparams(tmp_path):
+    orig_fonttype = matplotlib.rcParams["svg.fonttype"]
+    matplotlib.rcParams["svg.fonttype"] = "path"
+    try:
+        out_svg = tmp_path / "editable_label.svg"
+        with svg_editable_context():
+            assert matplotlib.rcParams["svg.fonttype"] == "none"
+            fig, ax = plt.subplots(figsize=(3.5, 2.2), dpi=120)
+            ax.plot([0, 1, 2], [0.0, 1.0, 0.5])
+            ax.set_title("Editable SVG Title")
+            ax.set_xlabel("Time (ms)")
+            fig.savefig(out_svg, format="svg")
+            plt.close(fig)
+
+        # Global rcParams must be untouched after exiting scoped context
+        assert matplotlib.rcParams["svg.fonttype"] == "path"
+        svg_text = out_svg.read_text(encoding="utf-8")
+        assert "<text" in svg_text
+        assert "Editable SVG Title" in svg_text
+
+        # house_context and ppt_context also scope svg.fonttype = "none"
+        with house_context():
+            assert matplotlib.rcParams["svg.fonttype"] == "none"
+        assert matplotlib.rcParams["svg.fonttype"] == "path"
+
+        with ppt_context(dark=True):
+            assert matplotlib.rcParams["svg.fonttype"] == "none"
+        assert matplotlib.rcParams["svg.fonttype"] == "path"
+    finally:
+        matplotlib.rcParams["svg.fonttype"] = orig_fonttype
+
+
+# ---------------------------------------------------------------------------
+# 4. Decoding/PSD 162mm fallback, butterfly neutral colors, & _house ContextVar
+# ---------------------------------------------------------------------------
+
+
+def test_decoding_psd_panel_size_butterfly_colors_and_house_axes_contextvar():
+    # Decoding/PSD use mode="waveform" — must resolve to 89mm, not 162.56mm (6.4 in) fallback
+    assert _house.PANEL_SIZE_MM["waveform"] == (89.0, 80.0)
+    assert _house.PANEL_SIZE_MM["psd"] == (89.0, 80.0)
+    assert _house.PANEL_SIZE_MM["decoding"] == (89.0, 80.0)
+
+    times = np.linspace(-0.1, 0.5, 61)
+    scores = 0.5 + 0.2 * np.exp(-(((times - 0.25) / 0.08) ** 2))
+    disp = bp.decoding.plot(times, scores, kind="timecourse")
+    try:
+        w_mm = disp.fig.get_figwidth() / _house.MM
+        assert w_mm == pytest.approx(89.0, abs=0.5)
+    finally:
+        disp.close()
+
+    # Butterfly colors avoid default-blue (#0072B2) regression on house presets
+    set_style("brain-paper")
+    trace_col, gfp_col = _house.resolve_butterfly_colors("brain-paper")
+    assert trace_col == _house.BUTTERFLY_COLOR
+    assert trace_col.upper() != "#0072B2"
+    assert gfp_col == _house.MICROSTATE_TRACE
+
+    # journal_l_axes reads active ContextVar style tokens rather than static _house.STYLE
+    with ppt_context(dark=True):
+        fig, ax = plt.subplots(figsize=(3.5, 2.2), dpi=100)
+        try:
+            _house.journal_l_axes(ax, fig, -0.1, 0.5, (-2.0, 4.0), negative_up=False, scale=1000)
+            assert ax.xaxis.label.get_color() == DARK_SLIDE_INK
+            assert ax.yaxis.label.get_color() == DARK_SLIDE_INK
+            assert (
+                matplotlib.colors.to_hex(ax.spines["left"].get_edgecolor()).upper() == _style.DARK_SLIDE_SPINE.upper()
+            )
+        finally:
+            plt.close(fig)
+
+
+# ---------------------------------------------------------------------------
+# 5. Top-level bp.plot() kwarg forwarding & backend preservation
+# ---------------------------------------------------------------------------
+
+
+def test_top_level_plot_forwards_kwargs_and_preserves_backend(tmp_path):
+    # Spec mode must forward kwargs to _plot/_worker instead of silently swallowing them
+    captured: list[tuple] = []
+
+    def _fake_plot(operation, spec, show, **options):
+        captured.append((operation, spec, show, options))
+        return [tmp_path / "out.png"]
+
+    with patch.object(bp, "_plot", _fake_plot):
+        bp.plot({"kind": "erp", "data": "dummy"}, show=False, custom_option="hello", dpi=300)
+
+    assert len(captured) == 1
+    assert captured[0][0] == "erp"
+    assert captured[0][3] == {"custom_option": "hello", "dpi": 300}
+
+    # Unexpected positional args on spec input raise TypeError rather than being silently ignored
+    with pytest.raises(TypeError, match="positional"):
+        bp.plot({"kind": "erp", "data": "dummy"}, "extra_pos_arg", show=False)
+
+    # Backend preservation: bp.plot() must NOT overwrite the user's active Matplotlib backend
+    orig_backend = matplotlib.get_backend()
+    try:
+        matplotlib.use("svg", force=True)
+        assert matplotlib.get_backend().lower() == "svg"
+        times = np.linspace(-0.1, 0.5, 31)
+        data = np.sin(2 * np.pi * times)
+        disp = bp.plot(data, times=times, unit="uV")
+        try:
+            assert matplotlib.get_backend().lower() == "svg"
+        finally:
+            disp.close()
+    finally:
+        matplotlib.use(orig_backend, force=True)
+
+
+# ---------------------------------------------------------------------------
+# 6. CLI returns non-zero exit code when QA reports FAIL
+# ---------------------------------------------------------------------------
+
+
+def test_cli_returns_nonzero_exit_code_on_qa_fail(tmp_path, capsys):
+    # Create a tiny valid compose spec whose figure QA we force to FAIL
+    csv_path = tmp_path / "tiny.csv"
+    csv_path.write_text("time_ms,condition,value\n0,A,1.0\n100,A,2.0\n0,B,0.5\n100,B,1.5\n", encoding="utf-8")
+    spec = {
+        "out_dir": str(tmp_path / "out_fail"),
+        "name": "qa_fail_fig",
+        "layout": {"cols": 1},
+        "datasets": {"d": {"path": str(csv_path)}},
+        "panels": [{"type": "erp_table", "dataset": "d", "x": "time_ms", "y": "value", "hue": "condition"}],
+    }
+    spec_path = tmp_path / "fail_spec.json"
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+
+    failing_qa = {
+        "overall": "FAIL",
+        "fail_count": 1,
+        "warn_count": 0,
+        "checks": [
+            {
+                "check_id": "text_contrast",
+                "panel_id": "panel_a",
+                "severity": "FAIL",
+                "observed": "1.1:1 black-on-dark",
+                "expected": ">=4.5:1",
+                "fix": "use light ink on dark background",
+                "status": "needs_fix",
+            }
+        ],
+    }
+
+    with patch("brainplot._spec.compose.evaluate_figure", return_value=failing_qa):
+        rc = cli_main(["compose", str(spec_path)])
+    cap = capsys.readouterr()
+    assert rc != 0
+    assert "QA FAIL" in cap.err
+    assert "text_contrast" in cap.err
+
+    # Also verify _worker._extract_qa_failure catches FAIL from _run.json
+    worker_mod = _load_worker_module()
+    fake_png = tmp_path / "sample.png"
+    fake_png.write_bytes(b"png")
+    (tmp_path / "sample_run.json").write_text(json.dumps({"qa": failing_qa}), encoding="utf-8")
+    err_msg = worker_mod._extract_qa_failure(None, [fake_png])
+    assert err_msg is not None and "QA FAIL" in err_msg and "text_contrast" in err_msg
+
+
+# ---------------------------------------------------------------------------
+# 7. Complete style tokens round-trip through _worker._do()
+# ---------------------------------------------------------------------------
+
+
+def test_worker_round_trips_complete_style_tokens_including_fidelity_ppt_and_sensors(tmp_path):
+    worker_mod = _load_worker_module()
+    dist_csv = tmp_path / "dist.csv"
+    dist_csv.write_text(
+        "subject,condition,value\nS1,A,1.0\nS2,A,1.5\nS3,A,1.2\nS1,B,2.0\nS2,B,2.4\nS3,B,2.1\n",
+        encoding="utf-8",
+    )
+
+    set_style("brain-paper")
+    with ppt_context(
+        dark=True,
+        transparent=False,
+        style="brain-paper",
+        mode="fidelity",
+        facecolor="#0B1120",
+        axes_facecolor="#111827",
+        text_color="#F8FAFC",
+        linewidth=2.0,
+        grid=True,
+        spines=("left", "bottom"),
+        topomap_sensors="o",
+        accessible=True,
+        panel_label_case="upper",
+    ):
+        ctx = active_style_context()
+
+    # Outside context, active style is clean default
+    assert resolve_style().mode == "house"
+    assert resolve_style().ppt_theme is None
+    assert resolve_style().topomap_sensors is False
+
+    observed: list[dict] = []
+    from brainplot._spec import distribution as dist_mod
+
+    orig_plot_dist = dist_mod.plot_distribution
+
+    def _spy_dist(spec, **options):
+        st = resolve_active_style("brain-paper")
+        observed.append(
+            {
+                "mode": st.mode,
+                "ppt_theme": st.ppt_theme,
+                "facecolor": st.facecolor,
+                "axes_facecolor": st.axes_facecolor,
+                "ink": st.ink,
+                "linewidth": st.linewidth,
+                "grid": st.grid,
+                "spines": st.spines,
+                "topomap_sensors": st.topomap_sensors,
+                "accessible": st.accessible,
+                "panel_label_case": st.panel_label_case,
+            }
+        )
+        return orig_plot_dist(spec, **options)
+
+    with patch.object(dist_mod, "plot_distribution", _spy_dist):
+        worker_mod._do(
+            {
+                "operation": "distribution",
+                "spec": {
+                    "data": str(dist_csv),
+                    "kind": "ecdf",
+                    "value": "value",
+                    "group": "condition",
+                    "out": str(tmp_path / "worker_out" / "ecdf"),
+                },
+                "style_context": ctx,
+            }
+        )
+
+    assert len(observed) == 1
+    got = observed[0]
+    assert got["mode"] == "fidelity"
+    assert got["ppt_theme"] == "dark"
+    assert got["facecolor"] == "#0B1120"
+    assert got["axes_facecolor"] == "#111827"
+    assert got["ink"] == "#F8FAFC"
+    assert got["linewidth"] == pytest.approx(2.0)
+    assert got["grid"] is True
+    assert got["spines"] == ("bottom", "left")
+    assert got["topomap_sensors"] == "o"
+    assert got["accessible"] is True
+    assert got["panel_label_case"] == "upper"
+
+    # Must reset cleanly after _do() completes
+    assert resolve_style().mode == "house"
+    assert resolve_style().ppt_theme is None
+    assert resolve_style().topomap_sensors is False
+
+
+# ---------------------------------------------------------------------------
+# 8. erp_image.py import has no backend side effect & _preset_style shim works
+# ---------------------------------------------------------------------------
+
+
+def test_erp_image_import_does_not_overwrite_backend():
+    code = (
+        "import matplotlib; matplotlib.use('svg'); "
+        "import brainplot._spec.erp_image; "
+        "assert matplotlib.get_backend().lower() == 'svg', matplotlib.get_backend()"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_preset_style_shim_delegates_cleanly_to_style():
+    assert _preset_style.IdentityRegistry is _style.IdentityRegistry
+    assert _preset_style.get_preset is _style.get_preset
+    assert _preset_style.rc_params is _style.rc_params
+    assert _preset_style.contrast_ratio is _style.contrast_ratio
+    assert _preset_style.audit_palette is _style.audit_palette
+    assert _preset_style.panel_label is _style.panel_label
