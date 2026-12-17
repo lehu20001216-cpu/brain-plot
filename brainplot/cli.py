@@ -56,7 +56,11 @@ def _run_inspect(target: Path, *, isolated: bool = False) -> int:
     import json
 
     try:
-        if not isolated and target.is_dir() and any(target.rglob(pat) for pat in ("*-epo.fif", "*-ave.fif", "*.set")):
+        if (
+            not isolated
+            and target.is_dir()
+            and any(next(target.rglob(pat), None) is not None for pat in ("*-epo.fif", "*-ave.fif", "*.set"))
+        ):
             report = _run_spec_operation("inspect", target, isolated=False)
         else:
             from . import inspect as bp_inspect
@@ -221,7 +225,7 @@ def _run_spec_operation(operation: str, spec: Any = None, *, isolated: bool = Fa
         from . import _worker as run_worker
 
         return run_worker(operation, spec)
-    if operation != "check_env":
+    if operation not in {"check_env", "inspect"}:
         import importlib
 
         importlib.import_module("matplotlib")

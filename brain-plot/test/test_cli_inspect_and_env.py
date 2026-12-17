@@ -24,6 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 GOLDEN_ROOT = Path(__file__).resolve().parent / "data" / "golden_ingestion"
 
 CORE_PACKAGES = ("mne", "matplotlib", "numpy", "scipy", "pandas", "h5py")
+BLOCKED_HEAVY_PACKAGES = (*CORE_PACKAGES, "PIL")
 
 
 def _run_with_blocked_scientific_imports(code: str) -> subprocess.CompletedProcess[str]:
@@ -33,7 +34,7 @@ def _run_with_blocked_scientific_imports(code: str) -> subprocess.CompletedProce
         import sys
         from importlib.abc import MetaPathFinder
 
-        _BLOCKED = {set(CORE_PACKAGES)!r}
+        _BLOCKED = {set(BLOCKED_HEAVY_PACKAGES)!r}
 
         class _BlockScientific(MetaPathFinder):
             def find_spec(self, fullname, path, target=None):
@@ -171,6 +172,52 @@ class TestUnifiedCliInspect:
         cap_compose = capsys.readouterr()
         assert rc_compose == 0, cap_compose.err
         assert json.loads(cap_compose.out) == expected
+
+    def test_non_mne_and_empty_directories_use_universal_inspect(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from brainplot import cli as cli_mod
+
+        csv_only_dir = tmp_path / "csv_only"
+        csv_only_dir.mkdir()
+        (csv_only_dir / "erp_table.csv").write_text("time_ms,Fz\n0,1.2\n10,1.5\n", encoding="utf-8")
+
+        tabular_dir = tmp_path / "tabular_only"
+        tabular_dir.mkdir()
+        (tabular_dir / "erp_table.csv").write_text("time_ms,Fz\n0,1.2\n10,1.5\n", encoding="utf-8")
+        np.save(tabular_dir / "signal.npy", np.zeros((2, 10)))
+
+        empty_dir = tmp_path / "empty_dir"
+        empty_dir.mkdir()
+
+        for target in (csv_only_dir, tabular_dir, empty_dir):
+            with (
+                patch.object(
+                    cli_mod,
+                    "_run_spec_operation",
+                    side_effect=AssertionError("non-MNE directory must not route to _run_spec_operation"),
+                ) as mock_spec_op,
+                patch.object(
+                    bp,
+                    "_worker",
+                    side_effect=AssertionError("non-MNE directory must not route to _worker"),
+                ) as mock_worker,
+            ):
+                expected = bp.inspect(target)
+                assert "legacy_inspect" in expected.get("details", {})
+
+                rc_cli = cli_main(["inspect", str(target)])
+                cap_cli = capsys.readouterr()
+                assert rc_cli == 0, cap_cli.err
+                assert json.loads(cap_cli.out) == expected
+
+                rc_erp = cli_main(["erp", "inspect", str(target)])
+                cap_erp = capsys.readouterr()
+                assert rc_erp == 0, cap_erp.err
+                assert json.loads(cap_erp.out) == expected
+
+                mock_spec_op.assert_not_called()
+                mock_worker.assert_not_called()
 
     def test_legacy_csv_and_npz_fallback_parity(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         csv_path = tmp_path / "erp_table.csv"
