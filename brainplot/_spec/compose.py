@@ -429,6 +429,7 @@ def _draw_microstate_3in1_panel(fig, gs_slot, p: dict, ds_path: Path, reg: Ident
     ax_gfp.axvline(0.0, color="#171b21", lw=0.6, ls=":")
     ax_gfp.set_xlabel("Time (ms)")
     ax_gfp.set_ylabel("GFP (µV)")
+    ax_gfp._brainplot_inline_legend_labels = tuple(state_names)
     return ax_topo
 
 

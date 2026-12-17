@@ -34,14 +34,14 @@ import sys
 import tempfile
 from collections.abc import Mapping
 from functools import wraps
+from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Union
+from ._namespace import deprecate_alias
+from ._tokens import SELECTABLE_STYLE_PRESETS, VISUAL_TONES
 
 if TYPE_CHECKING:
     from ._display import Display
-
-from ._namespace import deprecate_alias
-from ._tokens import SELECTABLE_STYLE_PRESETS, VISUAL_TONES
 
 __version__ = "4.0.0"
 
@@ -65,6 +65,7 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset(
 _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "load": (".ingest", "load_analysis"),
     "Display": ("._display", "Display"),
+    "_load_export_utils": ("._display", "_load_export_utils"),
     "AnalysisBundle": ("._readers.schema", "AnalysisBundle"),
     "active_style_context": ("._style", "active_style_context"),
     "panel_label": ("._style", "format_panel_label"),
@@ -72,6 +73,14 @@ _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "set_style": ("._style", "set_style"),
     "theme": ("._style", "theme"),
 }
+
+
+def _get_lazy(name: str) -> Any:
+    val = globals().get(name)
+    if val is None:
+        val = __getattr__(name)
+    return val
+
 
 __all__ = [
     # Domain namespaces
@@ -284,11 +293,10 @@ def _run_erp_windows(spec: Spec) -> list[dict[str, Any]]:
 def _wrap_display(ax_or_fig: Any, *, kind: str) -> Any:
     from matplotlib.figure import Figure
 
-    from ._display import Display
-
+    display_cls = _get_lazy("Display")
     if isinstance(ax_or_fig, Figure):
-        return Display(ax_or_fig, list(ax_or_fig.axes), kind=kind)
-    return Display(ax_or_fig.figure, ax_or_fig, kind=kind)
+        return display_cls(ax_or_fig, list(ax_or_fig.axes), kind=kind)
+    return display_cls(ax_or_fig.figure, ax_or_fig, kind=kind)
 
 
 # ---------- polymorphic top-level plot() dispatcher ----------
@@ -397,12 +405,10 @@ def plot(data: Any, *args: Any, kind: str | None = None, show: Show = True, **kw
     Display | list[Path]
         :class:`Display` in direct in-process mode; ``list[Path]`` in declarative spec mode.
     """
-    from . import behavior, decoding, erp, ingest, microstate, source, stats, tfr, topo
-    from ._adapters import is_spec_input
-    from ._readers.schema import AnalysisBundle
+    if type(data).__name__ == "AnalysisBundle" and isinstance(data, _get_lazy("AnalysisBundle")):
+        return _get_lazy("ingest").plot_loaded(data, kind=kind, **kwargs)
 
-    if isinstance(data, AnalysisBundle):
-        return ingest.plot_loaded(data, kind=kind, **kwargs)
+    from ._adapters import is_spec_input
 
     if is_spec_input(data):
         return _dispatch_spec(data, kind=kind, show=show)
@@ -412,33 +418,33 @@ def plot(data: Any, *args: Any, kind: str | None = None, show: Show = True, **kw
 
     # 1. NIfTI / neuroimaging volume
     if hasattr(data, "get_fdata") and hasattr(data, "affine"):
-        return source.plot(data, kind=kind or "neuro_map", show=show, **kwargs)
+        return _get_lazy("source").plot(data, kind=kind or "neuro_map", show=show, **kwargs)
 
     # 2. MNE objects
     if mod == "mne":
         # Spectrum / EpochsSpectrum
         if hasattr(data, "freqs") and hasattr(data, "get_data") and not hasattr(data, "times"):
-            return tfr.plot(data, kind=kind or "psd", show=show, **kwargs)
+            return _get_lazy("tfr").plot(data, kind=kind or "psd", show=show, **kwargs)
         # AverageTFR / EpochsTFR
         if hasattr(data, "freqs") and hasattr(data, "times") and hasattr(data, "data"):
-            return tfr.plot(data, kind=kind or "power", show=show, **kwargs)
+            return _get_lazy("tfr").plot(data, kind=kind or "power", show=show, **kwargs)
         # SourceEstimate
         if hasattr(data, "vertices") and hasattr(data, "times") and hasattr(data, "data"):
-            return source.plot(data, kind=kind or "envelope", show=show, **kwargs)
+            return _get_lazy("source").plot(data, kind=kind or "envelope", show=show, **kwargs)
         # Evoked
         if "Evoked" in cls_name:
             if kind in ("gfp", "butterfly"):
-                return microstate.plot(data, kind=kind, show=show, **kwargs)
+                return _get_lazy("microstate").plot(data, kind=kind, show=show, **kwargs)
             if kind in ("single", "row", "uncertainty") or "time" in kwargs or "times" in kwargs or args:
-                return topo.plot(data, *args, kind=kind or "auto", show=show, **kwargs)
-            return erp.plot(data, kind=kind or "waveform", show=show, **kwargs)
+                return _get_lazy("topo").plot(data, *args, kind=kind or "auto", show=show, **kwargs)
+            return _get_lazy("erp").plot(data, kind=kind or "waveform", show=show, **kwargs)
         # Epochs
         if "Epochs" in cls_name:
             if kind in ("gfp", "butterfly"):
-                return microstate.plot(data, kind=kind, show=show, **kwargs)
+                return _get_lazy("microstate").plot(data, kind=kind, show=show, **kwargs)
             if kind == "image" or "sort_by" in kwargs or "sigma" in kwargs:
-                return erp.plot(data, kind="image", show=show, **kwargs)
-            return erp.plot(data, kind=kind or "waveform", show=show, **kwargs)
+                return _get_lazy("erp").plot(data, kind="image", show=show, **kwargs)
+            return _get_lazy("erp").plot(data, kind=kind or "waveform", show=show, **kwargs)
 
     # 3. pandas DataFrame
     if mod == "pandas":
@@ -447,21 +453,21 @@ def plot(data: Any, *args: Any, kind: str | None = None, show: Show = True, **kw
 
             arr = np.asarray(data)
             if arr.dtype.kind in ("U", "S", "O"):
-                return microstate.plot(data, kind=kind or "sequence", show=show, **kwargs)
-            return behavior.plot(data, kind=kind or "distribution", show=show, **kwargs)
+                return _get_lazy("microstate").plot(data, kind=kind or "sequence", show=show, **kwargs)
+            return _get_lazy("behavior").plot(data, kind=kind or "distribution", show=show, **kwargs)
         if kind in ("paired", "scatter", "forest", "cluster", "conn"):
-            return stats.plot(data, kind=kind, show=show, **kwargs)
-        return behavior.plot(data, kind=kind or "raincloud", show=show, **kwargs)
+            return _get_lazy("stats").plot(data, kind=kind, show=show, **kwargs)
+        return _get_lazy("behavior").plot(data, kind=kind or "raincloud", show=show, **kwargs)
 
     # 4. Condition / columnar Mapping
     if isinstance(data, Mapping):
         if "x" in kwargs or "y" in kwargs or "value" in kwargs or "hue" in kwargs:
             if kind in ("paired", "scatter", "forest"):
-                return stats.plot(data, kind=kind, show=show, **kwargs)
-            return behavior.plot(data, kind=kind or "raincloud", show=show, **kwargs)
+                return _get_lazy("stats").plot(data, kind=kind, show=show, **kwargs)
+            return _get_lazy("behavior").plot(data, kind=kind or "raincloud", show=show, **kwargs)
         if kind in ("gfp", "butterfly"):
-            return microstate.plot(data, kind=kind, show=show, **kwargs)
-        return erp.plot(data, kind=kind or "waveform", show=show, **kwargs)
+            return _get_lazy("microstate").plot(data, kind=kind, show=show, **kwargs)
+        return _get_lazy("erp").plot(data, kind=kind or "waveform", show=show, **kwargs)
 
     # 5. NumPy arrays & Python sequences
     import numpy as np
@@ -470,21 +476,21 @@ def plot(data: Any, *args: Any, kind: str | None = None, show: Show = True, **kw
     if args:
         second = args[0]
         if kind in ("psd", "psd_topomap"):
-            return tfr.plot(data, second, kind=kind, show=show, **kwargs)
+            return _get_lazy("tfr").plot(data, second, kind=kind, show=show, **kwargs)
         if kind in ("timecourse", "generalization"):
-            return decoding.plot(data, second, kind=kind, show=show, **kwargs)
+            return _get_lazy("decoding").plot(data, second, kind=kind, show=show, **kwargs)
         if hasattr(second, "ch_names"):  # mne.Info
-            return topo.plot(data, second, kind=kind or "auto", show=show, **kwargs)
+            return _get_lazy("topo").plot(data, second, kind=kind or "auto", show=show, **kwargs)
         if "chance" in kwargs or "metric" in kwargs:
-            return decoding.plot(data, second, kind=kind or "auto", show=show, **kwargs)
+            return _get_lazy("decoding").plot(data, second, kind=kind or "auto", show=show, **kwargs)
         if "bands" in kwargs or "fmin" in kwargs or "fmax" in kwargs:
-            return tfr.plot(data, second, kind="psd", show=show, **kwargs)
+            return _get_lazy("tfr").plot(data, second, kind="psd", show=show, **kwargs)
         # Default 2-positional numeric arrays -> decoding if square or 1-D with times-like first arg
         arr2 = np.asarray(second)
         arr1 = np.asarray(data)
         if arr1.ndim == 1 and arr2.ndim == 2 and arr2.shape == (arr1.size, arr1.size):
-            return decoding.plot(data, second, kind=kind or "generalization", show=show, **kwargs)
-        return decoding.plot(data, second, kind=kind or "auto", show=show, **kwargs)
+            return _get_lazy("decoding").plot(data, second, kind=kind or "generalization", show=show, **kwargs)
+        return _get_lazy("decoding").plot(data, second, kind=kind or "auto", show=show, **kwargs)
 
     arr = np.asarray(data)
     if (
@@ -499,7 +505,7 @@ def plot(data: Any, *args: Any, kind: str | None = None, show: Show = True, **kw
             )
         )
     ):
-        return microstate.plot(data, kind=kind or "sequence", show=show, **kwargs)
+        return _get_lazy("microstate").plot(data, kind=kind or "sequence", show=show, **kwargs)
     if arr.dtype.kind == "O":
         raise TypeError(
             f"Unsupported data type {type(data).__name__!r} for brainplot.plot(). "
@@ -508,44 +514,44 @@ def plot(data: Any, *args: Any, kind: str | None = None, show: Show = True, **kw
 
     if kind is not None:
         if kind in ("waveform", "image", "explore", "combo"):
-            return erp.plot(data, kind=kind, show=show, **kwargs)
+            return _get_lazy("erp").plot(data, kind=kind, show=show, **kwargs)
         if kind in ("power", "itc", "psd", "psd_topomap"):
-            return tfr.plot(data, kind=kind, show=show, **kwargs)
+            return _get_lazy("tfr").plot(data, kind=kind, show=show, **kwargs)
         if kind in ("single", "row", "uncertainty", "template"):
-            return topo.plot(data, kind=kind, show=show, **kwargs)
+            return _get_lazy("topo").plot(data, kind=kind, show=show, **kwargs)
         if kind in ("gfp", "butterfly", "sequence", "occupancy", "transitions", "ribbon"):
-            return microstate.plot(data, kind=kind, show=show, **kwargs)
+            return _get_lazy("microstate").plot(data, kind=kind, show=show, **kwargs)
         if kind in ("timecourse", "generalization"):
-            return decoding.plot(data, kind=kind, show=show, **kwargs)
+            return _get_lazy("decoding").plot(data, kind=kind, show=show, **kwargs)
         if kind in ("cluster", "paired", "scatter", "forest", "conn", "matrix", "circle"):
-            return stats.plot(data, kind=kind, show=show, **kwargs)
+            return _get_lazy("stats").plot(data, kind=kind, show=show, **kwargs)
         if kind in ("envelope", "traces", "cortical", "neuro_map", "slice"):
-            return source.plot(data, kind=kind, show=show, **kwargs)
+            return _get_lazy("source").plot(data, kind=kind, show=show, **kwargs)
         if kind in ("raincloud", "box", "violin", "bar", "distribution", "ecdf", "hist", "qq", "grammar"):
-            return behavior.plot(data, kind=kind, show=show, **kwargs)
+            return _get_lazy("behavior").plot(data, kind=kind, show=show, **kwargs)
         raise ValueError(f"Unsupported kind={kind!r} in brainplot.plot().")
 
     # Infer from keyword arguments and array dimensionality
     if "freqs" in kwargs:
         if arr.ndim == 2 and "times" in kwargs:
-            return tfr.plot(data, kind="power", show=show, **kwargs)
-        return tfr.plot(data, kind="psd", show=show, **kwargs)
+            return _get_lazy("tfr").plot(data, kind="power", show=show, **kwargs)
+        return _get_lazy("tfr").plot(data, kind="psd", show=show, **kwargs)
     if "info" in kwargs or "uncertainty" in kwargs:
-        return topo.plot(data, kind="auto", show=show, **kwargs)
+        return _get_lazy("topo").plot(data, kind="auto", show=show, **kwargs)
     if "channels" in kwargs:
-        return stats.plot(data, kind="cluster", show=show, **kwargs)
+        return _get_lazy("stats").plot(data, kind="cluster", show=show, **kwargs)
     if "chance" in kwargs or "metric" in kwargs:
-        return decoding.plot(data, kind="auto", show=show, **kwargs)
+        return _get_lazy("decoding").plot(data, kind="auto", show=show, **kwargs)
     if arr.ndim == 3:
-        return source.plot(data, kind="neuro_map", show=show, **kwargs)
+        return _get_lazy("source").plot(data, kind="neuro_map", show=show, **kwargs)
     if arr.ndim == 2 and arr.shape[0] == arr.shape[1] and "times" not in kwargs and "unit" not in kwargs:
-        return stats.plot(data, kind="conn", show=show, **kwargs)
+        return _get_lazy("stats").plot(data, kind="conn", show=show, **kwargs)
     if "times" in kwargs:
         if arr.ndim == 2 and arr.shape[0] == arr.shape[1] and "unit" not in kwargs:
-            return decoding.plot(data, kind="generalization", show=show, **kwargs)
-        return erp.plot(data, kind="waveform", show=show, **kwargs)
+            return _get_lazy("decoding").plot(data, kind="generalization", show=show, **kwargs)
+        return _get_lazy("erp").plot(data, kind="waveform", show=show, **kwargs)
     if "ci" in kwargs:
-        return stats.plot(data, kind="forest", show=show, **kwargs)
+        return _get_lazy("stats").plot(data, kind="forest", show=show, **kwargs)
 
     raise ValueError(
         f"Cannot automatically infer plot domain for {type(data).__name__} with shape {arr.shape}. "
@@ -569,9 +575,7 @@ def explore(spec: Spec, show: Show = True) -> list[Path]:
     list[Path]
         Paths to the rendered PNG files.
     """
-    from . import erp
-
-    return erp.explore(spec, show=show)
+    return _get_lazy("erp").explore(spec, show=show)
 
 
 def find_windows(spec: Spec) -> list[dict[str, Any]]:
@@ -587,9 +591,7 @@ def find_windows(spec: Spec) -> list[dict[str, Any]]:
     list[dict[str, Any]]
         Candidate component windows as dictionaries (suggestions only).
     """
-    from . import erp
-
-    return erp.find_windows(spec)
+    return _get_lazy("erp").find_windows(spec)
 
 
 @_public
@@ -616,9 +618,7 @@ def inspect(data_path: str | os.PathLike[str]) -> dict[str, Any]:
         has_mne_subjects = any(target.rglob(pat) for pat in ("*-epo.fif", "*-ave.fif", "*.set"))
         if has_mne_subjects:
             return _worker("inspect", target)
-    from . import ingest
-
-    return ingest.inspect_path(target).to_dict()
+    return _get_lazy("ingest").inspect_path(target).to_dict()
 
 
 @_public
@@ -671,9 +671,7 @@ def export_figure(
     dict[str, Any]
         Export manifest with ``'outputs'`` mapping format names to written ``Path`` objects.
     """
-    from ._display import _load_export_utils
-
-    utils = _load_export_utils()
+    utils = _get_lazy("_load_export_utils")()
     return utils.export_figure(
         fig,
         Path(out_stem),
@@ -695,66 +693,46 @@ def check_env() -> None:
 
 # ---------- backward-compatible legacy flat aliases (emit DeprecationWarning) ----------
 def _legacy_erp_explore(spec: Spec, show: Show = True) -> list[Path]:
-    from . import erp
-
-    return erp.explore(spec, show=show)
+    return _get_lazy("erp").explore(spec, show=show)
 
 
 def _legacy_erp_windows(spec: Spec) -> list[dict[str, Any]]:
-    from . import erp
-
-    return erp.find_windows(spec)
+    return _get_lazy("erp").find_windows(spec)
 
 
-def _legacy_cluster(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Any:
-    from . import stats
-
-    return stats.plot(spec_or_data, kind="cluster", show=show, **kwargs)
+def _legacy_cluster(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    return _get_lazy("stats").plot(spec_or_data, kind="cluster", show=show, **kwargs)
 
 
-def _legacy_erp_image(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Any:
-    from . import erp
-
-    return erp.plot(spec_or_data, kind="image", show=show, **kwargs)
+def _legacy_erp_image(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    return _get_lazy("erp").plot(spec_or_data, kind="image", show=show, **kwargs)
 
 
-def _legacy_conn(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Any:
-    from . import stats
-
+def _legacy_conn(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
     kind = kwargs.pop("kind", "conn")
-    return stats.plot(spec_or_data, kind=kind, show=show, **kwargs)
+    return _get_lazy("stats").plot(spec_or_data, kind=kind, show=show, **kwargs)
 
 
-def _legacy_distribution(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Any:
-    from . import behavior
-
+def _legacy_distribution(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
     kind = kwargs.pop("kind", "distribution")
-    return behavior.plot(spec_or_data, kind=kind, show=show, **kwargs)
+    return _get_lazy("behavior").plot(spec_or_data, kind=kind, show=show, **kwargs)
 
 
-def _legacy_grammar(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Any:
-    from . import behavior
-
-    return behavior.plot(spec_or_data, kind="grammar", show=show, **kwargs)
+def _legacy_grammar(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    return _get_lazy("behavior").plot(spec_or_data, kind="grammar", show=show, **kwargs)
 
 
-def _legacy_neuro_map(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Any:
-    from . import source
-
-    return source.plot(spec_or_data, kind="neuro_map", show=show, **kwargs)
+def _legacy_neuro_map(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    return _get_lazy("source").plot(spec_or_data, kind="neuro_map", show=show, **kwargs)
 
 
-def _legacy_sequence(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Any:
-    from . import microstate
-
+def _legacy_sequence(spec_or_data: Any, show: Show = True, **kwargs: Any) -> Display | list[Path]:
     kind = kwargs.pop("kind", "sequence")
-    return microstate.plot(spec_or_data, kind=kind, show=show, **kwargs)
+    return _get_lazy("microstate").plot(spec_or_data, kind=kind, show=show, **kwargs)
 
 
-def _legacy_psd(spec_or_data: Any, psd_values: Any = None, *, show: Show = True, **kwargs: Any) -> Any:
-    from . import tfr
-
-    return tfr.plot(spec_or_data, psd_values, kind="psd", show=show, **kwargs)
+def _legacy_psd(spec_or_data: Any, psd_values: Any = None, *, show: Show = True, **kwargs: Any) -> Display | list[Path]:
+    return _get_lazy("tfr").plot(spec_or_data, psd_values, kind="psd", show=show, **kwargs)
 
 
 def _legacy_mvpa(
@@ -764,10 +742,8 @@ def _legacy_mvpa(
     show: Show = True,
     kind: str | None = None,
     **kwargs: Any,
-) -> Any:
-    from . import decoding
-
-    return decoding.plot(spec_or_data, scores, kind=kind or "auto", show=show, **kwargs)
+) -> Display | list[Path]:
+    return _get_lazy("decoding").plot(spec_or_data, scores, kind=kind or "auto", show=show, **kwargs)
 
 
 _LEGACY_VERB_EXPORTS: dict[str, tuple[Any, str]] = {
@@ -787,19 +763,15 @@ _LEGACY_VERB_EXPORTS: dict[str, tuple[Any, str]] = {
 
 def __getattr__(name: str) -> Any:
     if name in _LAZY_SUBMODULES:
-        from importlib import import_module
-
         mod = import_module(f".{name}", package=__name__)
         globals()[name] = mod
         return mod
 
     if name in _LAZY_ATTRS:
-        from importlib import import_module
-
         module_name, attr_name = _LAZY_ATTRS[name]
-        val = getattr(import_module(module_name, package=__name__), attr_name)
-        globals()[name] = val
-        return val
+        value = getattr(import_module(module_name, package=__name__), attr_name)
+        globals()[name] = value
+        return value
 
     if name in _LEGACY_VERB_EXPORTS:
         fn, target = _LEGACY_VERB_EXPORTS[name]
@@ -813,8 +785,6 @@ def __getattr__(name: str) -> Any:
         return getattr(_slide_helpers, name)
 
     if name in _LEGACY_RENDER_EXPORTS:
-        from importlib import import_module
-
         module_name, target = _LEGACY_RENDER_EXPORTS[name]
         deprecate_alias(f"brainplot.{name}", target, stacklevel=2)
         return getattr(import_module(f"._render.{module_name}", package=__name__), name)

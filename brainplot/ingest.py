@@ -23,7 +23,7 @@ import numpy as np
 from ._display import Display
 from ._readers.besa import read_besa
 from ._readers.cartool import read_cartool
-from ._readers.eeglab import read_eeglab
+from ._readers.eeglab import read_eeglab, sniff_eeglab_set
 from ._readers.fieldtrip import read_fieldtrip, sniff_fieldtrip_mat
 from ._readers.schema import (
     AnalysisBundle,
@@ -346,12 +346,12 @@ def _inspect_single_file(p: Path) -> InspectionReport:
         sfreq = None
         if suf == ".set":
             try:
-                bundle = read_eeglab(p)
-                artifact = bundle.artifact_type
-                n_ch = bundle.n_channels
-                n_t = bundle.n_times
-                sfreq = bundle.sfreq
-                companions = list(bundle.provenance.companion_files)
+                info = sniff_eeglab_set(p)
+                artifact = str(info["artifact_type"])
+                n_ch = info["n_channels"]
+                n_t = info["n_times"]
+                sfreq = info["sfreq"]
+                companions = list(info["companion_files"])
             except Exception:
                 pass
         mods, plugins = _recommendations_for(artifact)
@@ -384,14 +384,19 @@ def _inspect_single_file(p: Path) -> InspectionReport:
     return _delegate_legacy_inspect(p)
 
 
-def _select_fieldtrip_directory_files(mats: list[Path]) -> tuple[Path, Path | None, list[Path]]:
+def _select_fieldtrip_directory_files(
+    mats: list[Path],
+) -> tuple[Path, Path | None, list[Path], dict[str, Any] | None]:
     """Prioritize data structs (timelock/freq/stat/source) over montage structs (elec/grad/layout)."""
     data_mats: list[Path] = []
     elec_mats: list[Path] = []
     other_mats: list[Path] = []
+    sniffed: dict[Path, dict[str, Any]] = {}
     for cand in mats:
         try:
-            ft_type = sniff_fieldtrip_mat(cand).get("ft_type")
+            info = sniff_fieldtrip_mat(cand)
+            sniffed[cand] = info
+            ft_type = info.get("ft_type")
         except Exception:
             ft_type = "unknown"
         if ft_type in ("timelock", "freq", "stat", "source"):
@@ -403,7 +408,7 @@ def _select_fieldtrip_directory_files(mats: list[Path]) -> tuple[Path, Path | No
     primary = data_mats[0] if data_mats else (other_mats[0] if other_mats else elec_mats[0])
     coords = elec_mats[0] if (elec_mats and elec_mats[0] != primary) else None
     companions = [m for m in mats if m != primary]
-    return primary, coords, companions
+    return primary, coords, companions, sniffed.get(primary)
 
 
 def _inspect_directory(p: Path) -> InspectionReport:
@@ -455,13 +460,24 @@ def _inspect_directory(p: Path) -> InspectionReport:
     # FieldTrip directory
     mats = sorted(p.glob("*.mat"))
     if mats:
-        primary, _, companions = _select_fieldtrip_directory_files(mats)
-        primary_report = _inspect_single_file(primary)
-        primary_report.path = str(p)
-        primary_report.details["primary_file"] = str(primary)
-        if companions:
-            primary_report.companion_files = [str(m) for m in companions]
-        return primary_report
+        primary, coords, companions, primary_info = _select_fieldtrip_directory_files(mats)
+        if primary_info is None:
+            primary_info = sniff_fieldtrip_mat(primary)
+        artifact = str(primary_info.get("artifact_type", "unknown"))
+        mods, plugins = _recommendations_for(artifact)
+        details = dict(primary_info)
+        details["primary_file"] = str(primary)
+        if coords is not None:
+            details["coords_file"] = str(coords)
+        return InspectionReport(
+            path=str(p),
+            software="fieldtrip",
+            artifact_type=artifact,
+            companion_files=[str(m) for m in companions] if companions else [],
+            recommended_modules=mods,
+            recommended_plugins=plugins,
+            details=details,
+        )
 
     return _delegate_legacy_inspect(p)
 
@@ -784,17 +800,27 @@ def load_analysis(
     if not p.exists():
         raise FileNotFoundError(f"Path does not exist: {p}")
 
-    resolved_sw = software.strip().lower() if software is not None else inspect_path(p).software
+    report: InspectionReport | None = None
+    if software is not None:
+        resolved_sw = software.strip().lower()
+    else:
+        report = inspect_path(p)
+        resolved_sw = report.software
     if resolved_sw == "cartool":
         return read_cartool(p, coords_path=coords_path, header_path=header_path, **kwargs)
     if resolved_sw == "fieldtrip":
         if p.is_dir():
-            mats = sorted(p.glob("*.mat"))
-            if not mats:
-                raise IngestionValidationError(f"{p}: no .mat files found for FieldTrip directory load.")
-            target, auto_coords, _ = _select_fieldtrip_directory_files(mats)
-            if coords_path is None and auto_coords is not None:
-                coords_path = auto_coords
+            if report is not None and "primary_file" in report.details:
+                target = Path(report.details["primary_file"])
+                if coords_path is None and report.details.get("coords_file") is not None:
+                    coords_path = Path(report.details["coords_file"])
+            else:
+                mats = sorted(p.glob("*.mat"))
+                if not mats:
+                    raise IngestionValidationError(f"{p}: no .mat files found for FieldTrip directory load.")
+                target, auto_coords, _, _ = _select_fieldtrip_directory_files(mats)
+                if coords_path is None and auto_coords is not None:
+                    coords_path = auto_coords
             return read_fieldtrip(target, coords_path=coords_path, **kwargs)
         return read_fieldtrip(p, coords_path=coords_path, **kwargs)
     if resolved_sw == "eeglab":
