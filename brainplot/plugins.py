@@ -582,7 +582,7 @@ def render_plugin(
     ax: Any = None,
     fig: Any = None,
     ppt: Any = None,
-    validate_qa: bool = False,
+    validate_qa: bool = True,
     validate_data: bool = False,
     **kwargs: Any,
 ) -> Any:

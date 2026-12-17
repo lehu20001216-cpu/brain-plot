@@ -6,6 +6,8 @@ import base64
 import html
 import io
 import os
+import shutil
+import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -325,7 +327,7 @@ class Display:
         formats: str | Iterable[str] | None = None,
         style: str | None = None,
         bbox_inches: str | None = "tight",
-        validate_qa: bool = False,
+        validate_qa: bool = True,
         mode: str | None = None,
         free_aspect: bool | None = None,
         plugin: str | None = None,
@@ -348,8 +350,9 @@ class Display:
             Optional style preset name forwarded to ``export_utils.export_figure``.
         bbox_inches : str | None, default "tight"
             Bounding box option forwarded to ``Figure.savefig``.
-        validate_qa : bool, default False
-            If ``True``, raise ``ValueError`` when hard-gate QA fails on the saved figure.
+        validate_qa : bool, default True
+            If ``True``, raise ``ValueError`` when hard-gate QA fails on the saved figure
+            without leaving any new or overwritten file at the target path.
         **savefig_kwargs
             Additional keyword arguments forwarded to ``Figure.savefig``.
 
@@ -377,6 +380,13 @@ class Display:
             else self.meta.get("free_aspect", getattr(self.fig, "_brainplot_ppt_free_aspect", None))
         )
 
+        def _promote_file(staged_file: Path, final_file: Path, *, same_dir: bool) -> None:
+            final_file.parent.mkdir(parents=True, exist_ok=True)
+            if same_dir:
+                os.replace(staged_file, final_file)
+            else:
+                shutil.move(str(staged_file), str(final_file))
+
         dest = Path(path)
         if formats is not None:
             fmt_list = [formats] if isinstance(formats, str) else list(formats)
@@ -385,15 +395,84 @@ class Display:
                 if dest.suffix.lstrip(".").lower() in (*export_utils.SUPPORTED_FORMATS, "tif")
                 else dest
             )
+            if not validate_qa:
+                res = export_utils.export_figure(
+                    self.fig,
+                    stem,
+                    formats=fmt_list,
+                    style=style,
+                    dpi=dpi,
+                    savefig_kwargs=extra,
+                )
+                outputs = res["outputs"]
+                self.qa(
+                    preset_name=qa_preset,
+                    spec=qa_spec,
+                    dpi=dpi,
+                    mode=resolved_mode,
+                    free_aspect=resolved_free_aspect,
+                    plugin=plugin,
+                    strict=False,
+                    png_path=outputs.get("png"),
+                    svg_path=outputs.get("svg"),
+                    pdf_path=outputs.get("pdf"),
+                    eps_path=outputs.get("eps"),
+                    tiff_path=outputs.get("tiff"),
+                )
+                return outputs
+
+            stage_parent = stem.parent if stem.parent.exists() else None
+            with tempfile.TemporaryDirectory(dir=stage_parent, prefix=".brainplot_stage_") as tmp_dir:
+                tmp_stem = Path(tmp_dir) / stem.name
+                res = export_utils.export_figure(
+                    self.fig,
+                    tmp_stem,
+                    formats=fmt_list,
+                    style=style,
+                    dpi=dpi,
+                    savefig_kwargs=extra,
+                )
+                staged_outputs = res["outputs"]
+                self.qa(
+                    preset_name=qa_preset,
+                    spec=qa_spec,
+                    dpi=dpi,
+                    mode=resolved_mode,
+                    free_aspect=resolved_free_aspect,
+                    plugin=plugin,
+                    strict=True,
+                    png_path=staged_outputs.get("png"),
+                    svg_path=staged_outputs.get("svg"),
+                    pdf_path=staged_outputs.get("pdf"),
+                    eps_path=staged_outputs.get("eps"),
+                    tiff_path=staged_outputs.get("tiff"),
+                )
+                final_outputs: dict[str, Path] = {}
+                for fmt_key, staged_p in staged_outputs.items():
+                    final_p = Path(f"{stem}.{fmt_key}")
+                    _promote_file(staged_p, final_p, same_dir=stage_parent is not None)
+                    final_outputs[fmt_key] = final_p
+                return final_outputs
+
+        suffix = dest.suffix.lstrip(".").lower()
+        fmt = "tiff" if suffix == "tif" else (suffix or "png")
+        export_utils.validate_formats([fmt])
+        stem = dest.with_suffix("") if suffix else dest
+        final_out = dest if suffix == "tif" else Path(f"{stem}.{fmt}")
+
+        if not validate_qa:
             res = export_utils.export_figure(
                 self.fig,
                 stem,
-                formats=fmt_list,
+                formats=[fmt],
                 style=style,
                 dpi=dpi,
                 savefig_kwargs=extra,
             )
-            outputs = res["outputs"]
+            out_path = res["outputs"][fmt]
+            if suffix == "tif" and out_path != dest:
+                out_path.replace(dest)
+                out_path = dest
             self.qa(
                 preset_name=qa_preset,
                 spec=qa_spec,
@@ -401,42 +480,35 @@ class Display:
                 mode=resolved_mode,
                 free_aspect=resolved_free_aspect,
                 plugin=plugin,
-                strict=validate_qa,
-                png_path=outputs.get("png"),
-                svg_path=outputs.get("svg"),
-                pdf_path=outputs.get("pdf"),
-                eps_path=outputs.get("eps"),
-                tiff_path=outputs.get("tiff"),
+                strict=False,
+                **{f"{fmt}_path": out_path},
             )
-            return outputs
+            return out_path
 
-        suffix = dest.suffix.lstrip(".").lower()
-        fmt = "tiff" if suffix == "tif" else (suffix or "png")
-        export_utils.validate_formats([fmt])
-        stem = dest.with_suffix("") if suffix else dest
-        res = export_utils.export_figure(
-            self.fig,
-            stem,
-            formats=[fmt],
-            style=style,
-            dpi=dpi,
-            savefig_kwargs=extra,
-        )
-        out_path = res["outputs"][fmt]
-        if suffix == "tif" and out_path != dest:
-            out_path.replace(dest)
-            out_path = dest
-        self.qa(
-            preset_name=qa_preset,
-            spec=qa_spec,
-            dpi=dpi,
-            mode=resolved_mode,
-            free_aspect=resolved_free_aspect,
-            plugin=plugin,
-            strict=validate_qa,
-            **{f"{fmt}_path": out_path},
-        )
-        return out_path
+        stage_parent = final_out.parent if final_out.parent.exists() else None
+        with tempfile.TemporaryDirectory(dir=stage_parent, prefix=".brainplot_stage_") as tmp_dir:
+            tmp_stem = Path(tmp_dir) / stem.name
+            res = export_utils.export_figure(
+                self.fig,
+                tmp_stem,
+                formats=[fmt],
+                style=style,
+                dpi=dpi,
+                savefig_kwargs=extra,
+            )
+            staged_path = res["outputs"][fmt]
+            self.qa(
+                preset_name=qa_preset,
+                spec=qa_spec,
+                dpi=dpi,
+                mode=resolved_mode,
+                free_aspect=resolved_free_aspect,
+                plugin=plugin,
+                strict=True,
+                **{f"{fmt}_path": staged_path},
+            )
+            _promote_file(staged_path, final_out, same_dir=stage_parent is not None)
+        return final_out
 
     def close(self) -> None:
         """Release figure resources cleanly."""

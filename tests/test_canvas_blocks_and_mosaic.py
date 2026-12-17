@@ -534,7 +534,8 @@ def test_subfigure_hosted_ax_display_wraps_root_figure_and_saves(tmp_path: Path)
         png_bytes = disp._repr_png_()
         assert png_bytes[:8] == b"\x89PNG\r\n\x1a\n"
     out_png = tmp_path / "subfig_hosted_ax.png"
-    displays[0].save(out_png, dpi=100)
+    # Raw 3x3 subfigure grid intentionally omits colorbars/layout spacing to test root-figure save() plumbing
+    displays[0].save(out_png, dpi=100, validate_qa=False)
     assert out_png.exists() and out_png.stat().st_size > 0
 
 
