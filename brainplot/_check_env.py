@@ -1,15 +1,23 @@
-"""Environment check for brain-plot, standard library only (works before MNE is installed):
+"""Environment check for brainplot, standard library only (works before MNE is installed):
 
-    python check_env.py
+    brainplot check-env
+    python3 -m brainplot.cli check-env
 
-Prints this interpreter, the versions of the packages the scripts need, whether Arial/Helvetica is available, and
-"OK" or what to install. Run it with the Python you will use for erp_plot.py / microstate_plot.py.
+Prints this interpreter, the versions of required and optional packages, whether Arial/Helvetica/Arimo is available,
+and "OK" or what to install. Run it with the Python you will use for brainplot.
 """
 
 import importlib
 import sys
 
-NEED = {"mne": (1, 7), "matplotlib": (3, 8), "numpy": (1, 23), "scipy": (1, 9), "pandas": (1, 5)}
+NEED = {
+    "mne": (1, 7),
+    "matplotlib": (3, 8),
+    "numpy": (1, 23),
+    "scipy": (1, 9),
+    "pandas": (1, 5),
+    "h5py": (3, 8),
+}
 OPTIONAL = {
     "pymatreader": "epoched EEGLAB .set input (brainplot[eeglab])",
     "pyvista": "3D brain source maps (brainplot[source]); also needs fsaverage",

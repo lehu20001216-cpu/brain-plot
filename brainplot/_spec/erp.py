@@ -62,7 +62,7 @@ from brainplot._house import (
     x_ticks as x_ticks,
 )
 from brainplot._render.topomap import draw_topomap
-from brainplot._render.waveform import draw_waveform_trace
+from brainplot._render.waveform import draw_waveform_trace, render_erp_topo_grid
 
 LOADER_VERSION = 5  # content hashes bind cached data to inputs and the loader implementation
 CACHE_KEEP = 6  # most recently used caches kept in brain_plot_<data>/.cache/ (each can be tens of MB; rule O1)
@@ -103,6 +103,10 @@ OPTIONAL = {
     "ylim_uv",
     "vlim_uv",
     "formats",
+    "sensors",
+    "show_names",
+    "mask_params",
+    "highlight_channels",
 } | {"slot", "deck_policy", "slide_in"}
 COMPONENT_KEYS = {"name", "channels", "tmin_ms", "tmax_ms"}  # + optional window_source (caption only)
 
@@ -362,6 +366,42 @@ def _check_ylim_clip(ylim, data_min, data_max, label="waveform"):
         )
 
 
+def validate_topomap_sensor_spec(spec):
+    """Validate optional topomap sensor/label/mask keys shared by ERP and TFR declarative specs."""
+    if "sensors" in spec:
+        val = spec["sensors"]
+        if not (isinstance(val, bool) or (isinstance(val, str) and bool(val.strip()))):
+            die(f"sensors must be a boolean or a non-empty marker string (got {val!r})")
+    if "show_names" in spec and not isinstance(spec["show_names"], bool):
+        die(f"show_names must be a boolean (got {spec['show_names']!r})")
+    if "mask_params" in spec and not isinstance(spec["mask_params"], dict):
+        die(f"mask_params must be a dict of Matplotlib marker kwargs (got {type(spec['mask_params']).__name__})")
+    if "highlight_channels" in spec:
+        hl = spec["highlight_channels"]
+        if not isinstance(hl, list) or not all(isinstance(ch, str) and ch.strip() for ch in hl):
+            die("highlight_channels must be a list of non-empty channel name strings")
+
+
+def topomap_sensor_kwargs(spec, info):
+    """Resolve draw_topomap() keyword arguments for optional sensor markers, names, and ROI highlights."""
+    sensors = spec.get("sensors", False)
+    mask_params = {"markeredgewidth": 0.3}
+    if spec.get("mask_params"):
+        mask_params.update(spec["mask_params"])
+    kw = {"sensors": sensors, "mask_params": mask_params}
+    if spec.get("show_names", False):
+        kw["names"] = list(info.ch_names)
+    hl = spec.get("highlight_channels")
+    if hl is not None:
+        ch_set = set(info.ch_names)
+        missing = [ch for ch in hl if ch not in ch_set]
+        if missing:
+            die(f"highlight_channels contains unknown channel(s): {missing!r}")
+        hl_set = set(hl)
+        kw["mask"] = np.array([ch in hl_set for ch in info.ch_names], dtype=bool)
+    return kw
+
+
 def check_spec(spec, allow_region=False):
     keys = set(spec)
     if REQUIRED - keys:
@@ -380,6 +420,7 @@ def check_spec(spec, allow_region=False):
             export_utils.validate_formats(spec["formats"])
         except ValueError as exc:
             die(str(exc))
+    validate_topomap_sensor_spec(spec)
     if spec.get("overlay", "groups") not in ("groups", "conditions"):
         die("overlay must be 'groups' or 'conditions'")
     if "group_by" in spec and not text(spec["group_by"]):
@@ -471,22 +512,23 @@ def check_spec(spec, allow_region=False):
             die(f"'{k}' must be a non-empty string")
     erp = spec.get("kind", "combo") == "erp"
     if erp:  # kind "erp" draws by channel; components are optional gray bands (rule K1)
-        if spec.get("layout", "roi") not in ("single", "grid", "roi"):
-            die("layout must be 'single', 'grid' or 'roi'")
+        layout = spec.get("layout", "roi")
+        if layout not in ("single", "grid", "roi", "topo_grid"):
+            die("layout must be 'single', 'grid', 'roi' or 'topo_grid'")
         ch = spec.get("channels")
-        rows = ch if spec.get("layout", "roi") == "grid" else [ch]
-        if not (ch == "all" and spec.get("layout") == "single") and not (
+        rows = ch if layout == "grid" else [ch]
+        if not (ch == "all" and layout in ("single", "topo_grid")) and not (
             isinstance(ch, list)
             and ch
             and all(isinstance(r, list) and r and all(text(x) for x in r) for r in rows)
             and len(sum(rows, [])) == len(set(sum(rows, [])))
         ):
             die(
-                "kind 'erp' needs channels: a list of names (single/roi), rows of names (grid), or 'all' (single); "
-                "no repeats"
+                "kind 'erp' needs channels: a list of names (single/roi/topo_grid), rows of names (grid), or 'all' "
+                "(single/topo_grid); no repeats"
             )
-        if spec.get("layout") == "grid" and spec.get("error", "none") == "sem":
-            die("layout 'grid' draws no SEM band; use 'roi' or 'single' for error: 'sem'")
+        if layout == "grid" and spec.get("error", "none") == "sem":
+            die("layout 'grid' draws no SEM band; use 'roi', 'single' or 'topo_grid' for error: 'sem'")
     elif "channels" in spec or "layout" in spec:
         die("'channels' and 'layout' belong to kind 'erp'; combo/topo take channels per component")
     elif not spec.get("components"):
@@ -1956,6 +1998,7 @@ def draw_inset(
                 mx = left + col * (max(size_mm, tw) + INSET_COL_GAP_MM) + (max(size_mm, tw) - size_mm) / 2
                 my = bottom + INSET_LABEL_MM + (nrow_t - 1 - row) * (size_mm + MAP_GAP_MM)
                 tax = fig.add_axes([mx / W, my / H, size_mm / W, size_mm / H])
+                topo_sensor_kw = topomap_sensor_kwargs(spec, info)
                 im, _ = draw_topomap(
                     topo[key, l],
                     info,
@@ -1964,12 +2007,11 @@ def draw_inset(
                     cmap=spec.get("cmap", ERP_CMAP),
                     vlim=(-v, v),
                     contours=levels,
-                    sensors=False,
                     extrapolate=TOPO["extrapolate"],
                     image_interp=TOPO["image_interp"],
                     sphere=sphere,
-                    mask_params=dict(markeredgewidth=0.3),
-                )  # rule L11: no marks
+                    **topo_sensor_kw,
+                )  # rule L11: default sensors=False
                 a_ = im.get_array()
                 if np.ma.count(a_):
                     peak = max(peak, float(np.ma.abs(a_).max()))
@@ -2151,6 +2193,7 @@ def draw(
                 tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
                 if j == 0 and is_legacy:
                     letter(tax, 2 * r_i + 1, x=0.0, y=0.95, legacy=True)
+                topo_sensor_kw = topomap_sensor_kwargs(spec, info)
                 im, _ = draw_topomap(
                     topo[p, l],
                     info,
@@ -2159,12 +2202,11 @@ def draw(
                     cmap=spec.get("cmap", ERP_CMAP),
                     vlim=(-v, v),
                     contours=levels,
-                    sensors=False,
                     extrapolate=TOPO["extrapolate"],
                     image_interp=TOPO["image_interp"],
                     sphere=sphere,
                     legacy=is_legacy,
-                    mask_params=dict(markeredgewidth=0.3),
+                    **topo_sensor_kw,
                 )
                 a = im.get_array()
                 if np.ma.count(a):
@@ -2351,6 +2393,7 @@ def draw_topo(spec, comp, panels, lines, topo, v, info, sphere):
                 tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
                 if j == 0:
                     letter(tax, r_i, x=0.0, y=0.95, legacy=is_legacy, case=panel_case)
+                topo_sensor_kw = topomap_sensor_kwargs(spec, info)
                 im, _ = draw_topomap(
                     topo[p, l],
                     info,
@@ -2359,12 +2402,11 @@ def draw_topo(spec, comp, panels, lines, topo, v, info, sphere):
                     cmap=spec.get("cmap", ERP_CMAP),
                     vlim=(-v, v),
                     contours=levels,
-                    sensors=False,
                     extrapolate=TOPO["extrapolate"],
                     image_interp=TOPO["image_interp"],
                     sphere=sphere,
-                    mask_params=dict(markeredgewidth=0.3),
-                )  # rule L11: no marks; MNE takes the
+                    **topo_sensor_kw,
+                )  # rule L11: default sensors=False; MNE takes the
                 # contour width (0.15 pt) from this parameter even without a mask
                 a = im.get_array()
                 if np.ma.count(a):
@@ -2512,6 +2554,16 @@ def plot(spec):
         jobs = [dict(c, bands=[c]) for c in comps]
     elif layout == "grid":
         jobs = [dict(channels=sum(spec["channels"], []), bands=comps)]
+    elif layout == "topo_grid":
+        if spec["channels"] == "all":
+            bads = set(info["bads"])
+            ch_types = info.get_channel_types()
+            topo_chans = [c for c, ct in zip(info.ch_names, ch_types) if ct == "eeg" and c not in bads]
+            if not topo_chans:
+                die("no good EEG channels available for layout 'topo_grid'")
+        else:
+            topo_chans = list(spec["channels"])
+        jobs = [dict(channels=topo_chans, bands=comps)]
     elif layout == "single":
         jobs = [
             dict(channels=[c], bands=comps) for c in (info.ch_names if spec["channels"] == "all" else spec["channels"])
@@ -2524,6 +2576,26 @@ def plot(spec):
     if kind == "erp" and layout == "grid":
         return plot_grid(
             spec, data, info, meta, panels, lines, get, colors, labels, ms, t, lo, hi, negative_up, comps, slide
+        )
+    if kind == "erp" and layout == "topo_grid":
+        return plot_topo_grid(
+            spec,
+            data,
+            info,
+            meta,
+            panels,
+            lines,
+            get,
+            colors,
+            labels,
+            ms,
+            t,
+            lo,
+            hi,
+            negative_up,
+            comps,
+            jobs[0]["channels"],
+            slide,
         )
     sphere = common_sphere(info)
     computed = []
@@ -2911,6 +2983,110 @@ def plot_grid(
     print("wrote", *[f"{o}.png/.svg" for o in outs], sep="\n  ")
 
 
+def plot_topo_grid(
+    spec,
+    data,
+    info,
+    meta,
+    panels,
+    lines,
+    get,
+    colors,
+    labels,
+    ms,
+    t,
+    lo,
+    hi,
+    negative_up,
+    comps,
+    ch_names,
+    slide=None,
+):
+    """kind 'erp', layout 'topo_grid': one figure per facet level, channels arranged by 2D scalp montage."""
+    ch_idx = [info.ch_names.index(c) for c in ch_names]
+    picked_info = mne.pick_info(info, ch_idx, copy=True)
+    styles = line_styles(spec, len(lines))
+    what = "conditions" if spec.get("overlay", "groups") == "conditions" else "groups"
+    chan_part = "all" if spec["channels"] == "all" else f"{len(ch_names)}ch"
+    use_sem = spec.get("error", "none") == "sem"
+    W, H = canvas_size(spec)
+    win_list = [(b["tmin_ms"], b["tmax_ms"], b["name"]) for b in comps]
+    outs = []
+    for p, plabel in panels:
+        means_list = []
+        bands_err = []
+        for l, _ in lines:
+            raw_pl = np.asarray(get(p, l), dtype=float)[:, ch_idx, :][:, :, t]  # (n_subj, n_ch, n_t)
+            mean_pl = raw_pl.mean(axis=0)
+            means_list.append(mean_pl)
+            if use_sem and len(raw_pl) >= 2:
+                sem_pl = raw_pl.std(axis=0, ddof=1) / np.sqrt(len(raw_pl))
+                bands_err.append((mean_pl - sem_pl, mean_pl + sem_pl))
+            else:
+                bands_err.append(None)
+        means = np.asarray(means_list, dtype=float)
+        ylim_arg = None
+        if "ylim_uv" in spec:
+            ylim_arg = [float(spec["ylim_uv"][0]), float(spec["ylim_uv"][1])]
+            lo_val = float(means.min())
+            hi_val = float(means.max())
+            for b in bands_err:
+                if b is not None:
+                    lo_val = min(lo_val, float(b[0].min()))
+                    hi_val = max(hi_val, float(b[1].max()))
+            _check_ylim_clip(ylim_arg, lo_val, hi_val, label=plabel or "topo_grid")
+        stem = f"ERP-topo-grid_{chan_part}_{what}_{safe(plabel)}{band_part(comps)}" + subset_part(spec, meta, (what,))
+        out = versioned(out_root(spec) / "ERP", stem)
+        try:
+            fig, render_meta = render_erp_topo_grid(
+                picked_info,
+                ms[t],
+                means,
+                bands_err=bands_err,
+                labels=labels,
+                colors=colors[: len(lines)],
+                linestyles=styles,
+                xlim=(lo, hi),
+                ylim=ylim_arg,
+                negative_up=negative_up,
+                windows=win_list,
+                time_unit="ms",
+                times_in_ms=True,
+                title=plabel,
+                figsize_mm=(W, H),
+                dpi=600,
+                style=spec.get("style"),
+            )
+        except ValueError as exc:
+            die(str(exc))
+        notes = list(render_meta.get("warnings", []))
+        issues = report_layout(fig, out.name, notes)
+        save_figure(fig, out, slide, dpi=600, formats=spec.get("formats"), style=spec.get("style"))
+        plt.close(fig)
+        comp = dict(channels=list(ch_names), bands=comps)
+        caption(
+            spec, comp, meta, list(data), list(spec["conditions"]), out, ms, 0, render_meta["sphere"], "erp", level=p
+        )
+        write_run(
+            spec,
+            meta,
+            out,
+            comp,
+            ms,
+            [W, H],
+            render_meta["n_lines"],
+            0,
+            legend="under the scalp layout",
+            slide=slide,
+            layout_issues=issues,
+            layout_notes=notes,
+            colour_distinctness=colour_check(colors[: len(lines)], "line colours", styles),
+        )
+        archive(out)
+        outs.append(out)
+    print("wrote", *[f"{o}.png/.svg" for o in outs], sep="\n  ")
+
+
 def trials(meta, g, i):
     """n and trials per subject for group g, condition index i (caption facts)."""
     per = np.array([s[i] for s in meta["nave"][g]])
@@ -2962,7 +3138,12 @@ def caption(
             f"- Flat channels kept (spec flat_channels, e.g. the reference electrode): {', '.join(spec['flat_channels'])}"
         )
     if kind == "erp":
-        how = {"single": "channel", "grid": "one panel per channel:", "roi": "mean of"}[spec.get("layout", "roi")]
+        how = {
+            "single": "channel",
+            "grid": "one panel per channel:",
+            "roi": "mean of",
+            "topo_grid": "2D scalp topographic layout across channels:",
+        }[spec.get("layout", "roi")]
         L.append(f"- Waveforms: {how} {', '.join(comp['channels'])}")
     for b in comp["bands"]:
         a = ms[sample_mask(ms, b["tmin_ms"], b["tmax_ms"])]
@@ -3087,6 +3268,7 @@ def caption(
             "single": f"channel {', '.join(comp['channels'])}",
             "roi": f"mean of {', '.join(comp['channels'])}",
             "grid": "",
+            "topo_grid": "",
         }.get(spec.get("layout", "roi"))
         if kind == "erp"
         else f"mean of {', '.join(comp['channels'])}"
@@ -3097,6 +3279,12 @@ def caption(
             L.append(
                 f"- (no letters) {plabel}: one panel per channel ({rows}); lines: {cells(p)}"
                 + (f"; gray bands: {bands}" if bands else "")
+            )
+            continue
+        if kind == "erp" and spec.get("layout") == "topo_grid":
+            L.append(
+                f"- (no letters) {plabel}: 2D scalp topographic layout ({len(comp['channels'])} channels: "
+                f"{', '.join(comp['channels'])}); lines: {cells(p)}" + (f"; gray bands: {bands}" if bands else "")
             )
             continue
         wave = f"{plabel} — waveforms, {where}; lines: {cells(p)}" + (f"; gray band: {bands}" if bands else "")
@@ -3149,6 +3337,12 @@ EXPLORE_OPTIONAL = {
     "time_locked_to",
     "style",
     "formats",
+    "layout",
+    "error",
+    "sensors",
+    "show_names",
+    "mask_params",
+    "highlight_channels",
 }
 EXPLORE_CHANNELS = [["F3", "Fz", "F4"], ["C3", "Cz", "C4"], ["P3", "Pz", "P4"]]  # rows front to back, left to right
 
@@ -3171,6 +3365,27 @@ def check_explore(spec):
             export_utils.validate_formats(spec["formats"])
         except ValueError as exc:
             die(str(exc))
+    validate_topomap_sensor_spec(spec)
+    if spec.get("layout", "grid") not in ("grid", "topo_grid"):
+        die("explore layout must be 'grid' or 'topo_grid'")
+    if "channels" in spec:
+        ch = spec["channels"]
+        if spec.get("layout", "grid") == "topo_grid":
+            if ch != "all" and not (
+                isinstance(ch, list) and ch and all(text(x) for x in ch) and len(ch) == len(set(ch))
+            ):
+                die(
+                    "explore layout 'topo_grid' expects channels to be 'all' or a non-empty list of unique channel names"
+                )
+        elif not (
+            isinstance(ch, list)
+            and ch
+            and all(isinstance(r, list) and r and all(text(x) for x in r) for r in ch)
+            and len(sum(ch, [])) == len(set(sum(ch, [])))
+        ):
+            die("explore layout 'grid' expects channels to be rows of unique channel names")
+    if spec.get("error", "none") not in ("none", "sem"):
+        die("explore error must be 'none' or 'sem'")
     if spec.get("topo_scale", "global") not in ("component", "global"):
         die("topo_scale must be 'component' or 'global'")
     if effective_axes(spec) not in ("cross", "box"):
@@ -3357,6 +3572,7 @@ def topo_table(spec, data, conds, labels, comps, info, ms, sphere, facet, out):
             for j, c in enumerate(comps):
                 vk = v[key(i, j)]
                 ax = fig.add_subplot(gs[gr, j])
+                topo_sensor_kw = topomap_sensor_kwargs(spec, info)
                 im, _ = draw_topomap(
                     vals[i][j],
                     info,
@@ -3365,10 +3581,10 @@ def topo_table(spec, data, conds, labels, comps, info, ms, sphere, facet, out):
                     cmap=spec.get("cmap", ERP_CMAP),
                     vlim=(-vk, vk),
                     contours=np.linspace(-vk, vk, TOPO["contours"] + 1),
-                    sensors=False,
                     extrapolate=TOPO["extrapolate"],
                     image_interp=TOPO["image_interp"],
                     sphere=sphere,
+                    **topo_sensor_kw,
                 )
                 a = im.get_array()
                 if np.ma.count(a):
@@ -3456,15 +3672,89 @@ def explore(spec):
     t = sample_mask(ms, lo, hi)
     default_polarity = "negative_up" if is_legacy else active_style.polarity
     neg = spec.get("polarity", default_polarity) == "negative_up"
+    explore_layout = spec.get("layout", "grid")
+    sphere = common_sphere(info)
+    root = out_root(spec)
+    outs = []
+    if explore_layout == "topo_grid":
+        raw_ch = spec.get("channels", "all")
+        if raw_ch == "all":
+            bads = set(info["bads"])
+            ch_types = info.get_channel_types()
+            topo_chans = [c for c, ct in zip(info.ch_names, ch_types) if ct == "eeg" and c not in bads]
+            if not topo_chans:
+                die("no good EEG channels available for explore layout 'topo_grid'")
+        elif isinstance(raw_ch, list) and raw_ch and all(text(c) for c in raw_ch):
+            missing = [c for c in raw_ch if c not in info.ch_names]
+            if missing:
+                die(f"channels {missing} are not in the data")
+            topo_chans = list(raw_ch)
+        else:
+            die("explore layout 'topo_grid' expects channels to be 'all' or a non-empty list of channel names")
+        ch_idx = [info.ch_names.index(c) for c in topo_chans]
+        picked_info = mne.pick_info(info, ch_idx, copy=True)
+        W, H = canvas_size(spec)
+        use_sem = spec.get("error", "none") == "sem"
+        chan_part = "all" if raw_ch == "all" else f"{len(topo_chans)}ch"
+        win_list = [(c["tmin_ms"], c["tmax_ms"], c.get("name")) for c in spec.get("components", [])]
+        for g in groups:
+            raw_g = np.asarray(data[g], dtype=float)[:, :, ch_idx, :][:, :, :, t]  # (n_subj, n_cond, n_ch, n_t)
+            means = raw_g.mean(axis=0)
+            bands_err = []
+            for ci in range(len(conds)):
+                if use_sem and len(raw_g) >= 2:
+                    sem_c = raw_g[:, ci].std(axis=0, ddof=1) / np.sqrt(len(raw_g))
+                    bands_err.append((means[ci] - sem_c, means[ci] + sem_c))
+                else:
+                    bands_err.append(None)
+            outs.append(versioned(root / "ERP", f"ERP-topo-grid_{chan_part}_conditions_{safe(g)}{name_part(spec)}"))
+            try:
+                fig, _rmeta = render_erp_topo_grid(
+                    picked_info,
+                    ms[t],
+                    means,
+                    bands_err=bands_err,
+                    labels=labels,
+                    colors=colors[: len(conds)],
+                    linestyles=styles,
+                    xlim=(lo, hi),
+                    negative_up=neg,
+                    windows=win_list,
+                    time_unit="ms",
+                    times_in_ms=True,
+                    title=f"Waveforms · {g}",
+                    figsize_mm=(W, H),
+                    dpi=300,
+                    style=spec.get("style"),
+                )
+            except ValueError as exc:
+                die(str(exc))
+            notes = list(_rmeta.get("warnings", []))
+            report_layout(fig, outs[-1].name, notes)
+            save_figure(fig, outs[-1], dpi=300, formats=spec.get("formats"), style=spec.get("style"))
+            plt.close(fig)
+            archive(outs[-1])
+            if spec.get("components"):
+                if all(not c.get("name") for c in spec["components"]):
+                    names = f"{spec['components'][0]['tmin_ms']:g}-{spec['components'][-1]['tmax_ms']:g}ms"
+                else:
+                    names = "-".join(
+                        c["name"] if c.get("name") else f"{c['tmin_ms']:g}-{c['tmax_ms']:g}ms"
+                        for c in spec["components"]
+                    )
+                outs.append(versioned(root / "topo", f"topo-table_{safe(names)}_{safe(g)}{name_part(spec)}"))
+                topo_table(spec, data[g], conds, labels, spec["components"], info, ms, sphere, g, outs[-1])
+                archive(outs[-1])
+        print("wrote", *[f"{o}.png/.svg" for o in outs], sep="\n  ")
+        return
+
     rows = spec.get("channels", EXPLORE_CHANNELS)
     missing = [c for r in rows for c in r if c not in info.ch_names]
     if missing:
         die(f"channels {missing} are not in the data")
     grid = [[info.ch_names.index(c) for c in r] for r in rows]
-    sphere = common_sphere(info)
-    root, shape = out_root(spec), f"{len(rows)}x{max(len(r) for r in rows)}"
+    shape = f"{len(rows)}x{max(len(r) for r in rows)}"
     chan = "" if rows == EXPLORE_CHANNELS else "_" + "-".join(safe(c) for r in rows for c in r)
-    outs = []
     for g in groups:  # rule O3
         outs.append(versioned(root / "ERP", f"ERP-grid-{shape}{chan}_conditions_{safe(g)}{name_part(spec)}"))
         wave_grid(

@@ -12,8 +12,11 @@
 - Run the test for the module you touched.
 - CI synthetic regression suite (all non-3D modules; `test_source` remains separate for 3D-capable environments):
   `python brain-plot/test/check_suite.py --exclude test_source`
+- 3D source localization check: `python brain-plot/test/test_source.py` locally, or on headless Linux (matching CI):
+  `PYVISTA_OFF_SCREEN=true LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x960x24" python brain-plot/test/test_source.py --egl`
+- Core visual pixel parity check matching CI: `python brain-plot/test/check_core_pixel_parity.py --git-base HEAD~1`
 - Lint and format checks matching CI: `ruff check .` and `ruff format --check .` (install with `pip install -e ".[dev]"`).
-- Enable local git hooks once per clone: `git config core.hooksPath .githooks`.
+- Enable local git hooks once per clone: `git config core.hooksPath .githooks` (runs Ruff and mapped module tests against an isolated staged snapshot with `PYTHONPATH` prepended, auto-generates demo data in the snapshot when `test_brainplot_api.py` is scheduled, and maps `scripts/build_blind_review_bundle.py` and `brainplot/_render/*.py` to their suites).
 - Subject inputs are `*-epo.fif`, `*-ave.fif` or epoched EEGLAB `*.set` (+ `.fdt`). Read them only through `brainplot._spec.erp.read_epochs_any`,
   `read_info_any` and `is_epochs` (or universal `brainplot.load` / `brainplot.ingest`); never call `mne.read_epochs` / `mne.io.read_info` on a subject file. For `.set` the condition is the
   event at latency 0 (MNE joins multi-event epochs as `a/b`), and baseline / filter are `None` (captions say "not recorded").

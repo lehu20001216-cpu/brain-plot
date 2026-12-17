@@ -60,6 +60,10 @@ OPTIONAL = {
     "formats",
     "differences",
     "sig_masks",
+    "sensors",
+    "show_names",
+    "mask_params",
+    "highlight_channels",
 }
 
 
@@ -81,6 +85,7 @@ def check_spec(spec):
             export_utils.validate_formats(spec["formats"])
         except ValueError as exc:
             ep.die(str(exc))
+    ep.validate_topomap_sensor_spec(spec)
     if spec["measure"] not in ("power", "itc"):
         ep.die(f"measure must be 'power' or 'itc' (got {spec['measure']!r}); set measure to 'power' or 'itc'")
     if not isinstance(spec["channels"], list) or not spec["channels"]:
@@ -887,6 +892,7 @@ def plot(spec):
                 map_y = row_top - 5.0 - map_size_mm
                 last_im = None
 
+                topo_sensor_kw = ep.topomap_sensor_kwargs(spec, info)
                 for m_idx, (c_key, t_val) in enumerate(zip(reading_conds, row_topos)):
                     mx = left_mm + m_idx * (map_size_mm + map_gap)
                     tax = fig.add_axes([mx / W, map_y / H, map_size_mm / W, map_size_mm / H])
@@ -898,11 +904,10 @@ def plot(spec):
                         cmap=cmap,
                         vlim=(lo_row, hi_row),
                         contours=levels,
-                        sensors=False,
                         extrapolate=ep.TOPO["extrapolate"],
                         image_interp=itc_interp,
                         sphere=sphere,
-                        mask_params=dict(markeredgewidth=0.3),
+                        **topo_sensor_kw,
                     )
                     tax.text(
                         0.5,

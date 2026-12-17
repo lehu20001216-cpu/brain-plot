@@ -92,13 +92,9 @@ jobs:
       - name: Run full non-3D regression suite (real EEGLAB + golden fixtures + hard-gate QA)
         run: python brain-plot/test/check_suite.py --exclude test_source
       - name: Run core visual pixel parity check against base branch
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE_REF="origin/${{ github.base_ref }}"
-          else
-            BASE_REF="HEAD~1"
-          fi
-          python brain-plot/test/check_core_pixel_parity.py --git-base "$BASE_REF"
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha || 'HEAD~1' }}
+        run: python brain-plot/test/check_core_pixel_parity.py --git-base "$BASE_REF"
   source-3d:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -119,6 +115,16 @@ jobs:
           python -m pip install -e ".[source]" vtk "pyvistaqt==0.12.0" PyQt6
           nibabel scikit-learn ipython ipywidgets ipyevents
       - run: python -m pip check
+      - name: Read installed MNE version
+        id: mne-version
+        run: python -c "import mne; print(f'version={mne.__version__}')" >> "$GITHUB_OUTPUT"
+      - name: Cache MNE fsaverage dataset
+        uses: actions/cache@v4
+        with:
+          path: ~/mne_data
+          key: ${{ runner.os }}-mne-fsaverage-v1-${{ steps.mne-version.outputs.version }}
+          restore-keys: |
+            ${{ runner.os }}-mne-fsaverage-v1-
       - name: Fetch fsaverage template for 3D source verification
         run: python -c "import mne; mne.datasets.fetch_fsaverage(verbose=True)"
       - name: Run 3D source localization rendering verification

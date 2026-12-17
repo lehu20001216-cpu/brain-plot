@@ -1,6 +1,7 @@
 """ERP waveform primitives; importing this module does not configure Matplotlib."""
 
 from collections.abc import Mapping
+import warnings
 
 import numpy as np
 
@@ -9,9 +10,12 @@ from .._house import (
     ERP_BAND,
     ERP_WINDOW,
     LEGEND_KW,
+    MM,
     STYLE,
+    common_sphere,
     cross_axes,
     data_ylim,
+    format_tick_value,
     journal_l_axes,
     legend_room,
 )
@@ -531,3 +535,676 @@ def plot_erp_waveform(
         time_axis(ax, ts, time_unit, mode="tfr", legacy=True)
         ax.set_ylabel("Amplitude (µV)", fontproperties=house_font(6, legacy=True), labelpad=2)
     return ax
+
+
+def _pick_topo_eeg_instance(inst, picks):
+    """Pick good EEG channels for topographic ERP layout (excluding non-EEG and info['bads'])."""
+    if picks is None:
+        ch_types = inst.get_channel_types()
+        bads = set(inst.info["bads"])
+        good_eeg = [name for name, ch_type in zip(inst.ch_names, ch_types) if ch_type == "eeg" and name not in bads]
+        if not good_eeg:
+            raise ValueError("No usable good EEG channels remain after excluding non-EEG and bad channels.")
+        picked = inst.copy().pick(good_eeg)
+    else:
+        picked = _pick_instance(inst, picks)
+    require_voltage(picked.info)
+    return picked
+
+
+def _project_scalp_positions(info):
+    """Validate finite sensor montage coordinates on `info` and project to normalized 2D scalp coords."""
+    import mne
+    from mne.channels.layout import _find_topomap_coords
+
+    if not isinstance(info, mne.Info) or not info["ch_names"]:
+        raise ValueError("A non-empty mne.Info with EEG channel positions is required for topo_grid.")
+    missing = []
+    for ch in info["chs"]:
+        loc = np.asarray(ch.get("loc", np.zeros(3))[:3], dtype=float)
+        if not np.isfinite(loc).all() or float(np.linalg.norm(loc)) <= 1e-12:
+            missing.append(ch["ch_name"])
+    if missing:
+        preview = ", ".join(missing[:6]) + (" ..." if len(missing) > 6 else "")
+        raise ValueError(
+            f"Missing or invalid montage sensor positions for EEG channel(s): {preview}. "
+            "Attach a montage first, e.g. info.set_montage('standard_1020') or info.set_montage('biosemi64')."
+        )
+    sphere = common_sphere(info)
+    pos_2d = np.asarray(
+        _find_topomap_coords(info, picks=np.arange(len(info["ch_names"])), sphere=sphere),
+        dtype=float,
+    )
+    if pos_2d.ndim != 2 or pos_2d.shape != (len(info["ch_names"]), 2) or not np.isfinite(pos_2d).all():
+        raise ValueError(
+            "Could not project EEG sensor positions into finite 2D scalp coordinates. "
+            "Attach a valid montage with info.set_montage(...)."
+        )
+    radius = float(sphere[3])
+    return pos_2d / radius, sphere
+
+
+def _compute_topo_inset_boxes(xy_norm, avail_mm, fig_w_mm, fig_h_mm, target_aspect=1.35):
+    """Compute guaranteed non-overlapping inset axis boxes inside `avail_mm = (x0, y0, w, h)`."""
+    avail_x0, avail_y0, avail_w, avail_h = map(float, avail_mm)
+    n_ch = len(xy_norm)
+    cx0 = avail_x0 + 0.5 * avail_w
+    cy0 = avail_y0 + 0.5 * avail_h
+    r_head = 0.44 * min(avail_w, avail_h)
+
+    pts = np.column_stack([cx0 + xy_norm[:, 0] * r_head, cy0 + xy_norm[:, 1] * r_head]).astype(float)
+    gap_mm = max(0.6, min(1.6, 0.009 * min(avail_w, avail_h)))
+
+    if n_ch == 1:
+        bh = min(0.24 * avail_h, 24.0)
+        bw = bh * target_aspect
+    else:
+        # Estimate a balanced inset height from typical nearest-neighbor spacing, then gently
+        # separate any locally crowded pairs (e.g. peripheral P7/P9 on biosemi64) so dense
+        # montages stay legible without shrinking the whole scalp to one tight outlier pair.
+        dx_mat = np.abs(pts[:, 0:1] - pts[:, 0:1].T)
+        dy_mat = np.abs(pts[:, 1:2] - pts[:, 1:2].T)
+        pair_lim_mat = np.maximum((dx_mat - gap_mm) / target_aspect, dy_mat - gap_mm)
+        np.fill_diagonal(pair_lim_mat, np.inf)
+        nn_lims = np.min(pair_lim_mat, axis=1)
+        target_bh = float(np.percentile(nn_lims, 25))
+        # Cap box height based on montage density so sparse/dense montages look well-proportioned.
+        density_cap = min(0.20 * avail_h, 22.0, 1.35 * np.sqrt((avail_w * avail_h * 0.42) / (n_ch * target_aspect)))
+        bh = float(np.clip(target_bh, 2.2, max(2.2, density_cap)))
+        bw = bh * target_aspect
+
+        # Deterministic gentle repulsion pass to resolve local pairwise overlaps while preserving topology.
+        need_x = bw + gap_mm
+        need_y = bh + gap_mm
+        for _ in range(80):
+            moved = False
+            for i in range(n_ch):
+                for j in range(i + 1, n_ch):
+                    dx = pts[j, 0] - pts[i, 0]
+                    dy = pts[j, 1] - pts[i, 1]
+                    ox = need_x - abs(dx)
+                    oy = need_y - abs(dy)
+                    if ox > 0.0 and oy > 0.0:
+                        moved = True
+                        if ox / target_aspect < oy:
+                            sgn = 1.0 if dx >= 0 else -1.0
+                            shift = 0.52 * ox * sgn
+                            pts[i, 0] -= shift
+                            pts[j, 0] += shift
+                        else:
+                            sgn = 1.0 if dy >= 0 else -1.0
+                            shift = 0.52 * oy * sgn
+                            pts[i, 1] -= shift
+                            pts[j, 1] += shift
+            if not moved:
+                break
+
+        # Final exact non-overlap safety clamp (guarantees zero overlap even on degenerate layouts).
+        dx_f = np.abs(pts[:, 0:1] - pts[:, 0:1].T)
+        dy_f = np.abs(pts[:, 1:2] - pts[:, 1:2].T)
+        tri = np.triu_indices(n_ch, k=1)
+        strict_lim = float(np.min(np.maximum((dx_f[tri] - 0.35) / target_aspect, dy_f[tri] - 0.35)))
+        if strict_lim < bh:
+            bh = max(0.5, strict_lim)
+            bw = bh * target_aspect
+
+    # Ensure every inset box plus head outline (nose & ears) fits strictly inside avail_mm.
+    min_x = min(float(np.min(pts[:, 0] - 0.5 * bw)), cx0 - 1.07 * r_head)
+    max_x = max(float(np.max(pts[:, 0] + 0.5 * bw)), cx0 + 1.07 * r_head)
+    min_y = min(float(np.min(pts[:, 1] - 0.5 * bh)), cy0 - 1.03 * r_head)
+    max_y = max(float(np.max(pts[:, 1] + 0.5 * bh)), cy0 + 1.11 * r_head)
+    span_x = max(max_x - min_x, 1e-6)
+    span_y = max(max_y - min_y, 1e-6)
+    scale = min(avail_w / span_x, avail_h / span_y) * 0.98
+    if scale < 1.0:
+        pts[:, 0] = cx0 + (pts[:, 0] - cx0) * scale
+        pts[:, 1] = cy0 + (pts[:, 1] - cy0) * scale
+        r_head *= scale
+        bw *= scale
+        bh *= scale
+        min_x = min(float(np.min(pts[:, 0] - 0.5 * bw)), cx0 - 1.07 * r_head)
+        max_x = max(float(np.max(pts[:, 0] + 0.5 * bw)), cx0 + 1.07 * r_head)
+        min_y = min(float(np.min(pts[:, 1] - 0.5 * bh)), cy0 - 1.03 * r_head)
+        max_y = max(float(np.max(pts[:, 1] + 0.5 * bh)), cy0 + 1.11 * r_head)
+
+    # Center the bounding box inside avail_mm.
+    shift_x = (avail_x0 + 0.5 * avail_w) - 0.5 * (min_x + max_x)
+    shift_y = (avail_y0 + 0.5 * avail_h) - 0.5 * (min_y + max_y)
+    cx_head = cx0 + shift_x
+    cy_head = cy0 + shift_y
+    pts[:, 0] += shift_x
+    pts[:, 1] += shift_y
+
+    boxes_mm = [
+        (float(px - 0.5 * bw), float(py - 0.5 * bh), float(bw), float(bh)) for px, py in zip(pts[:, 0], pts[:, 1])
+    ]
+    boxes_fig = [[x0 / fig_w_mm, y0 / fig_h_mm, w / fig_w_mm, h / fig_h_mm] for x0, y0, w, h in boxes_mm]
+    return boxes_fig, boxes_mm, (cx_head, cy_head, r_head), (bw, bh)
+
+
+def _draw_head_outline(ax, style):
+    """Draw a clean 2D scalp head circle with nose and ear markers in normalized coordinates."""
+    from matplotlib.patches import Circle
+
+    edge = style.spine if style.name != "legacy" else "#444444"
+    lw = max(0.6, style.axes_linewidth)
+    head = Circle((0.0, 0.0), 1.0, fill=False, edgecolor=edge, linewidth=lw, alpha=0.5, zorder=1)
+    ax.add_patch(head)
+    # Nose triangle
+    ax.plot([-0.08, 0.0, 0.08], [0.996, 1.09, 0.996], color=edge, linewidth=lw, alpha=0.5, zorder=1)
+    # Left and right ear arcs
+    theta = np.linspace(-0.35, 0.35, 25)
+    ear_x = 1.0 + 0.055 * np.cos(theta * (np.pi / 0.7))
+    ear_y = 0.14 * np.sin(theta * (np.pi / 0.7))
+    ax.plot(ear_x, ear_y, color=edge, linewidth=lw, alpha=0.5, zorder=1)
+    ax.plot(-ear_x, ear_y, color=edge, linewidth=lw, alpha=0.5, zorder=1)
+    ax.set_xlim(-1.12, 1.12)
+    ax.set_ylim(-1.10, 1.15)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    ax.set_aspect("equal", adjustable="box")
+    ax.axis("off")
+
+
+def render_erp_topo_grid(
+    info,
+    times,
+    means,
+    *,
+    bands_err=None,
+    labels=None,
+    colors=None,
+    linestyles=None,
+    xlim=None,
+    ylim=None,
+    negative_up=False,
+    windows=(),
+    time_unit="ms",
+    times_in_ms=False,
+    title=None,
+    figsize_mm=(180.0, 130.0),
+    dpi=150,
+    style=None,
+    fig=None,
+):
+    """Shared montage-aware 2D topographic ERP waveform grid renderer.
+
+    Parameters
+    ----------
+    info : mne.Info
+        Picked EEG channel metadata with valid montage positions.
+    times : array-like, shape (n_times,)
+        Time axis in seconds (or milliseconds when ``times_in_ms=True``).
+    means : array-like, shape (n_series, n_channels, n_times)
+        Grand-average ERP waveforms in µV.
+    bands_err : sequence of (lo, hi) or None, optional
+        Per-series uncertainty envelopes, each ``None`` or ``(lo_arr, hi_arr)``
+        with shape ``(n_channels, n_times)`` in µV.
+    """
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+    from .._style import resolve_style
+
+    active_style = resolve_style(style)
+    is_legacy = active_style.name == "legacy"
+    ts = np.asarray(times, dtype=float)
+    y_means = np.asarray(means, dtype=float)
+    if y_means.ndim != 3:
+        raise ValueError("means must have shape (n_series, n_channels, n_times).")
+    n_series, n_ch, n_times = y_means.shape
+    if n_ch != len(info["ch_names"]) or n_times != ts.size:
+        raise ValueError("means shape must match (n_series, len(info.ch_names), len(times)).")
+
+    xy_norm, sphere = _project_scalp_positions(info)
+
+    lo_x, hi_x = (float(ts[0]), float(ts[-1])) if xlim is None else (float(xlim[0]), float(xlim[1]))
+    if lo_x >= hi_x:
+        raise ValueError("xlim must satisfy lo < hi.")
+
+    if bands_err is None:
+        bands_err = [None] * n_series
+    if labels is None:
+        labels = [f"Condition {i + 1}" for i in range(n_series)]
+    if colors is None:
+        colors = [active_style.colors[i % len(active_style.colors)] for i in range(n_series)]
+    if linestyles is None:
+        use_dash = (not is_legacy) and (n_series >= 4)
+        linestyles = [
+            MULTI_CONDITION_DASHES[i % len(MULTI_CONDITION_DASHES)] if use_dash else "-" for i in range(n_series)
+        ]
+
+    # Compute shared y-limits across all channels and uncertainty bands.
+    if ylim is not None:
+        y_lo, y_hi = float(ylim[0]), float(ylim[1])
+        if y_lo >= y_hi:
+            raise ValueError("ylim must satisfy ymin < ymax.")
+    else:
+        lo_vals = [float(np.min(y_means))]
+        hi_vals = [float(np.max(y_means))]
+        for b in bands_err:
+            if b is not None:
+                lo_vals.append(float(np.min(b[0])))
+                hi_vals.append(float(np.max(b[1])))
+        raw_lo, raw_hi = min(lo_vals), max(hi_vals)
+        span = max(raw_hi - raw_lo, 1e-3)
+        pad = 0.08 * span
+        y_lo = min(raw_lo - pad, 0.0) if raw_lo <= 0 <= raw_hi else raw_lo - pad
+        y_hi = max(raw_hi + pad, 0.0) if raw_lo <= 0 <= raw_hi else raw_hi + pad
+        # Round to a clean step for legible shared scale ticks.
+        raw_step = (y_hi - y_lo) / 4.0
+        mag = 10.0 ** np.floor(np.log10(max(raw_step, 1e-6)))
+        norm_step = raw_step / mag
+        step = (1.0 if norm_step <= 1.5 else 2.0 if norm_step <= 3.0 else 5.0 if norm_step <= 7.0 else 10.0) * mag
+        y_lo = float(np.floor(y_lo / step) * step)
+        y_hi = float(np.ceil(y_hi / step) * step)
+        if y_lo == y_hi:
+            y_lo, y_hi = y_lo - 1.0, y_hi + 1.0
+
+    w_mm, h_mm = float(figsize_mm[0]), float(figsize_mm[1])
+    if fig is None:
+        fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=dpi, facecolor=active_style.facecolor)
+        FigureCanvasAgg(fig)
+    else:
+        fig.set_facecolor(active_style.facecolor)
+
+    # Reserve margins for optional title (top) and shared legend (bottom).
+    top_margin_mm = 9.0 if title else 3.5
+    leg_cols = min(len(labels), 4) if labels else 1
+    leg_rows = max(1, -(-len(labels) // leg_cols)) if labels else 0
+    bottom_margin_mm = (5.0 + 4.5 * leg_rows) if labels else 3.5
+    side_margin_mm = 4.0
+    avail_mm = (
+        side_margin_mm,
+        bottom_margin_mm,
+        max(20.0, w_mm - 2.0 * side_margin_mm),
+        max(20.0, h_mm - top_margin_mm - bottom_margin_mm),
+    )
+
+    boxes_fig, boxes_mm, (cx_head, cy_head, r_head), (bw_mm, bh_mm) = _compute_topo_inset_boxes(
+        xy_norm, avail_mm, w_mm, h_mm, target_aspect=1.35
+    )
+
+    layout_warnings = []
+    if bh_mm < 4.0:
+        msg = (
+            f"topo_grid channel insets are {bh_mm:.1f} mm tall for {n_ch} channels on a "
+            f"{w_mm:.0f}×{h_mm:.0f} mm canvas; increase figure width_mm/height_mm for more legible traces."
+        )
+        layout_warnings.append(msg)
+        warnings.warn(msg, UserWarning, stacklevel=3)
+
+    # 1. Background head outline Axes centered at (cx_head, cy_head) with radius r_head.
+    head_half_x = 1.12 * r_head
+    head_half_y_bot = 1.10 * r_head
+    head_half_y_top = 1.15 * r_head
+    head_rect = [
+        (cx_head - head_half_x) / w_mm,
+        (cy_head - head_half_y_bot) / h_mm,
+        (2.0 * head_half_x) / w_mm,
+        (head_half_y_bot + head_half_y_top) / h_mm,
+    ]
+    head_ax = fig.add_axes(head_rect, zorder=0)
+    head_ax.set_facecolor("none")
+    _draw_head_outline(head_ax, active_style)
+
+    # 2. Per-channel inset Axes.
+    win_style = (
+        ERP_WINDOW
+        if is_legacy
+        else dict(color=active_style.window_color, alpha=active_style.window_alpha, lw=0, zorder=0)
+    )
+    sem_alpha = ERP_BAND["alpha"] if is_legacy else active_style.sem_alpha
+    lw_trace = float(np.clip(bh_mm * 0.065, 0.45, 0.95))
+    ch_font_pt = float(np.clip(bh_mm * 0.42, 3.6, 6.2))
+    font_kw = {"fontfamily": house_families(legacy=is_legacy), "color": active_style.ink}
+
+    channel_axes = []
+    legend_handles = []
+    n_lines = 0
+    for ch_idx, (ch_name, rect) in enumerate(zip(info["ch_names"], boxes_fig)):
+        ax = fig.add_axes(rect, zorder=2)
+        ax.set_facecolor("none")
+        ax._brainplot_topo_inset = True
+        for start, end, _wlab in windows:
+            ax.axvspan(start, end, **win_style)
+        if lo_x <= 0.0 <= hi_x:
+            ax.axvline(
+                0.0, color=active_style.zero_v_color, lw=max(0.35, active_style.zero_v_lw * 0.6), ls="--", zorder=1
+            )
+        if y_lo <= 0.0 <= y_hi:
+            ax.axhline(0.0, color=active_style.zero_h_color, lw=max(0.3, active_style.zero_h_lw * 0.6), zorder=1)
+        for k in range(n_series):
+            col = colors[k % len(colors)]
+            ls = linestyles[k % len(linestyles)]
+            band_k = None
+            if bands_err[k] is not None:
+                band_k = (bands_err[k][0][ch_idx], bands_err[k][1][ch_idx])
+            ln = draw_waveform_trace(
+                ax,
+                ts,
+                y_means[k, ch_idx],
+                line_kw={"color": col, "ls": ls, "lw": lw_trace, "label": labels[k], "zorder": 3},
+                band=band_k,
+                fill_kw={"color": col, "alpha": sem_alpha, "lw": 0, "zorder": 2},
+                band_first=True,
+            )
+            n_lines += 1
+            if ch_idx == 0:
+                legend_handles.append(ln)
+        ax.set_xlim(lo_x, hi_x)
+        ax.set_ylim(*((y_hi, y_lo) if negative_up else (y_lo, y_hi)))
+        ax.set_xticks([])
+        ax.set_yticks([])
+        for side in ("top", "right", "bottom", "left"):
+            ax.spines[side].set_visible(False)
+        ax.text(
+            0.03,
+            0.96,
+            ch_name,
+            transform=ax.transAxes,
+            ha="left",
+            va="top",
+            fontsize=ch_font_pt,
+            fontweight="bold",
+            bbox={"boxstyle": "square,pad=0.06", "fc": active_style.facecolor, "ec": "none", "alpha": 1.0},
+            clip_on=True,
+            zorder=5,
+            **font_kw,
+        )
+        channel_axes.append(ax)
+
+    # 3. Shared scale reference Axes in the bottom-left corner (non-overlapping with channel insets).
+    ref_w_mm = float(np.clip(0.14 * w_mm, 14.0, 24.0))
+    ref_h_mm = float(np.clip(0.11 * h_mm, 10.0, 17.0))
+    ref_x0 = side_margin_mm + 4.5
+    ref_y0 = bottom_margin_mm + 4.5
+
+    def _overlaps_any(rx0, ry0, rw, rh, pad=1.2):
+        for bx0, by0, bw, bh in boxes_mm:
+            if not (rx0 + rw + pad <= bx0 or bx0 + bw + pad <= rx0 or ry0 + rh + pad <= by0 or by0 + bh + pad <= ry0):
+                return True
+        return False
+
+    for shrink in (1.0, 0.85, 0.72, 0.6):
+        rw_try, rh_try = ref_w_mm * shrink, ref_h_mm * shrink
+        if not _overlaps_any(ref_x0, ref_y0, rw_try, rh_try):
+            ref_w_mm, ref_h_mm = rw_try, rh_try
+            break
+    else:
+        ref_w_mm, ref_h_mm = ref_w_mm * 0.6, ref_h_mm * 0.6
+
+    scale_ax = fig.add_axes([ref_x0 / w_mm, ref_y0 / h_mm, ref_w_mm / w_mm, ref_h_mm / h_mm], zorder=3)
+    scale_ax.set_facecolor(active_style.facecolor)
+    scale_ax._brainplot_topo_scale = True
+    for start, end, _wlab in windows:
+        scale_ax.axvspan(start, end, **win_style)
+    if lo_x <= 0.0 <= hi_x:
+        scale_ax.axvline(0.0, color=active_style.zero_v_color, lw=active_style.zero_v_lw, ls="--", zorder=1)
+    if y_lo <= 0.0 <= y_hi:
+        scale_ax.axhline(0.0, color=active_style.zero_h_color, lw=active_style.zero_h_lw, zorder=1)
+    scale_ax.set_xlim(lo_x, hi_x)
+    scale_ax.set_ylim(*((y_hi, y_lo) if negative_up else (y_lo, y_hi)))
+    scale_ax.spines["top"].set_visible(False)
+    scale_ax.spines["right"].set_visible(False)
+    for side in ("left", "bottom"):
+        scale_ax.spines[side].set_color(active_style.spine)
+        scale_ax.spines[side].set_linewidth(active_style.axes_linewidth)
+
+    x_ticks_vals = [lo_x, 0.0, hi_x] if lo_x < 0.0 < hi_x else [lo_x, hi_x]
+    scale_factor = 1.0 if times_in_ms else (1000.0 if time_unit == "ms" else 1.0)
+    x_unit_lbl = "ms" if (times_in_ms or time_unit == "ms") else "s"
+    scale_ax.set_xticks(x_ticks_vals)
+    scale_ax.set_xticklabels(
+        [format_tick_value(v * scale_factor) for v in x_ticks_vals],
+        fontsize=4.8,
+        fontfamily=house_families(legacy=is_legacy),
+        color=active_style.muted,
+    )
+    y_ticks_vals = [y_lo, 0.0, y_hi] if y_lo < 0.0 < y_hi else [y_lo, y_hi]
+    scale_ax.set_yticks(y_ticks_vals)
+    scale_ax.set_yticklabels(
+        [format_tick_value(v) for v in y_ticks_vals],
+        fontsize=4.8,
+        fontfamily=house_families(legacy=is_legacy),
+        color=active_style.muted,
+    )
+    scale_ax.tick_params(length=1.8, width=0.45, pad=1.2, colors=active_style.muted)
+    scale_ax.set_xlabel(f"Time ({x_unit_lbl})", fontsize=5.0, labelpad=1.2, **font_kw)
+    pol_lbl = "−µV up" if negative_up else "+µV up"
+    scale_ax.set_ylabel(f"µV ({pol_lbl})", fontsize=5.0, labelpad=1.2, **font_kw)
+
+    # 4. Shared legend centered at the bottom.
+    if legend_handles and labels:
+        fig.legend(
+            legend_handles,
+            list(labels),
+            loc="lower center",
+            bbox_to_anchor=(0.5, 1.0 / h_mm),
+            ncol=leg_cols,
+            prop=house_font(active_style.legend_size if not is_legacy else STYLE["legend.fontsize"], legacy=is_legacy),
+            **LEGEND_KW,
+        )
+
+    # 5. Optional title.
+    if title:
+        fig.text(
+            0.5,
+            1.0 - 2.5 / h_mm,
+            str(title),
+            ha="center",
+            va="top",
+            fontsize=active_style.title_size + 0.5,
+            fontweight="bold",
+            **font_kw,
+        )
+
+    return fig, {
+        "channel_axes": channel_axes,
+        "head_ax": head_ax,
+        "scale_ax": scale_ax,
+        "n_lines": n_lines,
+        "ylim": (y_lo, y_hi),
+        "xlim": (lo_x, hi_x),
+        "sphere": sphere,
+        "box_size_mm": (bw_mm, bh_mm),
+        "warnings": layout_warnings,
+    }
+
+
+def _evoked_topo_groups(data, mne, picks, band):
+    """Extract per-channel condition means and optional SE/CI95 bands from a Mapping of Evoked(s)."""
+    if not data:
+        raise ValueError("Provide at least one named Evoked condition.")
+    tails = {"se", "ci95"}
+    if isinstance(band, str) and band not in tails:
+        raise ValueError("band must be 'se', 'ci95', or None for topo_grid.")
+    if isinstance(band, str) and not any(isinstance(v, list) for v in data.values()):
+        raise ValueError("An estimated band ('se' or 'ci95') requires a dict containing Evoked lists.")
+    scale = scale_eeg("V")
+    reference_times = reference_info = reference_names = None
+    means_list, bands_list, group_names = [], [], []
+    for name, value in data.items():
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("Each Evoked condition name must be a non-empty string.")
+        values = value if isinstance(value, list) else [value]
+        if not values or any(not isinstance(item, mne.Evoked) for item in values):
+            raise TypeError(f"Condition {name!r} must contain an Evoked or a non-empty list of Evoked objects.")
+        obs = []
+        for evoked in values:
+            picked = _pick_topo_eeg_instance(evoked, picks)
+            ts = seconds(picked.times, size=picked.data.shape[-1])
+            names = tuple(picked.ch_names)
+            if reference_times is None:
+                reference_times, reference_info, reference_names = ts, picked.info, names
+            elif ts.shape != reference_times.shape or not np.allclose(ts, reference_times, rtol=0, atol=1e-12):
+                raise ValueError(
+                    "All Evoked objects must share the same sample grid; times are in seconds (times 单位为秒)."
+                )
+            elif names != reference_names:
+                raise ValueError("All Evoked objects must have identical ordered EEG channels after picks.")
+            obs.append(np.asarray(picked.data, dtype=float) * scale)
+        arr = np.asarray(obs, dtype=float)  # (n_subj, n_ch, n_times)
+        mean = arr.mean(axis=0)
+        means_list.append(mean)
+        group_names.append(name)
+        if isinstance(band, str) and isinstance(value, list):
+            n = len(arr)
+            if n < 2:
+                raise ValueError(f"Condition {name!r} needs at least two Evoked observations for band={band!r}.")
+            se = arr.std(axis=0, ddof=1) / np.sqrt(n)
+            if band == "ci95":
+                from scipy.stats import t as student_t
+
+                se = se * student_t.ppf(0.975, df=n - 1)
+            bands_list.append((mean - se, mean + se))
+        else:
+            bands_list.append(None)
+    return (
+        reference_times,
+        reference_info,
+        np.asarray(means_list, dtype=float),
+        group_names,
+        bands_list if isinstance(band, str) else None,
+    )
+
+
+def plot_erp_topo_grid(
+    data,
+    *,
+    times=None,
+    info=None,
+    picks=None,
+    unit=None,
+    labels=None,
+    band=None,
+    windows=None,
+    polarity=None,
+    invert_y=None,
+    xlim=None,
+    ylim=None,
+    dash_redundancy=None,
+    linestyles=None,
+    time_unit="ms",
+    title=None,
+    figsize=None,
+    style=None,
+):
+    """Plot multi-condition ERP waveforms arranged at 2D scalp electrode coordinates."""
+    check_time_unit(time_unit)
+    import mne
+    from .._style import resolve_style
+
+    if polarity is not None and polarity not in ("negative_up", "positive_up"):
+        raise ValueError("polarity must be 'negative_up' or 'positive_up'.")
+    if invert_y is not None and not isinstance(invert_y, bool):
+        raise ValueError("invert_y must be a boolean or None.")
+
+    bands_err = None
+    default_labels = None
+    if isinstance(data, (Mapping, mne.Evoked, mne.BaseEpochs)):
+        if times is not None or info is not None:
+            raise ValueError("MNE data supply times and info; do not override the time grid (times 单位为秒).")
+        if unit not in (None, "V"):
+            raise ValueError(
+                "MNE EEG data already use volts; omit unit or use 'V'; times 单位为秒 (times are in seconds)."
+            )
+        if isinstance(data, Mapping):
+            ts, picked_info, means, default_labels, bands_err = _evoked_topo_groups(data, mne, picks, band)
+        else:
+            if isinstance(data, mne.BaseEpochs):
+                picked_ep = _pick_topo_eeg_instance(data, picks)
+                ev = picked_ep.average(picks=picked_ep.ch_names)
+            else:
+                ev = _pick_topo_eeg_instance(data, picks)
+            if band is not None:
+                raise ValueError("An estimated band ('se' or 'ci95') requires a dict containing Evoked lists.")
+            ts = seconds(ev.times, size=ev.data.shape[-1])
+            picked_info = ev.info
+            means = (np.asarray(ev.data, dtype=float) * scale_eeg("V"))[np.newaxis, :, :]
+            default_labels = [ev.comment] if ev.comment else ["ERP"]
+    else:
+        if np.iscomplexobj(data):
+            raise ValueError("ERP waveform amplitudes must be real.")
+        if info is None or not isinstance(info, mne.Info):
+            raise ValueError("Array input for topo_grid requires an mne.Info with montage positions.")
+        if times is None:
+            raise ValueError("Array input needs a sample grid in seconds (times 单位为秒).")
+        if unit is None:
+            raise ValueError("Array input needs an explicit EEG unit such as 'V' or 'uV'.")
+        raw = np.asarray(data, dtype=float)
+        if raw.ndim == 2:
+            raw = raw[np.newaxis, :, :]
+        if raw.ndim != 3 or not raw.shape[0]:
+            raise ValueError(
+                "Array data for topo_grid must have shape (n_channels, n_times) or (n_conds, n_channels, n_times)."
+            )
+        ts = seconds(times, size=raw.shape[-1])
+        scale = scale_eeg(unit)
+        if picks is None:
+            if raw.shape[1] != len(info["ch_names"]):
+                raise ValueError(
+                    f"Array data channel count ({raw.shape[1]}) must match len(info['ch_names']) ({len(info['ch_names'])})."
+                )
+            ch_types = info.get_channel_types()
+            bads = set(info["bads"])
+            idx = [i for i, (n, t_) in enumerate(zip(info["ch_names"], ch_types)) if t_ == "eeg" and n not in bads]
+            if not idx:
+                raise ValueError("No usable good EEG channels remain after excluding non-EEG and bad channels.")
+        else:
+            idx, _ = _array_channels(info, raw.shape[1], picks)
+        picked_info = mne.pick_info(info, idx, copy=True)
+        means = raw[:, idx, :] * scale
+        default_labels = [f"Condition {i + 1}" for i in range(means.shape[0])]
+        if band is not None:
+            raise ValueError("An estimated band ('se' or 'ci95') requires a dict containing Evoked lists.")
+
+    if not np.isfinite(means).all():
+        raise ValueError("ERP waveform values must be finite.")
+
+    use_labels = [labels] if isinstance(labels, str) else (list(labels) if labels is not None else default_labels)
+    if len(use_labels) != means.shape[0] or any(not isinstance(s, str) for s in use_labels):
+        raise ValueError("labels must contain one string per plotted condition.")
+
+    window_list = _windows(windows, ts)
+    active_style = resolve_style(style)
+    if invert_y is not None:
+        negative_up = bool(invert_y)
+    elif polarity is not None:
+        negative_up = polarity == "negative_up"
+    else:
+        negative_up = active_style.polarity == "negative_up"
+
+    is_legacy = active_style.name == "legacy"
+    n_series = means.shape[0]
+    auto_dash = (not is_legacy) and (dash_redundancy is True or (dash_redundancy is None and n_series >= 4))
+    if linestyles is not None:
+        use_ls = list(linestyles)
+    else:
+        use_ls = [
+            MULTI_CONDITION_DASHES[i % len(MULTI_CONDITION_DASHES)] if auto_dash else "-" for i in range(n_series)
+        ]
+
+    if figsize is not None:
+        figsize_mm = (float(figsize[0]) / MM, float(figsize[1]) / MM)
+    else:
+        n_ch = len(picked_info["ch_names"])
+        figsize_mm = (210.0, 165.0) if n_ch >= 64 else (180.0, 140.0)
+
+    fig, _meta = render_erp_topo_grid(
+        picked_info,
+        ts,
+        means,
+        bands_err=bands_err,
+        labels=use_labels,
+        linestyles=use_ls,
+        xlim=xlim,
+        ylim=ylim,
+        negative_up=negative_up,
+        windows=window_list,
+        time_unit=time_unit,
+        times_in_ms=False,
+        title=title,
+        figsize_mm=figsize_mm,
+        style=active_style,
+    )
+    return fig

@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import BrainPlotError, __version__, set_style
+from . import BrainPlotError, __version__
 from ._tokens import STYLE_ALIASES, TOKEN_PRESETS, VISUAL_TONES
 
 _CLI_STYLE_CHOICES = sorted(set(TOKEN_PRESETS) | set(STYLE_ALIASES))
@@ -31,6 +31,41 @@ _SPEC_OPERATIONS: dict[str, str] = {
     "psd": "psd",
     "mvpa": "mvpa",
 }
+
+
+def _print_missing_dep(exc: ModuleNotFoundError) -> int:
+    pkg = exc.name or str(exc)
+    print(
+        f"ERROR: Missing required dependency {pkg!r} ({exc}). "
+        "Run 'brainplot check-env' to inspect your Python environment.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+def _handle_cli_error(exc: Exception) -> int:
+    if isinstance(exc, ModuleNotFoundError):
+        return _print_missing_dep(exc)
+    if isinstance(exc, BrainPlotError) and isinstance(exc.__cause__, ModuleNotFoundError):
+        return _print_missing_dep(exc.__cause__)
+    print(f"ERROR: {exc}", file=sys.stderr)
+    return 1
+
+
+def _run_inspect(target: Path, *, isolated: bool = False) -> int:
+    import json
+
+    try:
+        if not isolated and target.is_dir() and any(target.rglob(pat) for pat in ("*-epo.fif", "*-ave.fif", "*.set")):
+            report = _run_spec_operation("inspect", target, isolated=False)
+        else:
+            from . import inspect as bp_inspect
+
+            report = bp_inspect(target)
+    except (ModuleNotFoundError, FileNotFoundError, OSError, ValueError, BrainPlotError) as exc:
+        return _handle_cli_error(exc)
+    print(json.dumps(report, indent=2, ensure_ascii=False))
+    return 0
 
 
 def _env_isolated() -> bool:
@@ -156,7 +191,10 @@ def _warn_inapplicable_style_flags(cmd: str, args: argparse.Namespace) -> None:
 
 
 def _run_brain_plot_script(argv: list[str]) -> int:
-    from ._spec import compose as compose_mod
+    try:
+        from ._spec import compose as compose_mod
+    except ModuleNotFoundError as exc:
+        return _print_missing_dep(exc)
 
     return int(compose_mod.main(argv))
 
@@ -183,6 +221,10 @@ def _run_spec_operation(operation: str, spec: Any = None, *, isolated: bool = Fa
         from . import _worker as run_worker
 
         return run_worker(operation, spec)
+    if operation != "check_env":
+        import importlib
+
+        importlib.import_module("matplotlib")
     return _load_worker_module().run_in_process(operation, spec)
 
 
@@ -193,41 +235,45 @@ def main(argv: list[str] | None = None) -> int:
     if not cmd:
         parser.print_help()
         return 2
-    has_style_flag = any(
-        getattr(args, attr, None) is not None for attr in ("style", "tone", "panel_label_case", "polarity")
-    ) or bool(getattr(args, "accessible", False))
-    if has_style_flag:
-        set_style(
-            getattr(args, "style", None) or "brain-paper",
-            tone=getattr(args, "tone", None),
-            panel_label_case=getattr(args, "panel_label_case", None),
-            polarity=getattr(args, "polarity", None),
-            accessible=True if getattr(args, "accessible", False) else None,
-        )
-        _warn_inapplicable_style_flags(cmd, args)
-    isolated = bool(getattr(args, "isolated", False)) or _env_isolated()
     if cmd == "version":
         print(f"brainplot {__version__}")
         return 0
     if cmd == "check-env":
+        from ._check_env import main as run_check_env
+
+        return int(run_check_env())
+    isolated = bool(getattr(args, "isolated", False)) or _env_isolated()
+    has_style_flag = any(
+        getattr(args, attr, None) is not None for attr in ("style", "tone", "panel_label_case", "polarity")
+    ) or bool(getattr(args, "accessible", False))
+    if has_style_flag:
         try:
-            _run_spec_operation("check_env", isolated=isolated)
-            return 0
-        except BrainPlotError as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            return 1
+            from . import set_style
+
+            set_style(
+                getattr(args, "style", None) or "brain-paper",
+                tone=getattr(args, "tone", None),
+                panel_label_case=getattr(args, "panel_label_case", None),
+                polarity=getattr(args, "polarity", None),
+                accessible=True if getattr(args, "accessible", False) else None,
+            )
+            _warn_inapplicable_style_flags(cmd, args)
+        except (ModuleNotFoundError, ValueError, BrainPlotError) as exc:
+            return _handle_cli_error(exc)
     if cmd == "list-types":
         return _run_brain_plot_script(["list-types"])
     if cmd == "validate":
         return _run_brain_plot_script(["validate", args.spec])
     if cmd == "inspect":
-        return _run_brain_plot_script(["inspect", args.path])
+        return _run_inspect(Path(args.path), isolated=isolated)
     if cmd == "erp":
         raw = args.args
+        if len(raw) == 2 and raw[0] == "inspect":
+            return _run_inspect(Path(raw[1]), isolated=isolated)
         try:
             if len(raw) == 1:
                 _run_spec_operation("erp", Path(raw[0]), isolated=isolated)
-            elif len(raw) == 2 and raw[0] in ("plot", "explore", "windows", "inspect"):
+            elif len(raw) == 2 and raw[0] in ("plot", "explore", "windows"):
                 subcmd, target = raw[0], Path(raw[1])
                 if subcmd == "plot":
                     _run_spec_operation("erp", target, isolated=isolated)
@@ -235,27 +281,12 @@ def main(argv: list[str] | None = None) -> int:
                     _run_spec_operation("erp_explore", target, isolated=isolated)
                 elif subcmd == "windows":
                     _run_spec_operation("erp_windows", target, isolated=isolated)
-                elif subcmd == "inspect":
-                    import json
-
-                    if (
-                        not isolated
-                        and target.is_dir()
-                        and any(target.rglob(pat) for pat in ("*-epo.fif", "*-ave.fif", "*.set"))
-                    ):
-                        info = _run_spec_operation("inspect", target, isolated=False)
-                    else:
-                        from . import inspect as bp_inspect
-
-                        info = bp_inspect(target)
-                    print(json.dumps(info, indent=2, ensure_ascii=False))
             else:
                 print("ERROR: usage: brainplot erp [plot|explore|windows|inspect] <path>", file=sys.stderr)
                 return 2
             return 0
-        except BrainPlotError as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            return 1
+        except (ModuleNotFoundError, FileNotFoundError, OSError, ValueError, BrainPlotError) as exc:
+            return _handle_cli_error(exc)
 
     operation = _SPEC_OPERATIONS.get(cmd)
     if operation is None:
@@ -264,9 +295,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         _run_spec_operation(operation, Path(args.spec), isolated=isolated)
         return 0
-    except BrainPlotError as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return 1
+    except (ModuleNotFoundError, FileNotFoundError, OSError, ValueError, BrainPlotError) as exc:
+        return _handle_cli_error(exc)
 
 
 if __name__ == "__main__":

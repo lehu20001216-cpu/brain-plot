@@ -101,14 +101,8 @@ def _recommendations_for(artifact_type: str) -> tuple[list[str], list[str]]:
         "waveforms": (["brainplot.erp", "brainplot.topo", "brainplot.microstate"], ["brainplot.ppt"]),
         "epochs": (["brainplot.erp", "brainplot.topo", "brainplot.tfr"], ["brainplot.ppt"]),
         "tfr": (["brainplot.tfr"], ["brainplot.ppt"]),
-        "templates": (
-            ["brainplot.microstate", "brainplot.topo"],
-            ["microstate_approach_gfp", "microstate_approach_share", "brainplot.ppt"],
-        ),
-        "segmentation": (
-            ["brainplot.microstate"],
-            ["microstate_approach_gfp", "microstate_approach_share", "brainplot.ppt"],
-        ),
+        "templates": (["brainplot.microstate", "brainplot.topo"], ["brainplot.ppt"]),
+        "segmentation": (["brainplot.microstate"], ["brainplot.ppt"]),
         "stats": (["brainplot.stats", "brainplot.topo"], ["brainplot.ppt"]),
         "source": (["brainplot.source"], ["brainplot.ppt"]),
         "montage": (["brainplot.topo"], []),
@@ -152,12 +146,13 @@ def _delegate_legacy_inspect(p: Path) -> InspectionReport:
     }
     artifact_type = art_map.get(kind, kind)
     mods = list(raw.get("recommended_modules", []))
+    matched_plugins = list(raw.get("matched_plugins", []))
     return InspectionReport(
         path=str(p),
         software=software,
         artifact_type=artifact_type,
         recommended_modules=mods,
-        recommended_plugins=[],
+        recommended_plugins=matched_plugins,
         details={"legacy_inspect": raw},
     )
 
@@ -875,53 +870,55 @@ def _apply_ppt_sizing(disp: Any, ppt: bool) -> Any:
     return disp
 
 
-def _render_slide14_fallback(bundle: AnalysisBundle, **kwargs: Any) -> Display:
-    import matplotlib.pyplot as plt
+def _validate_builtin_plugin_payload(plugin: str, payload: dict[str, Any]) -> None:
+    """Validate required fields for built-in Slide 14 / Slide 15 comparison plugins."""
+    missing: list[str] = []
 
-    payload = bundle.to_slide14_payload()
-    gfp = payload.get("gfp")
-    labels = payload.get("labels")
     times_ms = payload.get("times_ms")
-    if gfp is None:
-        raise IngestionValidationError("Slide 14 plugin requires GFP values (from segmentation or waveforms).")
-    x = times_ms if times_ms is not None else np.arange(len(gfp), dtype=float)
-    fig, ax = plt.subplots(figsize=kwargs.pop("figsize", (7.2, 3.2)), dpi=150, layout="constrained")
-    ax.plot(x, gfp, color="#171b21", lw=1.4, label="GFP")
-    if labels is not None and len(labels) == len(x):
-        from ._slide_helpers import STATE_COLOURS
+    if times_ms is None or np.asarray(times_ms).ndim != 1 or np.asarray(times_ms).size < 2:
+        missing.append("times_ms")
 
-        for state_id in sorted(int(s) for s in np.unique(labels) if s > 0):
-            mask = np.asarray(labels) == state_id
-            col = STATE_COLOURS[(state_id - 1) % len(STATE_COLOURS)]
-            ax.fill_between(x, 0, gfp, where=mask, color=col, alpha=0.35, step="mid", label=f"S{state_id}")
-    ax.set_xlabel("Time (ms)" if times_ms is not None else "Timeframe")
-    ax.set_ylabel("GFP (µV)")
-    ax.set_title(kwargs.pop("title", f"{bundle.software.upper()} GFP & Segmentation (Slide 14)"))
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.legend(frameon=False, ncol=min(6, max(1, len(ax.get_legend_handles_labels()[0]))), fontsize=8)
-    return Display(fig, ax, kind="microstate_approach_gfp")
+    has_info = payload.get("info") is not None
+    has_ch_names = bool(payload.get("ch_names"))
+    if not has_info and not has_ch_names:
+        missing.append("info/ch_names")
 
+    has_subjects_data = payload.get("subjects_data") is not None
+    approaches = payload.get("approaches")
+    has_approaches = isinstance(approaches, (list, tuple)) and len(approaches) > 0
 
-def _render_slide15_fallback(bundle: AnalysisBundle, **kwargs: Any) -> Display:
-    import matplotlib.pyplot as plt
+    if not has_subjects_data:
+        if not has_approaches:
+            missing.append("approaches")
+            if payload.get("templates") is None:
+                missing.append("templates")
+            if plugin == "microstate_approach_gfp":
+                if payload.get("gfp") is None:
+                    missing.append("gfp")
+                if payload.get("labels") is None:
+                    missing.append("segmentation")
+            elif plugin == "microstate_approach_share":
+                if payload.get("subject_sequences") is None:
+                    missing.append("subject_sequences")
+                if payload.get("share") is None:
+                    missing.append("share")
+        else:
+            req_keys = (
+                ("templates", "gfp", "segmentation")
+                if plugin == "microstate_approach_gfp"
+                else ("templates", "subject_sequences", "share")
+            )
+            for key in req_keys:
+                if any(not isinstance(app, dict) or app.get(key) is None for app in approaches):
+                    missing.append(key)
 
-    from ._slide_helpers import STATE_COLOURS
-
-    payload = bundle.to_slide15_payload()
-    occ = payload.get("occupancy")
-    if not occ:
-        raise IngestionValidationError("Slide 15 plugin requires segmentation state labels.")
-    names = list(occ.keys())
-    shares = [occ[n] * 100.0 for n in names]
-    colors = [STATE_COLOURS[i % len(STATE_COLOURS)] for i in range(len(names))]
-    fig, ax = plt.subplots(figsize=kwargs.pop("figsize", (5.6, 3.0)), dpi=150, layout="constrained")
-    ax.bar(names, shares, color=colors, edgecolor="#171b21", linewidth=0.6)
-    ax.set_ylabel("State Share (%)")
-    ax.set_title(kwargs.pop("title", f"{bundle.software.upper()} Microstate Share (Slide 15)"))
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    return Display(fig, ax, kind="microstate_approach_share")
+    if missing:
+        fields_str = ", ".join(missing)
+        raise IngestionValidationError(
+            f"Plugin {plugin!r} requires missing field(s): {fields_str}. "
+            "Provide a complete microstate bundle (with templates, channel info/montage, and approach data), "
+            "or for standalone segmentation bundles use bp.plot(bundle, kind='gfp') or bp.plot(bundle, kind='ribbon')."
+        )
 
 
 def plot_loaded(
@@ -935,28 +932,31 @@ def plot_loaded(
     """Route a loaded :class:`AnalysisBundle` directly into ``brainplot``'s plotting modules or plugins."""
     import brainplot as bp
 
-    # Optional plugin dispatch (Slide 14 / Slide 15 comparison plugins; PR #8 exports render_plugin)
     if plugin is not None:
-        try:
-            from . import plugins as plugins_mod  # type: ignore[attr-defined]
+        from . import plugins as plugins_mod
 
-            plugin_fn = getattr(plugins_mod, "render_plugin", None) or getattr(plugins_mod, "run_plugin", None)
-            if plugin_fn is not None:
-                payload = (
-                    bundle.to_slide14_payload()
-                    if plugin == "microstate_approach_gfp"
-                    else bundle.to_slide15_payload()
-                    if plugin == "microstate_approach_share"
-                    else bundle.to_microstate_payload()
+        if hasattr(plugins_mod, "get_plugin"):
+            try:
+                plugins_mod.get_plugin(plugin)
+            except KeyError as exc:
+                registered = (
+                    [p.name for p in plugins_mod.list_plugins()] if hasattr(plugins_mod, "list_plugins") else []
                 )
-                return _apply_ppt_sizing(plugin_fn(plugin, payload, **kwargs), ppt)
-        except Exception:
-            pass
-        if plugin == "microstate_approach_gfp":
-            return _apply_ppt_sizing(_render_slide14_fallback(bundle, **kwargs), ppt)
-        if plugin == "microstate_approach_share":
-            return _apply_ppt_sizing(_render_slide15_fallback(bundle, **kwargs), ppt)
-        raise IngestionValidationError(f"Unknown or unavailable plugin {plugin!r}.")
+                raise IngestionValidationError(f"Unknown plugin {plugin!r}; registered plugins: {registered}.") from exc
+
+        plugin_fn = getattr(plugins_mod, "render_plugin", None) or getattr(plugins_mod, "run_plugin", None)
+        if plugin_fn is None:
+            raise IngestionValidationError(f"Plugin renderer is unavailable for plugin {plugin!r}.")
+
+        payload = bundle.to_plugin_payload(plugin)
+        if plugin in ("microstate_approach_gfp", "microstate_approach_share"):
+            _validate_builtin_plugin_payload(plugin, payload)
+
+        result = plugin_fn(plugin, payload, ppt=ppt, **kwargs)
+        target_fig = getattr(result, "fig", result)
+        if ppt and not getattr(target_fig, "_brainplot_ppt_free_aspect", False):
+            return _apply_ppt_sizing(result, ppt)
+        return result
 
     art = bundle.artifact_type
 
