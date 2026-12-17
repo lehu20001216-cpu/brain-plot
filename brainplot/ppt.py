@@ -466,6 +466,8 @@ def save_ppt_figure(
     import tempfile
 
     out = Path(path)
+    if not out.suffix:
+        out = out.with_suffix(".png")
     if transparent:
         fig.patch.set_facecolor("none")
         fig.patch.set_alpha(0.0)

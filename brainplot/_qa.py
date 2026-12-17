@@ -1513,6 +1513,7 @@ def evaluate_figure(
                 finally:
                     for artist, orig_vis in saved_vis:
                         artist.set_visible(orig_vis)
+                    fig.canvas.draw()
 
             for ax in visible_non_cbar_axes:
                 is_dp, n_tot, n_fin, reason = _inspect_axis_data_content(
@@ -1609,12 +1610,12 @@ def evaluate_figure(
             else:
                 n_colored = _distinct_colored_data_curves(ax, bg_hex_for_leg)
                 if n_colored >= 2:
-                    own_entries = ax_legend_labels.get(id(ax), [])
+                    own_entries = set(ax_legend_labels.get(id(ax), []))
                     own_ok = len(own_entries) >= n_colored
                     fig_shared_ok = len(fig_legend_labels) >= n_colored
-                    inline_labels = [
+                    inline_labels = {
                         str(s).strip() for s in getattr(ax, "_brainplot_inline_legend_labels", ()) if str(s).strip()
-                    ]
+                    }
                     inline_ok = len(inline_labels) >= n_colored and all(
                         lbl.lower() in visible_text_set for lbl in inline_labels
                     )

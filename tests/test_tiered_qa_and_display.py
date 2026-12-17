@@ -969,3 +969,79 @@ def test_multi_axes_unlabeled_colored_curves_not_masked_by_other_subplot_legend(
     assert _checks_by_id(qa_shared)["missing_legend"]["severity"] == "PASS", qa_shared
     assert qa_shared["fail_count"] == 0, qa_shared
     plt.close(fig)
+
+    # (c) Duplicate legend strings like ["A", "A"] must NOT satisfy >= 2 distinct colored curves
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=100.0)
+    ax = fig.add_subplot(111)
+    (l0,) = ax.plot(x, np.sin(4 * x), color="#0072B2")
+    (l1,) = ax.plot(x, np.cos(4 * x), color="#D55E00")
+    ax.legend([l0, l1], ["A", "A"])
+    fig.tight_layout()
+
+    qa_dup_leg = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_dup_leg)["missing_legend"]["severity"] == "FAIL", qa_dup_leg
+    plt.close(fig)
+
+
+def test_evaluate_figure_restores_canvas_buffer_after_hiding_reference_artists() -> None:
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=100.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    x = np.linspace(0.0, 1.0, 80)
+    ax.plot(x, 0.25 + 0.1 * np.sin(6.0 * x), color="#0072B2", lw=1.8)
+    # Prominent magenta reference line far from the waveform's blue color
+    ref_line = ax.axvline(0.5, color="#FF00FF", lw=3.0)
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.0)
+    fig.tight_layout()
+
+    fig.canvas.draw()
+    before_rgba = np.asarray(fig.canvas.buffer_rgba()).copy()
+    magenta_before = (before_rgba[:, :, 0] > 200) & (before_rgba[:, :, 1] < 50) & (before_rgba[:, :, 2] > 200)
+    assert int(magenta_before.sum()) > 50, "Precondition: prominent magenta axvline must be rendered"
+
+    qa = brain_qa.evaluate_figure(fig)
+    assert qa["fail_count"] == 0, qa
+    assert ref_line.get_visible() is True
+
+    after_rgba = np.asarray(fig.canvas.buffer_rgba()).copy()
+    assert after_rgba.shape == before_rgba.shape
+    magenta_after = (after_rgba[:, :, 0] > 200) & (after_rgba[:, :, 1] < 50) & (after_rgba[:, :, 2] > 200)
+    assert int(magenta_after.sum()) == int(magenta_before.sum()), (
+        "Reference-line pixels were erased from fig.canvas.buffer_rgba() after evaluate_figure()"
+    )
+    assert np.array_equal(after_rgba, before_rgba)
+    plt.close(fig)
+
+
+def test_save_ppt_figure_extensionless_path_under_default_validate_qa(tmp_path: Path) -> None:
+    import pytest
+
+    from brainplot import ppt
+
+    # (a) Valid figure saved to extensionless path under default validate_qa=True writes .png and returns it
+    fig = _make_fig(figsize=(5.0, 3.0), dpi=100.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    x = np.linspace(0.0, 1.0, 50)
+    ax.plot(x, np.sin(4.0 * x), color="#0072B2", lw=2.0)
+    ax.set_title("PPT Slide")
+    fig.tight_layout()
+
+    target_no_ext = tmp_path / "slide_no_ext"
+    saved = ppt.save_ppt_figure(fig, target_no_ext, dpi=100)
+    expected_png = tmp_path / "slide_no_ext.png"
+    assert saved == expected_png
+    assert expected_png.is_file()
+    assert not target_no_ext.exists()
+    assert fig._brainplot_qa["fail_count"] == 0
+    plt.close(fig)
+
+    # (b) Blank figure saved to extensionless path fails QA and leaves neither extensionless nor .png file behind
+    blank_fig = _make_fig(figsize=(5.0, 3.0), dpi=100.0, facecolor="#FFFFFF")
+    blank_fig.add_subplot(111, facecolor="#FFFFFF")
+
+    fail_no_ext = tmp_path / "blank_slide_no_ext"
+    with pytest.raises(ValueError, match="PPT figure failed hard-gate QA"):
+        ppt.save_ppt_figure(blank_fig, fail_no_ext, dpi=100)
+    assert not fail_no_ext.exists()
+    assert not (tmp_path / "blank_slide_no_ext.png").exists()
+    plt.close(blank_fig)
