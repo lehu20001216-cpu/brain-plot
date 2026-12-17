@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 from scipy.io import savemat
 
-from brainplot import compute
+from brainplot import compute, microstate as bp_microstate
 from brainplot._readers import besa, besa_run, cartool, fieldtrip
 from brainplot._readers.validation import IngestionValidationError
 from brainplot._render.microstate_comparison import (
@@ -141,6 +141,21 @@ def test_apply_tfr_baseline_realistic_eeg_v2_power_scale(mode: str) -> None:
     assert np.array_equal(out2, out)
 
 
+def test_apply_tfr_baseline_logratio_force_no_overflow_on_nonpositive_baseline() -> None:
+    times = np.linspace(-0.2, 0.4, 61)
+    # Baseline mean <= 0 with post-stimulus values > 4.0 would overflow float64 division (arr / eps -> inf)
+    arr = np.full((3, times.size), 10.0, dtype=np.float64)
+    arr[:, times <= 0.0] = -1.0
+    out, prov = compute.apply_tfr_baseline(
+        arr, times=times, baseline=(-0.2, 0.0), mode="logratio", force=True, return_provenance=True
+    )
+    assert prov["steps"][0]["status"] == "applied"
+    assert np.all(np.isfinite(out))
+    eps = float(np.finfo(float).tiny)
+    expected_post = np.log10(10.0) - np.log10(eps)
+    assert np.allclose(out[:, times > 0.0], expected_post, rtol=1e-12)
+
+
 # ---------------------------------------------------------------------------
 # 3. Microstate backfitting NaN handling
 # ---------------------------------------------------------------------------
@@ -203,6 +218,113 @@ def test_backfit_microstates_nan_timepoints_masked_and_finite_gev() -> None:
     bad_tpl[0, 0] = np.nan
     with pytest.raises(ValueError, match="finite"):
         compute.backfit_microstates(eeg, bad_tpl, sfreq=sfreq)
+
+
+def test_nan_backfit_gfp_render_microstate_unassigned_and_share_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    rng = np.random.default_rng(304)
+    info = _make_info_16()
+    n_ch, n_t, k = len(info.ch_names), 120, 4
+    sfreq = 100.0
+    times_s = np.arange(n_t, dtype=float) / sfreq
+    times_ms = times_s * 1000.0
+
+    raw_t = rng.normal(size=(k, n_ch))
+    raw_t -= raw_t.mean(axis=1, keepdims=True)
+    q, _ = np.linalg.qr(raw_t.T)
+    templates = q[:, :k].T
+    templates -= templates.mean(axis=1, keepdims=True)
+
+    true_states = np.repeat(np.arange(k), n_t // k)
+    eeg = np.empty((n_ch, n_t), dtype=float)
+    for t in range(n_t):
+        eeg[:, t] = 8.0 * templates[true_states[t]] + 0.1 * rng.normal(size=n_ch)
+    eeg_nan = eeg.copy()
+    eeg_nan[:, 30:40] = np.nan
+
+    bf = compute.backfit_microstates(eeg_nan, templates, sfreq=sfreq, min_ms=20.0, smooth_window=3, smooth_lambda=5.0)
+    assert np.any(np.isnan(bf["gfp"]))
+    assert np.any(bf["labels"] == -1)
+
+    # 1. Feeding NaN GFP from backfit_microstates into render_microstate_approach_gfp must not crash
+    payload_nan_gfp = {
+        "title": "Slide 14 NaN GFP Regression",
+        "info": info,
+        "times_ms": times_ms,
+        "approaches": [
+            {
+                "title": "With NaN Gap",
+                "templates": templates,
+                "gfp": bf["gfp"],
+                "segmentation": bf["labels"],
+                "gev": bf["gev"],
+            },
+            {
+                "title": "All NaN GFP",
+                "templates": templates,
+                "gfp": np.full(n_t, np.nan),
+                "segmentation": np.full(n_t, -1, dtype=int),
+                "gev": 0.0,
+            },
+        ],
+    }
+    fig_gfp = render_microstate_approach_gfp(payload_nan_gfp, nrows=1, ncols=2)
+    try:
+        fig_gfp.canvas.draw()
+        ax0 = next(ax for ax in fig_gfp.axes if getattr(ax, "_brainplot_panel_id", "") == "app_0_gfp")
+        ymin, ymax = ax0.get_ylim()
+        assert np.isfinite(ymin) and np.isfinite(ymax) and ymax > 0.0
+        legend_labels = [t.get_text() for t in fig_gfp.legends[0].get_texts()]
+        assert "Unassigned" in legend_labels
+    finally:
+        plt.close(fig_gfp)
+
+    # 2. brainplot/microstate.py maps -1 to 'Unassigned' (never 'S0')
+    monkeypatch.setattr(bp_microstate, "backfit", lambda *a, **kw: bf)
+    disp = bp_microstate.plot(
+        eeg,
+        kind="gfp",
+        times=times_s,
+        unit="uV",
+        templates=templates,
+        sfreq=sfreq,
+        show=False,
+    )
+    try:
+        ax_ms = disp.ax
+        _, artist_labels = ax_ms.get_legend_handles_labels()
+        assert "Unassigned" in artist_labels
+        assert "S0" not in artist_labels
+        ymin_ms, ymax_ms = ax_ms.get_ylim()
+        assert np.isfinite(ymin_ms) and np.isfinite(ymax_ms) and ymax_ms > 0.0
+    finally:
+        plt.close(disp.fig)
+
+    # 3. compare_microstate_approaches(..., mode="share") includes explicit unassigned share row
+    #    without renormalizing valid states to 100%
+    subj_eegs = np.stack([eeg.copy(), eeg_nan.copy(), eeg.copy(), eeg_nan.copy()], axis=0)
+    comp = compute.compare_microstate_approaches(
+        subj_eegs,
+        approaches=[{"title": "Approach NaN", "templates": templates}],
+        times_ms=times_ms,
+        sfreq=sfreq,
+        info=info,
+        mode="share",
+        min_ms=20.0,
+    )
+    app0 = comp["approaches"][0]
+    share = app0["share"]
+    # 2 of 4 subjects have NaN at t=30..39 -> unassigned share == 0.5, valid state shares sum to 0.5
+    assert share.shape == (k + 1, n_t)
+    assert np.allclose(share[-1, 30:40], 0.5, atol=1e-12)
+    assert np.allclose(share[:k, 30:40].sum(axis=0), 0.5, atol=1e-12)
+    assert np.allclose(share.sum(axis=0), 1.0, atol=1e-12)
+    fig_sh = render_microstate_approach_share(comp, nrows=1, ncols=1)
+    try:
+        fig_sh.canvas.draw()
+        legend_sh = [t.get_text() for t in fig_sh.legends[0].get_texts()]
+        assert legend_sh[-1] == "Unassigned"
+    finally:
+        plt.close(fig_sh)
 
 
 # ---------------------------------------------------------------------------
@@ -533,3 +655,45 @@ def test_slide15_and_slide14_k_mismatch_no_false_unassigned() -> None:
         assert "Unassigned" not in legend_s14
     finally:
         plt.close(fig_s14)
+
+    # Reverse order (K=5 first, K=4 second) for both Slide 15 and Slide 14
+    payload_s15_rev = {
+        "title": "Slide 15 K-Mismatch Reverse (K=5 vs K=4)",
+        "info": info,
+        "times_ms": times_ms,
+        "approaches": [
+            {"title": "Approach B (K=5)", "templates": tpl_k5, "subject_sequences": seq_k5, "share": share_k5},
+            {"title": "Approach A (K=4)", "templates": tpl_k4, "subject_sequences": seq_k4, "share": share_k4},
+        ],
+    }
+    fig_s15_rev = render_microstate_approach_share(payload_s15_rev, nrows=1, ncols=2)
+    try:
+        legend_rev = [t.get_text() for t in fig_s15_rev.legends[0].get_texts()]
+        assert legend_rev == ["S1", "S2", "S3", "S4", "S5"]
+        assert "Unassigned" not in legend_rev
+        assert fig_s15_rev._brainplot_plugin_meta["n_states"] == 5
+        unassigned_rgba = mcolors.to_rgba(UNASSIGNED_COLOUR)
+        ax_sh_0 = next(ax for ax in fig_s15_rev.axes if getattr(ax, "_brainplot_panel_id", "") == "app_0_share")
+        ax_sh_1 = next(ax for ax in fig_s15_rev.axes if getattr(ax, "_brainplot_panel_id", "") == "app_1_share")
+        assert len(ax_sh_0.collections) == 5
+        assert len(ax_sh_1.collections) == 4
+        assert not any(
+            np.allclose(tuple(col.get_facecolor()[0]), unassigned_rgba, atol=1e-3)
+            for col in (*ax_sh_0.collections, *ax_sh_1.collections)
+        )
+    finally:
+        plt.close(fig_s15_rev)
+
+    payload_s14_rev = {
+        "title": "Slide 14 K-Mismatch Reverse (K=5 vs K=4)",
+        "info": info,
+        "times_ms": times_ms,
+        "approaches": list(reversed(payload_s14["approaches"])),
+    }
+    fig_s14_rev = render_microstate_approach_gfp(payload_s14_rev, nrows=1, ncols=2)
+    try:
+        legend_s14_rev = [t.get_text() for t in fig_s14_rev.legends[0].get_texts()]
+        assert legend_s14_rev == ["S1", "S2", "S3", "S4", "S5"]
+        assert "Unassigned" not in legend_s14_rev
+    finally:
+        plt.close(fig_s14_rev)

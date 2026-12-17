@@ -429,7 +429,13 @@ def render_microstate_approach_gfp(
     # Shared symmetric color limit across all approach templates
     all_tpls = np.concatenate([np.asarray(a["templates"], dtype=float) for a in approaches], axis=0)
     vmax = max(float(np.max(np.abs(all_tpls))) * 1.05, 1e-6)
-    gfp_global_max = max(float(np.max(np.asarray(a["gfp"], dtype=float))) for a in approaches)
+    gfp_finite_maxes = []
+    for a in approaches:
+        g_arr = np.asarray(a["gfp"], dtype=float)
+        g_fin = g_arr[np.isfinite(g_arr)]
+        if g_fin.size:
+            gfp_finite_maxes.append(float(np.max(g_fin)))
+    gfp_global_max = max(gfp_finite_maxes) if gfp_finite_maxes else 0.0
     gfp_ylim_top = max(gfp_global_max * 1.26, 1e-6)
 
     fig = _prepare_figure(fig, layout, dpi=dpi)

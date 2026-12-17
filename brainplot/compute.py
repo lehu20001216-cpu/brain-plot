@@ -401,11 +401,14 @@ def backfit_microstates(
     average_ref: bool = True,
     force_ref: bool = False,
 ) -> dict[str, Any]:
-    """Back-fit microstate templates onto ALL time points using Cartool smoothing.
+    """Back-fit microstate templates onto finite time points using Cartool smoothing.
 
-    Implements full-time-point Cartool backfitting with **no unassigned ``-1`` gaps**:
+    Implements full-time-point Cartool backfitting on all finite time points (with no
+    unassigned ``-1`` gaps among finite samples), while explicitly masking non-finite
+    (``NaN``/``Inf``) time points to ``-1`` (and running smoothing and short-segment
+    elimination independently per contiguous finite span):
 
-    1. Assign every time point ``t`` to the template with maximum spatial correlation
+    1. Assign every finite time point ``t`` to the template with maximum spatial correlation
        (``|r|`` if polarity-insensitive, signed ``r`` if polarity-sensitive).
     2. Apply Besag / Pascual-Marqui (1995) iterative window smoothing with half-window
        ``smooth_window`` and smoothness factor ``smooth_lambda``.
@@ -437,7 +440,8 @@ def backfit_microstates(
     Returns
     -------
     dict[str, Any]
-        Dictionary containing ``labels`` (all in ``0..K-1``), ``correlations``,
+        Dictionary containing ``labels`` (in ``0..K-1`` for finite time points,
+        ``-1`` for non-finite ``NaN``/``Inf`` time points), ``correlations``,
         ``gfp``, ``gev``, ``gev_per_state``, ``coverage``, ``mean_duration_ms``,
         ``occurrence_per_s``, and ``provenance``.
     """
@@ -868,11 +872,17 @@ def compare_microstate_approaches(
                 ]
             )
             ordered_seq, row_idx = order_subject_sequences(seq_rows, subject_order=order_key)
-            share_mat = np.zeros((k, n_t), dtype=float)
-            for k_i in range(k):
-                share_mat[k_i] = np.mean(ordered_seq == k_i, axis=0)
-            col_sum = np.maximum(share_mat.sum(axis=0, keepdims=True), 1e-12)
-            share_mat = share_mat / col_sum
+            if np.any(ordered_seq < 0):
+                share_mat = np.zeros((k + 1, n_t), dtype=float)
+                for k_i in range(k):
+                    share_mat[k_i] = np.mean(ordered_seq == k_i, axis=0)
+                share_mat[k] = np.mean(ordered_seq < 0, axis=0)
+            else:
+                share_mat = np.zeros((k, n_t), dtype=float)
+                for k_i in range(k):
+                    share_mat[k_i] = np.mean(ordered_seq == k_i, axis=0)
+                col_sum = np.maximum(share_mat.sum(axis=0, keepdims=True), 1e-12)
+                share_mat = share_mat / col_sum
             entry["subject_sequences"] = ordered_seq
             entry["subject_order_indices"] = row_idx
             entry["share"] = share_mat
@@ -1108,7 +1118,7 @@ def apply_tfr_baseline(
     elif mode_key == "ratio":
         out_arr = arr / np.maximum(b_mean, eps)
     elif mode_key == "logratio":
-        out_arr = np.log10(np.maximum(arr, eps) / np.maximum(b_mean, eps))
+        out_arr = np.log10(np.maximum(arr, eps)) - np.log10(np.maximum(b_mean, eps))
     elif mode_key == "percent":
         out_arr = (arr - b_mean) / np.maximum(b_mean, eps)
     else:  # zscore
