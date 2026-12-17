@@ -89,20 +89,18 @@ def resolve_butterfly_colors(style=None) -> tuple[str, str]:
 
     active = resolve_active_style(style)
     preset = _PRESETS.get(active.name)
-    default_palettes = {OKABE_ITO_PRINT, tuple(LANCET)}
     if preset is not None:
-        default_palettes.add(preset.colors)
-    is_default_palette = active.colors in default_palettes
-    has_text_override = "text_color" in _current_overrides.get()
+        is_default_palette = active.colors == preset.colors
+    else:
+        is_default_palette = active.colors in (OKABE_ITO_PRINT, tuple(LANCET))
+    has_text_override = "text_color" in _current_overrides.get() or (preset is not None and active.ink != preset.ink)
     use_active_ink = active.ppt_theme == "dark" or active.mode == "fidelity" or has_text_override
 
     if active.ppt_theme == "dark":
         trace_col = active.butterfly_color if is_default_palette else active.colors[0]
         return trace_col, active.ink
     if active.name == "legacy":
-        trace_col = (
-            (active.ink if use_active_ink else MICROSTATE_TRACE) if active.colors == tuple(LANCET) else active.colors[0]
-        )
+        trace_col = (active.ink if use_active_ink else MICROSTATE_TRACE) if is_default_palette else active.colors[0]
         return trace_col, trace_col
     house = active.name in ("brain-paper", "nature", "cell", "neuroimage", "elife")
     if house and is_default_palette:

@@ -252,16 +252,18 @@ def plot_gfp(
             raise ValueError("labels must have one state per sample; times 单位为秒 (times are in seconds)")
         state_order = list(dict.fromkeys(state for state in labels if state is not None))
 
-    from .._style import _current_overrides
+    from .._style import _PRESETS, _current_overrides
     from .._tokens import MICROSTATE_HATCHES, OKABE_ITO_PRINT
 
     ax = new_ax(ax, mode="gfp", style=style)
     active = apply_style(ax, style, mode="microstate")
+    preset = _PRESETS.get(active.name)
     is_legacy = active.name == "legacy"
     default_ms = tuple(MS_LANCET) if not is_legacy else tuple(LANCET)
     palette = default_ms if active.colors in (tuple(LANCET), OKABE_ITO_PRINT) else active.colors
     house = active.name in ("brain-paper", "nature", "cell", "legacy")
-    use_active_ink = active.ppt_theme == "dark" or active.mode == "fidelity" or "text_color" in _current_overrides.get()
+    has_text_override = "text_color" in _current_overrides.get() or (preset is not None and active.ink != preset.ink)
+    use_active_ink = active.ppt_theme == "dark" or active.mode == "fidelity" or has_text_override
     gfp_color = active.ink if (use_active_ink or not house) else MICROSTATE_TRACE
     gfp_kw = GFP_TRACE_LEGACY if is_legacy else GFP_TRACE
     use_hatch = (

@@ -849,3 +849,99 @@ def test_round2_nested_same_polarity_ppt_context_clears_stale_overrides():
         assert _style._current_overrides.get().get("text_color") == "#DDEEFF"
         assert resolve_active_style().facecolor == "#112233"
         assert resolve_active_style().ink == "#DDEEFF"
+
+
+def test_round3_same_polarity_light_ppt_nesting_and_theme_ppt_light_reset():
+    set_style("brain-paper")
+    paper_default = _style._PRESETS["brain-paper"]
+    nature_default = _style._PRESETS["nature"]
+
+    # 1. Same-polarity light ppt_context nesting resets unprovided outer color overrides cleanly
+    with ppt_context(
+        dark=False,
+        facecolor="#112233",
+        axes_facecolor="#223344",
+        text_color="#DDEEFF",
+        linewidth=2.0,
+    ) as outer:
+        assert outer.facecolor == "#112233"
+        assert outer.axes_facecolor == "#223344"
+        assert outer.ink == "#DDEEFF"
+        assert outer.linewidth == pytest.approx(2.0)
+
+        with ppt_context(dark=False) as inner:
+            assert inner.ppt_theme == "light"
+            assert inner.facecolor == paper_default.facecolor
+            assert inner.axes_facecolor == paper_default.axes_facecolor
+            assert inner.ink == paper_default.ink
+            assert inner.spine == paper_default.spine
+            assert inner.muted == paper_default.muted
+            assert inner.linewidth == pytest.approx(2.0)
+
+            inner_ov = _style._current_overrides.get()
+            assert "facecolor" not in inner_ov
+            assert "axes_facecolor" not in inner_ov
+            assert "text_color" not in inner_ov
+            assert inner_ov.get("linewidth") == pytest.approx(2.0)
+
+            assert resolve_active_style() == inner
+            resolved_nature = resolve_active_style("nature")
+            assert resolved_nature.facecolor == nature_default.facecolor
+            assert resolved_nature.axes_facecolor == nature_default.axes_facecolor
+            assert resolved_nature.ink == nature_default.ink
+            assert resolved_nature.linewidth == pytest.approx(2.0)
+
+            ctx = active_style_context()
+            assert ctx["ppt"]["theme"] == "light"
+            assert ctx["ppt"]["dark"] is False
+            assert ctx.get("overrides") == {"linewidth": 2.0}
+
+        # Outer light overrides must be cleanly restored after inner exits
+        assert resolve_active_style().facecolor == "#112233"
+        assert resolve_active_style().axes_facecolor == "#223344"
+        assert resolve_active_style().ink == "#DDEEFF"
+        assert _style._current_overrides.get().get("facecolor") == "#112233"
+
+    # 2. theme(ppt_theme="light") inside ppt_context(dark=True) restores all light preset defaults
+    with ppt_context(dark=True, facecolor="#0B1120", text_color="#F8FAFC"):
+        with theme(ppt_theme="light") as st:
+            assert st.ppt_theme == "light"
+            assert st.facecolor == paper_default.facecolor
+            assert st.axes_facecolor == paper_default.axes_facecolor
+            assert st.ink == paper_default.ink
+            assert st.spine == paper_default.spine
+            assert st.muted == paper_default.muted
+            assert st.guide == paper_default.guide
+            assert st.zero_v_color == paper_default.zero_v_color
+            assert st.zero_h_color == paper_default.zero_h_color
+            assert st.window_color == paper_default.window_color
+            assert st.tfr_zero_color == paper_default.tfr_zero_color
+            assert st.butterfly_color == paper_default.butterfly_color
+            assert "facecolor" not in active_style_context().get("overrides", {})
+            assert "text_color" not in active_style_context().get("overrides", {})
+            resolved_nature = resolve_active_style("nature")
+            assert resolved_nature.facecolor == nature_default.facecolor
+            assert resolved_nature.ink == nature_default.ink
+
+
+def test_round3_direct_style_ink_override_and_explicit_lancet_butterfly():
+    from brainplot._render import microstate as render_microstate
+
+    set_style("brain-paper")
+    # Explicit palette="lancet" on brain-paper must not be swallowed as default charcoal
+    lancet_st = resolve_style("brain-paper", palette="lancet")
+    trace_col, _ = _house.resolve_butterfly_colors(lancet_st)
+    assert trace_col == _house.LANCET[0]
+
+    # Direct Style with overridden ink (without ContextVar text_color override) is honored
+    custom_ink_st = resolve_style("brain-paper", text_color="#AA1155")
+    _, gfp_col = _house.resolve_butterfly_colors(custom_ink_st)
+    assert gfp_col == "#AA1155"
+
+    times = np.linspace(-0.1, 0.3, 41)
+    amp = np.vstack([np.sin(2 * np.pi * times), -np.sin(2 * np.pi * times)])
+    ax_gfp = render_microstate.plot_gfp(amp, times=times, unit="uV", style=custom_ink_st)
+    try:
+        assert matplotlib.colors.to_hex(ax_gfp.lines[0].get_color()).upper() == "#AA1155"
+    finally:
+        plt.close(ax_gfp.figure)

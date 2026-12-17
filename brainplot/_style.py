@@ -391,21 +391,41 @@ def _apply_overrides(
                 butterfly_color=DARK_SLIDE_MUTED,
             )
         else:
-            preset_base = _PRESETS.get(out.name)
-            default_fc = preset_base.facecolor if preset_base is not None else "white"
-            default_ax_fc = preset_base.axes_facecolor if preset_base is not None else None
-            bg = "none" if use_transparent else (default_fc if str(out.facecolor).lower() == "none" else out.facecolor)
-            ax_bg = (
-                "none"
-                if use_transparent
-                else (default_ax_fc if str(out.axes_facecolor).lower() == "none" else out.axes_facecolor)
-            )
+            light_ref = _PRESETS.get(out.name, _PRESETS["brain-paper"])
+            if out.tone in VISUAL_TONES and (use_tone is not None or out.tone != light_ref.tone):
+                vt = VISUAL_TONES[out.tone]
+                light_ref = replace(
+                    light_ref,
+                    tone=vt.name,
+                    facecolor=vt.facecolor,
+                    ink=vt.ink,
+                    spine=vt.spine,
+                    muted=vt.muted,
+                    guide=vt.guide,
+                    zero_v_color=vt.zero_v_color,
+                    zero_v_lw=vt.zero_v_lw,
+                    zero_h_color=vt.zero_h_color,
+                    zero_h_lw=vt.zero_h_lw,
+                    window_color=vt.window_color,
+                    window_alpha=vt.window_alpha,
+                )
+            bg = "none" if use_transparent else light_ref.facecolor
+            ax_bg = "none" if use_transparent else light_ref.axes_facecolor
             out = replace(
                 out,
                 ppt_theme="light",
                 ppt_transparent=use_transparent,
                 facecolor=bg,
                 axes_facecolor=ax_bg,
+                ink=light_ref.ink,
+                spine=light_ref.spine,
+                muted=light_ref.muted,
+                guide=light_ref.guide,
+                zero_v_color=light_ref.zero_v_color,
+                zero_h_color=light_ref.zero_h_color,
+                window_color=light_ref.window_color,
+                tfr_zero_color=light_ref.tfr_zero_color,
+                butterfly_color=light_ref.butterfly_color,
             )
     elif ppt_transparent is not None:
         if not isinstance(ppt_transparent, bool):
@@ -841,7 +861,15 @@ def theme(
         else (None if style is not None else _current_palette_name.get())
     )
     pal_token = _current_palette_name.set(next_pal)
-    next_ov = explicit_ov if style is not None else {**_current_overrides.get(), **explicit_ov}
+    if style is not None:
+        next_ov = explicit_ov
+    elif ppt_theme is not None:
+        inherited_ov = {
+            k: v for k, v in _current_overrides.get().items() if k not in ("facecolor", "axes_facecolor", "text_color")
+        }
+        next_ov = {**inherited_ov, **explicit_ov}
+    else:
+        next_ov = {**_current_overrides.get(), **explicit_ov}
     ov_token = _current_overrides.set(MappingProxyType(next_ov) if next_ov else _EMPTY_OVERRIDES)
     try:
         yield active

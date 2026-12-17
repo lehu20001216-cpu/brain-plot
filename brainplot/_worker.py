@@ -5,6 +5,7 @@ import io
 import json
 import os
 import sys
+import types
 from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -363,3 +364,14 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+class _CallableWorkerModule(types.ModuleType):
+    def __call__(self, operation: str, spec: Any = None, *, fail_on_qa: bool = False, **options: Any) -> Any:
+        from brainplot import _run_worker
+
+        return _run_worker(operation, spec, fail_on_qa=fail_on_qa, **options)
+
+
+if __name__ == "brainplot._worker":
+    sys.modules[__name__].__class__ = _CallableWorkerModule

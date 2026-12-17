@@ -32,6 +32,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import types
 from collections.abc import Mapping
 from functools import wraps
 from importlib import import_module
@@ -186,7 +187,7 @@ def _encode(obj: Any) -> str:
     raise TypeError(f"expected a JSON-compatible spec, got {type(obj).__name__}")
 
 
-def _worker(operation: str, spec: Any = None, *, fail_on_qa: bool = False, **options: Any) -> Any:
+def _run_worker(operation: str, spec: Any = None, *, fail_on_qa: bool = False, **options: Any) -> Any:
     if spec is not None and not isinstance(spec, (dict, str, os.PathLike)):
         raise BrainPlotError("spec must be a JSON path or a dict")
     from ._style import active_style_context
@@ -253,6 +254,17 @@ def _worker(operation: str, spec: Any = None, *, fail_on_qa: bool = False, **opt
         return result["result"]
 
 
+_worker = _run_worker
+
+
+def _invoke_worker(operation: str, spec: Any = None, **options: Any) -> Any:
+    """Invoke the subprocess worker while honoring patches to ``brainplot._worker`` and avoiding submodule collisions."""
+    worker_attr = globals().get("_worker")
+    if callable(worker_attr) and worker_attr is not _run_worker and not isinstance(worker_attr, types.ModuleType):
+        return worker_attr(operation, spec, **options)
+    return _run_worker(operation, spec, **options)
+
+
 def _show(pngs: list[Path], show: Show) -> None:
     """Display PNGs inline when running under IPython/Jupyter; no-op in plain scripts."""
     if not show or not pngs:
@@ -282,7 +294,7 @@ def _plot(operation: str, spec: Spec, show: Show, **options: Any) -> list[Path]:
         raise ValueError("show must be a bool or a positive integer width")
     if spec is None:
         raise ValueError("spec must be a JSON path or a dict")
-    pngs = [Path(p) for p in _worker(operation, spec, **options)]
+    pngs = [Path(p) for p in _invoke_worker(operation, spec, **options)]
     _show(pngs, show)
     return pngs
 
@@ -291,7 +303,7 @@ def _plot(operation: str, spec: Spec, show: Show, **options: Any) -> list[Path]:
 def _run_erp_windows(spec: Spec) -> list[dict[str, Any]]:
     if spec is None:
         raise ValueError("spec must be a JSON path or a dict")
-    return _worker("erp_windows", spec)
+    return _invoke_worker("erp_windows", spec)
 
 
 def _wrap_display(ax_or_fig: Any, *, kind: str) -> Any:
@@ -637,7 +649,7 @@ def inspect(data_path: str | os.PathLike[str]) -> dict[str, Any]:
     if target.is_dir():
         has_mne_subjects = any(next(target.rglob(pat), None) is not None for pat in ("*-epo.fif", "*-ave.fif", "*.set"))
         if has_mne_subjects:
-            return _worker("inspect", target)
+            return _invoke_worker("inspect", target)
     return _get_lazy("ingest").inspect_path(target).to_dict()
 
 

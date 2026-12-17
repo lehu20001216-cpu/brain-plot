@@ -222,9 +222,9 @@ def _load_worker_module():
 
 def _run_spec_operation(operation: str, spec: Any = None, *, isolated: bool = False, fail_on_qa: bool = False) -> Any:
     if isolated:
-        from . import _worker as run_worker
+        from . import _invoke_worker
 
-        return run_worker(operation, spec, fail_on_qa=fail_on_qa)
+        return _invoke_worker(operation, spec, fail_on_qa=fail_on_qa)
     if operation not in {"check_env", "inspect"}:
         import importlib
 
