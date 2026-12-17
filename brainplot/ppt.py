@@ -459,11 +459,15 @@ def save_ppt_figure(
     dpi: int = 300,
     tight: bool = True,
     pad_inches: float = 0.04,
-    validate_qa: bool = False,
+    validate_qa: bool = True,
 ) -> Path:
     """Export a PPT figure with tight trim, optional transparent RGBA background, and QA check."""
+    import shutil
+    import tempfile
+
     out = Path(path)
-    out.parent.mkdir(parents=True, exist_ok=True)
+    if not out.suffix:
+        out = out.with_suffix(".png")
     if transparent:
         fig.patch.set_facecolor("none")
         fig.patch.set_alpha(0.0)
@@ -477,22 +481,46 @@ def save_ppt_figure(
     if tight:
         save_kw["bbox_inches"] = "tight"
         save_kw["pad_inches"] = float(pad_inches)
-    fig.savefig(out, **save_kw)
+
     from ._qa import evaluate_figure
 
     suffix = out.suffix.lstrip(".").lower()
-    art_kw = {f"{suffix}_path": out} if suffix in ("png", "svg", "pdf", "eps", "tiff") else {}
-    qa = evaluate_figure(
-        fig,
-        spec={"tight_export": bool(tight)},
-        mode="ppt",
-        free_aspect=True,
-        **art_kw,
-    )
-    fig._brainplot_qa = qa
-    if validate_qa and qa["fail_count"] > 0:
-        failed = [f"{c['check_id']}: {c['observed']}" for c in qa["checks"] if c["severity"] == "FAIL"]
-        raise ValueError(f"PPT figure failed hard-gate QA: {'; '.join(failed)}")
+
+    if not validate_qa:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(out, **save_kw)
+        art_kw = {f"{suffix}_path": out} if suffix in ("png", "svg", "pdf", "eps", "tiff") else {}
+        qa = evaluate_figure(
+            fig,
+            spec={"tight_export": bool(tight)},
+            mode="ppt",
+            free_aspect=True,
+            **art_kw,
+        )
+        fig._brainplot_qa = qa
+        return out
+
+    stage_parent = out.parent if out.parent.exists() else None
+    with tempfile.TemporaryDirectory(dir=stage_parent, prefix=".brainplot_stage_") as tmp_dir:
+        staged = Path(tmp_dir) / out.name
+        fig.savefig(staged, **save_kw)
+        art_kw = {f"{suffix}_path": staged} if suffix in ("png", "svg", "pdf", "eps", "tiff") else {}
+        qa = evaluate_figure(
+            fig,
+            spec={"tight_export": bool(tight)},
+            mode="ppt",
+            free_aspect=True,
+            **art_kw,
+        )
+        fig._brainplot_qa = qa
+        if qa["fail_count"] > 0:
+            failed = [f"{c['check_id']}: {c['observed']}" for c in qa["checks"] if c["severity"] == "FAIL"]
+            raise ValueError(f"PPT figure failed hard-gate QA: {'; '.join(failed)}")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if stage_parent is not None:
+            os.replace(staged, out)
+        else:
+            shutil.move(str(staged), str(out))
     return out
 
 

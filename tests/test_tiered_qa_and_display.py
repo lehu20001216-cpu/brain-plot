@@ -791,3 +791,375 @@ def test_out_of_view_and_invisible_scatter_and_line_fail_empty_panel() -> None:
     assert _checks_by_id(qa_sc_c_ok)["empty_data_panel"]["severity"] == "PASS", qa_sc_c_ok
     assert qa_sc_c_ok["fail_count"] == 0, qa_sc_c_ok
     plt.close(fig)
+
+
+# ---------------------------------------------------------------------------
+# 9. Anti-Gaming Blind-Spot Fix #1 Adversarial Regression Tests
+# ---------------------------------------------------------------------------
+
+
+def test_default_fail_closed_save_and_render_plugin_leave_no_dirty_files(tmp_path: Path) -> None:
+    import pytest
+
+    from brainplot import plugins, ppt
+
+    # (a) Display.save() defaults to validate_qa=True: blocks blank figure and leaves no file on disk
+    blank_fig = _make_fig(figsize=(4.5, 3.0), dpi=100.0)
+    blank_ax = blank_fig.add_subplot(111)
+    disp = Display(blank_fig, blank_ax, kind="erp")
+
+    new_target = tmp_path / "should_not_exist.png"
+    with pytest.raises(ValueError, match="Hard-gate QA failed"):
+        disp.save(new_target, dpi=150)
+    assert not new_target.exists(), "Failed Display.save() must not leave a new file on disk"
+
+    # Existing file at target path must NOT be clobbered on QA failure
+    existing_target = tmp_path / "existing.png"
+    sentinel_bytes = b"ORIGINAL_GOOD_PNG_SENTINEL"
+    existing_target.write_bytes(sentinel_bytes)
+    with pytest.raises(ValueError, match="Hard-gate QA failed"):
+        disp.save(existing_target, dpi=150)
+    assert existing_target.read_bytes() == sentinel_bytes, "Failed Display.save() must not clobber existing file"
+
+    # Multi-format Display.save() also leaves no dirty files on failure
+    multi_stem = tmp_path / "multi_fail"
+    with pytest.raises(ValueError, match="Hard-gate QA failed"):
+        disp.save(multi_stem, formats=("png", "svg"), dpi=150)
+    assert not (tmp_path / "multi_fail.png").exists()
+    assert not (tmp_path / "multi_fail.svg").exists()
+
+    # Explicit validate_qa=False opt-out writes file and records QA metadata without raising
+    optout_target = tmp_path / "optout_blank.png"
+    written = disp.save(optout_target, dpi=150, validate_qa=False)
+    assert written == optout_target and optout_target.is_file()
+    assert disp.meta["qa"]["fail_count"] > 0
+    assert blank_fig._brainplot_qa["fail_count"] > 0
+    plt.close(blank_fig)
+
+    # (b) save_ppt_figure() defaults to validate_qa=True: blocks blank figure and leaves no dirty/clobbered file
+    ppt_blank = _make_fig(figsize=(4.5, 3.0), dpi=100.0)
+    ppt_blank.add_subplot(111)
+
+    ppt_new = tmp_path / "ppt_blank.png"
+    with pytest.raises(ValueError, match="PPT figure failed hard-gate QA"):
+        ppt.save_ppt_figure(ppt_blank, ppt_new, dpi=150)
+    assert not ppt_new.exists(), "Failed save_ppt_figure() must not leave a new file on disk"
+
+    ppt_existing = tmp_path / "ppt_existing.png"
+    ppt_existing.write_bytes(sentinel_bytes)
+    with pytest.raises(ValueError, match="PPT figure failed hard-gate QA"):
+        ppt.save_ppt_figure(ppt_blank, ppt_existing, dpi=150)
+    assert ppt_existing.read_bytes() == sentinel_bytes, "Failed save_ppt_figure() must not clobber existing file"
+
+    ppt_optout = tmp_path / "ppt_optout.png"
+    saved_ppt = ppt.save_ppt_figure(ppt_blank, ppt_optout, dpi=150, validate_qa=False)
+    assert saved_ppt == ppt_optout and ppt_optout.is_file()
+    assert ppt_blank._brainplot_qa["fail_count"] > 0
+    plt.close(ppt_blank)
+
+    # (c) render_plugin() defaults to validate_qa=True: blocks blank plugin figure; validate_qa=False opts out
+    plugin_name = "_test_blank_fail_closed_plugin"
+    created_figs: list[Figure] = []
+
+    def _render_blank(_data, *, ax=None, fig=None, ppt=None, **_kw):
+        f = _make_fig(figsize=(4.0, 3.0), dpi=100.0)
+        f.add_subplot(111)
+        created_figs.append(f)
+        return f
+
+    plugins.register_plugin(
+        plugins.PlotPlugin(
+            name=plugin_name,
+            title="Adversarial Blank Plugin",
+            description="Adversarial blank plugin for fail-closed QA test",
+            domain="erp",
+            data_formats=("dict",),
+            required_fields=("x",),
+            renderer=_render_blank,
+        ),
+        overwrite=True,
+    )
+    try:
+        with pytest.raises(ValueError, match="failed hard-gate QA"):
+            plugins.render_plugin(plugin_name, {"x": [1, 2, 3]})
+        fig_optout = plugins.render_plugin(plugin_name, {"x": [1, 2, 3]}, validate_qa=False)
+        assert fig_optout._brainplot_qa["fail_count"] > 0
+    finally:
+        plugins._REGISTRY.pop(plugin_name, None)
+        for f in created_figs:
+            plt.close(f)
+
+
+def test_reference_line_cannot_bypass_off_viewport_diagonal_or_all_white_image() -> None:
+    # (a) Off-viewport diagonal whose bbox overlaps [0, 1] x [0, 1] + ax.axvline(0.5) -> FAIL
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    ax.plot([0.0, 3.0], [3.0, 0.0], color="#0072B2", lw=2.0)
+    ref_line = ax.axvline(0.5, color="#64748B", ls="--", lw=1.2)
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.0)
+
+    qa_diag = brain_qa.evaluate_figure(fig)
+    assert ref_line.get_visible() is True, "Reference line visibility must be restored after QA"
+    assert qa_diag["fail_count"] > 0, qa_diag
+    assert _checks_by_id(qa_diag)["empty_data_panel"]["severity"] == "FAIL", qa_diag
+    plt.close(fig)
+
+    # (b) All-white RGB image + ax.axvline(0.5) -> FAIL
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    ax.imshow(np.ones((20, 20, 3), dtype=float), extent=(0.0, 1.0, 0.0, 1.0))
+    ref_line_im = ax.axvline(0.5, color="#64748B", ls="--", lw=1.2)
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.0)
+
+    qa_white_im = brain_qa.evaluate_figure(fig)
+    assert ref_line_im.get_visible() is True, "Reference line visibility must be restored after QA"
+    assert qa_white_im["fail_count"] > 0, qa_white_im
+    assert _checks_by_id(qa_white_im)["empty_data_panel"]["severity"] == "FAIL", qa_white_im
+    plt.close(fig)
+
+    # (c) Control: normal waveform + 0ms axvline -> PASS
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    t = np.linspace(-0.2, 0.8, 100)
+    ax.plot(t, np.sin(6.0 * t), color="#0072B2", lw=1.8)
+    ref_zero = ax.axvline(0.0, color="#64748B", ls="--", lw=1.0)
+    fig.tight_layout()
+
+    qa_ok = brain_qa.evaluate_figure(fig)
+    assert ref_zero.get_visible() is True
+    assert _checks_by_id(qa_ok)["empty_data_panel"]["severity"] == "PASS", qa_ok
+    assert qa_ok["fail_count"] == 0, qa_ok
+    plt.close(fig)
+
+
+def test_multi_axes_unlabeled_colored_curves_not_masked_by_other_subplot_legend() -> None:
+    x = np.linspace(0.0, 1.0, 40)
+
+    # (a) Subplot 1 has local legend; subplot 2 has 2 unlabeled colored curves and NO legend -> FAIL on panel_1
+    fig = _make_fig(figsize=(7.5, 3.2), dpi=100.0)
+    ax0, ax1 = fig.subplots(1, 2)
+    ax0.plot(x, np.sin(4 * x), color="#0072B2", label="Go")
+    ax0.plot(x, np.cos(4 * x), color="#D55E00", label="Odd")
+    ax0.legend()
+
+    ax1.plot(x, np.sin(2 * x), color="#0072B2")
+    ax1.plot(x, np.cos(2 * x), color="#D55E00")
+    fig.tight_layout()
+
+    qa_missing = brain_qa.evaluate_figure(fig)
+    leg_chk = _checks_by_id(qa_missing)["missing_legend"]
+    assert leg_chk["severity"] == "FAIL", qa_missing
+    assert leg_chk["panel_id"] == "panel_1", qa_missing
+    assert any(d.get("panel_id") == "panel_1" for d in leg_chk["diagnostics"]), leg_chk
+    plt.close(fig)
+
+    # (b) Same two subplots covered by a figure-level shared legend -> PASS
+    fig = _make_fig(figsize=(7.5, 3.6), dpi=100.0)
+    ax0, ax1 = fig.subplots(1, 2)
+    (l0,) = ax0.plot(x, np.sin(4 * x), color="#0072B2")
+    (l1,) = ax0.plot(x, np.cos(4 * x), color="#D55E00")
+    ax1.plot(x, np.sin(2 * x), color="#0072B2")
+    ax1.plot(x, np.cos(2 * x), color="#D55E00")
+    fig.legend([l0, l1], ["Go", "Odd"], loc="upper center", ncol=2)
+    fig.tight_layout(rect=[0.0, 0.0, 1.0, 0.88])
+
+    qa_shared = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_shared)["missing_legend"]["severity"] == "PASS", qa_shared
+    assert qa_shared["fail_count"] == 0, qa_shared
+    plt.close(fig)
+
+    # (c) Duplicate legend strings like ["A", "A"] and ["A", "a"] must NOT satisfy >= 2 distinct colored curves
+    for dup_labels in (["A", "A"], ["A", "a"]):
+        fig = _make_fig(figsize=(4.5, 3.0), dpi=100.0)
+        ax = fig.add_subplot(111)
+        (l0,) = ax.plot(x, np.sin(4 * x), color="#0072B2")
+        (l1,) = ax.plot(x, np.cos(4 * x), color="#D55E00")
+        ax.legend([l0, l1], dup_labels)
+        fig.tight_layout()
+
+        qa_dup_leg = brain_qa.evaluate_figure(fig)
+        assert _checks_by_id(qa_dup_leg)["missing_legend"]["severity"] == "FAIL", (dup_labels, qa_dup_leg)
+        plt.close(fig)
+
+    # (d) Case-insensitive duplicate figure-level shared legend ["A", "a"] must NOT satisfy >= 2 colored curves
+    fig = _make_fig(figsize=(4.5, 3.4), dpi=100.0)
+    ax = fig.add_subplot(111)
+    (l0,) = ax.plot(x, np.sin(4 * x), color="#0072B2")
+    (l1,) = ax.plot(x, np.cos(4 * x), color="#D55E00")
+    fig.legend([l0, l1], ["A", "a"], loc="upper center", ncol=2)
+    fig.tight_layout(rect=[0.0, 0.0, 1.0, 0.88])
+
+    qa_dup_fig_leg = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_dup_fig_leg)["missing_legend"]["severity"] == "FAIL", qa_dup_fig_leg
+    plt.close(fig)
+
+
+def test_axvspan_and_axhspan_cannot_bypass_empty_data_panel_and_restore_canvas() -> None:
+    # (a) Off-viewport diagonal + ax.axvspan(...) -> FAIL empty_data_panel
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    ax.plot([0.0, 3.0], [3.0, 0.0], color="#0072B2", lw=2.0)
+    vspan = ax.axvspan(0.2, 0.4, color="#00FF00", alpha=0.3)
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.0)
+
+    qa_vspan = brain_qa.evaluate_figure(fig)
+    assert vspan.get_visible() is True, "axvspan visibility must be restored after QA"
+    assert qa_vspan["fail_count"] > 0, qa_vspan
+    assert _checks_by_id(qa_vspan)["empty_data_panel"]["severity"] == "FAIL", qa_vspan
+    plt.close(fig)
+
+    # (b) Blank panel + ax.axhspan(...) -> FAIL empty_data_panel
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    hspan = ax.axhspan(0.2, 0.4, color="#00FF00", alpha=0.3)
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.0)
+
+    qa_hspan = brain_qa.evaluate_figure(fig)
+    assert hspan.get_visible() is True, "axhspan visibility must be restored after QA"
+    assert qa_hspan["fail_count"] > 0, qa_hspan
+    assert _checks_by_id(qa_hspan)["empty_data_panel"]["severity"] == "FAIL", qa_hspan
+    plt.close(fig)
+
+    # (c) Normal plot with ax.axvspan(...) -> PASS, span visibility AND canvas RGBA buffer cleanly restored
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=100.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    x = np.linspace(0.0, 1.0, 80)
+    ax.plot(x, 0.25 + 0.1 * np.sin(6.0 * x), color="#0072B2", lw=1.8)
+    span = ax.axvspan(0.2, 0.4, color="#00FF00", alpha=0.3)
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.0)
+    fig.tight_layout()
+
+    fig.canvas.draw()
+    before_rgba = np.asarray(fig.canvas.buffer_rgba()).copy()
+    green_before = (before_rgba[:, :, 1] > 230) & (before_rgba[:, :, 0] < 210) & (before_rgba[:, :, 2] < 210)
+    assert int(green_before.sum()) > 100, "Precondition: green axvspan must be rendered"
+
+    qa_ok = brain_qa.evaluate_figure(fig)
+    assert qa_ok["fail_count"] == 0, qa_ok
+    assert _checks_by_id(qa_ok)["empty_data_panel"]["severity"] == "PASS", qa_ok
+    assert span.get_visible() is True
+    after_rgba = np.asarray(fig.canvas.buffer_rgba()).copy()
+    assert np.array_equal(after_rgba, before_rgba), (
+        "axvspan pixels were not cleanly restored in fig.canvas.buffer_rgba() after evaluate_figure()"
+    )
+    plt.close(fig)
+
+    # (d) Normal bar plot via ax.bar(...) (including unit-square limits) still passes as real data
+    for unit_limits in (False, True):
+        fig = _make_fig(figsize=(4.5, 3.0), dpi=100.0, facecolor="#FFFFFF")
+        ax = fig.add_subplot(111, facecolor="#FFFFFF")
+        if unit_limits:
+            ax.bar([0.25, 0.55, 0.8], [0.4, 0.7, 0.5], width=0.18, color="#0072B2")
+            ax.set_xlim(0.0, 1.0)
+            ax.set_ylim(0.0, 1.0)
+        else:
+            ax.bar([0, 1, 2], [1.2, 2.4, 1.8], color="#0072B2")
+        fig.tight_layout()
+
+        qa_bar = brain_qa.evaluate_figure(fig)
+        assert _checks_by_id(qa_bar)["empty_data_panel"]["severity"] == "PASS", (unit_limits, qa_bar)
+        assert qa_bar["fail_count"] == 0, (unit_limits, qa_bar)
+        plt.close(fig)
+
+
+def test_evaluate_figure_restores_canvas_buffer_after_hiding_reference_artists() -> None:
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=100.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    x = np.linspace(0.0, 1.0, 80)
+    ax.plot(x, 0.25 + 0.1 * np.sin(6.0 * x), color="#0072B2", lw=1.8)
+    # Prominent magenta reference line far from the waveform's blue color
+    ref_line = ax.axvline(0.5, color="#FF00FF", lw=3.0)
+    ax.set_xlim(0.0, 1.0)
+    ax.set_ylim(0.0, 1.0)
+    fig.tight_layout()
+
+    fig.canvas.draw()
+    before_rgba = np.asarray(fig.canvas.buffer_rgba()).copy()
+    magenta_before = (before_rgba[:, :, 0] > 200) & (before_rgba[:, :, 1] < 50) & (before_rgba[:, :, 2] > 200)
+    assert int(magenta_before.sum()) > 50, "Precondition: prominent magenta axvline must be rendered"
+
+    qa = brain_qa.evaluate_figure(fig)
+    assert qa["fail_count"] == 0, qa
+    assert ref_line.get_visible() is True
+
+    after_rgba = np.asarray(fig.canvas.buffer_rgba()).copy()
+    assert after_rgba.shape == before_rgba.shape
+    magenta_after = (after_rgba[:, :, 0] > 200) & (after_rgba[:, :, 1] < 50) & (after_rgba[:, :, 2] > 200)
+    assert int(magenta_after.sum()) == int(magenta_before.sum()), (
+        "Reference-line pixels were erased from fig.canvas.buffer_rgba() after evaluate_figure()"
+    )
+    assert np.array_equal(after_rgba, before_rgba)
+    plt.close(fig)
+
+
+def test_save_ppt_figure_extensionless_path_under_default_validate_qa(tmp_path: Path) -> None:
+    import pytest
+
+    from brainplot import ppt
+
+    # (a) Valid figure saved to extensionless path under default validate_qa=True writes .png and returns it
+    fig = _make_fig(figsize=(5.0, 3.0), dpi=100.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    x = np.linspace(0.0, 1.0, 50)
+    ax.plot(x, np.sin(4.0 * x), color="#0072B2", lw=2.0)
+    ax.set_title("PPT Slide")
+    fig.tight_layout()
+
+    target_no_ext = tmp_path / "slide_no_ext"
+    saved = ppt.save_ppt_figure(fig, target_no_ext, dpi=100)
+    expected_png = tmp_path / "slide_no_ext.png"
+    assert saved == expected_png
+    assert expected_png.is_file()
+    assert not target_no_ext.exists()
+    assert fig._brainplot_qa["fail_count"] == 0
+    plt.close(fig)
+
+    # (b) Blank figure saved to extensionless path fails QA and leaves neither extensionless nor .png file behind
+    blank_fig = _make_fig(figsize=(5.0, 3.0), dpi=100.0, facecolor="#FFFFFF")
+    blank_fig.add_subplot(111, facecolor="#FFFFFF")
+
+    fail_no_ext = tmp_path / "blank_slide_no_ext"
+    with pytest.raises(ValueError, match="PPT figure failed hard-gate QA"):
+        ppt.save_ppt_figure(blank_fig, fail_no_ext, dpi=100)
+    assert not fail_no_ext.exists()
+    assert not (tmp_path / "blank_slide_no_ext.png").exists()
+    plt.close(blank_fig)
+
+
+def test_evaluate_figure_preserves_constrained_layout_engine_and_axes_positions() -> None:
+    def _build_constrained_fig():
+        fig, axes = plt.subplots(1, 2, figsize=(6.0, 3.0), dpi=100.0, layout="constrained")
+        x = np.linspace(-0.2, 0.6, 81)
+        for ax, title in zip(axes, ("Compatible", "Conflict")):
+            ax.plot(x, np.sin(6.0 * x), color="#0072B2", lw=1.6, label="Group A")
+            ax.plot(x, np.cos(6.0 * x), color="#D55E00", lw=1.6, label="Group B")
+            ax.axvline(0.0, color="#666666", lw=0.8, ls="--")
+            ax.axhline(0.0, color="#666666", lw=0.8, ls=":")
+            ax.axvspan(0.18, 0.25, color="#CBD5E1", alpha=0.25)
+            ax.set_title(title)
+        handles, labels = axes[0].get_legend_handles_labels()
+        fig.legend(handles, labels, loc="outside lower center", frameon=False, ncol=2)
+        fig.suptitle("Constrained layout parity")
+        return fig, axes
+
+    fig_ref, axes_ref = _build_constrained_fig()
+    fig_ref.canvas.draw()
+    ref_pos = [tuple(ax.get_position().bounds) for ax in axes_ref]
+    ref_rgba = np.asarray(fig_ref.canvas.buffer_rgba()).copy()
+    plt.close(fig_ref)
+
+    fig, axes = _build_constrained_fig()
+    orig_engine = fig.get_layout_engine()
+    assert orig_engine is not None
+
+    qa = brain_qa.evaluate_figure(fig)
+    assert qa["fail_count"] == 0, qa
+    assert fig.get_layout_engine() is orig_engine
+    assert [tuple(ax.get_position().bounds) for ax in axes] == ref_pos
+    assert np.array_equal(np.asarray(fig.canvas.buffer_rgba()), ref_rgba)
+    plt.close(fig)

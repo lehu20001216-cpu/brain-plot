@@ -155,6 +155,40 @@ def _chromatic_integrity_metrics(
     return hist_l1, oo_actual, oo_baseline, max_dist_ab, max_dist_ba
 
 
+def _chromatic_spatial_metrics(
+    actual_rgba: np.ndarray,
+    baseline_rgba: np.ndarray,
+    *,
+    chroma_thresh: int = 40,
+    color_dist_thresh: float = 48.0,
+) -> tuple[float, float]:
+    """Compare spatial chromatic correspondence between two RGBA images.
+
+    Returns ``(chromatic_iou, inter_color_mismatch)`` where:
+    - ``chromatic_iou`` is the IoU of high-chroma pixel masks ``(ca >= chroma_thresh)`` vs ``(cb >= chroma_thresh)``.
+    - ``inter_color_mismatch`` is the fraction of overlapping high-chroma pixels whose RGB Euclidean distance
+      exceeds ``color_dist_thresh`` (1.0 when chromatic pixels exist in one image with zero overlap).
+    """
+    a_rgb = actual_rgba[..., :3].astype(np.float32)
+    b_rgb = baseline_rgba[..., :3].astype(np.float32)
+    ca = a_rgb.max(axis=-1) - a_rgb.min(axis=-1)
+    cb = b_rgb.max(axis=-1) - b_rgb.min(axis=-1)
+    ma = ca >= chroma_thresh
+    mb = cb >= chroma_thresh
+    union = ma | mb
+    union_count = int(union.sum())
+    if union_count == 0:
+        return 1.0, 0.0
+    inter = ma & mb
+    inter_count = int(inter.sum())
+    chromatic_iou = float(inter_count) / float(union_count)
+    if inter_count == 0:
+        return 0.0, 1.0
+    dist = np.sqrt(((a_rgb[inter] - b_rgb[inter]) ** 2).sum(axis=-1))
+    inter_color_mismatch = float((dist > color_dist_thresh).mean())
+    return chromatic_iou, inter_color_mismatch
+
+
 def _evaluate_parity(stem: str, actual_rgba: np.ndarray, baseline_rgba: np.ndarray, *, has_arial: bool) -> str | None:
     """Return an error string if ``actual_rgba`` fails legacy parity against ``baseline_rgba``, else ``None``."""
     if actual_rgba.shape != baseline_rgba.shape:
@@ -173,12 +207,16 @@ def _evaluate_parity(stem: str, actual_rgba: np.ndarray, baseline_rgba: np.ndarr
         return f"{stem}: fallback parity exceeded (diff={pct:.4f}%, mae={mae:.4f})"
 
     hist_l1, oo_actual, oo_baseline, max_ab, max_ba = _chromatic_integrity_metrics(actual_rgba, baseline_rgba)
-    if oo_actual > 0 or oo_baseline > 0 or hist_l1 > 0.30:
+    chromatic_iou, inter_color_mismatch = _chromatic_spatial_metrics(actual_rgba, baseline_rgba)
+    if oo_actual > 0 or oo_baseline > 0 or hist_l1 > 0.30 or chromatic_iou < 0.50 or inter_color_mismatch > 0.15:
         return (
             f"{stem}: chromatic integrity failed under fallback parity "
             f"(out_of_palette_actual={oo_actual} [max_d={max_ab:.1f}], "
             f"out_of_palette_baseline={oo_baseline} [max_d={max_ba:.1f}], "
-            f"chromatic_hist_l1={hist_l1:.4f}, diff={pct:.4f}%)"
+            f"chromatic_hist_l1={hist_l1:.4f}, "
+            f"chromatic_iou={chromatic_iou:.4f}, "
+            f"chromatic_spatial_mismatch={inter_color_mismatch:.4f}, "
+            f"diff={pct:.4f}%)"
         )
     return None
 
@@ -344,3 +382,27 @@ def test_linux_fallback_parity_rejects_magenta_waveform_corruption() -> None:
             assert err is not None and "chromatic integrity failed" in err, (
                 f"Linux fallback parity failed to reject {bad_color} waveform corruption: {err}"
             )
+
+
+def test_linux_fallback_parity_rejects_condition_swap() -> None:
+    """Swapping Go and Odd condition curves must deterministically fail under Linux fallback parity."""
+    base_rgba = np.asarray(Image.open(BASE_DIR / "prim_erp_waveform.png").convert("RGBA"))
+    with tempfile.TemporaryDirectory() as tmp:
+        td = Path(tmp)
+        d = _make_data(td)
+        ax = bp.plot_erp_waveform(
+            {"Go": d["evokeds"]["Odd"], "Odd": d["evokeds"]["Go"]},
+            picks=["Cz", "Pz"],
+            band="se",
+            windows=[(0.35, 0.45, "P3")],
+            style="legacy",
+        )
+        swapped_png = td / "prim_erp_waveform_swapped.png"
+        ax.figure.savefig(swapped_png, dpi=150)
+        plt.close(ax.figure)
+
+        swapped_rgba = np.asarray(Image.open(swapped_png).convert("RGBA"))
+        err = _evaluate_parity("prim_erp_waveform", swapped_rgba, base_rgba, has_arial=False)
+        assert err is not None and "chromatic integrity failed" in err, (
+            f"Linux fallback parity failed to reject Go/Odd condition swap: {err}"
+        )

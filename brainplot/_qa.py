@@ -419,8 +419,146 @@ def _axis_has_covering_colorbar(ax, all_axes: list, cbar_ids: set[int]) -> bool:
 
 def _is_reference_transform(artist, ax) -> bool:
     """Return True if artist uses an axis-span/axes-fraction transform (e.g. axvline/axhline/axvspan)."""
-    tr = artist.get_transform()
-    return tr == ax.get_xaxis_transform() or tr == ax.get_yaxis_transform() or tr == ax.transAxes
+    x_tr = ax.get_xaxis_transform()
+    y_tr = ax.get_yaxis_transform()
+    ax_tr = ax.transAxes
+    transforms = [artist.get_transform()]
+    if hasattr(artist, "get_data_transform"):
+        transforms.append(artist.get_data_transform())
+    for tr in transforms:
+        if tr is None or tr is ax.transData:
+            continue
+        if tr == x_tr or tr == y_tr or tr == ax_tr:
+            return True
+    return False
+
+
+def _line_intersects_viewport(
+    xy: np.ndarray,
+    fin_mask: np.ndarray,
+    xlo: float,
+    xhi: float,
+    ylo: float,
+    yhi: float,
+    *,
+    has_line_stroke: bool,
+    has_visible_marker: bool,
+) -> bool:
+    """Return True if any finite marker or adjacent finite line segment intersects the padded axes viewport."""
+    xpad = max(1e-9, 0.02 * abs(xhi - xlo))
+    ypad = max(1e-9, 0.02 * abs(yhi - ylo))
+    rx0, rx1 = xlo - xpad, xhi + xpad
+    ry0, ry1 = ylo - ypad, yhi + ypad
+
+    fx = xy[fin_mask, 0]
+    fy = xy[fin_mask, 1]
+    if fx.size == 0:
+        return False
+    # Quick bounding-box rejection
+    if float(fx.max()) < rx0 or float(fx.min()) > rx1 or float(fy.max()) < ry0 or float(fy.min()) > ry1:
+        return False
+
+    in_box = (fx >= rx0) & (fx <= rx1) & (fy >= ry0) & (fy <= ry1)
+    if has_visible_marker and bool(in_box.any()):
+        return True
+    if not has_line_stroke:
+        return False
+
+    if xy.shape[0] < 2:
+        return False
+    seg_mask = fin_mask[:-1] & fin_mask[1:]
+    if not bool(seg_mask.any()):
+        return False
+
+    p0 = xy[:-1][seg_mask]
+    p1 = xy[1:][seg_mask]
+    x0, y0 = p0[:, 0], p0[:, 1]
+    x1, y1 = p1[:, 0], p1[:, 1]
+
+    # Fast accept if either endpoint of any finite segment lies inside the viewport
+    p0_in = (x0 >= rx0) & (x0 <= rx1) & (y0 >= ry0) & (y0 <= ry1)
+    p1_in = (x1 >= rx0) & (x1 <= rx1) & (y1 >= ry0) & (y1 <= ry1)
+    if bool((p0_in | p1_in).any()):
+        return True
+
+    # Vectorized Liang-Barsky / slab intersection for segments crossing the viewport
+    dx = x1 - x0
+    dy = y1 - y0
+    tmin = np.zeros(x0.shape, dtype=float)
+    tmax = np.ones(x0.shape, dtype=float)
+    valid = np.ones(x0.shape, dtype=bool)
+
+    dx_zero = dx == 0.0
+    valid &= (~dx_zero) | ((x0 >= rx0) & (x0 <= rx1))
+    safe_dx = np.where(dx_zero, 1.0, dx)
+    tx1 = (rx0 - x0) / safe_dx
+    tx2 = (rx1 - x0) / safe_dx
+    tmin = np.where(dx_zero, tmin, np.maximum(tmin, np.minimum(tx1, tx2)))
+    tmax = np.where(dx_zero, tmax, np.minimum(tmax, np.maximum(tx1, tx2)))
+
+    dy_zero = dy == 0.0
+    valid &= (~dy_zero) | ((y0 >= ry0) & (y0 <= ry1))
+    safe_dy = np.where(dy_zero, 1.0, dy)
+    ty1 = (ry0 - y0) / safe_dy
+    ty2 = (ry1 - y0) / safe_dy
+    tmin = np.where(dy_zero, tmin, np.maximum(tmin, np.minimum(ty1, ty2)))
+    tmax = np.where(dy_zero, tmax, np.minimum(tmax, np.maximum(ty1, ty2)))
+
+    return bool(np.any(valid & (tmin <= tmax)))
+
+
+def _image_has_visible_content(im, ax_bg: tuple[float, float, float], eff_alpha: float) -> bool:
+    """Return True if an AxesImage has finite pixels that visually differ from ``ax_bg``."""
+    arr = im.get_array()
+    if not _array_has_finite_values(arr):
+        return False
+
+    def _chunk_visible(sub_arr) -> bool:
+        rgba = np.asarray(im.to_rgba(sub_arr, bytes=False), dtype=float)
+        if rgba.ndim < 2 or rgba.shape[-1] < 4:
+            return True
+        flat = rgba.reshape(-1, rgba.shape[-1])
+        fin = np.isfinite(flat[:, :4]).all(axis=1)
+        if not bool(fin.any()):
+            return False
+        flat = flat[fin]
+        ea = flat[:, 3] * float(eff_alpha)
+        vis = ea > 0.01
+        if not bool(vis.any()):
+            return False
+        flat = flat[vis]
+        ea = ea[vis, None]
+        bg = np.asarray(ax_bg, dtype=float)[None, :]
+        blended = flat[:, :3] * ea + bg * (1.0 - ea)
+        return bool(np.any(np.max(np.abs(blended - bg), axis=1) >= 0.02))
+
+    try:
+        arr_view = arr
+        if hasattr(arr_view, "ndim") and arr_view.ndim >= 2 and (arr_view.shape[0] > 128 or arr_view.shape[1] > 128):
+            sy = max(1, arr_view.shape[0] // 64)
+            sx = max(1, arr_view.shape[1] // 64)
+            if _chunk_visible(arr_view[::sy, ::sx]):
+                return True
+        return _chunk_visible(arr_view)
+    except (TypeError, ValueError, RuntimeError):
+        return True
+
+
+def _iter_visible_reference_artists(axes) -> list:
+    """Collect visible reference-transform artists (axvline/axhline/axvspan/etc.) across ``axes``."""
+    refs: list = []
+    seen: set[int] = set()
+    for ax in axes:
+        for group in (ax.lines, ax.collections, ax.patches, getattr(ax, "artists", ())):
+            for artist in group:
+                if artist is ax.patch:
+                    continue
+                if artist.get_visible() and _is_reference_transform(artist, ax):
+                    aid = id(artist)
+                    if aid not in seen:
+                        seen.add(aid)
+                        refs.append(artist)
+    return refs
 
 
 def _artist_effective_alpha(artist) -> float:
@@ -598,7 +736,12 @@ def _inspect_axis_data_content(
         return _color_rows_visible_against_bg(color_rows, mult_alpha=1.0)
 
     has_image_backdrop = bool(
-        any(im.get_visible() and _artist_effective_alpha(im) > 0.01 for im in ax.images)
+        any(
+            im.get_visible()
+            and _artist_effective_alpha(im) > 0.01
+            and _image_has_visible_content(im, ax_bg, _artist_effective_alpha(im))
+            for im in ax.images
+        )
         or any(
             c.get_visible()
             and _artist_effective_alpha(c) > 0.01
@@ -648,15 +791,18 @@ def _inspect_axis_data_content(
             fin_mask = np.isfinite(xy[:, 0]) & np.isfinite(xy[:, 1])
             n_fin = int(fin_mask.sum())
             if n_fin >= 2 or (n_fin == 1 and has_visible_marker):
-                # Verify line overlaps axis view limits when drawn in data coordinates
+                # Verify actual finite line segments/markers intersect axis view limits
                 if has_valid_limits and line.get_transform() == ax.transData:
-                    fx = xy[fin_mask, 0]
-                    fy = xy[fin_mask, 1]
-                    xpad = max(1e-9, 0.02 * abs(xhi - xlo))
-                    ypad = max(1e-9, 0.02 * abs(yhi - ylo))
-                    if float(fx.max()) < xlo - xpad or float(fx.min()) > xhi + xpad:
-                        continue
-                    if float(fy.max()) < ylo - ypad or float(fy.min()) > yhi + ypad:
+                    if not _line_intersects_viewport(
+                        xy,
+                        fin_mask,
+                        xlo,
+                        xhi,
+                        ylo,
+                        yhi,
+                        has_line_stroke=has_line_stroke,
+                        has_visible_marker=has_visible_marker,
+                    ):
                         continue
                 # Reject lines painted identically to the axis background (white-on-white)
                 if not has_backdrop_fill:
@@ -673,9 +819,10 @@ def _inspect_axis_data_content(
         if not im.get_visible():
             continue
         total_artists += 1
-        if _artist_effective_alpha(im) <= 0.01:
+        eff_im_alpha = _artist_effective_alpha(im)
+        if eff_im_alpha <= 0.01:
             continue
-        if _array_has_finite_values(im.get_array()):
+        if _image_has_visible_content(im, ax_bg, eff_im_alpha):
             finite_artists += 1
 
     for coll in ax.collections:
@@ -1358,11 +1505,38 @@ def evaluate_figure(
         if not visible_non_cbar_axes:
             empty_data_diags.append({"panel_id": "figure", "reason": "no_visible_axes"})
         else:
+            # Temporarily hide reference-transform artists (axvline/axhline/axvspan) before sampling
+            # axes interior pixels so a single reference line cannot masquerade as plotted data.
+            data_only_rgba_buf = rgba_buf
+            ref_artists = _iter_visible_reference_artists(visible_non_cbar_axes) if rgba_buf is not None else []
+            if ref_artists and callable(buf_fn):
+                rgba_buf = rgba_buf.copy()
+                saved_vis = [(artist, artist.get_visible()) for artist in ref_artists]
+                saved_layout = fig.get_layout_engine()
+                if saved_layout is not None:
+                    fig.set_layout_engine("none")
+                try:
+                    for artist, _ in saved_vis:
+                        artist.set_visible(False)
+                    fig.canvas.draw()
+                    try:
+                        data_only_rgba_buf = np.asarray(buf_fn()).copy()
+                    except (AttributeError, RuntimeError, ValueError):
+                        data_only_rgba_buf = rgba_buf
+                finally:
+                    try:
+                        for artist, orig_vis in saved_vis:
+                            artist.set_visible(orig_vis)
+                        fig.canvas.draw()
+                    finally:
+                        if saved_layout is not None:
+                            fig.set_layout_engine(saved_layout)
+
             for ax in visible_non_cbar_axes:
                 is_dp, n_tot, n_fin, reason = _inspect_axis_data_content(
                     ax,
                     renderer,
-                    rgba_buf,
+                    data_only_rgba_buf,
                     fig_bg_rgb=fig_bg_rgb,
                     probe_dpi=probe_dpi,
                 )
@@ -1424,7 +1598,10 @@ def evaluate_figure(
         has_any_visible_legend = len(all_visible_legend_labels) > 0
 
         bg_hex_for_leg = mcolors.to_hex(fig_bg_rgb)
-        visible_text_set = {snippet.strip().lower() for snippet, *_ in boxes if snippet.strip()}
+        visible_text_set = {
+            _normalize_legend_label(snippet) for snippet, *_ in boxes if _normalize_legend_label(snippet)
+        }
+        fig_legend_norm = {_normalize_legend_label(s) for s in fig_legend_labels if _normalize_legend_label(s)}
         missing_leg_panels: list[dict] = []
         for ax in visible_non_cbar_axes:
             _handles, labels = ax.get_legend_handles_labels()
@@ -1438,7 +1615,7 @@ def evaluate_figure(
                 ]
                 inline_ok = (
                     len(inline_labels) >= len(clean_labels)
-                    and all(lbl.lower() in visible_text_set for lbl in inline_labels)
+                    and all(_normalize_legend_label(lbl) in visible_text_set for lbl in inline_labels)
                     and _legend_covers_labels(clean_labels, set(inline_labels))
                 )
                 if not own_ok and not shared_ok and not inline_ok:
@@ -1452,14 +1629,30 @@ def evaluate_figure(
                     )
             else:
                 n_colored = _distinct_colored_data_curves(ax, bg_hex_for_leg)
-                if n_colored >= 2 and len(all_visible_legend_labels) < n_colored:
-                    missing_leg_panels.append(
-                        {
-                            "panel_id": _panel_id_for_axis(ax, ax_index_map),
-                            "reason": "unlabeled_multi_series_missing_legend",
-                            "n_distinct_colored_curves": n_colored,
-                        }
+                if n_colored >= 2:
+                    own_entries = {
+                        _normalize_legend_label(s)
+                        for s in ax_legend_labels.get(id(ax), [])
+                        if _normalize_legend_label(s)
+                    }
+                    own_ok = len(own_entries) >= n_colored
+                    fig_shared_ok = len(fig_legend_norm) >= n_colored
+                    inline_labels = {
+                        _normalize_legend_label(str(s))
+                        for s in getattr(ax, "_brainplot_inline_legend_labels", ())
+                        if _normalize_legend_label(str(s))
+                    }
+                    inline_ok = len(inline_labels) >= n_colored and all(
+                        lbl in visible_text_set for lbl in inline_labels
                     )
+                    if not (own_ok or fig_shared_ok or inline_ok):
+                        missing_leg_panels.append(
+                            {
+                                "panel_id": _panel_id_for_axis(ax, ax_index_map),
+                                "reason": "unlabeled_multi_series_missing_legend",
+                                "n_distinct_colored_curves": n_colored,
+                            }
+                        )
 
         spec_conds = spec.get("conditions")
         if isinstance(spec_conds, (dict, list, tuple)) and len(spec_conds) >= 2 and not has_any_visible_legend:
