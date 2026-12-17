@@ -474,8 +474,10 @@ def _fmt_num(x: float) -> str:
 
 
 def _panel_letter(ax, idx: int):
+    from brainplot._style import format_panel_label
+
     ax.annotate(
-        "abcdefghijklmnopqrstuvwxyz"[idx % 26],
+        format_panel_label(idx),
         (0.0, 0.96),
         xycoords="axes fraction",
         xytext=(-2, 0),
@@ -1278,11 +1280,13 @@ def _render_bounds(
                 ax_lo = fig.add_subplot(tri[1, 0:2])
                 ax_hi = fig.add_subplot(tri[1, 2:4])
                 if j == 0:
+                    from brainplot._style import format_panel_label
+
                     pos_row = gs[r_i, 1].get_position(fig)
                     fig.text(
                         pos_row.x0,
                         pos_row.y1,
-                        "abcdefghijklmnopqrstuvwxyz"[r_i % 26],
+                        format_panel_label(r_i),
                         fontsize=8,
                         fontweight="bold",
                         va="top",

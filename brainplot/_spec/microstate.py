@@ -42,7 +42,8 @@ from brainplot._slide_helpers import (
     segment,
     topomap,
 )
-from brainplot._tokens import TOKEN_PRESETS
+from brainplot._style import resolve_active_style, style_rc_overrides
+from brainplot._tokens import MICROSTATE_HATCHES, TOKEN_PRESETS
 
 REQUIRED = {"data", "conditions", "templates", "k"}
 REQUIRED_COMPARE = {"data", "rows", "k"}
@@ -594,8 +595,12 @@ def plot_states(spec, data, info, meta, ms, sphere):
             for c, (x, _) in cells.items()
         }
         external_meta = dict(label_mode="grand_average_backfit")
+    is_legacy = spec.get("style") == "legacy"
+    active_style = None if is_legacy else resolve_active_style(spec.get("style"))
+    use_acc = bool(active_style is not None and active_style.accessible)
+    use_hatch = bool(spec.get("hatch")) or (use_acc and spec.get("hatch") is not False)
     lows = {
-        c: low_gfp(x, ms, w) if spec.get("hatch") else np.zeros(w.sum(), bool)  # rule MS3: opt-in
+        c: low_gfp(x, ms, w) if use_hatch else np.zeros(w.sum(), bool)  # rule MS3: opt-in
         for c, (x, _) in cells.items()
     }
     spans = longest_runs(labels, ms[w], k)
@@ -758,7 +763,18 @@ def plot_states(spec, data, info, meta, ms, sphere):
                     draw_gfp(ax, t, gfp, color=TRACE, **(GFP_TRACE_LEGACY if is_legacy else GFP_TRACE))
                     for a, b, st in runs(lab):
                         xs, ys = under(t, gfp, a, b)
-                        ax.fill_between(xs, 0, ys, color=col[st], lw=0, zorder=2)
+                        fill_kw = (
+                            dict(
+                                facecolor=col[st],
+                                edgecolor=active_style.ink,
+                                hatch=MICROSTATE_HATCHES[st % len(MICROSTATE_HATCHES)],
+                                lw=0.35,
+                                zorder=2,
+                            )
+                            if use_acc
+                            else dict(color=col[st], lw=0, zorder=2)
+                        )
+                        ax.fill_between(xs, 0, ys, **fill_kw)
                     for a, b, v in runs(low.astype(int)):  # rule MS3: hatch under the curve only
                         if v:
                             xs, ys = under(t, gfp, a, b)
@@ -777,7 +793,17 @@ def plot_states(spec, data, info, meta, ms, sphere):
                     step = t[1] - t[0]
                     for a, b, st in runs(lab):
                         x0, x1 = edges(t, a, b)
-                        rax.add_patch(Rectangle((x0, 0), x1 - x0, 1, color=col[st], lw=0))
+                        rect_kw = (
+                            dict(
+                                facecolor=col[st],
+                                edgecolor=active_style.ink,
+                                hatch=MICROSTATE_HATCHES[st % len(MICROSTATE_HATCHES)],
+                                lw=0.35,
+                            )
+                            if use_acc
+                            else dict(color=col[st], lw=0)
+                        )
+                        rax.add_patch(Rectangle((x0, 0), x1 - x0, 1, **rect_kw))
                         # Preserve the old labels for old specs; named/slide panels
                         # avoid repeating a state label already shown above its map.
                         label_with_maps = (
@@ -1394,27 +1420,31 @@ def plot(spec):
             from brainplot._house import register_bundled_fonts
 
             register_bundled_fonts()
+        is_legacy = spec.get("style") == "legacy"
+        active_style = None if is_legacy else resolve_active_style(spec.get("style"))
+        rc_ov = style_rc_overrides(active_style) if (active_style is not None and active_style.tone != "cool") else {}
         fig_type = spec.get("figure", "states")
-        if fig_type == "compare":
-            info, meta = load_info_only(spec["data"])
-            meta["provenance_inputs"].update(ep.input_proof(spec))
-            meta["provenance_inputs"].update(
-                ep.provenance.capture([Path(__file__), *(Path(row["templates"]) for row in spec["rows"])])
-            )
-            sphere = ep.common_sphere(info)
-            fig, stem, paths, facts = plot_compare(spec, info, sphere)
-        else:
-            data, times, info, meta = ep.load(spec)
-            ks = spec["k"] if isinstance(spec["k"], list) else [spec["k"]]
-            template_paths = [Path(str(spec["templates"]).format(k=k)) for k in ks]
-            extra_inputs = [Path(__file__), *template_paths]
-            if spec.get("labels"):
-                extra_inputs.append(Path(spec["labels"]))
-            meta["provenance_inputs"].update(ep.provenance.capture(extra_inputs))
-            ms = times * 1000
-            sphere = ep.common_sphere(info)
-            draw = plot_states if fig_type == "states" else plot_by_k
-            fig, stem, paths, facts = draw(spec, data, info, meta, ms, sphere)
+        with plt.rc_context(rc_ov):
+            if fig_type == "compare":
+                info, meta = load_info_only(spec["data"])
+                meta["provenance_inputs"].update(ep.input_proof(spec))
+                meta["provenance_inputs"].update(
+                    ep.provenance.capture([Path(__file__), *(Path(row["templates"]) for row in spec["rows"])])
+                )
+                sphere = ep.common_sphere(info)
+                fig, stem, paths, facts = plot_compare(spec, info, sphere)
+            else:
+                data, times, info, meta = ep.load(spec)
+                ks = spec["k"] if isinstance(spec["k"], list) else [spec["k"]]
+                template_paths = [Path(str(spec["templates"]).format(k=k)) for k in ks]
+                extra_inputs = [Path(__file__), *template_paths]
+                if spec.get("labels"):
+                    extra_inputs.append(Path(spec["labels"]))
+                meta["provenance_inputs"].update(ep.provenance.capture(extra_inputs))
+                ms = times * 1000
+                sphere = ep.common_sphere(info)
+                draw = plot_states if fig_type == "states" else plot_by_k
+                fig, stem, paths, facts = draw(spec, data, info, meta, ms, sphere)
         out = ep.versioned(ep.out_root(spec) / "microstate", stem)  # rules O1–O3
         facts["layout_issues"] = ep.report_layout(fig, out.name)  # rule QA 1, in code
         written = ep.save_figure(fig, out, slide, formats=spec.get("formats"), style=spec.get("style"))  # rule T5

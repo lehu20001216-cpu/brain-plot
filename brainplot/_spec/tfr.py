@@ -25,7 +25,8 @@ from brainplot import _provenance as provenance
 from brainplot._house import TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO
 from brainplot._render.spectral import draw_tfr_mask_outline, draw_tfr_mesh
 from brainplot._render.topomap import draw_topomap
-from brainplot._tokens import STYLE_ALIASES, TOKEN_PRESETS
+from brainplot._style import resolve_active_style, style_rc_overrides
+from brainplot._tokens import MICROSTATE_HATCHES, STYLE_ALIASES, TOKEN_PRESETS
 
 BASELINE_MODES = ("logratio", "percent", "zscore", "ratio", "mean", "zlogratio")
 BASELINE_UNITS = {
@@ -552,326 +553,383 @@ def plot(spec):
     roi_idx = [info.ch_names.index(ch) for ch in spec["channels"]]
     sphere = ep.common_sphere(info)
 
+    is_legacy = spec.get("style") == "legacy"
+    active_style = None if is_legacy else resolve_active_style(spec.get("style"))
+    rc_ov = style_rc_overrides(active_style) if active_style is not None else {}
+    zero_kw = (
+        dict(TFR_ZERO, color=active_style.zero_v_color, lw=active_style.zero_v_lw)
+        if active_style is not None
+        else TFR_ZERO
+    )
+    use_acc = bool(active_style is not None and active_style.accessible)
+    ink_color = active_style.ink if (active_style is not None and active_style.tone != "cool") else "black"
+
     out_paths = []
 
     for g, subs in valid_ids.items():
-        fig = plt.figure(figsize=(W * ep.MM, H * ep.MM))
-        fig.text(0.5, 1 - 3.0 / H, str(g), ha="center", va="top", fontsize=8, fontweight="bold")
+        with plt.rc_context(rc_ov):
+            fig = plt.figure(figsize=(W * ep.MM, H * ep.MM))
+            fig.text(0.5, 1 - 3.0 / H, str(g), ha="center", va="top", fontsize=8, fontweight="bold")
 
-        roi_tf = {}
-        for c in cond_keys + diff_keys:
-            roi_tf[c] = grand_avg[g, c][roi_idx, :, :][:, :, t_mask].mean(axis=0)
+            roi_tf = {}
+            for c in cond_keys + diff_keys:
+                roi_tf[c] = grand_avg[g, c][roi_idx, :, :][:, :, t_mask].mean(axis=0)
 
-        if measure == "power":
-            cmap = spec.get("cmap", TFR_CMAP["power"])
-            if b_mode == "ratio":
-                delta = max(float(np.max(np.abs(roi_tf[c] - 1.0))) for c in cond_keys)
-                v = float(np.ceil(delta * 10) / 10) or 0.5
-                vmin, vmax = max(0.0, 1.0 - v), 1.0 + v
+            if measure == "power":
+                cmap = spec.get("cmap", TFR_CMAP["power"])
+                if b_mode == "ratio":
+                    delta = max(float(np.max(np.abs(roi_tf[c] - 1.0))) for c in cond_keys)
+                    v = float(np.ceil(delta * 10) / 10) or 0.5
+                    vmin, vmax = max(0.0, 1.0 - v), 1.0 + v
+                else:
+                    max_val = max(float(np.max(np.abs(roi_tf[c]))) for c in cond_keys)
+                    v = float(np.ceil(max_val * 10) / 10) or 1.0
+                    vmin, vmax = -v, v
             else:
-                max_val = max(float(np.max(np.abs(roi_tf[c]))) for c in cond_keys)
-                v = float(np.ceil(max_val * 10) / 10) or 1.0
-                vmin, vmax = -v, v
-        else:
-            max_val = max(float(np.max(roi_tf[c])) for c in cond_keys)
-            v = float(np.ceil(max_val * 100) / 100) or 1.0
-            vmin, vmax = 0.0, v
-            cmap = spec.get("cmap", TFR_CMAP["itc"])
+                max_val = max(float(np.max(roi_tf[c])) for c in cond_keys)
+                v = float(np.ceil(max_val * 100) / 100) or 1.0
+                vmin, vmax = 0.0, v
+                cmap = spec.get("cmap", TFR_CMAP["itc"])
 
-        panel_idx = 0
-        im = None
-        y_top = H - top_mm
+            panel_idx = 0
+            im = None
+            y_top = H - top_mm
 
-        for r_idx, row in enumerate(grid):
-            y_bottom = y_top - (r_idx + 1) * ph - r_idx * hspace_mm
-            for c_idx, c_key in enumerate(row):
-                x_left = left_mm + c_idx * (pw + wspace_mm)
-                ax = fig.add_axes([x_left / W, y_bottom / H, pw / W, ph / H])
+            for r_idx, row in enumerate(grid):
+                y_bottom = y_top - (r_idx + 1) * ph - r_idx * hspace_mm
+                for c_idx, c_key in enumerate(row):
+                    x_left = left_mm + c_idx * (pw + wspace_mm)
+                    ax = fig.add_axes([x_left / W, y_bottom / H, pw / W, ph / H])
 
-                im = draw_tfr_mesh(
-                    ax,
-                    times_plot,
-                    freqs,
-                    roi_tf[c_key],
-                    shading=TFR_SHADING,
-                    cmap=cmap,
-                    vmin=vmin,
-                    vmax=vmax,
-                    rasterized=True,
-                )
-                ax.set_yscale("log")
-                ax.set_ylim(freqs[0], freqs[-1])
-                ax.set_xlim(lo, hi)
-
-                ax.spines["left"].set_position(("axes", 0))
-                ax.spines["bottom"].set_position(("axes", 0))
-                ax.spines["left"].set_linewidth(0.6)
-                ax.spines["bottom"].set_linewidth(0.6)
-                ax.spines["top"].set_visible(False)
-                ax.spines["right"].set_visible(False)
-                ax.tick_params(
-                    bottom=True,
-                    left=True,
-                    top=False,
-                    right=False,
-                    direction="out",
-                    length=2.5,
-                    width=0.6,
-                    pad=1.5,
-                    labelsize=6,
-                )
-
-                y_ticks = [f for f in TFR_HZ_TICKS if freqs[0] <= f <= freqs[-1]]
-                ax.yaxis.set_minor_locator(plt.NullLocator())
-                ax.yaxis.set_minor_formatter(plt.NullFormatter())
-                ax.set_yticks(y_ticks)
-                ax.set_yticklabels([str(f) for f in y_ticks])
-
-                xt, labs, _ = ep.x_ticks(ax, fig, lo, hi, zero=True)
-                ax.set_xticks(xt)
-                ax.set_xticklabels(labs)
-
-                if c_idx == 0:
-                    ax.set_ylabel("Frequency (Hz)", fontsize=6, labelpad=2)
-                else:
-                    ax.set_ylabel("")
-
-                if r_idx == nr - 1 and not diff_keys:
-                    ax.set_xlabel("Time (ms)", fontsize=6, labelpad=2)
-                else:
-                    ax.set_xlabel("")
-
-                ax.axvline(0, **TFR_ZERO)
-
-                m_title = "Power" if measure == "power" else "ITC"
-                ax.set_title(f"{m_title} · " + ", ".join(spec["channels"]), pad=6, fontsize=7)
-                ep.letter(ax, panel_idx)
-
-                cond_ytext = -26 if (r_idx == nr - 1 and not diff_keys) else -18
-                ax.annotate(
-                    spec["conditions"][c_key],
-                    (0.5, 0),
-                    xycoords="axes fraction",
-                    xytext=(0, cond_ytext),
-                    textcoords="offset points",
-                    ha="center",
-                    va="top",
-                    fontsize=7.5,
-                    fontweight="bold",
-                )
-
-                for w in windows:
-                    rect = Rectangle(
-                        (w["tmin_ms"], w["fmin"]),
-                        w["tmax_ms"] - w["tmin_ms"],
-                        w["fmax"] - w["fmin"],
-                        fill=False,
-                        edgecolor="black",
-                        linestyle="--",
-                        linewidth=0.6,
-                        zorder=3,
+                    im = draw_tfr_mesh(
+                        ax,
+                        times_plot,
+                        freqs,
+                        roi_tf[c_key],
+                        shading=TFR_SHADING,
+                        cmap=cmap,
+                        vmin=vmin,
+                        vmax=vmax,
+                        rasterized=True,
                     )
-                    ax.add_patch(rect)
-                    ax.text(
-                        w["tmin_ms"] + 4, w["fmax"] / 1.03, w["name"], fontsize=6, ha="left", va="top", zorder=4
-                    )  # inside its box: stacked boxes share edges
+                    if use_acc and np.ptp(roi_tf[c_key]) > 0:
+                        ax.contour(
+                            times_plot,
+                            freqs,
+                            roi_tf[c_key],
+                            levels=5,
+                            colors=active_style.ink,
+                            linewidths=0.45,
+                            alpha=0.55,
+                            zorder=2.5,
+                        )
+                    ax.set_yscale("log")
+                    ax.set_ylim(freqs[0], freqs[-1])
+                    ax.set_xlim(lo, hi)
 
-                if c_key in loaded_masks:
-                    draw_tfr_mask_outline(ax, loaded_masks[c_key], times_plot, freqs, color="black", lw=0.8)
+                    ax.spines["left"].set_position(("axes", 0))
+                    ax.spines["bottom"].set_position(("axes", 0))
+                    ax.spines["left"].set_linewidth(0.6)
+                    ax.spines["bottom"].set_linewidth(0.6)
+                    ax.spines["top"].set_visible(False)
+                    ax.spines["right"].set_visible(False)
+                    ax.tick_params(
+                        bottom=True,
+                        left=True,
+                        top=False,
+                        right=False,
+                        direction="out",
+                        length=2.5,
+                        width=0.6,
+                        pad=1.5,
+                        labelsize=6,
+                    )
 
-                panel_idx += 1
+                    y_ticks = [f for f in TFR_HZ_TICKS if freqs[0] <= f <= freqs[-1]]
+                    ax.yaxis.set_minor_locator(plt.NullLocator())
+                    ax.yaxis.set_minor_formatter(plt.NullFormatter())
+                    ax.set_yticks(y_ticks)
+                    ax.set_yticklabels([str(f) for f in y_ticks])
 
-        top_y_grid = H - top_mm
-        bot_y_cond = y_top - nr * ph - (nr - 1) * hspace_mm
-        bh = min(0.45 * (top_y_grid - bot_y_cond), 45.0)
-        cbar_x = left_mm + nc * pw + (nc - 1) * wspace_mm + 7.0
-        cax = fig.add_axes([cbar_x / W, ((top_y_grid + bot_y_cond) / 2 - bh / 2) / H, 2.0 / W, bh / H])
+                    xt, labs, _ = ep.x_ticks(ax, fig, lo, hi, zero=True)
+                    ax.set_xticks(xt)
+                    ax.set_xticklabels(labs)
 
-        if measure == "power" and b_mode == "ratio":
-            cb_ticks = [vmin, 1.0, vmax]
-            cb = fig.colorbar(im, cax=cax, ticks=cb_ticks)
-            cb.ax.set_yticklabels([f"{vmin:.1f}", "1.0", f"{vmax:.1f}"])
-        elif measure == "power":
-            cb_ticks = [-v, 0, v]
-            cb = fig.colorbar(im, cax=cax, ticks=cb_ticks)
-            cb.ax.set_yticklabels([f"{-v:.1f}".replace("-", "−"), "0", f"{v:.1f}"])
-        else:
-            cb_ticks = [0, v]
-            cb = fig.colorbar(im, cax=cax, ticks=cb_ticks)
-            cb.ax.set_yticklabels(["0", f"{v:.2f}"])
-        cb.ax.set_title(unit, fontsize=6, pad=3)
-        cb.ax.tick_params(labelsize=6, width=0.4, length=2)
-        cb.outline.set_linewidth(0.4)
+                    if c_idx == 0:
+                        ax.set_ylabel("Frequency (Hz)", fontsize=6, labelpad=2)
+                    else:
+                        ax.set_ylabel("")
 
-        color_limits = dict(panels=dict(v=v, vmin=vmin, vmax=vmax, cmap=cmap, unit=unit))
+                    if r_idx == nr - 1 and not diff_keys:
+                        ax.set_xlabel("Time (ms)", fontsize=6, labelpad=2)
+                    else:
+                        ax.set_xlabel("")
 
-        bot_y_grid = bot_y_cond
-        if diff_keys:
-            y_bottom = y_top - (nr + 1) * ph - nr * hspace_mm
-            bot_y_grid = y_bottom
-            diff_max = max(float(np.max(np.abs(roi_tf[dk]))) for dk in diff_keys)
-            v_diff = (
-                float(np.ceil(diff_max * (10 if measure == "power" else 100)) / (10 if measure == "power" else 100))
-                or 1.0
-            )
-            diff_cmap = spec.get("cmap", TFR_CMAP["power"])
-            diff_im = None
-            for c_idx, dk in enumerate(diff_keys):
-                x_left = left_mm + c_idx * (pw + wspace_mm)
-                ax = fig.add_axes([x_left / W, y_bottom / H, pw / W, ph / H])
-                diff_im = draw_tfr_mesh(
-                    ax,
-                    times_plot,
-                    freqs,
-                    roi_tf[dk],
-                    shading=TFR_SHADING,
-                    cmap=diff_cmap,
-                    vmin=-v_diff,
-                    vmax=v_diff,
-                    rasterized=True,
-                )
-                ax.set_yscale("log")
-                ax.set_ylim(freqs[0], freqs[-1])
-                ax.set_xlim(lo, hi)
-                ax.spines["left"].set_position(("axes", 0))
-                ax.spines["bottom"].set_position(("axes", 0))
-                ax.spines["left"].set_linewidth(0.6)
-                ax.spines["bottom"].set_linewidth(0.6)
-                ax.spines["top"].set_visible(False)
-                ax.spines["right"].set_visible(False)
-                ax.tick_params(
-                    bottom=True,
-                    left=True,
-                    top=False,
-                    right=False,
-                    direction="out",
-                    length=2.5,
-                    width=0.6,
-                    pad=1.5,
-                    labelsize=6,
-                )
-                y_ticks = [f for f in TFR_HZ_TICKS if freqs[0] <= f <= freqs[-1]]
-                ax.yaxis.set_minor_locator(plt.NullLocator())
-                ax.yaxis.set_minor_formatter(plt.NullFormatter())
-                ax.set_yticks(y_ticks)
-                ax.set_yticklabels([str(f) for f in y_ticks])
-                xt, labs, _ = ep.x_ticks(ax, fig, lo, hi, zero=True)
-                ax.set_xticks(xt)
-                ax.set_xticklabels(labs)
-                ax.set_ylabel("Frequency (Hz)" if c_idx == 0 else "", fontsize=6, labelpad=2)
-                ax.set_xlabel("Time (ms)", fontsize=6, labelpad=2)
-                ax.axvline(0, **TFR_ZERO)
-                ax.set_title(f"Difference · {', '.join(spec['channels'])}", pad=6, fontsize=7)
-                ep.letter(ax, panel_idx)
-                ax.annotate(
-                    diff_labels[dk],
-                    (0.5, 0),
-                    xycoords="axes fraction",
-                    xytext=(0, -26),
-                    textcoords="offset points",
-                    ha="center",
-                    va="top",
-                    fontsize=7.5,
-                    fontweight="bold",
-                )
-                a_c, b_c = dk.split("__minus__")
-                for cand_key in (dk, f"{a_c}_minus_{b_c}", f"{a_c} - {b_c}", diff_labels[dk]):
-                    if cand_key in loaded_masks:
-                        draw_tfr_mask_outline(ax, loaded_masks[cand_key], times_plot, freqs, color="black", lw=0.8)
-                        break
-                panel_idx += 1
-            cax_d = fig.add_axes([cbar_x / W, y_bottom / H, 2.0 / W, ph / H])
-            cb_d = fig.colorbar(diff_im, cax=cax_d, ticks=[-v_diff, 0, v_diff])
-            fmt_d = ".1f" if measure == "power" else ".2f"
-            cb_d.ax.set_yticklabels([f"{-v_diff:{fmt_d}}".replace("-", "−"), "0", f"{v_diff:{fmt_d}}"])
-            cb_d.ax.set_title(f"Δ {unit}", fontsize=6, pad=3)
-            cb_d.ax.tick_params(labelsize=6, width=0.4, length=2)
-            cb_d.outline.set_linewidth(0.4)
-            color_limits["differences"] = dict(v=v_diff, vmin=-v_diff, vmax=v_diff, cmap=diff_cmap, unit=f"Δ {unit}")
+                    ax.axvline(0, **zero_kw)
 
-        reading_conds = [c for r in grid for c in r]
-        n_conds = len(reading_conds)
+                    m_title = "Power" if measure == "power" else "ITC"
+                    ax.set_title(f"{m_title} · " + ", ".join(spec["channels"]), pad=6, fontsize=7)
+                    ep.letter(ax, panel_idx, legacy=is_legacy)
 
-        for w_idx, w in enumerate(windows):
-            row_top = bot_y_grid - 15.0 - w_idx * 26.0
-            f_mask = (freqs >= w["fmin"] - 1e-6) & (freqs <= w["fmax"] + 1e-6)
-            wt_mask = (times >= w["tmin_ms"] - 1e-3) & (times <= w["tmax_ms"] + 1e-3)
+                    cond_ytext = -26 if (r_idx == nr - 1 and not diff_keys) else -18
+                    ax.annotate(
+                        spec["conditions"][c_key],
+                        (0.5, 0),
+                        xycoords="axes fraction",
+                        xytext=(0, cond_ytext),
+                        textcoords="offset points",
+                        ha="center",
+                        va="top",
+                        fontsize=7.5,
+                        fontweight="bold",
+                    )
 
-            row_topos = [grand_avg[g, c][:, f_mask, :][:, :, wt_mask].mean(axis=(1, 2)) for c in reading_conds]
-            itc_interp = (
-                "linear" if measure == "itc" else ep.TOPO["image_interp"]
-            )  # linear stays within the data range (0–1)
-            dec = 10 if measure == "power" else 100  # labels show 1 / 2 decimals
+                    for w_i, w in enumerate(windows):
+                        rect = Rectangle(
+                            (w["tmin_ms"], w["fmin"]),
+                            w["tmax_ms"] - w["tmin_ms"],
+                            w["fmax"] - w["fmin"],
+                            fill=False,
+                            edgecolor=ink_color,
+                            linestyle="--",
+                            linewidth=0.6,
+                            hatch=MICROSTATE_HATCHES[w_i % len(MICROSTATE_HATCHES)] if use_acc else None,
+                            zorder=3,
+                        )
+                        ax.add_patch(rect)
+                        ax.text(
+                            w["tmin_ms"] + 4, w["fmax"] / 1.03, w["name"], fontsize=6, ha="left", va="top", zorder=4
+                        )  # inside its box: stacked boxes share edges
+
+                    if c_key in loaded_masks:
+                        draw_tfr_mask_outline(
+                            ax,
+                            loaded_masks[c_key],
+                            times_plot,
+                            freqs,
+                            color=ink_color,
+                            lw=0.8,
+                        )
+
+                    panel_idx += 1
+
+            top_y_grid = H - top_mm
+            bot_y_cond = y_top - nr * ph - (nr - 1) * hspace_mm
+            bh = min(0.45 * (top_y_grid - bot_y_cond), 45.0)
+            cbar_x = left_mm + nc * pw + (nc - 1) * wspace_mm + 7.0
+            cax = fig.add_axes([cbar_x / W, ((top_y_grid + bot_y_cond) / 2 - bh / 2) / H, 2.0 / W, bh / H])
+
             if measure == "power" and b_mode == "ratio":
-                max_topo = max(float(np.max(np.abs(val - 1.0))) for val in row_topos)
-                interp_max = max(ep.interp_peak(val - 1.0, info, sphere, itc_interp) for val in row_topos)
-                v_row = float(np.ceil(max(max_topo, interp_max) * dec) / dec) or 0.5
-                lo_row, hi_row = max(0.0, 1.0 - v_row), 1.0 + v_row
+                cb_ticks = [vmin, 1.0, vmax]
+                cb = fig.colorbar(im, cax=cax, ticks=cb_ticks)
+                cb.ax.set_yticklabels([f"{vmin:.1f}", "1.0", f"{vmax:.1f}"])
+            elif measure == "power":
+                cb_ticks = [-v, 0, v]
+                cb = fig.colorbar(im, cax=cax, ticks=cb_ticks)
+                cb.ax.set_yticklabels([f"{-v:.1f}".replace("-", "−"), "0", f"{v:.1f}"])
             else:
-                max_topo = max(float(np.max(np.abs(val))) for val in row_topos)
-                interp_max = max(ep.interp_peak(val, info, sphere, itc_interp) for val in row_topos)
-                v_row = float(np.ceil(max(max_topo, interp_max) * dec) / dec) or 1.0
-                lo_row = -v_row if measure == "power" else 0.0  # ITC is 0…1: no negative half
-                hi_row = v_row
-            color_limits[f"window_{w['name']}"] = dict(
-                v=v_row,
-                vmin=lo_row,
-                vmax=hi_row,
-                sensor_max=float(max_topo),
-                interp_max=interp_max,
-                image_interp=itc_interp,
-            )
+                cb_ticks = [0, v]
+                cb = fig.colorbar(im, cax=cax, ticks=cb_ticks)
+                cb.ax.set_yticklabels(["0", f"{v:.2f}"])
+            cb.ax.set_title(unit, fontsize=6, pad=3)
+            cb.ax.tick_params(labelsize=6, width=0.4, length=2)
+            cb.outline.set_linewidth(0.4)
 
-            levels = np.linspace(lo_row, hi_row, ep.TOPO["contours"] + 1)
-            fig.text(
-                left_mm / W,
-                (row_top - 1.0) / H,
-                f"{w['name']}  {w['fmin']:g}–{w['fmax']:g} Hz, {w['tmin_ms']:g}–{w['tmax_ms']:g} ms",
-                ha="left",
-                va="top",
-                fontsize=6.5,
-            )
+            color_limits = dict(panels=dict(v=v, vmin=vmin, vmax=vmax, cmap=cmap, unit=unit))
 
-            W_topo = nc * pw + (nc - 1) * wspace_mm
-            map_size_mm = min(16.0, (W_topo - (n_conds - 1) * 3.0) / n_conds)
-            map_gap = (W_topo - n_conds * map_size_mm) / max(1, n_conds - 1)
-            map_y = row_top - 5.0 - map_size_mm
-            last_im = None
+            bot_y_grid = bot_y_cond
+            if diff_keys:
+                y_bottom = y_top - (nr + 1) * ph - nr * hspace_mm
+                bot_y_grid = y_bottom
+                diff_max = max(float(np.max(np.abs(roi_tf[dk]))) for dk in diff_keys)
+                v_diff = (
+                    float(np.ceil(diff_max * (10 if measure == "power" else 100)) / (10 if measure == "power" else 100))
+                    or 1.0
+                )
+                diff_cmap = spec.get("cmap", TFR_CMAP["power"])
+                diff_im = None
+                for c_idx, dk in enumerate(diff_keys):
+                    x_left = left_mm + c_idx * (pw + wspace_mm)
+                    ax = fig.add_axes([x_left / W, y_bottom / H, pw / W, ph / H])
+                    diff_im = draw_tfr_mesh(
+                        ax,
+                        times_plot,
+                        freqs,
+                        roi_tf[dk],
+                        shading=TFR_SHADING,
+                        cmap=diff_cmap,
+                        vmin=-v_diff,
+                        vmax=v_diff,
+                        rasterized=True,
+                    )
+                    if use_acc and np.ptp(roi_tf[dk]) > 0:
+                        ax.contour(
+                            times_plot,
+                            freqs,
+                            roi_tf[dk],
+                            levels=5,
+                            colors=active_style.ink,
+                            linewidths=0.45,
+                            alpha=0.55,
+                            zorder=2.5,
+                        )
+                    ax.set_yscale("log")
+                    ax.set_ylim(freqs[0], freqs[-1])
+                    ax.set_xlim(lo, hi)
+                    ax.spines["left"].set_position(("axes", 0))
+                    ax.spines["bottom"].set_position(("axes", 0))
+                    ax.spines["left"].set_linewidth(0.6)
+                    ax.spines["bottom"].set_linewidth(0.6)
+                    ax.spines["top"].set_visible(False)
+                    ax.spines["right"].set_visible(False)
+                    ax.tick_params(
+                        bottom=True,
+                        left=True,
+                        top=False,
+                        right=False,
+                        direction="out",
+                        length=2.5,
+                        width=0.6,
+                        pad=1.5,
+                        labelsize=6,
+                    )
+                    y_ticks = [f for f in TFR_HZ_TICKS if freqs[0] <= f <= freqs[-1]]
+                    ax.yaxis.set_minor_locator(plt.NullLocator())
+                    ax.yaxis.set_minor_formatter(plt.NullFormatter())
+                    ax.set_yticks(y_ticks)
+                    ax.set_yticklabels([str(f) for f in y_ticks])
+                    xt, labs, _ = ep.x_ticks(ax, fig, lo, hi, zero=True)
+                    ax.set_xticks(xt)
+                    ax.set_xticklabels(labs)
+                    ax.set_ylabel("Frequency (Hz)" if c_idx == 0 else "", fontsize=6, labelpad=2)
+                    ax.set_xlabel("Time (ms)", fontsize=6, labelpad=2)
+                    ax.axvline(0, **zero_kw)
+                    ax.set_title(f"Difference · {', '.join(spec['channels'])}", pad=6, fontsize=7)
+                    ep.letter(ax, panel_idx, legacy=is_legacy)
+                    ax.annotate(
+                        diff_labels[dk],
+                        (0.5, 0),
+                        xycoords="axes fraction",
+                        xytext=(0, -26),
+                        textcoords="offset points",
+                        ha="center",
+                        va="top",
+                        fontsize=7.5,
+                        fontweight="bold",
+                    )
+                    a_c, b_c = dk.split("__minus__")
+                    for cand_key in (dk, f"{a_c}_minus_{b_c}", f"{a_c} - {b_c}", diff_labels[dk]):
+                        if cand_key in loaded_masks:
+                            draw_tfr_mask_outline(
+                                ax,
+                                loaded_masks[cand_key],
+                                times_plot,
+                                freqs,
+                                color=ink_color,
+                                lw=0.8,
+                            )
+                            break
+                    panel_idx += 1
+                cax_d = fig.add_axes([cbar_x / W, y_bottom / H, 2.0 / W, ph / H])
+                cb_d = fig.colorbar(diff_im, cax=cax_d, ticks=[-v_diff, 0, v_diff])
+                fmt_d = ".1f" if measure == "power" else ".2f"
+                cb_d.ax.set_yticklabels([f"{-v_diff:{fmt_d}}".replace("-", "−"), "0", f"{v_diff:{fmt_d}}"])
+                cb_d.ax.set_title(f"Δ {unit}", fontsize=6, pad=3)
+                cb_d.ax.tick_params(labelsize=6, width=0.4, length=2)
+                cb_d.outline.set_linewidth(0.4)
+                color_limits["differences"] = dict(
+                    v=v_diff, vmin=-v_diff, vmax=v_diff, cmap=diff_cmap, unit=f"Δ {unit}"
+                )
 
-            for m_idx, (c_key, t_val) in enumerate(zip(reading_conds, row_topos)):
-                mx = left_mm + m_idx * (map_size_mm + map_gap)
-                tax = fig.add_axes([mx / W, map_y / H, map_size_mm / W, map_size_mm / H])
-                last_im, _ = draw_topomap(
-                    t_val,
-                    info,
-                    axes=tax,
-                    show=False,
-                    cmap=cmap,
-                    vlim=(lo_row, hi_row),
-                    contours=levels,
-                    sensors=False,
-                    extrapolate=ep.TOPO["extrapolate"],
+            reading_conds = [c for r in grid for c in r]
+            n_conds = len(reading_conds)
+
+            for w_idx, w in enumerate(windows):
+                row_top = bot_y_grid - 15.0 - w_idx * 26.0
+                f_mask = (freqs >= w["fmin"] - 1e-6) & (freqs <= w["fmax"] + 1e-6)
+                wt_mask = (times >= w["tmin_ms"] - 1e-3) & (times <= w["tmax_ms"] + 1e-3)
+
+                row_topos = [grand_avg[g, c][:, f_mask, :][:, :, wt_mask].mean(axis=(1, 2)) for c in reading_conds]
+                itc_interp = (
+                    "linear" if measure == "itc" else ep.TOPO["image_interp"]
+                )  # linear stays within the data range (0–1)
+                dec = 10 if measure == "power" else 100  # labels show 1 / 2 decimals
+                if measure == "power" and b_mode == "ratio":
+                    max_topo = max(float(np.max(np.abs(val - 1.0))) for val in row_topos)
+                    interp_max = max(ep.interp_peak(val - 1.0, info, sphere, itc_interp) for val in row_topos)
+                    v_row = float(np.ceil(max(max_topo, interp_max) * dec) / dec) or 0.5
+                    lo_row, hi_row = max(0.0, 1.0 - v_row), 1.0 + v_row
+                else:
+                    max_topo = max(float(np.max(np.abs(val))) for val in row_topos)
+                    interp_max = max(ep.interp_peak(val, info, sphere, itc_interp) for val in row_topos)
+                    v_row = float(np.ceil(max(max_topo, interp_max) * dec) / dec) or 1.0
+                    lo_row = -v_row if measure == "power" else 0.0  # ITC is 0…1: no negative half
+                    hi_row = v_row
+                color_limits[f"window_{w['name']}"] = dict(
+                    v=v_row,
+                    vmin=lo_row,
+                    vmax=hi_row,
+                    sensor_max=float(max_topo),
+                    interp_max=interp_max,
                     image_interp=itc_interp,
-                    sphere=sphere,
-                    mask_params=dict(markeredgewidth=0.3),
-                )
-                tax.text(
-                    0.5, -0.06, spec["conditions"][c_key], transform=tax.transAxes, ha="center", va="top", fontsize=5.5
                 )
 
-            cax_row = fig.add_axes([cbar_x / W, map_y / H, 2.0 / W, map_size_mm / H])
-            if measure == "power" and b_mode == "ratio":
-                cb_row = fig.colorbar(last_im, cax=cax_row, ticks=[lo_row, 1.0, hi_row])
-                cb_row.ax.set_yticklabels([f"{lo_row:.1f}", "1.0", f"{hi_row:.1f}"])
-            elif lo_row:
-                cb_row = fig.colorbar(last_im, cax=cax_row, ticks=[lo_row, 0, hi_row])
-                cb_row.ax.set_yticklabels([f"{lo_row:.1f}".replace("-", "−"), "0", f"{hi_row:.1f}"])
-            else:
-                cb_row = fig.colorbar(last_im, cax=cax_row, ticks=[0, hi_row])
-                cb_row.ax.set_yticklabels(["0", f"{hi_row:.2f}"])
-            cb_row.ax.set_title(unit, fontsize=6, pad=2)
-            cb_row.ax.tick_params(labelsize=6, width=0.4, length=2)
-            cb_row.outline.set_linewidth(0.4)
+                levels = np.linspace(lo_row, hi_row, ep.TOPO["contours"] + 1)
+                fig.text(
+                    left_mm / W,
+                    (row_top - 1.0) / H,
+                    f"{w['name']}  {w['fmin']:g}–{w['fmax']:g} Hz, {w['tmin_ms']:g}–{w['tmax_ms']:g} ms",
+                    ha="left",
+                    va="top",
+                    fontsize=6.5,
+                )
+
+                W_topo = nc * pw + (nc - 1) * wspace_mm
+                map_size_mm = min(16.0, (W_topo - (n_conds - 1) * 3.0) / n_conds)
+                map_gap = (W_topo - n_conds * map_size_mm) / max(1, n_conds - 1)
+                map_y = row_top - 5.0 - map_size_mm
+                last_im = None
+
+                for m_idx, (c_key, t_val) in enumerate(zip(reading_conds, row_topos)):
+                    mx = left_mm + m_idx * (map_size_mm + map_gap)
+                    tax = fig.add_axes([mx / W, map_y / H, map_size_mm / W, map_size_mm / H])
+                    last_im, _ = draw_topomap(
+                        t_val,
+                        info,
+                        axes=tax,
+                        show=False,
+                        cmap=cmap,
+                        vlim=(lo_row, hi_row),
+                        contours=levels,
+                        sensors=False,
+                        extrapolate=ep.TOPO["extrapolate"],
+                        image_interp=itc_interp,
+                        sphere=sphere,
+                        mask_params=dict(markeredgewidth=0.3),
+                    )
+                    tax.text(
+                        0.5,
+                        -0.06,
+                        spec["conditions"][c_key],
+                        transform=tax.transAxes,
+                        ha="center",
+                        va="top",
+                        fontsize=5.5,
+                    )
+
+                cax_row = fig.add_axes([cbar_x / W, map_y / H, 2.0 / W, map_size_mm / H])
+                if measure == "power" and b_mode == "ratio":
+                    cb_row = fig.colorbar(last_im, cax=cax_row, ticks=[lo_row, 1.0, hi_row])
+                    cb_row.ax.set_yticklabels([f"{lo_row:.1f}", "1.0", f"{hi_row:.1f}"])
+                elif lo_row:
+                    cb_row = fig.colorbar(last_im, cax=cax_row, ticks=[lo_row, 0, hi_row])
+                    cb_row.ax.set_yticklabels([f"{lo_row:.1f}".replace("-", "−"), "0", f"{hi_row:.1f}"])
+                else:
+                    cb_row = fig.colorbar(last_im, cax=cax_row, ticks=[0, hi_row])
+                    cb_row.ax.set_yticklabels(["0", f"{hi_row:.2f}"])
+                cb_row.ax.set_title(unit, fontsize=6, pad=2)
+                cb_row.ax.tick_params(labelsize=6, width=0.4, length=2)
+                cb_row.outline.set_linewidth(0.4)
 
         win_part = (
             (

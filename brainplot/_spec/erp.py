@@ -42,15 +42,14 @@ from scipy.signal import find_peaks, peak_prominences, peak_widths
 from brainplot import _slide_helpers
 from brainplot._color import CVD, cielab_from_linear as cielab, ink as ink, linear_rgb
 from brainplot._slide_helpers import TOPO, common_sphere, interp_peak as interp_peak, shared_vmax
-from brainplot._style import resolve_style
-from brainplot._tokens import STYLE_ALIASES, TOKEN_PRESETS, resolve_preset_name
+from brainplot._style import format_panel_label, resolve_active_style, resolve_style, style_rc_overrides
+from brainplot._tokens import MULTI_CONDITION_DASHES, STYLE_ALIASES, TOKEN_PRESETS
 from brainplot._house import (
     ERP_BAND,
     ERP_CMAP,
     ERP_LINEWIDTH,
     ERP_POLARITY,
     ERP_WINDOW,
-    ERP_WINDOW_V4,
     LANCET,
     LEGEND_KW,
     STYLE,
@@ -1208,9 +1207,10 @@ def colors_for(n, ordered, palette=None):
 
 
 def letter(ax, i, x=-0.02, y=None, legacy=False):
-    """Panel letter; lowercase bold 8 pt (same in v3.1.0 and v4.0.0)."""
+    """Panel letter; bold 8 pt honoring active panel_label_case unless legacy."""
+    txt = "abcdefghijklmnopqrstuvwxyz"[i % 26] if legacy else format_panel_label(i)
     ax.annotate(
-        "abcdefghijklmnopqrstuvwxyz"[i % 26],
+        txt,
         (x, 1.0 if y is None else y),
         xycoords="axes fraction",
         xytext=(0, 15 if y is None else 0),
@@ -1236,9 +1236,22 @@ def line_stats(x, idx, t, w):
     return roi.mean(0), sem, x[:, :, w].mean(axis=(0, 2))
 
 
-def box_axes(ax, fig, lo, hi, ylim, negative_up, *, show_xlabel=True):
+def box_axes(ax, fig, lo, hi, ylim, negative_up, *, show_xlabel=True, style=None):
     """V4 journal L-shaped axes wrapper for erp_plot.py."""
-    journal_l_axes(ax, fig, lo, hi, ylim, negative_up, scale=1, ms_labels=True, show_xlabel=show_xlabel)
+    tone_kw = (
+        dict(
+            ink=style.ink,
+            spine=style.spine,
+            muted=style.muted,
+            zero_v_color=style.zero_v_color,
+            zero_v_lw=style.zero_v_lw,
+            zero_h_color=style.zero_h_color,
+            zero_h_lw=style.zero_h_lw,
+        )
+        if style is not None
+        else {}
+    )
+    journal_l_axes(ax, fig, lo, hi, ylim, negative_up, scale=1, ms_labels=True, show_xlabel=show_xlabel, **tone_kw)
 
 
 def canvas_size(spec):
@@ -1335,12 +1348,21 @@ def save_figure(fig, out, slide=None, dpi=600, formats=None, style=None):
 GAP_MM, CBAR_MM, CBAR_PAD_MM = 8.0, 4.0, 4.0  # rule L4: waveform-map gap, colour bar width and its spacer
 
 
-def line_styles(spec, n):
-    """Solid unless the spec gives one style per line (e.g. a second factor: '-' high, '--' low)."""
-    styles = spec.get("linestyles") or ["-"] * n
-    if len(styles) != n or any(x not in ("-", "--", ":", "-.") for x in styles):
-        die(f"linestyles needs one of '-', '--', ':', '-.' per line ({n} lines)")
-    return styles
+def line_styles(spec, n, *, accessible=None):
+    """Solid unless the spec gives one style per line or active accessible mode enables redundant dashes."""
+    if spec.get("linestyles"):
+        styles = spec["linestyles"]
+        if len(styles) != n or any(x not in ("-", "--", ":", "-.") for x in styles):
+            die(f"linestyles needs one of '-', '--', ':', '-.' per line ({n} lines)")
+        return styles
+    use_acc = (
+        bool(accessible)
+        if accessible is not None
+        else (spec.get("style") != "legacy" and resolve_active_style(spec.get("style")).redundant)
+    )
+    if use_acc:
+        return [MULTI_CONDITION_DASHES[i % len(MULTI_CONDITION_DASHES)] for i in range(n)]
+    return ["-"] * n
 
 
 def legend_size(spec, n, labels, colors):
@@ -1824,76 +1846,79 @@ def draw_inset(
     counts, the size in mm and the self-check record (every part of every map block against everything it must
     clear, rule L12; a clash stops the script)."""
     W, H, pw, ph, xs, ys, tw = geo
-    fig = plt.figure(figsize=(W * MM, H * MM))
-    levels = np.linspace(-v, v, TOPO["contours"] + 1)  # one set of contour levels for every map
-    styles = line_styles(spec, len(lines))
     is_legacy = spec.get("style") == "legacy"
+    active_style = None if is_legacy else resolve_active_style(spec.get("style"))
     is_box = effective_axes(spec) == "box"
-    n_lines = n_maps = 0
-    peak = 0.0
-    axes = []
-    for r, row in enumerate(rows):
-        for c, key in enumerate(row):
-            ax = fig.add_axes([xs[c] / W, ys[r] / H, pw / W, ph / H])
-            letter(ax, len(axes), legacy=is_legacy)
-            axes.append((ax, key, ys[r], xs[c]))
-            for (l, lab), col, ls in zip(lines, colors, styles):  # no gray band in this layout (user, 2026-09-30)
-                m, e = stats[key, l]
-                draw_waveform_trace(
-                    ax,
-                    ms[t],
-                    m,
-                    band=None if e is None else (m - e, m + e),
-                    line_kw=dict(color=col, ls=ls, lw=ERP_LINEWIDTH, label=lab),
-                    fill_kw=dict(color=col, **ERP_BAND),
-                )
-                n_lines += 1
-            ax.set_title(
-                f"{comp['name']} · " + ", ".join(comp["channels"]), pad=6, fontsize=7
-            )  # L5: component, electrodes
-            if is_legacy:
-                below_pt = 20.0 if is_box else min(0.06 * ph * 72 / 25.4, 7.1)
-                ax.annotate(
-                    names[key],
-                    (0.5, 0),
-                    xycoords="axes fraction",
-                    xytext=(0, -below_pt),
-                    textcoords="offset points",
-                    ha="center",
-                    va="top",
-                    fontsize=7.5,
-                    fontweight="bold",
-                )
+    rc_ov = style_rc_overrides(active_style) if active_style is not None else {}
+    with plt.rc_context(rc_ov):
+        fig = plt.figure(figsize=(W * MM, H * MM))
+        levels = np.linspace(-v, v, TOPO["contours"] + 1)  # one set of contour levels for every map
+        styles = line_styles(spec, len(lines), accessible=False if is_legacy else active_style.redundant)
+        n_lines = n_maps = 0
+        peak = 0.0
+        axes = []
+        for r, row in enumerate(rows):
+            for c, key in enumerate(row):
+                ax = fig.add_axes([xs[c] / W, ys[r] / H, pw / W, ph / H])
+                letter(ax, len(axes), legacy=is_legacy)
+                axes.append((ax, key, ys[r], xs[c]))
+                for (l, lab), col, ls in zip(lines, colors, styles):  # no gray band in this layout (user, 2026-09-30)
+                    m, e = stats[key, l]
+                    draw_waveform_trace(
+                        ax,
+                        ms[t],
+                        m,
+                        band=None if e is None else (m - e, m + e),
+                        line_kw=dict(color=col, ls=ls, lw=ERP_LINEWIDTH, label=lab),
+                        fill_kw=dict(color=col, **ERP_BAND),
+                    )
+                    n_lines += 1
+                ax.set_title(
+                    f"{comp['name']} · " + ", ".join(comp["channels"]), pad=6, fontsize=7
+                )  # L5: component, electrodes
+                if is_legacy:
+                    below_pt = 20.0 if is_box else min(0.06 * ph * 72 / 25.4, 7.1)
+                    ax.annotate(
+                        names[key],
+                        (0.5, 0),
+                        xycoords="axes fraction",
+                        xytext=(0, -below_pt),
+                        textcoords="offset points",
+                        ha="center",
+                        va="top",
+                        fontsize=7.5,
+                        fontweight="bold",
+                    )
+                else:
+                    ax.annotate(
+                        names[key],
+                        (0, 0.5),
+                        xycoords="axes fraction",
+                        xytext=(-28, 0),
+                        textcoords="offset points",
+                        ha="right",
+                        va="center",
+                        fontsize=7.0,
+                        fontweight="bold",
+                        rotation=90,
+                    )
+                ax.set_xlim(lo, hi)
+        for ax, key, _, _ in axes:  # ticks last: the y-range is the shared one
+            if is_box:
+                box_axes(ax, fig, lo, hi, shared["ylim"], negative_up, style=active_style)
             else:
-                ax.annotate(
-                    names[key],
-                    (0, 0.5),
-                    xycoords="axes fraction",
-                    xytext=(-28, 0),
-                    textcoords="offset points",
-                    ha="right",
-                    va="center",
-                    fontsize=7.0,
-                    fontweight="bold",
-                    rotation=90,
+                env = [(m, np.zeros_like(m) if e is None else e) for (pp, _), (m, e) in stats.items() if pp == key]
+                cross_axes(
+                    ax,
+                    fig,
+                    lo,
+                    hi,
+                    shared["ylim"],
+                    negative_up,
+                    ms[t],
+                    np.min([m - e for m, e in env], axis=0),
+                    np.max([m + e for m, e in env], axis=0),
                 )
-            ax.set_xlim(lo, hi)
-    for ax, key, _, _ in axes:  # ticks last: the y-range is the shared one
-        if is_box:
-            box_axes(ax, fig, lo, hi, shared["ylim"], negative_up)
-        else:
-            env = [(m, np.zeros_like(m) if e is None else e) for (pp, _), (m, e) in stats.items() if pp == key]
-            cross_axes(
-                ax,
-                fig,
-                lo,
-                hi,
-                shared["ylim"],
-                negative_up,
-                ms[t],
-                np.min([m - e for m, e in env], axis=0),
-                np.max([m + e for m, e in env], axis=0),
-            )
     lay = shared["layout"]
     nrow_t, ncol_t = lay
     side, R = shared["side"], fig.canvas.get_renderer()
@@ -2028,152 +2053,172 @@ def draw(
     None when it collided between the panels)."""
     n = len(panels)
     maps = spec.get("kind", "combo") == "combo"
-    fig, gs = canvas(spec, n, len(lines), gap_mm, maps)
-    if "ylim_uv" in spec:
-        ylim = [float(spec["ylim_uv"][0]), float(spec["ylim_uv"][1])]
-        lo_d = min(float((m - (0.0 if e is None else e)).min()) for m, e in stats.values())
-        hi_d = max(float((m + (0.0 if e is None else e)).max()) for m, e in stats.values())
-        _check_ylim_clip(ylim, lo_d, hi_d, label=comp.get("name", ", ".join(comp["channels"])))
-    else:
-        ylim = data_ylim(stats, gs[0, 0].get_position(fig).height * fig.get_figheight() * 72, negative_up)
-    levels = np.linspace(-v, v, TOPO["contours"] + 1)  # one set of contour levels for every map
-    styles = line_styles(spec, len(lines))
-    n_lines = n_maps = 0
-    peak = 0.0
-    axes = []
     is_legacy = spec.get("style") == "legacy"
+    active_style = None if is_legacy else resolve_active_style(spec.get("style"))
     is_box = effective_axes(spec) == "box"
-    win_style = ERP_WINDOW if is_legacy else ERP_WINDOW_V4
+    win_style = (
+        ERP_WINDOW
+        if is_legacy
+        else dict(color=active_style.window_color, alpha=active_style.window_alpha, lw=0, zorder=0)
+    )
     lw_line = 0.9 if is_legacy else ERP_LINEWIDTH
-    for r_i, (p, plabel) in enumerate(panels):
-        ax = fig.add_subplot(gs[r_i, 0])
-        letter(ax, 2 * r_i if maps else r_i, legacy=is_legacy)
-        axes.append((ax, p))
-        for b in comp["bands"]:
-            ax.axvspan(b["tmin_ms"], b["tmax_ms"], **win_style)  # translucent window band in v4
-            ax.text(
-                (b["tmin_ms"] + b["tmax_ms"]) / 2,
-                1.0,
-                b["name"],
-                transform=ax.get_xaxis_transform(),
-                ha="center",
-                va="bottom",
-                fontsize=6.0 if not is_legacy else 6.5,
-                fontweight="bold",
-            )
-        for (l, lab), col, ls in zip(lines, colors, styles):
-            m, e = stats[p, l]
-            draw_waveform_trace(
-                ax,
-                ms[t],
-                m,
-                band=None if e is None else (m - e, m + e),
-                line_kw=dict(color=col, ls=ls, lw=lw_line, label=lab),
-                fill_kw=dict(color=col, **ERP_BAND),
-            )
-            n_lines += 1
-        if is_legacy:
-            ax.set_title(", ".join(comp["channels"]), pad=11, fontsize=7)  # rule L5: electrodes above the panel
-            below_pt = (
-                20.0 if is_box else min(0.06 * gs[r_i, 0].get_position(fig).height * fig.get_figheight() * 72, 7.1)
-            )
-            ax.annotate(
-                plabel,
-                (0.5, 0),
-                xycoords="axes fraction",
-                xytext=(0, -below_pt),
-                textcoords="offset points",
-                ha="center",
-                va="top",
-                fontsize=7.5,
-                fontweight="bold",
-            )
+    rc_ov = style_rc_overrides(active_style) if active_style is not None else {}
+    with plt.rc_context(rc_ov):
+        fig, gs = canvas(spec, n, len(lines), gap_mm, maps)
+        if "ylim_uv" in spec:
+            ylim = [float(spec["ylim_uv"][0]), float(spec["ylim_uv"][1])]
+            lo_d = min(float((m - (0.0 if e is None else e)).min()) for m, e in stats.values())
+            hi_d = max(float((m + (0.0 if e is None else e)).max()) for m, e in stats.values())
+            _check_ylim_clip(ylim, lo_d, hi_d, label=comp.get("name", ", ".join(comp["channels"])))
         else:
-            title_txt = f"{plabel} · {', '.join(comp['channels'])}" if plabel else ", ".join(comp["channels"])
-            panel_title = ax.set_title(title_txt, loc="left", pad=10, fontsize=7)
-            if ax is axes[0][0]:
-                first_title = panel_title
-        ax.set_xlim(lo, hi)
-        if corner in ("high", "low"):  # single panel: inside, upper/lower right; grow the y-range on that side
-            high = corner == "high"
-            if "ylim_uv" not in spec:
-                grow_for_legend(ylim, stats, p, lines, ms[t], lo, hi, comp, leg_size, corner)
-            ax.legend(loc=("upper" if high != negative_up else "lower") + " right", **LEGEND_KW)
-        if not maps:
-            continue
-        # rule L4: topomaps to the right, one per line, near-square grid, black labels
-        nrow_t, ncol_t = topo_grid(len(lines))
-        W, H = canvas_size(spec)
-        cell = gs[r_i, 2].get_position(fig)
-        cell_w, cell_h = cell.width * W, cell.height * H
-        head = min(cell_w / (ncol_t + 0.02 * (ncol_t - 1)), (cell_h - (nrow_t - 1) * MAP_GAP_MM) / nrow_t)
-        block = nrow_t * head + (nrow_t - 1) * MAP_GAP_MM
-        pad = (cell_h - block) / 2
-        area = gs[r_i, 2].subgridspec(3, 1, height_ratios=[pad, block, pad], hspace=0)[1] if pad > 0.5 else gs[r_i, 2]
-        sub = area.subgridspec(nrow_t, ncol_t, wspace=0.02, hspace=MAP_GAP_MM / head if nrow_t > 1 else 0)
-        for j, (l, lab) in enumerate(lines):
-            tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
-            if j == 0 and is_legacy:
-                letter(tax, 2 * r_i + 1, x=0.0, y=0.95, legacy=True)
-            im, _ = draw_topomap(
-                topo[p, l],
-                info,
-                axes=tax,
-                show=False,
-                cmap=spec.get("cmap", ERP_CMAP),
-                vlim=(-v, v),
-                contours=levels,
-                sensors=False,
-                extrapolate=TOPO["extrapolate"],
-                image_interp=TOPO["image_interp"],
-                sphere=sphere,
-                legacy=is_legacy,
-                mask_params=dict(markeredgewidth=0.3),
+            ylim = data_ylim(stats, gs[0, 0].get_position(fig).height * fig.get_figheight() * 72, negative_up)
+        levels = np.linspace(-v, v, TOPO["contours"] + 1)  # one set of contour levels for every map
+        styles = line_styles(spec, len(lines), accessible=False if is_legacy else active_style.redundant)
+        n_lines = n_maps = 0
+        peak = 0.0
+        axes = []
+        for r_i, (p, plabel) in enumerate(panels):
+            ax = fig.add_subplot(gs[r_i, 0])
+            letter(ax, 2 * r_i if maps else r_i, legacy=is_legacy)
+            axes.append((ax, p))
+            for b in comp["bands"]:
+                ax.axvspan(b["tmin_ms"], b["tmax_ms"], **win_style)  # translucent window band in v4
+                ax.text(
+                    (b["tmin_ms"] + b["tmax_ms"]) / 2,
+                    1.0,
+                    b["name"],
+                    transform=ax.get_xaxis_transform(),
+                    ha="center",
+                    va="bottom",
+                    fontsize=6.0 if not is_legacy else 6.5,
+                    fontweight="bold",
+                )
+            for (l, lab), col, ls in zip(lines, colors, styles):
+                m, e = stats[p, l]
+                draw_waveform_trace(
+                    ax,
+                    ms[t],
+                    m,
+                    band=None if e is None else (m - e, m + e),
+                    line_kw=dict(color=col, ls=ls, lw=lw_line, label=lab),
+                    fill_kw=dict(color=col, **ERP_BAND),
+                )
+                n_lines += 1
+            if is_legacy:
+                ax.set_title(", ".join(comp["channels"]), pad=11, fontsize=7)  # rule L5: electrodes above the panel
+                below_pt = (
+                    20.0 if is_box else min(0.06 * gs[r_i, 0].get_position(fig).height * fig.get_figheight() * 72, 7.1)
+                )
+                ax.annotate(
+                    plabel,
+                    (0.5, 0),
+                    xycoords="axes fraction",
+                    xytext=(0, -below_pt),
+                    textcoords="offset points",
+                    ha="center",
+                    va="top",
+                    fontsize=7.5,
+                    fontweight="bold",
+                )
+            else:
+                title_txt = f"{plabel} · {', '.join(comp['channels'])}" if plabel else ", ".join(comp["channels"])
+                panel_title = ax.set_title(title_txt, loc="left", pad=10, fontsize=7)
+                if ax is axes[0][0]:
+                    first_title = panel_title
+            ax.set_xlim(lo, hi)
+            if corner in ("high", "low"):  # single panel: inside, upper/lower right; grow the y-range on that side
+                high = corner == "high"
+                if "ylim_uv" not in spec:
+                    grow_for_legend(ylim, stats, p, lines, ms[t], lo, hi, comp, leg_size, corner)
+                ax.legend(loc=("upper" if high != negative_up else "lower") + " right", **LEGEND_KW)
+            if not maps:
+                continue
+            # rule L4: topomaps to the right, one per line, near-square grid, black labels
+            nrow_t, ncol_t = topo_grid(len(lines))
+            W, H = canvas_size(spec)
+            cell = gs[r_i, 2].get_position(fig)
+            cell_w, cell_h = cell.width * W, cell.height * H
+            head = min(cell_w / (ncol_t + 0.02 * (ncol_t - 1)), (cell_h - (nrow_t - 1) * MAP_GAP_MM) / nrow_t)
+            block = nrow_t * head + (nrow_t - 1) * MAP_GAP_MM
+            pad = (cell_h - block) / 2
+            area = (
+                gs[r_i, 2].subgridspec(3, 1, height_ratios=[pad, block, pad], hspace=0)[1] if pad > 0.5 else gs[r_i, 2]
             )
-            a = im.get_array()
-            if np.ma.count(a):
-                peak = max(peak, float(np.ma.abs(a).max()))
-            tax.text(0.5, -0.04, lab, transform=tax.transAxes, ha="center", va="top", fontsize=6)
-            n_maps += 1
-        pos = area.get_position(fig)
-        if not is_legacy:
-            # Align right panel letter (b, d, f) top-flush with matching left waveform letter (a, c, e)
-            ax_pos = ax.get_position()
+            sub = area.subgridspec(nrow_t, ncol_t, wspace=0.02, hspace=MAP_GAP_MM / head if nrow_t > 1 else 0)
+            for j, (l, lab) in enumerate(lines):
+                tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
+                if j == 0 and is_legacy:
+                    letter(tax, 2 * r_i + 1, x=0.0, y=0.95, legacy=True)
+                im, _ = draw_topomap(
+                    topo[p, l],
+                    info,
+                    axes=tax,
+                    show=False,
+                    cmap=spec.get("cmap", ERP_CMAP),
+                    vlim=(-v, v),
+                    contours=levels,
+                    sensors=False,
+                    extrapolate=TOPO["extrapolate"],
+                    image_interp=TOPO["image_interp"],
+                    sphere=sphere,
+                    legacy=is_legacy,
+                    mask_params=dict(markeredgewidth=0.3),
+                )
+                a = im.get_array()
+                if np.ma.count(a):
+                    peak = max(peak, float(np.ma.abs(a).max()))
+                tax.text(0.5, -0.04, lab, transform=tax.transAxes, ha="center", va="top", fontsize=6)
+                n_maps += 1
+            pos = area.get_position(fig)
+            if not is_legacy:
+                # Align right panel letter (b, d, f) top-flush with matching left waveform letter (a, c, e)
+                ax_pos = ax.get_position()
+                fig.text(
+                    pos.x0,
+                    ax_pos.y1,
+                    format_panel_label(2 * r_i + 1),
+                    transform=mtransforms.offset_copy(fig.transFigure, fig=fig, x=-2, y=15, units="points"),
+                    fontsize=8,
+                    fontweight="bold",
+                    va="bottom",
+                    ha="right",
+                )
             fig.text(
-                pos.x0,
-                ax_pos.y1,
-                "abcdefghijklmnopqrstuvwxyz"[(2 * r_i + 1) % 26],
-                transform=mtransforms.offset_copy(fig.transFigure, fig=fig, x=-2, y=15, units="points"),
-                fontsize=8,
-                fontweight="bold",
+                (pos.x0 + pos.x1) / 2,
+                pos.y1,
+                f"{comp['name']}  {comp['tmin_ms']:g}–{comp['tmax_ms']:g} ms",
+                ha="center",
                 va="bottom",
-                ha="right",
+                fontsize=6.5,
+                transform=mtransforms.offset_copy(
+                    fig.transFigure, fig=fig, y=4 if not is_legacy else 10, units="points"
+                ),
             )
-        fig.text(
-            (pos.x0 + pos.x1) / 2,
-            pos.y1,
-            f"{comp['name']}  {comp['tmin_ms']:g}–{comp['tmax_ms']:g} ms",
-            ha="center",
-            va="bottom",
-            fontsize=6.5,
-            transform=mtransforms.offset_copy(fig.transFigure, fig=fig, y=4 if not is_legacy else 10, units="points"),
-        )
-    for r_i, (ax, p) in enumerate(axes):  # ticks last: a single-panel legend may have grown the shared y-range
-        if is_box:
-            box_axes(ax, fig, lo, hi, ylim, negative_up, show_xlabel=(True if is_legacy else r_i == len(axes) - 1))
-        else:
-            env = [(m, np.zeros_like(m) if e is None else e) for (pp, _), (m, e) in stats.items() if pp == p]
-            cross_axes(
-                ax,
-                fig,
-                lo,
-                hi,
-                ylim,
-                negative_up,
-                ms[t],
-                np.min([m - e for m, e in env], axis=0),
-                np.max([m + e for m, e in env], axis=0),
-            )
+        for r_i, (ax, p) in enumerate(axes):  # ticks last: a single-panel legend may have grown the shared y-range
+            if is_box:
+                box_axes(
+                    ax,
+                    fig,
+                    lo,
+                    hi,
+                    ylim,
+                    negative_up,
+                    show_xlabel=(True if is_legacy else r_i == len(axes) - 1),
+                    style=active_style,
+                )
+            else:
+                env = [(m, np.zeros_like(m) if e is None else e) for (pp, _), (m, e) in stats.items() if pp == p]
+                cross_axes(
+                    ax,
+                    fig,
+                    lo,
+                    hi,
+                    ylim,
+                    negative_up,
+                    ms[t],
+                    np.min([m - e for m, e in env], axis=0),
+                    np.max([m + e for m, e in env], axis=0),
+                )
     placed = "inside panel"
     if corner == "between":
         h, lab = axes[0][0].get_legend_handles_labels()
@@ -2415,10 +2460,10 @@ def plot(spec):
         die(f"xlim_ms {lo, hi} must lie within the data ({ms[0]:g}–{ms[-1]:g} ms) and include 0")
     t = sample_mask(ms, lo, hi)
     is_legacy = spec.get("style") == "legacy"
-    resolved_style = "legacy" if is_legacy else resolve_preset_name(spec.get("style", "brain-paper"))
-    default_polarity = "negative_up" if is_legacy else ERP_POLARITY
+    active_style = resolve_style("legacy") if is_legacy else resolve_active_style(spec.get("style"))
+    default_polarity = "negative_up" if is_legacy else active_style.polarity
     negative_up = spec.get("polarity", default_polarity) == "negative_up"
-    preset_palette = list(resolve_style(resolved_style).colors)
+    preset_palette = list(active_style.colors)
     if not is_legacy and len(preset_palette) < MAX_LINES:
         for extra in ("#785600", *LANCET):
             if extra not in preset_palette:
@@ -3048,15 +3093,16 @@ def caption(
             continue
         wave = f"{plabel} — waveforms, {where}; lines: {cells(p)}" + (f"; gray band: {bands}" if bands else "")
         maps = f"{plabel} — topographies, {bands}; one map per line"
-        abc = "abcdefghijklmnopqrstuvwxyz"  # same letters as letter() draws: combo 2r / 2r + 1, erp and topo r
+        is_legacy = spec.get("style") == "legacy"
+        plbl = (lambda idx: "abcdefghijklmnopqrstuvwxyz"[idx % 26]) if is_legacy else format_panel_label
         if kind == "combo" and inset_mode(spec):  # maps sit inside the waveform panel: one letter for both
-            L.append(f"- ({abc[r % 26]}) {wave}; inside the panel: {maps}")
+            L.append(f"- ({plbl(r)}) {wave}; inside the panel: {maps}")
         elif kind == "combo":
-            L += [f"- ({abc[2 * r % 26]}) {wave}", f"- ({abc[(2 * r + 1) % 26]}) {maps}"]
+            L += [f"- ({plbl(2 * r)}) {wave}", f"- ({plbl(2 * r + 1)}) {maps}"]
         elif kind == "erp":
-            L.append(f"- ({abc[r % 26]}) {wave}")
+            L.append(f"- ({plbl(r)}) {wave}")
         else:
-            L.append(f"- ({abc[r % 26]}) {maps}: {cells(p)}")
+            L.append(f"- ({plbl(r)}) {maps}: {cells(p)}")
     Path(f"{out}_caption.md").write_text("\n".join(L) + "\n", encoding="utf8")
 
 
@@ -3190,42 +3236,57 @@ def wave_grid(
             gs[0, 0].get_position(fig).height * fig.get_figheight() * 72,
             negative_up,
         )
-    first, n = None, 0
-    for r, row in enumerate(grid):
-        for c, ch in enumerate(row):
-            ax = fig.add_subplot(gs[r, c])
-            for b in bands:  # rule L8: the component's name on its band
-                ax.axvspan(b["tmin_ms"], b["tmax_ms"], **ERP_WINDOW)
-                ax.text(
-                    (b["tmin_ms"] + b["tmax_ms"]) / 2,
-                    1.0,
-                    b["name"],
-                    transform=ax.get_xaxis_transform(),
-                    ha="center",
-                    va="bottom",
-                    fontsize=6,
-                    fontweight="bold",
+    is_legacy = spec.get("style") == "legacy"
+    active_style = None if is_legacy else resolve_active_style(spec.get("style"))
+    rc_ov = style_rc_overrides(active_style) if active_style is not None else {}
+    with plt.rc_context(rc_ov):
+        first, n = None, 0
+        for r, row in enumerate(grid):
+            for c, ch in enumerate(row):
+                ax = fig.add_subplot(gs[r, c])
+                win_kw = (
+                    ERP_WINDOW
+                    if (is_legacy or active_style.tone == "cool")
+                    else dict(color=active_style.window_color, alpha=active_style.window_alpha, lw=0, zorder=0)
                 )
-            for k, (col, ls, lab) in enumerate(zip(colors, styles, labels)):
-                draw_waveform_trace(ax, ms[t], x[k, ch], line_kw=dict(color=col, ls=ls, lw=0.8, label=lab))
-                n += 1
-            ax.set_title(
-                info.ch_names[ch], pad=11 if bands else 6, fontsize=7, fontweight="bold"
-            )  # above the band name
-            if box:  # axis titles on the outer panels only: y title in the first column, x title in the last row
-                box_axes(ax, fig, lo, hi, ylim, negative_up)
-                ax.set_ylabel(ax.get_ylabel() if c == 0 else "")
-                ax.set_xlabel(ax.get_xlabel() if r == nr - 1 else "")
-            else:
-                cross_axes(ax, fig, lo, hi, ylim, negative_up, ms[t], x[:, ch].min(0), x[:, ch].max(0))
-            first = first or ax
-    h, lab = first.get_legend_handles_labels()
-    order = [i for c in range(leg_cols) for i in range(c, len(h), leg_cols)]  # matplotlib fills columns; read rows
-    h, lab = [h[i] for i in order], [lab[i] for i in order]
-    fig.legend(h, lab, loc="lower center", bbox_to_anchor=(0.5, 1 / H), ncol=leg_cols, **LEGEND_KW)
-    fig.text(
-        0.5, 1 - 3 / H, f"{title} · {facet}" if title else facet, ha="center", va="top", fontsize=8, fontweight="bold"
-    )
+                for b in bands:  # rule L8: the component's name on its band
+                    ax.axvspan(b["tmin_ms"], b["tmax_ms"], **win_kw)
+                    ax.text(
+                        (b["tmin_ms"] + b["tmax_ms"]) / 2,
+                        1.0,
+                        b["name"],
+                        transform=ax.get_xaxis_transform(),
+                        ha="center",
+                        va="bottom",
+                        fontsize=6,
+                        fontweight="bold",
+                    )
+                for k, (col, ls, lab) in enumerate(zip(colors, styles, labels)):
+                    draw_waveform_trace(ax, ms[t], x[k, ch], line_kw=dict(color=col, ls=ls, lw=0.8, label=lab))
+                    n += 1
+                ax.set_title(
+                    info.ch_names[ch], pad=11 if bands else 6, fontsize=7, fontweight="bold"
+                )  # above the band name
+                if box:  # axis titles on the outer panels only: y title in the first column, x title in the last row
+                    box_axes(ax, fig, lo, hi, ylim, negative_up, style=active_style)
+                    ax.set_ylabel(ax.get_ylabel() if c == 0 else "")
+                    ax.set_xlabel(ax.get_xlabel() if r == nr - 1 else "")
+                else:
+                    cross_axes(ax, fig, lo, hi, ylim, negative_up, ms[t], x[:, ch].min(0), x[:, ch].max(0))
+                first = first or ax
+        h, lab = first.get_legend_handles_labels()
+        order = [i for c in range(leg_cols) for i in range(c, len(h), leg_cols)]  # matplotlib fills columns; read rows
+        h, lab = [h[i] for i in order], [lab[i] for i in order]
+        fig.legend(h, lab, loc="lower center", bbox_to_anchor=(0.5, 1 / H), ncol=leg_cols, **LEGEND_KW)
+        fig.text(
+            0.5,
+            1 - 3 / H,
+            f"{title} · {facet}" if title else facet,
+            ha="center",
+            va="top",
+            fontsize=8,
+            fontweight="bold",
+        )
     notes = []
     issues = report_layout(fig, out.name, notes)  # rule QA 1, in code
     save_figure(fig, out, slide, dpi, formats=spec.get("formats"), style=spec.get("style"))
@@ -3358,10 +3419,15 @@ def explore(spec):
     data, times, info, _ = load(spec)
     conds, groups = list(spec["conditions"]), list(data)
     labels = [spec["conditions"][c] for c in conds]
-    colors = spec.get("colors") or colors_for(len(conds), spec.get("ordered", False))
+    is_legacy = spec.get("style") == "legacy"
+    active_style = resolve_style("legacy") if is_legacy else resolve_active_style(spec.get("style"))
+    default_palette = None
+    if not is_legacy and active_style.colors != resolve_style("brain-paper").colors:
+        default_palette = list(active_style.colors)
+    colors = spec.get("colors") or colors_for(len(conds), spec.get("ordered", False), palette=default_palette)
     if len(conds) > MAX_LINES or len(colors) < len(conds):  # rule S8: zip() would drop conditions silently
         die(f"{len(conds)} conditions; at most {MAX_LINES} and one colour each ({len(colors)} available)")
-    styles = line_styles(spec, len(conds))
+    styles = line_styles(spec, len(conds), accessible=False if is_legacy else active_style.redundant)
     ms = times * 1000
     tol = 500 / info["sfreq"]  # half a sample: FIF stores times as float32
     lo, hi = spec.get("xlim_ms", [ms[0], ms[-1]])
@@ -3375,7 +3441,7 @@ def explore(spec):
         ):
             die(f"{c['name']}: window {c['tmin_ms']}–{c['tmax_ms']} ms is outside the data ({ms[0]:g}–{ms[-1]:g} ms)")
     t = sample_mask(ms, lo, hi)
-    default_polarity = "negative_up" if spec.get("style") == "legacy" else ERP_POLARITY
+    default_polarity = "negative_up" if is_legacy else active_style.polarity
     neg = spec.get("polarity", default_polarity) == "negative_up"
     rows = spec.get("channels", EXPLORE_CHANNELS)
     missing = [c for r in rows for c in r if c not in info.ch_names]

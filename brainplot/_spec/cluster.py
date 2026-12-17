@@ -31,6 +31,7 @@ from brainplot._house import CLUSTER_CMAP
 from brainplot._inputs import uniform_centers
 from brainplot._render.spectral import draw_cluster_raster as draw_raster
 from brainplot._render.topomap import draw_topomap
+from brainplot._style import resolve_active_style, style_rc_overrides
 from brainplot._tokens import STYLE_ALIASES, TOKEN_PRESETS
 
 REQUIRED = {"data", "tests"}
@@ -1027,109 +1028,126 @@ def plot_columns(spec, run, tests, rows, info, sphere, color, display, topo_part
         if spec.get("height_mm")
         else top_m + raster_block + 10.0 + 6.0 + n * (map_mm + 11.0) + 4.0
     )
-    fig = plt.figure(figsize=(W * ep.MM, H * ep.MM))
+    is_legacy = spec.get("style") == "legacy"
+    active_style = None if is_legacy else resolve_active_style(spec.get("style"))
+    rc_ov = style_rc_overrides(active_style) if (active_style is not None and active_style.tone != "cool") else {}
+    use_acc = bool(active_style is not None and active_style.accessible)
+    with plt.rc_context(rc_ov):
+        fig = plt.figure(figsize=(W * ep.MM, H * ep.MM))
 
-    def rect(x, y_top, w, h):  # [x, y_top, w, h] mm from the top -> figure fractions (bottom origin)
-        return [x / W, (H - y_top - h) / H, w / W, h / H]
+        def rect(x, y_top, w, h):  # [x, y_top, w, h] mm from the top -> figure fractions (bottom origin)
+            return [x / W, (H - y_top - h) / H, w / W, h / H]
 
-    gtop, y = [], top_m
-    for h in sub_h:
-        gtop.append(y)
-        y += h + 2.5
+        gtop, y = [], top_m
+        for h in sub_h:
+            gtop.append(y)
+            y += h + 2.5
 
-    axs = [
-        [fig.add_axes(rect(left_m + c * (cw + 8.0), gtop[gi], cw, sub_h[gi])) for gi in range(len(groups))]
-        for c in range(n)
-    ]
-    xt, labs, _ = ep.x_ticks(axs[0][-1], fig, times[0], times[-1], zero=True)
+        axs = [
+            [fig.add_axes(rect(left_m + c * (cw + 8.0), gtop[gi], cw, sub_h[gi])) for gi in range(len(groups))]
+            for c in range(n)
+        ]
+        xt, labs, _ = ep.x_ticks(axs[0][-1], fig, times[0], times[-1], zero=True)
 
-    cmap_obj = plt.get_cmap(rcmap).copy()
-    cmap_obj.set_bad("white")
-    raster_im = None
-    for c, t in enumerate(tests):
-        values = t["uv"] if color == "uv" else t["stat"]
-        for gi, (gname, grows) in enumerate(groups):
-            ax = axs[c][gi]
-            arr, sig = raster_array(t, grows, values)
-            raster_im = draw_raster(ax, arr, sig, display, times, cmap_obj, rvmin, rvmax)
-            ax.set_yticks(np.arange(len(grows)))
-            ax.set_yticklabels([lab or "" for lab, _, _ in grows], fontsize=5)
-            ax.set_xticks(xt)
-            ax.set_xticklabels(labs if gi == len(groups) - 1 else [])
-            if gi == len(groups) - 1:
-                ax.set_xlabel("Time (ms)")
-            if gi == 0:
-                ax.set_title(t["label"], fontsize=7)
-                ep.letter(ax, c)
-            if c == 0:
-                yc = gtop[gi] + sub_h[gi] / 2.0
-                fig.text((left_m - 12.0) / W, (H - yc) / H, gname, rotation=90, ha="center", va="center", fontsize=6)
+        cmap_obj = plt.get_cmap(rcmap).copy()
+        cmap_obj.set_bad("white")
+        raster_im = None
+        for c, t in enumerate(tests):
+            values = t["uv"] if color == "uv" else t["stat"]
+            for gi, (gname, grows) in enumerate(groups):
+                ax = axs[c][gi]
+                arr, sig = raster_array(t, grows, values)
+                raster_im = draw_raster(ax, arr, sig, display, times, cmap_obj, rvmin, rvmax)
+                if use_acc and np.any(sig) and np.any(~sig):
+                    ax.contour(
+                        times,
+                        np.arange(len(grows)),
+                        sig.astype(float),
+                        levels=[0.5],
+                        colors=[active_style.ink],
+                        linewidths=0.6,
+                        zorder=4,
+                    )
+                ax.set_yticks(np.arange(len(grows)))
+                ax.set_yticklabels([lab or "" for lab, _, _ in grows], fontsize=5)
+                ax.set_xticks(xt)
+                ax.set_xticklabels(labs if gi == len(groups) - 1 else [])
+                if gi == len(groups) - 1:
+                    ax.set_xlabel("Time (ms)")
+                if gi == 0:
+                    ax.set_title(t["label"], fontsize=7)
+                    ep.letter(ax, c, legacy=is_legacy)
+                if c == 0:
+                    yc = gtop[gi] + sub_h[gi] / 2.0
+                    fig.text(
+                        (left_m - 12.0) / W, (H - yc) / H, gname, rotation=90, ha="center", va="center", fontsize=6
+                    )
 
-    stat_disp = r"$\it{F}$" if stat_name == "F" else (r"$\it{t}$" if stat_name == "t" else stat_name)
-    colorbar(
-        fig,
-        [W - right_m + 3.0, H - top_m - raster_block, 2.0, raster_block],
-        raster_im,
-        [0.0, rv] if rcmap == "Reds" else [-rv, 0.0, rv],
-        stat_disp,
-        W,
-        H,
-    )
-
-    topo_top = top_m + raster_block + 10.0 + 6.0
-    map_bar_im = None
-    for r, t in enumerate(tests):
-        y_top = topo_top + r * (map_mm + 11.0)
-        if not t["maps"]:
-            fig.text(
-                left_m / W,
-                (H - (y_top + map_mm / 2.0)) / H,
-                "no significant cluster",
-                ha="left",
-                va="center",
-                fontsize=5,
-            )
-            continue
-        _vt, tlo, thi, tcmap = tlims[0], tlims[1], tlims[2], tlims[3]
-        fig.text(
-            (left_m - 2.0) / 2.0 / W,
-            (H - (y_top + map_mm / 2.0)) / H,
-            row_label(t["label"]),
-            ha="center",
-            va="center",
-            multialignment="center",
-            fontsize=6,
-        )
-        for k, (vec, marked, lab) in enumerate(t["maps"]):
-            im = draw_map(
-                fig,
-                [left_m + k * (map_mm + 2.0), H - y_top - map_mm, map_mm, map_mm],
-                vec,
-                marked,
-                lab,
-                tcmap,
-                tlo,
-                thi,
-                info,
-                sphere,
-                W,
-                H,
-                marker=spec.get("sig_marker", "dots"),
-            )
-            map_bar_im = im
-            if k == 0:
-                ep.letter(im.axes, n + r)
-    if tlims:
-        map_bar_h = (n - 1) * (map_mm + 11.0) + map_mm
+        stat_disp = r"$\it{F}$" if stat_name == "F" else (r"$\it{t}$" if stat_name == "t" else stat_name)
         colorbar(
             fig,
-            [W - right_m + 3.0, H - topo_top - map_bar_h, 2.0, map_bar_h],
-            map_bar_im,
-            [-tlims[0], 0.0, tlims[0]] if has_uv else [0.0, tlims[0]],
-            "µV" if has_uv else stat_name,
+            [W - right_m + 3.0, H - top_m - raster_block, 2.0, raster_block],
+            raster_im,
+            [0.0, rv] if rcmap == "Reds" else [-rv, 0.0, rv],
+            stat_disp,
             W,
             H,
         )
+
+        topo_top = top_m + raster_block + 10.0 + 6.0
+        map_bar_im = None
+        for r, t in enumerate(tests):
+            y_top = topo_top + r * (map_mm + 11.0)
+            if not t["maps"]:
+                fig.text(
+                    left_m / W,
+                    (H - (y_top + map_mm / 2.0)) / H,
+                    "no significant cluster",
+                    ha="left",
+                    va="center",
+                    fontsize=5,
+                )
+                continue
+            _vt, tlo, thi, tcmap = tlims[0], tlims[1], tlims[2], tlims[3]
+            fig.text(
+                (left_m - 2.0) / 2.0 / W,
+                (H - (y_top + map_mm / 2.0)) / H,
+                row_label(t["label"]),
+                ha="center",
+                va="center",
+                multialignment="center",
+                fontsize=6,
+            )
+            for k, (vec, marked, lab) in enumerate(t["maps"]):
+                im = draw_map(
+                    fig,
+                    [left_m + k * (map_mm + 2.0), H - y_top - map_mm, map_mm, map_mm],
+                    vec,
+                    marked,
+                    lab,
+                    tcmap,
+                    tlo,
+                    thi,
+                    info,
+                    sphere,
+                    W,
+                    H,
+                    marker=spec.get("sig_marker", "dots"),
+                )
+                map_bar_im = im
+                if k == 0:
+                    ep.letter(im.axes, n + r, legacy=is_legacy)
+        if tlims:
+            map_bar_h = (n - 1) * (map_mm + 11.0) + map_mm
+            colorbar(
+                fig,
+                [W - right_m + 3.0, H - topo_top - map_bar_h, 2.0, map_bar_h],
+                map_bar_im,
+                [-tlims[0], 0.0, tlims[0]] if has_uv else [0.0, tlims[0]],
+                "µV" if has_uv else stat_name,
+                W,
+                H,
+            )
 
     topo_rec = (
         dict(v=tlims[0], vmin=tlims[1], vmax=tlims[2], cmap=tlims[3], sensor_max=tlims[4], interp_max=tlims[5])
@@ -1175,8 +1193,18 @@ def plot_waves(spec, run, tests, info, sphere, chans, skipped, evoked_cache=None
     W = float(spec.get("width_mm", 180))
     left_m, right_m, top_m, bottom_m, gap = 6.0, 6.0, 8.0, 18.0, 14.0
     peak_window = spec.get("peak_window_ms")
-    default_polarity = "negative_up" if spec.get("style") == "legacy" else ep.ERP_POLARITY
+    is_legacy = spec.get("style") == "legacy"
+    active_style = None if is_legacy else resolve_active_style(spec.get("style"))
+    default_polarity = "negative_up" if is_legacy else active_style.polarity
     negative_up = spec.get("polarity", default_polarity) == "negative_up"
+    use_tone = active_style is not None and active_style.tone != "cool"
+    rc_ov = style_rc_overrides(active_style) if use_tone else {}
+    use_acc = bool(active_style is not None and active_style.accessible)
+    wave_cols = (
+        (active_style.colors[0], active_style.colors[1])
+        if (active_style is not None and active_style.colors != ep.resolve_style("brain-paper").colors)
+        else (ep.LANCET[0], ep.LANCET[1])
+    )
     outs = []
     ids = stem_ids([x["slug"] for x in tests])
     for ti, t in enumerate(tests):
@@ -1213,88 +1241,107 @@ def plot_waves(spec, run, tests, info, sphere, chans, skipped, evoked_cache=None
                 cols_x = [left_m, left_m + col_w + 8.0]
             nrows = -(-k // ncols)
             H = float(spec["height_mm"]) if spec.get("height_mm") else top_m + nrows * pitch - gap + bottom_m
-            fig = plt.figure(figsize=(W * ep.MM, H * ep.MM))
-            axes, geo = [], []
-            for j in range(k):
-                r, cc = divmod(j, ncols)
-                y_top, map_x = top_m + r * pitch, cols_x[cc]
-                wave_x = map_x + map_mm + gap_x
-                axes.append(
-                    fig.add_axes([wave_x / W, (H - y_top - map_mm) / H, (cols_x[cc] + col_w - wave_x) / W, map_mm / H])
+            with plt.rc_context(rc_ov):
+                fig = plt.figure(figsize=(W * ep.MM, H * ep.MM))
+                axes, geo = [], []
+                for j in range(k):
+                    r, cc = divmod(j, ncols)
+                    y_top, map_x = top_m + r * pitch, cols_x[cc]
+                    wave_x = map_x + map_mm + gap_x
+                    axes.append(
+                        fig.add_axes(
+                            [wave_x / W, (H - y_top - map_mm) / H, (cols_x[cc] + col_w - wave_x) / W, map_mm / H]
+                        )
+                    )
+                    geo.append((y_top, map_x))
+                for ax in axes:
+                    ax.set_xlim(xlo, xhi)
+                xt, labs, _ = ep.x_ticks(axes[0], fig, xlo, xhi, zero=True)
+                mark_step = max(1, len(tt) // 10)
+                for j, ax in enumerate(axes):
+                    y_top, map_x = geo[j]
+                    c = t["clusters"][offset + j]
+                    cid = c["cluster_id"]
+                    mean_a, ci_a, mean_b, ci_b = waves[cid]
+                    win_col = active_style.window_color if use_tone else "0.88"
+                    zv_col = active_style.zero_v_color if use_tone else "0.5"
+                    zh_col = active_style.zero_h_color if use_tone else "0.5"
+                    ax.axvspan(c["time_start_ms"], c["time_end_ms"], color=win_col, lw=0, zorder=0)
+                    ax.fill_between(tt, mean_a - ci_a, mean_a + ci_a, color=wave_cols[0], alpha=0.15, lw=0)
+                    ax.fill_between(tt, mean_b - ci_b, mean_b + ci_b, color=wave_cols[1], alpha=0.15, lw=0)
+                    line_a_kw = (
+                        dict(color=wave_cols[0], lw=0.9, ls="-", marker="o", markevery=mark_step, ms=2.4, label=a)
+                        if use_acc
+                        else dict(color=wave_cols[0], lw=0.9, label=a)
+                    )
+                    line_b_kw = (
+                        dict(color=wave_cols[1], lw=0.9, ls="--", marker="s", markevery=mark_step, ms=2.4, label=b)
+                        if use_acc
+                        else dict(color=wave_cols[1], lw=0.9, label=b)
+                    )
+                    ax.plot(tt, mean_a, **line_a_kw)
+                    ax.plot(tt, mean_b, **line_b_kw)
+                    ax.axvline(0.0, color=zv_col, lw=0.4, ls="--")
+                    ax.axhline(0.0, color=zh_col, lw=0.4)
+                    ax.set_ylim(ylo, yhi)
+                    if negative_up:
+                        ax.invert_yaxis()
+                    ax.set_ylabel("µV")
+                    ax.set_xticks(xt)
+                    bottom = j + ncols >= k
+                    ax.set_xticklabels(labs if bottom else [])
+                    if bottom:
+                        ax.set_xlabel("Time (ms)")
+                    vec, marked, lab, _, _ = maps[offset + j]
+                    ring = _find_topomap_coords(
+                        info, picks=[info.ch_names.index(n) for n in tchans[cid]], sphere=sphere
+                    )
+                    im = draw_map(
+                        fig,
+                        [map_x, H - y_top - map_mm, map_mm, map_mm],
+                        vec,
+                        marked,
+                        lab,
+                        tcmap,
+                        tlo,
+                        thi,
+                        info,
+                        sphere,
+                        W,
+                        H,
+                        ring=ring,
+                        marker=spec.get("sig_marker", "dots"),
+                    )
+                    ep.letter(im.axes, j, legacy=is_legacy)
+                    colorbar(
+                        fig,
+                        [map_x + map_mm + 1.5, H - y_top - 0.8 * map_mm, 1.6, 0.6 * map_mm],
+                        im,
+                        [-vt, 0.0, vt],
+                        "µV",
+                        W,
+                        H,
+                    )
+                    ptxt = f"p = {c['p_cluster']:.3f}" if c["p_cluster"] >= 0.001 else "p < 0.001"
+                    fig.text(
+                        map_x / W,
+                        (H - (y_top - 2.0)) / H,
+                        f"Cluster {cid}: {c['time_start_ms']:g}–{c['time_end_ms']:g} ms, {ptxt}, "
+                        f"{len(c['channels'])} channels",
+                        ha="left",
+                        va="bottom",
+                        fontsize=6,
+                    )
+                handles = axes[0].get_legend_handles_labels()[0]
+                fig.legend(
+                    handles,
+                    [a, b],
+                    ncol=2,
+                    frameon=False,
+                    fontsize=5,
+                    loc="upper center",
+                    bbox_to_anchor=((W - right_m + left_m) / 2 / W, (bottom_m - 8.0) / H),
                 )
-                geo.append((y_top, map_x))
-            for ax in axes:
-                ax.set_xlim(xlo, xhi)
-            xt, labs, _ = ep.x_ticks(axes[0], fig, xlo, xhi, zero=True)
-            for j, ax in enumerate(axes):
-                y_top, map_x = geo[j]
-                c = t["clusters"][offset + j]
-                cid = c["cluster_id"]
-                mean_a, ci_a, mean_b, ci_b = waves[cid]
-                ax.axvspan(c["time_start_ms"], c["time_end_ms"], color="0.88", lw=0, zorder=0)
-                ax.fill_between(tt, mean_a - ci_a, mean_a + ci_a, color=ep.LANCET[0], alpha=0.15, lw=0)
-                ax.fill_between(tt, mean_b - ci_b, mean_b + ci_b, color=ep.LANCET[1], alpha=0.15, lw=0)
-                ax.plot(tt, mean_a, color=ep.LANCET[0], lw=0.9, label=a)
-                ax.plot(tt, mean_b, color=ep.LANCET[1], lw=0.9, label=b)
-                ax.axvline(0.0, color="0.5", lw=0.4, ls="--")
-                ax.axhline(0.0, color="0.5", lw=0.4)
-                ax.set_ylim(ylo, yhi)
-                if negative_up:
-                    ax.invert_yaxis()
-                ax.set_ylabel("µV")
-                ax.set_xticks(xt)
-                bottom = j + ncols >= k
-                ax.set_xticklabels(labs if bottom else [])
-                if bottom:
-                    ax.set_xlabel("Time (ms)")
-                vec, marked, lab, _, _ = maps[offset + j]
-                ring = _find_topomap_coords(info, picks=[info.ch_names.index(n) for n in tchans[cid]], sphere=sphere)
-                im = draw_map(
-                    fig,
-                    [map_x, H - y_top - map_mm, map_mm, map_mm],
-                    vec,
-                    marked,
-                    lab,
-                    tcmap,
-                    tlo,
-                    thi,
-                    info,
-                    sphere,
-                    W,
-                    H,
-                    ring=ring,
-                    marker=spec.get("sig_marker", "dots"),
-                )
-                ep.letter(im.axes, j)
-                colorbar(
-                    fig,
-                    [map_x + map_mm + 1.5, H - y_top - 0.8 * map_mm, 1.6, 0.6 * map_mm],
-                    im,
-                    [-vt, 0.0, vt],
-                    "µV",
-                    W,
-                    H,
-                )
-                ptxt = f"p = {c['p_cluster']:.3f}" if c["p_cluster"] >= 0.001 else "p < 0.001"
-                fig.text(
-                    map_x / W,
-                    (H - (y_top - 2.0)) / H,
-                    f"Cluster {cid}: {c['time_start_ms']:g}–{c['time_end_ms']:g} ms, {ptxt}, "
-                    f"{len(c['channels'])} channels",
-                    ha="left",
-                    va="bottom",
-                    fontsize=6,
-                )
-            handles = axes[0].get_legend_handles_labels()[0]
-            fig.legend(
-                handles,
-                [a, b],
-                ncol=2,
-                frameon=False,
-                fontsize=5,
-                loc="upper center",
-                bbox_to_anchor=((W - right_m + left_m) / 2 / W, (bottom_m - 8.0) / H),
-            )
 
             record = dict(
                 metadata=t["meta"],

@@ -221,6 +221,92 @@ def resolve_style(
     )
 
 
+def resolve_active_style(
+    style: str | Style | None = None,
+    palette: str | tuple[str, ...] | list[str] | None = None,
+    *,
+    tone: str | None = None,
+    visual_tone: str | None = None,
+    panel_label_case: str | None = None,
+    polarity: str | None = None,
+    cmap: str | None = None,
+    accessible: bool | None = None,
+) -> Style:
+    """Resolve a preset name while preserving active ``set_style()`` overrides unless explicitly overridden.
+
+    When ``style`` is ``'legacy'``, legacy styling is kept intact unless explicit call-site
+    overrides are passed.
+    """
+    current = _current.get()
+    if style is None:
+        base = current
+    elif isinstance(style, Style):
+        base = style
+    else:
+        try:
+            canonical = resolve_preset_name(style)
+            base = _PRESETS[canonical]
+        except (KeyError, TypeError, ValueError) as exc:
+            valid = ", ".join(list(_PRESETS) + sorted(STYLE_ALIASES))
+            raise ValueError(f"unknown brainplot style: {style!r}; choose from {valid}") from exc
+
+        if canonical != "legacy":
+            cur_base = _PRESETS.get(current.name)
+            if cur_base is not None:
+                inh_palette = None
+                if palette is None and (current.colors != cur_base.colors or _current_palette_name.get() is not None):
+                    inh_palette = current.colors
+                inh_tone = (
+                    current.tone if (tone is None and visual_tone is None and current.tone != cur_base.tone) else None
+                )
+                inh_case = (
+                    current.panel_label_case
+                    if (panel_label_case is None and current.panel_label_case != cur_base.panel_label_case)
+                    else None
+                )
+                inh_pol = current.polarity if (polarity is None and current.polarity != cur_base.polarity) else None
+                inh_cmap = current.cmap if (cmap is None and current.cmap != cur_base.cmap) else None
+                inh_acc = (
+                    current.accessible if (accessible is None and current.accessible != cur_base.accessible) else None
+                )
+                base = _apply_overrides(
+                    base,
+                    palette=inh_palette,
+                    tone=inh_tone,
+                    panel_label_case=inh_case,
+                    polarity=inh_pol,
+                    cmap=inh_cmap,
+                    accessible=inh_acc,
+                )
+
+    return _apply_overrides(
+        base,
+        palette=palette,
+        tone=tone,
+        visual_tone=visual_tone,
+        panel_label_case=panel_label_case,
+        polarity=polarity,
+        cmap=cmap,
+        accessible=accessible,
+    )
+
+
+def style_rc_overrides(style: Style) -> dict[str, object]:
+    """Return tone-aware Matplotlib rcParams overrides for use inside ``plt.rc_context``."""
+    return {
+        "figure.facecolor": style.facecolor,
+        "axes.facecolor": style.facecolor,
+        "savefig.facecolor": style.facecolor,
+        "text.color": style.ink,
+        "axes.labelcolor": style.ink,
+        "axes.titlecolor": style.ink,
+        "axes.edgecolor": style.spine,
+        "xtick.color": style.muted,
+        "ytick.color": style.muted,
+        "grid.color": style.guide,
+    }
+
+
 def format_panel_label(index: int, *, style: str | Style | None = None, case: str | None = None) -> str:
     """Return spreadsheet-style panel label ('a', 'b', ... or 'A', 'B', ...) honoring active style."""
     from numbers import Integral
@@ -398,7 +484,9 @@ __all__ = [
     "active_style_context",
     "format_panel_label",
     "house_context",
+    "resolve_active_style",
     "resolve_style",
     "set_style",
+    "style_rc_overrides",
     "theme",
 ]

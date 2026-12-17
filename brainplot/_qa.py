@@ -293,6 +293,7 @@ def evaluate_figure(
     eps_path: Path | None = None,
     tiff_path: Path | None = None,
     *,
+    dpi: float | None = None,
     plugin: str | None = None,
     free_aspect: bool | None = None,
     mode: str | None = None,
@@ -751,8 +752,9 @@ def evaluate_figure(
             import matplotlib.image as mpimg
 
             arr = mpimg.imread(png_path)
-            exp_w = round(w_mm * MM * fig.dpi)
-            exp_h = round(h_mm * MM * fig.dpi)
+            export_dpi = float(dpi) if dpi is not None else float(fig.dpi)
+            exp_w = round(w_mm * MM * export_dpi)
+            exp_h = round(h_mm * MM * export_dpi)
             obs_h, obs_w = arr.shape[0], arr.shape[1]
             if not tight_export and (abs(obs_w - exp_w) > 4 or abs(obs_h - exp_h) > 4):
                 checks.append(
@@ -761,7 +763,7 @@ def evaluate_figure(
                         panel_id="export",
                         severity="FAIL",
                         observed=f"{obs_w}x{obs_h} px",
-                        expected=f"~{exp_w}x{exp_h} px ({w_mm:.1f}x{h_mm:.1f} mm @ {fig.dpi} dpi)",
+                        expected=f"~{exp_w}x{exp_h} px ({w_mm:.1f}x{h_mm:.1f} mm @ {export_dpi:g} dpi)",
                         fix="check savefig bbox_inches=None",
                         status="needs_fix",
                     )

@@ -70,7 +70,7 @@ def _apply_style_context(name, spec, style_ctx):
         spec["palette"] = ctx_palette
     if ctx_tone and name not in _STRICT_SPEC_OPS and "tone" not in spec:
         spec["tone"] = ctx_tone
-    if ctx_polarity and name in {"erp", "cluster", "erp_image", "compose"} and "polarity" not in spec:
+    if ctx_polarity and name in {"erp", "erp_explore", "cluster", "erp_image", "compose"} and "polarity" not in spec:
         spec["polarity"] = ctx_polarity
     if ctx_panel_case and name == "compose" and "panel_label_case" not in spec:
         spec["panel_label_case"] = ctx_panel_case
@@ -167,11 +167,11 @@ def _do(request):
 
     module, function, reader = _PLOTS[name]
     style_ctx = request.get("style_context")
-    if isinstance(style_ctx, dict) and style_ctx.get("style"):
+    if isinstance(style_ctx, dict) and style_ctx:
         from brainplot._style import set_style
 
         set_style(
-            style_ctx["style"],
+            style_ctx.get("style") or "brain-paper",
             palette=style_ctx.get("palette"),
             tone=style_ctx.get("tone"),
             panel_label_case=style_ctx.get("panel_label_case"),

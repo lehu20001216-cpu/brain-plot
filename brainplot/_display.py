@@ -168,6 +168,7 @@ class Display:
         *,
         preset_name: str = "brain-paper",
         spec: dict[str, Any] | None = None,
+        dpi: float | None = None,
         mode: str | None = None,
         free_aspect: bool | None = None,
         plugin: str | None = None,
@@ -213,6 +214,7 @@ class Display:
             pdf_path=pdf_path,
             eps_path=eps_path,
             tiff_path=tiff_path,
+            dpi=dpi,
             plugin=plugin,
             free_aspect=free_aspect,
             mode=mode,
@@ -268,6 +270,9 @@ class Display:
         if bbox_inches is not None and "bbox_inches" not in extra:
             extra["bbox_inches"] = bbox_inches
         qa_spec = {"tight_export": extra.get("bbox_inches") == "tight"}
+        from ._style import resolve_style
+
+        qa_preset = resolve_style(style).name if style is not None else resolve_style().name
 
         dest = Path(path)
         if formats is not None:
@@ -287,7 +292,9 @@ class Display:
             )
             outputs = res["outputs"]
             self.qa(
+                preset_name=qa_preset,
                 spec=qa_spec,
+                dpi=dpi,
                 strict=validate_qa,
                 png_path=outputs.get("png"),
                 svg_path=outputs.get("svg"),
@@ -314,7 +321,9 @@ class Display:
             out_path.replace(dest)
             out_path = dest
         self.qa(
+            preset_name=qa_preset,
             spec=qa_spec,
+            dpi=dpi,
             strict=validate_qa,
             **{f"{fmt}_path": out_path},
         )
