@@ -9,10 +9,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+import importlib
+import importlib.metadata
 import json
 import os
 from pathlib import Path
 from typing import Any
+import warnings
 
 
 def _render_microstate_approach_gfp(*args: Any, **kwargs: Any) -> Any:
@@ -45,6 +48,116 @@ def _qa_check_share_bounds(*args: Any, **kwargs: Any) -> Any:
     return qa_check_share_bounds(*args, **kwargs)
 
 
+CORE_DOMAINS: tuple[str, ...] = ("erp", "topo", "tfr", "microstate")
+
+
+@dataclass(frozen=True)
+class ModuleTierInfo:
+    """Lifecycle and architectural tier metadata for a brainplot module."""
+
+    name: str
+    tier: str
+    status: str
+    module: str
+    cli_command: str
+    notes: str = ""
+
+
+PLUGIN_TIER_MODULES: dict[str, ModuleTierInfo] = {
+    "behavior": ModuleTierInfo(
+        name="behavior",
+        tier="plugin-tier",
+        status="frozen-extension",
+        module="brainplot.behavior",
+        cli_command="behavior",
+        notes="Behavioral plots (raincloud, box, bar, correlation, heatmap); preserved intact.",
+    ),
+    "grammar": ModuleTierInfo(
+        name="grammar",
+        tier="plugin-tier",
+        status="frozen-extension",
+        module="brainplot._spec.grammar",
+        cli_command="grammar",
+        notes="Universal Grammar-of-Graphics declarative layer; preserved intact.",
+    ),
+    "neuro_map": ModuleTierInfo(
+        name="neuro_map",
+        tier="plugin-tier",
+        status="frozen-extension",
+        module="brainplot._spec.neuro_map",
+        cli_command="neuro-map",
+        notes="NIfTI slice, glass brain, and cortical surface maps; preserved intact.",
+    ),
+    "decoding": ModuleTierInfo(
+        name="decoding",
+        tier="plugin-tier",
+        status="frozen-extension",
+        module="brainplot.decoding",
+        cli_command="mvpa",
+        notes="MVPA decoding time-course and temporal generalization; preserved intact.",
+    ),
+    "source": ModuleTierInfo(
+        name="source",
+        tier="plugin-tier",
+        status="frozen-extension",
+        module="brainplot.source",
+        cli_command="source",
+        notes="3D source reconstruction maps (fsaverage / .stc); preserved intact.",
+    ),
+    "sequence": ModuleTierInfo(
+        name="sequence",
+        tier="plugin-tier",
+        status="frozen-extension",
+        module="brainplot._spec.sequence",
+        cli_command="sequence",
+        notes="Temporal state sequence and transition plots; preserved intact.",
+    ),
+    "topo_uncertainty": ModuleTierInfo(
+        name="topo_uncertainty",
+        tier="plugin-tier",
+        status="frozen-extension",
+        module="brainplot._spec.topo_uncertainty",
+        cli_command="erp",
+        notes="Orthogonal topomap uncertainty encodings (adjacent, bivariate, HOPs); preserved intact.",
+    ),
+    "besa": ModuleTierInfo(
+        name="besa",
+        tier="plugin-tier",
+        status="frozen-extension",
+        module="brainplot._readers.besa_run",
+        cli_command="cluster",
+        notes="BESA Statistics cluster-run reader and converter; preserved intact.",
+    ),
+}
+
+
+def list_plugin_tier_modules() -> tuple[ModuleTierInfo, ...]:
+    """Return metadata for the 8 plugin-tier / frozen-extension edge modules."""
+    return tuple(PLUGIN_TIER_MODULES[k] for k in sorted(PLUGIN_TIER_MODULES))
+
+
+def get_module_tier(name: str) -> str:
+    """Return the architectural tier (``'core'``, ``'plugin-tier'``, or ``'plugin'``) for ``name``."""
+    key = name.strip().lower().replace("-", "_")
+    if key in CORE_DOMAINS:
+        return "core"
+    if key in PLUGIN_TIER_MODULES:
+        return PLUGIN_TIER_MODULES[key].tier
+    if name in _REGISTRY:
+        return _REGISTRY[name].tier
+    return "plugin"
+
+
+@dataclass(frozen=True)
+class PluginLoadDiagnostic:
+    """Diagnostic record captured when an external plugin fails to discover or import."""
+
+    source: str
+    error_type: str
+    message: str
+    entry_point: str | None = None
+
+
 @dataclass(frozen=True)
 class PluginDataSpec:
     """Declarative input format and required/optional field schema for a plugin."""
@@ -52,6 +165,86 @@ class PluginDataSpec:
     data_formats: tuple[str, ...] = (".npz", ".csv", ".json", "dict")
     required_fields: tuple[str, ...] = ()
     optional_fields: tuple[str, ...] = ()
+    alt_required_fields: tuple[tuple[str, ...], ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "data_formats", tuple(str(f) for f in self.data_formats))
+        object.__setattr__(self, "required_fields", tuple(str(f) for f in self.required_fields))
+        object.__setattr__(self, "optional_fields", tuple(str(f) for f in self.optional_fields))
+        object.__setattr__(
+            self,
+            "alt_required_fields",
+            tuple(tuple(str(f) for f in alt) for alt in self.alt_required_fields),
+        )
+
+    def all_required_sets(self) -> tuple[frozenset[str], ...]:
+        """Return normalized lowercase required-field sets (primary + alternatives)."""
+        sets: list[frozenset[str]] = []
+        primary = frozenset(f.lower() for f in self.required_fields if f)
+        if primary:
+            sets.append(primary)
+        for alt in self.alt_required_fields:
+            alt_set = frozenset(f.lower() for f in alt if f)
+            if alt_set and alt_set not in sets:
+                sets.append(alt_set)
+        return tuple(sets)
+
+    def score_match(self, fields: set[str], *, data_format: str | None = None) -> tuple[int, int] | None:
+        """Return ``(req_hits, distinct_opt_hits)`` if ``fields`` satisfies this spec, else ``None``.
+
+        Fields already counted in the matched required set are excluded from optional
+        hits so overlapping required/optional declarations are never double-scored.
+        """
+        norm_fields = {str(f).lower() for f in fields}
+        if not norm_fields:
+            return None
+        if data_format is not None and self.data_formats:
+            allowed = {f.lower() for f in self.data_formats}
+            if data_format.lower() not in allowed:
+                return None
+
+        req_sets = self.all_required_sets()
+        matched_reqs = [req for req in req_sets if req.issubset(norm_fields)]
+        if not matched_reqs:
+            return None
+
+        opt = {f.lower() for f in self.optional_fields}
+        return max((len(req), len((opt - req) & norm_fields)) for req in matched_reqs)
+
+    def validate(
+        self,
+        data_or_fields: Any,
+        *,
+        data_format: str | None = None,
+        plugin_name: str | None = None,
+    ) -> list[str]:
+        """Validate ``data_or_fields`` generically against this :class:`PluginDataSpec`.
+
+        Returns a list of human-readable validation error strings (empty when valid).
+        """
+        label = f"Plugin {plugin_name!r}" if plugin_name else "Plugin"
+        fields, inferred_fmt = _extract_fields_and_format(
+            data_or_fields,
+            data_format=data_format,
+            ignore_none_values=True,
+        )
+        errors: list[str] = []
+
+        if inferred_fmt is not None and self.data_formats:
+            allowed = {f.lower() for f in self.data_formats}
+            if inferred_fmt.lower() not in allowed:
+                errors.append(f"{label} does not support format {inferred_fmt!r}; expected one of {sorted(allowed)}.")
+
+        req_sets = self.all_required_sets()
+        if req_sets and not any(req.issubset(fields) for req in req_sets):
+            missing_per_set = [sorted(req - fields) for req in req_sets]
+            best_missing = min(missing_per_set, key=lambda m: (len(m), m))
+            alt_desc = " or ".join("(" + ", ".join(sorted(req)) + ")" for req in req_sets)
+            errors.append(
+                f"{label} is missing required field(s): {', '.join(best_missing)} (expected one of: {alt_desc})."
+            )
+
+        return errors
 
 
 @dataclass(frozen=True)
@@ -79,6 +272,7 @@ class PlotPlugin:
     qa_checks: tuple[Callable[..., Any] | PluginQARule, ...] = ()
     reference_source: str | None = None
     default_params: dict[str, Any] = field(default_factory=dict)
+    tier: str = "plugin"
 
     def __post_init__(self) -> None:
         if not isinstance(self.name, str) or not self.name.strip():
@@ -95,6 +289,7 @@ class PlotPlugin:
         )
         object.__setattr__(self, "qa_checks", tuple(self.qa_checks))
         object.__setattr__(self, "default_params", dict(self.default_params or {}))
+        object.__setattr__(self, "tier", str(self.tier or "plugin"))
 
     @property
     def data_spec(self) -> PluginDataSpec:
@@ -103,10 +298,118 @@ class PlotPlugin:
             data_formats=self.data_formats,
             required_fields=self.required_fields,
             optional_fields=self.optional_fields,
+            alt_required_fields=self.alt_required_fields,
         )
 
 
 _REGISTRY: dict[str, PlotPlugin] = {}
+_LOAD_DIAGNOSTICS: list[PluginLoadDiagnostic] = []
+_EXTERNAL_DISCOVERED: bool = False
+
+
+def _record_load_failure(
+    source: str,
+    exc: BaseException,
+    *,
+    entry_point: str | None = None,
+) -> PluginLoadDiagnostic:
+    diag = PluginLoadDiagnostic(
+        source=source,
+        error_type=type(exc).__name__,
+        message=str(exc),
+        entry_point=entry_point,
+    )
+    _LOAD_DIAGNOSTICS.append(diag)
+    warnings.warn(
+        f"Failed to load external brainplot plugin {source!r} ({diag.error_type}: {diag.message}). "
+        "Skipping broken plugin so discovery and inspect remain operational.",
+        RuntimeWarning,
+        stacklevel=3,
+    )
+    return diag
+
+
+def _register_discovered_object(obj: Any) -> None:
+    """Register a PlotPlugin, iterable of PlotPlugins, callable hook, or module exposing PLUGIN(S)."""
+    if isinstance(obj, PlotPlugin):
+        if obj.name not in _REGISTRY:
+            register_plugin(obj, overwrite=False)
+        return
+    if callable(obj):
+        returned = obj()
+        if isinstance(returned, PlotPlugin):
+            if returned.name not in _REGISTRY:
+                register_plugin(returned, overwrite=False)
+        elif isinstance(returned, Iterable) and not isinstance(returned, (str, bytes, Mapping)):
+            for item in returned:
+                if isinstance(item, PlotPlugin) and item.name not in _REGISTRY:
+                    register_plugin(item, overwrite=False)
+        return
+    if isinstance(obj, Iterable) and not isinstance(obj, (str, bytes, Mapping)):
+        for item in obj:
+            if isinstance(item, PlotPlugin) and item.name not in _REGISTRY:
+                register_plugin(item, overwrite=False)
+        return
+    if hasattr(obj, "PLUGIN") and isinstance(obj.PLUGIN, PlotPlugin):
+        if obj.PLUGIN.name not in _REGISTRY:
+            register_plugin(obj.PLUGIN, overwrite=False)
+    if hasattr(obj, "PLUGINS") and isinstance(obj.PLUGINS, Iterable):
+        for item in obj.PLUGINS:
+            if isinstance(item, PlotPlugin) and item.name not in _REGISTRY:
+                register_plugin(item, overwrite=False)
+
+
+def discover_external_plugins(
+    *,
+    force: bool = False,
+    entry_point_group: str = "brainplot.plugins",
+    env_var: str = "BRAINPLOT_PLUGIN_MODULES",
+) -> list[PluginLoadDiagnostic]:
+    """Discover external plugins from entry points and ``BRAINPLOT_PLUGIN_MODULES``.
+
+    Every external import or registration runs inside an isolated ``try/except``
+    so a broken third-party plugin emits a warning and records a
+    :class:`PluginLoadDiagnostic` without crashing ``brainplot inspect`` or import.
+    """
+    global _EXTERNAL_DISCOVERED
+    if _EXTERNAL_DISCOVERED and not force:
+        return list(_LOAD_DIAGNOSTICS)
+
+    if force:
+        _LOAD_DIAGNOSTICS.clear()
+    _EXTERNAL_DISCOVERED = True
+
+    # 1. Python package entry points
+    try:
+        eps = importlib.metadata.entry_points(group=entry_point_group)
+    except Exception as exc:
+        _record_load_failure(f"entry_point_group:{entry_point_group}", exc)
+        eps = ()
+
+    for ep in eps:
+        ep_name = getattr(ep, "name", repr(ep))
+        try:
+            loaded = ep.load()
+            _register_discovered_object(loaded)
+        except Exception as exc:
+            _record_load_failure(f"entry_point:{ep_name}", exc, entry_point=ep_name)
+
+    # 2. Environment-configured plugin modules (comma-separated)
+    raw_modules = os.environ.get(env_var, "").strip()
+    if raw_modules:
+        for mod_name in (part.strip() for part in raw_modules.split(",") if part.strip()):
+            try:
+                mod = importlib.import_module(mod_name)
+                _register_discovered_object(mod)
+            except Exception as exc:
+                _record_load_failure(f"module:{mod_name}", exc)
+
+    return list(_LOAD_DIAGNOSTICS)
+
+
+def get_plugin_load_diagnostics() -> list[PluginLoadDiagnostic]:
+    """Return a copy of all recorded external plugin load diagnostics."""
+    return list(_LOAD_DIAGNOSTICS)
 
 
 def register_plugin(plugin: PlotPlugin, *, overwrite: bool = False) -> PlotPlugin:
@@ -132,6 +435,7 @@ def unregister_plugin(name: str) -> None:
 
 def get_plugin(name: str) -> PlotPlugin:
     """Retrieve a registered :class:`PlotPlugin` by ``name``."""
+    discover_external_plugins()
     try:
         return _REGISTRY[name]
     except KeyError as exc:
@@ -140,6 +444,7 @@ def get_plugin(name: str) -> PlotPlugin:
 
 def list_plugins(*, domain: str | None = None) -> list[PlotPlugin]:
     """Return registered plugins sorted by name, optionally filtered by ``domain``."""
+    discover_external_plugins()
     plugins = list(_REGISTRY.values())
     if domain is not None:
         target = domain.strip().lower()
@@ -147,19 +452,43 @@ def list_plugins(*, domain: str | None = None) -> list[PlotPlugin]:
     return sorted(plugins, key=lambda p: p.name)
 
 
+def _extract_record_list_keys(
+    records: list[Any] | tuple[Any, ...],
+    *,
+    ignore_none_values: bool,
+) -> set[str]:
+    """Extract normalized lowercase keys from a non-empty sequence of mapping records."""
+    if not records or not isinstance(records[0], Mapping):
+        return set()
+    if ignore_none_values:
+        common_keys = {str(rk).lower() for rk, rv in records[0].items() if rv is not None}
+        for rec in records[1:]:
+            if not isinstance(rec, Mapping):
+                return set()
+            common_keys &= {str(rk).lower() for rk, rv in rec.items() if rv is not None}
+        return common_keys
+    return {str(rk).lower() for rk in records[0].keys()}
+
+
 def _extract_fields_and_format(
     data_or_fields: Any,
     *,
     data_format: str | None = None,
+    ignore_none_values: bool = False,
 ) -> tuple[set[str], str | None]:
     """Extract normalized field/key names and optional format tag from data, file path, or field list."""
     fmt = data_format.lower() if isinstance(data_format, str) else None
 
     if isinstance(data_or_fields, Mapping):
-        fields = {str(k).lower() for k in data_or_fields.keys()}
-        approaches = data_or_fields.get("approaches")
-        if isinstance(approaches, (list, tuple)) and approaches and isinstance(approaches[0], Mapping):
-            fields.update(str(k).lower() for k in approaches[0].keys())
+        fields: set[str] = set()
+        for k, v in data_or_fields.items():
+            if ignore_none_values and v is None:
+                continue
+            fields.add(str(k).lower())
+            # Generic nested record-list inspection (supports any composite plugin payload
+            # such as list[dict] collections without hardcoding plugin-specific key names).
+            if isinstance(v, (list, tuple)) and v and isinstance(v[0], Mapping):
+                fields.update(_extract_record_list_keys(v, ignore_none_values=ignore_none_values))
         return fields, fmt or "dict"
 
     if isinstance(data_or_fields, (str, os.PathLike)):
@@ -175,9 +504,13 @@ def _extract_fields_and_format(
             if suf == ".json":
                 obj = json.loads(p.read_text(encoding="utf-8"))
                 if isinstance(obj, Mapping):
-                    return _extract_fields_and_format(obj, data_format=fmt)
+                    return _extract_fields_and_format(
+                        obj,
+                        data_format=fmt,
+                        ignore_none_values=ignore_none_values,
+                    )
                 if isinstance(obj, list) and obj and isinstance(obj[0], Mapping):
-                    return {str(k).lower() for k in obj[0].keys()}, fmt
+                    return _extract_record_list_keys(obj, ignore_none_values=ignore_none_values), fmt
                 return set(), fmt
             if suf in (".csv", ".tsv"):
                 import pandas as pd
@@ -199,33 +532,45 @@ def _extract_fields_and_format(
     return set(), fmt
 
 
+def validate_plugin_payload(
+    plugin: str | PlotPlugin,
+    data_or_fields: Any,
+    *,
+    data_format: str | None = None,
+) -> None:
+    """Validate ``data_or_fields`` generically using ``plugin.data_spec``.
+
+    Raises :class:`ValueError` with missing field or format details if validation fails.
+    """
+    resolved = plugin if isinstance(plugin, PlotPlugin) else get_plugin(plugin)
+    errors = resolved.data_spec.validate(
+        data_or_fields,
+        data_format=data_format,
+        plugin_name=resolved.name,
+    )
+    if errors:
+        raise ValueError("; ".join(errors))
+
+
 def match_plugins(data_or_fields: Any, *, data_format: str | None = None) -> list[PlotPlugin]:
     """Return registered plugins matching the available fields/keys and optional format.
 
-    Results are ordered from most specific (most matched required + optional
-    fields) to least specific, breaking ties alphabetically by plugin name.
+    Results are ordered from most specific (most matched required fields, then most
+    distinct optional fields without double-counting required fields) to least specific,
+    breaking ties alphabetically by plugin name.
     """
+    discover_external_plugins()
     fields, inferred_fmt = _extract_fields_and_format(data_or_fields, data_format=data_format)
     if not fields:
         return []
 
     scored: list[tuple[int, int, str, PlotPlugin]] = []
     for plugin in _REGISTRY.values():
-        candidate_reqs = [
-            {f.lower() for f in plugin.required_fields},
-            *({f.lower() for f in alt} for alt in plugin.alt_required_fields),
-        ]
-        matched_reqs = [req for req in candidate_reqs if req and req.issubset(fields)]
-        if not matched_reqs:
+        score = plugin.data_spec.score_match(fields, data_format=inferred_fmt)
+        if score is None:
             continue
-        best_req_len = max(len(req) for req in matched_reqs)
-        if inferred_fmt is not None and plugin.data_formats:
-            allowed = {f.lower() for f in plugin.data_formats}
-            if inferred_fmt.lower() not in allowed:
-                continue
-        opt = {f.lower() for f in plugin.optional_fields}
-        opt_hits = len(opt & fields)
-        scored.append((-best_req_len, -opt_hits, plugin.name, plugin))
+        req_hits, opt_hits = score
+        scored.append((-req_hits, -opt_hits, plugin.name, plugin))
     scored.sort(key=lambda item: (item[0], item[1], item[2]))
     return [item[3] for item in scored]
 
@@ -238,10 +583,13 @@ def render_plugin(
     fig: Any = None,
     ppt: Any = None,
     validate_qa: bool = False,
+    validate_data: bool = False,
     **kwargs: Any,
 ) -> Any:
     """Render a registered plugin by ``name``, stamp plugin metadata, and run QA checks."""
     plugin = get_plugin(name)
+    if validate_data:
+        validate_plugin_payload(plugin, data)
     merged = dict(plugin.default_params)
     merged.update(kwargs)
     result = plugin.renderer(data, ax=ax, fig=fig, ppt=ppt, **merged)
@@ -428,17 +776,26 @@ _register_builtin_plugins()
 
 
 __all__ = [
+    "CORE_DOMAINS",
+    "ModuleTierInfo",
+    "PLUGIN_TIER_MODULES",
     "PlotPlugin",
     "PluginDataSpec",
+    "PluginLoadDiagnostic",
     "PluginQARule",
     "build_demo_approach_data_from_eegbci",  # noqa: F822 (lazy PEP 562 export)
+    "discover_external_plugins",
+    "get_module_tier",
     "get_plugin",
+    "get_plugin_load_diagnostics",
+    "list_plugin_tier_modules",
     "list_plugins",
     "match_plugins",
     "register_plugin",
     "render_plugin",
     "run_plugin_qa_checks",
     "unregister_plugin",
+    "validate_plugin_payload",
 ]
 
 
