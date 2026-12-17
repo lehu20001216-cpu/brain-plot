@@ -419,9 +419,11 @@ def render_microstate_approach_gfp(
     warn_red = WARN_RED_DARK if layout.dark_slide else WARN_RED_LIGHT
 
     info, resolved_sphere = _resolve_info_and_sphere(data, sphere_override=sphere)
-    first_templates = np.asarray(approaches[0]["templates"], dtype=float)
-    n_states = int(first_templates.shape[0])
-    state_names = [str(s) for s in data.get("state_names", [f"S{i + 1}" for i in range(n_states)])]
+    n_states = max(int(np.asarray(a["templates"], dtype=float).shape[0]) for a in approaches)
+    raw_state_names = [str(s) for s in data.get("state_names", [f"S{i + 1}" for i in range(n_states)])]
+    if len(raw_state_names) < n_states:
+        raw_state_names.extend(f"S{i + 1}" for i in range(len(raw_state_names), n_states))
+    state_names = raw_state_names[:n_states]
     state_colors = _resolve_state_palette(n_states, data.get("state_colors"), active_style)
 
     # Shared symmetric color limit across all approach templates
@@ -737,13 +739,15 @@ def render_microstate_approach_share(
     )
 
     info, resolved_sphere = _resolve_info_and_sphere(data, sphere_override=sphere)
-    first_templates = np.asarray(approaches[0]["templates"], dtype=float)
-    n_states = int(first_templates.shape[0])
-    state_names = [str(s) for s in data.get("state_names", [f"S{i + 1}" for i in range(n_states)])]
+    n_states = max(int(np.asarray(a["templates"], dtype=float).shape[0]) for a in approaches)
+    raw_state_names = [str(s) for s in data.get("state_names", [f"S{i + 1}" for i in range(n_states)])]
+    if len(raw_state_names) < n_states:
+        raw_state_names.extend(f"S{i + 1}" for i in range(len(raw_state_names), n_states))
+    state_names = raw_state_names[:n_states]
     state_colors = _resolve_state_palette(n_states, data.get("state_colors"), active_style)
     has_unassigned = any(
         bool(np.any(np.asarray(a["subject_sequences"], dtype=int) < 0))
-        or np.asarray(a["share"], dtype=float).shape[0] > n_states
+        or np.asarray(a["share"], dtype=float).shape[0] > int(np.asarray(a["templates"], dtype=float).shape[0])
         for a in approaches
     )
     ribbon_cmap = ListedColormap([UNASSIGNED_COLOUR, *state_colors]) if has_unassigned else ListedColormap(state_colors)
@@ -914,8 +918,8 @@ def render_microstate_approach_share(
         # 4. Stacked area chart showing state share (0..1) over Time (ms)
         ax_sh = fig.add_axes([cx0, share_y0, cell_w, share_h])
         ax_sh._brainplot_panel_id = f"app_{idx}_share"
-        if share.shape[0] > n_states:
-            share_colors = [*state_colors[:n_states], UNASSIGNED_COLOUR][: share.shape[0]]
+        if share.shape[0] > k_here:
+            share_colors = [*state_colors[:k_here], UNASSIGNED_COLOUR][: share.shape[0]]
         else:
             share_colors = state_colors[: share.shape[0]]
         ax_sh.stackplot(

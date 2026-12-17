@@ -30,6 +30,7 @@ from .schema import (
 from .validation import (
     IngestionValidationError,
     parse_ascii_matrix,
+    validate_channel_alignment,
     validate_channel_count,
     validate_channel_names,
     validate_finite,
@@ -69,7 +70,7 @@ def read_xyz(path: str | Path, *, coord_unit: str | None = None) -> tuple[Electr
     p = Path(path)
     if not p.is_file():
         raise IngestionValidationError(f"{p}: Cartool .xyz file not found.")
-    lines = [ln.strip() for ln in p.read_text(encoding="utf8", errors="replace").splitlines() if ln.strip()]
+    lines = [ln.strip() for ln in p.read_text(encoding="utf-8-sig", errors="replace").splitlines() if ln.strip()]
     if len(lines) < 2:
         raise IngestionValidationError(f"{p}: Cartool .xyz file is empty or missing electrode rows.")
 
@@ -127,7 +128,7 @@ def read_els(path: str | Path, *, coord_unit: str | None = None) -> tuple[Electr
     p = Path(path)
     if not p.is_file():
         raise IngestionValidationError(f"{p}: Cartool .els file not found.")
-    lines = [ln.strip() for ln in p.read_text(encoding="utf8", errors="replace").splitlines() if ln.strip()]
+    lines = [ln.strip() for ln in p.read_text(encoding="utf-8-sig", errors="replace").splitlines() if ln.strip()]
     if len(lines) < 4:
         raise IngestionValidationError(f"{p}: Cartool .els file is truncated.")
     if not lines[0].upper().startswith("ES01"):
@@ -253,7 +254,7 @@ def read_ep(
     if not p.is_file():
         raise IngestionValidationError(f"{p}: Cartool .ep file not found.")
 
-    lines = p.read_text(encoding="utf8", errors="replace").splitlines()
+    lines = p.read_text(encoding="utf-8-sig", errors="replace").splitlines()
     raw = parse_ascii_matrix(lines, path=p, context="Cartool .ep matrix")
     n_rows, n_cols = raw.shape
     transforms: list[str] = []
@@ -263,7 +264,7 @@ def read_ep(
         hp = Path(header_path)
         if not hp.is_file():
             raise IngestionValidationError(f"{hp}: companion .eph header file not found.")
-        h_lines = [ln for ln in hp.read_text(encoding="utf8", errors="replace").splitlines() if ln.strip()]
+        h_lines = [ln for ln in hp.read_text(encoding="utf-8-sig", errors="replace").splitlines() if ln.strip()]
         if not h_lines:
             raise IngestionValidationError(f"{hp}: companion .eph header file is empty.")
         h_ch, h_tf, h_sfreq = _parse_eph_header(h_lines[0], hp)
@@ -356,7 +357,7 @@ def read_eph(
     p = Path(path)
     if not p.is_file():
         raise IngestionValidationError(f"{p}: Cartool .eph file not found.")
-    all_lines = p.read_text(encoding="utf8", errors="replace").splitlines()
+    all_lines = p.read_text(encoding="utf-8-sig", errors="replace").splitlines()
     non_empty = [ln for ln in all_lines if ln.strip()]
     if len(non_empty) < 2:
         raise IngestionValidationError(f"{p}: Cartool .eph file has no data rows after header.")
@@ -444,7 +445,7 @@ def read_seg(
     p = Path(path)
     if not p.is_file():
         raise IngestionValidationError(f"{p}: Cartool .seg file not found.")
-    non_empty = [ln.strip() for ln in p.read_text(encoding="utf8", errors="replace").splitlines() if ln.strip()]
+    non_empty = [ln.strip() for ln in p.read_text(encoding="utf-8-sig", errors="replace").splitlines() if ln.strip()]
     if len(non_empty) < 3:
         raise IngestionValidationError(f"{p}: Cartool .seg file is truncated (needs header, columns, and rows).")
 
@@ -605,9 +606,10 @@ def read_sef(
     names_bytes = n_ch * 8
     data_offset = names_offset + names_bytes
     expected_bytes = data_offset + n_tf * n_ch * 4
-    if len(raw) < expected_bytes:
+    if len(raw) != expected_bytes:
         raise IngestionValidationError(
-            f"{p}: Cartool .sef truncated; expected at least {expected_bytes} bytes, got {len(raw)}."
+            f"{p}: Cartool .sef byte size mismatch; expected exactly {expected_bytes} bytes "
+            f"(34-byte header + {names_bytes} name bytes + {n_tf}x{n_ch}x4 payload), got {len(raw)}."
         )
 
     raw_names = [
@@ -632,16 +634,16 @@ def read_sef(
     if v_tr:
         transforms.append(v_tr)
 
-    montage: ElectrodeMontage | None = None
+    montage, c_tr, coord_files = _load_cartool_coords(coords_path, coord_unit=coord_unit)
     companions: list[str] = []
-    if coords_path is not None:
-        cp = Path(coords_path)
-        montage, c_tr = (
-            read_els(cp, coord_unit=coord_unit) if cp.suffix.lower() == ".els" else read_xyz(cp, coord_unit=coord_unit)
-        )
-        validate_channel_count(len(montage.ch_names), n_ch, context=".sef vs coords", path=p)
+    if montage is not None:
+        cp = Path(coords_path)  # type: ignore[arg-type]
+        if n_aux > 0 and len(montage.ch_names) == n_ch - n_aux:
+            validate_channel_alignment(ch_names[: n_ch - n_aux], montage.ch_names, p, cp)
+        else:
+            validate_channel_alignment(ch_names, montage.ch_names, p, cp)
         transforms.extend(c_tr)
-        companions.append(str(cp.resolve()))
+        companions.extend(coord_files)
 
     times_ms = validate_time_axis(
         float(tmin_ms) + np.arange(n_tf, dtype=np.float64) * (1000.0 / sfreq_val),

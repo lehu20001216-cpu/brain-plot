@@ -40,7 +40,7 @@ def block(txt, tag):
 
 def read_results(path):
     """t map, cluster ids, cluster p-values and cluster values of the BESA results file."""
-    txt = Path(path).read_text(encoding="utf8", errors="replace")
+    txt = Path(path).read_text(encoding="utf-8-sig", errors="replace")
     t, ids = block(txt, "TValues"), block(txt, "ClusterIDs").astype(int)
     cluster_p, cluster_value = block(txt, "ClusterProbabilities"), block(txt, "ClusterValues")
     if t.shape != ids.shape:
@@ -54,7 +54,7 @@ def read_results(path):
 
 def read_summary(path, cond_a, cond_b):
     """Settings, one parsed row per cluster and the channels per cluster of the BESA cluster summary csv."""
-    lines = Path(path).read_text(encoding="utf8", errors="replace").splitlines()
+    lines = Path(path).read_text(encoding="utf-8-sig", errors="replace").splitlines()
     start = next((i for i, line in enumerate(lines) if line.split(";")[0].strip() == "Cluster ID"), None)
     if start is None:
         ep.die(f"{path}: no cluster table (a line whose first field is 'Cluster ID') was found")
@@ -112,7 +112,7 @@ def read_summary(path, cond_a, cond_b):
 
 def read_avr(path):
     """Values in µV (n_t, n_ch; the file stores channels as rows), channel names, TSB ms and DI ms of one BESA .avr file."""
-    text = Path(path).read_text(encoding="utf8", errors="replace").splitlines()
+    text = Path(path).read_text(encoding="utf-8-sig", errors="replace").splitlines()
     head = re.search(r"Npts=\s*(\d+)\s+TSB=\s*([\d.\-]+)\s+DI=\s*([\d.\-]+)", text[0])
     nchan = re.search(r"Nchan=\s*(\d+)", text[0])
     if not (head and nchan):
@@ -129,7 +129,7 @@ def read_avr(path):
 def read_elp(path):
     """Ordered mapping channel name -> (theta, phi) in degrees from a BESA channels.elp file."""
     elp = {}
-    for line in Path(path).read_text(encoding="utf8", errors="replace").splitlines():
+    for line in Path(path).read_text(encoding="utf-8-sig", errors="replace").splitlines():
         fields = line.split()
         if len(fields) == 4 and fields[0] == "EEG":
             elp[fields[1]] = (float(fields[2]), float(fields[3]))
