@@ -26,3 +26,4 @@ research/preview_gn_extensions.py
 research/cluster-figures/figures/
 *.egg-info/
 build/
+.archify/

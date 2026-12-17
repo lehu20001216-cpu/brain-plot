@@ -1,0 +1,333 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "brain-plot 系统架构总览",
+    "locale": "zh-CN",
+    "output": "docs/architecture/brain-plot.architecture.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/lehu20001216-cpu/brain-plot.git",
+      "provider": "github",
+      "revision": "e3f2b2247b2c64a8d48ee1eecc238f822cd908da"
+    },
+    "views": [
+      {
+        "id": "dual-mode",
+        "label": "双模单向边界",
+        "focus": ["skill-shell", "contract-guards", "cli-entry", "public-api", "worker-proc"],
+        "note": "Agent Skill 外壳单向调用无头 Python 库，由静态契约守卫禁止反向依赖。"
+      },
+      {
+        "id": "ingest-compute",
+        "label": "摄取与末端计算",
+        "focus": ["public-api", "ingest-readers", "safe-query", "compute-engine", "spec-pipeline"],
+        "note": "多软件无损摄取为 AnalysisBundle，经 AST 安全查询与幂等末端计算后进入绘图编排。"
+      },
+      {
+        "id": "render-style",
+        "label": "渲染、风格与插件",
+        "focus": ["spec-pipeline", "render-mosaic", "style-tokens", "plugin-registry"],
+        "note": "声明式 Spec 与拼图画布共享 House Style v4 / PPT 令牌体系，并支持插件扩展。"
+      },
+      {
+        "id": "qa-ci",
+        "label": "硬门控 QA 与 CI",
+        "focus": ["display-qa", "export-prov", "contract-guards", "ci-gates"],
+        "note": "默认 fail-closed 硬门控 QA 校验通过后执行多格式导出与溯源封签，由 CI 与 pre-commit 持续守护。"
+      }
+    ]
+  },
+  "layout": {
+    "mode": "grid",
+    "cols": 4,
+    "cellW": 160,
+    "cellH": 68,
+    "gapX": 62,
+    "gapY": 72
+  },
+  "components": [
+    {
+      "id": "ci-gates",
+      "type": "external",
+      "label": "质量门控与 CI 回归",
+      "sublabel": "Actions / pre-commit / 像素比对",
+      "row": 0,
+      "col": 0,
+      "explanation": "由 GitHub Actions、本地 .githooks/pre-commit 规则路由钩子、全量合成回归套件 check_suite.py 与核心像素一致性检查 check_core_pixel_parity.py 共同构成发布防线。",
+      "sources": [
+        { "path": ".github/workflows/brainplot-package.yml", "line": 1, "end_line": 101, "label": "CI 流水线" },
+        { "path": ".githooks/pre-commit", "line": 1, "end_line": 100, "label": "本地 pre-commit 路由" },
+        { "path": "tests/check_suite.py", "line": 1, "end_line": 50, "label": "回归套件调度" }
+      ]
+    },
+    {
+      "id": "contract-guards",
+      "type": "security",
+      "label": "契约与同步守卫",
+      "sublabel": "sync + contract check",
+      "tag": "静态门禁",
+      "row": 0,
+      "col": 1,
+      "explanation": "在不导入重型科学依赖的前提下静态验证三大不变量：brainplot/ 绝不逆向依赖 SKILL/tests/evals、双份 SKILL.md 字节一致、文档命令与 CLI/Worker 子命令一致。",
+      "sources": [
+        { "path": "scripts/check_skill_library_contract.py", "line": 1, "end_line": 45, "label": "单向契约守卫" },
+        { "path": "scripts/sync_skill_docs.py", "line": 1, "end_line": 55, "label": "SKILL.md 同步校验" }
+      ]
+    },
+    {
+      "id": "skill-shell",
+      "type": "frontend",
+      "label": "Agent Skill 外壳",
+      "sublabel": "SKILL.md + references/",
+      "tag": "单向入口",
+      "row": 0,
+      "col": 2,
+      "explanation": "面向 AI Agent 的任务路由与规范文档外壳（根 SKILL.md、镜像 brain-plot/SKILL.md 与 brain-plot/references/*.md），只单向调用 brainplot CLI 与 Python API，不包含核心绘图逻辑。",
+      "sources": [
+        { "path": "SKILL.md", "line": 1, "end_line": 60, "label": "根 Skill 路由" },
+        { "path": "brain-plot/SKILL.md", "line": 1, "end_line": 60, "label": "镜像 Skill 路由" },
+        { "path": "brain-plot/references", "label": "分模块规范文档" }
+      ]
+    },
+    {
+      "id": "public-api",
+      "type": "backend",
+      "label": "Python 分层 API",
+      "sublabel": "bp.plot + 8 领域空间",
+      "tag": "惰性导入",
+      "row": 1,
+      "col": 1,
+      "explanation": "无头 Python 库顶层入口，提供多态 bp.plot/load/inspect/compose 动词以及 erp、tfr、topo、microstate、decoding、stats、source、behavior 八大领域命名空间，按需惰性加载重型依赖。",
+      "sources": [
+        { "path": "brainplot/__init__.py", "line": 1, "end_line": 65, "label": "顶层 API 与惰性子模块" },
+        { "path": "brainplot/_namespace.py", "line": 1, "end_line": 62, "label": "命名空间与弃用别名" }
+      ]
+    },
+    {
+      "id": "cli-entry",
+      "type": "frontend",
+      "label": "统一 CLI 入口",
+      "sublabel": "brainplot <subcommand>",
+      "row": 1,
+      "col": 2,
+      "explanation": "统一的命令行入口，支持 inspect、plot/compose、erp、tfr、microstate、cluster、source、behavior、grammar、mvpa 等子命令，并将全局样式参数转发至执行层。",
+      "sources": [
+        { "path": "brainplot/cli.py", "line": 1, "end_line": 76, "label": "CLI 子命令路由" }
+      ]
+    },
+    {
+      "id": "worker-proc",
+      "type": "messagebus",
+      "label": "子进程隔离 Worker",
+      "sublabel": "_worker.py 隔离执行",
+      "row": 1,
+      "col": 3,
+      "explanation": "私有子进程执行入口，隔离 Matplotlib 全局状态与遗留绘图上下文，负责按操作名分派至 brainplot._spec.* 并自动注入转发的风格上下文。",
+      "sources": [
+        { "path": "brainplot/_worker.py", "line": 1, "end_line": 90, "label": "Worker 分派与风格转发" }
+      ]
+    },
+    {
+      "id": "safe-query",
+      "type": "security",
+      "label": "AST 安全查询",
+      "sublabel": "_safe_query.py 白名单",
+      "row": 2,
+      "col": 0,
+      "explanation": "基于 Python ast 模块的严格白名单条件求值器，替代不安全的 DataFrame.query() 与任意字符串表达式索引，防范注入并限制 AST 深度。",
+      "sources": [
+        { "path": "brainplot/_safe_query.py", "line": 1, "end_line": 50, "label": "AST 白名单查询求值" }
+      ]
+    },
+    {
+      "id": "ingest-readers",
+      "type": "database",
+      "label": "通用摄取与读取器",
+      "sublabel": "Cartool/FT/EEGLAB/BESA/MNE",
+      "tag": "AnalysisBundle",
+      "row": 2,
+      "col": 1,
+      "explanation": "统一的数据探查（inspect_path）与无损摄取层（load_analysis），通过 _readers/* 将 Cartool、FieldTrip、EEGLAB、BESA、MNE 与表格数据规范化为带单位与溯源信息的 AnalysisBundle。",
+      "sources": [
+        { "path": "brainplot/ingest.py", "line": 1, "end_line": 90, "label": "通用摄取与探查" },
+        { "path": "brainplot/_readers/__init__.py", "line": 1, "end_line": 60, "label": "多软件读取器索引" },
+        { "path": "brainplot/_readers/schema.py", "line": 1, "end_line": 80, "label": "AnalysisBundle 校准契约" }
+      ]
+    },
+    {
+      "id": "compute-engine",
+      "type": "backend",
+      "label": "末端派生计算",
+      "sublabel": "基线 / 差异波 / GFP / 回拟合",
+      "tag": "幂等计算",
+      "row": 2,
+      "col": 2,
+      "explanation": "提供确定性、幂等（force=False）的绘图前末端派生计算：参考/单位/极性对齐、ERP 基线与差异波、时间窗提取、TFR 基线归一化、GFP 峰值与 Cartool 微状态回拟合。",
+      "sources": [
+        { "path": "brainplot/compute.py", "line": 1, "end_line": 70, "label": "末端派生计算引擎" }
+      ]
+    },
+    {
+      "id": "spec-pipeline",
+      "type": "backend",
+      "label": "声明式 Spec 编排",
+      "sublabel": "ERP/TFR/MS/Cluster/3D/Grammar",
+      "row": 2,
+      "col": 3,
+      "explanation": "声明式 Figure Contract 编排层，涵盖 ERP、TFR、Microstate、Cluster、3D Source、Grammar-of-Graphics 与多面板 compose_figure，将 JSON Spec 映射为结构化绘图面板。",
+      "sources": [
+        { "path": "brainplot/_spec/compose.py", "line": 1, "end_line": 45, "label": "多面板 Spec 编排" },
+        { "path": "brainplot/_spec/erp.py", "line": 1, "end_line": 20, "label": "ERP Spec 模块" },
+        { "path": "brainplot/_spec/grammar.py", "line": 1, "end_line": 15, "label": "Grammar 引擎" }
+      ]
+    },
+    {
+      "id": "style-tokens",
+      "type": "cloud",
+      "label": "House Style v4 & PPT",
+      "sublabel": "_tokens / _style / ppt.py",
+      "row": 3,
+      "col": 1,
+      "size": [172, 66],
+      "explanation": "集中维护设计令牌（字体、色盲友好调色板、期刊尺寸）、局部样式上下文与自由纵横比 PPT 演示缩放策略，保证论文与汇报视觉一致。",
+      "sources": [
+        { "path": "brainplot/_tokens.py", "line": 1, "end_line": 55, "label": "设计令牌与调色板" },
+        { "path": "brainplot/_style.py", "line": 83, "end_line": 130, "label": "样式解析与上下文" },
+        { "path": "brainplot/ppt.py", "line": 1, "end_line": 55, "label": "自由纵横比 PPT 样式" }
+      ]
+    },
+    {
+      "id": "render-mosaic",
+      "type": "backend",
+      "label": "绘图原语与拼图画布",
+      "sublabel": "_render/* + mosaic.py",
+      "row": 3,
+      "col": 2,
+      "explanation": "共享的底层绘图内核（波形、头皮地形图、时频谱、微状态、解码、多模态）与两级内存拼图构建器 mosaic.py（Axes/SubFigure 槽位组合，不污染全局 rcParams）。",
+      "sources": [
+        { "path": "brainplot/_render", "label": "底层绘图原语目录" },
+        { "path": "brainplot/mosaic.py", "line": 1, "end_line": 65, "label": "多面板拼图画布" }
+      ]
+    },
+    {
+      "id": "plugin-registry",
+      "type": "cloud",
+      "label": "插件注册中心",
+      "sublabel": "plugins.py 扩展协议",
+      "row": 3,
+      "col": 3,
+      "explanation": "轻量级领域与复合图插件注册机制，自动与 ingest.inspect_path 的推荐流程以及 _qa.evaluate_figure 的自定义检查集成。",
+      "sources": [
+        { "path": "brainplot/plugins.py", "line": 1, "end_line": 55, "label": "插件注册与 QA 钩子" }
+      ]
+    },
+    {
+      "id": "export-prov",
+      "type": "database",
+      "label": "多格式导出与溯源",
+      "sublabel": "PNG/SVG/PDF/EPS/TIFF + 封签",
+      "row": 4,
+      "col": 0,
+      "explanation": "统一导出 PNG、SVG、PDF、EPS 与无损 LZW TIFF，并由 _provenance.py 写入内容绑定摘要、坐标系元数据与可复现运行回执。",
+      "sources": [
+        { "path": "brainplot/_export.py", "line": 1, "end_line": 55, "label": "多格式导出校验" },
+        { "path": "brainplot/_provenance.py", "line": 1, "end_line": 50, "label": "内容绑定溯源封签" }
+      ]
+    },
+    {
+      "id": "display-qa",
+      "type": "security",
+      "label": "Display 与硬门控 QA",
+      "sublabel": "_display + _qa fail-closed",
+      "tag": "默认阻断",
+      "row": 4,
+      "col": 1,
+      "explanation": "Display 封装图像操作与保存入口；_qa.py 默认启用 fail-closed 硬门控（裁剪、文本/坐标轴重叠、对比度、地形图圆度、空白面板、缺失图例/色条、可编辑矢量与导出产物校验）。",
+      "sources": [
+        { "path": "brainplot/_display.py", "line": 1, "end_line": 85, "label": "Display 门面封装" },
+        { "path": "brainplot/_qa.py", "line": 18, "end_line": 70, "label": "Tier1/Tier2 硬门控 QA" }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Headless Python Library (brainplot/)",
+      "wraps": [
+        "cli-entry",
+        "public-api",
+        "worker-proc",
+        "ingest-readers",
+        "safe-query",
+        "compute-engine",
+        "spec-pipeline",
+        "render-mosaic",
+        "style-tokens",
+        "plugin-registry",
+        "display-qa",
+        "export-prov"
+      ]
+    },
+    {
+      "kind": "security-group",
+      "label": "契约与质量守护边界",
+      "wraps": ["contract-guards", "ci-gates"]
+    }
+  ],
+  "connections": [
+    { "id": "skill-to-cli", "from": "skill-shell", "to": "cli-entry", "label": "单向调用 CLI", "variant": "emphasis" },
+    { "id": "skill-to-api", "from": "skill-shell", "to": "public-api", "label": "Python 路由", "variant": "dashed" },
+    { "id": "guard-skill", "from": "contract-guards", "to": "skill-shell", "label": "校验同步", "variant": "security" },
+    { "id": "guard-lib", "from": "contract-guards", "to": "public-api", "label": "禁止逆向依赖", "variant": "security" },
+    { "id": "cli-to-worker", "from": "cli-entry", "to": "worker-proc", "label": "子进程隔离", "variant": "emphasis" },
+    { "id": "api-to-ingest", "from": "public-api", "to": "ingest-readers", "label": "load / inspect", "variant": "emphasis" },
+    { "id": "api-to-compute", "from": "public-api", "to": "compute-engine", "label": "派生计算" },
+    { "id": "api-to-render", "from": "public-api", "to": "render-mosaic", "label": "领域绘图" },
+    { "id": "worker-to-spec", "from": "worker-proc", "to": "spec-pipeline", "label": "分发 Spec", "variant": "emphasis" },
+    { "id": "ingest-to-query", "from": "ingest-readers", "to": "safe-query", "label": "安全过滤", "variant": "security" },
+    { "id": "ingest-to-compute", "from": "ingest-readers", "to": "compute-engine", "label": "AnalysisBundle", "variant": "emphasis" },
+    { "id": "compute-to-spec", "from": "compute-engine", "to": "spec-pipeline", "label": "规范数据" },
+    { "id": "spec-to-render", "from": "spec-pipeline", "to": "render-mosaic", "label": "原语渲染", "variant": "emphasis" },
+    { "id": "style-to-render", "from": "style-tokens", "to": "render-mosaic", "label": "样式令牌", "variant": "dashed" },
+    { "id": "plugin-to-spec", "from": "plugin-registry", "to": "spec-pipeline", "label": "扩展插件", "variant": "dashed" },
+    { "id": "render-to-qa", "from": "render-mosaic", "to": "display-qa", "label": "Display / QA", "variant": "emphasis" },
+    { "id": "qa-to-export", "from": "display-qa", "to": "export-prov", "label": "QA 通过后导出", "variant": "security" },
+    { "id": "ci-to-guard", "from": "ci-gates", "to": "contract-guards", "label": "触发契约检查", "variant": "dashed" },
+    { "id": "ci-to-qa", "from": "ci-gates", "to": "display-qa", "label": "回归与像素检验", "variant": "dashed" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "双模单向边界",
+      "items": [
+        "Agent Skill 外壳（SKILL.md / references/）仅单向依赖无头库 brainplot/",
+        "sync_skill_docs.py 与 check_skill_library_contract.py 静态阻断逆向引用与命令漂移"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "摄取与末端计算",
+      "items": [
+        "统一读取 Cartool、FieldTrip、EEGLAB、BESA、MNE 与表格，无损归一化为 AnalysisBundle",
+        "compute.py 仅做确定性幂等末端计算（基线、差异波、GFP、微状态回拟合），不替代上游预处理"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "渲染、风格与扩展",
+      "items": [
+        "声明式 _spec/*、共享原语 _render/* 与 mosaic.py 共用 House Style v4 与 PPT 令牌",
+        "plugins.py 提供领域/复合图插件注册，并与数据探查和 QA 钩子联动"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "硬门控 QA 与 CI 守护",
+      "items": [
+        "_qa.py 默认 fail-closed 校验裁剪、重叠、对比度、空白面板与缺失图例/色条",
+        "GitHub Actions、.githooks/pre-commit、check_suite.py 与像素一致性检查全链路守护"
+      ]
+    }
+  ]
+}
