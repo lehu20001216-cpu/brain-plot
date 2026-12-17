@@ -379,6 +379,20 @@ def _axis_has_covering_colorbar(ax, all_axes: list, cbar_ids: set[int]) -> bool:
             if any(_scale_sigs_match(asig, osig) for asig in ax_sigs):
                 return True
 
+    # 3b. Standalone ScalarMappable colorbar on a cax (e.g. fig.colorbar(ScalarMappable(...), cax=cax))
+    #     whose mappable is not attached to any axis and whose _colorbar_info is None
+    for cb_ax in all_axes:
+        if id(cb_ax) not in cbar_ids or not cb_ax.get_visible():
+            continue
+        if getattr(cb_ax, "_colorbar_info", None) is not None:
+            continue
+        cb = getattr(cb_ax, "_colorbar", None)
+        cb_mappable = getattr(cb, "mappable", None) if cb is not None else None
+        if cb_mappable is not None:
+            csig = _mappable_scale_sig(cb_mappable)
+            if any(_scale_sigs_match(asig, csig) for asig in ax_sigs):
+                return True
+
     # 4. Standalone ColorbarBase axis (e.g. Nilearn plot_stat_map/plot_glass_brain) sharing a container host
     #    with ``ax`` and not already bound to another axis's mappable
     container_hosts = [
@@ -482,12 +496,60 @@ def _inspect_axis_data_content(
         ax_bb = None
 
     ax_bg = _axis_bg_rgb(ax, fig_bg_rgb)
-    has_backdrop_fill = bool(
+
+    def _color_rows_visible_against_bg(color_rows: list, *, mult_alpha: float = 1.0) -> bool:
+        for row in color_rows:
+            try:
+                crgba = mcolors.to_rgba(row)
+            except (TypeError, ValueError):
+                return True
+            ea = crgba[3] * mult_alpha
+            if ea <= 0.01:
+                continue
+            blended = _blend_rgb((crgba[0], crgba[1], crgba[2], ea), ax_bg)
+            if max(abs(c - b) for c, b in zip(blended, ax_bg)) >= 0.02:
+                return True
+        return False
+
+    def _poly_has_visible_color(poly_coll) -> bool:
+        if poly_coll.get_array() is not None:
+            return True
+        color_rows: list = []
+        fc_arr = poly_coll.get_facecolor()
+        if fc_arr is not None and len(fc_arr) > 0:
+            color_rows.extend(fc_arr)
+        lw_arr = poly_coll.get_linewidth()
+        has_edge_lw = True
+        if lw_arr is not None:
+            try:
+                lw_np = np.asarray(lw_arr, dtype=float)
+                has_edge_lw = bool(lw_np.size == 0 or np.any(lw_np > 0.0))
+            except (TypeError, ValueError):
+                has_edge_lw = True
+        if has_edge_lw:
+            ec_arr = poly_coll.get_edgecolor()
+            if ec_arr is not None and len(ec_arr) > 0:
+                color_rows.extend(ec_arr)
+        if not color_rows:
+            return False
+        return _color_rows_visible_against_bg(color_rows, mult_alpha=1.0)
+
+    has_image_backdrop = bool(
         any(im.get_visible() and _artist_effective_alpha(im) > 0.01 for im in ax.images)
         or any(
             c.get_visible()
             and _artist_effective_alpha(c) > 0.01
-            and isinstance(c, (mcollections.QuadMesh, mcollections.PolyCollection, mcontour.ContourSet))
+            and isinstance(c, (mcollections.QuadMesh, mcontour.ContourSet))
+            for c in ax.collections
+        )
+    )
+    has_backdrop_fill = bool(
+        has_image_backdrop
+        or any(
+            c.get_visible()
+            and _artist_effective_alpha(c) > 0.01
+            and isinstance(c, mcollections.PolyCollection)
+            and _poly_has_visible_color(c)
             for c in ax.collections
         )
     )
@@ -600,6 +662,12 @@ def _inspect_axis_data_content(
             continue
         paths = coll.get_paths()
         if any(len(p.vertices) >= 2 and np.isfinite(p.vertices).all(axis=1).any() for p in paths):
+            if (
+                isinstance(coll, mcollections.PolyCollection)
+                and not has_image_backdrop
+                and not _poly_has_visible_color(coll)
+            ):
+                continue
             finite_artists += 1
 
     for patch in ax.patches:
@@ -608,6 +676,18 @@ def _inspect_axis_data_content(
         total_artists += 1
         if _artist_effective_alpha(patch) <= 0.01:
             continue
+        if not has_image_backdrop:
+            patch_colors: list = []
+            if getattr(patch, "get_fill", lambda: True)():
+                patch_colors.append(patch.get_facecolor())
+            try:
+                p_lw = float(patch.get_linewidth() or 0.0)
+            except (TypeError, ValueError):
+                p_lw = 1.0
+            if p_lw > 0.0:
+                patch_colors.append(patch.get_edgecolor())
+            if not patch_colors or not _color_rows_visible_against_bg(patch_colors, mult_alpha=1.0):
+                continue
         ext = None
         try:
             ext = patch.get_window_extent(renderer=renderer) if renderer is not None else patch.get_extents()
@@ -755,6 +835,10 @@ def _distinct_colored_data_curves(ax, bg_hex: str) -> int:
         if chroma < 0.08 or hx == bg_hex.lower():
             continue
         colors.add(hx)
+    # Multi-channel colored butterfly/spaghetti overlays (e.g. 16-32 channel EEG) are exempt from missing_legend,
+    # whereas >12 traces grouped into 2-3 condition colors still require a legend.
+    if len(data_lines) > 12 and len(colors) >= 4:
+        return 0
     return len(colors)
 
 
@@ -844,13 +928,15 @@ def evaluate_figure(
     norm_mode = str(raw_mode).strip().lower() if raw_mode is not None else "house"
     is_fidelity = norm_mode == "fidelity" or str(spec.get("qa_mode", "")).strip().lower() == "fidelity"
     resolved_mode = "fidelity" if is_fidelity else ("ppt" if norm_mode == "ppt" else "house")
-    is_free_aspect = bool(
-        free_aspect
-        or (norm_mode == "ppt")
-        or spec.get("free_aspect")
-        or (str(spec.get("mode", "")).strip().lower() == "ppt")
-        or getattr(fig, "_brainplot_ppt_free_aspect", False)
-    )
+    if free_aspect is not None:
+        is_free_aspect = bool(free_aspect)
+    else:
+        is_free_aspect = bool(
+            (norm_mode == "ppt")
+            or spec.get("free_aspect")
+            or (str(spec.get("mode", "")).strip().lower() == "ppt")
+            or getattr(fig, "_brainplot_ppt_free_aspect", False)
+        )
     resolved_plugin_name = plugin or getattr(fig, "_brainplot_plugin", None)
 
     orig_dpi = float(fig.dpi)
@@ -1472,7 +1558,7 @@ def evaluate_figure(
                 QACheck(
                     check_id="physical_png_size",
                     panel_id="export",
-                    severity="WARN" if is_fidelity else "FAIL",
+                    severity="FAIL",
                     observed=f"missing {png_path}",
                     expected="exported PNG file",
                     fix="save PNG before running artifact QA",

@@ -495,3 +495,143 @@ def test_display_save_and_auto_repair_preserve_qa_context_and_rcparams(tmp_path:
 
     # Global plt.rcParams must remain untouched
     assert dict(plt.rcParams) == rc_before
+
+
+# ---------------------------------------------------------------------------
+# 6. Round 1 Review Regression Tests
+# ---------------------------------------------------------------------------
+
+
+def test_multichannel_colored_butterfly_exemption_and_decoding_default_legend() -> None:
+    import brainplot as bp
+
+    x = np.linspace(-0.2, 0.8, 40)
+
+    # (a) 16-channel colored butterfly/spaghetti overlay (>12 lines, >=4 distinct colors) -> PASS missing_legend
+    fig = _make_fig(figsize=(5.0, 3.0), dpi=100.0)
+    ax = fig.add_subplot(111)
+    cmap = plt.get_cmap("turbo")
+    for ch in range(16):
+        ax.plot(x, np.sin(5 * x + 0.2 * ch), color=cmap(ch / 15.0))
+    qa_bfly = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_bfly)["missing_legend"]["severity"] == "PASS", qa_bfly
+    plt.close(fig)
+
+    # (b) >12 traces grouped into 3 condition colors (2 <= distinct_colors <= 3) -> still FAIL missing_legend
+    fig = _make_fig(figsize=(5.0, 3.0), dpi=100.0)
+    ax = fig.add_subplot(111)
+    cond_colors = ["#0072B2", "#D55E00", "#009E73"]
+    for subj in range(18):
+        ax.plot(x, np.sin(4 * x + 0.1 * subj), color=cond_colors[subj % 3])
+    qa_cond = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_cond)["missing_legend"]["severity"] == "FAIL", qa_cond
+    plt.close(fig)
+
+    # (c) Single-panel 4-curve decoding plot without explicit labels gets clean default legend and passes QA
+    rng = np.random.default_rng(123)
+    scores_4x40 = 0.5 + 0.15 * np.sin(np.linspace(0, 3, 40))[None, :] + 0.02 * rng.normal(size=(4, 40))
+    disp = bp.decoding.plot(x, scores_4x40, chance=0.5)
+    try:
+        leg = disp.ax.get_legend()
+        assert leg is not None
+        leg_texts = [t.get_text() for t in leg.get_texts()]
+        assert leg_texts == ["Series 1", "Series 2", "Series 3", "Series 4"]
+        qa_dec = brain_qa.evaluate_figure(disp.fig)
+        assert _checks_by_id(qa_dec)["missing_legend"]["severity"] == "PASS", qa_dec
+    finally:
+        disp.close()
+
+
+def test_standalone_scalar_mappable_cax_colorbar() -> None:
+    rng = np.random.default_rng(9)
+    data = rng.normal(size=(8, 8))
+
+    # (a) Matching standalone ScalarMappable on cax -> PASS missing_colorbar
+    fig = _make_fig(figsize=(5.5, 3.2), dpi=100.0)
+    ax = fig.add_axes([0.10, 0.15, 0.68, 0.72])
+    cax = fig.add_axes([0.82, 0.15, 0.04, 0.72])
+    ax.imshow(data, cmap="RdBu_r", vmin=-2.0, vmax=2.0)
+    sm = plt.cm.ScalarMappable(cmap="RdBu_r", norm=plt.Normalize(vmin=-2.0, vmax=2.0))
+    fig.colorbar(sm, cax=cax)
+    qa_ok = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_ok)["missing_colorbar"]["severity"] == "PASS", qa_ok
+    plt.close(fig)
+
+    # (b) Mismatched standalone ScalarMappable on cax -> FAIL missing_colorbar
+    fig = _make_fig(figsize=(5.5, 3.2), dpi=100.0)
+    ax = fig.add_axes([0.10, 0.15, 0.68, 0.72])
+    cax = fig.add_axes([0.82, 0.15, 0.04, 0.72])
+    ax.imshow(data, cmap="viridis", vmin=0.0, vmax=10.0)
+    sm_wrong = plt.cm.ScalarMappable(cmap="RdBu_r", norm=plt.Normalize(vmin=-2.0, vmax=2.0))
+    fig.colorbar(sm_wrong, cax=cax)
+    qa_bad = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_bad)["missing_colorbar"]["severity"] == "FAIL", qa_bad
+    plt.close(fig)
+
+
+def test_white_on_white_bar_and_fill_between_with_grid_and_axvline() -> None:
+    # (a) White-on-white bar chart + grid + axvline -> FAIL empty_data_panel
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    ax.grid(True, color="#CBD5E1")
+    ax.axvline(0.5, color="#64748B", ls="--")
+    ax.bar([0, 1, 2], [1.0, 2.0, 1.5], color="#FFFFFF", edgecolor="#FFFFFF")
+    qa_bar = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_bar)["empty_data_panel"]["severity"] == "FAIL", qa_bar
+    plt.close(fig)
+
+    # (b) White-on-white fill_between + grid + axvline -> FAIL empty_data_panel
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=120.0, facecolor="#FFFFFF")
+    ax = fig.add_subplot(111, facecolor="#FFFFFF")
+    x = np.linspace(0.0, 1.0, 40)
+    ax.grid(True, color="#CBD5E1")
+    ax.axvline(0.5, color="#64748B", ls="--")
+    ax.fill_between(x, 0.0, np.sin(np.pi * x), color="#FFFFFF")
+    qa_fb = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_fb)["empty_data_panel"]["severity"] == "FAIL", qa_fb
+    plt.close(fig)
+
+
+def test_display_qa_unknown_plugin_lenient_missing_png_fidelity_and_free_aspect_false(tmp_path: Path) -> None:
+    x = np.linspace(0.0, 1.0, 30)
+
+    # (a) Display.qa() with unknown fig._brainplot_plugin and plugin=None does NOT raise KeyError
+    fig = _make_fig(figsize=(4.5, 3.0), dpi=100.0)
+    ax = fig.add_subplot(111)
+    ax.plot(x, np.sin(x), color="#0072B2")
+    fig._brainplot_plugin = "__unknown_custom_tag__"
+    disp = Display(fig, ax, kind="erp")
+    qa_lenient = disp.qa()
+    assert qa_lenient["fail_count"] == 0, qa_lenient
+
+    # Explicit unknown plugin= MUST still raise KeyError
+    try:
+        disp.qa(plugin="__unknown_custom_tag__")
+        raise AssertionError("Expected KeyError for explicit unknown plugin")
+    except KeyError:
+        pass
+
+    # (b) Missing png_path in fidelity mode stays FAIL + needs_fix (does not silently pass)
+    missing_png = tmp_path / "does_not_exist.png"
+    qa_missing = brain_qa.evaluate_figure(fig, png_path=missing_png, mode="fidelity")
+    by_missing = _checks_by_id(qa_missing)
+    assert by_missing["physical_png_size"]["severity"] == "FAIL", qa_missing
+    assert by_missing["physical_png_size"]["status"] == "needs_fix", qa_missing
+    assert qa_missing["fail_count"] >= 1
+    plt.close(fig)
+
+    # (c) Explicit free_aspect=False overrides fig._brainplot_ppt_free_aspect = True
+    fig = _make_fig(figsize=(6.0, 2.0), dpi=100.0)
+    ax = fig.add_subplot(111)
+    ax.add_patch(Circle((0.0, 0.0), 0.5, facecolor="none", edgecolor="#111111", lw=1.5))
+    ax.set_xlim(-1.0, 1.0)
+    ax.set_ylim(-1.0, 1.0)
+    ax._brainplot_is_topomap = True
+    fig._brainplot_ppt_free_aspect = True
+
+    qa_inherited = brain_qa.evaluate_figure(fig)
+    assert _checks_by_id(qa_inherited)["topomap_circularity"]["severity"] == "PASS", qa_inherited
+
+    qa_override = brain_qa.evaluate_figure(fig, free_aspect=False)
+    assert _checks_by_id(qa_override)["topomap_circularity"]["severity"] == "FAIL", qa_override
+    plt.close(fig)

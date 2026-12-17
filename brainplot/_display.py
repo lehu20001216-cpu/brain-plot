@@ -274,10 +274,6 @@ class Display:
             if free_aspect is not None
             else self.meta.get("free_aspect", getattr(self.fig, "_brainplot_ppt_free_aspect", None))
         )
-        resolved_plugin = (
-            plugin if plugin is not None else self.meta.get("plugin", getattr(self.fig, "_brainplot_plugin", None))
-        )
-
         report = evaluate_figure(
             self.fig,
             spec=spec,
@@ -288,7 +284,7 @@ class Display:
             eps_path=eps_path,
             tiff_path=tiff_path,
             dpi=dpi,
-            plugin=resolved_plugin,
+            plugin=plugin,
             free_aspect=resolved_free_aspect,
             mode=resolved_mode,
         )
@@ -358,9 +354,6 @@ class Display:
             if free_aspect is not None
             else self.meta.get("free_aspect", getattr(self.fig, "_brainplot_ppt_free_aspect", None))
         )
-        resolved_plugin = (
-            plugin if plugin is not None else self.meta.get("plugin", getattr(self.fig, "_brainplot_plugin", None))
-        )
 
         dest = Path(path)
         if formats is not None:
@@ -385,7 +378,7 @@ class Display:
                 dpi=dpi,
                 mode=resolved_mode,
                 free_aspect=resolved_free_aspect,
-                plugin=resolved_plugin,
+                plugin=plugin,
                 strict=validate_qa,
                 png_path=outputs.get("png"),
                 svg_path=outputs.get("svg"),
@@ -417,7 +410,7 @@ class Display:
             dpi=dpi,
             mode=resolved_mode,
             free_aspect=resolved_free_aspect,
-            plugin=resolved_plugin,
+            plugin=plugin,
             strict=validate_qa,
             **{f"{fmt}_path": out_path},
         )
