@@ -290,6 +290,7 @@ def test_theme_and_house_context_isolation():
         "polarity": "positive_up",
         "cmap": "RdBu_r",
         "accessible": False,
+        "topomap_sensors": False,
     }
 
     # theme() must never touch global rcParams and must isolate all style context fields
@@ -301,6 +302,7 @@ def test_theme_and_house_context_isolation():
         polarity="negative_up",
         cmap="coolwarm",
         accessible=True,
+        topomap_sensors=True,
     ) as st:
         assert st.name == "nature"
         assert bp.active_style_context() == {
@@ -311,6 +313,7 @@ def test_theme_and_house_context_isolation():
             "polarity": "negative_up",
             "cmap": "coolwarm",
             "accessible": True,
+            "topomap_sensors": True,
         }
         assert dict(matplotlib.rcParams) == rc_before
         # Nested theme with style only resets overrides to that preset's defaults inside nested block
@@ -323,6 +326,7 @@ def test_theme_and_house_context_isolation():
                 "polarity": "positive_up",
                 "cmap": "RdBu_r",
                 "accessible": False,
+                "topomap_sensors": False,
             }
         assert bp.active_style_context() == {
             "style": "nature",
@@ -332,6 +336,7 @@ def test_theme_and_house_context_isolation():
             "polarity": "negative_up",
             "cmap": "coolwarm",
             "accessible": True,
+            "topomap_sensors": True,
         }
 
     assert bp.active_style_context() == ctx_before
@@ -347,6 +352,7 @@ def test_theme_and_house_context_isolation():
             polarity="negative_up",
             cmap="PuOr_r",
             accessible=True,
+            topomap_sensors="o",
         ):
             assert bp.active_style_context() == {
                 "style": "nature",
@@ -356,6 +362,7 @@ def test_theme_and_house_context_isolation():
                 "polarity": "negative_up",
                 "cmap": "PuOr_r",
                 "accessible": True,
+                "topomap_sensors": "o",
             }
             raise RuntimeError("boom")
 

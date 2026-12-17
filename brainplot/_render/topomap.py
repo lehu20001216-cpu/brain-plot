@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import numpy as np
 
 from brainplot._house import ERP_CMAP, MM, TOPO, common_sphere
@@ -100,9 +102,11 @@ def _window_average(value):
     return width
 
 
-def _maps(data, info, picks, ch_type, unit, centers, average, mask):
+def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_channels=None):
     import mne
 
+    if mask is not None and highlight_channels is not None:
+        raise ValueError("Cannot specify both 'mask' and 'highlight_channels'; pass one or the other.")
     is_evoked = isinstance(data, mne.Evoked)
     if is_evoked and info is not None:
         raise ValueError("Do not supply info alongside an Evoked; use its own info.")
@@ -151,7 +155,25 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask):
     if not np.isfinite(values).all():
         raise ValueError("Topomap data must be finite.")
     masks = [None] * len(values)
-    if mask is not None:
+    if highlight_channels is not None:
+        if isinstance(highlight_channels, str):
+            hl_list = [highlight_channels]
+        else:
+            try:
+                hl_list = list(highlight_channels)
+            except TypeError as exc:
+                raise ValueError("highlight_channels must be a channel name or sequence of channel names.") from exc
+        if any(not isinstance(ch, str) or not ch.strip() for ch in hl_list):
+            raise ValueError("highlight_channels entries must be non-empty channel name strings.")
+        picked_names = list(picked["ch_names"])
+        picked_set = set(picked_names)
+        missing = [ch for ch in hl_list if ch not in picked_set]
+        if missing:
+            raise ValueError(f"Unknown channel(s) in highlight_channels: {missing!r}")
+        hl_set = set(hl_list)
+        hl_mask = np.array([ch in hl_set for ch in picked_names], dtype=bool)
+        masks = [hl_mask] * len(values)
+    elif mask is not None:
         supplied = np.asarray(mask)
         if supplied.dtype.kind != "b":
             raise ValueError("mask must contain boolean values.")
@@ -161,7 +183,46 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask):
             masks = list(supplied[:, idx])
         else:
             raise ValueError("mask must have shape (n_channels,) or (n_maps, n_channels) matching info.")
-    return values, picked, kind, masks
+    return values, picked, kind, masks, idx, n_channels
+
+
+def _resolve_sensor_kwargs(picked, idx, n_channels, *, sensors, names, mask_params, default_sensors):
+    use_sensors = default_sensors if sensors is None else sensors
+    if not (isinstance(use_sensors, bool) or (isinstance(use_sensors, str) and bool(use_sensors.strip()))):
+        raise ValueError(f"sensors must be a boolean or a non-empty marker string; got {use_sensors!r}")
+
+    merged_mask_params = {"markeredgewidth": 0.3}
+    if mask_params is not None:
+        if not isinstance(mask_params, Mapping):
+            raise ValueError("mask_params must be a dictionary of Matplotlib marker keyword arguments.")
+        merged_mask_params.update(mask_params)
+
+    resolved_names = None
+    if names is True:
+        resolved_names = list(picked["ch_names"])
+    elif names is not None and names is not False:
+        if isinstance(names, str):
+            raise ValueError("names must be a boolean or a sequence of channel label strings.")
+        try:
+            name_list = list(names)
+        except TypeError as exc:
+            raise ValueError("names must be a boolean or a sequence of channel label strings.") from exc
+        if any(not isinstance(s, str) for s in name_list):
+            raise ValueError("names must contain only strings.")
+        if len(name_list) == len(picked["ch_names"]):
+            resolved_names = name_list
+        elif len(name_list) == n_channels:
+            resolved_names = [name_list[i] for i in idx]
+        else:
+            raise ValueError(
+                f"names length ({len(name_list)}) must match picked channels ({len(picked['ch_names'])}) "
+                f"or input info channels ({n_channels})."
+            )
+
+    extra = {"sensors": use_sensors, "mask_params": merged_mask_params}
+    if resolved_names is not None:
+        extra["names"] = resolved_names
+    return extra
 
 
 def _house_maps(vlim, values, picked, kind, cmap):
@@ -231,6 +292,10 @@ def plot_topomap(
     vlim=None,
     mask=None,
     cmap=None,
+    sensors=None,
+    names=None,
+    mask_params=None,
+    highlight_channels=None,
     ax=None,
     style=None,
 ):
@@ -284,7 +349,9 @@ def plot_topomap(
     ...                      time=0.3, unit="uV")
     """
     centers = None if time is None else _time_centers([time])
-    values, picked, kind, masks = _maps(data, info, picks, ch_type, unit, centers, average, mask)
+    values, picked, kind, masks, idx, n_channels = _maps(
+        data, info, picks, ch_type, unit, centers, average, mask, highlight_channels=highlight_channels
+    )
     if len(values) != 1:
         raise ValueError("plot_topomap requires exactly one map; use plot_topomap_row for multiple maps.")
     from .._style import resolve_style
@@ -292,7 +359,17 @@ def plot_topomap(
     active_style = resolve_style(style)
     use_cmap = active_style.cmap if cmap is None else cmap
     house = _house_maps(vlim, values, picked, kind, use_cmap)
-    house["sensors"] = active_style.topomap_sensors
+    house.update(
+        _resolve_sensor_kwargs(
+            picked,
+            idx,
+            n_channels,
+            sensors=sensors,
+            names=names,
+            mask_params=mask_params,
+            default_sensors=active_style.topomap_sensors,
+        )
+    )
     own_fig = ax is None
     ax = new_ax(ax, mode="topomap", style=style)
     spec = apply_style(ax, style, mode="topomap")
@@ -364,6 +441,10 @@ def plot_topomap_row(
     labels=None,
     mask=None,
     cmap=None,
+    sensors=None,
+    names=None,
+    mask_params=None,
+    highlight_channels=None,
     axes=None,
     cax=None,
     group_title=None,
@@ -424,7 +505,9 @@ def plot_topomap_row(
     ...                           unit="uV")
     """
     centers = _time_centers(times)
-    values, picked, kind, masks = _maps(data, info, picks, ch_type, unit, centers, average, mask)
+    values, picked, kind, masks, idx, n_channels = _maps(
+        data, info, picks, ch_type, unit, centers, average, mask, highlight_channels=highlight_channels
+    )
     if labels is None:
         labels = [f"{t * 1000:g} ms" for t in centers] if centers is not None else [None] * len(values)
     elif isinstance(labels, str) or len(labels) != len(values):
@@ -434,7 +517,17 @@ def plot_topomap_row(
     active_style = resolve_style(style)
     use_cmap = active_style.cmap if cmap is None else cmap
     house = _house_maps(vlim, values, picked, kind, use_cmap)
-    house["sensors"] = active_style.topomap_sensors
+    house.update(
+        _resolve_sensor_kwargs(
+            picked,
+            idx,
+            n_channels,
+            sensors=sensors,
+            names=names,
+            mask_params=mask_params,
+            default_sensors=active_style.topomap_sensors,
+        )
+    )
     is_legacy = active_style.name == "legacy"
     fig, row, active_cax = _row_axes(axes, len(values), cax, legacy=is_legacy)
     for ax, val, name, marked in zip(row, values, labels, masks):

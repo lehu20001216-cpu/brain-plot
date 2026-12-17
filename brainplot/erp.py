@@ -21,9 +21,9 @@ from ._adapters import is_spec_input
 from ._display import Display
 from ._namespace import make_callable_namespace, validate_kind
 
-__all__ = ["plot", "waveform", "image", "explore", "find_windows", "inspect"]
+__all__ = ["plot", "waveform", "image", "topo_grid", "explore", "find_windows", "inspect"]
 
-_ERP_KINDS = ("waveform", "image", "explore", "combo")
+_ERP_KINDS = ("waveform", "image", "explore", "combo", "topo_grid")
 
 
 def plot(
@@ -42,11 +42,12 @@ def plot(
           mapping, or NumPy array. Returns a :class:`brainplot.Display`.
         - **Declarative publication mode**: JSON spec path or spec ``dict``.
           Returns a ``list[Path]`` of rendered PNG files.
-    kind : {'waveform', 'image', 'explore', 'combo'}, default 'waveform'
+    kind : {'waveform', 'image', 'explore', 'combo', 'topo_grid'}, default 'waveform'
         Plot type within the ERP domain:
 
         - ``'waveform'``: grand-average / condition ERP waveforms.
         - ``'image'``: single-trial ERP image (trials × time heatmap).
+        - ``'topo_grid'``: 2D scalp topographic layout of multi-channel ERP waveforms.
         - ``'explore'``: exploratory channel overview (declarative spec mode).
         - ``'combo'``: declarative ERP + topography combo spec (in direct mode,
           renders a waveform and attaches topomap metadata when ``times`` is omitted).
@@ -77,6 +78,45 @@ def plot(
 
         ax = plot_erp_image(data, **kwargs)
         return _bp._wrap_display(ax, kind="erp_image")
+
+    if kind == "topo_grid":
+        if is_spec_input(data):
+            if isinstance(data, dict):
+                spec_data = dict(data)
+            else:
+                from ._spec.erp import read_spec
+
+                spec_data = dict(read_spec(data))
+            spec_data.setdefault("kind", "erp")
+            spec_data.setdefault("layout", "topo_grid")
+            spec_data.setdefault("channels", "all")
+            return _bp._plot("erp", spec_data, show)
+        from collections.abc import Mapping
+
+        from ._render.waveform import plot_erp_topo_grid
+        from .compute import ensure_average_ref
+
+        average_ref = bool(kwargs.pop("average_ref", False))
+        force = bool(kwargs.pop("force", False))
+        prov_steps: list[dict[str, Any]] = []
+
+        def _align_topo_ref(item: Any) -> Any:
+            if isinstance(item, list):
+                return [_align_topo_ref(sub) for sub in item]
+            out, prov = ensure_average_ref(item, force=force, return_provenance=True)
+            prov_steps.extend(prov["steps"])
+            return out
+
+        plot_data = data
+        if average_ref:
+            if isinstance(data, Mapping):
+                plot_data = {k: _align_topo_ref(v) for k, v in data.items()}
+            else:
+                plot_data = _align_topo_ref(data)
+        fig = plot_erp_topo_grid(plot_data, **kwargs)
+        if prov_steps:
+            fig._brainplot_provenance = {"steps": prov_steps}
+        return Display(fig, list(fig.axes), kind="erp")
 
     if is_spec_input(data):
         return _bp._plot("erp", data, show)
@@ -207,8 +247,18 @@ def image(data: Any, *, show: bool | int = True, **kwargs: Any) -> Display | lis
     return plot(data, kind="image", show=show, **kwargs)
 
 
-def explore(spec: str | os.PathLike[str] | dict[str, Any], show: bool | int = True) -> list[Path]:
-    """Render an exploratory 3 × 3 waveform grid and condition × component map overview.
+def topo_grid(data: Any, *, show: bool | int = True, **kwargs: Any) -> Display | list[Path]:
+    """Convenience alias for ``bp.erp.plot(data, kind='topo_grid', ...)``."""
+    return plot(data, kind="topo_grid", show=show, **kwargs)
+
+
+def explore(
+    spec: str | os.PathLike[str] | dict[str, Any],
+    show: bool | int = True,
+    *,
+    layout: str | None = None,
+) -> list[Path]:
+    """Render an exploratory 3 × 3 waveform grid (or 2D ``'topo_grid'``) and condition × component map overview.
 
     Parameters
     ----------
@@ -216,6 +266,8 @@ def explore(spec: str | os.PathLike[str] | dict[str, Any], show: bool | int = Tr
         Path to an ERP spec JSON or spec dictionary.
     show : bool | int, default True
         Display rendered PNGs inline in notebooks.
+    layout : {'grid', 'topo_grid'} | None, optional
+        Override the waveform overview layout (defaults to ``'grid'`` 3 × 3).
 
     Returns
     -------
@@ -224,6 +276,15 @@ def explore(spec: str | os.PathLike[str] | dict[str, Any], show: bool | int = Tr
     """
     import brainplot as _bp
 
+    if layout is not None:
+        if isinstance(spec, dict):
+            spec = {**spec, "layout": layout}
+        else:
+            from ._spec.erp import read_spec
+
+            loaded = dict(read_spec(spec))
+            loaded["layout"] = layout
+            spec = loaded
     return _bp._plot("erp_explore", spec, show)
 
 

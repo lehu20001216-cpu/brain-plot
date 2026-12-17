@@ -57,7 +57,7 @@ class Style:
     tfr_zero_color: str = "#8C99A6"
     tfr_zero_lw: float = 0.6
     accessible: bool = False
-    topomap_sensors: bool = False
+    topomap_sensors: bool | str = False
 
 
 def _style_from_tokens(name: str, tok) -> Style:
@@ -115,6 +115,7 @@ def active_style_context() -> dict[str, str | bool | None]:
         "polarity": st.polarity,
         "cmap": st.cmap,
         "accessible": st.accessible,
+        "topomap_sensors": st.topomap_sensors,
     }
 
 
@@ -128,6 +129,7 @@ def _apply_overrides(
     polarity: str | None = None,
     cmap: str | None = None,
     accessible: bool | None = None,
+    topomap_sensors: bool | str | None = None,
 ) -> Style:
     out = base
     if palette is not None:
@@ -185,6 +187,13 @@ def _apply_overrides(
             raise ValueError("accessible must be a boolean")
         out = replace(out, accessible=accessible, redundant=out.redundant or accessible)
 
+    if topomap_sensors is not None:
+        if not (
+            isinstance(topomap_sensors, bool) or (isinstance(topomap_sensors, str) and bool(topomap_sensors.strip()))
+        ):
+            raise ValueError(f"topomap_sensors must be a boolean or a non-empty marker string; got {topomap_sensors!r}")
+        out = replace(out, topomap_sensors=topomap_sensors)
+
     return out
 
 
@@ -198,6 +207,7 @@ def resolve_style(
     polarity: str | None = None,
     cmap: str | None = None,
     accessible: bool | None = None,
+    topomap_sensors: bool | str | None = None,
 ) -> Style:
     """Resolve a style preset or ``Style`` object with optional overrides."""
     if style is None:
@@ -220,6 +230,7 @@ def resolve_style(
         polarity=polarity,
         cmap=cmap,
         accessible=accessible,
+        topomap_sensors=topomap_sensors,
     )
 
 
@@ -251,6 +262,7 @@ def set_style(
     polarity: str | None = None,
     cmap: str | None = None,
     accessible: bool | None = None,
+    topomap_sensors: bool | str | None = None,
 ) -> None:
     """Set the default brainplot style for both in-memory primitives and declarative spec functions.
 
@@ -272,6 +284,8 @@ def set_style(
         Default diverging/heatmap colormap override (e.g. ``'RdBu_r'``, ``'coolwarm'``, ``'PuOr_r'``).
     accessible : bool, optional
         Enable accessibility mode (hatch overlays on microstate bars and redundant curve encoding).
+    topomap_sensors : bool or str, optional
+        Opt-in topomap sensor marker display (``False`` by default, ``True`` for dots, or a Matplotlib marker string).
     """
     _current.set(
         resolve_style(
@@ -283,6 +297,7 @@ def set_style(
             polarity=polarity,
             cmap=cmap,
             accessible=accessible,
+            topomap_sensors=topomap_sensors,
         )
     )
     _current_palette_name.set(palette if isinstance(palette, str) else None)
@@ -299,6 +314,7 @@ def theme(
     polarity: str | None = None,
     cmap: str | None = None,
     accessible: bool | None = None,
+    topomap_sensors: bool | str | None = None,
 ):
     """Temporarily override the brainplot style for in-memory primitives and declarative spec calls.
 
@@ -314,6 +330,7 @@ def theme(
         polarity=polarity,
         cmap=cmap,
         accessible=accessible,
+        topomap_sensors=topomap_sensors,
     )
     token = _current.set(active)
     next_pal = palette if isinstance(palette, str) else (None if style is not None else _current_palette_name.get())
@@ -336,6 +353,7 @@ def house_context(
     polarity: str | None = None,
     cmap: str | None = None,
     accessible: bool | None = None,
+    topomap_sensors: bool | str | None = None,
 ):
     """Temporarily configure Matplotlib rcParams and brainplot style for user text (suptitle, set_title, legends).
 
@@ -352,6 +370,7 @@ def house_context(
         polarity=polarity,
         cmap=cmap,
         accessible=accessible,
+        topomap_sensors=topomap_sensors,
     )
     token = _current.set(active)
     next_pal = palette if isinstance(palette, str) else (None if style is not None else _current_palette_name.get())
