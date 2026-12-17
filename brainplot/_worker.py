@@ -3,9 +3,11 @@
 import importlib
 import io
 import json
+import os
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
+from typing import Any
 
 
 _PLOTS = {
@@ -221,6 +223,52 @@ def _do(request):
     return list(dict.fromkeys(str(path) for path in written if path.is_file()))
 
 
+_OPTIONAL_EXTRAS = {
+    "pyvista": "source",
+    "pymatreader": "eeglab",
+    "nilearn": "neuro",
+    "nibabel": "neuro",
+    "openpyxl": "excel",
+}
+
+
+def format_worker_exception(exc: BaseException) -> str:
+    """Format worker exceptions identically for subprocess and in-process execution."""
+    if isinstance(exc, SystemExit):
+        return str(exc.code).removeprefix("ERROR: ")
+    if isinstance(exc, ModuleNotFoundError):
+        extra = _OPTIONAL_EXTRAS.get(exc.name)
+        hint = f" (install brainplot[{extra}])" if extra else ""
+        return f"{exc}{hint}"
+    return f"{type(exc).__name__}: {exc}"
+
+
+def run_in_process(
+    operation: str,
+    spec: Any = None,
+    *,
+    style_context: dict[str, Any] | None = None,
+    **options: Any,
+) -> Any:
+    """Execute a declarative spec operation directly in-process with worker-equivalent error handling."""
+    from brainplot import BrainPlotError, active_style_context
+
+    if spec is not None and not isinstance(spec, (dict, str, os.PathLike)):
+        raise BrainPlotError("spec must be a JSON path or a dict")
+    request = {
+        "operation": operation,
+        "spec": os.fsdecode(spec) if isinstance(spec, os.PathLike) else spec,
+        "options": {k: (os.fsdecode(v) if isinstance(v, os.PathLike) else v) for k, v in options.items()},
+        "style_context": active_style_context() if style_context is None else style_context,
+    }
+    try:
+        return _do(request)
+    except BrainPlotError:
+        raise
+    except (SystemExit, Exception) as exc:
+        raise BrainPlotError(format_worker_exception(exc)) from exc
+
+
 def main():
     response = Path(sys.argv[1])
     package_root = Path(__file__).resolve().parent.parent
@@ -228,20 +276,8 @@ def main():
         sys.path.insert(0, str(package_root))
     try:
         result = {"result": _do(json.loads(sys.stdin.read()))}
-    except SystemExit as exc:
-        result = {"error": str(exc.code).removeprefix("ERROR: ")}
-    except ModuleNotFoundError as exc:
-        extra = {
-            "pyvista": "source",
-            "pymatreader": "eeglab",
-            "nilearn": "neuro",
-            "nibabel": "neuro",
-            "openpyxl": "excel",
-        }.get(exc.name)
-        hint = f" (install brainplot[{extra}])" if extra else ""
-        result = {"error": f"{exc}{hint}"}
-    except Exception as exc:
-        result = {"error": f"{type(exc).__name__}: {exc}"}
+    except (SystemExit, Exception) as exc:
+        result = {"error": format_worker_exception(exc)}
     response.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
 
 
