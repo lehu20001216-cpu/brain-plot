@@ -398,3 +398,21 @@ def subfig_grid(
         for c in range(ncols):
             arr[r, c] = m[(r, c)]
     return m.fig, arr
+
+
+def _install_callable_module() -> None:
+    import sys
+    import types
+
+    class _CallableMosaicModule(types.ModuleType):
+        """Module subclass allowing ``bp.mosaic(...)`` calls without colliding with submodule imports."""
+
+        def __call__(self, *args: Any, **kwargs: Any) -> Mosaic:
+            return mosaic(*args, **kwargs)
+
+    mod = sys.modules.get(__name__)
+    if mod is not None and not isinstance(mod, _CallableMosaicModule):
+        mod.__class__ = _CallableMosaicModule
+
+
+_install_callable_module()
