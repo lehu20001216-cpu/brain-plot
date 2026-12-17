@@ -3011,6 +3011,9 @@ def plot_topo_grid(
     use_sem = spec.get("error", "none") == "sem"
     W, H = canvas_size(spec)
     win_list = [(b["tmin_ms"], b["tmax_ms"], b["name"]) for b in comps]
+    is_legacy = spec.get("style") == "legacy"
+    active_style = None if is_legacy else resolve_active_style(spec.get("style"))
+    rc_ov = style_rc_overrides(active_style) if (active_style is not None and active_style.tone != "cool") else {}
     outs = []
     for p, plabel in panels:
         means_list = []
@@ -3037,31 +3040,32 @@ def plot_topo_grid(
             _check_ylim_clip(ylim_arg, lo_val, hi_val, label=plabel or "topo_grid")
         stem = f"ERP-topo-grid_{chan_part}_{what}_{safe(plabel)}{band_part(comps)}" + subset_part(spec, meta, (what,))
         out = versioned(out_root(spec) / "ERP", stem)
-        try:
-            fig, render_meta = render_erp_topo_grid(
-                picked_info,
-                ms[t],
-                means,
-                bands_err=bands_err,
-                labels=labels,
-                colors=colors[: len(lines)],
-                linestyles=styles,
-                xlim=(lo, hi),
-                ylim=ylim_arg,
-                negative_up=negative_up,
-                windows=win_list,
-                time_unit="ms",
-                times_in_ms=True,
-                title=plabel,
-                figsize_mm=(W, H),
-                dpi=600,
-                style=spec.get("style"),
-            )
-        except ValueError as exc:
-            die(str(exc))
-        notes = list(render_meta.get("warnings", []))
-        issues = report_layout(fig, out.name, notes)
-        save_figure(fig, out, slide, dpi=600, formats=spec.get("formats"), style=spec.get("style"))
+        with plt.rc_context(rc_ov):
+            try:
+                fig, render_meta = render_erp_topo_grid(
+                    picked_info,
+                    ms[t],
+                    means,
+                    bands_err=bands_err,
+                    labels=labels,
+                    colors=colors[: len(lines)],
+                    linestyles=styles,
+                    xlim=(lo, hi),
+                    ylim=ylim_arg,
+                    negative_up=negative_up,
+                    windows=win_list,
+                    time_unit="ms",
+                    times_in_ms=True,
+                    title=plabel,
+                    figsize_mm=(W, H),
+                    dpi=600,
+                    style=spec.get("style"),
+                )
+            except ValueError as exc:
+                die(str(exc))
+            notes = list(render_meta.get("warnings", []))
+            issues = report_layout(fig, out.name, notes)
+            save_figure(fig, out, slide, dpi=600, formats=spec.get("formats"), style=spec.get("style"))
         plt.close(fig)
         comp = dict(channels=list(ch_names), bands=comps)
         caption(
@@ -3697,6 +3701,7 @@ def explore(spec):
         use_sem = spec.get("error", "none") == "sem"
         chan_part = "all" if raw_ch == "all" else f"{len(topo_chans)}ch"
         win_list = [(c["tmin_ms"], c["tmax_ms"], c.get("name")) for c in spec.get("components", [])]
+        rc_ov = style_rc_overrides(active_style) if (not is_legacy and active_style.tone != "cool") else {}
         for g in groups:
             raw_g = np.asarray(data[g], dtype=float)[:, :, ch_idx, :][:, :, :, t]  # (n_subj, n_cond, n_ch, n_t)
             means = raw_g.mean(axis=0)
@@ -3708,30 +3713,31 @@ def explore(spec):
                 else:
                     bands_err.append(None)
             outs.append(versioned(root / "ERP", f"ERP-topo-grid_{chan_part}_conditions_{safe(g)}{name_part(spec)}"))
-            try:
-                fig, _rmeta = render_erp_topo_grid(
-                    picked_info,
-                    ms[t],
-                    means,
-                    bands_err=bands_err,
-                    labels=labels,
-                    colors=colors[: len(conds)],
-                    linestyles=styles,
-                    xlim=(lo, hi),
-                    negative_up=neg,
-                    windows=win_list,
-                    time_unit="ms",
-                    times_in_ms=True,
-                    title=f"Waveforms · {g}",
-                    figsize_mm=(W, H),
-                    dpi=300,
-                    style=spec.get("style"),
-                )
-            except ValueError as exc:
-                die(str(exc))
-            notes = list(_rmeta.get("warnings", []))
-            report_layout(fig, outs[-1].name, notes)
-            save_figure(fig, outs[-1], dpi=300, formats=spec.get("formats"), style=spec.get("style"))
+            with plt.rc_context(rc_ov):
+                try:
+                    fig, _rmeta = render_erp_topo_grid(
+                        picked_info,
+                        ms[t],
+                        means,
+                        bands_err=bands_err,
+                        labels=labels,
+                        colors=colors[: len(conds)],
+                        linestyles=styles,
+                        xlim=(lo, hi),
+                        negative_up=neg,
+                        windows=win_list,
+                        time_unit="ms",
+                        times_in_ms=True,
+                        title=f"Waveforms · {g}",
+                        figsize_mm=(W, H),
+                        dpi=300,
+                        style=spec.get("style"),
+                    )
+                except ValueError as exc:
+                    die(str(exc))
+                notes = list(_rmeta.get("warnings", []))
+                report_layout(fig, outs[-1].name, notes)
+                save_figure(fig, outs[-1], dpi=300, formats=spec.get("formats"), style=spec.get("style"))
             plt.close(fig)
             archive(outs[-1])
             if spec.get("components"):

@@ -611,7 +611,14 @@ class TopomapSensorOptionsTest(unittest.TestCase):
         kw_empty = erp_spec.topomap_sensor_kwargs(erp_empty_hl, ev.info)
         self.assertEqual(int(kw_empty["mask"].sum()), 0)
 
-        from brainplot._worker import _apply_style_context
+        import importlib.util
+
+        worker_path = Path(bp.__file__).resolve().with_name("_worker.py")
+        worker_spec = importlib.util.spec_from_file_location("_brainplot_worker_render_test", worker_path)
+        assert worker_spec is not None and worker_spec.loader is not None
+        worker_mod = importlib.util.module_from_spec(worker_spec)
+        worker_spec.loader.exec_module(worker_mod)
+        _apply_style_context = worker_mod._apply_style_context
 
         forwarded = _apply_style_context(
             "erp_explore",

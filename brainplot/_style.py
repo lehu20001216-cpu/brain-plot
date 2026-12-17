@@ -244,6 +244,7 @@ def resolve_active_style(
     polarity: str | None = None,
     cmap: str | None = None,
     accessible: bool | None = None,
+    topomap_sensors: bool | str | None = None,
 ) -> Style:
     """Resolve a preset name while preserving active ``set_style()`` overrides unless explicitly overridden.
 
@@ -282,6 +283,11 @@ def resolve_active_style(
                 inh_acc = (
                     current.accessible if (accessible is None and current.accessible != cur_base.accessible) else None
                 )
+                inh_sensors = (
+                    current.topomap_sensors
+                    if (topomap_sensors is None and current.topomap_sensors != cur_base.topomap_sensors)
+                    else None
+                )
                 base = _apply_overrides(
                     base,
                     palette=inh_palette,
@@ -290,6 +296,7 @@ def resolve_active_style(
                     polarity=inh_pol,
                     cmap=inh_cmap,
                     accessible=inh_acc,
+                    topomap_sensors=inh_sensors,
                 )
 
     return _apply_overrides(
@@ -301,6 +308,7 @@ def resolve_active_style(
         polarity=polarity,
         cmap=cmap,
         accessible=accessible,
+        topomap_sensors=topomap_sensors,
     )
 
 

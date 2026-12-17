@@ -1098,3 +1098,44 @@ def test_compose_accessible_inherits_colorblind_safe_palette_without_explicit_pa
         assert "#00468B" not in acc_cols
     finally:
         set_style("brain-paper")
+
+
+def test_resolve_active_style_preserves_topomap_sensors_and_topo_grid_respects_active_style():
+    import mne
+    from brainplot._render.waveform import render_erp_topo_grid
+
+    info = mne.create_info(["Fz", "Cz", "Pz"], sfreq=100.0, ch_types="eeg")
+    info.set_montage(mne.channels.make_standard_montage("standard_1020"))
+    times = np.linspace(-0.1, 0.4, 51)
+    means = np.stack(
+        [
+            np.sin(2 * np.pi * 4 * times)[None, :] * np.ones((3, 1)),
+            np.cos(2 * np.pi * 4 * times)[None, :] * np.ones((3, 1)),
+        ],
+        axis=0,
+    )
+
+    try:
+        set_style("brain-paper", topomap_sensors="o", tone="warm", accessible=True)
+        resolved = resolve_active_style("brain-paper")
+        assert resolved.topomap_sensors == "o"
+        assert resolved.tone == "warm"
+        assert resolved.accessible is True
+        assert resolve_active_style("brain-paper", topomap_sensors=False).topomap_sensors is False
+        assert resolve_active_style("legacy").topomap_sensors is False
+
+        fig, _meta = render_erp_topo_grid(info, times, means, style="brain-paper")
+        try:
+            assert matplotlib.colors.to_hex(fig.get_facecolor()).lower() == resolved.facecolor.lower()
+            # With accessible=True and 2 series, second condition should use a non-solid dash style
+            dash_styles = {
+                line.get_linestyle()
+                for ax in fig.axes
+                for line in ax.get_lines()
+                if line.get_label() and not line.get_label().startswith("_")
+            }
+            assert any(ls != "-" for ls in dash_styles)
+        finally:
+            plt.close(fig)
+    finally:
+        set_style("brain-paper")

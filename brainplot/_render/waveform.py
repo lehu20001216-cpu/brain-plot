@@ -743,9 +743,9 @@ def render_erp_topo_grid(
     """
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
-    from .._style import resolve_style
+    from .._style import resolve_active_style
 
-    active_style = resolve_style(style)
+    active_style = resolve_active_style(style)
     is_legacy = active_style.name == "legacy"
     ts = np.asarray(times, dtype=float)
     y_means = np.asarray(means, dtype=float)
@@ -768,7 +768,7 @@ def render_erp_topo_grid(
     if colors is None:
         colors = [active_style.colors[i % len(active_style.colors)] for i in range(n_series)]
     if linestyles is None:
-        use_dash = (not is_legacy) and (n_series >= 4)
+        use_dash = (not is_legacy) and (n_series >= 4 or active_style.redundant)
         linestyles = [
             MULTI_CONDITION_DASHES[i % len(MULTI_CONDITION_DASHES)] if use_dash else "-" for i in range(n_series)
         ]
@@ -1092,7 +1092,7 @@ def plot_erp_topo_grid(
     """Plot multi-condition ERP waveforms arranged at 2D scalp electrode coordinates."""
     check_time_unit(time_unit)
     import mne
-    from .._style import resolve_style
+    from .._style import resolve_active_style
 
     if polarity is not None and polarity not in ("negative_up", "positive_up"):
         raise ValueError("polarity must be 'negative_up' or 'positive_up'.")
@@ -1166,7 +1166,7 @@ def plot_erp_topo_grid(
         raise ValueError("labels must contain one string per plotted condition.")
 
     window_list = _windows(windows, ts)
-    active_style = resolve_style(style)
+    active_style = resolve_active_style(style)
     if invert_y is not None:
         negative_up = bool(invert_y)
     elif polarity is not None:
@@ -1176,7 +1176,9 @@ def plot_erp_topo_grid(
 
     is_legacy = active_style.name == "legacy"
     n_series = means.shape[0]
-    auto_dash = (not is_legacy) and (dash_redundancy is True or (dash_redundancy is None and n_series >= 4))
+    auto_dash = (not is_legacy) and (
+        dash_redundancy is True or (dash_redundancy is None and (n_series >= 4 or active_style.redundant))
+    )
     if linestyles is not None:
         use_ls = list(linestyles)
     else:
