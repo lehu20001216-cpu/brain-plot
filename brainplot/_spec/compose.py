@@ -437,6 +437,18 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
     """Render a multi-panel Figure Contract v2.0 spec with auto-repair QA and structured outputs."""
     preset = spec.get("preset", "brain-paper")
     p_cfg = get_preset(preset)
+    from brainplot._style import active_style_context, resolve_active_style, style_rc_overrides
+
+    active_style = resolve_active_style(
+        preset,
+        palette=spec.get("palette"),
+        tone=spec.get("tone"),
+        panel_label_case=spec.get("panel_label_case"),
+        polarity=spec.get("polarity"),
+        accessible=spec.get("accessible"),
+    )
+    use_tone_ov = active_style.tone != p_cfg.get("tone", "cool")
+    rc_use = {**rc_params(preset), **(style_rc_overrides(active_style) if use_tone_ov else {})}
     w_mm = float(spec.get("width_mm", p_cfg["width_mm"]))
     h_mm = float(spec.get("height_mm", 130.0))
     panels = spec["panels"]
@@ -445,7 +457,14 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
     cols = int(layout.get("cols", min(2, n_panels)))
     rows = int(layout.get("rows", int(np.ceil(n_panels / cols))))
     datasets = spec.get("datasets", {})
-    reg = IdentityRegistry.for_preset(preset, palette_name=spec.get("palette"))
+    palette_override = spec.get("palette") or active_style_context().get("palette")
+    if palette_override is None and active_style.accessible:
+        preset_pal = p_cfg.get("palette", "okabe_ito_print")
+        if preset_pal not in {"okabe_ito_print", "okabe_ito", "colorblind", "contrast", "tol_bright", "tol_muted"}:
+            palette_override = "okabe_ito_print"
+    reg = IdentityRegistry.for_preset(preset, palette_name=palette_override)
+    if active_style.redundant:
+        reg.redundant_series = True
     panel_provenance: list[dict] = []
 
     # Pre-register shared TFR & erp_image scale_groups across all panels before drawing any panel
@@ -508,7 +527,7 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
 
     def _render(overrides: dict):
         panel_provenance.clear()
-        with plt.rc_context(rc_params(preset)):
+        with plt.rc_context(rc_use):
             fig = plt.figure(figsize=(w_mm * MM, h_mm * MM), dpi=p_cfg["dpi"], layout="constrained")
             eng_kw = dict(overrides)
             if spec.get("title") or spec.get("subtitle"):
@@ -549,7 +568,7 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                         prep_ei,
                         bottom_erp=bool(p.get("bottom_erp", True)),
                         erp_split=p.get("erp_split", "all"),
-                        polarity=p.get("polarity", "positive_up"),
+                        polarity=p.get("polarity", active_style.polarity),
                         show_rt_curve=bool(p.get("show_rt_curve", True)),
                         vmin=sg["vmin"] if sg else None,
                         vmax=sg["vmax"] if sg else None,
@@ -768,7 +787,7 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                     ax = fig.add_subplot(slot)
                     anchor_ax = ax
                     if ptype == "erp_table":
-                        default_polarity = "negative_up" if preset == "legacy" else spec.get("polarity", "positive_up")
+                        default_polarity = "negative_up" if preset == "legacy" else active_style.polarity
                         _draw_erp_table_panel(ax, p, ds_path, reg, default_polarity=default_polarity)
                         if preset in {"brain-editorial", "brain-accessible", "brain-talk"}:
                             quiet_grid(ax, "y")
@@ -958,7 +977,7 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                     anchor_ax.sharey(ref_ax)
                     plt.setp(anchor_ax.get_yticklabels(), visible=False)
                     anchor_ax.set_ylabel("")
-                lbl = p.get("label") or panel_label(idx, preset, case=spec.get("panel_label_case"))
+                lbl = p.get("label") or panel_label(idx, preset, case=active_style.panel_label_case)
                 panel_tag = f"panel_{lbl}"
                 anchor_ax._brainplot_panel_id = panel_tag
                 for fax in getattr(anchor_ax, "_brainplot_facet_axes", []):
@@ -1029,7 +1048,7 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
                     ha=heading["ha"],
                     va="top",
                     fontsize=p_cfg["font_size"],
-                    color="#405368",
+                    color=active_style.muted if use_tone_ov else "#405368",
                 )
             return fig
 
@@ -1037,7 +1056,7 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
     out_dir = _resolve_path(spec.get("out_dir", "brain_plot_out"), base_dir)
     stem = spec.get("name", "figure")
     out_stem = _next_versioned_stem(out_dir, stem)
-    with plt.rc_context(rc_params(preset)):
+    with plt.rc_context(rc_use):
         export_res = export_utils.export_figure(
             fig,
             out_stem,
@@ -1089,14 +1108,14 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
         cap_lines.append("")
         cap_lines.append("## Coordinate Reference Spaces")
         for pidx, cmeta in coord_records:
-            plbl = panels[pidx].get("label") or panel_label(pidx, preset)
+            plbl = panels[pidx].get("label") or panel_label(pidx, preset, case=active_style.panel_label_case)
             cap_lines.append(f"- **Panel {plbl}**: {format_coordinate_space_line(cmeta)}")
     cap_lines.extend(["", "## Panels"])
     prov_by_idx = {
         rec["panel_index"]: rec for rec in panel_provenance if isinstance(rec, dict) and "panel_index" in rec
     }
     for idx, p in enumerate(panels):
-        lbl = p.get("label") or panel_label(idx, preset)
+        lbl = p.get("label") or panel_label(idx, preset, case=active_style.panel_label_case)
         note = p.get("stats_note", "source data attached")
         p_prov = prov_by_idx.get(idx, {})
         if p_prov.get("coordinate_space"):

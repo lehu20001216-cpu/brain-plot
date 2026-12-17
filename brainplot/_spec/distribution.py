@@ -16,7 +16,8 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
-from brainplot._preset_style import rc_params
+from brainplot._preset_style import SERIES_MARKERS, rc_params
+from brainplot._style import resolve_active_style, resolve_style, style_rc_overrides
 
 INK = "#26363C"
 QUIET = "#5B6870"
@@ -110,37 +111,57 @@ def _groups(frame, spec, values):
     return [(g, values[group.eq(g).to_numpy(dtype=bool)]) for g in order]
 
 
-def _axes(ax, grid_axis="y"):
+def _tone_tokens(style):
+    if style is not None and style.tone != "cool":
+        return style.ink, style.muted, style.guide, style.spine
+    return INK, QUIET, RULE, "#687B80"
+
+
+def _palette_for(style):
+    if style is not None and style.colors != resolve_style("brain-paper").colors:
+        return tuple(style.colors) + COLORS
+    return COLORS
+
+
+def _axes(ax, grid_axis="y", style=None):
+    ink_col, quiet_col, rule_col, spine_col = _tone_tokens(style)
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
     for side in ("left", "bottom"):
-        ax.spines[side].set_color("#687B80")
+        ax.spines[side].set_color(spine_col)
         ax.spines[side].set_linewidth(0.65)
     ax.set_axisbelow(True)
-    ax.grid(axis=grid_axis, color=RULE, linewidth=0.55)
-    ax.tick_params(colors=QUIET, labelsize=8, length=3)
+    ax.grid(axis=grid_axis, color=rule_col, linewidth=0.55)
+    ax.tick_params(colors=quiet_col, labelsize=8, length=3)
     for label in (ax.xaxis.label, ax.yaxis.label):
-        label.set_color(INK)
+        label.set_color(ink_col)
         label.set_fontsize(9)
 
 
-def _ecdf(ax, groups, spec):
-    _axes(ax)
+def _ecdf(ax, groups, spec, style=None):
+    _axes(ax, style=style)
+    cols = _palette_for(style)
+    use_acc = bool(style is not None and style.accessible)
     all_values = np.concatenate([values for _, values in groups])
     lo, hi = float(all_values.min()), float(all_values.max())
     pad = (hi - lo) * 0.045 or max(abs(lo) * 0.02, 0.25)
     for idx, (name, values) in enumerate(groups):
         x, multiplicity = np.unique(values, return_counts=True)
         proportion = np.cumsum(multiplicity) / len(values)
-        ax.step(
-            np.r_[lo - pad, x, hi + pad],
-            np.r_[0, proportion, 1],
+        xs = np.r_[lo - pad, x, hi + pad]
+        ys = np.r_[0, proportion, 1]
+        step_kw = dict(
             where="post",
-            color=COLORS[idx],
+            color=cols[idx],
             linestyle=DASHES[idx],
             linewidth=1.8,
             label=f"{name}  (n={len(values)})",
         )
+        if use_acc:
+            step_kw["marker"] = SERIES_MARKERS[idx % len(SERIES_MARKERS)]
+            step_kw["markevery"] = max(1, len(xs) // 8)
+            step_kw["markersize"] = 4.0
+        ax.step(xs, ys, **step_kw)
     ax.set(
         xlim=(lo - pad, hi + pad),
         ylim=(-0.025, 1.025),
@@ -165,8 +186,11 @@ def _pair_diff(before, after):
     return diff
 
 
-def _paired(ax, before, after, spec):
-    _axes(ax, grid_axis="x")
+def _paired(ax, before, after, spec, style=None):
+    _axes(ax, grid_axis="x", style=style)
+    _, quiet_col, _, _ = _tone_tokens(style)
+    cols = _palette_for(style)
+    use_acc = bool(style is not None and style.accessible)
     diff = _pair_diff(before, after)
     avg = float(diff.mean())
     if not np.isfinite(avg):
@@ -174,7 +198,16 @@ def _paired(ax, before, after, spec):
     # Seeded vertical jitter separates repeated differences without imposing slanted stripes.
     steps = np.random.default_rng(411).uniform(-0.12, 0.12, len(diff))
     ordered = np.sort(diff)
-    ax.scatter(ordered, np.ones(len(diff)) + steps, s=22, color=COLORS[0], alpha=0.65, edgecolor="white", linewidth=0.4)
+    ax.scatter(
+        ordered,
+        np.ones(len(diff)) + steps,
+        s=22,
+        marker="s" if use_acc else "o",
+        color=cols[0],
+        alpha=0.65,
+        edgecolor="white",
+        linewidth=0.4,
+    )
     interval = spec.get("author_interval")
     if interval is not None:
         if (
@@ -186,9 +219,9 @@ def _paired(ax, before, after, spec):
             or not interval["label"].strip()
         ):
             raise ValueError("author_interval needs finite low/high around mean and a nonempty label")
-        ax.plot([interval["low"], interval["high"]], [0, 0], color=COLORS[1], solid_capstyle="round", linewidth=1.7)
-    ax.scatter(avg, 0, s=44, marker="D", color=COLORS[1], edgecolor="white", linewidth=0.55, zorder=4)
-    ax.axvline(0, color=QUIET, linestyle="--", linewidth=0.9)
+        ax.plot([interval["low"], interval["high"]], [0, 0], color=cols[1], solid_capstyle="round", linewidth=1.7)
+    ax.scatter(avg, 0, s=44, marker="D", color=cols[1], edgecolor="white", linewidth=0.55, zorder=4)
+    ax.axvline(0, color=quiet_col, linestyle="--", linewidth=0.9)
     ax.set(
         ylim=(-0.4, 1.52),
         yticks=[0, 1],
@@ -203,19 +236,31 @@ def _paired(ax, before, after, spec):
     }
 
 
-def _agreement(ax, before, after, spec):
-    _axes(ax)
+def _agreement(ax, before, after, spec, style=None):
+    _axes(ax, style=style)
+    _, quiet_col, rule_col, _ = _tone_tokens(style)
+    cols = _palette_for(style)
+    use_acc = bool(style is not None and style.accessible)
     diff = _pair_diff(before, after)
     mean = before / 2 + after / 2
     bias, sd = float(diff.mean()), float(diff.std(ddof=1))
     low, high = bias - 1.96 * sd, bias + 1.96 * sd
     if not np.isfinite([bias, low, high]).all():
         raise ValueError("agreement limits overflowed")
-    ax.scatter(mean, diff, s=26, color=COLORS[0], alpha=0.78, linewidth=0.5, edgecolor="white")
-    ax.axhline(0, color=RULE, linewidth=1)
-    ax.axhline(bias, label=f"Bias  {bias:.3g}", color=COLORS[1], linewidth=1.4)
-    ax.axhline(low, label=f"Limits  [{low:.3g}, {high:.3g}]", color=QUIET, linestyle="--", linewidth=0.95)
-    ax.axhline(high, color=QUIET, linestyle="--", linewidth=0.95)
+    ax.scatter(
+        mean,
+        diff,
+        s=26,
+        marker="s" if use_acc else "o",
+        color=cols[0],
+        alpha=0.78,
+        linewidth=0.5,
+        edgecolor="white",
+    )
+    ax.axhline(0, color=rule_col, linewidth=1)
+    ax.axhline(bias, label=f"Bias  {bias:.3g}", color=cols[1], linestyle="-." if use_acc else "-", linewidth=1.4)
+    ax.axhline(low, label=f"Limits  [{low:.3g}, {high:.3g}]", color=quiet_col, linestyle="--", linewidth=0.95)
+    ax.axhline(high, color=quiet_col, linestyle="--", linewidth=0.95)
     ax.set(
         xlabel=spec.get("x_label", "Mean of the two measurements"),
         ylabel=spec.get("y_label", f"{spec['after']} − {spec['before']}"),
@@ -229,8 +274,10 @@ def _agreement(ax, before, after, spec):
     }
 
 
-def _qq(ax, values, spec):
-    _axes(ax)
+def _qq(ax, values, spec, style=None):
+    _axes(ax, style=style)
+    cols = _palette_for(style)
+    use_acc = bool(style is not None and style.accessible)
     if values.size < 4:
         raise ValueError("normal-qq needs at least four observations")
     positions = (np.arange(1, values.size + 1) - 0.5) / values.size
@@ -243,15 +290,27 @@ def _qq(ax, values, spec):
     line = intercept + slope * quantiles[[0, -1]]
     if not np.isfinite(line).all():
         raise ValueError("normal-qq reference line overflowed")
-    ax.plot(quantiles[[0, -1]], line, color=COLORS[1], linewidth=1.05, linestyle="--", label="Quartile reference")
-    ax.scatter(quantiles, y, color=COLORS[0], linewidth=0.5, edgecolor="white", s=27, zorder=4)
+    ax.plot(quantiles[[0, -1]], line, color=cols[1], linewidth=1.05, linestyle="--", label="Quartile reference")
+    ax.scatter(
+        quantiles,
+        y,
+        color=cols[0],
+        marker="^" if use_acc else "o",
+        linewidth=0.5,
+        edgecolor="white",
+        s=27,
+        zorder=4,
+    )
     ax.set(xlabel="Theoretical standard-normal quantile", ylabel=spec.get("y_label", spec["value"]))
     ax.legend(frameon=False, fontsize=8, loc="best")
     return {"n": len(values), "positions": "(rank − 0.5) / n", "reference": "Line through Q1 and Q3; no test"}
 
 
-def _quantile_shift(ax, groups, spec):
-    _axes(ax)
+def _quantile_shift(ax, groups, spec, style=None):
+    _axes(ax, style=style)
+    _, quiet_col, _, _ = _tone_tokens(style)
+    cols = _palette_for(style)
+    use_acc = bool(style is not None and style.accessible)
     if len(groups) != 2 or any(len(values) < 4 for _, values in groups):
         raise ValueError("quantile-shift needs exactly two groups, each with at least four observations")
     default = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
@@ -267,13 +326,14 @@ def _quantile_shift(ax, groups, spec):
     delta = np.quantile(vb, probs) - np.quantile(va, probs)
     if not np.isfinite(delta).all():
         raise ValueError("quantile differences overflowed")
-    ax.axhline(0, color=QUIET, linewidth=0.9, linestyle="--")
+    ax.axhline(0, color=quiet_col, linewidth=0.9, linestyle="--")
     ax.plot(
         probs,
         delta,
-        color=COLORS[0],
+        color=cols[0],
+        linestyle="-." if use_acc else "-",
         linewidth=1.6,
-        marker="o",
+        marker="s" if use_acc else "o",
         markersize=4.5,
         markeredgecolor="white",
         markeredgewidth=0.55,
@@ -295,22 +355,26 @@ def draw_distribution(frame, spec):
         raise ValueError("input table has no data rows")
     if not frame.columns.is_unique:
         raise ValueError("input must not contain duplicate columns")
+    active_style = resolve_active_style(spec.get("preset"))
+    ink_col, quiet_col, _, _ = _tone_tokens(active_style)
     params = rc_params(spec.get("preset", "brain-paper"))
+    if active_style.tone != "cool":
+        params = {**params, **style_rc_overrides(active_style)}
     with mpl.rc_context(params):
         fig, ax = plt.subplots(figsize=(width / 25.4, (width * 0.71) / 25.4), layout="constrained")
         try:
             title = spec.get("title", DEFAULT_TITLES[kind])
-            fig.suptitle(title, x=0.06, ha="left", fontsize=13, fontweight="semibold", color=INK)
+            fig.suptitle(title, x=0.06, ha="left", fontsize=13, fontweight="semibold", color=ink_col)
             if subtitle := spec.get("subtitle"):
-                ax.set_title(subtitle, loc="left", color=QUIET, fontsize=8, pad=9)
+                ax.set_title(subtitle, loc="left", color=quiet_col, fontsize=8, pad=9)
             if kind in {"ecdf", "quantile-shift"}:
                 grouped = _groups(frame, spec, _numeric(frame, spec["value"]))
-                facts = (_ecdf if kind == "ecdf" else _quantile_shift)(ax, grouped, spec)
+                facts = (_ecdf if kind == "ecdf" else _quantile_shift)(ax, grouped, spec, style=active_style)
             elif kind in {"paired-delta", "agreement"}:
                 before, after = (_numeric(frame, spec[c]) for c in ("before", "after"))
-                facts = (_paired if kind == "paired-delta" else _agreement)(ax, before, after, spec)
+                facts = (_paired if kind == "paired-delta" else _agreement)(ax, before, after, spec, style=active_style)
             else:
-                facts = _qq(ax, _numeric(frame, spec["value"]), spec)
+                facts = _qq(ax, _numeric(frame, spec["value"]), spec, style=active_style)
         except Exception:
             plt.close(fig)
             raise

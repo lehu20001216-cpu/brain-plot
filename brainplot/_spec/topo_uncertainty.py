@@ -473,9 +473,11 @@ def _fmt_num(x: float) -> str:
     return f"{x:.2g}".replace("-", "−") if abs(x) < 1 else f"{x:.1f}".replace("-", "−")
 
 
-def _panel_letter(ax, idx: int):
+def _panel_letter(ax, idx: int, *, case: str | None = None):
+    from brainplot._style import format_panel_label
+
     ax.annotate(
-        "abcdefghijklmnopqrstuvwxyz"[idx % 26],
+        format_panel_label(idx, case=case),
         (0.0, 0.96),
         xycoords="axes fraction",
         xytext=(-2, 0),
@@ -487,8 +489,8 @@ def _panel_letter(ax, idx: int):
     )
 
 
-def _draw_mean_map(ax, vec, info, sphere, v, cmap, levels, *, is_legacy=False):
-    im, _ = draw_topomap(
+def _draw_mean_map(ax, vec, info, sphere, v, cmap, levels, *, is_legacy=False, accessible=False):
+    im, cn = draw_topomap(
         vec,
         info,
         axes=ax,
@@ -503,12 +505,14 @@ def _draw_mean_map(ax, vec, info, sphere, v, cmap, levels, *, is_legacy=False):
         legacy=is_legacy,
         mask_params=dict(markeredgewidth=0.3),
     )
+    if accessible and cn is not None and hasattr(cn, "set_linewidth"):
+        cn.set_linewidth(0.55)
     arr = im.get_array()
     peak = float(np.ma.abs(arr).max()) if np.ma.count(arr) else 0.0
     return im, peak
 
 
-def _draw_unc_map(ax, u_vec, info, sphere, u_lim, *, is_legacy=False):
+def _draw_unc_map(ax, u_vec, info, sphere, u_lim, *, is_legacy=False, accessible=False):
     u_lo, u_hi = u_lim
     u_levels = np.linspace(max(0.0, u_lo), u_hi, TOPO["contours"] + 1)
     im, cn = draw_topomap(
@@ -516,7 +520,7 @@ def _draw_unc_map(ax, u_vec, info, sphere, u_lim, *, is_legacy=False):
         info,
         axes=ax,
         show=False,
-        cmap="viridis",
+        cmap="cividis" if accessible else "viridis",
         vlim=(max(0.0, u_lo), u_hi),
         contours=u_levels,
         sensors=False,
@@ -526,6 +530,11 @@ def _draw_unc_map(ax, u_vec, info, sphere, u_lim, *, is_legacy=False):
         legacy=is_legacy,
         mask_params=dict(markeredgewidth=0.3),
     )
+    if accessible and cn is not None:
+        if hasattr(cn, "set_linewidth"):
+            cn.set_linewidth(0.55)
+        if hasattr(cn, "set_linestyle"):
+            cn.set_linestyle("--")
     clamped, clamp_info = guard_nonnegative_field(im.get_array(), context="SE scalp interpolation", clamp=True)
     im.set_data(clamped)
     im.set_clim(max(0.0, u_lo), max(max(0.0, u_lo) + 1e-6, u_hi))
@@ -580,123 +589,142 @@ def draw_topo_uncertainty(
     slide: dict | None = None,
 ) -> tuple[plt.Figure, dict]:
     """Render any of the 6 uncertainty encodings under kind='topo'."""
+    from brainplot._style import resolve_active_style, style_rc_overrides
+
     enc = unc_cfg["encoding"]
     is_legacy = spec.get("style") == "legacy"
+    active_style = None if is_legacy else resolve_active_style(spec.get("style"))
+    rc_ov = style_rc_overrides(active_style) if (active_style is not None and active_style.tone != "cool") else {}
+    use_acc = bool(active_style is not None and active_style.accessible)
+    panel_case = "lower" if is_legacy else active_style.panel_label_case
     cmap = spec.get("cmap", ERP_CMAP)
     W, H = canvas_size_fn(spec)
 
-    if enc == "hops":
-        return _render_hops(
-            spec,
-            comp,
-            panels,
-            lines,
-            subj_topo,
-            unc_cfg,
-            info,
-            sphere,
-            topo_block_fn,
-            map_hspace_fn,
-            W,
-            H,
-            cmap,
-            is_legacy,
-            out_path,
-            slide,
-        )
+    with plt.rc_context(rc_ov):
+        if enc == "hops":
+            return _render_hops(
+                spec,
+                comp,
+                panels,
+                lines,
+                subj_topo,
+                unc_cfg,
+                info,
+                sphere,
+                topo_block_fn,
+                map_hspace_fn,
+                W,
+                H,
+                cmap,
+                is_legacy,
+                out_path,
+                slide,
+                accessible=use_acc,
+                panel_case=panel_case,
+            )
 
-    # Pre-scan sensor bounds
-    v_sensor = max(max(float(np.abs(a).max()) for a in mean_topo.values()), 1e-6)
-    if enc == "bounds":
-        for key in mean_topo:
-            lo_s = mean_topo[key] - unc_topo[key]
-            hi_s = mean_topo[key] + unc_topo[key]
-            v_sensor = max(v_sensor, float(np.abs(lo_s).max()), float(np.abs(hi_s).max()))
-    u_sensor_min = min(float(a.min()) for a in unc_topo.values())
-    u_sensor_max = max(max(float(a.max()) for a in unc_topo.values()), u_sensor_min + 1e-6)
+        # Pre-scan sensor bounds
+        v_sensor = max(max(float(np.abs(a).max()) for a in mean_topo.values()), 1e-6)
+        if enc == "bounds":
+            for key in mean_topo:
+                lo_s = mean_topo[key] - unc_topo[key]
+                hi_s = mean_topo[key] + unc_topo[key]
+                v_sensor = max(v_sensor, float(np.abs(lo_s).max()), float(np.abs(hi_s).max()))
+        u_sensor_min = min(float(a.min()) for a in unc_topo.values())
+        u_sensor_max = max(max(float(a.max()) for a in unc_topo.values()), u_sensor_min + 1e-6)
 
-    if enc == "adjacent":
-        return _render_adjacent(
-            spec,
-            comp,
-            panels,
-            lines,
-            mean_topo,
-            unc_topo,
-            unc_cfg,
-            info,
-            sphere,
-            topo_block_fn,
-            map_hspace_fn,
-            W,
-            H,
-            v_sensor,
-            u_sensor_min,
-            u_sensor_max,
-            cmap,
-            is_legacy,
-        )
-    if enc in ("bivariate_corners", "bivariate_range"):
-        return _render_bivariate(
-            spec,
-            comp,
-            panels,
-            lines,
-            mean_topo,
-            unc_topo,
-            unc_cfg,
-            info,
-            sphere,
-            topo_block_fn,
-            map_hspace_fn,
-            W,
-            H,
-            v_sensor,
-            u_sensor_min,
-            u_sensor_max,
-            is_legacy,
-        )
-    if enc == "marker_size":
-        return _render_marker_size(
-            spec,
-            comp,
-            panels,
-            lines,
-            mean_topo,
-            unc_topo,
-            unc_cfg,
-            info,
-            sphere,
-            topo_block_fn,
-            map_hspace_fn,
-            W,
-            H,
-            v_sensor,
-            u_sensor_min,
-            u_sensor_max,
-            cmap,
-            is_legacy,
-        )
-    if enc == "bounds":
-        return _render_bounds(
-            spec,
-            comp,
-            panels,
-            lines,
-            mean_topo,
-            unc_topo,
-            unc_cfg,
-            info,
-            sphere,
-            topo_block_fn,
-            map_hspace_fn,
-            W,
-            H,
-            v_sensor,
-            cmap,
-            is_legacy,
-        )
-    raise ValueError(f"unsupported uncertainty encoding: {enc!r}")
+        if enc == "adjacent":
+            return _render_adjacent(
+                spec,
+                comp,
+                panels,
+                lines,
+                mean_topo,
+                unc_topo,
+                unc_cfg,
+                info,
+                sphere,
+                topo_block_fn,
+                map_hspace_fn,
+                W,
+                H,
+                v_sensor,
+                u_sensor_min,
+                u_sensor_max,
+                cmap,
+                is_legacy,
+                accessible=use_acc,
+                panel_case=panel_case,
+            )
+        if enc in ("bivariate_corners", "bivariate_range"):
+            return _render_bivariate(
+                spec,
+                comp,
+                panels,
+                lines,
+                mean_topo,
+                unc_topo,
+                unc_cfg,
+                info,
+                sphere,
+                topo_block_fn,
+                map_hspace_fn,
+                W,
+                H,
+                v_sensor,
+                u_sensor_min,
+                u_sensor_max,
+                is_legacy,
+                accessible=use_acc,
+                active_style=active_style,
+                panel_case=panel_case,
+            )
+        if enc == "marker_size":
+            return _render_marker_size(
+                spec,
+                comp,
+                panels,
+                lines,
+                mean_topo,
+                unc_topo,
+                unc_cfg,
+                info,
+                sphere,
+                topo_block_fn,
+                map_hspace_fn,
+                W,
+                H,
+                v_sensor,
+                u_sensor_min,
+                u_sensor_max,
+                cmap,
+                is_legacy,
+                accessible=use_acc,
+                active_style=active_style,
+                panel_case=panel_case,
+            )
+        if enc == "bounds":
+            return _render_bounds(
+                spec,
+                comp,
+                panels,
+                lines,
+                mean_topo,
+                unc_topo,
+                unc_cfg,
+                info,
+                sphere,
+                topo_block_fn,
+                map_hspace_fn,
+                W,
+                H,
+                v_sensor,
+                cmap,
+                is_legacy,
+                accessible=use_acc,
+                panel_case=panel_case,
+            )
+        raise ValueError(f"unsupported uncertainty encoding: {enc!r}")
 
 
 def _setup_topo_figure(W, H, n, label_mm, right_mm, top_mm, bottom_mm):
@@ -802,6 +830,9 @@ def _render_adjacent(
     u_hi_init,
     cmap,
     is_legacy,
+    *,
+    accessible: bool = False,
+    panel_case: str | None = None,
 ):
     n, m = len(panels), len(lines)
     label_mm, top_mm, bottom_mm = 10.0, 16.5, 19.0
@@ -845,10 +876,12 @@ def _render_adjacent(
                 ax_v = fig.add_subplot(pair[0, 0])
                 ax_u = fig.add_subplot(pair[0, 1])
                 if j == 0:
-                    _panel_letter(ax_v, r_i)
-                im_v, pv = _draw_mean_map(ax_v, mean_topo[p, l], info, sphere, v, cmap, levels, is_legacy=is_legacy)
+                    _panel_letter(ax_v, r_i, case=panel_case)
+                im_v, pv = _draw_mean_map(
+                    ax_v, mean_topo[p, l], info, sphere, v, cmap, levels, is_legacy=is_legacy, accessible=accessible
+                )
                 im_u, umin, umax, cinfo = _draw_unc_map(
-                    ax_u, unc_topo[p, l], info, sphere, (u_lo, u_hi), is_legacy=is_legacy
+                    ax_u, unc_topo[p, l], info, sphere, (u_lo, u_hi), is_legacy=is_legacy, accessible=accessible
                 )
                 last_im_v, last_im_u = im_v, im_u
                 peak_v = max(peak_v, pv)
@@ -922,6 +955,10 @@ def _render_bivariate(
     u_lo_init,
     u_hi_init,
     is_legacy,
+    *,
+    accessible: bool = False,
+    active_style=None,
+    panel_case: str | None = None,
 ):
     enc = unc_cfg["encoding"]
     bins = unc_cfg["bins"]
@@ -976,7 +1013,7 @@ def _render_bivariate(
         for j, (l, lab) in enumerate(lines):
             tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
             if j == 0:
-                _panel_letter(tax, r_i)
+                _panel_letter(tax, r_i, case=panel_case)
             # Draw MNE head outline + voltage contours first, then replace scalar image with 2D RGBA image
             im_v, cn_v = draw_topomap(
                 mean_topo[p, l],
@@ -1012,10 +1049,17 @@ def _render_bivariate(
             for img in list(tax.images):
                 img.set_visible(False)
             if cn_u is not None and hasattr(cn_u, "set_edgecolor"):
-                cn_u.set_edgecolor("0.25")
-                cn_u.set_linewidth(0.25)
-                if hasattr(cn_u, "set_linestyle"):
-                    cn_u.set_linestyle("dotted")
+                if accessible:
+                    u_edge = active_style.ink if (active_style is not None and active_style.tone != "cool") else "0.15"
+                    cn_u.set_edgecolor(u_edge)
+                    cn_u.set_linewidth(0.55)
+                    if hasattr(cn_u, "set_linestyle"):
+                        cn_u.set_linestyle("--")
+                else:
+                    cn_u.set_edgecolor("0.25")
+                    cn_u.set_linewidth(0.25)
+                    if hasattr(cn_u, "set_linestyle"):
+                        cn_u.set_linestyle("dotted")
 
             vg = v_grids[p, l]
             ug = u_grids[p, l]
@@ -1045,10 +1089,15 @@ def _render_bivariate(
     lut_rgb = build_bivariate_lut_grid(enc, bins)
     lax.imshow(lut_rgb, origin="lower", extent=[0, bins, 0, bins], aspect="equal", interpolation="nearest")
     # Empirical support masking: diagonal slash '/' on empty bins
+    use_tone = active_style is not None and active_style.tone != "cool"
+    slash_col = active_style.ink if use_tone else "black"
+    spine_col = active_style.spine if use_tone else "0.35"
     for iy in range(bins):
         for ix in range(bins):
             if not support_mask[iy, ix]:
-                lax.plot([ix + 0.12, ix + 0.88], [iy + 0.12, iy + 0.88], color="black", lw=0.75, solid_capstyle="round")
+                lax.plot(
+                    [ix + 0.12, ix + 0.88], [iy + 0.12, iy + 0.88], color=slash_col, lw=0.75, solid_capstyle="round"
+                )
     lax.set_xlim(0, bins)
     lax.set_ylim(0, bins)
     lax.set_xticks([0.5, bins / 2.0, bins - 0.5])
@@ -1061,7 +1110,7 @@ def _render_bivariate(
     for sp in lax.spines.values():
         sp.set_visible(True)
         sp.set_linewidth(0.4)
-        sp.set_color("0.35")
+        sp.set_color(spine_col)
 
     cvd_2d = audit_2d_palette(lut_rgb, support_mask)
     extra = dict(
@@ -1106,8 +1155,13 @@ def _render_marker_size(
     u_hi_init,
     cmap,
     is_legacy,
+    *,
+    accessible: bool = False,
+    active_style=None,
+    panel_case: str | None = None,
 ):
     n, m = len(panels), len(lines)
+    ring_col = active_style.ink if (active_style is not None and active_style.tone != "cool") else "black"
     label_mm, right_mm, top_mm, bottom_mm = 10.0, 5.0, 16.5, 17.0
     avail_h = max(25.0, H - top_mm - bottom_mm)
     avail_w = max(30.0, W - 26.0 - label_mm - right_mm - 15.0)
@@ -1141,7 +1195,7 @@ def _render_marker_size(
             for j, (l, lab) in enumerate(lines):
                 tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
                 if j == 0:
-                    _panel_letter(tax, r_i)
+                    _panel_letter(tax, r_i, case=panel_case)
                 im, pv = _draw_mean_map(
                     ax=tax,
                     vec=mean_topo[p, l],
@@ -1151,6 +1205,7 @@ def _render_marker_size(
                     cmap=cmap,
                     levels=levels,
                     is_legacy=is_legacy,
+                    accessible=accessible,
                 )
                 last_im = im
                 peak_v = max(peak_v, pv)
@@ -1163,7 +1218,7 @@ def _render_marker_size(
                     pos2d[:, 1],
                     s=diams_pt**2,
                     facecolors="none",
-                    edgecolors="black",
+                    edgecolors=ring_col,
                     linewidths=lws,
                     zorder=5,
                 )
@@ -1196,7 +1251,7 @@ def _render_marker_size(
     ref_diams = d_min_pt + np.linspace(0.0, 1.0, 5) * (d_max_pt - d_min_pt)
     ref_lws = 0.7 + 0.8 * np.linspace(0.0, 1.0, 5)
     xs = np.linspace(0.28, 0.88, 5)
-    lax.scatter(xs, np.full(5, 0.5), s=ref_diams**2, facecolors="none", edgecolors="black", linewidths=ref_lws)
+    lax.scatter(xs, np.full(5, 0.5), s=ref_diams**2, facecolors="none", edgecolors=ring_col, linewidths=ref_lws)
     for x0, val in zip(xs, ref_vals):
         lax.text(x0 + 0.025, 0.5, _fmt_num(float(val)), ha="left", va="center", fontsize=5.5)
 
@@ -1234,6 +1289,9 @@ def _render_bounds(
     v_init,
     cmap,
     is_legacy,
+    *,
+    accessible: bool = False,
+    panel_case: str | None = None,
 ):
     n, m = len(panels), len(lines)
     label_mm, right_mm, top_mm, bottom_mm = 10.0, 5.0, 16.5, 7.0
@@ -1278,11 +1336,13 @@ def _render_bounds(
                 ax_lo = fig.add_subplot(tri[1, 0:2])
                 ax_hi = fig.add_subplot(tri[1, 2:4])
                 if j == 0:
+                    from brainplot._style import format_panel_label
+
                     pos_row = gs[r_i, 1].get_position(fig)
                     fig.text(
                         pos_row.x0,
                         pos_row.y1,
-                        "abcdefghijklmnopqrstuvwxyz"[r_i % 26],
+                        format_panel_label(r_i, case=panel_case),
                         fontsize=8,
                         fontweight="bold",
                         va="top",
@@ -1294,7 +1354,9 @@ def _render_bounds(
                     (ax_lo, lo_vec, lbl_lo),
                     (ax_hi, hi_vec, lbl_hi),
                 ):
-                    im, pv = _draw_mean_map(ax_t, vec, info, sphere, v, cmap, levels, is_legacy=is_legacy)
+                    im, pv = _draw_mean_map(
+                        ax_t, vec, info, sphere, v, cmap, levels, is_legacy=is_legacy, accessible=accessible
+                    )
                     last_im = im
                     peak_v = max(peak_v, pv)
                     ax_t.text(0.5, -0.04, tlab, transform=ax_t.transAxes, ha="center", va="top", fontsize=5.5)
@@ -1343,6 +1405,9 @@ def _render_hops(
     is_legacy,
     out_path,
     slide,
+    *,
+    accessible: bool = False,
+    panel_case: str | None = None,
 ):
     # Preserve original deterministic group order from spec/data
     ordered_groups = []
@@ -1414,8 +1479,10 @@ def _render_hops(
             for k_i, b_idx in enumerate(thumb_idx):
                 tax = fig.add_subplot(tgrid[k_i // t_cols, k_i % t_cols])
                 if j == 0 and k_i == 0:
-                    _panel_letter(tax, r_i)
-                im, _ = _draw_mean_map(tax, frames[p, l][b_idx], info, sphere, v, cmap, levels, is_legacy=is_legacy)
+                    _panel_letter(tax, r_i, case=panel_case)
+                im, _ = _draw_mean_map(
+                    tax, frames[p, l][b_idx], info, sphere, v, cmap, levels, is_legacy=is_legacy, accessible=accessible
+                )
                 last_im = im
                 prefix = f"{lab} " if m > 1 else ""
                 tax.text(
@@ -1466,6 +1533,8 @@ def _render_hops(
             slide,
             interp=interp,
             precomputed_grids=precomputed_grids,
+            accessible=accessible,
+            panel_case=panel_case,
         )
 
     extra = dict(
@@ -1510,6 +1579,8 @@ def _write_hops_animations(
     *,
     interp: TopomapGridInterpolator | None = None,
     precomputed_grids: dict | None = None,
+    accessible: bool = False,
+    panel_case: str | None = None,
 ) -> list[Path]:
     from PIL import Image
 
@@ -1533,7 +1604,7 @@ def _write_hops_animations(
         for j, (l, lab) in enumerate(lines):
             tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
             if j == 0:
-                _panel_letter(tax, r_i)
+                _panel_letter(tax, r_i, case=panel_case)
             im, cn = draw_topomap(
                 frames[p, l][0],
                 info,
@@ -1549,6 +1620,8 @@ def _write_hops_animations(
                 legacy=is_legacy,
                 mask_params=dict(markeredgewidth=0.3),
             )
+            if accessible and cn is not None and hasattr(cn, "set_linewidth"):
+                cn.set_linewidth(0.55)
             tax.text(0.5, -0.04, lab, transform=tax.transAxes, ha="center", va="top", fontsize=6)
             last_im = im
             ax_slots.append((tax, im, [cn], p, l))
@@ -1585,7 +1658,7 @@ def _write_hops_animations(
                         grid,
                         levels=levels,
                         colors="k",
-                        linewidths=0.15,
+                        linewidths=0.55 if accessible else 0.15,
                         zorder=im.get_zorder() + 0.5,
                     )
                     clip = im.get_clip_path()

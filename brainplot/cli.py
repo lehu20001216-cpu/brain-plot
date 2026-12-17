@@ -154,6 +154,42 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+_PANEL_LABEL_COMMANDS = {"erp", "plot", "compose", "tfr", "cluster", "topo-uncertainty"}
+_POLARITY_COMMANDS = {"erp", "plot", "compose", "cluster", "erp-image"}
+_PLOTTING_COMMANDS = {"erp"} | set(_SPEC_OPERATIONS)
+
+
+def _warn_inapplicable_style_flags(cmd: str, args: argparse.Namespace) -> None:
+    """Emit concise plain-text warnings to stderr for genuinely inapplicable CLI style flags."""
+    if cmd not in _PLOTTING_COMMANDS:
+        return
+    erp_subcmd = None
+    if cmd == "erp":
+        raw = getattr(args, "args", None) or []
+        if bool(raw) and raw[0] in ("plot", "explore", "windows", "inspect"):
+            erp_subcmd = raw[0]
+        else:
+            erp_subcmd = "plot"
+
+    if getattr(args, "panel_label_case", None) is not None:
+        applicable = cmd in _PANEL_LABEL_COMMANDS and (cmd != "erp" or erp_subcmd == "plot")
+        if not applicable:
+            target = f"erp {erp_subcmd}" if cmd == "erp" and erp_subcmd != "plot" else cmd
+            print(
+                f"WARNING: --panel-label-case applies only to multi-panel figures; ignoring for '{target}'.",
+                file=sys.stderr,
+            )
+
+    if getattr(args, "polarity", None) is not None:
+        applicable = cmd in _POLARITY_COMMANDS and (cmd != "erp" or erp_subcmd in ("plot", "explore"))
+        if not applicable:
+            target = f"erp {erp_subcmd}" if cmd == "erp" and erp_subcmd != "plot" else cmd
+            print(
+                f"WARNING: --polarity applies only to ERP waveform figures; ignoring for '{target}'.",
+                file=sys.stderr,
+            )
+
+
 def _run_brain_plot_script(argv: list[str]) -> int:
     try:
         from ._spec import compose as compose_mod
@@ -221,6 +257,7 @@ def main(argv: list[str] | None = None) -> int:
                 polarity=getattr(args, "polarity", None),
                 accessible=True if getattr(args, "accessible", False) else None,
             )
+            _warn_inapplicable_style_flags(cmd, args)
         except (ModuleNotFoundError, ValueError, BrainPlotError) as exc:
             return _handle_cli_error(exc)
     if cmd == "list-types":

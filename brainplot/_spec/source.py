@@ -30,6 +30,7 @@ pyvista.OFF_SCREEN = True
 import brainplot._spec.erp as ep
 from brainplot import _export as export_utils
 from brainplot import _provenance as provenance
+from brainplot._style import resolve_active_style, style_rc_overrides
 from brainplot._tokens import TOKEN_PRESETS
 
 REQUIRED = {"data", "conditions"}
@@ -204,17 +205,22 @@ def _model_digest(model):
     return digest.hexdigest()
 
 
-@lru_cache(maxsize=1)
-def threshold_cmap():
-    """hot with the lowest LUT entry fully transparent: values <= fmin are hidden, everything above is opaque (SRC4)."""
-    lut = matplotlib.colormaps["hot"](np.linspace(0.0, 1.0, 256))
+@lru_cache(maxsize=8)
+def _threshold_cmap(cmap_name):
+    lut = matplotlib.colormaps[cmap_name](np.linspace(0.0, 1.0, 256))
     lut[0, 3] = 0.0
     return matplotlib.colors.ListedColormap(lut)
 
 
+def threshold_cmap(cmap_name="hot"):
+    """Colormap with the lowest LUT entry fully transparent: values <= fmin are hidden, everything above is opaque (SRC4)."""
+    return _threshold_cmap(cmap_name)
+
+
 class BrainRenderer:
-    def __init__(self, subjects_dir, src):
+    def __init__(self, subjects_dir, src, *, cmap_name="hot"):
         self.subjects_dir = str(subjects_dir)
+        self.cmap_name = cmap_name
         self.vertno = {
             "lh": src[0]["vertno"],
             "rh": src[1]["vertno"],
@@ -275,7 +281,7 @@ class BrainRenderer:
             fmid=fmid,
             fmax=fmax,
             transparent=False,
-            colormap=threshold_cmap(),
+            colormap=threshold_cmap(self.cmap_name),
             colorbar=False,
             vertices=v,
             hemi=hemi,
@@ -665,10 +671,13 @@ def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
                 f"[{times_ms[0]:.0f}, {times_ms[-1]:.0f}] ms"
             )
 
+    is_legacy = spec.get("style") == "legacy"
+    active_style = None if is_legacy else resolve_active_style(spec.get("style"))
+    cmap_name = "cividis" if (active_style is not None and active_style.accessible) else "hot"
     color_limits = {}
     window_images = []
     n_lh = len(src_obj[0]["vertno"])
-    with BrainRenderer(s_dir, src_obj) as renderer:
+    with BrainRenderer(s_dir, src_obj, cmap_name=cmap_name) as renderer:
         for w in windows:
             t_mask = (times_ms >= w["tmin_ms"] - 1e-3) & (times_ms <= w["tmax_ms"] + 1e-3)
             if not np.any(t_mask):
@@ -735,71 +744,75 @@ def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
     window_blocks = [windows[i : i + columns_per_row] for i in range(0, len(windows), columns_per_row)]
     n_block_rows = len(window_blocks)
     H = top_margin_mm + n_block_rows * section_h + (n_block_rows - 1) * block_row_gap_mm + bottom_margin_mm
-    fig = plt.figure(figsize=(W * ep.MM, H * ep.MM))
-    brain_axes = []
+    rc_ov = style_rc_overrides(active_style) if (active_style is not None and active_style.tone != "cool") else {}
+    with plt.rc_context(rc_ov):
+        fig = plt.figure(figsize=(W * ep.MM, H * ep.MM))
+        brain_axes = []
 
-    for row_idx, block in enumerate(window_blocks):
-        block_top = H - top_margin_mm - row_idx * (section_h + block_row_gap_mm)
-        top_y = block_top - header_h_mm
-        for col_idx, w in enumerate(block):
-            w_idx = row_idx * columns_per_row + col_idx
-            px = left_mm + col_idx * (pair_w + block_gap)
-            title = f"{w['name']} ({w['tmin_ms']:g}–{w['tmax_ms']:g} ms)" if fig_type == "windows" else w["name"]
-            fig.text(
-                (px + pair_w / 2.0) / W,
-                (top_y + 6.0) / H,
-                title,
-                ha="center",
-                va="bottom",
-                fontsize=8,
-                fontweight="bold",
-            )
-            fig.text((px + brain_w / 2.0) / W, (top_y + 1.5) / H, "L", ha="center", va="bottom", fontsize=7)
-            fig.text(
-                (px + brain_w + hemi_gap + brain_w / 2.0) / W,
-                (top_y + 1.5) / H,
-                "R",
-                ha="center",
-                va="bottom",
-                fontsize=7,
-            )
+        for row_idx, block in enumerate(window_blocks):
+            block_top = H - top_margin_mm - row_idx * (section_h + block_row_gap_mm)
+            top_y = block_top - header_h_mm
+            for col_idx, w in enumerate(block):
+                w_idx = row_idx * columns_per_row + col_idx
+                px = left_mm + col_idx * (pair_w + block_gap)
+                title = f"{w['name']} ({w['tmin_ms']:g}–{w['tmax_ms']:g} ms)" if fig_type == "windows" else w["name"]
+                fig.text(
+                    (px + pair_w / 2.0) / W,
+                    (top_y + 6.0) / H,
+                    title,
+                    ha="center",
+                    va="bottom",
+                    fontsize=8,
+                    fontweight="bold",
+                )
+                fig.text((px + brain_w / 2.0) / W, (top_y + 1.5) / H, "L", ha="center", va="bottom", fontsize=7)
+                fig.text(
+                    (px + brain_w + hemi_gap + brain_w / 2.0) / W,
+                    (top_y + 1.5) / H,
+                    "R",
+                    ha="center",
+                    va="bottom",
+                    fontsize=7,
+                )
 
-            for c_idx in range(n_cond):
-                cy = top_y - (c_idx + 1) * brain_h - c_idx * row_gap
-                if col_idx == 0:
-                    fig.text(
-                        (left_mm - 2.0) / W,
-                        (cy + brain_h / 2.0) / H,
-                        spec["conditions"][cond_keys[c_idx]],
-                        ha="right",
-                        va="center",
-                        fontsize=8,
-                    )
+                for c_idx in range(n_cond):
+                    cy = top_y - (c_idx + 1) * brain_h - c_idx * row_gap
+                    if col_idx == 0:
+                        fig.text(
+                            (left_mm - 2.0) / W,
+                            (cy + brain_h / 2.0) / H,
+                            spec["conditions"][cond_keys[c_idx]],
+                            ha="right",
+                            va="center",
+                            fontsize=8,
+                        )
 
-                img_lh, img_rh = window_images[w_idx][c_idx]
-                ax_l = fig.add_axes([px / W, cy / H, brain_w / W, brain_h / H])
-                ax_l.imshow(img_lh)
-                ax_l.set_xticks([])
-                ax_l.set_yticks([])
-                ax_l.axis("off")
-                brain_axes.append(ax_l)
-                ax_r = fig.add_axes([(px + brain_w + hemi_gap) / W, cy / H, brain_w / W, brain_h / H])
-                ax_r.imshow(img_rh)
-                ax_r.set_xticks([])
-                ax_r.set_yticks([])
-                ax_r.axis("off")
-                brain_axes.append(ax_r)
+                    img_lh, img_rh = window_images[w_idx][c_idx]
+                    ax_l = fig.add_axes([px / W, cy / H, brain_w / W, brain_h / H])
+                    ax_l.imshow(img_lh)
+                    ax_l.set_xticks([])
+                    ax_l.set_yticks([])
+                    ax_l.axis("off")
+                    brain_axes.append(ax_l)
+                    ax_r = fig.add_axes([(px + brain_w + hemi_gap) / W, cy / H, brain_w / W, brain_h / H])
+                    ax_r.imshow(img_rh)
+                    ax_r.set_xticks([])
+                    ax_r.set_yticks([])
+                    ax_r.axis("off")
+                    brain_axes.append(ax_r)
 
-            lim = color_limits[f"window_{w['name']}"]
-            cbar_y = top_y - rows_h - 7.0
-            cax = fig.add_axes([px / W, cbar_y / H, pair_w / W, 2.0 / H])
-            norm = matplotlib.colors.Normalize(vmin=lim["fmin"], vmax=lim["fmax"])
-            cb = fig.colorbar(matplotlib.cm.ScalarMappable(norm=norm, cmap="hot"), cax=cax, orientation="horizontal")
-            cb.set_ticks([lim["fmin"], lim["fmid"], lim["fmax"]])
-            cb.ax.set_xticklabels([f"{lim['fmin']:.2f}", f"{lim['fmid']:.2f}", f"{lim['fmax']:.2f}"], fontsize=7)
-            cb.ax.tick_params(labelsize=7, length=2, width=0.5, pad=1.5)
-            cb.outline.set_linewidth(0.5)
-            cax.set_title(method, fontsize=7, pad=5)
+                lim = color_limits[f"window_{w['name']}"]
+                cbar_y = top_y - rows_h - 7.0
+                cax = fig.add_axes([px / W, cbar_y / H, pair_w / W, 2.0 / H])
+                norm = matplotlib.colors.Normalize(vmin=lim["fmin"], vmax=lim["fmax"])
+                cb = fig.colorbar(
+                    matplotlib.cm.ScalarMappable(norm=norm, cmap=cmap_name), cax=cax, orientation="horizontal"
+                )
+                cb.set_ticks([lim["fmin"], lim["fmid"], lim["fmax"]])
+                cb.ax.set_xticklabels([f"{lim['fmin']:.2f}", f"{lim['fmid']:.2f}", f"{lim['fmax']:.2f}"], fontsize=7)
+                cb.ax.tick_params(labelsize=7, length=2, width=0.5, pad=1.5)
+                cb.outline.set_linewidth(0.5)
+                cax.set_title(method, fontsize=7, pad=5)
 
     active_files, _ = select_source_files(spec)
     subset = ep.subset_part(
