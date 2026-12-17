@@ -291,6 +291,12 @@ def test_decoding_psd_panel_size_butterfly_colors_and_house_axes_contextvar():
     assert trace_col.upper() != "#0072B2"
     assert gfp_col == _house.MICROSTATE_TRACE
 
+    # Explicit custom palette override on a house preset is respected
+    with theme("brain-paper", palette=("#0066aa", "#ff0000")):
+        custom_trace, custom_gfp = _house.resolve_butterfly_colors()
+        assert custom_trace == "#0066aa"
+        assert custom_gfp == _style.resolve_active_style().ink
+
     # journal_l_axes reads active ContextVar style tokens rather than static _house.STYLE
     with ppt_context(dark=True):
         fig, ax = plt.subplots(figsize=(3.5, 2.2), dpi=100)

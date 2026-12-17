@@ -84,7 +84,7 @@ PANEL_SIZE_MM: dict[str, tuple[float, float]] = {
 
 def resolve_butterfly_colors(style=None) -> tuple[str, str]:
     """Return canonical ``(trace_color, gfp_color)`` avoiding default-blue regression on house presets."""
-    from ._style import DARK_SLIDE_INK, DARK_SLIDE_MUTED, resolve_active_style
+    from ._style import _PRESETS, DARK_SLIDE_INK, DARK_SLIDE_MUTED, resolve_active_style
 
     active = resolve_active_style(style)
     if active.ppt_theme == "dark":
@@ -93,7 +93,8 @@ def resolve_butterfly_colors(style=None) -> tuple[str, str]:
         trace_col = MICROSTATE_TRACE if active.colors == tuple(LANCET) else active.colors[0]
         return trace_col, trace_col
     house = active.name in ("brain-paper", "nature", "cell", "neuroimage", "elife")
-    if house:
+    preset = _PRESETS.get(active.name)
+    if house and (preset is None or active.colors == preset.colors):
         return active.butterfly_color, MICROSTATE_TRACE
     return active.colors[0], active.ink
 
