@@ -1139,3 +1139,78 @@ def test_resolve_active_style_preserves_topomap_sensors_and_topo_grid_respects_a
             plt.close(fig)
     finally:
         set_style("brain-paper")
+
+
+def test_topomap_sensors_propagation_and_worker_do_isolation(tmp_path, monkeypatch):
+    import importlib.util
+
+    import brainplot as bp
+    from brainplot._spec import distribution as dist_mod
+
+    worker_path = Path(bp.__file__).resolve().with_name("_worker.py")
+    spec_loader = importlib.util.spec_from_file_location("_brainplot_worker_topomap_sensors_test", worker_path)
+    assert spec_loader is not None and spec_loader.loader is not None
+    worker_mod = importlib.util.module_from_spec(spec_loader)
+    spec_loader.loader.exec_module(worker_mod)
+    _do = worker_mod._do
+
+    observed: list[tuple[bool | str, bool | str]] = []
+    orig_plot = dist_mod.plot_distribution
+
+    def _spy_plot(spec, **kwargs):
+        observed.append((resolve_style().topomap_sensors, resolve_active_style("brain-paper").topomap_sensors))
+        return orig_plot(spec, **kwargs)
+
+    monkeypatch.setattr(dist_mod, "plot_distribution", _spy_plot)
+
+    dist_csv = _make_distribution_csv(tmp_path)
+    base_spec = {
+        "data": str(dist_csv),
+        "kind": "ecdf",
+        "value": "value",
+        "group": "condition",
+        "title": "Topomap Sensors Worker Isolation",
+    }
+
+    try:
+        set_style("brain-paper", topomap_sensors=True)
+        assert resolve_active_style("brain-paper").topomap_sensors is True
+        assert resolve_active_style("brain-paper", topomap_sensors=False).topomap_sensors is False
+        assert resolve_active_style("legacy").topomap_sensors is False
+
+        set_style("brain-paper")
+        assert resolve_style().topomap_sensors is False
+
+        # Request 1: topomap_sensors=True restored inside _do()'s theme(...) context
+        _do(
+            {
+                "operation": "distribution",
+                "spec": {**base_spec, "out": str(tmp_path / "w_ts_1" / "ecdf")},
+                "style_context": {"topomap_sensors": True},
+            }
+        )
+        assert observed[-1] == (True, True)
+        assert resolve_style().topomap_sensors is False
+
+        # Request 2: empty style_context does not inherit leaked topomap_sensors
+        _do(
+            {
+                "operation": "distribution",
+                "spec": {**base_spec, "out": str(tmp_path / "w_ts_2" / "ecdf")},
+                "style_context": {},
+            }
+        )
+        assert observed[-1] == (False, False)
+        assert resolve_style().topomap_sensors is False
+
+        # Request 3: omitted style_context stays at default False
+        _do(
+            {
+                "operation": "distribution",
+                "spec": {**base_spec, "out": str(tmp_path / "w_ts_3" / "ecdf")},
+            }
+        )
+        assert observed[-1] == (False, False)
+        assert resolve_style().topomap_sensors is False
+    finally:
+        set_style("brain-paper")
