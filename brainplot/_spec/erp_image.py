@@ -22,6 +22,34 @@ from brainplot import _safe_query as safe_query
 from brainplot._spec.standalone import resolve_path, run_standalone_cli, run_standalone_plot
 
 
+def _filter_epochs(epochs, expr: str, *, kind: str, path: Path):
+    """Filter MNE Epochs by event_id key/tag or validated safe_query metadata expression."""
+    if not isinstance(expr, str) or not expr.strip():
+        raise ValueError(f"{path}: {kind} must be a non-empty string")
+    if expr in epochs.event_id:
+        mask = epochs.events[:, 2] == epochs.event_id[expr]
+        if not mask.any():
+            raise ValueError(f"{path}: {kind} {expr!r} leaves 0 trials")
+        return epochs[mask]
+    expr_parts = set(expr.split("/"))
+    if all(expr_parts):
+        matching_codes = [
+            code for key, code in epochs.event_id.items() if "/" in key and expr_parts.issubset(key.split("/"))
+        ]
+        if matching_codes:
+            mask = np.isin(epochs.events[:, 2], matching_codes)
+            if not mask.any():
+                raise ValueError(f"{path}: {kind} {expr!r} leaves 0 trials")
+            return epochs[mask]
+    safe_query.validate_query(expr)
+    if epochs.metadata is None:
+        raise ValueError(f"{path}: {kind} {expr!r} requires epochs.metadata")
+    mask = safe_query.eval_query_mask(epochs.metadata, expr)
+    if not mask.any():
+        raise ValueError(f"{path}: {kind} {expr!r} leaves 0 trials")
+    return epochs[mask.to_numpy(dtype=bool)]
+
+
 def load_erp_image_data(
     path: str | Path,
     channels: list[str] | None = None,
@@ -68,18 +96,9 @@ def load_erp_image_data(
 
         epochs = mne.read_epochs(p, preload=True, verbose="error")
         if condition:
-            epochs = epochs[condition]
+            epochs = _filter_epochs(epochs, condition, kind="condition", path=p)
         if query:
-            if isinstance(query, str) and query in epochs.event_id:
-                epochs = epochs[query]
-            else:
-                safe_query.validate_query(query)
-                if epochs.metadata is None:
-                    raise ValueError(f"{p}: query {query!r} requires epochs.metadata")
-                mask = safe_query.eval_query_mask(epochs.metadata, query)
-                if not mask.any():
-                    raise ValueError(f"{p}: query {query!r} leaves 0 trials")
-                epochs = epochs[mask.to_numpy(dtype=bool)]
+            epochs = _filter_epochs(epochs, query, kind="query", path=p)
         if epochs.metadata is None or active_col not in epochs.metadata.columns:
             raise ValueError(f"{p}: epochs.metadata missing sort/rt column {active_col!r}")
         if channels:
