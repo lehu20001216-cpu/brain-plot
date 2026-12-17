@@ -16,8 +16,18 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from scipy.io import loadmat, whosmat
 
-from .fieldtrip import _field_names, _get_field, _has_field, _mat_str, load_mat_file
+from .fieldtrip import (
+    _field_names,
+    _get_field,
+    _h5_read_string_dataset,
+    _has_field,
+    _is_hdf5_mat,
+    _mat_str,
+    _normalize_matlab_class,
+    load_mat_file,
+)
 from .schema import (
     AnalysisBundle,
     ElectrodeMontage,
@@ -184,6 +194,97 @@ def _resolve_fdt_path(set_path: Path, ref_name: str, fdt_path: str | Path | None
         if sibling.is_file():
             return sibling
     return direct
+
+
+def sniff_eeglab_set(path: str | Path) -> dict[str, Any]:
+    """Lightweight EEGLAB ``.set`` metadata sniffer that avoids reading external ``.fdt`` binaries."""
+    p = Path(path)
+    if not p.is_file():
+        raise FileNotFoundError(f"EEGLAB path does not exist: {p}")
+
+    fdt_ref: str | None = None
+    if _is_hdf5_mat(p):
+        try:
+            import h5py
+        except ImportError as exc:
+            raise ImportError(
+                f"{p} is a MATLAB v7.3 (HDF5) .set file, which requires 'h5py'. Install it with `pip install h5py`."
+            ) from exc
+        with h5py.File(p, "r") as fh:
+            eeg_grp = fh["EEG"] if ("EEG" in fh and isinstance(fh["EEG"], h5py.Group)) else fh
+            keys = {k for k in eeg_grp.keys() if not k.startswith("#")}
+            required = {"nbchan", "pnts", "srate"}
+            missing = required - keys
+            if missing:
+                raise IngestionValidationError(
+                    f"{p}: EEGLAB .set file is missing required field(s): {sorted(missing)}."
+                )
+            nbchan = _scalar_int(np.asarray(eeg_grp["nbchan"][()]), "nbchan", p)
+            pnts = _scalar_int(np.asarray(eeg_grp["pnts"][()]), "pnts", p)
+            trials = _scalar_int(np.asarray(eeg_grp["trials"][()]), "trials", p) if "trials" in keys else 1
+            sfreq = validate_sfreq(_scalar_float(np.asarray(eeg_grp["srate"][()]), "srate", p), p)
+            if "data" in keys:
+                ds = eeg_grp["data"]
+                if isinstance(ds, h5py.Dataset) and (
+                    _normalize_matlab_class(ds.attrs.get("MATLAB_class")) == "char" or ds.dtype.kind in ("S", "U", "O")
+                ):
+                    fdt_ref = _h5_read_string_dataset(ds)
+    else:
+        eeg: Any = None
+        try:
+            entries = whosmat(p)
+        except Exception:
+            entries = []
+        var_map = {name: mclass for name, _, mclass in entries if not name.startswith("__")}
+        if var_map and "EEG" not in var_map:
+            # Flat `-struct` `.set` file (native EEGLAB save format): load only metadata variables
+            required = {"nbchan", "pnts", "srate"}
+            missing = required - set(var_map)
+            if missing:
+                raise IngestionValidationError(
+                    f"{p}: EEGLAB .set file is missing required field(s): {sorted(missing)}."
+                )
+            vars_to_load = [k for k in ("nbchan", "pnts", "trials", "srate") if k in var_map]
+            if var_map.get("data") == "char":
+                vars_to_load.append("data")
+            eeg = loadmat(p, variable_names=vars_to_load, squeeze_me=True, struct_as_record=False)
+        else:
+            mat = load_mat_file(p)
+            eeg = mat["EEG"] if "EEG" in mat and _field_names(mat["EEG"]) else mat
+            fields = _field_names(eeg)
+            required = {"nbchan", "pnts", "srate"}
+            missing = required - fields
+            if missing:
+                raise IngestionValidationError(
+                    f"{p}: EEGLAB .set file is missing required field(s): {sorted(missing)}."
+                )
+
+        nbchan = _scalar_int(_get_field(eeg, "nbchan"), "nbchan", p)
+        pnts = _scalar_int(_get_field(eeg, "pnts"), "pnts", p)
+        trials = _scalar_int(_get_field(eeg, "trials", 1), "trials", p) if _has_field(eeg, "trials") else 1
+        sfreq = validate_sfreq(_scalar_float(_get_field(eeg, "srate"), "srate", p), p)
+        if _has_field(eeg, "data"):
+            raw_data = _get_field(eeg, "data")
+            if isinstance(raw_data, (str, bytes)) or (
+                isinstance(raw_data, np.ndarray) and raw_data.dtype.kind in ("U", "S")
+            ):
+                fdt_ref = _mat_str(raw_data)
+
+    companions: list[str] = []
+    if fdt_ref:
+        resolved_fdt = _resolve_fdt_path(p, fdt_ref, None)
+        if resolved_fdt.is_file():
+            companions.append(str(resolved_fdt))
+
+    return {
+        "software": "eeglab",
+        "artifact_type": "epochs" if trials > 1 else "waveforms",
+        "n_channels": nbchan,
+        "n_times": pnts,
+        "trials": trials,
+        "sfreq": sfreq,
+        "companion_files": companions,
+    }
 
 
 def _read_set(

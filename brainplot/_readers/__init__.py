@@ -2,7 +2,7 @@
 
 from .besa import read_avr, read_besa, read_besa_cluster_project, read_elp, read_mul, read_tfc
 from .cartool import read_cartool, read_els, read_ep, read_eph, read_seg, read_xyz
-from .eeglab import read_eeglab
+from .eeglab import read_eeglab, sniff_eeglab_set
 from .fieldtrip import read_fieldtrip, sniff_fieldtrip_mat
 from .schema import (
     AnalysisBundle,
@@ -38,5 +38,6 @@ __all__ = [
     "read_seg",
     "read_tfc",
     "read_xyz",
+    "sniff_eeglab_set",
     "sniff_fieldtrip_mat",
 ]
