@@ -1134,6 +1134,9 @@ def load_info_only(data_path):
 
 
 def framed_compare_map(fig, W, H, x, y, s, vec, info, sphere, vmax, colour, sub, cmap, ls="-", lw=0.6, sub_colour=SOFT):
+    from brainplot._render.topomap import _validate_topomap_min_channels
+
+    _validate_topomap_min_channels(vec, info)
     ax = mm_axes(fig, W, H, x, y, s, s)
     im, cn = mne.viz.plot_topomap(
         vec,

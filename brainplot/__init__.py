@@ -55,6 +55,7 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset(
         "erp",
         "ingest",
         "microstate",
+        "mosaic",
         "plugins",
         "ppt",
         "source",
@@ -108,6 +109,7 @@ __all__ = [
     "find_windows",
     "inspect",
     "compose",
+    "mosaic",
     # Display, errors, styling & utilities
     "Display",
     "BrainPlotError",

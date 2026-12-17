@@ -2,12 +2,184 @@
 
 from __future__ import annotations
 
+import datetime
+import io
 import json
+import math
 from pathlib import Path
 import numpy as np
 import pandas as pd
 
 from brainplot._safe_query import filter_dataframe
+
+_STREAM_EXACT_ROW_LIMIT_BYTES = 32 * 1024 * 1024
+_JSON_FULL_READ_LIMIT_BYTES = 8 * 1024 * 1024
+
+
+def _sniff_txt_delimiter(path: Path) -> str | None:
+    """Return a delimiter for a delimited text table, or None if not clearly tabular."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            first_line = ""
+            for _ in range(10):
+                ln = fh.readline(65536)
+                if not ln:
+                    break
+                if ln.strip():
+                    first_line = ln.strip()
+                    break
+    except OSError:
+        return None
+    if not first_line:
+        return None
+    for sep in ("\t", ",", ";"):
+        if sep in first_line and len(first_line.split(sep)) >= 2:
+            return sep
+    return None
+
+
+def _count_text_rows_bounded(
+    path: Path,
+    *,
+    has_header: bool = True,
+    exact_limit_bytes: int = _STREAM_EXACT_ROW_LIMIT_BYTES,
+    chunk_bytes: int = 1 << 20,
+) -> tuple[int, bool, str]:
+    """Count or estimate data rows in a text table using O(1) bounded memory."""
+    file_size = int(path.stat().st_size)
+    if file_size <= 0:
+        return 0, False, "exact"
+
+    if file_size <= exact_limit_bytes:
+        n_newlines = 0
+        last_byte = b"\n"
+        with open(path, "rb") as fh:
+            while True:
+                chunk = fh.read(chunk_bytes)
+                if not chunk:
+                    break
+                n_newlines += chunk.count(b"\n")
+                last_byte = chunk[-1:]
+        total_lines = n_newlines + (0 if last_byte == b"\n" else 1)
+        data_rows = max(0, total_lines - (1 if has_header else 0))
+        return int(data_rows), False, "exact"
+
+    with open(path, "rb") as fh:
+        head = fh.read(chunk_bytes)
+    first_nl = head.find(b"\n")
+    if first_nl < 0:
+        return 0, True, "estimated_from_sample"
+    header_bytes = first_nl + 1 if has_header else 0
+    body = head[header_bytes:]
+    last_nl = body.rfind(b"\n")
+    if last_nl <= 0:
+        return 1, True, "estimated_from_sample"
+    sample_span = body[: last_nl + 1]
+    sample_lines = sample_span.count(b"\n")
+    if sample_lines <= 0:
+        return 1, True, "estimated_from_sample"
+    avg_bytes_per_row = len(sample_span) / float(sample_lines)
+    est_rows = max(1, int(round((file_size - header_bytes) / avg_bytes_per_row)))
+    return est_rows, True, "estimated_from_sample"
+
+
+def _json_safe_value(v):
+    """Recursively normalize Python/NumPy/Pandas values into JSON-serializable primitives."""
+    if v is None:
+        return None
+    if isinstance(v, dict):
+        return {str(k): _json_safe_value(val) for k, val in v.items()}
+    if isinstance(v, (list, tuple, set, frozenset)):
+        return [_json_safe_value(item) for item in v]
+    if isinstance(v, np.ndarray):
+        if v.ndim == 0:
+            return _json_safe_value(v.item())
+        return [_json_safe_value(item) for item in v.tolist()]
+    if isinstance(v, (bool, np.bool_)):
+        return bool(v)
+    if isinstance(v, float):
+        return None if not math.isfinite(v) else v
+    if isinstance(v, (int, str)):
+        return v
+    if isinstance(v, (bytes, bytearray)):
+        return v.decode("utf-8", errors="replace")
+    if isinstance(v, np.floating):
+        val = float(v)
+        return None if not math.isfinite(val) else val
+    if isinstance(v, np.integer):
+        return int(v)
+    if isinstance(v, (np.datetime64, np.timedelta64)):
+        return None if pd.isna(v) else str(v)
+    if isinstance(v, np.generic):
+        item = v.item()
+        return str(item) if isinstance(item, complex) else _json_safe_value(item)
+    if isinstance(v, (pd.Timestamp, datetime.datetime, datetime.date, datetime.time)):
+        try:
+            if pd.isna(v):
+                return None
+        except (TypeError, ValueError):
+            pass
+        return v.isoformat()
+    if isinstance(v, (pd.Timedelta, datetime.timedelta)):
+        try:
+            if pd.isna(v):
+                return None
+        except (TypeError, ValueError):
+            pass
+        return str(v)
+    try:
+        na = pd.isna(v)
+        if isinstance(na, (bool, np.bool_)) and bool(na):
+            return None
+    except (TypeError, ValueError):
+        pass
+    return str(v)
+
+
+def _df_preview_records(df: pd.DataFrame, max_rows: int = 5) -> list[dict]:
+    """Return up to *max_rows* JSON-safe preview records from a sampled DataFrame."""
+    records: list[dict] = []
+    for row in df.head(max_rows).to_dict(orient="records"):
+        records.append({str(k): _json_safe_value(v) for k, v in row.items()})
+    return records
+
+
+def _read_bounded_json_table(path: Path, *, nrows: int, max_bytes: int = 512 * 1024) -> pd.DataFrame:
+    """Read up to *nrows* rows from a large JSON/NDJSON file without loading the entire file."""
+    with open(path, "rb") as fh:
+        head = fh.read(max_bytes).decode("utf-8", errors="replace")
+    stripped = head.lstrip()
+    if stripped.startswith("{"):
+        lines = [ln for ln in stripped.splitlines() if ln.strip()][:nrows]
+        parsed = []
+        for ln in lines:
+            try:
+                obj = json.loads(ln)
+            except Exception:
+                break
+            if isinstance(obj, dict):
+                parsed.append(obj)
+        if parsed:
+            return pd.DataFrame(parsed)
+    if stripped.startswith("["):
+        dec = json.JSONDecoder()
+        pos = 1
+        items: list = []
+        n = len(stripped)
+        while pos < n and len(items) < nrows:
+            while pos < n and stripped[pos] in " \t\r\n,":
+                pos += 1
+            if pos >= n or stripped[pos] == "]":
+                break
+            try:
+                obj, next_pos = dec.raw_decode(stripped, pos)
+            except Exception:
+                break
+            items.append(obj)
+            pos = next_pos
+        if items:
+            return pd.DataFrame(items)
+    return pd.read_json(io.StringIO(head))
 
 
 def _match_registered_plugins(data_or_fields, *, data_format: str | None = None) -> list[str]:
@@ -61,8 +233,11 @@ def inspect_path(target: str | Path) -> dict:
                     "brainplot.compose (brain_slice/brain_glass/brain_surface)",
                 ],
             }
-        if suf in (".csv", ".tsv", ".xlsx", ".xls", ".parquet", ".json", ".sav"):
-            if suf == ".json":
+        if suf in (".csv", ".tsv", ".txt", ".xlsx", ".xls", ".parquet", ".json", ".sav"):
+            file_size_bytes = int(p.stat().st_size)
+            if suf == ".txt" and _sniff_txt_delimiter(p) is None:
+                return {"path": str(p), "detected_kind": "unknown", "recommended_modules": []}
+            if suf == ".json" and file_size_bytes <= _JSON_FULL_READ_LIMIT_BYTES:
                 try:
                     raw_obj = json.loads(p.read_text(encoding="utf-8"))
                 except Exception:
@@ -74,6 +249,7 @@ def inspect_path(target: str | Path) -> dict:
                             "path": str(p),
                             "detected_kind": "json_object",
                             "keys": list(raw_obj.keys()),
+                            "file_size_bytes": file_size_bytes,
                             "matched_plugins": matched_obj,
                             "recommended_modules": _append_plugin_recommendations(["brainplot.compose"], matched_obj),
                         }
@@ -99,11 +275,39 @@ def inspect_path(target: str | Path) -> dict:
                 mods = ["brainplot.stats", "brainplot.behavior", "brainplot.compose (grammar/stats_*)"]
             schema = infer_table_schema(df, source=p)
             matched = _match_registered_plugins(cols, data_format=suf)
+            if suf in (".csv", ".tsv", ".txt"):
+                n_rows, row_count_estimated, row_count_method = _count_text_rows_bounded(p)
+            elif suf == ".parquet":
+                n_rows = len(df)
+                row_count_estimated = len(df) >= 200
+                row_count_method = "sampled_bound" if row_count_estimated else "exact"
+                try:
+                    import pyarrow.parquet as pq
+
+                    n_rows = int(pq.ParquetFile(p).metadata.num_rows)
+                    row_count_estimated = False
+                    row_count_method = "exact"
+                except Exception:
+                    pass
+            elif suf == ".json":
+                n_rows = len(df)
+                row_count_estimated = file_size_bytes > _JSON_FULL_READ_LIMIT_BYTES or len(df) >= 200
+                row_count_method = "sampled_bound" if row_count_estimated else "exact"
+            else:
+                n_rows = len(df)
+                row_count_estimated = len(df) >= 200
+                row_count_method = "sampled_bound" if row_count_estimated else "exact"
             return {
                 "path": str(p),
                 "detected_kind": kind,
                 "columns": cols,
                 "n_rows_sampled": len(df),
+                "n_rows": n_rows,
+                "row_count_estimated": row_count_estimated,
+                "row_count_method": row_count_method,
+                "shape": [n_rows, len(cols)],
+                "file_size_bytes": file_size_bytes,
+                "preview": _df_preview_records(df, max_rows=5),
                 "schema": schema,
                 "matched_plugins": matched,
                 "recommended_modules": _append_plugin_recommendations(mods, matched),
@@ -369,16 +573,35 @@ def load_stats_table(path: str | Path, sheet: str | int | None = 0, nrows: int |
     if suf in (".csv", ".tsv"):
         sep = "\t" if suf == ".tsv" else ","
         df = pd.read_csv(p, sep=sep, nrows=nrows)
+    elif suf == ".txt":
+        sep = _sniff_txt_delimiter(p)
+        if sep is None:
+            raise ValueError(f"{p}: could not detect a tabular delimiter for .txt file")
+        df = pd.read_csv(p, sep=sep, nrows=nrows)
     elif suf in (".xlsx", ".xls"):
         df = pd.read_excel(p, sheet_name=0 if sheet is None else sheet, nrows=nrows)
     elif suf == ".parquet":
-        df = pd.read_parquet(p)
+        df = None
         if nrows is not None:
-            df = df.head(nrows)
+            try:
+                import pyarrow.parquet as pq
+
+                pf = pq.ParquetFile(p)
+                batch = next(pf.iter_batches(batch_size=int(nrows)), None)
+                df = batch.to_pandas().head(int(nrows)) if batch is not None else pd.DataFrame()
+            except Exception:
+                df = None
+        if df is None:
+            df = pd.read_parquet(p)
+            if nrows is not None:
+                df = df.head(nrows)
     elif suf == ".json":
-        df = pd.read_json(p)
-        if nrows is not None:
-            df = df.head(nrows)
+        if nrows is not None and int(p.stat().st_size) > _JSON_FULL_READ_LIMIT_BYTES:
+            df = _read_bounded_json_table(p, nrows=int(nrows))
+        else:
+            df = pd.read_json(p)
+            if nrows is not None:
+                df = df.head(nrows)
     elif suf == ".sav":
         try:
             import pyreadstat

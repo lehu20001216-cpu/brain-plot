@@ -96,6 +96,9 @@ class TopomapGridInterpolator:
 
     def evaluate(self, vec) -> tuple[np.ma.MaskedArray, tuple[float, float, float, float], np.ndarray, np.ndarray]:
         """Return (masked_grid, extent, Xi, Yi) matching mne.viz.plot_topomap without allocating a Figure."""
+        from ._render.topomap import _validate_topomap_min_channels
+
+        _validate_topomap_min_channels(vec, self.info)
         if not self._fallback and self._interp is not None:
             data = np.asarray(vec, dtype=float)
             Zi = self._interp.set_values(data)()
@@ -499,6 +502,9 @@ def topomap(
     from matplotlib.patches import FancyBboxPatch, Rectangle
     from mne.viz import plot_topomap
 
+    from ._render.topomap import _validate_topomap_min_channels
+
+    _validate_topomap_min_channels(vec, info)
     im, cn = plot_topomap(
         vec,
         info,

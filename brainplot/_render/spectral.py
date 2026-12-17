@@ -425,7 +425,20 @@ def plot_cluster_raster(
     palette = palette.with_extremes(bad="white")
     artist = draw_cluster_raster(ax, mat, sig, display, times, palette, low, high, legacy=is_legacy)
     ytick_size = 5.0 if is_legacy else max(5.5, active.tick_size)
-    ax.set_yticks(np.arange(len(channels)), labels=channels, fontsize=ytick_size)
+    n_ch = len(channels)
+    if not is_legacy and n_ch > 20:
+        fig_h_in = float(ax.figure.get_figheight())
+        ax_h_pt = max(24.0, float(ax.get_position().height) * fig_h_in * 72.0)
+        min_pitch_pt = max(ytick_size * 1.85, 10.5)
+        max_ticks = max(2, int(ax_h_pt // min_pitch_pt))
+        if n_ch > max_ticks:
+            step = int(np.ceil(n_ch / max_ticks))
+            tick_idx = np.arange(0, n_ch, step)
+            ax.set_yticks(tick_idx, labels=[channels[i] for i in tick_idx], fontsize=ytick_size)
+        else:
+            ax.set_yticks(np.arange(n_ch), labels=channels, fontsize=ytick_size)
+    else:
+        ax.set_yticks(np.arange(n_ch), labels=channels, fontsize=ytick_size)
     time_axis(ax, times, time_unit, mode="cluster", legacy=is_legacy, style=active)
     ax.set_ylabel("Channel", fontproperties=house_font(active.font_size, legacy=is_legacy), color=active.ink)
     if cax is not None:

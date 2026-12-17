@@ -18,6 +18,7 @@ Polymorphic entrypoint & shared verbs
 .. autofunction:: brainplot.find_windows
 .. autofunction:: brainplot.inspect
 .. autofunction:: brainplot.compose
+.. autofunction:: brainplot.mosaic.mosaic
 
 Display handle, styling & export
 --------------------------------

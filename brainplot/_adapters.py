@@ -53,6 +53,27 @@ def _is_scientific_object(obj: Any) -> bool:
     return False
 
 
+_LIST_SPEC_KEYS = frozenset(
+    {
+        "panels",
+        "components",
+        "templates",
+        "formats",
+        "conditions",
+        "xlim_ms",
+        "window_ms",
+        "layers",
+    }
+)
+
+
+def _is_scalar_sequence(val: Any) -> bool:
+    """Return True if *val* is a non-empty list/tuple of scalar (non-container) values."""
+    if not isinstance(val, (list, tuple)) or len(val) == 0:
+        return False
+    return not any(isinstance(item, (Mapping, list, tuple, set)) for item in val)
+
+
 def is_spec_input(obj: Any) -> bool:
     """Classify whether *obj* is a declarative JSON/spec input or direct scientific Python data.
 
@@ -62,6 +83,9 @@ def is_spec_input(obj: Any) -> bool:
       to declarative spec mode so all existing error contracts remain 100% intact.
     - A ``Mapping`` whose values include MNE objects, NumPy arrays, pandas objects, or
       non-empty lists of MNE objects / NumPy arrays dispatches to direct in-process mode.
+    - A ``Mapping`` whose values are all non-empty 1-D scalar sequences (e.g. a columnar
+      table dict ``{"kind": ["A", "B"], "rt_ms": [300, 400]}``) dispatches to direct mode
+      unless it contains list-valued declarative spec keys (e.g. ``"panels"``, ``"conditions"``).
     - A ``Mapping`` containing declarative spec keys (e.g. ``"data"``, ``"kind"``,
       ``"out"``, ``"panels"``, ``"conditions"``) with JSON-compatible values dispatches
       to declarative spec mode.
@@ -81,6 +105,8 @@ def is_spec_input(obj: Any) -> bool:
                 return False
             if isinstance(val, (list, tuple)) and val and all(_is_scientific_object(item) for item in val):
                 return False
+        if all(_is_scalar_sequence(v) for v in obj.values()) and not any(k in _LIST_SPEC_KEYS for k in obj.keys()):
+            return False
         if any(k in _SPEC_KEYS for k in obj.keys()):
             return True
         # Dict of condition/column -> non-empty sequence (e.g. {"A": [1, 2], "label": ["N2", "P3"]})

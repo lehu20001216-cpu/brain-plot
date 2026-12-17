@@ -19,9 +19,45 @@ from .waveform import _array_channels, _pick_instance
 from .._slide_helpers import STATE_COLOURS as STATE_COLOURS
 
 
-def draw_butterfly(ax, x, amplitude, **kwargs):
-    """Render channel traces from channel × time values, with caller styling."""
-    return ax.plot(x, np.asarray(amplitude).T, **kwargs)
+def draw_butterfly(ax, x, amplitude, *, use_collection=None, **kwargs):
+    """Render channel traces from channel × time values, with caller styling.
+
+    For high-density montages (e.g., 16+ channels via ``plot_butterfly`` or >32
+    channels directly), renders background traces as a single
+    :class:`matplotlib.collections.LineCollection` (auto-rasterizing very dense
+    trace clouds in vector exports while keeping axes, GFP, and text vector).
+    """
+    arr = np.asarray(amplitude, dtype=float)
+    x_arr = np.asarray(x, dtype=float)
+    n_ch = arr.shape[0] if arr.ndim == 2 else 1
+    n_t = arr.shape[-1] if arr.ndim >= 1 else 0
+    has_marker = kwargs.get("marker") not in (None, "", "None", "none")
+    should_collect = (not has_marker) and (
+        bool(use_collection) if use_collection is not None else (arr.ndim == 2 and n_ch > 32)
+    )
+    if should_collect and arr.ndim == 2 and n_ch > 0 and n_t > 0:
+        from matplotlib.collections import LineCollection
+
+        lc_kw = dict(kwargs)
+        color = lc_kw.pop("color", lc_kw.pop("c", None))
+        lw = lc_kw.pop("lw", lc_kw.pop("linewidth", None))
+        ls = lc_kw.pop("ls", lc_kw.pop("linestyle", None))
+        if color is not None and "colors" not in lc_kw:
+            lc_kw["colors"] = color
+        if lw is not None and "linewidths" not in lc_kw:
+            lc_kw["linewidths"] = lw
+        if ls is not None and "linestyles" not in lc_kw:
+            lc_kw["linestyles"] = ls
+        if "rasterized" not in lc_kw and n_ch * n_t >= 16_000:
+            lc_kw["rasterized"] = True
+        segs = np.empty((n_ch, n_t, 2), dtype=float)
+        segs[:, :, 0] = x_arr
+        segs[:, :, 1] = arr
+        lc = LineCollection(segs, **lc_kw)
+        ax.add_collection(lc, autolim=True)
+        ax.autoscale_view()
+        return lc
+    return ax.plot(x_arr, arr.T, **kwargs)
 
 
 def draw_gfp(ax, x, gfp, **kwargs):
@@ -138,6 +174,7 @@ def plot_butterfly(
             ax,
             t,
             amplitude,
+            use_collection=(amplitude.shape[0] >= 16),
             color=trace_col,
             alpha=BUTTERFLY_TRACE["alpha"],
             lw=BUTTERFLY_TRACE["lw"] if house else active.linewidth * 0.5,

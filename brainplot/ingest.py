@@ -129,7 +129,10 @@ def _delegate_legacy_inspect(p: Path) -> InspectionReport:
         "source_stc",
     ):
         software = "mne"
-    elif suf in (".csv", ".tsv", ".xlsx", ".xls", ".parquet", ".json", ".sav") or "table" in kind:
+    elif (
+        suf in (".csv", ".tsv", ".txt", ".xlsx", ".xls", ".parquet", ".json", ".sav")
+        and (suf != ".txt" or kind != "unknown")
+    ) or "table" in kind:
         software = "tabular"
     else:
         software = "unknown"
@@ -197,7 +200,8 @@ def _inspect_single_file(p: Path) -> InspectionReport:
             import struct
 
             artifact = "waveforms"
-            raw_hdr = p.read_bytes()[:34]
+            with open(p, "rb") as fh:
+                raw_hdr = fh.read(34)
             if len(raw_hdr) >= 20 and raw_hdr[:4] == b"SE01":
                 _, n_ch_v, _, n_tf_v, sfreq_v = struct.unpack_from("<4siiif", raw_hdr, 0)
                 n_ch, n_t, sfreq = int(n_ch_v), int(n_tf_v), float(sfreq_v)

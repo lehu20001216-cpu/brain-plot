@@ -33,10 +33,25 @@ def _style_topomap_contours(cn) -> None:
         pass
 
 
+def _validate_topomap_min_channels(values, pos=None) -> None:
+    """Reject < 2 channels before calling mne.viz.plot_topomap (which leaks IndexError)."""
+    vals_arr = np.atleast_1d(np.asarray(values, dtype=float))
+    if vals_arr.size < 2:
+        ch_desc = (
+            list(pos["ch_names"]) if pos is not None and hasattr(pos, "__getitem__") and "ch_names" in pos else None
+        )
+        suffix = f" ({ch_desc})" if ch_desc else ""
+        raise ValueError(
+            f"Scalp topomap interpolation requires at least 2 channels with sensor positions "
+            f"(got {vals_arr.size}{suffix}). Use bp.erp.plot(...) for single-channel data or supply >= 2 channels."
+        )
+
+
 def draw_topomap(values, pos, *, axes, show=False, legacy=False, **kwargs):
     """Draw a prepared map using MNE; callers supply the axis and render settings."""
     from mne.viz import plot_topomap
 
+    _validate_topomap_min_channels(values, pos)
     im, cn = plot_topomap(values, pos, axes=axes, show=show, **kwargs)
     axes._brainplot_is_topomap = True
     if not legacy:
@@ -120,6 +135,12 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_ch
         raise ValueError("Do not supply info alongside an Evoked; use its own info.")
     info = data.info if is_evoked else info
     picked, idx, kind = _picked_info(info, picks, ch_type)
+    if len(picked["ch_names"]) < 2:
+        raise ValueError(
+            f"Scalp topomap interpolation requires at least 2 channels with sensor positions "
+            f"(got {len(picked['ch_names'])}: {list(picked['ch_names'])}). "
+            "Use bp.erp.plot(...) for single-channel data or supply >= 2 channels."
+        )
     n_channels = len(info["ch_names"])
     if is_evoked and kind in {"eeg", "ecog", "seeg", "dbs"}:
         require_voltage(picked)
