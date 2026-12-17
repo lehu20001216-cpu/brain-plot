@@ -576,8 +576,11 @@ def test_source_plotter_honors_active_tone_and_accessible_context():
     fake_pv = types.SimpleNamespace(OFF_SCREEN=True)
     with patch.dict(sys.modules, {"pyvista": fake_pv}):
         source_mod = importlib.import_module("brainplot._spec.source")
-        cmap_default = source_mod.threshold_cmap(cmap_name="hot")
+        cmap_default = source_mod.threshold_cmap()
+        assert cmap_default is source_mod.threshold_cmap("hot")
+        assert cmap_default is source_mod.threshold_cmap(cmap_name="hot")
         cmap_acc = source_mod.threshold_cmap(cmap_name="cividis")
+        assert cmap_acc is source_mod.threshold_cmap("cividis")
         assert not np.allclose(cmap_default(0.6), cmap_acc(0.6))
 
         try:

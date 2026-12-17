@@ -206,11 +206,15 @@ def _model_digest(model):
 
 
 @lru_cache(maxsize=8)
-def threshold_cmap(cmap_name="hot"):
-    """Colormap with the lowest LUT entry fully transparent: values <= fmin are hidden, everything above is opaque (SRC4)."""
+def _threshold_cmap(cmap_name):
     lut = matplotlib.colormaps[cmap_name](np.linspace(0.0, 1.0, 256))
     lut[0, 3] = 0.0
     return matplotlib.colors.ListedColormap(lut)
+
+
+def threshold_cmap(cmap_name="hot"):
+    """Colormap with the lowest LUT entry fully transparent: values <= fmin are hidden, everything above is opaque (SRC4)."""
+    return _threshold_cmap(cmap_name)
 
 
 class BrainRenderer:
