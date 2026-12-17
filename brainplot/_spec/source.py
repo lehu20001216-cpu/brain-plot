@@ -703,7 +703,7 @@ def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
     window_blocks = [windows[i : i + columns_per_row] for i in range(0, len(windows), columns_per_row)]
     n_block_rows = len(window_blocks)
     H = top_margin_mm + n_block_rows * section_h + (n_block_rows - 1) * block_row_gap_mm + bottom_margin_mm
-    rc_ov = style_rc_overrides(active_style) if active_style is not None else {}
+    rc_ov = style_rc_overrides(active_style) if (active_style is not None and active_style.tone != "cool") else {}
     with plt.rc_context(rc_ov):
         fig = plt.figure(figsize=(W * ep.MM, H * ep.MM))
         brain_axes = []

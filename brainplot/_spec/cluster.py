@@ -1050,7 +1050,9 @@ def plot_columns(spec, run, tests, rows, info, sphere, color, display, topo_part
         xt, labs, _ = ep.x_ticks(axs[0][-1], fig, times[0], times[-1], zero=True)
 
         cmap_obj = plt.get_cmap(rcmap).copy()
-        cmap_obj.set_bad("white")
+        cmap_obj.set_bad(
+            active_style.facecolor if (active_style is not None and active_style.tone != "cool") else "white"
+        )
         raster_im = None
         for c, t in enumerate(tests):
             values = t["uv"] if color == "uv" else t["stat"]

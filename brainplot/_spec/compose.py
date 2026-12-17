@@ -437,7 +437,7 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
     """Render a multi-panel Figure Contract v2.0 spec with auto-repair QA and structured outputs."""
     preset = spec.get("preset", "brain-paper")
     p_cfg = get_preset(preset)
-    from brainplot._style import resolve_active_style, style_rc_overrides
+    from brainplot._style import active_style_context, resolve_active_style, style_rc_overrides
 
     active_style = resolve_active_style(
         preset,
@@ -457,7 +457,8 @@ def compose_figure(spec: dict, base_dir: Path) -> dict:
     cols = int(layout.get("cols", min(2, n_panels)))
     rows = int(layout.get("rows", int(np.ceil(n_panels / cols))))
     datasets = spec.get("datasets", {})
-    reg = IdentityRegistry.for_preset(preset, palette_name=spec.get("palette"))
+    palette_override = spec.get("palette") or active_style_context().get("palette")
+    reg = IdentityRegistry.for_preset(preset, palette_name=palette_override)
     if active_style.redundant:
         reg.redundant_series = True
     panel_provenance: list[dict] = []

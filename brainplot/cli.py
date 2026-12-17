@@ -138,7 +138,7 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-_PANEL_LABEL_COMMANDS = {"erp", "plot", "compose", "tfr", "cluster"}
+_PANEL_LABEL_COMMANDS = {"erp", "plot", "compose", "tfr", "cluster", "topo-uncertainty"}
 _POLARITY_COMMANDS = {"erp", "plot", "compose", "cluster", "erp-image"}
 _PLOTTING_COMMANDS = {"erp"} | set(_SPEC_COMMANDS)
 
@@ -150,7 +150,7 @@ def _warn_inapplicable_style_flags(cmd: str, args: argparse.Namespace) -> None:
     erp_subcmd = None
     if cmd == "erp":
         raw = getattr(args, "args", None) or []
-        if len(raw) == 2 and raw[0] in ("plot", "explore", "windows", "inspect"):
+        if bool(raw) and raw[0] in ("plot", "explore", "windows", "inspect"):
             erp_subcmd = raw[0]
         else:
             erp_subcmd = "plot"

@@ -697,3 +697,175 @@ def test_display_save_forwards_export_style_and_dpi_to_qa(tmp_path):
         assert "2100x1500" in right_checks["physical_png_size"]["observed"]
     finally:
         plt.close(fig)
+
+
+# ---------------------------------------------------------------------------
+# 6. Regression tests for review follow-up fixes
+# ---------------------------------------------------------------------------
+
+
+def test_topo_uncertainty_honors_tone_accessible_and_panel_label_case(tmp_path):
+    data_def = _make_erp_dataset(tmp_path / "tu_def")
+    data_warm = _make_erp_dataset(tmp_path / "tu_warm")
+    base_spec = {
+        "kind": "topo",
+        "conditions": {"std": "Standard", "tgt": "Target"},
+        "groups": ["Control", "Patient"],
+        "components": [{"name": "P3", "channels": ["Cz", "Pz"], "tmin_ms": 300, "tmax_ms": 460}],
+        "uncertainty": {"encoding": "adjacent", "metric": "sem"},
+    }
+
+    try:
+        set_style("brain-paper")
+        erp_mod.plot({**base_spec, "data": str(data_def)})
+        p_def = next((tmp_path / "tu_def").rglob("*.png"))
+
+        captured_texts: list[str] = []
+        captured_cmaps: list[str] = []
+        captured_facecolors: list[tuple] = []
+        orig_savefig = matplotlib.figure.Figure.savefig
+
+        def _spy_savefig(self, fname, *a, **kw):
+            if str(fname).endswith(".png"):
+                captured_facecolors.append(self.get_facecolor())
+                for txt in self.texts:
+                    captured_texts.append(txt.get_text())
+                for ax in self.axes:
+                    for txt in ax.texts:
+                        captured_texts.append(txt.get_text())
+                    for im in ax.images:
+                        captured_cmaps.append(im.get_cmap().name)
+            return orig_savefig(self, fname, *a, **kw)
+
+        set_style("brain-paper", tone="warm", accessible=True, panel_label_case="upper")
+        with patch.object(matplotlib.figure.Figure, "savefig", _spy_savefig):
+            erp_mod.plot({**base_spec, "data": str(data_warm)})
+        p_warm = next((tmp_path / "tu_warm").rglob("*.png"))
+
+        assert p_def.exists() and p_warm.exists()
+        assert not np.array_equal(_rgba(p_def), _rgba(p_warm))
+        assert "A" in captured_texts and "B" in captured_texts
+        assert "a" not in captured_texts
+        assert "cividis" in captured_cmaps
+        warm_fc = matplotlib.colors.to_rgba(resolve_style("brain-paper", tone="warm").facecolor)
+        assert any(np.allclose(fc, warm_fc) for fc in captured_facecolors)
+    finally:
+        set_style("brain-paper")
+
+
+def test_cli_no_false_warning_on_topo_uncertainty_and_erp_extra_args(capsys):
+    import argparse
+
+    from brainplot import cli as cli_mod
+
+    assert "topo-uncertainty" in cli_mod._PANEL_LABEL_COMMANDS
+    # Even if topo-uncertainty is checked as a plotting command, no false --panel-label-case warning is emitted
+    with patch.object(cli_mod, "_PLOTTING_COMMANDS", cli_mod._PLOTTING_COMMANDS | {"topo-uncertainty"}):
+        cli_mod._warn_inapplicable_style_flags(
+            "topo-uncertainty", argparse.Namespace(panel_label_case="upper", polarity=None)
+        )
+    assert capsys.readouterr().err == ""
+
+    # Extra positional args on `erp explore ...` must still classify as `explore` (warn on --panel-label-case)
+    cli_mod._warn_inapplicable_style_flags(
+        "erp",
+        argparse.Namespace(args=["explore", "spec.json", "extra"], panel_label_case="upper", polarity=None),
+    )
+    err = capsys.readouterr().err
+    assert "--panel-label-case" in err
+    assert "erp explore" in err
+
+
+def test_worker_do_does_not_leak_style_across_sequential_requests(tmp_path):
+    import importlib.util
+
+    import brainplot as bp
+
+    worker_path = Path(bp.__file__).resolve().with_name("_worker.py")
+    spec_loader = importlib.util.spec_from_file_location("_brainplot_worker_isolation_test", worker_path)
+    worker_mod = importlib.util.module_from_spec(spec_loader)
+    assert spec_loader is not None and spec_loader.loader is not None
+    spec_loader.loader.exec_module(worker_mod)
+    _do = worker_mod._do
+
+    dist_csv = _make_distribution_csv(tmp_path)
+    out1 = tmp_path / "w_req1" / "ecdf"
+    out2 = tmp_path / "w_req2" / "ecdf"
+    out3 = tmp_path / "w_req3" / "ecdf"
+    base_spec = {
+        "data": str(dist_csv),
+        "kind": "ecdf",
+        "value": "value",
+        "group": "condition",
+        "title": "Worker Isolation",
+    }
+
+    try:
+        set_style("brain-paper")
+        # Request 1: warm + accessible + upper
+        _do(
+            {
+                "operation": "distribution",
+                "spec": {**base_spec, "out": str(out1)},
+                "style_context": {"tone": "warm", "accessible": True, "panel_label_case": "upper"},
+            }
+        )
+        p1 = next(out1.parent.rglob("*.png"))
+        # Active style must be restored immediately after Request 1 finishes
+        st_after_1 = resolve_style()
+        assert st_after_1.tone == "cool"
+        assert st_after_1.accessible is False
+        assert st_after_1.panel_label_case == "lower"
+
+        # Request 2: empty style_context
+        _do(
+            {
+                "operation": "distribution",
+                "spec": {**base_spec, "out": str(out2)},
+                "style_context": {},
+            }
+        )
+        # Request 3: omitted style_context
+        _do(
+            {
+                "operation": "distribution",
+                "spec": {**base_spec, "out": str(out3)},
+            }
+        )
+        p2 = next(out2.parent.rglob("*.png"))
+        p3 = next(out3.parent.rglob("*.png"))
+        assert not np.array_equal(_rgba(p1), _rgba(p2))
+        assert np.array_equal(_rgba(p2), _rgba(p3))
+
+        # Even if a request raises, style context must not leak
+        with pytest.raises(ValueError):
+            _do(
+                {
+                    "operation": "distribution",
+                    "spec": {**base_spec, "unknown_key": 1, "out": str(tmp_path / "w_err" / "ecdf")},
+                    "style_context": {"tone": "warm", "accessible": True},
+                }
+            )
+        st_after_err = resolve_style()
+        assert st_after_err.tone == "cool"
+        assert st_after_err.accessible is False
+    finally:
+        set_style("brain-paper")
+
+
+def test_compose_inherits_active_palette_when_spec_palette_unset(tmp_path):
+    spec_def = _make_compose_spec(tmp_path, tmp_path / "comp_pal_def")
+    spec_alt = _make_compose_spec(tmp_path, tmp_path / "comp_pal_alt")
+    try:
+        set_style("brain-paper")
+        compose_mod.compose_figure(json.loads(spec_def.read_text(encoding="utf-8")), base_dir=spec_def.parent)
+        p_def = next((tmp_path / "comp_pal_def").rglob("*.png"))
+
+        set_style("brain-paper", palette="lancet")
+        compose_mod.compose_figure(json.loads(spec_alt.read_text(encoding="utf-8")), base_dir=spec_alt.parent)
+        p_alt = next((tmp_path / "comp_pal_alt").rglob("*.png"))
+
+        assert p_def.exists() and p_alt.exists()
+        assert not np.array_equal(_rgba(p_def), _rgba(p_alt))
+    finally:
+        set_style("brain-paper")

@@ -555,12 +555,9 @@ def plot(spec):
 
     is_legacy = spec.get("style") == "legacy"
     active_style = None if is_legacy else resolve_active_style(spec.get("style"))
-    rc_ov = style_rc_overrides(active_style) if active_style is not None else {}
-    zero_kw = (
-        dict(TFR_ZERO, color=active_style.zero_v_color, lw=active_style.zero_v_lw)
-        if active_style is not None
-        else TFR_ZERO
-    )
+    use_tone = active_style is not None and active_style.tone != "cool"
+    rc_ov = style_rc_overrides(active_style) if use_tone else {}
+    zero_kw = dict(TFR_ZERO, color=active_style.zero_v_color, lw=active_style.zero_v_lw) if use_tone else TFR_ZERO
     use_acc = bool(active_style is not None and active_style.accessible)
     ink_color = active_style.ink if (active_style is not None and active_style.tone != "cool") else "black"
 

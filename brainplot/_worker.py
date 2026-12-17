@@ -167,10 +167,10 @@ def _do(request):
 
     module, function, reader = _PLOTS[name]
     style_ctx = request.get("style_context")
-    if isinstance(style_ctx, dict) and style_ctx:
-        from brainplot._style import set_style
+    from brainplot._style import theme
 
-        set_style(
+    if isinstance(style_ctx, dict) and style_ctx:
+        style_cm = theme(
             style_ctx.get("style") or "brain-paper",
             palette=style_ctx.get("palette"),
             tone=style_ctx.get("tone"),
@@ -179,46 +179,50 @@ def _do(request):
             cmap=style_ctx.get("cmap"),
             accessible=style_ctx.get("accessible"),
         )
-    spec, base = _load(value, _reader(reader))
-    spec = _apply_style_context(name, spec, style_ctx)
-    mod = importlib.import_module(module)
-    options = dict(request.get("options", {}))
-    if name in _BASE_DIR_OPS:
-        options["base_dir"] = base
-    if name == "compose":
-        errors = mod.validate_contract(spec, base_dir=base)
-        if errors:
-            raise ValueError("invalid spec:\n  " + "\n  ".join(errors))
-    if name == "source":
-        import mne
+    else:
+        style_cm = theme("brain-paper")
 
-        readers = {"src": mne.read_source_spaces, "bem": mne.read_bem_solution, "fwd": mne.read_forward_solution}
-        for key, path in request.get("source_files", {}).items():
-            options[key] = readers[key](path, verbose="error")
-        if isinstance(options.get("fwd"), str):
-            options["fwd"] = mne.read_forward_solution(options["fwd"], verbose="error")
+    with style_cm:
+        spec, base = _load(value, _reader(reader))
+        spec = _apply_style_context(name, spec, style_ctx)
+        mod = importlib.import_module(module)
+        options = dict(request.get("options", {}))
+        if name in _BASE_DIR_OPS:
+            options["base_dir"] = base
+        if name == "compose":
+            errors = mod.validate_contract(spec, base_dir=base)
+            if errors:
+                raise ValueError("invalid spec:\n  " + "\n  ".join(errors))
+        if name == "source":
+            import mne
 
-    # Record output names only inside this disposable process.
-    from matplotlib.figure import Figure
+            readers = {"src": mne.read_source_spaces, "bem": mne.read_bem_solution, "fwd": mne.read_forward_solution}
+            for key, path in request.get("source_files", {}).items():
+                options[key] = readers[key](path, verbose="error")
+            if isinstance(options.get("fwd"), str):
+                options["fwd"] = mne.read_forward_solution(options["fwd"], verbose="error")
 
-    original = Figure.savefig
-    written = []
+        # Record output names only inside this disposable process.
+        from matplotlib.figure import Figure
 
-    def recording_savefig(figure, dest, *args, **kwargs):
-        result = original(figure, dest, *args, **kwargs)
-        if isinstance(dest, (str, Path)) and str(dest).lower().endswith(".png"):
-            written.append(Path(dest).resolve())
-        return result
+        original = Figure.savefig
+        written = []
 
-    Figure.savefig = recording_savefig
-    try:
-        if name == "sequence":
-            _run_sequence(mod, spec, base)
-        else:
-            getattr(mod, function)(spec, **options)
-    finally:
-        Figure.savefig = original
-    return list(dict.fromkeys(str(path) for path in written if path.is_file()))
+        def recording_savefig(figure, dest, *args, **kwargs):
+            result = original(figure, dest, *args, **kwargs)
+            if isinstance(dest, (str, Path)) and str(dest).lower().endswith(".png"):
+                written.append(Path(dest).resolve())
+            return result
+
+        Figure.savefig = recording_savefig
+        try:
+            if name == "sequence":
+                _run_sequence(mod, spec, base)
+            else:
+                getattr(mod, function)(spec, **options)
+        finally:
+            Figure.savefig = original
+        return list(dict.fromkeys(str(path) for path in written if path.is_file()))
 
 
 def main():

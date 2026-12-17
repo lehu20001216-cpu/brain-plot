@@ -1206,9 +1206,9 @@ def colors_for(n, ordered, palette=None):
     return palette if palette is not None else LANCET
 
 
-def letter(ax, i, x=-0.02, y=None, legacy=False):
+def letter(ax, i, x=-0.02, y=None, legacy=False, case=None):
     """Panel letter; bold 8 pt honoring active panel_label_case unless legacy."""
-    txt = "abcdefghijklmnopqrstuvwxyz"[i % 26] if legacy else format_panel_label(i)
+    txt = "abcdefghijklmnopqrstuvwxyz"[i % 26] if legacy else format_panel_label(i, case=case)
     ax.annotate(
         txt,
         (x, 1.0 if y is None else y),
@@ -1849,7 +1849,8 @@ def draw_inset(
     is_legacy = spec.get("style") == "legacy"
     active_style = None if is_legacy else resolve_active_style(spec.get("style"))
     is_box = effective_axes(spec) == "box"
-    rc_ov = style_rc_overrides(active_style) if active_style is not None else {}
+    rc_ov = style_rc_overrides(active_style) if (active_style is not None and active_style.tone != "cool") else {}
+    panel_case = None if active_style is None else active_style.panel_label_case
     with plt.rc_context(rc_ov):
         fig = plt.figure(figsize=(W * MM, H * MM))
         levels = np.linspace(-v, v, TOPO["contours"] + 1)  # one set of contour levels for every map
@@ -1860,7 +1861,7 @@ def draw_inset(
         for r, row in enumerate(rows):
             for c, key in enumerate(row):
                 ax = fig.add_axes([xs[c] / W, ys[r] / H, pw / W, ph / H])
-                letter(ax, len(axes), legacy=is_legacy)
+                letter(ax, len(axes), legacy=is_legacy, case=panel_case)
                 axes.append((ax, key, ys[r], xs[c]))
                 for (l, lab), col, ls in zip(lines, colors, styles):  # no gray band in this layout (user, 2026-09-30)
                     m, e = stats[key, l]
@@ -1919,90 +1920,90 @@ def draw_inset(
                     np.min([m - e for m, e in env], axis=0),
                     np.max([m + e for m, e in env], axis=0),
                 )
-    lay = shared["layout"]
-    nrow_t, ncol_t = lay
-    side, R = shared["side"], fig.canvas.get_renderer()
-    audit = dict(panels=len(axes), parts_checked=0, clashes=[])
-    for ax, key, y0, x0 in axes:  # maps, colour bar and window text, once the panel is final
-        got = inset_plan(
-            comp,
-            key,
-            lines,
-            stats,
-            ms[t],
-            lo,
-            hi,
-            negative_up,
-            pw,
-            ph,
-            lay,
-            tw,
-            list(shared["ylim"]),
-            side,
-            box=is_box,
-            cache=cache,
+        lay = shared["layout"]
+        nrow_t, ncol_t = lay
+        side, R = shared["side"], fig.canvas.get_renderer()
+        audit = dict(panels=len(axes), parts_checked=0, clashes=[])
+        for ax, key, y0, x0 in axes:  # maps, colour bar and window text, once the panel is final
+            got = inset_plan(
+                comp,
+                key,
+                lines,
+                stats,
+                ms[t],
+                lo,
+                hi,
+                negative_up,
+                pw,
+                ph,
+                lay,
+                tw,
+                list(shared["ylim"]),
+                side,
+                box=is_box,
+                cache=cache,
+            )
+            if got is None:
+                die(
+                    f"no free place for the maps inside panel {key!r} at the shared size and y-range (rule L12); "
+                    "use map_placement 'side'"
+                )
+            size_mm, slot = got
+            left, bottom = x0 + slot[0], y0 + slot[1]
+            boxes = {}
+            for j, (l, lab) in enumerate(lines):
+                row, col = j // ncol_t, j % ncol_t
+                mx = left + col * (max(size_mm, tw) + INSET_COL_GAP_MM) + (max(size_mm, tw) - size_mm) / 2
+                my = bottom + INSET_LABEL_MM + (nrow_t - 1 - row) * (size_mm + MAP_GAP_MM)
+                tax = fig.add_axes([mx / W, my / H, size_mm / W, size_mm / H])
+                im, _ = draw_topomap(
+                    topo[key, l],
+                    info,
+                    axes=tax,
+                    show=False,
+                    cmap=spec.get("cmap", ERP_CMAP),
+                    vlim=(-v, v),
+                    contours=levels,
+                    sensors=False,
+                    extrapolate=TOPO["extrapolate"],
+                    image_interp=TOPO["image_interp"],
+                    sphere=sphere,
+                    mask_params=dict(markeredgewidth=0.3),
+                )  # rule L11: no marks
+                a_ = im.get_array()
+                if np.ma.count(a_):
+                    peak = max(peak, float(np.ma.abs(a_).max()))
+                tax.text(0.5, -0.04, lab, transform=tax.transAxes, ha="center", va="top", fontsize=5)
+                n_maps += 1
+                boxes[f"the map {lab!r}"] = tax.get_tightbbox(R)
+            ser = [(m, np.zeros_like(m) if e is None else e) for (pp, _), (m, e) in stats.items() if pp == key]
+            clash = inset_audit(fig, ax, boxes, ser, ms[t])  # the self-check: a clash is never shipped
+            audit["parts_checked"] += len(boxes)
+            if clash:
+                die(
+                    f"maps inside the waveform panel {key!r} fail their own check (rule L12): {clash}; use map_placement 'side'"
+                )
+        top_y, bot_y = ys[0] + ph, ys[-1]  # one vertical colour bar at the figure's right edge, mid-height of the grid
+        bh = min(0.45 * (top_y - bot_y), 45.0)
+        cax = fig.add_axes([(xs[-1] + pw + 11.0) / W, ((top_y + bot_y) / 2 - bh / 2) / H, 2.0 / W, bh / H])
+        cb = fig.colorbar(im, cax=cax, ticks=[-v, 0, v])
+        cb.ax.set_yticklabels([f"{-v:.1f}".replace("-", "−"), "0", f"{v:.1f}"])
+        cb.ax.set_title("µV", fontsize=6, pad=3)
+        cb.ax.tick_params(labelsize=6, width=0.4, length=2)
+        cb.outline.set_linewidth(0.4)
+        h, lab = axes[0][0].get_legend_handles_labels()  # one legend for the whole grid, centred under it
+        fig.legend(
+            h,
+            lab,
+            loc="lower center",
+            bbox_to_anchor=(0.5, 1.5 / H),
+            ncol=min(len(lab), 4),
+            columnspacing=1.5,
+            borderaxespad=0,
+            handlelength=1.2,
+            labelspacing=0.3,
         )
-        if got is None:
-            die(
-                f"no free place for the maps inside panel {key!r} at the shared size and y-range (rule L12); "
-                "use map_placement 'side'"
-            )
-        size_mm, slot = got
-        left, bottom = x0 + slot[0], y0 + slot[1]
-        boxes = {}
-        for j, (l, lab) in enumerate(lines):
-            row, col = j // ncol_t, j % ncol_t
-            mx = left + col * (max(size_mm, tw) + INSET_COL_GAP_MM) + (max(size_mm, tw) - size_mm) / 2
-            my = bottom + INSET_LABEL_MM + (nrow_t - 1 - row) * (size_mm + MAP_GAP_MM)
-            tax = fig.add_axes([mx / W, my / H, size_mm / W, size_mm / H])
-            im, _ = draw_topomap(
-                topo[key, l],
-                info,
-                axes=tax,
-                show=False,
-                cmap=spec.get("cmap", ERP_CMAP),
-                vlim=(-v, v),
-                contours=levels,
-                sensors=False,
-                extrapolate=TOPO["extrapolate"],
-                image_interp=TOPO["image_interp"],
-                sphere=sphere,
-                mask_params=dict(markeredgewidth=0.3),
-            )  # rule L11: no marks
-            a_ = im.get_array()
-            if np.ma.count(a_):
-                peak = max(peak, float(np.ma.abs(a_).max()))
-            tax.text(0.5, -0.04, lab, transform=tax.transAxes, ha="center", va="top", fontsize=5)
-            n_maps += 1
-            boxes[f"the map {lab!r}"] = tax.get_tightbbox(R)
-        ser = [(m, np.zeros_like(m) if e is None else e) for (pp, _), (m, e) in stats.items() if pp == key]
-        clash = inset_audit(fig, ax, boxes, ser, ms[t])  # the self-check: a clash is never shipped
-        audit["parts_checked"] += len(boxes)
-        if clash:
-            die(
-                f"maps inside the waveform panel {key!r} fail their own check (rule L12): {clash}; use map_placement 'side'"
-            )
-    top_y, bot_y = ys[0] + ph, ys[-1]  # one vertical colour bar at the figure's right edge, mid-height of the grid
-    bh = min(0.45 * (top_y - bot_y), 45.0)
-    cax = fig.add_axes([(xs[-1] + pw + 11.0) / W, ((top_y + bot_y) / 2 - bh / 2) / H, 2.0 / W, bh / H])
-    cb = fig.colorbar(im, cax=cax, ticks=[-v, 0, v])
-    cb.ax.set_yticklabels([f"{-v:.1f}".replace("-", "−"), "0", f"{v:.1f}"])
-    cb.ax.set_title("µV", fontsize=6, pad=3)
-    cb.ax.tick_params(labelsize=6, width=0.4, length=2)
-    cb.outline.set_linewidth(0.4)
-    h, lab = axes[0][0].get_legend_handles_labels()  # one legend for the whole grid, centred under it
-    fig.legend(
-        h,
-        lab,
-        loc="lower center",
-        bbox_to_anchor=(0.5, 1.5 / H),
-        ncol=min(len(lab), 4),
-        columnspacing=1.5,
-        borderaxespad=0,
-        handlelength=1.2,
-        labelspacing=0.3,
-    )
-    return fig, peak, n_lines, n_maps, [W, H], audit
+        return fig, peak, n_lines, n_maps, [W, H], audit
 
 
 def grow_for_legend(ylim, stats, p, lines, ms_t, lo, hi, comp, leg_size, corner):
@@ -2062,7 +2063,8 @@ def draw(
         else dict(color=active_style.window_color, alpha=active_style.window_alpha, lw=0, zorder=0)
     )
     lw_line = 0.9 if is_legacy else ERP_LINEWIDTH
-    rc_ov = style_rc_overrides(active_style) if active_style is not None else {}
+    rc_ov = style_rc_overrides(active_style) if (active_style is not None and active_style.tone != "cool") else {}
+    panel_case = None if active_style is None else active_style.panel_label_case
     with plt.rc_context(rc_ov):
         fig, gs = canvas(spec, n, len(lines), gap_mm, maps)
         if "ylim_uv" in spec:
@@ -2079,7 +2081,7 @@ def draw(
         axes = []
         for r_i, (p, plabel) in enumerate(panels):
             ax = fig.add_subplot(gs[r_i, 0])
-            letter(ax, 2 * r_i if maps else r_i, legacy=is_legacy)
+            letter(ax, 2 * r_i if maps else r_i, legacy=is_legacy, case=panel_case)
             axes.append((ax, p))
             for b in comp["bands"]:
                 ax.axvspan(b["tmin_ms"], b["tmax_ms"], **win_style)  # translucent window band in v4
@@ -2176,7 +2178,7 @@ def draw(
                 fig.text(
                     pos.x0,
                     ax_pos.y1,
-                    format_panel_label(2 * r_i + 1),
+                    format_panel_label(2 * r_i + 1, case=panel_case),
                     transform=mtransforms.offset_copy(fig.transFigure, fig=fig, x=-2, y=15, units="points"),
                     fontsize=8,
                     fontweight="bold",
@@ -2219,83 +2221,84 @@ def draw(
                     np.min([m - e for m, e in env], axis=0),
                     np.max([m + e for m, e in env], axis=0),
                 )
-    placed = "inside panel"
-    if corner == "between":
-        h, lab = axes[0][0].get_legend_handles_labels()
-        if not is_legacy:
-            first = axes[0][0]
-            legend = first.legend(
-                h,
-                lab,
-                loc="lower right",
-                bbox_to_anchor=(1.0, 1.06),
-                ncol=min(len(lab), 3),
-                columnspacing=1.0,
-                frameon=False,
-                handlelength=1.2,
-                labelspacing=0.25,
-                fontsize=6,
-            )
-            fig.canvas.draw()
-            R = fig.canvas.get_renderer()
-            box = legend.get_window_extent(R)
-            title_box = first_title.get_window_extent(R)
-            if box.y1 > fig.bbox.y1:
-                # A fractional offset grows with panel height. Keep dense
-                # legends in the top margin, independent of waveform height.
-                anchor = mtransforms.offset_copy(first.transAxes, fig=fig, y=2, units="points")
-                legend.set_bbox_to_anchor((1, 1), transform=anchor)
-                box = legend.get_window_extent(R)
-            if box.overlaps(title_box.padded(2 * fig.dpi / 72)):
-                # Separate rows when the title consumes the legend's space.
-                anchor = mtransforms.offset_copy(first.transAxes, fig=fig, y=19, units="points")
-                legend.set_bbox_to_anchor((1, 1), transform=anchor)
-                box = legend.get_window_extent(R)
-            if box.overlaps(title_box) or box.x0 < 0 or box.y1 > fig.bbox.height or title_box.x1 > fig.bbox.width:
-                die("Panel title and legend do not fit; shorten labels or increase width_mm")
-            placed = "above panel"
-        else:
-            g = len(axes) // 2 - 1
-            above, below = axes[g][0].get_position(), axes[g + 1][0].get_position()
-            y = (above.y0 + below.y1) / 2
-            widened = gap_mm > GAP_MM
-            gx = gs[g, 1].get_position(fig)
-            loc, anchor = ("center", ((gx.x0 + gx.x1) / 2, y)) if widened else ("center right", (above.x1, y))
-            fig.canvas.draw()
-            boxes = obstacles_of(fig)
-            for ncol in [1] if widened else range(1, len(lab) + 1):  # fewest columns whose height fits the gap
-                leg = fig.legend(
+        placed = "inside panel"
+        if corner == "between":
+            h, lab = axes[0][0].get_legend_handles_labels()
+            if not is_legacy:
+                first = axes[0][0]
+                legend = first.legend(
                     h,
                     lab,
-                    loc=loc,
-                    bbox_to_anchor=anchor,
-                    ncol=ncol,
+                    loc="lower right",
+                    bbox_to_anchor=(1.0, 1.06),
+                    ncol=min(len(lab), 3),
                     columnspacing=1.0,
-                    borderaxespad=0,
+                    frameon=False,
                     handlelength=1.2,
-                    labelspacing=0.3,
+                    labelspacing=0.25,
+                    fontsize=6,
                 )
                 fig.canvas.draw()
-                bb = leg.get_window_extent(fig.canvas.get_renderer())
-                if widened or bb.height <= 0.8 * (above.y0 - below.y1) * fig.bbox.height:
-                    break
-                leg.remove()
-            pad = 2 * fig.dpi / 72
-            clash = any(
-                bb.x0 - pad < o.x1 and o.x0 < bb.x1 + pad and bb.y0 - pad < o.y1 and o.y0 < bb.y1 + pad for o in boxes
-            )
-            placed = None if clash else ("widened gap" if widened else "between panels")
-    if not maps:
+                R = fig.canvas.get_renderer()
+                box = legend.get_window_extent(R)
+                title_box = first_title.get_window_extent(R)
+                if box.y1 > fig.bbox.y1:
+                    # A fractional offset grows with panel height. Keep dense
+                    # legends in the top margin, independent of waveform height.
+                    anchor = mtransforms.offset_copy(first.transAxes, fig=fig, y=2, units="points")
+                    legend.set_bbox_to_anchor((1, 1), transform=anchor)
+                    box = legend.get_window_extent(R)
+                if box.overlaps(title_box.padded(2 * fig.dpi / 72)):
+                    # Separate rows when the title consumes the legend's space.
+                    anchor = mtransforms.offset_copy(first.transAxes, fig=fig, y=19, units="points")
+                    legend.set_bbox_to_anchor((1, 1), transform=anchor)
+                    box = legend.get_window_extent(R)
+                if box.overlaps(title_box) or box.x0 < 0 or box.y1 > fig.bbox.height or title_box.x1 > fig.bbox.width:
+                    die("Panel title and legend do not fit; shorten labels or increase width_mm")
+                placed = "above panel"
+            else:
+                g = len(axes) // 2 - 1
+                above, below = axes[g][0].get_position(), axes[g + 1][0].get_position()
+                y = (above.y0 + below.y1) / 2
+                widened = gap_mm > GAP_MM
+                gx = gs[g, 1].get_position(fig)
+                loc, anchor = ("center", ((gx.x0 + gx.x1) / 2, y)) if widened else ("center right", (above.x1, y))
+                fig.canvas.draw()
+                boxes = obstacles_of(fig)
+                for ncol in [1] if widened else range(1, len(lab) + 1):  # fewest columns whose height fits the gap
+                    leg = fig.legend(
+                        h,
+                        lab,
+                        loc=loc,
+                        bbox_to_anchor=anchor,
+                        ncol=ncol,
+                        columnspacing=1.0,
+                        borderaxespad=0,
+                        handlelength=1.2,
+                        labelspacing=0.3,
+                    )
+                    fig.canvas.draw()
+                    bb = leg.get_window_extent(fig.canvas.get_renderer())
+                    if widened or bb.height <= 0.8 * (above.y0 - below.y1) * fig.bbox.height:
+                        break
+                    leg.remove()
+                pad = 2 * fig.dpi / 72
+                clash = any(
+                    bb.x0 - pad < o.x1 and o.x0 < bb.x1 + pad and bb.y0 - pad < o.y1 and o.y0 < bb.y1 + pad
+                    for o in boxes
+                )
+                placed = None if clash else ("widened gap" if widened else "between panels")
+        if not maps:
+            return fig, peak, n_lines, n_maps, list(canvas_size(spec)), placed
+        cax = fig.add_subplot(gs[:, 4])
+        cp = cax.get_position()
+        cax.set_position([cp.x0, 0.5 - 0.15, cp.width, 0.3])
+        cb = fig.colorbar(im, cax=cax, ticks=[-v, 0, v])
+        cb.ax.set_yticklabels([f"{-v:.1f}".replace("-", "−"), "0", f"{v:.1f}"])
+        cb.set_label("µV", fontsize=6, labelpad=1)
+        cb.outline.set_linewidth(0.4)
+        cb.ax.tick_params(labelsize=6, width=0.4, length=2)
         return fig, peak, n_lines, n_maps, list(canvas_size(spec)), placed
-    cax = fig.add_subplot(gs[:, 4])
-    cp = cax.get_position()
-    cax.set_position([cp.x0, 0.5 - 0.15, cp.width, 0.3])
-    cb = fig.colorbar(im, cax=cax, ticks=[-v, 0, v])
-    cb.ax.set_yticklabels([f"{-v:.1f}".replace("-", "−"), "0", f"{v:.1f}"])
-    cb.set_label("µV", fontsize=6, labelpad=1)
-    cb.outline.set_linewidth(0.4)
-    cb.ax.tick_params(labelsize=6, width=0.4, length=2)
-    return fig, peak, n_lines, n_maps, list(canvas_size(spec)), placed
 
 
 def topo_block(m, n, W, H, *, cell_aspect=1.0, avail_w=None, avail_h=None):
@@ -2317,6 +2320,9 @@ def draw_topo(spec, comp, panels, lines, topo, v, info, sphere):
     """kind "topo": topomaps only, one per (panel, line), over the component window. Each panel is a row block of
     maps whose rows × columns topo_block() adapts to the line and panel count on the fixed canvas (rule T6)."""
     n, m = len(panels), len(lines)
+    is_legacy = spec.get("style") == "legacy"
+    active_style = None if is_legacy else resolve_active_style(spec.get("style"))
+    panel_case = None if active_style is None else active_style.panel_label_case
     label_mm, top_mm = 10.0, 12.0
     W, H = canvas_size(spec)  # rule T6: fixed canvas; the maps shrink or grow to fit it
     nrow_t, ncol_t = topo_block(m, n, W, H)
@@ -2342,7 +2348,7 @@ def draw_topo(spec, comp, panels, lines, topo, v, info, sphere):
         for j, (l, lab) in enumerate(lines):
             tax = fig.add_subplot(sub[j // ncol_t, j % ncol_t])
             if j == 0:
-                letter(tax, r_i, x=0.0, y=0.95)
+                letter(tax, r_i, x=0.0, y=0.95, legacy=is_legacy, case=panel_case)
             im, _ = draw_topomap(
                 topo[p, l],
                 info,
@@ -3094,7 +3100,12 @@ def caption(
         wave = f"{plabel} — waveforms, {where}; lines: {cells(p)}" + (f"; gray band: {bands}" if bands else "")
         maps = f"{plabel} — topographies, {bands}; one map per line"
         is_legacy = spec.get("style") == "legacy"
-        plbl = (lambda idx: "abcdefghijklmnopqrstuvwxyz"[idx % 26]) if is_legacy else format_panel_label
+        active_style = None if is_legacy else resolve_active_style(spec.get("style"))
+        plbl = (
+            (lambda idx: "abcdefghijklmnopqrstuvwxyz"[idx % 26])
+            if is_legacy
+            else (lambda idx: format_panel_label(idx, case=active_style.panel_label_case))
+        )
         if kind == "combo" and inset_mode(spec):  # maps sit inside the waveform panel: one letter for both
             L.append(f"- ({plbl(r)}) {wave}; inside the panel: {maps}")
         elif kind == "combo":
@@ -3212,34 +3223,34 @@ def wave_grid(
             f"{nr} rows of channel panels would be {cell:.0f} mm tall each; at least {MIN_WAVE_MM:g} mm keep ticks and "
             f"labels legible: use height_mm {need} or more at width_mm {W:g}, or fewer rows"
         )
-    fig = plt.figure(figsize=(W * MM, H * MM))
-    gs = GridSpec(
-        nr,
-        nc,
-        figure=fig,
-        hspace=hs,
-        wspace=0.45 if box else 0.35,
-        left=(15 if box else 10) / W,
-        right=1 - 6 / W,
-        top=1 - top_mm / H,
-        bottom=bottom_mm / H,
-    )  # 6 mm: "ms"
-    x = x[:, :, t]
-    chans = [i for r in grid for i in r]
-    if "ylim_uv" in spec:
-        ylim = [float(spec["ylim_uv"][0]), float(spec["ylim_uv"][1])]
-        vals_grid = x[:, chans, :]
-        _check_ylim_clip(ylim, float(vals_grid.min()), float(vals_grid.max()), label=facet or "wave grid")
-    else:
-        ylim = data_ylim(
-            {(c, i): (x[c, i], None) for c in range(len(x)) for i in chans},
-            gs[0, 0].get_position(fig).height * fig.get_figheight() * 72,
-            negative_up,
-        )
     is_legacy = spec.get("style") == "legacy"
     active_style = None if is_legacy else resolve_active_style(spec.get("style"))
-    rc_ov = style_rc_overrides(active_style) if active_style is not None else {}
+    rc_ov = style_rc_overrides(active_style) if (active_style is not None and active_style.tone != "cool") else {}
     with plt.rc_context(rc_ov):
+        fig = plt.figure(figsize=(W * MM, H * MM))
+        gs = GridSpec(
+            nr,
+            nc,
+            figure=fig,
+            hspace=hs,
+            wspace=0.45 if box else 0.35,
+            left=(15 if box else 10) / W,
+            right=1 - 6 / W,
+            top=1 - top_mm / H,
+            bottom=bottom_mm / H,
+        )  # 6 mm: "ms"
+        x = x[:, :, t]
+        chans = [i for r in grid for i in r]
+        if "ylim_uv" in spec:
+            ylim = [float(spec["ylim_uv"][0]), float(spec["ylim_uv"][1])]
+            vals_grid = x[:, chans, :]
+            _check_ylim_clip(ylim, float(vals_grid.min()), float(vals_grid.max()), label=facet or "wave grid")
+        else:
+            ylim = data_ylim(
+                {(c, i): (x[c, i], None) for c in range(len(x)) for i in chans},
+                gs[0, 0].get_position(fig).height * fig.get_figheight() * 72,
+                negative_up,
+            )
         first, n = None, 0
         for r, row in enumerate(grid):
             for c, ch in enumerate(row):
@@ -3287,10 +3298,10 @@ def wave_grid(
             fontsize=8,
             fontweight="bold",
         )
-    notes = []
-    issues = report_layout(fig, out.name, notes)  # rule QA 1, in code
-    save_figure(fig, out, slide, dpi, formats=spec.get("formats"), style=spec.get("style"))
-    plt.close(fig)
+        notes = []
+        issues = report_layout(fig, out.name, notes)  # rule QA 1, in code
+        save_figure(fig, out, slide, dpi, formats=spec.get("formats"), style=spec.get("style"))
+        plt.close(fig)
     return n, issues, notes
 
 
