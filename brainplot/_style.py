@@ -123,6 +123,10 @@ class Style:
     ppt_transparent: bool = False
     butterfly_color: str = "#3a4350"
 
+    @property
+    def legacy(self) -> bool:
+        return self.name == "legacy"
+
 
 def _style_from_tokens(name: str, tok: DesignTokens) -> Style:
     ink_col = tok.colors.ink or "black"
