@@ -34,6 +34,13 @@ __all__ = [
 _TOPO_KINDS = ("auto", "single", "row", "psd", "uncertainty", "template")
 
 
+def _root_figure(obj: Any) -> Any:
+    fig = getattr(obj, "figure", obj)
+    while getattr(fig, "figure", None) is not None and fig.figure is not fig:
+        fig = fig.figure
+    return fig
+
+
 def _plot_uncertainty_direct(
     data: Any,
     uncertainty: Any,
@@ -70,9 +77,19 @@ def _plot_uncertainty_direct(
         raise ValueError("uncertainty values must be finite and non-negative.")
 
     axes = kwargs.pop("axes", None)
-    if axes is not None:
+    subfig = kwargs.pop("subfig", None)
+    if axes is not None and subfig is not None:
+        raise ValueError("Cannot specify both 'axes' and 'subfig'.")
+    if subfig is not None:
+        from matplotlib.figure import SubFigure
+
+        if not isinstance(subfig, SubFigure):
+            raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
+        ax_mean, ax_unc = subfig.subplots(1, 2)
+        fig = _root_figure(subfig)
+    elif axes is not None:
         ax_mean, ax_unc = axes
-        fig = ax_mean.figure
+        fig = _root_figure(ax_mean)
     else:
         fig, (ax_mean, ax_unc) = plt.subplots(1, 2, figsize=(4.8, 2.3), dpi=150, layout="constrained")
 
@@ -164,7 +181,7 @@ def plot(
 
     if resolved == "template":
         ax = template(data, second, **kwargs)
-        return _bp._wrap_display(ax, kind="topomap")
+        return Display(_root_figure(ax), ax, kind="topomap")
 
     if resolved == "uncertainty":
         import numpy as np
@@ -245,6 +262,15 @@ def plot(
 
         fmin = kwargs.pop("fmin", None)
         fmax = kwargs.pop("fmax", None)
+        subfig = kwargs.pop("subfig", None)
+        if subfig is not None:
+            from matplotlib.figure import SubFigure
+
+            if kwargs.get("ax") is not None:
+                raise ValueError("Cannot specify both 'ax' and 'subfig'.")
+            if not isinstance(subfig, SubFigure):
+                raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
+            kwargs["ax"] = subfig.add_subplot(111)
         if hasattr(data, "freqs") and hasattr(data, "get_data") and hasattr(data, "info"):
             info = kwargs.pop("info", data.info)
             freqs_arr = np.asarray(data.freqs, dtype=float)
@@ -260,7 +286,8 @@ def plot(
             if "band_label" not in kwargs and (fmin is not None or fmax is not None):
                 kwargs["band_label"] = f"{lo_f:g}–{hi_f:g} Hz"
             ax = plot_psd_topomap(band_power, info, **kwargs)
-            ax.figure._brainplot_provenance = {
+            root_fig = _root_figure(ax)
+            root_fig._brainplot_provenance = {
                 "steps": [
                     {
                         "step": "topo_psd_band_integration",
@@ -269,13 +296,13 @@ def plot(
                     }
                 ]
             }
-            return _bp._wrap_display(ax, kind="psd_topomap")
+            return Display(root_fig, ax, kind="psd_topomap")
 
         info = kwargs.pop("info", second)
         if info is None:
             raise ValueError("bp.topo.plot(..., kind='psd') requires info= (mne.Info).")
         ax = plot_psd_topomap(data, info, **kwargs)
-        return _bp._wrap_display(ax, kind="psd_topomap")
+        return Display(_root_figure(ax), ax, kind="psd_topomap")
 
     # Normalize optional second positional argument (mne.Info or scalar time)
     if second is not None:
@@ -309,10 +336,14 @@ def plot(
         kwargs.pop("time", None)
         from ._render.topomap import plot_topomap_row
 
+        subfig_arg = kwargs.get("subfig")
         fig = plot_topomap_row(data, **kwargs)
+        if subfig_arg is not None:
+            row_axes = getattr(subfig_arg, "_brainplot_map_axes", list(subfig_arg.axes))
+            return Display(fig, list(row_axes), kind="topomap")
         return Display(fig, list(fig.axes), kind="topomap")
 
     from ._render.topomap import plot_topomap
 
     ax = plot_topomap(data, **kwargs)
-    return _bp._wrap_display(ax, kind="topomap")
+    return Display(_root_figure(ax), ax, kind="topomap")

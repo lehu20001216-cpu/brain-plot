@@ -11,6 +11,14 @@ from brainplot._inputs import require_voltage, scale_eeg, seconds
 from brainplot._render._axes import apply_style, house_font, new_ax, style_colorbar
 
 
+def _root_figure(obj):
+    """Return the root Matplotlib Figure for an Axes, SubFigure, or Figure."""
+    fig = getattr(obj, "figure", obj)
+    while getattr(fig, "figure", None) is not None and fig.figure is not fig:
+        fig = fig.figure
+    return fig
+
+
 def _style_topomap_contours(cn) -> None:
     """Enforce 0.3 pt black contours with dashed negative levels."""
     if cn is None or not hasattr(cn, "levels"):
@@ -297,6 +305,8 @@ def plot_topomap(
     mask_params=None,
     highlight_channels=None,
     ax=None,
+    cax=None,
+    subfig=None,
     style=None,
 ):
     """Draw one sensor topography on a Matplotlib Axes.
@@ -330,6 +340,11 @@ def plot_topomap(
         Color map override. None uses the ERP spec's diverging colormap.
     ax : matplotlib.axes.Axes | None
         Axes to draw on; otherwise create one. Existing data are not cleared.
+    cax : matplotlib.axes.Axes | None
+        Optional separate colorbar Axes in the same root Figure.
+    subfig : matplotlib.figure.SubFigure | None
+        Optional SubFigure slot to populate without mutating the parent Figure's
+        size, facecolor, or layout engine.
     style : str or brainplot.Style | None
         brain-plot style override. It does not configure Matplotlib globally.
 
@@ -370,18 +385,44 @@ def plot_topomap(
             default_sensors=active_style.topomap_sensors,
         )
     )
-    own_fig = ax is None
-    ax = new_ax(ax, mode="topomap", style=style)
+    if ax is not None and subfig is not None:
+        raise ValueError("Cannot specify both 'ax' and 'subfig'.")
+    if cax is not None and ax is None and subfig is None:
+        raise ValueError("Supply 'ax' or 'subfig' when passing an explicit colorbar 'cax'.")
+
+    from matplotlib.axes import Axes
+    from matplotlib.figure import SubFigure
+
+    own_fig = ax is None and subfig is None
+    auto_subfig_cax = None
+    if subfig is not None:
+        if not isinstance(subfig, SubFigure):
+            raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
+        if cax is None and active_style.name != "legacy":
+            ax, auto_subfig_cax = subfig.subplots(1, 2, gridspec_kw={"width_ratios": [1.0, 0.08]})
+        else:
+            ax = subfig.add_subplot(111)
+    else:
+        ax = new_ax(ax, mode="topomap", style=style)
+
+    active_cax = cax if cax is not None else auto_subfig_cax
+    if cax is not None:
+        if not isinstance(cax, Axes) or cax is ax or _root_figure(cax) is not _root_figure(ax):
+            raise ValueError("cax must be a separate Matplotlib Axes in the same Figure as ax.")
+
     spec = apply_style(ax, style, mode="topomap")
     im, _cn = draw_topomap(
         values[0], picked, axes=ax, ch_type=kind, mask=masks[0], legacy=(spec.name == "legacy"), **house
     )
-    if own_fig and spec.name != "legacy":
+    cbar_unit = {"eeg": "µV", "ecog": "µV", "seeg": "µV", "dbs": "µV", "mag": "T", "grad": "T/m"}.get(kind, "")
+    if active_cax is not None:
+        cb = _root_figure(ax).colorbar(im, cax=active_cax)
+        style_colorbar(cb, vlim=None if spec.name == "legacy" else house["vlim"], label=cbar_unit)
+    elif own_fig and spec.name != "legacy":
         from .._house import MM
 
         ax.figure.set_size_inches(54.0 * MM, 40.0 * MM, forward=True)
         ax.figure.set_layout_engine("constrained")
-        cbar_unit = {"eeg": "µV", "ecog": "µV", "seeg": "µV", "dbs": "µV", "mag": "T", "grad": "T/m"}.get(kind, "")
         cb = ax.figure.colorbar(im, ax=ax, shrink=0.72, fraction=0.06, pad=0.04)
         style_colorbar(cb, vlim=house["vlim"], label=cbar_unit)
     if centers is not None:
@@ -393,10 +434,36 @@ def plot_topomap(
     return ax
 
 
-def _row_axes(axes, n_maps, cax, legacy=False):
+def _row_axes(axes, n_maps, cax, legacy=False, subfig=None):
     from matplotlib.axes import Axes
     from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib.figure import Figure
+    from matplotlib.figure import Figure, SubFigure
+
+    if axes is not None and subfig is not None:
+        raise ValueError("Cannot specify both 'axes' and 'subfig'.")
+
+    if subfig is not None:
+        if not isinstance(subfig, SubFigure):
+            raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
+        root_fig = _root_figure(subfig)
+        if cax is None and not legacy:
+            grid_axes = list(
+                subfig.subplots(
+                    1,
+                    n_maps + 1,
+                    squeeze=False,
+                    gridspec_kw={"width_ratios": [1.0] * n_maps + [0.09]},
+                )[0]
+            )
+            row = grid_axes[:n_maps]
+            auto_cax = grid_axes[-1]
+            subfig._brainplot_map_axes = row
+            return root_fig, row, auto_cax
+        row = list(subfig.subplots(1, n_maps, squeeze=False)[0])
+        if cax is not None and (not isinstance(cax, Axes) or _root_figure(cax) is not root_fig or cax in row):
+            raise ValueError("cax must be a separate Matplotlib Axes in the same Figure.")
+        subfig._brainplot_map_axes = row
+        return root_fig, row, cax
 
     if axes is None:
         if cax is not None:
@@ -420,10 +487,10 @@ def _row_axes(axes, n_maps, cax, legacy=False):
     if arr.ndim != 1 or len(arr) != n_maps or not all(isinstance(ax, Axes) for ax in arr):
         raise ValueError(f"axes must be one row of {n_maps} Matplotlib Axes.")
     row = list(arr)
-    fig = row[0].figure
-    if len({id(ax) for ax in row}) != n_maps or any(ax.figure is not fig for ax in row):
+    fig = _root_figure(row[0])
+    if len({id(ax) for ax in row}) != n_maps or any(_root_figure(ax) is not fig for ax in row):
         raise ValueError("Supplied axes must be distinct and belong to the same Figure.")
-    if cax is not None and (not isinstance(cax, Axes) or cax.figure is not fig or cax in row):
+    if cax is not None and (not isinstance(cax, Axes) or _root_figure(cax) is not fig or cax in row):
         raise ValueError("cax must be a separate Matplotlib Axes in the same Figure.")
     return fig, row, cax
 
@@ -447,6 +514,7 @@ def plot_topomap_row(
     highlight_channels=None,
     axes=None,
     cax=None,
+    subfig=None,
     group_title=None,
     style=None,
 ):
@@ -485,6 +553,9 @@ def plot_topomap_row(
         map), or None to create a Figure.
     cax : matplotlib.axes.Axes | None
         Separate colorbar Axes in the same Figure. No automatic colorbar layout.
+    subfig : matplotlib.figure.SubFigure | None
+        Optional SubFigure slot to populate without mutating the parent Figure's
+        size, facecolor, or layout engine.
     style : str or brainplot.Style | None
         brain-plot style override. It does not configure Matplotlib globally.
 
@@ -529,7 +600,7 @@ def plot_topomap_row(
         )
     )
     is_legacy = active_style.name == "legacy"
-    fig, row, active_cax = _row_axes(axes, len(values), cax, legacy=is_legacy)
+    fig, row, active_cax = _row_axes(axes, len(values), cax, legacy=is_legacy, subfig=subfig)
     for ax, val, name, marked in zip(row, values, labels, masks):
         spec = apply_style(ax, style, mode="topomap")
         im, _ = draw_topomap(val, picked, axes=ax, ch_type=kind, mask=marked, legacy=is_legacy, **house)
@@ -539,7 +610,8 @@ def plot_topomap_row(
             else:
                 ax.set_xlabel(name, color=spec.ink, fontproperties=house_font(max(6.5, spec.tick_size)), labelpad=2)
     if group_title and not is_legacy:
-        fig.suptitle(group_title, color=active_style.ink, fontproperties=house_font(7.0), fontweight="bold")
+        title_target = subfig if subfig is not None else fig
+        title_target.suptitle(group_title, color=active_style.ink, fontproperties=house_font(7.0), fontweight="bold")
     if active_cax is not None:
         bar = fig.colorbar(im, cax=active_cax)
         unit_lbl = None

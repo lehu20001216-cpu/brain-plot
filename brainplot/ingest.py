@@ -1081,64 +1081,80 @@ def plot_loaded(
         return _apply_ppt_sizing(disp, ppt)
 
     if art == "templates":
-        import matplotlib.pyplot as plt
-
-        from ._slide_helpers import STATE_COLOURS, common_sphere, shared_vmax, topomap
-
         payload = bundle.to_microstate_payload()
         centers = payload["centers"]
         state_names = payload["state_names"]
         info = payload["info"]
-        n_states = centers.shape[0]
-        fig, axes = plt.subplots(1, n_states, figsize=(2.1 * n_states, 2.3), dpi=150, layout="constrained")
-        axes_list = [axes] if n_states == 1 else list(axes)
         if bundle.montage is not None and info is not None:
-            sphere = common_sphere(info)
-            vmax = shared_vmax(centers, info, sphere) or float(np.max(np.abs(centers))) or 1.0
-            for idx, (ax, vec, sname) in enumerate(zip(axes_list, centers, state_names)):
-                topomap(ax, vec, info, sphere, vmax, STATE_COLOURS[idx % len(STATE_COLOURS)], label=sname)
-        else:
-            for idx, (ax, vec, sname) in enumerate(zip(axes_list, centers, state_names)):
-                ax.bar(np.arange(len(vec)), vec, color=STATE_COLOURS[idx % len(STATE_COLOURS)])
-                ax.set_title(sname, fontsize=8)
-                ax.spines["top"].set_visible(False)
-                ax.spines["right"].set_visible(False)
-        return _apply_ppt_sizing(Display(fig, axes_list, kind="microstate_templates"), ppt)
+            topo_kw = dict(kwargs)
+            topo_kw.setdefault("labels", state_names)
+            topo_kw.setdefault("unit", payload["unit"])
+            disp = bp.topo.plot(
+                centers,
+                info=info,
+                kind="row",
+                **topo_kw,
+            )
+            return _apply_ppt_sizing(disp, ppt)
+        grouped = {sname: centers[idx] for idx, sname in enumerate(state_names)}
+        disp = bp.behavior.plot(grouped, kind="bar", x="State", y=f"Amplitude ({payload['unit']})", **kwargs)
+        return _apply_ppt_sizing(disp, ppt)
 
     if art == "segmentation":
         payload = bundle.to_microstate_payload()
         chosen = kind or "ribbon"
         if chosen == "gfp" and payload["gfp"] is not None:
             times = payload["times"] if payload["times"] is not None else np.arange(len(payload["gfp"]), dtype=float)
-            disp = bp.microstate.plot(payload["gfp"], kind="gfp", times=times, unit="uV", **kwargs)
+            disp = bp.microstate.plot(payload["gfp"], kind="gfp", times=times, unit=payload["unit"], **kwargs)
             return _apply_ppt_sizing(disp, ppt)
         labels = [f"S{int(v)}" if int(v) > 0 else "U" for v in payload["labels"]]
         disp = bp.microstate.plot(labels, kind=chosen, times=payload["times"], **kwargs)
         return _apply_ppt_sizing(disp, ppt)
 
     if art == "montage":
-        import matplotlib.pyplot as plt
-
-        pos = bundle.data
-        fig, ax = plt.subplots(figsize=(3.5, 3.5), dpi=150, layout="constrained")
-        ax.scatter(pos[:, 0], pos[:, 1], s=28, color="#00468B")
+        info = bundle._build_mne_info()
+        title = kwargs.pop("title", f"{bundle.software.upper()} Electrode Montage ({len(bundle.ch_names)} ch)")
+        if info is not None:
+            try:
+                topo_kw = dict(kwargs)
+                topo_kw.setdefault("unit", "uV")
+                topo_kw.setdefault("sensors", True)
+                topo_kw.setdefault("names", True)
+                topo_kw.setdefault("vlim", (-1.0, 1.0))
+                disp = bp.topo.plot(
+                    np.zeros(len(bundle.ch_names), dtype=float),
+                    info=info,
+                    kind="single",
+                    **topo_kw,
+                )
+                if title:
+                    disp.ax.set_title(title)
+                return _apply_ppt_sizing(disp, ppt)
+            except (ValueError, RuntimeError):
+                pass
+        pos = np.asarray(bundle.data, dtype=np.float64)
+        disp = bp.stats.plot({"x": pos[:, 0], "y": pos[:, 1]}, x="x", y="y", kind="scatter", **kwargs)
         for i, ch in enumerate(bundle.ch_names):
-            ax.text(pos[i, 0], pos[i, 1], f" {ch}", fontsize=7)
-        ax.set_aspect("equal")
-        ax.set_title(f"{bundle.software.upper()} Electrode Montage ({len(bundle.ch_names)} ch)")
-        return _apply_ppt_sizing(Display(fig, ax, kind="montage"), ppt)
+            disp.ax.text(pos[i, 0], pos[i, 1], f" {ch}", fontsize=7)
+        disp.ax.set_aspect("equal")
+        if title:
+            disp.ax.set_title(title)
+        return _apply_ppt_sizing(disp, ppt)
 
     if art == "table":
-        import matplotlib.pyplot as plt
-
         arr = np.asarray(bundle.data, dtype=np.float64)
-        means = np.mean(arr, axis=0)
-        fig, ax = plt.subplots(figsize=kwargs.pop("figsize", (5.2, 3.0)), dpi=150, layout="constrained")
-        ax.bar(bundle.ch_names, means, color="#0072B2", edgecolor="#171b21", linewidth=0.6)
-        ax.set_ylabel("Mean value")
-        ax.set_title(kwargs.pop("title", "Tabular Summary"))
-        ax.spines["top"].set_visible(False)
-        ax.spines["right"].set_visible(False)
-        return _apply_ppt_sizing(Display(fig, ax, kind="table"), ppt)
+        title = kwargs.pop("title", "Tabular Summary")
+        figsize = kwargs.pop("figsize", None)
+        df = bundle.aux.get("dataframe")
+        if df is not None and ("x" in kwargs or "y" in kwargs):
+            disp = bp.behavior.plot(df, kind=kind or "bar", **kwargs)
+        else:
+            grouped_cols = {ch: arr[:, i] for i, ch in enumerate(bundle.ch_names)}
+            disp = bp.behavior.plot(grouped_cols, kind=kind or "bar", x="", y="Mean value", **kwargs)
+        if figsize is not None and kwargs.get("ax") is None and kwargs.get("subfig") is None:
+            disp.fig.set_size_inches(float(figsize[0]), float(figsize[1]), forward=True)
+        if title:
+            disp.ax.set_title(title)
+        return _apply_ppt_sizing(disp, ppt)
 
     raise IngestionValidationError(f"Unsupported artifact_type {art!r} in plot_loaded().")

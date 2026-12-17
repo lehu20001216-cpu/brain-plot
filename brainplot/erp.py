@@ -26,6 +26,13 @@ __all__ = ["plot", "waveform", "image", "topo_grid", "explore", "find_windows", 
 _ERP_KINDS = ("waveform", "image", "explore", "combo", "topo_grid")
 
 
+def _root_figure(obj: Any) -> Any:
+    fig = getattr(obj, "figure", obj)
+    while getattr(fig, "figure", None) is not None and fig.figure is not fig:
+        fig = fig.figure
+    return fig
+
+
 def plot(
     data: Any,
     *,
@@ -76,8 +83,40 @@ def plot(
             return _bp._plot("erp_image", data, show)
         from ._render.modalities import plot_erp_image
 
+        subfig = kwargs.pop("subfig", None)
+        if subfig is not None:
+            from matplotlib.figure import SubFigure
+
+            if kwargs.get("ax") is not None:
+                raise ValueError("Cannot specify both 'ax' and 'subfig'.")
+            if not isinstance(subfig, SubFigure):
+                raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
+            if kwargs.get("cax") is None:
+                ax_img, cax_img = subfig.subplots(1, 2, gridspec_kw={"width_ratios": [1.0, 0.055]})
+                kwargs["ax"] = ax_img
+                kwargs["cax"] = cax_img
+            else:
+                kwargs["ax"] = subfig.add_subplot(111)
+        external_cax = None
+        if kwargs.get("ax") is not None and kwargs.get("cax") is not None:
+            from matplotlib.axes import Axes
+
+            cand_ax = kwargs["ax"]
+            cand_cax = kwargs["cax"]
+            if not isinstance(cand_cax, Axes) or cand_cax is cand_ax:
+                raise ValueError("cax must be a separate Matplotlib Axes in the same Figure as ax.")
+            if cand_cax.figure is not cand_ax.figure:
+                if _root_figure(cand_cax) is not _root_figure(cand_ax):
+                    raise ValueError("cax must be a separate Matplotlib Axes in the same Figure as ax.")
+                external_cax = kwargs.pop("cax")
         ax = plot_erp_image(data, **kwargs)
-        return _bp._wrap_display(ax, kind="erp_image")
+        if external_cax is not None and ax.images:
+            from ._render._axes import style_colorbar
+
+            im = ax.images[0]
+            bar = _root_figure(ax).colorbar(im, cax=external_cax)
+            style_colorbar(bar, vlim=im.get_clim(), label="µV")
+        return Display(_root_figure(ax), ax, kind="erp_image")
 
     if kind == "topo_grid":
         if is_spec_input(data):
@@ -98,6 +137,8 @@ def plot(
 
         average_ref = bool(kwargs.pop("average_ref", False))
         force = bool(kwargs.pop("force", False))
+        subfig_arg = kwargs.get("subfig")
+        ax_arg = kwargs.get("ax")
         prov_steps: list[dict[str, Any]] = []
 
         def _align_topo_ref(item: Any) -> Any:
@@ -116,7 +157,10 @@ def plot(
         fig = plot_erp_topo_grid(plot_data, **kwargs)
         if prov_steps:
             fig._brainplot_provenance = {"steps": prov_steps}
-        return Display(fig, list(fig.axes), kind="erp")
+        axes_out = (
+            list(subfig_arg.axes) if subfig_arg is not None else ([ax_arg] if ax_arg is not None else list(fig.axes))
+        )
+        return Display(fig, axes_out, kind="erp")
 
     if is_spec_input(data):
         return _bp._plot("erp", data, show)
@@ -232,9 +276,10 @@ def plot(
                     zorder=5,
                 )
         ax._brainplot_stats = stat_result
+    root_fig = _root_figure(ax)
     if prov_steps:
-        ax.figure._brainplot_provenance = {"steps": prov_steps}
-    return _bp._wrap_display(ax, kind="erp")
+        root_fig._brainplot_provenance = {"steps": prov_steps}
+    return Display(root_fig, ax, kind="erp")
 
 
 def waveform(data: Any, *, show: bool | int = True, **kwargs: Any) -> Display | list[Path]:
