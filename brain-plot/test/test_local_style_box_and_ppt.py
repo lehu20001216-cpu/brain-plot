@@ -956,8 +956,19 @@ def test_style_legacy_property_and_erp_waveform_legacy_spines():
     assert legacy_st.legacy is True
     assert legacy_st.mode == "house"
     assert house_st.legacy is False
+    assert resolve_active_style("nature").legacy is False
     assert resolve_active_style("default").legacy is False
     assert "legacy" not in {f.name for f in fields(_style.Style)}
+    assert active_style_context() == {
+        "style": "brain-paper",
+        "palette": None,
+        "tone": "cool",
+        "panel_label_case": "lower",
+        "polarity": "positive_up",
+        "cmap": "RdBu_r",
+        "accessible": False,
+        "topomap_sensors": False,
+    }
 
     times = np.linspace(-0.1, 0.5, 61)
     data = np.sin(2 * np.pi * times)
