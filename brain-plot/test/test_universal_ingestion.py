@@ -1631,3 +1631,276 @@ class TestRealGoldenFixtures:
         disp_avr = plot_loaded(b_avr)
         assert disp_avr.fig is not None
         plt.close(disp_avr.fig)
+
+
+# ===========================================================================
+# 10. Lightweight Metadata-Only Inspection & Resolved Path Handoff Regressions
+# ===========================================================================
+
+
+class TestLightweightMetadataInspection:
+    """Verify metadata-only sniffing and resolved path handoff eliminate redundant full-file reads."""
+
+    def test_fieldtrip_v5_compressed_directory_read_counts_and_handoff(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import brainplot._readers.fieldtrip as ft_mod
+
+        rng = np.random.default_rng(301)
+        ft_dir = tmp_path / "ft_comp_dir"
+        ft_dir.mkdir()
+
+        savemat(
+            ft_dir / "a_elec.mat",
+            {"elec": {"elecpos": XYZ_MM_4, "label": np.array(CH_4, dtype=object), "unit": "mm"}},
+            do_compression=True,
+        )
+        avg_1 = rng.normal(0.0, 2.0, (4, 40))
+        for idx, arr in enumerate((avg_1, rng.normal(0.0, 2.0, (4, 40)), rng.normal(0.0, 2.0, (4, 40))), start=1):
+            savemat(
+                ft_dir / f"cond{idx}_timelock.mat",
+                {
+                    "tl": {
+                        "avg": arr,
+                        "time": np.linspace(0.0, 0.39, 40),
+                        "label": np.array(CH_4, dtype=object),
+                        "dimord": "chan_time",
+                    }
+                },
+                do_compression=True,
+            )
+
+        calls: list[Path] = []
+        real_load = ft_mod.load_mat_file
+
+        def _counted_load(path: str | Path) -> dict[str, Any]:
+            calls.append(Path(path))
+            return real_load(path)
+
+        monkeypatch.setattr(ft_mod, "load_mat_file", _counted_load)
+
+        # Standalone inspect_path must deserialize 0 full .mat files
+        rep = inspect_path(ft_dir)
+        assert calls == []
+        assert rep.software == "fieldtrip"
+        assert rep.artifact_type == "waveforms"
+        assert rep.details["primary_file"].endswith("cond1_timelock.mat")
+        assert rep.details["coords_file"].endswith("a_elec.mat")
+        assert rep.details["var_name"] == "tl"
+        assert rep.details["ft_type"] == "timelock"
+        assert rep.details["dimord"] == "chan_time"
+
+        # Auto-detected load_analysis on M=4 directory must perform exactly 2 full .mat reads (target + coords)
+        bundle = load_analysis(ft_dir)
+        assert len(calls) == 2
+        assert {c.name for c in calls} == {"cond1_timelock.mat", "a_elec.mat"}
+        assert np.allclose(bundle.data, avg_1)
+        assert bundle.montage is not None
+        assert np.allclose(bundle.montage.positions, XYZ_MM_4 * 0.001)
+
+    def test_fieldtrip_v5_uncompressed_and_flat_struct_zero_full_reads(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import brainplot._readers.fieldtrip as ft_mod
+
+        rng = np.random.default_rng(302)
+        p_uncomp = tmp_path / "uncomp_freq.mat"
+        savemat(
+            p_uncomp,
+            {
+                "tfr": {
+                    "powspctrm": rng.normal(0.0, 1.0, (4, 8, 25)),
+                    "freq": np.linspace(4.0, 32.0, 8),
+                    "time": np.linspace(0.0, 0.48, 25),
+                    "label": np.array(CH_4, dtype=object),
+                    "dimord": "chan_freq_time",
+                }
+            },
+            do_compression=False,
+        )
+
+        p_flat = tmp_path / "flat_timelock.mat"
+        savemat(
+            p_flat,
+            {
+                "avg": rng.normal(0.0, 1.0, (4, 25)),
+                "time": np.linspace(0.0, 0.24, 25),
+                "label": np.array(CH_4, dtype=object),
+                "dimord": "chan_time",
+            },
+            do_compression=True,
+        )
+
+        p_source = tmp_path / "comp_source.mat"
+        savemat(
+            p_source,
+            {
+                "src": {
+                    "pos": np.array([[0.01, 0.02, 0.03], [-0.01, 0.02, 0.03]]),
+                    "avg": {"pow": np.ones((2, 10))},
+                }
+            },
+            do_compression=True,
+        )
+
+        def _forbid_load(path: str | Path) -> dict[str, Any]:
+            raise AssertionError(f"load_mat_file should not be called during sniffing: {path}")
+
+        monkeypatch.setattr(ft_mod, "load_mat_file", _forbid_load)
+
+        rep_u = inspect_path(p_uncomp)
+        assert rep_u.software == "fieldtrip"
+        assert rep_u.artifact_type == "tfr"
+        assert rep_u.details["var_name"] == "tfr"
+        assert rep_u.details["ft_type"] == "freq"
+        assert rep_u.details["dimord"] == "chan_freq_time"
+
+        rep_f = inspect_path(p_flat)
+        assert rep_f.software == "fieldtrip"
+        assert rep_f.artifact_type == "waveforms"
+        assert rep_f.details["var_name"] == "<root>"
+        assert rep_f.details["ft_type"] == "timelock"
+        assert rep_f.details["dimord"] == "chan_time"
+
+        rep_s = inspect_path(p_source)
+        assert rep_s.software == "fieldtrip"
+        assert rep_s.artifact_type == "source"
+        assert rep_s.details["var_name"] == "src"
+        assert rep_s.details["ft_type"] == "source"
+
+    def test_fieldtrip_v73_hdf5_inspect_skips_h5_to_python(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import brainplot._readers.fieldtrip as ft_mod
+
+        p_v73 = tmp_path / "timelock_v73_light.mat"
+        with h5py.File(p_v73, "w") as fh:
+            tl = fh.create_group("tl")
+            tl.create_dataset("avg", data=np.zeros((20, 4), dtype=np.float64))
+            tl.create_dataset("time", data=np.linspace(0.0, 0.19, 20).reshape(-1, 1))
+            tl.create_dataset("label", data=np.zeros((1, 4), dtype=np.uint16))
+            ds_dim = tl.create_dataset("dimord", data=np.array([ord(c) for c in "chan_time"], dtype=np.uint16))
+            ds_dim.attrs["MATLAB_class"] = "char"
+
+        p_src_v73 = tmp_path / "source_v73_light.mat"
+        with h5py.File(p_src_v73, "w") as fh:
+            src = fh.create_group("src")
+            src.create_dataset("pos", data=np.zeros((3, 5), dtype=np.float64))
+            avg_grp = src.create_group("avg")
+            avg_grp.create_dataset("pow", data=np.ones((10, 5), dtype=np.float64))
+
+        def _forbid_h5(*args: Any, **kwargs: Any) -> Any:
+            raise AssertionError("_h5_to_python must not be called during HDF5 sniffing")
+
+        def _forbid_load(*args: Any, **kwargs: Any) -> Any:
+            raise AssertionError("load_mat_file must not be called during HDF5 sniffing")
+
+        monkeypatch.setattr(ft_mod, "_h5_to_python", _forbid_h5)
+        monkeypatch.setattr(ft_mod, "load_mat_file", _forbid_load)
+
+        rep = inspect_path(p_v73)
+        assert rep.software == "fieldtrip"
+        assert rep.artifact_type == "waveforms"
+        assert rep.details["var_name"] == "tl"
+        assert rep.details["ft_type"] == "timelock"
+        assert rep.details["dimord"] == "chan_time"
+
+        rep_src = inspect_path(p_src_v73)
+        assert rep_src.software == "fieldtrip"
+        assert rep_src.artifact_type == "source"
+        assert rep_src.details["var_name"] == "src"
+        assert rep_src.details["ft_type"] == "source"
+
+    def test_eeglab_external_fdt_and_embedded_set_fromfile_counts(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        rng = np.random.default_rng(303)
+        nbchan, pnts, trials = 4, 30, 5
+        raw_ctt = rng.normal(0.0, 2.0, (nbchan, pnts, trials)).astype(np.float32)
+
+        # 1. External .fdt pair
+        fdt_path = tmp_path / "sub01.fdt"
+        raw_ctt.ravel(order="F").tofile(fdt_path)
+        set_ext = tmp_path / "sub01.set"
+        savemat(
+            set_ext,
+            {
+                "EEG": {
+                    "nbchan": nbchan,
+                    "pnts": pnts,
+                    "trials": trials,
+                    "srate": 250.0,
+                    "xmin": -0.1,
+                    "data": "sub01.fdt",
+                }
+            },
+        )
+
+        # 2. Embedded .set (continuous, flat -struct like native EEGLAB)
+        set_emb = tmp_path / "sub_emb.set"
+        savemat(
+            set_emb,
+            {
+                "nbchan": nbchan,
+                "pnts": pnts,
+                "trials": 1,
+                "srate": 200.0,
+                "xmin": 0.0,
+                "data": raw_ctt[:, :, 0],
+            },
+        )
+
+        fromfile_calls = 0
+        real_fromfile = np.fromfile
+
+        def _counted_fromfile(*args: Any, **kwargs: Any) -> Any:
+            nonlocal fromfile_calls
+            fromfile_calls += 1
+            return real_fromfile(*args, **kwargs)
+
+        monkeypatch.setattr(np, "fromfile", _counted_fromfile)
+
+        # inspect_path on external .set/.fdt must call np.fromfile 0 times
+        rep_ext = inspect_path(set_ext)
+        assert fromfile_calls == 0
+        assert rep_ext.software == "eeglab"
+        assert rep_ext.artifact_type == "epochs"
+        assert rep_ext.n_channels == nbchan
+        assert rep_ext.n_times == pnts
+        assert rep_ext.sfreq == 250.0
+        assert rep_ext.companion_files == [str(fdt_path)]
+
+        # load_analysis on external .set/.fdt must call np.fromfile exactly 1 time
+        bundle_ext = load_analysis(set_ext)
+        assert fromfile_calls == 1
+        assert bundle_ext.artifact_type == "epochs"
+        assert np.allclose(bundle_ext.data, np.transpose(raw_ctt, (2, 0, 1)), atol=1e-6)
+
+        # inspect_path on embedded .set (and real native EEGLAB fixtures) must call np.fromfile 0 times
+        fromfile_calls = 0
+        rep_emb = inspect_path(set_emb)
+        assert fromfile_calls == 0
+        assert rep_emb.software == "eeglab"
+        assert rep_emb.artifact_type == "waveforms"
+        assert rep_emb.n_channels == nbchan
+        assert rep_emb.n_times == pnts
+        assert rep_emb.sfreq == 200.0
+        assert rep_emb.companion_files == []
+
+        for native_set in (_EEGLAB_NATIVE_ROOT / "G1" / "sub01.set", _EEGLAB_NATIVE_ROOT / "G1" / "sub02.set"):
+            fromfile_calls = 0
+            rep_nat = inspect_path(native_set)
+            assert fromfile_calls == 0
+            assert rep_nat.software == "eeglab"
+            assert rep_nat.n_channels == 32
+            assert rep_nat.n_times == 128
+            assert rep_nat.sfreq == 128.0
+
+    def test_error_handling_preserved_for_corrupt_and_missing_files(self, tmp_path: Path) -> None:
+        with pytest.raises(FileNotFoundError):
+            inspect_path(tmp_path / "does_not_exist.mat")
+
+        corrupt = tmp_path / "corrupt.mat"
+        corrupt.write_bytes(b"not a valid mat file payload")
+        with pytest.raises(IngestionValidationError):
+            inspect_path(corrupt)

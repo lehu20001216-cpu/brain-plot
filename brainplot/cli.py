@@ -3,46 +3,38 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
+from typing import Any
 
-from . import (
-    BrainPlotError,
-    __version__,
-    behavior,
-    check_env,
-    compose,
-    decoding,
-    erp,
-    inspect as bp_inspect,
-    microstate,
-    set_style,
-    source,
-    stats,
-    tfr,
-)
+from . import BrainPlotError, __version__, set_style
 from ._tokens import STYLE_ALIASES, TOKEN_PRESETS, VISUAL_TONES
 
 _CLI_STYLE_CHOICES = sorted(set(TOKEN_PRESETS) | set(STYLE_ALIASES))
 
-_SPEC_COMMANDS = {
-    "plot": compose,
-    "compose": compose,
-    "tfr": tfr.plot,
-    "microstate": microstate.plot,
-    "cluster": stats.cluster,
-    "source": source.plot,
-    "behavior": behavior.plot,
-    "erp-image": erp.image,
-    "conn": lambda spec, show=True: stats.plot(spec, kind="conn", show=show),
-    "distribution": lambda spec, show=True: behavior.plot(spec, kind="distribution", show=show),
-    "grammar": lambda spec, show=True: behavior.plot(spec, kind="grammar", show=show),
-    "neuro-map": lambda spec, show=True: source.plot(spec, kind="neuro_map", show=show),
-    "sequence": lambda spec, show=True: microstate.plot(spec, kind="sequence", show=show),
-    "stats": stats.plot,
-    "psd": tfr.psd,
-    "mvpa": decoding.plot,
+_SPEC_OPERATIONS: dict[str, str] = {
+    "plot": "compose",
+    "compose": "compose",
+    "tfr": "tfr",
+    "microstate": "microstate",
+    "cluster": "cluster",
+    "source": "source",
+    "behavior": "behavior",
+    "erp-image": "erp_image",
+    "conn": "conn",
+    "distribution": "distribution",
+    "grammar": "grammar",
+    "neuro-map": "neuro_map",
+    "sequence": "sequence",
+    "stats": "stats",
+    "psd": "psd",
+    "mvpa": "mvpa",
 }
+
+
+def _env_isolated() -> bool:
+    return os.environ.get("BRAINPLOT_CLI_ISOLATED", "").strip().lower() in {"1", "true", "yes"}
 
 
 def _add_style_arguments(parser: argparse.ArgumentParser, *, suppress_default: bool = False) -> None:
@@ -77,6 +69,12 @@ def _add_style_arguments(parser: argparse.ArgumentParser, *, suppress_default: b
         default=argparse.SUPPRESS if suppress_default else False,
         help="Enable accessibility mode (microstate bar hatching and redundant curve encoding).",
     )
+    parser.add_argument(
+        "--isolated",
+        action="store_true",
+        default=argparse.SUPPRESS if suppress_default else False,
+        help="Run declarative spec commands in an isolated worker subprocess instead of in-process.",
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -91,7 +89,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", metavar="<subcommand>")
 
     sub.add_parser("version", help="Print installed brainplot version.")
-    sub.add_parser("check-env", help="Verify Python packages, optional extras, and fonts.")
+    sub.add_parser("check-env", parents=[style_parent], help="Verify Python packages, optional extras, and fonts.")
     sub.add_parser("list-types", help="List supported presets, panel types, and standalone modes.")
 
     p_inspect = sub.add_parser("inspect", help="Inspect a data file or folder.")
@@ -111,24 +109,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Either '<spec.json>' (runs plot) or '<plot|explore|windows|inspect> <path>'.",
     )
 
-    for cmd_name in (
-        "plot",
-        "compose",
-        "tfr",
-        "microstate",
-        "cluster",
-        "source",
-        "behavior",
-        "erp-image",
-        "conn",
-        "distribution",
-        "grammar",
-        "neuro-map",
-        "sequence",
-        "stats",
-        "psd",
-        "mvpa",
-    ):
+    for cmd_name in _SPEC_OPERATIONS:
         p_cmd = sub.add_parser(
             cmd_name,
             parents=[style_parent],
@@ -140,7 +121,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 _PANEL_LABEL_COMMANDS = {"erp", "plot", "compose", "tfr", "cluster", "topo-uncertainty"}
 _POLARITY_COMMANDS = {"erp", "plot", "compose", "cluster", "erp-image"}
-_PLOTTING_COMMANDS = {"erp"} | set(_SPEC_COMMANDS)
+_PLOTTING_COMMANDS = {"erp"} | set(_SPEC_OPERATIONS)
 
 
 def _warn_inapplicable_style_flags(cmd: str, args: argparse.Namespace) -> None:
@@ -180,6 +161,31 @@ def _run_brain_plot_script(argv: list[str]) -> int:
     return int(compose_mod.main(argv))
 
 
+def _load_worker_module():
+    module_name = "_brainplot_worker_runtime"
+    mod = sys.modules.get(module_name)
+    if mod is not None:
+        return mod
+    import importlib.util
+
+    worker_path = Path(__file__).resolve().with_name("_worker.py")
+    spec = importlib.util.spec_from_file_location(module_name, worker_path)
+    if spec is None or spec.loader is None:
+        raise BrainPlotError(f"Unable to load worker module from {worker_path}")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _run_spec_operation(operation: str, spec: Any = None, *, isolated: bool = False) -> Any:
+    if isolated:
+        from . import _worker as run_worker
+
+        return run_worker(operation, spec)
+    return _load_worker_module().run_in_process(operation, spec)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -199,12 +205,13 @@ def main(argv: list[str] | None = None) -> int:
             accessible=True if getattr(args, "accessible", False) else None,
         )
         _warn_inapplicable_style_flags(cmd, args)
+    isolated = bool(getattr(args, "isolated", False)) or _env_isolated()
     if cmd == "version":
         print(f"brainplot {__version__}")
         return 0
     if cmd == "check-env":
         try:
-            check_env()
+            _run_spec_operation("check_env", isolated=isolated)
             return 0
         except BrainPlotError as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
@@ -219,19 +226,29 @@ def main(argv: list[str] | None = None) -> int:
         raw = args.args
         try:
             if len(raw) == 1:
-                erp.plot(Path(raw[0]), show=False)
+                _run_spec_operation("erp", Path(raw[0]), isolated=isolated)
             elif len(raw) == 2 and raw[0] in ("plot", "explore", "windows", "inspect"):
                 subcmd, target = raw[0], Path(raw[1])
                 if subcmd == "plot":
-                    erp.plot(target, show=False)
+                    _run_spec_operation("erp", target, isolated=isolated)
                 elif subcmd == "explore":
-                    erp.explore(target, show=False)
+                    _run_spec_operation("erp_explore", target, isolated=isolated)
                 elif subcmd == "windows":
-                    erp.find_windows(target)
+                    _run_spec_operation("erp_windows", target, isolated=isolated)
                 elif subcmd == "inspect":
                     import json
 
-                    print(json.dumps(bp_inspect(target), indent=2, ensure_ascii=False))
+                    if (
+                        not isolated
+                        and target.is_dir()
+                        and any(target.rglob(pat) for pat in ("*-epo.fif", "*-ave.fif", "*.set"))
+                    ):
+                        info = _run_spec_operation("inspect", target, isolated=False)
+                    else:
+                        from . import inspect as bp_inspect
+
+                        info = bp_inspect(target)
+                    print(json.dumps(info, indent=2, ensure_ascii=False))
             else:
                 print("ERROR: usage: brainplot erp [plot|explore|windows|inspect] <path>", file=sys.stderr)
                 return 2
@@ -240,12 +257,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ERROR: {exc}", file=sys.stderr)
             return 1
 
-    fn = _SPEC_COMMANDS.get(cmd)
-    if fn is None:
+    operation = _SPEC_OPERATIONS.get(cmd)
+    if operation is None:
         print(f"ERROR: unknown subcommand {cmd!r}", file=sys.stderr)
         return 2
     try:
-        fn(Path(args.spec), show=False)
+        _run_spec_operation(operation, Path(args.spec), isolated=isolated)
         return 0
     except BrainPlotError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

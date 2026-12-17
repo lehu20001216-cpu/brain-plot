@@ -4,8 +4,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 
-from ._house import LANCET, STYLE as HOUSE_STYLE
 from ._tokens import (
+    LANCET,
     PALETTE_DEFINITIONS,
     SELECTABLE_STYLE_PRESETS,
     STYLE_ALIASES,
@@ -13,6 +13,8 @@ from ._tokens import (
     VISUAL_TONES,
     resolve_preset_name,
 )
+
+HOUSE_STYLE = TOKEN_PRESETS["brain-paper"].to_rc_params()
 
 _LANCET = tuple(LANCET)
 _CONTRAST = PALETTE_DEFINITIONS["contrast"]

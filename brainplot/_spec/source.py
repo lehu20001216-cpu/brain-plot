@@ -12,6 +12,7 @@ import json
 import pickle
 import sys
 import zipfile
+from functools import lru_cache
 from pathlib import Path
 
 import matplotlib
@@ -204,6 +205,7 @@ def _model_digest(model):
     return digest.hexdigest()
 
 
+@lru_cache(maxsize=8)
 def threshold_cmap(cmap_name="hot"):
     """Colormap with the lowest LUT entry fully transparent: values <= fmin are hidden, everything above is opaque (SRC4)."""
     lut = matplotlib.colormaps[cmap_name](np.linspace(0.0, 1.0, 256))
@@ -219,20 +221,56 @@ class BrainRenderer:
             "lh": src[0]["vertno"],
             "rh": src[1]["vertno"],
         }
+        self._brains = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.close()
+        return False
+
+    def close(self):
+        brains_dict = getattr(self, "_brains", None)
+        if not brains_dict:
+            return
+        brains = list(brains_dict.values())
+        brains_dict.clear()
+        first_err = None
+        for b in brains:
+            try:
+                b.close()
+            except Exception as exc:
+                if first_err is None:
+                    first_err = exc
+        if first_err is not None:
+            raise first_err
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
     def render(self, hemi, values, fmin, fmid, fmax, figure="figure", row="row", col="col"):
-        b = mne.viz.Brain(
-            "fsaverage",
-            hemi,
-            "inflated",
-            subjects_dir=self.subjects_dir,
-            background="white",
-            cortex="low_contrast",
-            show=True,
-            size=800,
-        )
-        b.show_view("lateral")
+        b = self._brains.get(hemi)
+        if b is None:
+            b = mne.viz.Brain(
+                "fsaverage",
+                hemi,
+                "inflated",
+                subjects_dir=self.subjects_dir,
+                background="white",
+                cortex="low_contrast",
+                show=True,
+                size=800,
+            )
+            self._brains[hemi] = b
+            b.show_view("lateral")
+
         v = self.vertno[hemi]
+        # add_data() replaces the default "data" overlay in-place (calling b.remove_data()
+        # in MNE removes the cortex surface mesh actor itself, yielding blank screenshots).
         b.add_data(
             values,
             fmin=fmin,
@@ -246,7 +284,6 @@ class BrainRenderer:
             smoothing_steps=10,
         )
         raw_img = b.screenshot()
-        b.close()
 
         mask = ~np.all(raw_img >= 254, axis=-1)
         if float(np.mean(mask)) < 0.20:
@@ -633,37 +670,37 @@ def plot(spec, subjects_dir=None, src=None, bem=None, fwd=None):
     is_legacy = spec.get("style") == "legacy"
     active_style = None if is_legacy else resolve_active_style(spec.get("style"))
     cmap_name = "cividis" if (active_style is not None and active_style.accessible) else "hot"
-    renderer = BrainRenderer(s_dir, src_obj, cmap_name=cmap_name)
     color_limits = {}
     window_images = []
     n_lh = len(src_obj[0]["vertno"])
-    for w in windows:
-        t_mask = (times_ms >= w["tmin_ms"] - 1e-3) & (times_ms <= w["tmax_ms"] + 1e-3)
-        if not np.any(t_mask):
-            ep.die(
-                f"window {w['name']} [{w['tmin_ms']}, {w['tmax_ms']}] ms has no time points in data [{times_ms[0]:.0f}, {times_ms[-1]:.0f}] ms"
+    with BrainRenderer(s_dir, src_obj, cmap_name=cmap_name) as renderer:
+        for w in windows:
+            t_mask = (times_ms >= w["tmin_ms"] - 1e-3) & (times_ms <= w["tmax_ms"] + 1e-3)
+            if not np.any(t_mask):
+                ep.die(
+                    f"window {w['name']} [{w['tmin_ms']}, {w['tmax_ms']}] ms has no time points in data [{times_ms[0]:.0f}, {times_ms[-1]:.0f}] ms"
+                )
+
+            maps = [grand_avg[c][:, t_mask].mean(axis=-1) for c in range(n_cond)]
+            all_vals = np.concatenate(maps)
+            fmin = float(np.percentile(all_vals, thresh_pct))
+            fmax = float(np.percentile(all_vals, max_pct))
+            if fmin >= fmax:
+                fmax = fmin + 1e-6
+            fmid = (fmin + fmax) / 2.0
+            lim = dict(
+                fmin=fmin, fmid=fmid, fmax=fmax, samples_ms=[float(times_ms[t_mask][0]), float(times_ms[t_mask][-1])]
             )
+            color_limits[f"window_{w['name']}"] = lim
 
-        maps = [grand_avg[c][:, t_mask].mean(axis=-1) for c in range(n_cond)]
-        all_vals = np.concatenate(maps)
-        fmin = float(np.percentile(all_vals, thresh_pct))
-        fmax = float(np.percentile(all_vals, max_pct))
-        if fmin >= fmax:
-            fmax = fmin + 1e-6
-        fmid = (fmin + fmax) / 2.0
-        lim = dict(
-            fmin=fmin, fmid=fmid, fmax=fmax, samples_ms=[float(times_ms[t_mask][0]), float(times_ms[t_mask][-1])]
-        )
-        color_limits[f"window_{w['name']}"] = lim
-
-        cond_images = []
-        for c_idx, values in enumerate(maps):
-            name = w["name"]
-            key = cond_keys[c_idx]
-            img_lh = renderer.render("lh", values[:n_lh], fmin, fmid, fmax, figure=fig_type, row=key, col=name)
-            img_rh = renderer.render("rh", values[n_lh:], fmin, fmid, fmax, figure=fig_type, row=key, col=name)
-            cond_images.append((img_lh, img_rh))
-        window_images.append(cond_images)
+            cond_images = []
+            for c_idx, values in enumerate(maps):
+                name = w["name"]
+                key = cond_keys[c_idx]
+                img_lh = renderer.render("lh", values[:n_lh], fmin, fmid, fmax, figure=fig_type, row=key, col=name)
+                img_rh = renderer.render("rh", values[n_lh:], fmin, fmid, fmax, figure=fig_type, row=key, col=name)
+                cond_images.append((img_lh, img_rh))
+            window_images.append(cond_images)
 
     plt.rcParams.update(ep.STYLE)
     probe = plt.figure(figsize=(10, 10))
