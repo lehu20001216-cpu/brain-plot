@@ -616,7 +616,7 @@ def inspect(data_path: str | os.PathLike[str]) -> dict[str, Any]:
     """
     target = Path(data_path)
     if target.is_dir():
-        has_mne_subjects = any(target.rglob(pat) for pat in ("*-epo.fif", "*-ave.fif", "*.set"))
+        has_mne_subjects = any(next(target.rglob(pat), None) is not None for pat in ("*-epo.fif", "*-ave.fif", "*.set"))
         if has_mne_subjects:
             return _worker("inspect", target)
     return _get_lazy("ingest").inspect_path(target).to_dict()

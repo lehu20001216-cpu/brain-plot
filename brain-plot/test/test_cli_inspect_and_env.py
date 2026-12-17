@@ -24,6 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 GOLDEN_ROOT = Path(__file__).resolve().parent / "data" / "golden_ingestion"
 
 CORE_PACKAGES = ("mne", "matplotlib", "numpy", "scipy", "pandas", "h5py")
+BLOCKED_HEAVY_PACKAGES = (*CORE_PACKAGES, "PIL")
 
 
 def _run_with_blocked_scientific_imports(code: str) -> subprocess.CompletedProcess[str]:
@@ -33,7 +34,7 @@ def _run_with_blocked_scientific_imports(code: str) -> subprocess.CompletedProce
         import sys
         from importlib.abc import MetaPathFinder
 
-        _BLOCKED = {set(CORE_PACKAGES)!r}
+        _BLOCKED = {set(BLOCKED_HEAVY_PACKAGES)!r}
 
         class _BlockScientific(MetaPathFinder):
             def find_spec(self, fullname, path, target=None):
@@ -171,6 +172,31 @@ class TestUnifiedCliInspect:
         cap_compose = capsys.readouterr()
         assert rc_compose == 0, cap_compose.err
         assert json.loads(cap_compose.out) == expected
+
+    def test_non_mne_directory_does_not_route_to_erp_worker(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        empty_dir = tmp_path / "empty_dir"
+        empty_dir.mkdir()
+        non_mne_dir = tmp_path / "non_mne_dir"
+        non_mne_dir.mkdir()
+        (non_mne_dir / "erp_table.csv").write_text("time_ms,condition,Fz\n0,Target,1.2\n", encoding="utf-8")
+
+        for target in (empty_dir, non_mne_dir):
+            expected = bp.inspect(target)
+            with patch(
+                "brainplot.cli._run_spec_operation",
+                side_effect=AssertionError("_run_spec_operation must not be called for non-MNE directories"),
+            ):
+                rc_cli = cli_main(["inspect", str(target)])
+                cap_cli = capsys.readouterr()
+                assert rc_cli == 0, cap_cli.err
+                assert json.loads(cap_cli.out) == expected
+
+                rc_erp = cli_main(["erp", "inspect", str(target)])
+                cap_erp = capsys.readouterr()
+                assert rc_erp == 0, cap_erp.err
+                assert json.loads(cap_erp.out) == expected
 
     def test_legacy_csv_and_npz_fallback_parity(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
         csv_path = tmp_path / "erp_table.csv"
