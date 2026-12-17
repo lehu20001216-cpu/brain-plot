@@ -3309,6 +3309,22 @@ def check_explore(spec):
     validate_topomap_sensor_spec(spec)
     if spec.get("layout", "grid") not in ("grid", "topo_grid"):
         die("explore layout must be 'grid' or 'topo_grid'")
+    if "channels" in spec:
+        ch = spec["channels"]
+        if spec.get("layout", "grid") == "topo_grid":
+            if ch != "all" and not (
+                isinstance(ch, list) and ch and all(text(x) for x in ch) and len(ch) == len(set(ch))
+            ):
+                die(
+                    "explore layout 'topo_grid' expects channels to be 'all' or a non-empty list of unique channel names"
+                )
+        elif not (
+            isinstance(ch, list)
+            and ch
+            and all(isinstance(r, list) and r and all(text(x) for x in r) for r in ch)
+            and len(sum(ch, [])) == len(set(sum(ch, [])))
+        ):
+            die("explore layout 'grid' expects channels to be rows of unique channel names")
     if spec.get("error", "none") not in ("none", "sem"):
         die("explore error must be 'none' or 'sem'")
     if spec.get("topo_scale", "global") not in ("component", "global"):
@@ -3634,7 +3650,8 @@ def explore(spec):
                 )
             except ValueError as exc:
                 die(str(exc))
-            report_layout(fig, outs[-1].name)
+            notes = list(_rmeta.get("warnings", []))
+            report_layout(fig, outs[-1].name, notes)
             save_figure(fig, outs[-1], dpi=300, formats=spec.get("formats"), style=spec.get("style"))
             plt.close(fig)
             archive(outs[-1])

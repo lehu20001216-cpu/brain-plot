@@ -80,7 +80,7 @@ def _apply_style_context(name, spec, style_ctx):
             spec["cmap"] = ctx_cmap
     if ctx_accessible and name not in _STRICT_SPEC_OPS and "accessible" not in spec:
         spec["accessible"] = True
-    if ctx_topomap_sensors and name in {"erp", "tfr"} and "sensors" not in spec:
+    if ctx_topomap_sensors and name in {"erp", "erp_explore", "tfr"} and "sensors" not in spec:
         spec["sensors"] = ctx_topomap_sensors
     if name in {"sequence", "microstate"} and "hatch" not in spec:
         if ctx_hatch is not None:

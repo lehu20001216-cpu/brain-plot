@@ -83,11 +83,14 @@ def plot(
         if is_spec_input(data):
             if isinstance(data, dict):
                 spec_data = dict(data)
-                spec_data.setdefault("kind", "erp")
-                spec_data.setdefault("layout", "topo_grid")
-                spec_data.setdefault("channels", "all")
-                return _bp._plot("erp", spec_data, show)
-            return _bp._plot("erp", data, show)
+            else:
+                from ._spec.erp import read_spec
+
+                spec_data = dict(read_spec(data))
+            spec_data.setdefault("kind", "erp")
+            spec_data.setdefault("layout", "topo_grid")
+            spec_data.setdefault("channels", "all")
+            return _bp._plot("erp", spec_data, show)
         from collections.abc import Mapping
 
         from ._render.waveform import plot_erp_topo_grid

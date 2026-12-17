@@ -220,3 +220,90 @@ def test_declarative_erp_topo_grid_and_explore(montage_name, ch_names, expected_
         assert explore_pngs[0].is_file()
         assert "ERP-topo-grid" in explore_pngs[0].name
     plt.close("all")
+
+
+def test_explore_topo_grid_with_explicit_channels_and_validation():
+    with tempfile.TemporaryDirectory() as tmp:
+        data_dir = _write_synthetic_ave_dataset(Path(tmp), "standard_1020", CH_19)
+        base = {
+            "data": str(data_dir),
+            "conditions": {"Standard": "Standard", "Target": "Target"},
+            "formats": ["png"],
+        }
+        pngs_all = bp.erp.explore({**base, "channels": "all"}, show=False, layout="topo_grid")
+        assert len(pngs_all) == 1
+        assert pngs_all[0].is_file()
+        assert "ERP-topo-grid_all_" in pngs_all[0].name
+
+        pngs_sub = bp.erp.explore({**base, "channels": ["Fz", "Cz", "Pz"]}, show=False, layout="topo_grid")
+        assert len(pngs_sub) == 1
+        assert pngs_sub[0].is_file()
+        assert "ERP-topo-grid_3ch_" in pngs_sub[0].name
+
+        # Invalid channels for topo_grid (duplicate names or 2D grid rows) rejected by check_explore
+        with pytest.raises(SystemExit):
+            erp_spec.check_explore({**base, "layout": "topo_grid", "channels": ["Fz", "Fz"]})
+        with pytest.raises(SystemExit):
+            erp_spec.check_explore({**base, "layout": "topo_grid", "channels": [["Fz", "Cz"]]})
+    plt.close("all")
+
+
+def test_plot_erp_topo_grid_numpy_array_valid_and_mismatch():
+    from brainplot._render.waveform import plot_erp_topo_grid
+
+    info = _make_montage_info("standard_1020", CH_19)
+    times = np.linspace(-0.2, 0.6, 81)
+    rng = np.random.default_rng(7)
+    arr_2d = rng.normal(0.0, 1.5, (len(CH_19), times.size))
+    fig = plot_erp_topo_grid(arr_2d, times=times, info=info, unit="uV", labels="CondA")
+    try:
+        _assert_clean_topo_grid(fig, len(CH_19))
+    finally:
+        plt.close(fig)
+
+    arr_3d = rng.normal(0.0, 1.5, (2, len(CH_19), times.size))
+    fig3 = plot_erp_topo_grid(arr_3d, times=times, info=info, unit="uV", labels=["A", "B"])
+    try:
+        _assert_clean_topo_grid(fig3, len(CH_19))
+    finally:
+        plt.close(fig3)
+
+    # Mismatched channel count when picks is None raises clear ValueError
+    bad_arr = rng.normal(0.0, 1.5, (len(CH_19) - 2, times.size))
+    with pytest.raises(ValueError, match="channel count"):
+        plot_erp_topo_grid(bad_arr, times=times, info=info, unit="uV")
+
+
+def test_topo_grid_json_spec_file_path():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        data_dir = _write_synthetic_ave_dataset(root, "standard_1020", CH_19)
+        spec_path = root / "topo_grid_spec.json"
+        # Intentionally omit kind/layout/channels and use a relative data path to verify read_spec + setdefault
+        spec_payload = {
+            "data": data_dir.name,
+            "conditions": {"Standard": "Standard", "Target": "Target"},
+            "overlay": "conditions",
+            "formats": ["png"],
+        }
+        spec_path.write_text(json.dumps(spec_payload), encoding="utf-8")
+
+        pngs_alias = bp.erp.topo_grid(spec_path, show=False)
+        assert len(pngs_alias) == 1
+        assert pngs_alias[0].is_file()
+        assert "ERP-topo-grid_all_" in pngs_alias[0].name
+
+        pngs_plot = bp.erp.plot(str(spec_path), kind="topo_grid", show=False)
+        assert len(pngs_plot) == 1
+        assert pngs_plot[0].is_file()
+        assert "ERP-topo-grid_all_" in pngs_plot[0].name
+    plt.close("all")
+
+
+def test_topo_grid_single_channel():
+    ev_dict = _make_evoked_dict("standard_1020", ["Cz"], n_subj=3)
+    disp = bp.erp.topo_grid(ev_dict, band="se", title="Single channel")
+    try:
+        _assert_clean_topo_grid(disp.fig, 1)
+    finally:
+        disp.close()

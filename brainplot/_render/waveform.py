@@ -906,7 +906,7 @@ def render_erp_topo_grid(
             va="top",
             fontsize=ch_font_pt,
             fontweight="bold",
-            bbox={"boxstyle": "square,pad=0.06", "fc": "white", "ec": "none", "alpha": 1.0},
+            bbox={"boxstyle": "square,pad=0.06", "fc": active_style.facecolor, "ec": "none", "alpha": 1.0},
             clip_on=True,
             zorder=5,
             **font_kw,
@@ -930,6 +930,8 @@ def render_erp_topo_grid(
         if not _overlaps_any(ref_x0, ref_y0, rw_try, rh_try):
             ref_w_mm, ref_h_mm = rw_try, rh_try
             break
+    else:
+        ref_w_mm, ref_h_mm = ref_w_mm * 0.6, ref_h_mm * 0.6
 
     scale_ax = fig.add_axes([ref_x0 / w_mm, ref_y0 / h_mm, ref_w_mm / w_mm, ref_h_mm / h_mm], zorder=3)
     scale_ax.set_facecolor(active_style.facecolor)
@@ -1139,6 +1141,10 @@ def plot_erp_topo_grid(
         ts = seconds(times, size=raw.shape[-1])
         scale = scale_eeg(unit)
         if picks is None:
+            if raw.shape[1] != len(info["ch_names"]):
+                raise ValueError(
+                    f"Array data channel count ({raw.shape[1]}) must match len(info['ch_names']) ({len(info['ch_names'])})."
+                )
             ch_types = info.get_channel_types()
             bads = set(info["bads"])
             idx = [i for i, (n, t_) in enumerate(zip(info["ch_names"], ch_types)) if t_ == "eeg" and n not in bads]

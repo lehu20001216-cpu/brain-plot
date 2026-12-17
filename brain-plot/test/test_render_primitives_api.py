@@ -543,6 +543,11 @@ class TopomapSensorOptionsTest(unittest.TestCase):
             np.testing.assert_array_equal(call_kw["mask"], expected_mask)
             self.assertEqual(call_kw["mask_params"], {"markeredgewidth": 0.8, "markerfacecolor": "yellow"})
 
+            # Empty highlight_channels=[] produces an all-False boolean mask without error
+            plot_topomap(ev, time=0.2, highlight_channels=[])
+            empty_kw = spy.call_args.kwargs
+            np.testing.assert_array_equal(empty_kw["mask"], np.zeros(len(ev.ch_names), dtype=bool))
+
         with self.assertRaisesRegex(ValueError, "Unknown channel"):
             plot_topomap(ev, time=0.2, highlight_channels=["NO_SUCH_CH"])
 
@@ -600,6 +605,20 @@ class TopomapSensorOptionsTest(unittest.TestCase):
         self.assertEqual(kw["names"], list(ev.ch_names))
         self.assertEqual(kw["mask_params"], {"markeredgewidth": 0.3, "markersize": 5})
         self.assertEqual(int(kw["mask"].sum()), 1)
+
+        erp_empty_hl = dict(erp_valid, highlight_channels=[])
+        erp_spec.check_spec(erp_empty_hl)
+        kw_empty = erp_spec.topomap_sensor_kwargs(erp_empty_hl, ev.info)
+        self.assertEqual(int(kw_empty["mask"].sum()), 0)
+
+        from brainplot._worker import _apply_style_context
+
+        forwarded = _apply_style_context(
+            "erp_explore",
+            {"data": "/tmp/nonexistent", "conditions": {"A": "A"}},
+            {"topomap_sensors": True},
+        )
+        self.assertIs(forwarded["sensors"], True)
 
         tfr_valid = {
             "data": "/tmp/nonexistent",
