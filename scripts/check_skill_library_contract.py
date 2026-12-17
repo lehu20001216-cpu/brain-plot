@@ -2,12 +2,15 @@
 """Static Skill-Library contract guard for brain-plot.
 
 Verifies three architectural invariants without importing heavy scientific dependencies:
-1. One-way dependency (Skill -> Library): ``brainplot/`` never imports or references
-   ``SKILL.md`` or ``tests/`` fixtures.
+1. One-way dependency (Skill -> Library): ``brainplot/`` never imports (statically or
+   dynamically) or references ``SKILL.md``, ``tests/`` fixtures, or ``brain-plot/evals``.
 2. Dual-track sync: root ``SKILL.md`` and ``brain-plot/SKILL.md`` are byte-identical,
    and all referenced ``references/*.md`` guides exist under ``brain-plot/references/``.
-3. CLI / Worker / SKILL consistency: documented ``brainplot <subcommand>`` entries in
-   ``SKILL.md`` match ``brainplot/cli.py`` and ``brainplot/_worker.py``.
+3. CLI / Worker / SKILL consistency: documented ``brainplot <subcommand>`` and
+   ``python -m brainplot.cli <subcommand>`` entries across ``SKILL.md``,
+   ``brain-plot/SKILL.md``, and ``brain-plot/references/*.md`` (both inline backticks
+   and fenced shell/unlabeled code blocks) match ``brainplot/cli.py`` and
+   ``brainplot/_worker.py``.
 """
 
 from __future__ import annotations
@@ -20,15 +23,6 @@ import sys
 
 DEFAULT_REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# Narrow legacy allowlist for pre-existing advisory strings in brainplot/_spec/erp.py
-# (outside the disjoint scope of this guard). If removed upstream, this check still passes.
-_LEGACY_ADVISORY_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("brainplot/_spec/erp.py", "SKILL.md Canvas"),
-        ("brainplot/_spec/erp.py", "SKILL.md step 5"),
-    }
-)
-
 _FORBIDDEN_IMPORT_PREFIXES = (
     "brain-plot",
     "brain_plot",
@@ -39,27 +33,146 @@ _FORBIDDEN_IMPORT_PREFIXES = (
 
 _FORBIDDEN_TEXT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("SKILL.md reference", re.compile(r"\bSKILL\.md\b")),
-    ("tests/ fixture reference", re.compile(r"(?:^|[\"'/\s\\])tests[/\\](?:data|baseline_legacy)(?:[/\\]|$|\b)")),
-    ("legacy test fixture reference", re.compile(r"brain-plot[/\\]test(?:[/\\]|$|\b)")),
+    ("tests/ fixture reference", re.compile(r"(?<![A-Za-z0-9_])tests[/\\]+(?:data|baseline_legacy)(?:[/\\]|$|\b)")),
+    ("legacy test fixture reference", re.compile(r"brain-plot[/\\]+test(?:[/\\]|$|\b)")),
     ("baseline_legacy fixture reference", re.compile(r"\bbaseline_legacy\b")),
-    ("evals reference", re.compile(r"brain-plot[/\\]evals(?:[/\\]|$|\b)")),
+    ("evals reference", re.compile(r"brain-plot[/\\]+evals(?:[/\\]|$|\b)")),
 )
 
-_CLI_CMD_RE = re.compile(r"`brainplot\s+([a-z][a-z0-9_-]*)(?![a-zA-Z0-9_-])")
 _REF_DOC_RE = re.compile(r"`(?:brain-plot/)?(references/[a-zA-Z0-9_.-]+\.md)`")
 
+_FENCE_OPEN_RE = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
+_INLINE_BACKTICK_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
+_SHELL_SEP_RE = re.compile(r"\s*(?:&&|\|\||;|\|)\s*")
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=\S*\s+")
+_PYTHON_CLI_RE = re.compile(r"^python(?:\d+(?:\.\d+)*)?\s+-m\s+brainplot\.cli(?:\s+|$)")
+_BRAINPLOT_CMD_RE = re.compile(r"^brainplot(?:\s+|$)")
+_SUBCMD_TOKEN_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]*$")
 
-def _is_allowlisted_legacy_line(rel_path: str, line: str) -> bool:
-    """Return True only if every SKILL.md mention on ``line`` is an allowlisted legacy advisory."""
-    if "SKILL.md" not in line:
+_SHELL_FENCE_LANGS: frozenset[str] = frozenset({"", "bash", "sh", "shell", "console"})
+
+
+def _fold_const_str(node: ast.AST | None) -> str | None:
+    """Lightweight static constant folding for string expressions.
+
+    Supports string literals, ``+`` concatenation, constant f-strings, and
+    ``sep.join([...])`` / ``sep.join((...))``.
+    """
+    if node is None:
+        return None
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _fold_const_str(node.left)
+        right = _fold_const_str(node.right)
+        if left is not None and right is not None:
+            return left + right
+        return None
+    if isinstance(node, ast.JoinedStr):
+        parts: list[str] = []
+        for value in node.values:
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                parts.append(value.value)
+            elif isinstance(value, ast.FormattedValue) and value.conversion == -1 and value.format_spec is None:
+                folded = _fold_const_str(value.value)
+                if folded is None:
+                    return None
+                parts.append(folded)
+            else:
+                return None
+        return "".join(parts)
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "join"
+        and len(node.args) == 1
+        and not node.keywords
+    ):
+        sep = _fold_const_str(node.func.value)
+        seq = node.args[0]
+        if sep is not None and isinstance(seq, (ast.List, ast.Tuple)):
+            items: list[str] = []
+            for elt in seq.elts:
+                folded = _fold_const_str(elt)
+                if folded is None:
+                    return None
+                items.append(folded)
+            return sep.join(items)
+    return None
+
+
+def _collect_import_aliases(tree: ast.AST) -> tuple[dict[str, str], dict[str, str]]:
+    """Return ``(module_aliases, symbol_aliases)`` for resolving dynamic import calls."""
+    mod_aliases: dict[str, str] = {
+        "importlib": "importlib",
+        "runpy": "runpy",
+        "builtins": "builtins",
+    }
+    sym_aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                asname = alias.asname or alias.name.split(".")[0]
+                if alias.asname:
+                    mod_aliases[asname] = alias.name
+                else:
+                    mod_aliases[asname] = asname
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                asname = alias.asname or alias.name
+                sym_aliases[asname] = f"{node.module}.{alias.name}"
+    return mod_aliases, sym_aliases
+
+
+def _resolve_dotted_callee(
+    func: ast.AST,
+    mod_aliases: dict[str, str],
+    sym_aliases: dict[str, str],
+) -> str | None:
+    """Resolve an ``ast.Call.func`` to its canonical dotted name when possible."""
+    if isinstance(func, ast.Name):
+        return sym_aliases.get(func.id, func.id)
+    if isinstance(func, ast.Attribute):
+        parts: list[str] = [func.attr]
+        cur = func.value
+        while isinstance(cur, ast.Attribute):
+            parts.append(cur.attr)
+            cur = cur.value
+        if isinstance(cur, ast.Name):
+            root = cur.id
+            resolved_root = sym_aliases.get(root) or mod_aliases.get(root, root)
+            parts.append(resolved_root)
+            return ".".join(reversed(parts))
+    return None
+
+
+def _get_call_arg(call: ast.Call, index: int, kw_name: str) -> ast.AST | None:
+    """Return positional argument ``index`` or keyword argument ``kw_name`` if present."""
+    if index < len(call.args):
+        return call.args[index]
+    for kw in call.keywords:
+        if kw.arg == kw_name:
+            return kw.value
+    return None
+
+
+def _is_forbidden_module_target(target: str) -> bool:
+    stripped = target.strip()
+    if not stripped:
         return False
-    cleaned = line
-    matched_any = False
-    for allow_path, phrase in _LEGACY_ADVISORY_ALLOWLIST:
-        if rel_path == allow_path and phrase in cleaned:
-            cleaned = cleaned.replace(phrase, "")
-            matched_any = True
-    return matched_any and "SKILL.md" not in cleaned
+    top = stripped.lstrip(".").split(".")[0]
+    return top in _FORBIDDEN_IMPORT_PREFIXES
+
+
+def _check_text_patterns(text: str) -> list[str]:
+    """Return labels of all forbidden text patterns matched in ``text``."""
+    matched: list[str] = []
+    for label, pattern in _FORBIDDEN_TEXT_PATTERNS:
+        if pattern.search(text):
+            matched.append(label)
+    return matched
 
 
 def check_library_reverse_references(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
@@ -78,12 +191,15 @@ def check_library_reverse_references(repo_root: Path = DEFAULT_REPO_ROOT) -> lis
             errors.append(f"{rel}: failed to read file ({exc})")
             continue
 
-        # 1. AST import inspection
+        # 1. AST static + dynamic import & folded-string inspection
         try:
             tree = ast.parse(source, filename=rel)
         except SyntaxError as exc:
             errors.append(f"{rel}:{exc.lineno}: syntax error during AST parse ({exc.msg})")
             continue
+
+        mod_aliases, sym_aliases = _collect_import_aliases(tree)
+        seen_text_violations: set[tuple[int, str]] = set()
 
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -101,13 +217,56 @@ def check_library_reverse_references(repo_root: Path = DEFAULT_REPO_ROOT) -> lis
                             f"{rel}:{node.lineno}: forbidden import from {node.module!r} "
                             "(library must not depend on Skill/tests)"
                         )
+            elif isinstance(node, ast.Call):
+                callee = _resolve_dotted_callee(node.func, mod_aliases, sym_aliases)
+                if callee in {"importlib.import_module", "__import__", "builtins.__import__", "runpy.run_module"}:
+                    name_kw = "mod_name" if callee == "runpy.run_module" else "name"
+                    name_val = _fold_const_str(_get_call_arg(node, 0, name_kw))
+                    if name_val is not None and _is_forbidden_module_target(name_val):
+                        errors.append(
+                            f"{rel}:{node.lineno}: forbidden dynamic import via {callee}({name_val!r}) "
+                            "(library must not depend on Skill/tests)"
+                        )
+                    if callee == "importlib.import_module":
+                        pkg_val = _fold_const_str(_get_call_arg(node, 1, "package"))
+                        if pkg_val is not None and _is_forbidden_module_target(pkg_val):
+                            errors.append(
+                                f"{rel}:{node.lineno}: forbidden dynamic import package via {callee}(package={pkg_val!r}) "
+                                "(library must not depend on Skill/tests)"
+                            )
+                elif callee == "importlib.util.spec_from_file_location":
+                    name_val = _fold_const_str(_get_call_arg(node, 0, "name"))
+                    if name_val is not None and _is_forbidden_module_target(name_val):
+                        errors.append(
+                            f"{rel}:{node.lineno}: forbidden dynamic import via {callee}({name_val!r}) "
+                            "(library must not depend on Skill/tests)"
+                        )
+                    loc_val = _fold_const_str(_get_call_arg(node, 1, "location"))
+                    if loc_val is not None:
+                        for label in _check_text_patterns(loc_val):
+                            key = (node.lineno, label)
+                            if key not in seen_text_violations:
+                                seen_text_violations.add(key)
+                                errors.append(
+                                    f"{rel}:{node.lineno}: forbidden dynamic import path ({label}) via {callee}: {loc_val!r}"
+                                )
+
+            # Check folded string expressions (catches `"SKILL" + ".md"`, f-strings, `"".join([...])`)
+            if isinstance(node, (ast.BinOp, ast.JoinedStr, ast.Call)):
+                folded = _fold_const_str(node)
+                if folded is not None:
+                    for label in _check_text_patterns(folded):
+                        key = (node.lineno, label)
+                        if key not in seen_text_violations:
+                            seen_text_violations.add(key)
+                            errors.append(f"{rel}:{node.lineno}: forbidden {label} (folded string): {folded!r}")
 
         # 2. Line-level text/string/comment inspection
         for lineno, line in enumerate(source.splitlines(), start=1):
-            for label, pattern in _FORBIDDEN_TEXT_PATTERNS:
-                if pattern.search(line):
-                    if label == "SKILL.md reference" and _is_allowlisted_legacy_line(rel, line):
-                        continue
+            for label in _check_text_patterns(line):
+                key = (lineno, label)
+                if key not in seen_text_violations:
+                    seen_text_violations.add(key)
                     errors.append(f"{rel}:{lineno}: forbidden {label}: {line.strip()!r}")
 
     return errors
@@ -139,6 +298,105 @@ def check_skill_mirror_and_references(repo_root: Path = DEFAULT_REPO_ROOT) -> li
             errors.append(f"SKILL.md references missing guide: brain-plot/{ref_rel}")
 
     return errors
+
+
+def _extract_subcommands_from_command_snippet(snippet: str) -> set[str]:
+    """Extract CLI subcommand names from a single inline code span or shell line."""
+    found: set[str] = set()
+    stripped = snippet.strip()
+    if not stripped or stripped.startswith("#"):
+        return found
+
+    for segment in _SHELL_SEP_RE.split(stripped):
+        seg = segment.strip()
+        if not seg or seg.startswith("#"):
+            continue
+        # Strip shell prompt prefix (`$ `) if present
+        if seg.startswith("$ "):
+            seg = seg[2:].lstrip()
+        # Strip leading environment variable assignments (`FOO=bar ...`)
+        while True:
+            m_env = _ENV_ASSIGN_RE.match(seg)
+            if not m_env:
+                break
+            seg = seg[m_env.end() :].lstrip()
+
+        rest: str | None = None
+        m_py = _PYTHON_CLI_RE.match(seg)
+        if m_py:
+            rest = seg[m_py.end() :].lstrip()
+        else:
+            m_bp = _BRAINPLOT_CMD_RE.match(seg)
+            if m_bp:
+                rest = seg[m_bp.end() :].lstrip()
+
+        if not rest:
+            continue
+
+        tokens = rest.split()
+        idx = 0
+        # Skip leading global CLI flags before the subcommand (e.g. `--accessible`, `--style=foo`)
+        while idx < len(tokens) and tokens[idx].startswith("-"):
+            idx += 1
+        if idx >= len(tokens):
+            continue
+
+        raw_token = tokens[idx]
+        # Ignore comments and explicit placeholders such as `<subcommand>` or `<inspect|validate|plot>`
+        if raw_token.startswith("#") or "<" in raw_token or ">" in raw_token:
+            continue
+        # Strip trailing punctuation that occasionally appears in docs
+        token = raw_token.rstrip(",;:")
+        if _SUBCMD_TOKEN_RE.match(token):
+            found.add(token)
+
+    return found
+
+
+def extract_documented_cli_subcommands(markdown_text: str) -> set[str]:
+    """Extract ``brainplot <subcmd>`` and ``python -m brainplot.cli <subcmd>`` from Markdown.
+
+    Uses a line-based state machine to scan both inline single-backtick code spans and
+    fenced code blocks (``bash``, ``sh``, ``shell``, ``console``, and unlabeled fences).
+    """
+    commands: set[str] = set()
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    fence_active = False
+
+    for line in markdown_text.splitlines():
+        if not in_fence:
+            m_open = _FENCE_OPEN_RE.match(line)
+            if m_open:
+                marker = m_open.group(1)
+                info = m_open.group(2).strip()
+                # Inline triple backticks on a single line are not a fenced block
+                if marker[0] == "`" and "`" in info:
+                    for span in _INLINE_BACKTICK_RE.findall(line):
+                        commands.update(_extract_subcommands_from_command_snippet(span))
+                    continue
+                in_fence = True
+                fence_char = marker[0]
+                fence_len = len(marker)
+                lang = info.split()[0].lower() if info else ""
+                fence_active = lang in _SHELL_FENCE_LANGS
+                continue
+
+            for span in _INLINE_BACKTICK_RE.findall(line):
+                commands.update(_extract_subcommands_from_command_snippet(span))
+        else:
+            stripped = line.strip()
+            if stripped and set(stripped) == {fence_char} and len(stripped) >= fence_len:
+                in_fence = False
+                fence_char = ""
+                fence_len = 0
+                fence_active = False
+                continue
+            if fence_active:
+                commands.update(_extract_subcommands_from_command_snippet(line))
+
+    return commands
 
 
 def _extract_dict_string_items(tree: ast.AST, target_name: str) -> dict[str, str]:
@@ -184,11 +442,13 @@ def _extract_worker_plots(worker_path: Path) -> set[str]:
 
 
 def check_cli_worker_skill_consistency(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
-    """Verify CLI subcommands, worker plot operations, and SKILL.md commands match."""
+    """Verify CLI subcommands, worker plot operations, SKILL.md, and references/*.md match."""
     root = Path(repo_root).resolve()
     cli_path = root / "brainplot" / "cli.py"
     worker_path = root / "brainplot" / "_worker.py"
     skill_path = root / "SKILL.md"
+    mirror_skill_path = root / "brain-plot" / "SKILL.md"
+    refs_dir = root / "brain-plot" / "references"
     errors: list[str] = []
 
     for required in (cli_path, worker_path, skill_path):
@@ -208,17 +468,33 @@ def check_cli_worker_skill_consistency(repo_root: Path = DEFAULT_REPO_ROOT) -> l
             )
 
     skill_text = skill_path.read_text(encoding="utf-8")
-    documented_cmds = set(_CLI_CMD_RE.findall(skill_text))
+    documented_in_skill = extract_documented_cli_subcommands(skill_text)
 
-    unknown_in_skill = sorted(documented_cmds - cli_subcommands)
+    unknown_in_skill = sorted(documented_in_skill - cli_subcommands)
     if unknown_in_skill:
         errors.append(
             f"SKILL.md documents unknown CLI subcommand(s) not in brainplot/cli.py: {', '.join(unknown_in_skill)}"
         )
 
-    missing_in_skill = sorted(cli_subcommands - documented_cmds)
+    missing_in_skill = sorted(cli_subcommands - documented_in_skill)
     if missing_in_skill:
         errors.append(f"brainplot/cli.py defines subcommand(s) missing from SKILL.md: {', '.join(missing_in_skill)}")
+
+    # Scan mirror SKILL.md (if distinct or present) and all reference guides for unknown subcommands
+    extra_docs: list[Path] = []
+    if mirror_skill_path.is_file():
+        extra_docs.append(mirror_skill_path)
+    if refs_dir.is_dir():
+        extra_docs.extend(sorted(refs_dir.glob("*.md")))
+
+    for doc_path in extra_docs:
+        doc_rel = doc_path.relative_to(root).as_posix()
+        doc_cmds = extract_documented_cli_subcommands(doc_path.read_text(encoding="utf-8"))
+        unknown_in_doc = sorted(doc_cmds - cli_subcommands)
+        if unknown_in_doc:
+            errors.append(
+                f"{doc_rel} documents unknown CLI subcommand(s) not in brainplot/cli.py: {', '.join(unknown_in_doc)}"
+            )
 
     return errors
 

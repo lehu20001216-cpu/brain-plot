@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.machinery
 import importlib.util
 import json
 from pathlib import Path
@@ -452,3 +453,228 @@ def test_extract_fields_mixed_case_nested_records_and_top_level_json_list_none(t
     errors = json_list_spec.validate(missing_none_json)
     assert len(errors) == 1
     assert "missing required field" in errors[0]
+
+
+# ---------------------------------------------------------------------------
+# 4. Adversarial contract guard tests (fenced commands, dynamic imports,
+#    constant folding, Windows escaped paths, non-whitespace delimiters,
+#    zero allowlist)
+# ---------------------------------------------------------------------------
+
+
+def test_contract_guard_has_no_legacy_allowlist():
+    guard = _load_script_module("check_skill_library_contract.py")
+    assert not hasattr(guard, "_LEGACY_ADVISORY_ALLOWLIST")
+    assert not hasattr(guard, "_is_allowlisted_legacy_line")
+
+
+def test_contract_guard_fenced_and_reference_doc_commands(tmp_path: Path):
+    guard = _load_script_module("check_skill_library_contract.py")
+    repo = _make_minimal_valid_repo(tmp_path)
+    original_skill = (repo / "SKILL.md").read_text(encoding="utf-8")
+
+    # 1. Legitimate comments, prompts, placeholders, prose, and python blocks must NOT false-positive
+    safe_additions = (
+        "\nProse mentions brainplot and `import brainplot as bp` and `from brainplot import erp`.\n"
+        "Placeholders: `brainplot <subcommand>` and `brainplot <inspect|validate|plot> <spec.json>`.\n"
+        "```bash\n"
+        "# brainplot fake-in-comment spec.json\n"
+        "$ brainplot plot spec.json\n"
+        "MPLBACKEND=Agg python -m brainplot.cli inspect data/\n"
+        "brainplot --accessible version\n"
+        "```\n"
+        "```python\n"
+        "import brainplot as bp\n"
+        "brainplot_var = 'brainplot fake-in-python-fence'\n"
+        "```\n"
+    )
+    (repo / "SKILL.md").write_text(original_skill + safe_additions, encoding="utf-8")
+    (repo / "brain-plot" / "SKILL.md").write_text(original_skill + safe_additions, encoding="utf-8")
+    assert guard.check_contract(repo) == []
+
+    # 2. Fake commands in fenced code blocks (bash, sh, shell, console, unlabeled) in SKILL.md
+    for lang in ("bash", "sh", "shell", "console", ""):
+        fenced_fake = f"{original_skill}\n```{lang}\n$ brainplot phantom-{lang or 'unlabeled'} spec.json\n```\n"
+        (repo / "SKILL.md").write_text(fenced_fake, encoding="utf-8")
+        (repo / "brain-plot" / "SKILL.md").write_text(fenced_fake, encoding="utf-8")
+        errors = guard.check_contract(repo)
+        expected_cmd = f"phantom-{lang or 'unlabeled'}"
+        assert any(expected_cmd in e for e in errors), (lang, errors)
+
+    # 3. Fake `python -m brainplot.cli` subcommand in unlabeled fence
+    py_cli_fake = f"{original_skill}\n```\npython -m brainplot.cli ghost-cli-cmd spec.json\n```\n"
+    (repo / "SKILL.md").write_text(py_cli_fake, encoding="utf-8")
+    (repo / "brain-plot" / "SKILL.md").write_text(py_cli_fake, encoding="utf-8")
+    errors = guard.check_contract(repo)
+    assert any("ghost-cli-cmd" in e for e in errors), errors
+
+    # Restore clean SKILL.md
+    (repo / "SKILL.md").write_text(original_skill, encoding="utf-8")
+    (repo / "brain-plot" / "SKILL.md").write_text(original_skill, encoding="utf-8")
+    assert guard.check_contract(repo) == []
+
+    # 4. Fake command in brain-plot/references/erp.md (fenced + inline)
+    erp_ref = repo / "brain-plot" / "references" / "erp.md"
+    erp_ref.write_text(
+        "# ERP\n\n```bash\nbrainplot fake-ref-cmd spec.json\n```\n",
+        encoding="utf-8",
+    )
+    errors = guard.check_contract(repo)
+    assert any("brain-plot/references/erp.md" in e and "fake-ref-cmd" in e for e in errors), errors
+    erp_ref.unlink()
+    assert guard.check_contract(repo) == []
+
+
+def test_contract_guard_dynamic_imports_constant_folding_and_windows_delimiters(tmp_path: Path):
+    guard = _load_script_module("check_skill_library_contract.py")
+    repo = _make_minimal_valid_repo(tmp_path)
+    assert guard.check_contract(repo) == []
+
+    probe = repo / "brainplot" / "adversarial_probe.py"
+
+    # 1. Dynamic imports (including string concatenation, f-strings, join, and aliased imports)
+    dynamic_cases = [
+        'import importlib\nmod = importlib.import_module("test" + ".fake_fixture")\n',
+        'mod = __import__("tests.x")\n',
+        'from importlib import import_module as im\nmod = im("".join(["tests", ".helpers"]))\n',
+        'import importlib\nmod = importlib.import_module(".sub", package="tests")\n',
+        'import importlib.util\nspec = importlib.util.spec_from_file_location("tests.bad", "/tmp/x.py")\n',
+        'import importlib.util\nspec = importlib.util.spec_from_file_location("ok_mod", "tests/" + "data/foo.py")\n',
+        'import runpy\nrunpy.run_module("tests.runner")\n',
+    ]
+    for snippet in dynamic_cases:
+        probe.write_text(snippet, encoding="utf-8")
+        errors = guard.check_contract(repo)
+        assert any("forbidden dynamic import" in e and "adversarial_probe.py" in e for e in errors), (snippet, errors)
+
+    # 2. Constant-folded forbidden string references
+    folded_cases = [
+        ('GUIDE = "SKILL" + ".md"\n', "SKILL.md reference"),
+        ("GUIDE = f\"{'SKILL'}.md\"\n", "SKILL.md reference"),
+        ('GUIDE = "".join(["SKILL", ".md"])\n', "SKILL.md reference"),
+        ('EVAL_DIR = "/".join(["brain-plot", "evals"])\n', "evals reference"),
+        ('FIX = "tests" + "/data/sample.set"\n', "tests/ fixture reference"),
+    ]
+    for snippet, expected_label in folded_cases:
+        probe.write_text(snippet, encoding="utf-8")
+        errors = guard.check_contract(repo)
+        assert any(expected_label in e and "adversarial_probe.py" in e for e in errors), (snippet, errors)
+
+    # 3. Escaped double-backslash Windows fixture path and backtick/`=` delimiters
+    regex_cases = [
+        'WIN_FIXTURE = "tests\\\\data\\\\foo.set"\n',
+        'WIN_LEGACY = "tests\\\\baseline_legacy\\\\bar.png"\n',
+        "# see `tests/data/foo`\n",
+        "# path=tests/data/foo\n",
+    ]
+    for snippet in regex_cases:
+        probe.write_text(snippet, encoding="utf-8")
+        errors = guard.check_contract(repo)
+        assert any("tests/ fixture reference" in e and "adversarial_probe.py" in e for e in errors), (snippet, errors)
+
+    # 4. Safe non-matching paths & legitimate dynamic variable imports must NOT false-positive
+    probe.write_text(
+        "import importlib\n"
+        'SAFE_PATH = "astests/data/foo"\n'
+        "def load_plugin(mod_name: str):\n"
+        "    return importlib.import_module(mod_name)\n"
+        'MPL = importlib.import_module("matplotlib")\n',
+        encoding="utf-8",
+    )
+    assert guard.check_contract(repo) == []
+    probe.unlink()
+
+
+# ---------------------------------------------------------------------------
+# 5. .githooks/pre-commit rule-based routing & coverage guard
+# ---------------------------------------------------------------------------
+
+
+def _load_pre_commit_module():
+    hook_path = REPO_ROOT / ".githooks" / "pre-commit"
+    loader = importlib.machinery.SourceFileLoader("_test_pre_commit_hook", str(hook_path))
+    spec = importlib.util.spec_from_loader("_test_pre_commit_hook", loader)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def test_pre_commit_routes_all_seven_new_suites_and_contract_checks():
+    hook = _load_pre_commit_module()
+
+    expected_routes = {
+        "SKILL.md": "tests/test_skill_contract_and_plugins.py",
+        "brain-plot/SKILL.md": "tests/test_skill_contract_and_plugins.py",
+        "brain-plot/references/erp.md": "tests/test_skill_contract_and_plugins.py",
+        "scripts/check_skill_library_contract.py": "tests/test_skill_contract_and_plugins.py",
+        "scripts/sync_skill_docs.py": "tests/test_skill_contract_and_plugins.py",
+        "brainplot/_qa.py": "tests/test_tiered_qa_and_display.py",
+        "brainplot/_display.py": "tests/test_tiered_qa_and_display.py",
+        "brainplot/_style.py": "tests/test_local_style_box_and_ppt.py",
+        "brainplot/ppt.py": "tests/test_local_style_box_and_ppt.py",
+        "brainplot/compute.py": "tests/test_last_mile_compute.py",
+        "brainplot/mosaic.py": "tests/test_canvas_blocks_and_mosaic.py",
+        "brainplot/_spec/compose.py": "tests/test_canvas_blocks_and_mosaic.py",
+        "brainplot/_export.py": "tests/test_headless_side_effects.py",
+        "brainplot/cli.py": "tests/test_lazy_imports_and_cli.py",
+        "brainplot/__init__.py": "tests/test_lazy_imports_and_cli.py",
+        "brainplot/_worker.py": "tests/test_lazy_imports_and_cli.py",
+    }
+
+    for staged_file, expected_suite in expected_routes.items():
+        routed = hook.route_tests([staged_file])
+        assert expected_suite in routed, (staged_file, expected_suite, routed)
+        assert hook.should_run_skill_contract([staged_file]), f"Expected contract guard for {staged_file}"
+
+    # Verify unrelated docs do not unnecessarily trigger Skill contract checks
+    assert not hook.should_run_skill_contract(["README.md"])
+
+    # Verify all 7 newer suites are present in the global routed set
+    seven_new_suites = {
+        "tests/test_skill_contract_and_plugins.py",
+        "tests/test_last_mile_compute.py",
+        "tests/test_canvas_blocks_and_mosaic.py",
+        "tests/test_local_style_box_and_ppt.py",
+        "tests/test_tiered_qa_and_display.py",
+        "tests/test_headless_side_effects.py",
+        "tests/test_lazy_imports_and_cli.py",
+    }
+    assert seven_new_suites.issubset(hook.all_routed_test_targets())
+
+
+def test_pre_commit_routing_coverage_guard():
+    hook = _load_pre_commit_module()
+    routed = hook.all_routed_test_targets()
+    all_top_level_tests = {f"tests/{p.name}" for p in sorted((REPO_ROOT / "tests").glob("test_*.py"))}
+
+    # 1. Every routed test target must exist on disk
+    missing_targets = sorted(routed - all_top_level_tests)
+    assert not missing_targets, f".githooks/pre-commit references missing test(s): {missing_targets}"
+
+    # 2. Explicit CI-only / cross-cutting suites; any NEW top-level tests/test_*.py must be routed in pre-commit
+    ci_only_suites = {
+        "tests/test_audit_2026.py",
+        "tests/test_erp_topo_grid.py",
+        "tests/test_hard_gate_qa.py",
+        "tests/test_layered_api.py",
+        "tests/test_layout.py",
+        "tests/test_layout_and_regressions.py",
+        "tests/test_legacy_pixel_parity.py",
+        "tests/test_scientific_ingestion_fixes.py",
+        "tests/test_short_segment_merge.py",
+        "tests/test_slide_and_unified_entry.py",
+        "tests/test_style_context_propagation.py",
+        "tests/test_wave2_remediation.py",
+        "tests/test_wave3_mne_api.py",
+        "tests/test_wave4_polish_and_edge_cases.py",
+    }
+    unrouted_new = sorted(all_top_level_tests - routed - ci_only_suites)
+    assert not unrouted_new, (
+        f"Top-level test suite(s) are not routed in .githooks/pre-commit: {unrouted_new}. "
+        "Add a routing rule in .githooks/pre-commit (or document as CI-only if genuinely cross-cutting)."
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__]))

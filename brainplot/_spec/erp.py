@@ -279,9 +279,9 @@ def layout_issues(fig):
 
 
 def layout_notes(fig):
-    """Advisories, not errors (the agent looks at the figure and decides, SKILL.md step 5): map cells left mostly empty
-    by a stretched map area (rule L4), and a canvas outside the paper / slide sizes (SKILL.md Canvas). Call after
-    layout_issues (the figure is drawn)."""
+    """Advisories, not errors (inspect the rendered figure and decide): map cells left mostly empty
+    by a stretched map area (rule L4), and a canvas outside standard paper / slide canvas sizes
+    (183 mm double-column width, 230 mm page height). Call after layout_issues (the figure is drawn)."""
     R = fig.canvas.get_renderer()
     empty = []
     for a in fig.axes:
@@ -298,9 +298,11 @@ def layout_notes(fig):
         )
     w, h = fig.get_size_inches() * 25.4
     if w > 183.5:
-        out.append(f"{w:.0f} mm wide: wider than a journal double column (183 mm), text prints small (SKILL.md Canvas)")
+        out.append(
+            f"{w:.0f} mm wide: wider than a journal double column (183 mm), text prints small (canvas guideline)"
+        )
     if h > 230.5:
-        out.append(f"{h:.0f} mm tall: taller than a journal page (230 mm) (SKILL.md Canvas)")
+        out.append(f"{h:.0f} mm tall: taller than a journal page (230 mm) (canvas guideline)")
     return out
 
 
