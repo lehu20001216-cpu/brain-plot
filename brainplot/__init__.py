@@ -35,7 +35,7 @@ import tempfile
 from collections.abc import Mapping
 from functools import wraps
 from pathlib import Path
-from typing import Any, Union
+from typing import Any
 
 from . import behavior, compute, decoding, erp, ingest, microstate, plugins, ppt, source, stats, tfr, topo
 from ._adapters import is_spec_input
@@ -126,8 +126,8 @@ _LEGACY_RENDER_EXPORTS: dict[str, tuple[str, str]] = {
     "plot_neuro_map": ("modalities", "brainplot.source.plot(..., kind='neuro_map', ax=...)"),
 }
 
-Spec = Union[str, os.PathLike, dict]
-Show = Union[bool, int]
+Spec = str | os.PathLike | dict
+Show = bool | int
 
 #: Display width (pixels) of figures shown inline in notebooks; the files on disk keep their full 600 dpi.
 SHOW_WIDTH = 800
