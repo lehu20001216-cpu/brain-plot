@@ -111,9 +111,13 @@ def plot_mvpa_timecourse(
     if t_sec[0] <= 0.0 <= t_sec[-1]:
         ax.axvline(0.0, color="#64748B", lw=0.6, ls=":", zorder=1)
 
+    effective_labels = labels
+    if effective_labels is None and n_curves >= 2:
+        effective_labels = [f"Series {i + 1}" for i in range(n_curves)]
+
     for i in range(n_curves):
         color = palette[i % len(palette)]
-        lbl = labels[i] if labels is not None else None
+        lbl = effective_labels[i] if effective_labels is not None else None
         ax.plot(t_sec, scores_2d[i], color=color, lw=1.25, label=lbl, zorder=3)
         if sem_2d is not None:
             ax.fill_between(
@@ -151,7 +155,7 @@ def plot_mvpa_timecourse(
     ax.set_ylabel(
         f"Decoding ({metric})" if metric else "Decoding", fontproperties=house_font(legacy=is_legacy), labelpad=2
     )
-    if labels is not None:
+    if effective_labels is not None:
         ax.legend(frameon=False, fontsize=5.5, loc="upper right")
     return ax
 

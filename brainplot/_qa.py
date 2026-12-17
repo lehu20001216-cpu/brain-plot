@@ -309,6 +309,39 @@ def _scale_sigs_match(sig_a: tuple[str, float, float] | None, sig_b: tuple[str, 
     return abs(sig_a[1] - sig_b[1]) <= tol and abs(sig_a[2] - sig_b[2]) <= tol
 
 
+def _is_empty_container_axis(ax) -> bool:
+    """Return True for frame-off placeholder/host axes (e.g. Nilearn GridSpec containers) with no plotted data."""
+    if getattr(ax, "axison", True):
+        return False
+    if ax.lines or ax.collections or ax.patches or ax.tables:
+        return False
+    if not ax.images:
+        return True
+    # Nilearn plot_stat_map draws a solid-color backdrop AxesImage on its host container axis.
+    if len(ax.images) == 1:
+        try:
+            arr = np.asarray(ax.images[0].get_array())
+            if arr.size == 0:
+                return True
+            if arr.ndim == 3 and arr.shape[-1] in (3, 4):
+                flat = arr.reshape(-1, arr.shape[-1])
+                return bool(np.allclose(flat, flat[0]))
+            finite = arr[np.isfinite(arr)] if np.issubdtype(arr.dtype, np.floating) else arr.ravel()
+            if finite.size == 0 or float(np.min(finite)) == float(np.max(finite)):
+                return True
+        except Exception:
+            return False
+    return False
+
+
+def _bbox_overlaps_axis(pos_a, pos_b, pad: float = 0.01) -> bool:
+    """Return True if two figure-coordinate Bboxes overlap (within ``pad``)."""
+    return (
+        min(float(pos_a.x1), float(pos_b.x1)) - max(float(pos_a.x0), float(pos_b.x0)) > -pad
+        and min(float(pos_a.y1), float(pos_b.y1)) - max(float(pos_a.y0), float(pos_b.y0)) > -pad
+    )
+
+
 def _axis_has_covering_colorbar(ax, all_axes: list, cbar_ids: set[int]) -> bool:
     """Return True if scalar-mapped axis ``ax`` has its own or a matching shared colorbar."""
     mappables = _axis_scalar_mappables(ax)
@@ -331,23 +364,41 @@ def _axis_has_covering_colorbar(ax, all_axes: list, cbar_ids: set[int]) -> bool:
             if any(p is ax for p in parents):
                 return True
 
-    # 3. Shared standalone cax colorbar (fig.colorbar(im, cax=cax)) or sibling topomap colorbar with matching scale
+    # 3. Shared colorbar on a sibling panel or standalone cax with matching (cmap, vmin, vmax) scale
     ax_sigs = [_mappable_scale_sig(m) for m in mappables]
-    is_topo = bool(getattr(ax, "_brainplot_is_topomap", False))
+    attached_cbar_ids: set[int] = set()
     for other in all_axes:
         if other is ax or not other.get_visible() or id(other) in cbar_ids:
             continue
-        other_is_topo = bool(getattr(other, "_brainplot_is_topomap", False))
         for om in _axis_scalar_mappables(other):
             cb = getattr(om, "colorbar", None)
             if cb is None or getattr(cb, "ax", None) is None or not cb.ax.get_visible():
                 continue
-            is_standalone_cax = getattr(cb.ax, "_colorbar_info", None) is None
-            if not is_standalone_cax and not (is_topo and other_is_topo):
-                continue
+            attached_cbar_ids.add(id(cb.ax))
             osig = _mappable_scale_sig(om)
             if any(_scale_sigs_match(asig, osig) for asig in ax_sigs):
                 return True
+
+    # 4. Standalone ColorbarBase axis (e.g. Nilearn plot_stat_map/plot_glass_brain) sharing a container host
+    #    with ``ax`` and not already bound to another axis's mappable
+    container_hosts = [
+        h for h in all_axes if h is not ax and h.get_visible() and id(h) not in cbar_ids and _is_empty_container_axis(h)
+    ]
+    if container_hosts:
+        ax_pos = ax.get_position()
+        matching_hosts = [h for h in container_hosts if _bbox_overlaps_axis(h.get_position(), ax_pos)]
+        if matching_hosts:
+            for cb_ax in all_axes:
+                if (
+                    id(cb_ax) not in cbar_ids
+                    or not cb_ax.get_visible()
+                    or id(cb_ax) in attached_cbar_ids
+                    or getattr(cb_ax, "_colorbar_info", None) is not None
+                ):
+                    continue
+                cb_pos = cb_ax.get_position()
+                if any(_bbox_overlaps_axis(h.get_position(), cb_pos) for h in matching_hosts):
+                    return True
 
     return False
 
@@ -1010,7 +1061,12 @@ def evaluate_figure(
 
         # 1b-2. Overlapping non-inset subplot bounding boxes check (Tier-1 hard gate)
         non_inset_axes = [
-            ax for ax in all_axes if ax.get_visible() and id(ax) not in cbar_ids and id(ax) not in inset_ids
+            ax
+            for ax in all_axes
+            if ax.get_visible()
+            and id(ax) not in cbar_ids
+            and id(ax) not in inset_ids
+            and not _is_empty_container_axis(ax)
         ]
         ax_overlap_diags: list[dict] = []
         ax_extents = []

@@ -989,12 +989,28 @@ def plot_loaded(
                 bp.topo.plot(evoked, time=t_kw, **kwargs) if "times" not in kwargs else bp.topo.plot(evoked, **kwargs)
             )
             return _apply_ppt_sizing(disp, ppt)
+        data_arr = np.asarray(payload["data"])
+        n_ch = int(data_arr.shape[0]) if data_arr.ndim == 2 else 1
+        if kind is None and n_ch > 6 and "picks" not in kwargs and "reduce" not in kwargs and "labels" not in kwargs:
+            disp = bp.microstate.plot(
+                payload["data"],
+                kind="butterfly",
+                times=payload["times"],
+                unit=payload["unit"],
+                **kwargs,
+            )
+            return _apply_ppt_sizing(disp, ppt)
+        plot_kw = dict(kwargs)
+        if 2 <= n_ch <= 6 and "labels" not in plot_kw and "reduce" not in plot_kw and "picks" not in plot_kw:
+            plot_kw["labels"] = (
+                list(bundle.ch_names[:n_ch]) if len(bundle.ch_names) >= n_ch else [f"Ch {i + 1}" for i in range(n_ch)]
+            )
         disp = bp.erp.plot(
             payload["data"],
             kind=chosen,
             times=payload["times"],
             unit=payload["unit"],
-            **kwargs,
+            **plot_kw,
         )
         return _apply_ppt_sizing(disp, ppt)
 
@@ -1007,12 +1023,28 @@ def plot_loaded(
             mat = bundle.data[:, ch_idx, :]
             disp = bp.erp.plot(mat, kind="image", times=payload["times"], unit=payload["unit"], **kwargs)
             return _apply_ppt_sizing(disp, ppt)
+        data_arr = np.asarray(payload["data"])
+        n_ch = int(data_arr.shape[0]) if data_arr.ndim == 2 else 1
+        if kind is None and n_ch > 6 and "picks" not in kwargs and "reduce" not in kwargs and "labels" not in kwargs:
+            disp = bp.microstate.plot(
+                payload["data"],
+                kind="butterfly",
+                times=payload["times"],
+                unit=payload["unit"],
+                **kwargs,
+            )
+            return _apply_ppt_sizing(disp, ppt)
+        plot_kw = dict(kwargs)
+        if 2 <= n_ch <= 6 and "labels" not in plot_kw and "reduce" not in plot_kw and "picks" not in plot_kw:
+            plot_kw["labels"] = (
+                list(bundle.ch_names[:n_ch]) if len(bundle.ch_names) >= n_ch else [f"Ch {i + 1}" for i in range(n_ch)]
+            )
         disp = bp.erp.plot(
             payload["data"],
             kind=chosen,
             times=payload["times"],
             unit=payload["unit"],
-            **kwargs,
+            **plot_kw,
         )
         return _apply_ppt_sizing(disp, ppt)
 
