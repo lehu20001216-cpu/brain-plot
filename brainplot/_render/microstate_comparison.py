@@ -15,6 +15,7 @@ from collections.abc import Mapping, Sequence
 import math
 from pathlib import Path
 import textwrap
+from types import SimpleNamespace
 from typing import Any
 
 from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -375,6 +376,266 @@ def _maybe_compute_approaches(data: Mapping[str, Any], *, mode: str, kwargs: dic
     return merged
 
 
+def _build_comparison_context(
+    data: Mapping[str, Any],
+    *,
+    mode: str,
+    fig: Figure | None,
+    ppt: bool | Mapping[str, Any] | PPTLayout | None,
+    figsize: tuple[float, float] | None,
+    nrows: int | None,
+    ncols: int | None,
+    style: str | Style | None,
+    palette: str | Sequence[str] | None,
+    sphere: Any,
+    dpi: int,
+) -> SimpleNamespace:
+    approaches = list(data["approaches"])
+    if not approaches:
+        raise ValueError("'approaches' must be a non-empty sequence.")
+    times_ms = np.asarray(data["times_ms"], dtype=float)
+    if times_ms.ndim != 1 or times_ms.size < 2:
+        raise ValueError("'times_ms' must be a 1-D array with at least 2 time points.")
+
+    n_rows, n_cols = _grid_dims(len(approaches), nrows, ncols)
+    if figsize is not None:
+        default_size = (float(figsize[0]), float(figsize[1]))
+    elif fig is not None and not ppt:
+        w_in, h_in = fig.get_size_inches()
+        default_size = (float(w_in), float(h_in))
+    else:
+        default_size = (13.333, 7.5)
+    layout, is_ppt = _resolve_ppt_config(ppt, nrows=n_rows, ncols=n_cols, default_size=default_size, density="dense")
+    primary_ink, muted_ink, frame_color, active_style = resolve_ppt_ink(
+        dark_slide=layout.dark_slide, style=style, palette=palette
+    )
+
+    info, resolved_sphere = _resolve_info_and_sphere(data, sphere_override=sphere)
+    n_states = max(int(np.asarray(a["templates"], dtype=float).shape[0]) for a in approaches)
+    raw_state_names = [str(s) for s in data.get("state_names", [f"S{i + 1}" for i in range(n_states)])]
+    if len(raw_state_names) < n_states:
+        raw_state_names.extend(f"S{i + 1}" for i in range(len(raw_state_names), n_states))
+    state_names = raw_state_names[:n_states]
+    state_colors = _resolve_state_palette(n_states, data.get("state_colors"), active_style)
+
+    all_tpls = np.concatenate([np.asarray(a["templates"], dtype=float) for a in approaches], axis=0)
+    vmax = max(float(np.max(np.abs(all_tpls))) * 1.05, 1e-6)
+
+    fig = _prepare_figure(fig, layout, dpi=dpi)
+    W, H = layout.width_in, layout.height_in
+
+    has_title = bool(data.get("title"))
+    if mode == "gfp":
+        top_title_h = 0.060 if has_title else 0.015
+        left_m, right_m = max(0.058, 0.56 / W), max(0.018, 0.18 / W)
+        col_gap, row_gap = max(0.022, 0.24 / W), max(0.045, 0.28 / H)
+        grid_y0 = 0.070 + 0.032
+        grid_h = 1.0 - top_title_h - grid_y0 - 0.012
+        title_y = 0.975
+    else:
+        top_title_h = 0.052 if has_title else 0.010
+        left_m, right_m = max(0.068, 0.66 / W), max(0.018, 0.18 / W)
+        col_gap, row_gap = max(0.026, 0.28 / W), max(0.046, 0.30 / H)
+        grid_y0 = max(0.095, 0.66 / H) if bool(data.get("footnote")) else max(0.068, 0.44 / H)
+        grid_h = 1.0 - top_title_h - 0.044 - grid_y0 - 0.014
+        title_y = 0.982
+
+    grid_x0 = left_m
+    cell_w = (1.0 - left_m - right_m - (n_cols - 1) * col_gap) / n_cols
+    cell_h = (grid_h - (n_rows - 1) * row_gap) / n_rows
+
+    if has_title:
+        title_txt = fig.text(
+            grid_x0,
+            title_y,
+            str(data["title"]),
+            ha="left",
+            va="top",
+            fontproperties=house_font(layout.title_pt + 2.0),
+            fontweight="bold",
+            color=primary_ink,
+        )
+        title_txt._brainplot_panel_id = "figure_title"
+
+    return SimpleNamespace(
+        fig=fig,
+        layout=layout,
+        is_ppt=is_ppt,
+        approaches=approaches,
+        times_ms=times_ms,
+        n_rows=n_rows,
+        n_cols=n_cols,
+        primary_ink=primary_ink,
+        muted_ink=muted_ink,
+        frame_color=frame_color,
+        info=info,
+        resolved_sphere=resolved_sphere,
+        n_states=n_states,
+        state_names=state_names,
+        state_colors=state_colors,
+        vmax=vmax,
+        top_title_h=top_title_h,
+        right_m=right_m,
+        grid_x0=grid_x0,
+        grid_y0=grid_y0,
+        cell_w=cell_w,
+        cell_h=cell_h,
+        col_gap=col_gap,
+        row_gap=row_gap,
+        style=style,
+        palette=palette,
+    )
+
+
+def _cell_origin(ctx: SimpleNamespace, idx: int) -> tuple[int, int, float, float]:
+    row, col = divmod(idx, ctx.n_cols)
+    cx0 = ctx.grid_x0 + col * (ctx.cell_w + ctx.col_gap)
+    cy0 = ctx.grid_y0 + (ctx.n_rows - 1 - row) * (ctx.cell_h + ctx.row_gap)
+    return row, col, cx0, cy0
+
+
+def _draw_cell_header(
+    ctx: SimpleNamespace,
+    cx0: float,
+    cy0: float,
+    title: str,
+    *,
+    title_scale: float,
+    max_lines: int,
+    linespacing: float | None = None,
+    subtitle: str = "",
+    header_h: float = 0.0,
+) -> None:
+    cell_w_pt = ctx.cell_w * ctx.layout.width_in * 72.0
+    wrapped_title, t_pt = _wrap_cell_title(title, cell_w_pt, ctx.layout.title_pt * title_scale, max_lines=max_lines)
+    y_header_top = cy0 + ctx.cell_h
+    text_kw: dict[str, Any] = {
+        "ha": "left",
+        "va": "top",
+        "fontproperties": house_font(t_pt),
+        "fontweight": "bold",
+        "color": ctx.primary_ink,
+    }
+    if linespacing is not None:
+        text_kw["linespacing"] = linespacing
+    ctx.fig.text(cx0, y_header_top, wrapped_title, **text_kw)
+    if subtitle:
+        wrapped_sub, s_pt = _wrap_cell_title(subtitle, cell_w_pt, ctx.layout.subtitle_pt * 0.90, max_lines=1)
+        sub_txt = ctx.fig.text(
+            cx0,
+            y_header_top - header_h * 0.48,
+            wrapped_sub,
+            ha="left",
+            va="top",
+            fontproperties=house_font(s_pt),
+            color=ctx.muted_ink,
+        )
+        sub_txt._brainplot_muted = True
+
+
+def _draw_topomap_row(
+    ctx: SimpleNamespace,
+    idx: int,
+    templates: np.ndarray,
+    cx0: float,
+    topo_band_y0: float,
+    topo_h: float,
+    *,
+    gap_in: float,
+) -> tuple[list[tuple[float, float, float, float]], float]:
+    W, H = ctx.layout.width_in, ctx.layout.height_in
+    k_here = templates.shape[0]
+    side_in = min(topo_h * H, (ctx.cell_w * W - max(0, k_here - 1) * gap_in) / max(1, k_here))
+    sw, sh, gap_x = side_in / W, side_in / H, gap_in / W
+    tx_start = cx0 + 0.5 * (ctx.cell_w - (k_here * sw + max(0, k_here - 1) * gap_x))
+    ty0 = topo_band_y0 + 0.5 * (topo_h - sh)
+
+    placements: list[tuple[float, float, float, float]] = []
+    for k in range(k_here):
+        tx0 = tx_start + k * (sw + gap_x)
+        ax_t = ctx.fig.add_axes([tx0, ty0, sw, sh])
+        ax_t._brainplot_panel_id = f"app_{idx}_topo_{k}"
+        _draw_boxed_topomap(
+            ax_t,
+            templates[k],
+            ctx.info,
+            ctx.resolved_sphere,
+            ctx.vmax,
+            ctx.state_colors[k % len(ctx.state_colors)],
+            ctx.frame_color,
+        )
+        placements.append((tx0, ty0, sw, sh))
+    return placements, side_in
+
+
+def _label_grid_edge_axes(
+    ax: Any, row: int, col: int, ctx: SimpleNamespace, *, ylabel: str, xlabel: str = "Time (ms)"
+) -> None:
+    if col == 0:
+        ax.set_ylabel(ylabel, fontproperties=house_font(ctx.layout.label_pt), color=ctx.primary_ink, labelpad=3)
+    else:
+        ax.tick_params(axis="y", labelleft=False)
+    if row == ctx.n_rows - 1:
+        ax.set_xlabel(xlabel, fontproperties=house_font(ctx.layout.label_pt), color=ctx.primary_ink, labelpad=2)
+    else:
+        ax.tick_params(axis="x", labelbottom=False)
+
+
+def _draw_state_legend(ctx: SimpleNamespace, *, has_unassigned: bool, loc: str, bbox_to_anchor: tuple[float, float]):
+    handles = [
+        Patch(facecolor=ctx.state_colors[i], edgecolor="none", label=ctx.state_names[i]) for i in range(ctx.n_states)
+    ]
+    if has_unassigned:
+        handles.append(Patch(facecolor=UNASSIGNED_COLOUR, edgecolor="none", label="Unassigned"))
+    ctx.fig.legend(
+        handles=handles,
+        loc=loc,
+        bbox_to_anchor=bbox_to_anchor,
+        ncol=len(handles),
+        frameon=False,
+        prop=house_font(ctx.layout.legend_pt),
+        handlelength=1.2,
+        handletextpad=0.45,
+        columnspacing=1.1,
+        borderaxespad=0.0,
+    )
+
+
+def _finalize_comparison_figure(
+    ctx: SimpleNamespace,
+    data: Mapping[str, Any],
+    *,
+    footnote_y: float,
+    plugin_name: str,
+    extra_meta: dict[str, Any],
+    extra_prov_params: dict[str, Any] | None = None,
+) -> Figure:
+    footnote = data.get("footnote")
+    if footnote:
+        fn_txt = ctx.fig.text(
+            1.0 - ctx.right_m,
+            footnote_y,
+            str(footnote),
+            ha="right",
+            va="bottom",
+            fontproperties=house_font(ctx.layout.footnote_pt),
+            color=ctx.muted_ink,
+        )
+        fn_txt._brainplot_muted = True
+
+    base_counts = {"n_approaches": len(ctx.approaches), "n_states": ctx.n_states}
+    ctx.fig._brainplot_plugin = plugin_name
+    ctx.fig._brainplot_plugin_meta = {**base_counts, **extra_meta}
+    base_prov = data.get("provenance")
+    prov_steps = list(base_prov.get("steps", [])) if isinstance(base_prov, Mapping) else []
+    prov_params = {**base_counts, **(extra_prov_params or {})}
+    prov_steps.append({"step": f"render_{plugin_name}", "status": "applied", "params": prov_params})
+    ctx.fig._brainplot_provenance = {"steps": prov_steps}
+    if ctx.is_ppt:
+        apply_ppt_figure(ctx.fig, ctx.layout, style=ctx.style, palette=ctx.palette)
+    return ctx.fig
+
+
 def render_microstate_approach_gfp(
     data: Mapping[str, Any],
     *,
@@ -395,42 +656,23 @@ def render_microstate_approach_gfp(
     del ax
     register_bundled_fonts()
     data = _maybe_compute_approaches(data, mode="gfp", kwargs=kwargs)
-    approaches = list(data["approaches"])
-    if not approaches:
-        raise ValueError("'approaches' must be a non-empty sequence.")
-    times_ms = np.asarray(data["times_ms"], dtype=float)
-    if times_ms.ndim != 1 or times_ms.size < 2:
-        raise ValueError("'times_ms' must be a 1-D array with at least 2 time points.")
-
-    n_rows, n_cols = _grid_dims(len(approaches), nrows, ncols)
-    if figsize is not None:
-        default_size = (float(figsize[0]), float(figsize[1]))
-    elif fig is not None and not ppt:
-        w_in, h_in = fig.get_size_inches()
-        default_size = (float(w_in), float(h_in))
-    else:
-        default_size = (13.333, 7.5)
-    layout, is_ppt = _resolve_ppt_config(ppt, nrows=n_rows, ncols=n_cols, default_size=default_size, density="dense")
-    primary_ink, muted_ink, frame_color, active_style = resolve_ppt_ink(
-        dark_slide=layout.dark_slide,
+    ctx = _build_comparison_context(
+        data,
+        mode="gfp",
+        fig=fig,
+        ppt=ppt,
+        figsize=figsize,
+        nrows=nrows,
+        ncols=ncols,
         style=style,
         palette=palette,
+        sphere=sphere,
+        dpi=dpi,
     )
-    warn_red = WARN_RED_DARK if layout.dark_slide else WARN_RED_LIGHT
+    warn_red = WARN_RED_DARK if ctx.layout.dark_slide else WARN_RED_LIGHT
 
-    info, resolved_sphere = _resolve_info_and_sphere(data, sphere_override=sphere)
-    n_states = max(int(np.asarray(a["templates"], dtype=float).shape[0]) for a in approaches)
-    raw_state_names = [str(s) for s in data.get("state_names", [f"S{i + 1}" for i in range(n_states)])]
-    if len(raw_state_names) < n_states:
-        raw_state_names.extend(f"S{i + 1}" for i in range(len(raw_state_names), n_states))
-    state_names = raw_state_names[:n_states]
-    state_colors = _resolve_state_palette(n_states, data.get("state_colors"), active_style)
-
-    # Shared symmetric color limit across all approach templates
-    all_tpls = np.concatenate([np.asarray(a["templates"], dtype=float) for a in approaches], axis=0)
-    vmax = max(float(np.max(np.abs(all_tpls))) * 1.05, 1e-6)
     gfp_finite_maxes = []
-    for a in approaches:
+    for a in ctx.approaches:
         g_arr = np.asarray(a["gfp"], dtype=float)
         g_fin = g_arr[np.isfinite(g_arr)]
         if g_fin.size:
@@ -438,48 +680,12 @@ def render_microstate_approach_gfp(
     gfp_global_max = max(gfp_finite_maxes) if gfp_finite_maxes else 0.0
     gfp_ylim_top = max(gfp_global_max * 1.26, 1e-6)
 
-    fig = _prepare_figure(fig, layout, dpi=dpi)
-    W, H = layout.width_in, layout.height_in
-
-    # Outer margins & bands in figure fractions
-    has_title = bool(data.get("title"))
-    top_title_h = 0.060 if has_title else 0.015
-    bottom_bar_h = 0.070
-    left_m = max(0.058, 0.56 / W)
-    right_m = max(0.018, 0.18 / W)
-    col_gap = max(0.022, 0.24 / W)
-    row_gap = max(0.045, 0.28 / H)
-
-    grid_x0 = left_m
-    grid_w = 1.0 - left_m - right_m
-    grid_y0 = bottom_bar_h + 0.032
-    grid_h = 1.0 - top_title_h - grid_y0 - 0.012
-
-    cell_w = (grid_w - (n_cols - 1) * col_gap) / n_cols
-    cell_h = (grid_h - (n_rows - 1) * row_gap) / n_rows
-
-    if has_title:
-        title_txt = fig.text(
-            grid_x0,
-            0.975,
-            str(data["title"]),
-            ha="left",
-            va="top",
-            fontproperties=house_font(layout.title_pt + 2.0),
-            fontweight="bold",
-            color=primary_ink,
-        )
-        title_txt._brainplot_panel_id = "figure_title"
-
     gev_values: list[float] = []
     corr_values: list[float] = []
     has_unassigned = False
 
-    for idx, app in enumerate(approaches):
-        row = idx // n_cols
-        col = idx % n_cols
-        cx0 = grid_x0 + col * (cell_w + col_gap)
-        cy0 = grid_y0 + (n_rows - 1 - row) * (cell_h + row_gap)
+    for idx, app in enumerate(ctx.approaches):
+        row, col, cx0, cy0 = _cell_origin(ctx, idx)
 
         templates = np.asarray(app["templates"], dtype=float)
         gfp = np.asarray(app["gfp"], dtype=float)
@@ -494,92 +700,60 @@ def render_microstate_approach_gfp(
 
         # Vertical sub-bands inside cell:
         # [header (top)] -> [topomap row] -> [corr labels] -> [gfp panel (bottom)]
-        header_h = cell_h * 0.21
-        corr_h = cell_h * (0.09 if correlations is not None else 0.02)
-        topo_h = cell_h * 0.31
-        gfp_h = cell_h - header_h - topo_h - corr_h - cell_h * 0.06
+        header_h = ctx.cell_h * 0.21
+        corr_h = ctx.cell_h * (0.09 if correlations is not None else 0.02)
+        topo_h = ctx.cell_h * 0.31
+        gfp_h = ctx.cell_h - header_h - topo_h - corr_h - ctx.cell_h * 0.06
 
         # 1. Two-line header (primary title + muted subtitle)
-        cell_w_pt = cell_w * W * 72.0
-        primary_str = str(app.get("title", f"Approach {idx + 1}"))
         subtitle_str = str(app.get("subtitle", "")).strip()
-        wrapped_title, t_pt = _wrap_cell_title(
-            primary_str,
-            cell_w_pt,
-            layout.title_pt * 0.92,
-            max_lines=1 if subtitle_str else 2,
-        )
-        y_header_top = cy0 + cell_h
-        fig.text(
+        _draw_cell_header(
+            ctx,
             cx0,
-            y_header_top,
-            wrapped_title,
-            ha="left",
-            va="top",
-            fontproperties=house_font(t_pt),
-            fontweight="bold",
-            color=primary_ink,
+            cy0,
+            str(app.get("title", f"Approach {idx + 1}")),
+            title_scale=0.92,
+            max_lines=1 if subtitle_str else 2,
+            subtitle=subtitle_str,
+            header_h=header_h,
         )
-        if subtitle_str:
-            wrapped_sub, s_pt = _wrap_cell_title(subtitle_str, cell_w_pt, layout.subtitle_pt * 0.90, max_lines=1)
-            sub_txt = fig.text(
-                cx0,
-                y_header_top - header_h * 0.48,
-                wrapped_sub,
-                ha="left",
-                va="top",
-                fontproperties=house_font(s_pt),
-                color=muted_ink,
-            )
-            sub_txt._brainplot_muted = True
 
-        # 2. Row of K square topomaps with locked 1.000 circularity
-        topo_band_y0 = cy0 + gfp_h + corr_h + cell_h * 0.04
-        gap_in = min(0.06, (cell_w * W) * 0.025)
-        side_in = min(topo_h * H, (cell_w * W - max(0, k_here - 1) * gap_in) / max(1, k_here))
-        sw = side_in / W
-        sh = side_in / H
-        gap_x = gap_in / W
-        total_w = k_here * sw + max(0, k_here - 1) * gap_x
-        tx_start = cx0 + 0.5 * (cell_w - total_w)
-        ty0 = topo_band_y0 + 0.5 * (topo_h - sh)
-
-        corr_pt = round(min(layout.annotation_pt * 0.88, max(5.0, (side_in * 72.0) / 5.4)), 1)
-        for k in range(k_here):
-            tx0 = tx_start + k * (sw + gap_x)
-            ax_t = fig.add_axes([tx0, ty0, sw, sh])
-            ax_t._brainplot_panel_id = f"app_{idx}_topo_{k}"
-            _draw_boxed_topomap(
-                ax_t,
-                templates[k],
-                info,
-                resolved_sphere,
-                vmax,
-                state_colors[k % len(state_colors)],
-                frame_color,
-            )
-            if correlations is not None and k < len(correlations):
-                r_val = float(correlations[k])
-                is_low = r_val < float(corr_warn_threshold)
-                r_txt = fig.text(
-                    tx0 + 0.5 * sw,
-                    ty0 - 0.005,
-                    _format_corr(r_val),
-                    ha="center",
-                    va="top",
-                    fontproperties=house_font(corr_pt),
-                    fontweight="bold" if is_low else "normal",
-                    color=warn_red if is_low else muted_ink,
-                )
-                if is_low:
-                    r_txt._brainplot_preserve_color = True
-                else:
-                    r_txt._brainplot_muted = True
+        # 2. Row of K square topomaps with locked 1.000 circularity + correlation annotations
+        topo_band_y0 = cy0 + gfp_h + corr_h + ctx.cell_h * 0.04
+        placements, side_in = _draw_topomap_row(
+            ctx,
+            idx,
+            templates,
+            cx0,
+            topo_band_y0,
+            topo_h,
+            gap_in=min(0.06, (ctx.cell_w * ctx.layout.width_in) * 0.025),
+        )
+        if correlations is not None:
+            corr_pt = round(min(ctx.layout.annotation_pt * 0.88, max(5.0, (side_in * 72.0) / 5.4)), 1)
+            for k, (tx0, ty0, sw, _sh) in enumerate(placements):
+                if k < len(correlations):
+                    r_val = float(correlations[k])
+                    is_low = r_val < float(corr_warn_threshold)
+                    r_txt = ctx.fig.text(
+                        tx0 + 0.5 * sw,
+                        ty0 - 0.005,
+                        _format_corr(r_val),
+                        ha="center",
+                        va="top",
+                        fontproperties=house_font(corr_pt),
+                        fontweight="bold" if is_low else "normal",
+                        color=warn_red if is_low else ctx.muted_ink,
+                    )
+                    if is_low:
+                        r_txt._brainplot_preserve_color = True
+                    else:
+                        r_txt._brainplot_muted = True
 
         # 3. GFP panel with state-colored fill + GEV annotation
-        ax_gfp = fig.add_axes([cx0, cy0, cell_w, gfp_h])
+        ax_gfp = ctx.fig.add_axes([cx0, cy0, ctx.cell_w, gfp_h])
         ax_gfp._brainplot_panel_id = f"app_{idx}_gfp"
-        gfp_line_color = primary_ink if layout.dark_slide else MICROSTATE_TRACE
+        gfp_line_color = ctx.primary_ink if ctx.layout.dark_slide else MICROSTATE_TRACE
         if seg.dtype.kind in ("U", "S", "O"):
             unassigned_mask = np.array([v is None or str(v) in ("-1", "Unassigned", "") for v in seg], dtype=bool)
         else:
@@ -588,7 +762,7 @@ def render_microstate_approach_gfp(
             has_unassigned = True
             fill_state(
                 ax_gfp,
-                times_ms,
+                ctx.times_ms,
                 gfp,
                 unassigned_mask,
                 color=UNASSIGNED_COLOUR,
@@ -598,35 +772,28 @@ def render_microstate_approach_gfp(
             )
         for k in range(k_here):
             if seg.dtype.kind in ("U", "S", "O"):
-                mask = seg == state_names[k]
+                mask = seg == ctx.state_names[k]
             else:
                 mask = seg == k
             if np.any(mask):
                 fill_state(
                     ax_gfp,
-                    times_ms,
+                    ctx.times_ms,
                     gfp,
                     mask,
-                    color=state_colors[k % len(state_colors)],
+                    color=ctx.state_colors[k % len(ctx.state_colors)],
                     alpha=0.82,
                     lw=0.0,
                     zorder=2,
                 )
-        ax_gfp.plot(times_ms, gfp, color=gfp_line_color, lw=max(0.8, layout.linewidth * 0.85), zorder=3)
-        ax_gfp.set_xlim(float(times_ms[0]), float(times_ms[-1]))
+        ax_gfp.plot(ctx.times_ms, gfp, color=gfp_line_color, lw=max(0.8, ctx.layout.linewidth * 0.85), zorder=3)
+        ax_gfp.set_xlim(float(ctx.times_ms[0]), float(ctx.times_ms[-1]))
         ax_gfp.set_ylim(0.0, gfp_ylim_top)
-        declutter_axes(ax_gfp, layout, x_ticks=True, y_ticks=True)
+        declutter_axes(ax_gfp, ctx.layout, x_ticks=True, y_ticks=True)
         ax_gfp.yaxis.set_major_locator(MaxNLocator(nbins=3, prune="upper"))
         ax_gfp.xaxis.set_major_locator(MaxNLocator(nbins=3))
 
-        if col == 0:
-            ax_gfp.set_ylabel("GFP (µV)", fontproperties=house_font(layout.label_pt), color=primary_ink, labelpad=3)
-        else:
-            ax_gfp.tick_params(axis="y", labelleft=False)
-        if row == n_rows - 1:
-            ax_gfp.set_xlabel("Time (ms)", fontproperties=house_font(layout.label_pt), color=primary_ink, labelpad=2)
-        else:
-            ax_gfp.tick_params(axis="x", labelbottom=False)
+        _label_grid_edge_axes(ax_gfp, row, col, ctx, ylabel="GFP (µV)")
 
         if gev is not None:
             ax_gfp.text(
@@ -636,61 +803,21 @@ def render_microstate_approach_gfp(
                 transform=ax_gfp.transAxes,
                 ha="right",
                 va="top",
-                fontproperties=house_font(layout.annotation_pt * 0.92),
+                fontproperties=house_font(ctx.layout.annotation_pt * 0.92),
                 fontweight="bold",
-                color=primary_ink,
+                color=ctx.primary_ink,
             )
 
     # Shared bottom-left state legend
-    handles = [Patch(facecolor=state_colors[i], edgecolor="none", label=state_names[i]) for i in range(n_states)]
-    if has_unassigned:
-        handles.append(Patch(facecolor=UNASSIGNED_COLOUR, edgecolor="none", label="Unassigned"))
-    fig.legend(
-        handles=handles,
-        loc="lower left",
-        bbox_to_anchor=(grid_x0, 0.008),
-        ncol=len(handles),
-        frameon=False,
-        prop=house_font(layout.legend_pt),
-        handlelength=1.2,
-        handletextpad=0.45,
-        columnspacing=1.1,
-        borderaxespad=0.0,
-    )
+    _draw_state_legend(ctx, has_unassigned=has_unassigned, loc="lower left", bbox_to_anchor=(ctx.grid_x0, 0.008))
 
-    footnote = data.get("footnote")
-    if footnote:
-        fn_txt = fig.text(
-            1.0 - right_m,
-            0.014,
-            str(footnote),
-            ha="right",
-            va="bottom",
-            fontproperties=house_font(layout.footnote_pt),
-            color=muted_ink,
-        )
-        fn_txt._brainplot_muted = True
-
-    fig._brainplot_plugin = "microstate_approach_gfp"
-    fig._brainplot_plugin_meta = {
-        "n_approaches": len(approaches),
-        "n_states": n_states,
-        "gev_values": gev_values,
-        "corr_values": corr_values,
-    }
-    base_prov = data.get("provenance")
-    prov_steps = list(base_prov.get("steps", [])) if isinstance(base_prov, Mapping) else []
-    prov_steps.append(
-        {
-            "step": "render_microstate_approach_gfp",
-            "status": "applied",
-            "params": {"n_approaches": len(approaches), "n_states": n_states},
-        }
+    return _finalize_comparison_figure(
+        ctx,
+        data,
+        footnote_y=0.014,
+        plugin_name="microstate_approach_gfp",
+        extra_meta={"gev_values": gev_values, "corr_values": corr_values},
     )
-    fig._brainplot_provenance = {"steps": prov_steps}
-    if is_ppt:
-        apply_ppt_figure(fig, layout, style=style, palette=palette)
-    return fig
 
 
 def render_microstate_approach_share(
@@ -722,103 +849,41 @@ def render_microstate_approach_share(
         raise ValueError(
             f"Unsupported subject_order {resolved_subject_order!r}; expected 'original', 'dominant_state', or 'cluster'."
         )
-    approaches = list(data["approaches"])
-    if not approaches:
-        raise ValueError("'approaches' must be a non-empty sequence.")
-    times_ms = np.asarray(data["times_ms"], dtype=float)
-    if times_ms.ndim != 1 or times_ms.size < 2:
-        raise ValueError("'times_ms' must be a 1-D array with at least 2 time points.")
-
-    n_rows, n_cols = _grid_dims(len(approaches), nrows, ncols)
-    if figsize is not None:
-        default_size = (float(figsize[0]), float(figsize[1]))
-    elif fig is not None and not ppt:
-        w_in, h_in = fig.get_size_inches()
-        default_size = (float(w_in), float(h_in))
-    else:
-        default_size = (13.333, 7.5)
-    layout, is_ppt = _resolve_ppt_config(ppt, nrows=n_rows, ncols=n_cols, default_size=default_size, density="dense")
-    primary_ink, muted_ink, frame_color, active_style = resolve_ppt_ink(
-        dark_slide=layout.dark_slide,
+    ctx = _build_comparison_context(
+        data,
+        mode="share",
+        fig=fig,
+        ppt=ppt,
+        figsize=figsize,
+        nrows=nrows,
+        ncols=ncols,
         style=style,
         palette=palette,
+        sphere=sphere,
+        dpi=dpi,
     )
 
-    info, resolved_sphere = _resolve_info_and_sphere(data, sphere_override=sphere)
-    n_states = max(int(np.asarray(a["templates"], dtype=float).shape[0]) for a in approaches)
-    raw_state_names = [str(s) for s in data.get("state_names", [f"S{i + 1}" for i in range(n_states)])]
-    if len(raw_state_names) < n_states:
-        raw_state_names.extend(f"S{i + 1}" for i in range(len(raw_state_names), n_states))
-    state_names = raw_state_names[:n_states]
-    state_colors = _resolve_state_palette(n_states, data.get("state_colors"), active_style)
     has_unassigned = any(
         bool(np.any(np.asarray(a["subject_sequences"], dtype=int) < 0))
         or np.asarray(a["share"], dtype=float).shape[0] > int(np.asarray(a["templates"], dtype=float).shape[0])
-        for a in approaches
+        for a in ctx.approaches
     )
-    ribbon_cmap = ListedColormap([UNASSIGNED_COLOUR, *state_colors]) if has_unassigned else ListedColormap(state_colors)
-
-    all_tpls = np.concatenate([np.asarray(a["templates"], dtype=float) for a in approaches], axis=0)
-    vmax = max(float(np.max(np.abs(all_tpls))) * 1.05, 1e-6)
-
-    fig = _prepare_figure(fig, layout, dpi=dpi)
-    W, H = layout.width_in, layout.height_in
-
-    has_title = bool(data.get("title"))
-    has_footnote = bool(data.get("footnote"))
-    top_title_h = 0.052 if has_title else 0.010
-    top_legend_h = 0.044
-    left_m = max(0.068, 0.66 / W)
-    right_m = max(0.018, 0.18 / W)
-    bottom_m = max(0.095, 0.66 / H) if has_footnote else max(0.068, 0.44 / H)
-    col_gap = max(0.026, 0.28 / W)
-    row_gap = max(0.046, 0.30 / H)
-
-    grid_x0 = left_m
-    grid_w = 1.0 - left_m - right_m
-    grid_y0 = bottom_m
-    grid_h = 1.0 - top_title_h - top_legend_h - grid_y0 - 0.014
-
-    cell_w = (grid_w - (n_cols - 1) * col_gap) / n_cols
-    cell_h = (grid_h - (n_rows - 1) * row_gap) / n_rows
-
-    if has_title:
-        fig.text(
-            grid_x0,
-            0.982,
-            str(data["title"]),
-            ha="left",
-            va="top",
-            fontproperties=house_font(layout.title_pt + 2.0),
-            fontweight="bold",
-            color=primary_ink,
-        )
+    ribbon_cmap = (
+        ListedColormap([UNASSIGNED_COLOUR, *ctx.state_colors]) if has_unassigned else ListedColormap(ctx.state_colors)
+    )
 
     # Top shared horizontal state legend
-    handles = [Patch(facecolor=state_colors[i], edgecolor="none", label=state_names[i]) for i in range(n_states)]
-    if has_unassigned:
-        handles.append(Patch(facecolor=UNASSIGNED_COLOUR, edgecolor="none", label="Unassigned"))
-    legend_y = 1.0 - top_title_h - 0.004
-    fig.legend(
-        handles=handles,
+    _draw_state_legend(
+        ctx,
+        has_unassigned=has_unassigned,
         loc="upper left",
-        bbox_to_anchor=(grid_x0, legend_y),
-        ncol=len(handles),
-        frameon=False,
-        prop=house_font(layout.legend_pt),
-        handlelength=1.2,
-        handletextpad=0.45,
-        columnspacing=1.1,
-        borderaxespad=0.0,
+        bbox_to_anchor=(ctx.grid_x0, 1.0 - ctx.top_title_h - 0.004),
     )
 
     share_arrays: list[np.ndarray] = []
 
-    for idx, app in enumerate(approaches):
-        row = idx // n_cols
-        col = idx % n_cols
-        cx0 = grid_x0 + col * (cell_w + col_gap)
-        cy0 = grid_y0 + (n_rows - 1 - row) * (cell_h + row_gap)
+    for idx, app in enumerate(ctx.approaches):
+        row, col, cx0, cy0 = _cell_origin(ctx, idx)
 
         templates = np.asarray(app["templates"], dtype=float)
         seq_mat = np.asarray(app["subject_sequences"], dtype=int)
@@ -833,29 +898,20 @@ def render_microstate_approach_share(
 
         # Vertical bands inside each cell:
         # [header (2-line safe)] -> [topomaps] -> [subject ribbon] -> [stacked share]
-        header_h = cell_h * 0.21
-        topo_h = cell_h * 0.23
-        ribbon_h = cell_h * 0.22
-        share_h = cell_h * 0.24
-        gap_v = (cell_h - header_h - topo_h - ribbon_h - share_h) / 3.0
+        header_h = ctx.cell_h * 0.21
+        topo_h = ctx.cell_h * 0.23
+        ribbon_h = ctx.cell_h * 0.22
+        share_h = ctx.cell_h * 0.24
+        gap_v = (ctx.cell_h - header_h - topo_h - ribbon_h - share_h) / 3.0
 
         # 1. Cell title with strict width-aware 2-line wrapping (prevents Slide 15 col 2 vs col 3 overlap!)
-        cell_w_pt = cell_w * W * 72.0
-        wrapped_title, t_pt = _wrap_cell_title(
-            str(app.get("title", f"Approach {idx + 1}")),
-            cell_w_pt,
-            layout.title_pt * 0.88,
-            max_lines=2,
-        )
-        fig.text(
+        _draw_cell_header(
+            ctx,
             cx0,
-            cy0 + cell_h,
-            wrapped_title,
-            ha="left",
-            va="top",
-            fontproperties=house_font(t_pt),
-            fontweight="bold",
-            color=primary_ink,
+            cy0,
+            str(app.get("title", f"Approach {idx + 1}")),
+            title_scale=0.88,
+            max_lines=2,
             linespacing=1.12,
         )
 
@@ -864,39 +920,26 @@ def render_microstate_approach_share(
         ribbon_y0 = share_y0 + share_h + gap_v
         topo_band_y0 = ribbon_y0 + ribbon_h + gap_v
 
-        gap_in = min(0.045, (cell_w * W) * 0.020)
-        side_in = min(topo_h * H, (cell_w * W - max(0, k_here - 1) * gap_in) / max(1, k_here))
-        sw = side_in / W
-        sh = side_in / H
-        gap_x = gap_in / W
-        total_w = k_here * sw + max(0, k_here - 1) * gap_x
-        tx_start = cx0 + 0.5 * (cell_w - total_w)
-        ty0 = topo_band_y0 + 0.5 * (topo_h - sh)
-
-        for k in range(k_here):
-            tx0 = tx_start + k * (sw + gap_x)
-            ax_t = fig.add_axes([tx0, ty0, sw, sh])
-            ax_t._brainplot_panel_id = f"app_{idx}_topo_{k}"
-            _draw_boxed_topomap(
-                ax_t,
-                templates[k],
-                info,
-                resolved_sphere,
-                vmax,
-                state_colors[k % len(state_colors)],
-                frame_color,
-            )
+        _draw_topomap_row(
+            ctx,
+            idx,
+            templates,
+            cx0,
+            topo_band_y0,
+            topo_h,
+            gap_in=min(0.045, (ctx.cell_w * ctx.layout.width_in) * 0.020),
+        )
 
         # 3. Multi-subject microstate sequence ribbon matrix
-        ax_rib = fig.add_axes([cx0, ribbon_y0, cell_w, ribbon_h])
+        ax_rib = ctx.fig.add_axes([cx0, ribbon_y0, ctx.cell_w, ribbon_h])
         ax_rib._brainplot_panel_id = f"app_{idx}_ribbon"
         ax_rib._brainplot_colorbar_optional = True
         if has_unassigned:
-            rib_data = np.where(seq_mat < 0, 0, np.clip(seq_mat, 0, n_states - 1) + 1)
-            rib_vmax = n_states
+            rib_data = np.where(seq_mat < 0, 0, np.clip(seq_mat, 0, ctx.n_states - 1) + 1)
+            rib_vmax = ctx.n_states
         else:
             rib_data = seq_mat
-            rib_vmax = max(1, n_states - 1)
+            rib_vmax = max(1, ctx.n_states - 1)
         ax_rib.imshow(
             rib_data,
             aspect="auto",
@@ -904,89 +947,53 @@ def render_microstate_approach_share(
             cmap=ribbon_cmap,
             vmin=0,
             vmax=rib_vmax,
-            extent=[float(times_ms[0]), float(times_ms[-1]), float(n_subj), 0.0],
+            extent=[float(ctx.times_ms[0]), float(ctx.times_ms[-1]), float(n_subj), 0.0],
         )
         for side in ("top", "right"):
             ax_rib.spines[side].set_visible(False)
         for side in ("left", "bottom"):
-            ax_rib.spines[side].set_linewidth(layout.axes_linewidth * 0.8)
-            ax_rib.spines[side].set_edgecolor(frame_color)
+            ax_rib.spines[side].set_linewidth(ctx.layout.axes_linewidth * 0.8)
+            ax_rib.spines[side].set_edgecolor(ctx.frame_color)
         ax_rib.tick_params(axis="x", which="both", bottom=False, labelbottom=False)
         ax_rib.tick_params(axis="y", which="both", left=False, labelleft=False)
         if col == 0:
             ax_rib.set_ylabel(
                 f"Subjects\n(n={n_subj})",
-                fontproperties=house_font(max(5.5, layout.label_pt * 0.85)),
-                color=primary_ink,
+                fontproperties=house_font(max(5.5, ctx.layout.label_pt * 0.85)),
+                color=ctx.primary_ink,
                 labelpad=4,
             )
 
         # 4. Stacked area chart showing state share (0..1) over Time (ms)
-        ax_sh = fig.add_axes([cx0, share_y0, cell_w, share_h])
+        ax_sh = ctx.fig.add_axes([cx0, share_y0, ctx.cell_w, share_h])
         ax_sh._brainplot_panel_id = f"app_{idx}_share"
         if share.shape[0] > k_here:
-            share_colors = [*state_colors[:k_here], UNASSIGNED_COLOUR][: share.shape[0]]
+            share_colors = [*ctx.state_colors[:k_here], UNASSIGNED_COLOUR][: share.shape[0]]
         else:
-            share_colors = state_colors[: share.shape[0]]
+            share_colors = ctx.state_colors[: share.shape[0]]
         ax_sh.stackplot(
-            times_ms,
+            ctx.times_ms,
             share,
             colors=share_colors,
             baseline="zero",
             linewidth=0.0,
         )
-        ax_sh.set_xlim(float(times_ms[0]), float(times_ms[-1]))
+        ax_sh.set_xlim(float(ctx.times_ms[0]), float(ctx.times_ms[-1]))
         ax_sh.set_ylim(0.0, 1.0)
-        declutter_axes(ax_sh, layout, x_ticks=True, y_ticks=False)
+        declutter_axes(ax_sh, ctx.layout, x_ticks=True, y_ticks=False)
         ax_sh.yaxis.set_major_locator(FixedLocator([0.0, 0.5, 1.0]))
         ax_sh.xaxis.set_major_locator(MaxNLocator(nbins=3))
 
-        if col == 0:
-            ax_sh.set_ylabel("Share", fontproperties=house_font(layout.label_pt), color=primary_ink, labelpad=3)
-        else:
-            ax_sh.tick_params(axis="y", labelleft=False)
-        if row == n_rows - 1:
-            ax_sh.set_xlabel("Time (ms)", fontproperties=house_font(layout.label_pt), color=primary_ink, labelpad=2)
-        else:
-            ax_sh.tick_params(axis="x", labelbottom=False)
+        _label_grid_edge_axes(ax_sh, row, col, ctx, ylabel="Share")
 
-    footnote = data.get("footnote")
-    if footnote:
-        fn_txt = fig.text(
-            1.0 - right_m,
-            0.008,
-            str(footnote),
-            ha="right",
-            va="bottom",
-            fontproperties=house_font(layout.footnote_pt),
-            color=muted_ink,
-        )
-        fn_txt._brainplot_muted = True
-
-    fig._brainplot_plugin = "microstate_approach_share"
-    fig._brainplot_plugin_meta = {
-        "n_approaches": len(approaches),
-        "n_states": n_states,
-        "share_arrays": share_arrays,
-        "subject_order": resolved_subject_order,
-    }
-    base_prov = data.get("provenance")
-    prov_steps = list(base_prov.get("steps", [])) if isinstance(base_prov, Mapping) else []
-    prov_steps.append(
-        {
-            "step": "render_microstate_approach_share",
-            "status": "applied",
-            "params": {
-                "n_approaches": len(approaches),
-                "n_states": n_states,
-                "subject_order": resolved_subject_order,
-            },
-        }
+    return _finalize_comparison_figure(
+        ctx,
+        data,
+        footnote_y=0.008,
+        plugin_name="microstate_approach_share",
+        extra_meta={"share_arrays": share_arrays, "subject_order": resolved_subject_order},
+        extra_prov_params={"subject_order": resolved_subject_order},
     )
-    fig._brainplot_provenance = {"steps": prov_steps}
-    if is_ppt:
-        apply_ppt_figure(fig, layout, style=style, palette=palette)
-    return fig
 
 
 # ---------------------------------------------------------------------------

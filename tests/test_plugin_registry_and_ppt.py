@@ -363,3 +363,35 @@ def test_wrap_cell_title_avoids_orphan_second_line():
         assert len(lines) <= 2
         if len(lines) == 2:
             assert len(lines[1].split()) >= 2, f"Orphan word at cell_w_pt={cell_w_pt}: {wrapped!r}"
+
+
+@pytest.mark.parametrize(
+    ("plugin_name", "demo_kind", "expected_states"),
+    [
+        ("microstate_approach_gfp", "gfp", 4),
+        ("microstate_approach_share", "share", 5),
+    ],
+)
+def test_microstate_comparison_shared_figure_title_tag_and_circularity(plugin_name, demo_kind, expected_states):
+    fixture = REPO_ROOT / "examples" / "data" / "eegbci_real_fixture.npz"
+    data = build_demo_approach_data_from_eegbci(fixture, kind=demo_kind, n_approaches=2)
+
+    fig = plugins.render_plugin(plugin_name, data, ppt={"size": "16:9", "transparent": False})
+    try:
+        title_texts = [t for t in fig.texts if getattr(t, "_brainplot_panel_id", None) == "figure_title"]
+        assert len(title_texts) == 1
+        assert title_texts[0].get_text() == data["title"]
+
+        panel_ids = {getattr(ax, "_brainplot_panel_id", None) for ax in fig.axes}
+        for idx in range(2):
+            for k in range(expected_states):
+                assert f"app_{idx}_topo_{k}" in panel_ids
+            if demo_kind == "gfp":
+                assert f"app_{idx}_gfp" in panel_ids
+            else:
+                assert f"app_{idx}_ribbon" in panel_ids
+                assert f"app_{idx}_share" in panel_ids
+
+        _assert_all_topomaps_circular(fig, expected_min_count=2 * expected_states)
+    finally:
+        plt.close(fig)

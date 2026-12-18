@@ -312,6 +312,49 @@ class TestCartoolReader:
         assert bundle.montage is not None
         assert np.allclose(bundle.data, raw_tc.T)
 
+    def test_ep_vs_eph_contract_differences(self, tmp_path: Path) -> None:
+        from brainplot._readers import read_ep, read_eph
+
+        rng = np.random.default_rng(7)
+        raw_tc = rng.normal(0.0, 2.0, (12, 4))
+        ep_path = _write_cartool_ep(tmp_path / "wave.ep", raw_tc)
+        eph_wave_path = _write_cartool_eph(tmp_path / "wave.eph", raw_tc, sfreq=250.0)
+        eph_zero_path = _write_cartool_eph(tmp_path / "tpl.eph", raw_tc[:4], sfreq=0.0)
+        xyz_4 = _write_cartool_xyz(tmp_path / "cap4.xyz")
+        xyz_3 = _write_cartool_xyz(tmp_path / "cap3.xyz", ch_names=CH_4[:3], coords_mm=XYZ_MM_4[:3])
+
+        # 1. Channel-count validation context strings
+        with pytest.raises(IngestionValidationError, match=r"\.ep columns vs coordinate file"):
+            read_ep(ep_path, coords_path=xyz_3, sfreq=250.0)
+        with pytest.raises(IngestionValidationError, match=r"\.eph header vs coordinate file"):
+            read_eph(eph_wave_path, coords_path=xyz_3)
+
+        # 2. Companion file ordering: read_ep keeps companion .eph before coordinate files; read_eph has none
+        ep_paired = read_ep(ep_path, header_path=eph_wave_path, coords_path=xyz_4)
+        assert ep_paired.provenance.companion_files == [str(eph_wave_path), str(xyz_4)]
+        eph_bundle = read_eph(eph_wave_path, coords_path=xyz_4)
+        assert eph_bundle.provenance.companion_files == [str(xyz_4)]
+
+        # 3. Template metadata: read_ep preserves positive sfreq without extra; read_eph sets sfreq=None + extra
+        ep_tpl = read_ep(ep_path, sfreq=250.0, is_templates=True)
+        assert ep_tpl.artifact_type == "templates"
+        assert ep_tpl.sfreq == 250.0
+        assert ep_tpl.provenance.extra == {}
+
+        eph_tpl = read_eph(eph_wave_path, is_templates=True)
+        assert eph_tpl.artifact_type == "templates"
+        assert eph_tpl.sfreq is None
+        assert eph_tpl.provenance.extra == {"eph_header_sfreq": 250.0}
+
+        # 4. Waveform sfreq validation: read_ep allows sfreq=None; read_eph requires positive sfreq
+        ep_no_sfreq = read_ep(ep_path, is_templates=False, sfreq=None)
+        assert ep_no_sfreq.artifact_type == "waveforms"
+        assert ep_no_sfreq.sfreq is None
+        assert ep_no_sfreq.times_ms is None
+
+        with pytest.raises(IngestionValidationError):
+            read_eph(eph_zero_path, is_templates=False)
+
 
 # ===========================================================================
 # 2. FieldTrip Reader Tests

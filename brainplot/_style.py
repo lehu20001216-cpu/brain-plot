@@ -803,6 +803,70 @@ def set_style(
     _current_overrides.set(MappingProxyType(overrides) if overrides else _EMPTY_OVERRIDES)
 
 
+_COLOR_OVERRIDE_KEYS: tuple[str, ...] = ("facecolor", "axes_facecolor", "text_color")
+
+
+@contextmanager
+def _scoped_style_context(
+    base_arg: str | Style | None,
+    *,
+    clear_ppt: bool = False,
+    strip_color_overrides: bool = False,
+    apply_rc: bool = False,
+    include_prop_cycle: bool = False,
+    **style_kwargs: Any,
+):
+    explicit_ov = _collect_local_overrides(
+        facecolor=style_kwargs.get("facecolor"),
+        axes_facecolor=style_kwargs.get("axes_facecolor"),
+        text_color=style_kwargs.get("text_color"),
+        linewidth=style_kwargs.get("linewidth"),
+        grid=style_kwargs.get("grid"),
+        spines=style_kwargs.get("spines"),
+    )
+    palette = style_kwargs.get("palette")
+    active = resolve_style(base_arg, **style_kwargs)
+    if clear_ppt and (active.ppt_theme is not None or active.ppt_transparent):
+        active = replace(active, ppt_theme=None, ppt_transparent=False)
+
+    token = _current.set(active)
+    next_pal = (
+        _normalize_palette_state(palette)
+        if palette is not None
+        else (None if base_arg is not None else _current_palette_name.get())
+    )
+    pal_token = _current_palette_name.set(next_pal)
+    if base_arg is not None:
+        next_ov = explicit_ov
+    elif strip_color_overrides:
+        inherited_ov = {k: v for k, v in _current_overrides.get().items() if k not in _COLOR_OVERRIDE_KEYS}
+        next_ov = {**inherited_ov, **explicit_ov}
+    else:
+        next_ov = {**_current_overrides.get(), **explicit_ov}
+    ov_token = _current_overrides.set(MappingProxyType(next_ov) if next_ov else _EMPTY_OVERRIDES)
+
+    try:
+        if apply_rc:
+            import matplotlib as mpl
+
+            from ._house import register_bundled_fonts
+
+            register_bundled_fonts()
+            rc = _build_context_rc(active, include_house_base=(active.mode != "fidelity"))
+            if include_prop_cycle:
+                from cycler import cycler
+
+                rc["axes.prop_cycle"] = cycler(color=list(active.colors))
+            with mpl.rc_context(rc):
+                yield active
+        else:
+            yield active
+    finally:
+        _current.reset(token)
+        _current_palette_name.reset(pal_token)
+        _current_overrides.reset(ov_token)
+
+
 @contextmanager
 def theme(
     style: str | Style | None = None,
@@ -830,57 +894,9 @@ def theme(
     Never mutates global ``matplotlib.rcParams`` and cleanly restores the active
     style preset, palette name, and local token overrides on exit.
     """
-    explicit_ov = _collect_local_overrides(
-        facecolor=facecolor,
-        axes_facecolor=axes_facecolor,
-        text_color=text_color,
-        linewidth=linewidth,
-        grid=grid,
-        spines=spines,
-    )
-    active = resolve_style(
-        style,
-        palette,
-        tone=tone,
-        visual_tone=visual_tone,
-        panel_label_case=panel_label_case,
-        polarity=polarity,
-        cmap=cmap,
-        accessible=accessible,
-        topomap_sensors=topomap_sensors,
-        mode=mode,
-        facecolor=facecolor,
-        axes_facecolor=axes_facecolor,
-        text_color=text_color,
-        linewidth=linewidth,
-        grid=grid,
-        spines=spines,
-        ppt_theme=ppt_theme,
-        ppt_transparent=ppt_transparent,
-    )
-    token = _current.set(active)
-    next_pal = (
-        _normalize_palette_state(palette)
-        if palette is not None
-        else (None if style is not None else _current_palette_name.get())
-    )
-    pal_token = _current_palette_name.set(next_pal)
-    if style is not None:
-        next_ov = explicit_ov
-    elif ppt_theme is not None:
-        inherited_ov = {
-            k: v for k, v in _current_overrides.get().items() if k not in ("facecolor", "axes_facecolor", "text_color")
-        }
-        next_ov = {**inherited_ov, **explicit_ov}
-    else:
-        next_ov = {**_current_overrides.get(), **explicit_ov}
-    ov_token = _current_overrides.set(MappingProxyType(next_ov) if next_ov else _EMPTY_OVERRIDES)
-    try:
+    style_kwargs = {k: v for k, v in locals().items() if k != "style"}
+    with _scoped_style_context(style, strip_color_overrides=(ppt_theme is not None), **style_kwargs) as active:
         yield active
-    finally:
-        _current.reset(token)
-        _current_palette_name.reset(pal_token)
-        _current_overrides.reset(ov_token)
 
 
 @contextmanager
@@ -909,64 +925,13 @@ def house_context(
     is never permanently mutated, and switching from dark PPT mode back to
     house style is 100% reversible.
     """
-    import matplotlib as mpl
-
-    from ._house import register_bundled_fonts
-
-    register_bundled_fonts()
-    explicit_ov = _collect_local_overrides(
-        facecolor=facecolor,
-        axes_facecolor=axes_facecolor,
-        text_color=text_color,
-        linewidth=linewidth,
-        grid=grid,
-        spines=spines,
-    )
+    style_kwargs = {k: v for k, v in locals().items() if k != "style"}
     # If entering house_context() while a dark PPT theme is active and no explicit
     # style was passed, re-resolve cleanly from the preset's non-PPT house tokens.
     cur = _current.get()
-    base_arg: str | Style | None = style
-    if base_arg is None and cur.ppt_theme is not None:
-        base_arg = cur.name
-    active = resolve_style(
-        base_arg,
-        palette,
-        tone=tone,
-        visual_tone=visual_tone,
-        panel_label_case=panel_label_case,
-        polarity=polarity,
-        cmap=cmap,
-        accessible=accessible,
-        topomap_sensors=topomap_sensors,
-        mode=mode,
-        facecolor=facecolor,
-        axes_facecolor=axes_facecolor,
-        text_color=text_color,
-        linewidth=linewidth,
-        grid=grid,
-        spines=spines,
-    )
-    if active.ppt_theme is not None or active.ppt_transparent:
-        active = replace(active, ppt_theme=None, ppt_transparent=False)
-
-    token = _current.set(active)
-    next_pal = (
-        _normalize_palette_state(palette)
-        if palette is not None
-        else (None if base_arg is not None else _current_palette_name.get())
-    )
-    pal_token = _current_palette_name.set(next_pal)
-    next_ov = explicit_ov if base_arg is not None else {**_current_overrides.get(), **explicit_ov}
-    ov_token = _current_overrides.set(MappingProxyType(next_ov) if next_ov else _EMPTY_OVERRIDES)
-
-    rc = _build_context_rc(active, include_house_base=(active.mode != "fidelity"))
-    try:
-        with mpl.rc_context(rc):
-            yield active
-    finally:
-        _current.reset(token)
-        _current_palette_name.reset(pal_token)
-        _current_overrides.reset(ov_token)
+    base_arg: str | Style | None = cur.name if (style is None and cur.ppt_theme is not None) else style
+    with _scoped_style_context(base_arg, clear_ppt=True, apply_rc=True, **style_kwargs) as active:
+        yield active
 
 
 @contextmanager
@@ -999,73 +964,27 @@ def ppt_context(
     100% reversibility when switching between ``dark=True``, ``dark=False``, and
     :func:`house_context`.
     """
-    import matplotlib as mpl
-    from cycler import cycler
-
-    from ._house import register_bundled_fonts
-
-    register_bundled_fonts()
+    style_kwargs = {k: v for k, v in locals().items() if k not in ("dark", "dark_slide", "transparent", "style")}
     if dark is not None and dark_slide is not None and bool(dark) != bool(dark_slide):
         raise ValueError("Conflicting values for dark and dark_slide")
     is_dark = bool(dark) if dark is not None else bool(dark_slide)
     slide_theme = "dark" if is_dark else "light"
 
-    explicit_ov = _collect_local_overrides(
-        facecolor=facecolor,
-        axes_facecolor=axes_facecolor,
-        text_color=text_color,
-        linewidth=linewidth,
-        grid=grid,
-        spines=spines,
-    )
     # Re-resolve from base preset when switching between dark and light so dark tokens never linger.
     cur = _current.get()
-    base_arg: str | Style | None = style
-    if base_arg is None and cur.ppt_theme is not None and cur.ppt_theme != slide_theme:
-        base_arg = cur.name
-    active = resolve_style(
+    base_arg: str | Style | None = (
+        cur.name if (style is None and cur.ppt_theme is not None and cur.ppt_theme != slide_theme) else style
+    )
+    with _scoped_style_context(
         base_arg,
-        palette,
-        tone=tone,
-        visual_tone=visual_tone,
-        panel_label_case=panel_label_case,
-        polarity=polarity,
-        cmap=cmap,
-        accessible=accessible,
-        topomap_sensors=topomap_sensors,
-        mode=mode,
-        facecolor=facecolor,
-        axes_facecolor=axes_facecolor,
-        text_color=text_color,
-        linewidth=linewidth,
-        grid=grid,
-        spines=spines,
         ppt_theme=slide_theme,
         ppt_transparent=bool(transparent),
-    )
-
-    token = _current.set(active)
-    next_pal = (
-        _normalize_palette_state(palette)
-        if palette is not None
-        else (None if base_arg is not None else _current_palette_name.get())
-    )
-    pal_token = _current_palette_name.set(next_pal)
-    inherited_ov = {
-        k: v for k, v in _current_overrides.get().items() if k not in ("facecolor", "axes_facecolor", "text_color")
-    }
-    next_ov = explicit_ov if base_arg is not None else {**inherited_ov, **explicit_ov}
-    ov_token = _current_overrides.set(MappingProxyType(next_ov) if next_ov else _EMPTY_OVERRIDES)
-
-    rc = _build_context_rc(active, include_house_base=(active.mode != "fidelity"))
-    rc["axes.prop_cycle"] = cycler(color=list(active.colors))
-    try:
-        with mpl.rc_context(rc):
-            yield active
-    finally:
-        _current.reset(token)
-        _current_palette_name.reset(pal_token)
-        _current_overrides.reset(ov_token)
+        strip_color_overrides=True,
+        apply_rc=True,
+        include_prop_cycle=True,
+        **style_kwargs,
+    ) as active:
+        yield active
 
 
 @contextmanager
@@ -1079,7 +998,6 @@ def svg_editable_context():
 
 # ---------------------------------------------------------------------------
 # Consolidated publication preset, palette audit, and identity registry API
-# (previously duplicated in brainplot/_preset_style.py)
 # ---------------------------------------------------------------------------
 
 
