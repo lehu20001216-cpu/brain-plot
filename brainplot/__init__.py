@@ -220,7 +220,7 @@ def _plot_dispatch_impl(data: Any, *args: Any, kind: str | None = None, **kwargs
         if "Epochs" in cls_name:
             if kind in ("gfp", "butterfly"):
                 return _get_lazy("microstate").plot(data, kind=kind, **kwargs)
-            if kind == "image" or "sort_by" in kwargs or "sigma" in kwargs:
+            if kind == "image" or "sort_by" in kwargs or "sigma" in kwargs or "overlay_times" in kwargs:
                 return _get_lazy("erp").plot(data, kind="image", **kwargs)
             return _get_lazy("erp").plot(data, kind=kind or "waveform", **kwargs)
 
@@ -289,6 +289,8 @@ def _plot_dispatch_impl(data: Any, *args: Any, kind: str | None = None, **kwargs
         )
 
     if kind is not None:
+        if kind in ("joint", "topo_grid") and "freqs" in kwargs:
+            return _get_lazy("tfr").plot(data, kind=kind, **kwargs)
         if kind in ("waveform", "image", "topo_grid", "joint", "combo"):
             return _get_lazy("erp").plot(data, kind=kind, **kwargs)
         if kind in ("power", "itc", "psd", "psd_topomap"):

@@ -26,9 +26,9 @@ from ._pipeline import (
     scoped_style,
 )
 
-__all__ = ["plot", "power", "itc", "psd"]
+__all__ = ["plot", "power", "itc", "psd", "joint", "topo_grid"]
 
-_TFR_KINDS = ("power", "itc", "psd", "psd_topomap", "cluster")
+_TFR_KINDS = ("power", "itc", "psd", "psd_topomap", "cluster", "joint", "topo_grid")
 
 
 def _plot_psd_direct(data: Any, psd_values: Any = None, **kwargs: Any) -> Any:
@@ -36,10 +36,12 @@ def _plot_psd_direct(data: Any, psd_values: Any = None, **kwargs: Any) -> Any:
 
     if hasattr(data, "freqs") and hasattr(data, "get_data"):
         picks = kwargs.pop("picks", None)
-        average_channels = kwargs.pop("average_channels", True)
-        freqs, values, sem, _ = extract_spectrum(data, picks=picks, average_channels=average_channels)
+        average_channels = kwargs.pop("average_channels", not bool(kwargs.get("spatial_colors", False)))
+        freqs, values, sem, spec_info = extract_spectrum(data, picks=picks, average_channels=average_channels)
         if sem is not None and "sem" not in kwargs:
             kwargs["sem"] = sem
+        if spec_info is not None and "info" not in kwargs:
+            kwargs["info"] = spec_info
         return plot_psd(freqs, values, **kwargs)
     if psd_values is not None and not isinstance(psd_values, bool):
         return plot_psd(data, psd_values, **kwargs)
@@ -64,7 +66,7 @@ def plot(
     style: Any = None,
     **kwargs: Any,
 ) -> Display:
-    """Plot time-frequency power, ITC, or PSD spectra.
+    """Plot time-frequency power, ITC, joint TFR+topomaps, scalp TFR topo grid, or PSD spectra.
 
     Parameters
     ----------
@@ -73,7 +75,7 @@ def plot(
     values : array-like | mne.Info | None, optional
         Optional second positional argument (PSD values when ``data`` is ``freqs``,
         or ``mne.Info`` for ``kind='psd_topomap'``).
-    kind : {'power', 'itc', 'psd', 'psd_topomap', 'cluster'}, default 'power'
+    kind : {'power', 'itc', 'psd', 'psd_topomap', 'cluster', 'joint', 'topo_grid'}, default 'power'
         Plot type within the spectral/time-frequency domain. ``'psd_topomap'``
         delegates cleanly to :func:`brainplot.topo.plot`; ``'cluster'`` delegates
         cleanly to :func:`brainplot.stats.plot`.
@@ -120,16 +122,11 @@ def plot(
             disp = Display(root_figure(ax_psd), ax_psd, kind="psd")
             return apply_post_plot_options(disp, post_opts, active=active)
 
-        # kind in ("power", "itc")
-        from ._house import MM
-        from ._render._axes import style_colorbar
-        from ._render.spectral import plot_tfr
         from .compute import apply_tfr_baseline
 
         baseline = kwargs.pop("baseline", None)
         baseline_mode = kwargs.pop("baseline_mode", "logratio")
         force = bool(kwargs.pop("force", False))
-        significance_mask = kwargs.pop("significance_mask", None)
         prov_steps: list[dict[str, Any]] = []
 
         plot_data = data
@@ -137,9 +134,11 @@ def plot(
         if mod == "mne" and "Epochs" in type(data).__name__ and not hasattr(data, "freqs"):
             raise ValueError(
                 "bp.tfr.plot() expects precomputed time-frequency data (e.g. AverageTFR, EpochsTFR, "
-                "or a 2-D array with freqs= and times=). Compute TFR upstream in MNE/FieldTrip/EEGLAB/BESA."
+                "or a 2-D/3-D array with freqs= and times=). Compute TFR upstream in MNE/FieldTrip/EEGLAB/BESA."
             )
-        if baseline is not None and kind == "power":
+
+        measure = kwargs.get("measure", "itc" if kind == "itc" else "power")
+        if baseline is not None and measure == "power":
             plot_data, bl_prov = apply_tfr_baseline(
                 plot_data,
                 times=kwargs.get("times"),
@@ -150,6 +149,44 @@ def plot(
             )
             prov_steps.extend(bl_prov["steps"])
 
+        if kind == "joint":
+            from ._render.spectral import plot_tfr_joint
+
+            joint_title = post_opts.pop("title", None)
+            subfig_arg = kwargs.get("subfig")
+            fig = plot_tfr_joint(plot_data, title=joint_title, **kwargs)
+            meta_host = subfig_arg if subfig_arg is not None else fig
+            tfr_ax = getattr(meta_host, "_brainplot_tfr_ax", None)
+            all_axes = list(subfig_arg.axes) if subfig_arg is not None else list(fig.axes)
+            axes_arg = [tfr_ax, *[a for a in all_axes if a is not tfr_ax]] if tfr_ax is not None else all_axes
+            if prov_steps:
+                fig._brainplot_provenance = {"steps": prov_steps}
+            disp = Display(fig, axes_arg, kind="tfr_joint")
+            return apply_post_plot_options(disp, post_opts, active=active)
+
+        if kind == "topo_grid":
+            from ._render.spectral import plot_tfr_topo_grid
+
+            grid_title = post_opts.pop("title", None)
+            subfig_arg = kwargs.get("subfig")
+            ax_arg = kwargs.get("ax")
+            fig = plot_tfr_topo_grid(plot_data, title=grid_title, **kwargs)
+            if prov_steps:
+                fig._brainplot_provenance = {"steps": prov_steps}
+            axes_out = (
+                list(subfig_arg.axes)
+                if subfig_arg is not None
+                else ([ax_arg] if ax_arg is not None else list(fig.axes))
+            )
+            disp = Display(fig, axes_out, kind="tfr_topo_grid")
+            return apply_post_plot_options(disp, post_opts, active=active)
+
+        # kind in ("power", "itc")
+        from ._house import MM
+        from ._render._axes import style_colorbar
+        from ._render.spectral import _tfr_colorbar_label, plot_tfr
+
+        significance_mask = kwargs.pop("significance_mask", None)
         kwargs.setdefault("measure", kind)
         external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=(active.name != "legacy"))
 
@@ -172,8 +209,7 @@ def plot(
                 zorder=6.0,
             )
 
-        unit = kwargs.get("unit")
-        label = "ITC" if kwargs.get("measure") == "itc" else (f"Power ({unit})" if unit else "Power")
+        label = _tfr_colorbar_label(kwargs.get("measure", kind), kwargs.get("unit"))
         if external_cax is not None and ax_tfr.collections:
             cb = root_figure(ax_tfr).colorbar(ax_tfr.collections[0], cax=external_cax)
             style_colorbar(cb, vlim=None if active.name == "legacy" else ax_tfr.collections[0].get_clim(), label=label)
@@ -204,3 +240,13 @@ def itc(data: Any, **kwargs: Any) -> Display:
 def psd(data: Any, psd_values: Any = None, **kwargs: Any) -> Display:
     """Convenience wrapper for ``bp.tfr.plot(data, psd_values, kind='psd', ...)``."""
     return plot(data, psd_values, kind="psd", **kwargs)
+
+
+def joint(data: Any, **kwargs: Any) -> Display:
+    """Convenience wrapper for ``bp.tfr.plot(data, kind='joint', ...)``."""
+    return plot(data, kind="joint", **kwargs)
+
+
+def topo_grid(data: Any, **kwargs: Any) -> Display:
+    """Convenience wrapper for ``bp.tfr.plot(data, kind='topo_grid', ...)``."""
+    return plot(data, kind="topo_grid", **kwargs)

@@ -12,7 +12,6 @@ from .._house import (
     LEGEND_KW,
     MM,
     STYLE,
-    common_sphere,
     cross_axes,
     data_ylim,
     format_tick_value,
@@ -775,158 +774,7 @@ def _pick_topo_eeg_instance(inst, picks):
     return picked
 
 
-def _project_scalp_positions(info):
-    """Validate finite sensor montage coordinates on `info` and project to normalized 2D scalp coords."""
-    import mne
-    from mne.channels.layout import _find_topomap_coords
-
-    if not isinstance(info, mne.Info) or not info["ch_names"]:
-        raise ValueError("A non-empty mne.Info with EEG channel positions is required for topo_grid.")
-    missing = []
-    for ch in info["chs"]:
-        loc = np.asarray(ch.get("loc", np.zeros(3))[:3], dtype=float)
-        if not np.isfinite(loc).all() or float(np.linalg.norm(loc)) <= 1e-12:
-            missing.append(ch["ch_name"])
-    if missing:
-        preview = ", ".join(missing[:6]) + (" ..." if len(missing) > 6 else "")
-        raise ValueError(
-            f"Missing or invalid montage sensor positions for EEG channel(s): {preview}. "
-            "Attach a montage first, e.g. info.set_montage('standard_1020') or info.set_montage('biosemi64')."
-        )
-    sphere = common_sphere(info)
-    pos_2d = np.asarray(
-        _find_topomap_coords(info, picks=np.arange(len(info["ch_names"])), sphere=sphere),
-        dtype=float,
-    )
-    if pos_2d.ndim != 2 or pos_2d.shape != (len(info["ch_names"]), 2) or not np.isfinite(pos_2d).all():
-        raise ValueError(
-            "Could not project EEG sensor positions into finite 2D scalp coordinates. "
-            "Attach a valid montage with info.set_montage(...)."
-        )
-    radius = float(sphere[3])
-    return pos_2d / radius, sphere
-
-
-def _compute_topo_inset_boxes(xy_norm, avail_mm, fig_w_mm, fig_h_mm, target_aspect=1.35):
-    """Compute guaranteed non-overlapping inset axis boxes inside `avail_mm = (x0, y0, w, h)`."""
-    avail_x0, avail_y0, avail_w, avail_h = map(float, avail_mm)
-    n_ch = len(xy_norm)
-    cx0 = avail_x0 + 0.5 * avail_w
-    cy0 = avail_y0 + 0.5 * avail_h
-    r_head = 0.44 * min(avail_w, avail_h)
-
-    pts = np.column_stack([cx0 + xy_norm[:, 0] * r_head, cy0 + xy_norm[:, 1] * r_head]).astype(float)
-    gap_mm = max(0.6, min(1.6, 0.009 * min(avail_w, avail_h)))
-
-    if n_ch == 1:
-        bh = min(0.24 * avail_h, 24.0)
-        bw = bh * target_aspect
-    else:
-        # Estimate a balanced inset height from typical nearest-neighbor spacing, then gently
-        # separate any locally crowded pairs (e.g. peripheral P7/P9 on biosemi64) so dense
-        # montages stay legible without shrinking the whole scalp to one tight outlier pair.
-        dx_mat = np.abs(pts[:, 0:1] - pts[:, 0:1].T)
-        dy_mat = np.abs(pts[:, 1:2] - pts[:, 1:2].T)
-        pair_lim_mat = np.maximum((dx_mat - gap_mm) / target_aspect, dy_mat - gap_mm)
-        np.fill_diagonal(pair_lim_mat, np.inf)
-        nn_lims = np.min(pair_lim_mat, axis=1)
-        target_bh = float(np.percentile(nn_lims, 25))
-        # Cap box height based on montage density so sparse/dense montages look well-proportioned.
-        density_cap = min(0.20 * avail_h, 22.0, 1.35 * np.sqrt((avail_w * avail_h * 0.42) / (n_ch * target_aspect)))
-        bh = float(np.clip(target_bh, 2.2, max(2.2, density_cap)))
-        bw = bh * target_aspect
-
-        # Deterministic gentle repulsion pass to resolve local pairwise overlaps while preserving topology.
-        need_x = bw + gap_mm
-        need_y = bh + gap_mm
-        for _ in range(80):
-            moved = False
-            for i in range(n_ch):
-                for j in range(i + 1, n_ch):
-                    dx = pts[j, 0] - pts[i, 0]
-                    dy = pts[j, 1] - pts[i, 1]
-                    ox = need_x - abs(dx)
-                    oy = need_y - abs(dy)
-                    if ox > 0.0 and oy > 0.0:
-                        moved = True
-                        if ox / target_aspect < oy:
-                            sgn = 1.0 if dx >= 0 else -1.0
-                            shift = 0.52 * ox * sgn
-                            pts[i, 0] -= shift
-                            pts[j, 0] += shift
-                        else:
-                            sgn = 1.0 if dy >= 0 else -1.0
-                            shift = 0.52 * oy * sgn
-                            pts[i, 1] -= shift
-                            pts[j, 1] += shift
-            if not moved:
-                break
-
-        # Final exact non-overlap safety clamp (guarantees zero overlap even on degenerate layouts).
-        dx_f = np.abs(pts[:, 0:1] - pts[:, 0:1].T)
-        dy_f = np.abs(pts[:, 1:2] - pts[:, 1:2].T)
-        tri = np.triu_indices(n_ch, k=1)
-        strict_lim = float(np.min(np.maximum((dx_f[tri] - 0.35) / target_aspect, dy_f[tri] - 0.35)))
-        if strict_lim < bh:
-            bh = max(0.5, strict_lim)
-            bw = bh * target_aspect
-
-    # Ensure every inset box plus head outline (nose & ears) fits strictly inside avail_mm.
-    min_x = min(float(np.min(pts[:, 0] - 0.5 * bw)), cx0 - 1.07 * r_head)
-    max_x = max(float(np.max(pts[:, 0] + 0.5 * bw)), cx0 + 1.07 * r_head)
-    min_y = min(float(np.min(pts[:, 1] - 0.5 * bh)), cy0 - 1.03 * r_head)
-    max_y = max(float(np.max(pts[:, 1] + 0.5 * bh)), cy0 + 1.11 * r_head)
-    span_x = max(max_x - min_x, 1e-6)
-    span_y = max(max_y - min_y, 1e-6)
-    scale = min(avail_w / span_x, avail_h / span_y) * 0.98
-    if scale < 1.0:
-        pts[:, 0] = cx0 + (pts[:, 0] - cx0) * scale
-        pts[:, 1] = cy0 + (pts[:, 1] - cy0) * scale
-        r_head *= scale
-        bw *= scale
-        bh *= scale
-        min_x = min(float(np.min(pts[:, 0] - 0.5 * bw)), cx0 - 1.07 * r_head)
-        max_x = max(float(np.max(pts[:, 0] + 0.5 * bw)), cx0 + 1.07 * r_head)
-        min_y = min(float(np.min(pts[:, 1] - 0.5 * bh)), cy0 - 1.03 * r_head)
-        max_y = max(float(np.max(pts[:, 1] + 0.5 * bh)), cy0 + 1.11 * r_head)
-
-    # Center the bounding box inside avail_mm.
-    shift_x = (avail_x0 + 0.5 * avail_w) - 0.5 * (min_x + max_x)
-    shift_y = (avail_y0 + 0.5 * avail_h) - 0.5 * (min_y + max_y)
-    cx_head = cx0 + shift_x
-    cy_head = cy0 + shift_y
-    pts[:, 0] += shift_x
-    pts[:, 1] += shift_y
-
-    boxes_mm = [
-        (float(px - 0.5 * bw), float(py - 0.5 * bh), float(bw), float(bh)) for px, py in zip(pts[:, 0], pts[:, 1])
-    ]
-    boxes_fig = [[x0 / fig_w_mm, y0 / fig_h_mm, w / fig_w_mm, h / fig_h_mm] for x0, y0, w, h in boxes_mm]
-    return boxes_fig, boxes_mm, (cx_head, cy_head, r_head), (bw, bh)
-
-
-def _draw_head_outline(ax, style, *, legacy: bool | None = None):
-    """Draw a clean 2D scalp head circle with nose and ear markers in normalized coordinates."""
-    from matplotlib.patches import Circle
-
-    edge = "#444444" if _is_legacy_style(style, legacy=legacy) else style.spine
-    lw = max(0.6, style.axes_linewidth)
-    head = Circle((0.0, 0.0), 1.0, fill=False, edgecolor=edge, linewidth=lw, alpha=0.5, zorder=1)
-    ax.add_patch(head)
-    # Nose triangle
-    ax.plot([-0.08, 0.0, 0.08], [0.996, 1.09, 0.996], color=edge, linewidth=lw, alpha=0.5, zorder=1)
-    # Left and right ear arcs
-    theta = np.linspace(-0.35, 0.35, 25)
-    ear_x = 1.0 + 0.055 * np.cos(theta * (np.pi / 0.7))
-    ear_y = 0.14 * np.sin(theta * (np.pi / 0.7))
-    ax.plot(ear_x, ear_y, color=edge, linewidth=lw, alpha=0.5, zorder=1)
-    ax.plot(-ear_x, ear_y, color=edge, linewidth=lw, alpha=0.5, zorder=1)
-    ax.set_xlim(-1.12, 1.12)
-    ax.set_ylim(-1.10, 1.15)
-    ax.set_xticks([])
-    ax.set_yticks([])
-    ax.set_aspect("equal", adjustable="box")
-    ax.axis("off")
+from ._scalp import _compute_topo_inset_boxes, _draw_head_outline, _project_scalp_positions
 
 
 def render_erp_topo_grid(
@@ -1105,6 +953,7 @@ def render_erp_topo_grid(
     ]
     head_ax = _add_slot_axes(head_rect, zorder=0)
     head_ax.set_facecolor("none")
+    head_ax._brainplot_is_background = True
     _draw_head_outline(head_ax, active_style, legacy=is_legacy)
 
     # 2. Per-channel inset Axes.

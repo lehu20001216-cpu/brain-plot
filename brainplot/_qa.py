@@ -617,6 +617,9 @@ def _inspect_axis_data_content(
 
     Returns ``(is_data_panel, total_data_artists, finite_data_artists, failure_reason)``.
     """
+    if getattr(ax, "_brainplot_topo_scale", False):
+        return False, 0, 0, None
+
     total_artists = 0
     finite_artists = 0
 
@@ -1391,6 +1394,16 @@ def evaluate_figure(
                 ax_b, pid_b, bb_b = ax_extents[j]
                 if _axes_are_twinned(ax_a, ax_b):
                     continue
+                a_bg = bool(getattr(ax_a, "_brainplot_is_background", False))
+                b_bg = bool(getattr(ax_b, "_brainplot_is_background", False))
+                a_topo = bool(
+                    getattr(ax_a, "_brainplot_topo_inset", False) or getattr(ax_a, "_brainplot_topo_scale", False)
+                )
+                b_topo = bool(
+                    getattr(ax_b, "_brainplot_topo_inset", False) or getattr(ax_b, "_brainplot_topo_scale", False)
+                )
+                if (a_bg and b_topo) or (b_bg and a_topo):
+                    continue
                 ow = min(float(bb_a.x1), float(bb_b.x1)) - max(float(bb_a.x0), float(bb_b.x0))
                 if ow <= ax_tol:
                     continue
@@ -1645,7 +1658,26 @@ def evaluate_figure(
                     inline_ok = len(inline_labels) >= n_colored and all(
                         lbl in visible_text_set for lbl in inline_labels
                     )
-                    if not (own_ok or fig_shared_ok or inline_ok):
+
+                    def _has_rendered_spatial_sensors(child) -> bool:
+                        if not (getattr(child, "_brainplot_spatial_inset", False) and child.get_visible()):
+                            return False
+                        for coll in getattr(child, "collections", ()):
+                            if not coll.get_visible():
+                                continue
+                            try:
+                                offsets = np.asarray(coll.get_offsets(), dtype=float)
+                            except (AttributeError, TypeError, ValueError):
+                                continue
+                            if offsets.ndim == 2 and offsets.shape[0] >= 2 and offsets.shape[1] >= 2:
+                                if int(np.isfinite(offsets[:, :2]).all(axis=1).sum()) >= 2:
+                                    return True
+                        return False
+
+                    spatial_key_ok = any(
+                        _has_rendered_spatial_sensors(child) for child in getattr(ax, "child_axes", ())
+                    )
+                    if not (own_ok or fig_shared_ok or inline_ok or spatial_key_ok):
                         missing_leg_panels.append(
                             {
                                 "panel_id": _panel_id_for_axis(ax, ax_index_map),

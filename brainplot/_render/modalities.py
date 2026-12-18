@@ -114,6 +114,8 @@ def plot_erp_image(
     picks: Any = None,
     unit: str | None = None,
     sort_by: Sequence[float] | np.ndarray | None = None,
+    overlay_times: Sequence[float] | np.ndarray | None = None,
+    show_sort_curve: bool | None = None,
     sigma: float = 0.0,
     vlim: tuple[float, float] | None = None,
     cmap: str | Any | None = None,
@@ -136,6 +138,13 @@ def plot_erp_image(
         Amplitude unit for array input; MNE ``Epochs`` default to volts.
     sort_by : array-like of float | None, optional
         Optional 1-D vector of length ``n_trials`` used to sort trials in ascending order.
+    overlay_times : array-like of float | None, optional
+        Optional 1-D vector of per-trial event/RT latencies (in seconds) to overlay across
+        trial rows. Reordered by ``sort_by`` when ``sort_by`` is provided.
+    show_sort_curve : bool | None, optional
+        Whether to draw the overlaid event/RT curve. Defaults to ``True`` when
+        ``overlay_times`` is supplied or when ``sort_by`` values fall within the epoch time
+        window (i.e. represent latencies in seconds).
     sigma : float, default 0.0
         Optional Gaussian smoothing kernel standard deviation along the trial axis.
     vlim : tuple[float, float] | None, optional
@@ -164,14 +173,37 @@ def plot_erp_image(
     """
     check_time_unit(time_unit)
     mat, t_sec = extract_epochs_matrix(data, times=times, picks=picks, unit=unit)
+    n_trials = mat.shape[0]
+    sort_idx = None
+    sorted_sort_vals = None
     if sort_by is not None:
         order_vals = np.asarray(sort_by, dtype=float).ravel()
-        if order_vals.shape != (mat.shape[0],) or not np.isfinite(order_vals).all():
-            raise ValueError(f"sort_by must be a finite 1-D array of length {mat.shape[0]}.")
-        mat = mat[np.argsort(order_vals)]
+        if order_vals.shape != (n_trials,) or not np.isfinite(order_vals).all():
+            raise ValueError(f"sort_by must be a finite 1-D array of length {n_trials}.")
+        sort_idx = np.argsort(order_vals)
+        sorted_sort_vals = order_vals[sort_idx]
+        mat = mat[sort_idx]
+
+    overlay_curve = None
+    if overlay_times is not None:
+        ov_vals = np.asarray(overlay_times, dtype=float).ravel()
+        if ov_vals.shape != (n_trials,) or not np.isfinite(ov_vals).all():
+            raise ValueError(f"overlay_times must be a finite 1-D array of length {n_trials}.")
+        ov_ordered = ov_vals[sort_idx] if sort_idx is not None else ov_vals
+        if show_sort_curve is not False:
+            overlay_curve = ov_ordered
+    elif sorted_sort_vals is not None:
+        t_span = max(float(t_sec[-1] - t_sec[0]), 1e-6)
+        in_time_range = bool(
+            np.min(sorted_sort_vals) >= float(t_sec[0]) - 0.15 * t_span
+            and np.max(sorted_sort_vals) <= float(t_sec[-1]) + 0.15 * t_span
+        )
+        if show_sort_curve is True or (show_sort_curve is None and in_time_range):
+            overlay_curve = sorted_sort_vals
+
     if sigma < 0 or not np.isfinite(sigma):
         raise ValueError("sigma must be a finite non-negative float.")
-    if sigma > 0 and mat.shape[0] > 1:
+    if sigma > 0 and n_trials > 1:
         from scipy.ndimage import gaussian_filter1d
 
         mat = gaussian_filter1d(mat, sigma=float(sigma), axis=0, mode="nearest")
@@ -190,7 +222,7 @@ def plot_erp_image(
     is_legacy = active.name == "legacy"
 
     dt = float(t_sec[1] - t_sec[0]) if len(t_sec) > 1 else 0.01
-    extent = [t_sec[0] - dt / 2, t_sec[-1] + dt / 2, 0.5, mat.shape[0] + 0.5]
+    extent = [t_sec[0] - dt / 2, t_sec[-1] + dt / 2, 0.5, n_trials + 0.5]
     im = ax.imshow(
         mat,
         aspect="auto",
@@ -204,7 +236,12 @@ def plot_erp_image(
     )
     if t_sec[0] <= 0.0 <= t_sec[-1]:
         ax.axvline(0.0, color="0.45", lw=0.6, ls="--", zorder=3)
-    time_axis(ax, t_sec, time_unit, mode="tfr", legacy=is_legacy)
+    if overlay_curve is not None:
+        row_y = np.arange(1.0, n_trials + 1.0, dtype=float)
+        # Draw a subtle light halo beneath the dark ink curve for crisp readability on any colormap
+        ax.plot(overlay_curve, row_y, color="white", lw=2.0, alpha=0.75, zorder=4, clip_on=True)
+        ax.plot(overlay_curve, row_y, color=active.ink, lw=1.05, zorder=5, clip_on=True, label="_sort_curve")
+    time_axis(ax, t_sec, time_unit, mode="tfr", legacy=is_legacy, style=active)
     ax.set_ylabel("Trials" + (" (sorted)" if sort_by is not None else ""), fontproperties=house_font(legacy=is_legacy))
     if cax is not None:
         bar = ax.figure.colorbar(im, cax=cax)
@@ -304,6 +341,254 @@ def plot_behavior(
     return ax
 
 
+def circular_layout(
+    labels: Sequence[str],
+    *,
+    node_groups: Mapping[str, Sequence[int | str]] | Sequence[Any] | None = None,
+    start_pos: float = 90.0,
+    group_sep: float = 10.0,
+) -> tuple[np.ndarray, list[Any] | None]:
+    """Compute node angles (in radians) around a unit circle with optional group angular gaps.
+
+    Parameters
+    ----------
+    labels : sequence of str
+        Node names of length ``n_nodes``.
+    node_groups : Mapping[str, sequence of int | str] | sequence | None, optional
+        Either a mapping ``{group_name: [node_indices_or_labels]}`` or a per-node sequence
+        of group labels of length ``n_nodes``.
+    start_pos : float, default 90.0
+        Starting angle in degrees (90.0 places the first node at the top).
+    group_sep : float, default 10.0
+        Angular gap in degrees inserted between adjacent groups when ``node_groups`` is provided.
+
+    Returns
+    -------
+    tuple[np.ndarray, list | None]
+        ``(angles_rad, per_node_group_ids)`` aligned to the input ``labels`` order.
+    """
+    n = len(labels)
+    if n < 2:
+        raise ValueError(f"circular_layout requires at least 2 nodes; got {n}.")
+    start_rad = np.deg2rad(float(start_pos))
+    if node_groups is None:
+        angles = start_rad + np.linspace(0.0, 2.0 * np.pi, n, endpoint=False)
+        return angles, None
+
+    if isinstance(node_groups, Mapping):
+        if not node_groups:
+            raise ValueError("node_groups mapping must not be empty.")
+        label_to_idx = {str(lbl): i for i, lbl in enumerate(labels)}
+        ordered_groups: list[tuple[Any, list[int]]] = []
+        seen: set[int] = set()
+        for g_key, members in node_groups.items():
+            idx_list: list[int] = []
+            for m in members:
+                if isinstance(m, (int, np.integer)) and not isinstance(m, (bool, np.bool_)):
+                    mi = int(m)
+                    if not (0 <= mi < n):
+                        raise ValueError(f"node_groups index {mi} out of range [0, {n}).")
+                elif str(m) in label_to_idx:
+                    mi = label_to_idx[str(m)]
+                else:
+                    raise ValueError(f"Unknown node {m!r} in node_groups[{g_key!r}].")
+                if mi in seen:
+                    raise ValueError(f"Duplicate node {m!r} across node_groups.")
+                seen.add(mi)
+                idx_list.append(mi)
+            if idx_list:
+                ordered_groups.append((g_key, idx_list))
+        if len(seen) != n:
+            missing = [labels[i] for i in range(n) if i not in seen]
+            raise ValueError(f"node_groups must assign every node; missing {missing!r}.")
+    else:
+        g_seq = list(node_groups)
+        if len(g_seq) != n:
+            raise ValueError(f"node_groups length ({len(g_seq)}) must match number of nodes ({n}).")
+        group_map: dict[Any, list[int]] = {}
+        for idx, g_id in enumerate(g_seq):
+            group_map.setdefault(g_id, []).append(idx)
+        ordered_groups = list(group_map.items())
+
+    n_groups = len(ordered_groups)
+    sep_deg = float(group_sep) if n_groups > 1 else 0.0
+    total_sep = sep_deg * n_groups
+    if total_sep >= 360.0:
+        raise ValueError(f"Total group separation ({total_sep} deg) must be less than 360 deg.")
+    avail_deg = 360.0 - total_sep
+    step_deg = avail_deg / float(n)
+
+    angles_deg = np.zeros(n, dtype=float)
+    per_node_groups: list[Any] = [None] * n
+    cursor = float(start_pos)
+    for g_key, members in ordered_groups:
+        for mi in members:
+            angles_deg[mi] = cursor
+            per_node_groups[mi] = g_key
+            cursor += step_deg
+        cursor += sep_deg
+    return np.deg2rad(angles_deg), per_node_groups
+
+
+def _draw_conn_circle(
+    ax: Axes,
+    mat: np.ndarray,
+    node_labels: list[str],
+    *,
+    lo: float,
+    hi: float,
+    use_cmap: Any,
+    threshold: float | None,
+    top_k: int | None,
+    n_lines: int | None,
+    bundling: float,
+    node_groups: Mapping[str, Sequence[int | str]] | Sequence[Any] | None,
+    node_colors: Sequence[Any] | Mapping[Any, Any] | None,
+    node_angles: Sequence[float] | np.ndarray | None,
+    symmetrize: bool,
+    cax: Axes | None,
+    active: Any,
+    is_legacy: bool,
+) -> Axes:
+    """Shared circular connectogram renderer with quadratic Bezier bundling, grouping, radial labels, and colorbar."""
+    from matplotlib import colormaps
+    from matplotlib.cm import ScalarMappable
+    from matplotlib.colors import Normalize
+    from matplotlib.patches import PathPatch
+    from matplotlib.path import Path
+
+    n = mat.shape[0]
+    if not np.allclose(mat, mat.T, equal_nan=True):
+        if symmetrize:
+            mat = 0.5 * (mat + mat.T)
+        else:
+            raise ValueError(
+                "Connectivity matrix for kind='circle' must be symmetric (np.allclose(mat, mat.T)); "
+                "pass symmetrize=True to average mat and mat.T."
+            )
+
+    if top_k is not None and n_lines is not None and int(top_k) != int(n_lines):
+        raise ValueError(
+            f"Conflicting edge caps: top_k={top_k!r} and n_lines={n_lines!r} must match if both are given."
+        )
+    edge_cap = top_k if top_k is not None else n_lines
+    if edge_cap is not None:
+        edge_cap = int(edge_cap)
+        if edge_cap < 0:
+            raise ValueError(f"top_k / n_lines must be non-negative; got {edge_cap}.")
+
+    bundling_f = float(bundling)
+    if not np.isfinite(bundling_f) or not (0.0 <= bundling_f <= 1.0):
+        raise ValueError(f"bundling must be a finite float in [0, 1]; got {bundling!r}.")
+
+    if node_angles is not None:
+        angles = np.asarray(node_angles, dtype=float).ravel()
+        if angles.shape != (n,) or not np.isfinite(angles).all():
+            raise ValueError(f"node_angles must be a finite 1-D array of length {n}.")
+        per_node_groups = None
+        if node_groups is not None:
+            _, per_node_groups = circular_layout(node_labels, node_groups=node_groups)
+    else:
+        angles, per_node_groups = circular_layout(node_labels, node_groups=node_groups)
+
+    xs, ys = np.cos(angles), np.sin(angles)
+    cm = colormaps.get_cmap(use_cmap)
+    norm = Normalize(vmin=lo, vmax=hi)
+    thresh = 0.0 if threshold is None else float(threshold)
+
+    edges: list[tuple[int, int, float]] = []
+    for i in range(n):
+        for j in range(i + 1, n):
+            val = float(mat[i, j])
+            if not np.isfinite(val) or abs(val) < thresh:
+                continue
+            edges.append((i, j, val))
+
+    if edge_cap is not None and len(edges) > edge_cap:
+        edges.sort(key=lambda e: abs(e[2]), reverse=True)
+        edges = edges[:edge_cap]
+
+    # Sort ascending by magnitude so strongest connections are drawn last (highest z-order)
+    edges.sort(key=lambda e: abs(e[2]))
+    denom = max(abs(lo), abs(hi), 1e-9)
+    n_edges = max(len(edges), 1)
+    for rank, (i, j, val) in enumerate(edges):
+        strength = min(1.0, abs(val) / denom)
+        p0 = np.array([xs[i], ys[i]], dtype=float)
+        p2 = np.array([xs[j], ys[j]], dtype=float)
+        mid = 0.5 * (p0 + p2)
+        p1 = (1.0 - bundling_f) * mid
+        path = Path([p0, p1, p2], [Path.MOVETO, Path.CURVE3, Path.CURVE3])
+        patch = PathPatch(
+            path,
+            facecolor="none",
+            edgecolor=cm(norm(val)),
+            lw=0.6 + 2.2 * strength,
+            alpha=0.35 + 0.55 * strength,
+            zorder=2.0 + (rank / n_edges),
+        )
+        ax.add_patch(patch)
+
+    # Resolve node colors
+    if node_colors is not None:
+        if isinstance(node_colors, Mapping):
+            if per_node_groups is None:
+                resolved_colors = [node_colors.get(lbl, active.colors[0]) for lbl in node_labels]
+            else:
+                resolved_colors = [node_colors.get(g, active.colors[0]) for g in per_node_groups]
+        else:
+            col_list = list(node_colors)
+            if len(col_list) != n:
+                raise ValueError(f"node_colors length ({len(col_list)}) must match matrix size ({n}).")
+            resolved_colors = col_list
+    elif per_node_groups is not None:
+        uniq_groups = list(dict.fromkeys(per_node_groups))
+        g_color = {g: active.colors[gi % len(active.colors)] for gi, g in enumerate(uniq_groups)}
+        resolved_colors = [g_color[g] for g in per_node_groups]
+    else:
+        resolved_colors = [active.colors[0]] * n
+
+    ax.scatter(xs, ys, s=30 if n <= 24 else 18, c=resolved_colors, edgecolor="white", lw=0.6, zorder=4)
+
+    # Radial upright node labels outside the circle
+    lbl_size = 5.5 if n <= 20 else (4.6 if n <= 36 else 3.8)
+    r_lbl = 1.09 if n <= 20 else 1.11
+    for ang, x0, y0, lbl in zip(angles, xs, ys, node_labels):
+        deg = float(np.degrees(ang) % 360.0)
+        if 90.0 < deg < 270.0:
+            rot = deg - 180.0
+            ha = "right"
+        else:
+            rot = deg
+            ha = "left"
+        ax.text(
+            r_lbl * x0,
+            r_lbl * y0,
+            lbl,
+            ha=ha,
+            va="center",
+            rotation=rot,
+            rotation_mode="anchor",
+            fontsize=lbl_size,
+            color=active.ink,
+            fontproperties=house_font(lbl_size, legacy=is_legacy),
+            zorder=5,
+        )
+
+    ax.set_xlim(-1.48, 1.48)
+    ax.set_ylim(-1.48, 1.48)
+    ax.set_aspect("equal", adjustable="box")
+    ax.axis("off")
+
+    sm = ScalarMappable(norm=norm, cmap=cm)
+    sm.set_array([])
+    ax._brainplot_conn_mappable = sm
+    if cax is not None:
+        bar = ax.figure.colorbar(sm, cax=cax)
+        style_colorbar(bar, vlim=(lo, hi), label="Connectivity")
+    return ax
+
+
 def plot_conn(
     matrix: Any,
     *,
@@ -312,6 +597,13 @@ def plot_conn(
     vlim: tuple[float, float] | None = None,
     cmap: str | Any | None = None,
     threshold: float | None = None,
+    top_k: int | None = None,
+    n_lines: int | None = None,
+    bundling: float = 0.7,
+    node_groups: Mapping[str, Sequence[int | str]] | Sequence[Any] | None = None,
+    node_colors: Sequence[Any] | Mapping[Any, Any] | None = None,
+    node_angles: Sequence[float] | np.ndarray | None = None,
+    symmetrize: bool = False,
     ax: Axes | None = None,
     cax: Axes | None = None,
     style: str | Style | None = None,
@@ -332,6 +624,21 @@ def plot_conn(
         Colormap override (default ``'RdBu_r'`` for signed or ``'viridis'`` for non-negative).
     threshold : float | None, optional
         Optional absolute threshold below which connections are masked/hidden.
+    top_k : int | None, optional
+        Maximum number of strongest edges to draw in ``kind='circle'``.
+    n_lines : int | None, optional
+        MNE-Connectivity alias for ``top_k``. Raises ``ValueError`` if both are given with different values.
+    bundling : float, default 0.7
+        Quadratic Bezier pull toward the circle center in ``[0, 1]`` for ``kind='circle'``.
+    node_groups : Mapping | sequence | None, optional
+        Group assignment for ``kind='circle'`` to insert angular gaps and color nodes by group.
+    node_colors : sequence | Mapping | None, optional
+        Explicit per-node or per-group colors for ``kind='circle'``.
+    node_angles : array-like of float | None, optional
+        Explicit node angles in radians for ``kind='circle'``.
+    symmetrize : bool, default False
+        If True, symmetrize asymmetric matrices as ``0.5 * (mat + mat.T)`` in ``kind='circle'``;
+        otherwise asymmetric matrices raise ``ValueError``.
     ax, cax : matplotlib.axes.Axes | None, optional
         Target plotting Axes and optional colorbar Axes in the same Figure.
     style : str | Style | None, optional
@@ -373,7 +680,12 @@ def plot_conn(
         default_cmap = ERP_CMAP if lo < 0 < hi else "viridis"
     use_cmap = default_cmap if cmap is None else cmap
 
-    ax = new_ax(ax, mode="tfr", style=style)
+    if kind == "circle" and ax is None:
+        h_in = 3.8 if n <= 16 else (4.8 if n <= 24 else min(7.2, 5.6 + max(0, n - 32) * 0.06))
+        w_in = h_in + 1.0
+        ax = new_ax(ax, figsize=(w_in, h_in), mode="tfr", style=style)
+    else:
+        ax = new_ax(ax, mode="tfr", style=style)
     _validate_cax(ax, cax)
     active = apply_style(ax, style)
     is_legacy = active.name == "legacy"
@@ -388,39 +700,25 @@ def plot_conn(
             style_colorbar(bar, vlim=(lo, hi), label="Connectivity")
         return ax
 
-    # Circular connectogram
-    from matplotlib import colormaps
-    from matplotlib.colors import Normalize
-
-    angles = np.linspace(0, 2 * np.pi, n, endpoint=False)
-    xs, ys = np.cos(angles), np.sin(angles)
-    cm = colormaps.get_cmap(use_cmap)
-    norm = Normalize(vmin=lo, vmax=hi)
-    thresh = 0.0 if threshold is None else float(threshold)
-    for i in range(n):
-        for j in range(i + 1, n):
-            val = float(mat[i, j])
-            if abs(val) < thresh:
-                continue
-            strength = min(1.0, abs(val) / max(abs(lo), abs(hi), 1e-9))
-            ax.plot([xs[i], xs[j]], [ys[i], ys[j]], color=cm(norm(val)), lw=0.6 + 2.0 * strength, alpha=0.8, zorder=2)
-    ax.scatter(xs, ys, s=26, color=active.colors[0], edgecolor="white", lw=0.6, zorder=4)
-    for x0, y0, lbl in zip(xs, ys, node_labels):
-        ax.text(
-            1.15 * x0,
-            1.15 * y0,
-            lbl,
-            ha="center",
-            va="center",
-            fontsize=5.5,
-            color=active.ink,
-            fontproperties=house_font(5.5, legacy=is_legacy),
-        )
-    ax.set_xlim(-1.35, 1.35)
-    ax.set_ylim(-1.35, 1.35)
-    ax.set_aspect("equal", adjustable="box")
-    ax.axis("off")
-    return ax
+    return _draw_conn_circle(
+        ax,
+        mat,
+        node_labels,
+        lo=lo,
+        hi=hi,
+        use_cmap=use_cmap,
+        threshold=threshold,
+        top_k=top_k,
+        n_lines=n_lines,
+        bundling=bundling,
+        node_groups=node_groups,
+        node_colors=node_colors,
+        node_angles=node_angles,
+        symmetrize=symmetrize,
+        cax=cax,
+        active=active,
+        is_legacy=is_legacy,
+    )
 
 
 def plot_distribution(

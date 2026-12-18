@@ -197,24 +197,67 @@ def time_axis(ax, times, time_unit, *, mode=None, legacy: bool = False, style=No
     set_tick_fonts(ax, legacy=legacy)
 
 
+def _colorbar_ticks_and_labels(lo: float, hi: float) -> tuple[list[float], list[str]]:
+    """Compute 3 readable, distinct colorbar ticks and labels across arbitrary numeric scales."""
+    if not (np.isfinite(lo) and np.isfinite(hi)) or hi <= lo:
+        val = normalize_zero(lo)
+        return [val], [format_tick_value(val)]
+
+    scale = max(abs(lo), abs(hi))
+    zero_tol = max(1e-30, 1e-12 * scale)
+
+    def _clean_zero(v: float) -> float:
+        return 0.0 if abs(v) <= zero_tol else float(v)
+
+    def _fmt_sig(v: float, sig: int) -> str:
+        cv = _clean_zero(v)
+        if cv == 0.0:
+            return "0"
+        txt = f"{cv:.{sig}g}"
+        if txt in ("-0", "-0.0"):
+            return "0"
+        return txt.replace("-", "−")
+
+    use_scientific = scale < 0.05 or scale >= 1e4
+    if not use_scientific:
+        if lo < 0.0 < hi and abs(lo + hi) < 1e-9:
+            v = float(np.floor(hi * 10.0) / 10.0) if hi >= 1.0 else float(np.floor(hi * 100.0) / 100.0)
+            if v == 0.0:
+                v = hi
+            ticks = [normalize_zero(-v), 0.0, normalize_zero(v)]
+        elif lo < 0.0 < hi:
+            ticks = [normalize_zero(round(lo, 1)), 0.0, normalize_zero(round(hi, 1))]
+        else:
+            mid = 0.5 * (lo + hi)
+            ticks = [normalize_zero(round(lo, 2)), normalize_zero(round(mid, 2)), normalize_zero(round(hi, 2))]
+        labels = [format_tick_value(t) for t in ticks]
+        if len(set(ticks)) == 3 and len(set(labels)) == 3:
+            return ticks, labels
+
+    # Scale-aware path for very small (< 0.05), very large (>= 1e4), or narrow-span ranges.
+    if lo < 0.0 < hi and abs(lo + hi) <= 1e-9 * scale:
+        ticks = [_clean_zero(-hi), 0.0, _clean_zero(hi)]
+    elif lo < 0.0 < hi:
+        ticks = [_clean_zero(lo), 0.0, _clean_zero(hi)]
+    else:
+        ticks = [_clean_zero(lo), _clean_zero(0.5 * (lo + hi)), _clean_zero(hi)]
+
+    labels = [_fmt_sig(t, 2) for t in ticks]
+    for sig in (3, 4, 5):
+        if len(set(labels)) == len(ticks):
+            break
+        labels = [_fmt_sig(t, sig) for t in ticks]
+    return ticks, labels
+
+
 def style_colorbar(bar, *, size=6, vlim=None, label=None):
     bar.ax.tick_params(labelsize=size, width=0.4, length=2, direction="out")
     bar.outline.set_linewidth(0.4)
     if vlim is not None:
         lo, hi = float(vlim[0]), float(vlim[1])
-        if lo < 0 < hi and abs(lo + hi) < 1e-9:
-            v = float(np.floor(hi * 10.0) / 10.0) if hi >= 1.0 else float(np.floor(hi * 100.0) / 100.0)
-            if v == 0.0:
-                v = hi
-            ticks = [-v, 0.0, v]
-        elif lo < 0 < hi:
-            ticks = [round(lo, 1), 0.0, round(hi, 1)]
-        else:
-            mid = 0.5 * (lo + hi)
-            ticks = [round(lo, 2), round(mid, 2), round(hi, 2)]
-        ticks = [normalize_zero(t) for t in ticks]
+        ticks, labels = _colorbar_ticks_and_labels(lo, hi)
         bar.set_ticks(ticks)
-        bar.set_ticklabels([format_tick_value(t) for t in ticks])
+        bar.set_ticklabels(labels)
     if label is not None:
         bar.set_label(label)
     for axis in (bar.ax.xaxis, bar.ax.yaxis):

@@ -27,7 +27,7 @@ from ._pipeline import (
 
 __all__ = ["plot", "timecourse", "generalization"]
 
-_DECODING_KINDS = ("auto", "timecourse", "generalization", "conn", "connectivity")
+_DECODING_KINDS = ("auto", "timecourse", "generalization", "conn", "connectivity", "circle")
 
 
 def plot(
@@ -80,10 +80,10 @@ def plot(
     if style is not None:
         kwargs["style"] = style
 
-    if kind in ("conn", "connectivity"):
+    if kind in ("conn", "connectivity", "circle"):
         from . import stats
 
-        return stats.plot(data, kind="conn", **kwargs)
+        return stats.plot(data, kind="circle" if kind == "circle" else "conn", **kwargs)
 
     if scores is not None and not isinstance(scores, bool):
         times_arg, scores_arg = data, scores

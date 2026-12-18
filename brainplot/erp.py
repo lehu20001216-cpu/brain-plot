@@ -114,21 +114,205 @@ def plot(
 
     with scoped_style(style_ov) as active:
         if kind == "image":
-            from ._render._axes import style_colorbar
+            import numpy as np
+            from matplotlib.backends.backend_agg import FigureCanvasAgg
+            from matplotlib.figure import Figure, SubFigure
+
+            from ._adapters import extract_epochs_matrix
+            from ._house import MM
+            from ._render._axes import apply_style, house_font, style_colorbar, time_axis
             from ._render.modalities import plot_erp_image
 
-            external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
-            ax_out = plot_erp_image(data, **kwargs)
-            if external_cax is not None and ax_out.images:
-                im = ax_out.images[0]
-                bar = root_figure(ax_out).colorbar(im, cax=external_cax)
+            bottom_erp = bool(kwargs.pop("bottom_erp", True))
+            erp_split = str(kwargs.pop("erp_split", "all")).strip().lower()
+            if erp_split not in ("all", "extremes"):
+                raise ValueError(f"erp_split must be 'all' or 'extremes'; got {erp_split!r}.")
+            colorbar = bool(kwargs.pop("colorbar", True))
+            show_ci = bool(kwargs.pop("show_ci", True))
+            pol_override = kwargs.pop("polarity", None)
+            if pol_override is not None and pol_override not in ("positive_up", "negative_up"):
+                raise ValueError(f"polarity must be 'positive_up' or 'negative_up'; got {pol_override!r}.")
+            use_polarity = pol_override or active.polarity
+
+            # Explicit single-Axes contract: draw only inside caller's ax, no sibling axes
+            if kwargs.get("ax") is not None:
+                external_cax, _own_fig = prepare_axes_and_cax(kwargs, with_cax=False)
+                ax_out = plot_erp_image(data, **kwargs)
+                if external_cax is not None and ax_out.images:
+                    im = ax_out.images[0]
+                    bar = root_figure(ax_out).colorbar(im, cax=external_cax)
+                    style_colorbar(bar, vlim=im.get_clim(), label="µV")
+                disp = Display(root_figure(ax_out), ax_out, kind="erp_image")
+                return apply_post_plot_options(disp, post_opts, active=active)
+
+            # Standalone or subfig without explicit ax=
+            subfig_arg = kwargs.pop("subfig", None)
+            caller_cax = kwargs.pop("cax", None)
+            if subfig_arg is not None and not isinstance(subfig_arg, SubFigure):
+                raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
+
+            own_fig = subfig_arg is None
+            if own_fig:
+                w_mm = 92.0
+                h_mm = 78.0 if bottom_erp else 56.0
+                fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=150, facecolor=active.facecolor)
+                FigureCanvasAgg(fig)
+                container = fig
+                rfig = fig
+            else:
+                container = subfig_arg
+                rfig = root_figure(subfig_arg)
+
+            if caller_cax is not None:
+                from matplotlib.axes import Axes
+
+                if not isinstance(caller_cax, Axes) or root_figure(caller_cax) is not rfig:
+                    raise ValueError("cax must be a separate Matplotlib Axes in the same Figure.")
+
+            need_auto_cax = bool(colorbar and caller_cax is None and active.name != "legacy")
+            if bottom_erp:
+                if need_auto_cax:
+                    gs = container.add_gridspec(
+                        2,
+                        2,
+                        height_ratios=[2.35, 1.0],
+                        width_ratios=[1.0, 0.048],
+                        hspace=0.10,
+                        wspace=0.05,
+                        **({"left": 0.14, "right": 0.87, "top": 0.90, "bottom": 0.13} if own_fig else {}),
+                    )
+                    ax_img = container.add_subplot(gs[0, 0])
+                    ax_erp = container.add_subplot(gs[1, 0], sharex=ax_img)
+                    cax_slot = container.add_subplot(gs[0, 1])
+                else:
+                    gs = container.add_gridspec(
+                        2,
+                        1,
+                        height_ratios=[2.35, 1.0],
+                        hspace=0.10,
+                        **({"left": 0.14, "right": 0.94, "top": 0.90, "bottom": 0.13} if own_fig else {}),
+                    )
+                    ax_img = container.add_subplot(gs[0, 0])
+                    ax_erp = container.add_subplot(gs[1, 0], sharex=ax_img)
+                    cax_slot = caller_cax
+            else:
+                if need_auto_cax:
+                    gs = container.add_gridspec(
+                        1,
+                        2,
+                        width_ratios=[1.0, 0.048],
+                        wspace=0.05,
+                        **({"left": 0.14, "right": 0.87, "top": 0.90, "bottom": 0.16} if own_fig else {}),
+                    )
+                    ax_img = container.add_subplot(gs[0, 0])
+                    cax_slot = container.add_subplot(gs[0, 1])
+                else:
+                    gs = container.add_gridspec(
+                        1,
+                        1,
+                        **({"left": 0.14, "right": 0.94, "top": 0.90, "bottom": 0.16} if own_fig else {}),
+                    )
+                    ax_img = container.add_subplot(gs[0, 0])
+                    cax_slot = caller_cax
+                ax_erp = None
+
+            # Render heatmap into ax_img (pass cax only if in same container, else attach via root_figure)
+            same_fig_cax = cax_slot if (cax_slot is not None and cax_slot.figure is ax_img.figure) else None
+            ext_cax = cax_slot if (cax_slot is not None and cax_slot.figure is not ax_img.figure) else None
+            img_kwargs = dict(kwargs)
+            img_kwargs["ax"] = ax_img
+            if same_fig_cax is not None:
+                img_kwargs["cax"] = same_fig_cax
+            plot_erp_image(data, **img_kwargs)
+            if not colorbar and caller_cax is None:
+                ax_img._brainplot_colorbar_optional = True
+
+            if ext_cax is not None and ax_img.images:
+                im = ax_img.images[0]
+                bar = rfig.colorbar(im, cax=ext_cax)
                 style_colorbar(bar, vlim=im.get_clim(), label="µV")
-            elif own_fig and active.name != "legacy" and ax_out.images:
-                im = ax_out.images[0]
-                bar = root_figure(ax_out).colorbar(im, ax=ax_out, fraction=0.055, pad=0.04)
-                style_colorbar(bar, vlim=im.get_clim(), label="µV")
-            disp = Display(root_figure(ax_out), ax_out, kind="erp_image")
-            return apply_post_plot_options(disp, post_opts, active=active)
+
+            axes_dict: dict[str, Any] = {"image": ax_img}
+            if ax_erp is not None:
+                # Hide redundant x-axis labels on upper heatmap
+                ax_img.tick_params(axis="x", labelbottom=False)
+                ax_img.set_xlabel("")
+
+                mat_trials, t_sec = extract_epochs_matrix(
+                    data,
+                    times=kwargs.get("times"),
+                    picks=kwargs.get("picks"),
+                    unit=kwargs.get("unit"),
+                )
+                sort_vals = kwargs.get("sort_by")
+                if sort_vals is not None:
+                    mat_trials = mat_trials[np.argsort(np.asarray(sort_vals, dtype=float).ravel())]
+
+                time_unit_img = kwargs.get("time_unit", "ms")
+                is_legacy = active.name == "legacy"
+                apply_style(ax_erp, active, mode="erp")
+                if t_sec[0] <= 0.0 <= t_sec[-1]:
+                    ax_erp.axvline(0.0, color=active.zero_v_color, lw=active.zero_v_lw, ls="--", zorder=1)
+                ax_erp.axhline(0.0, color=active.zero_h_color, lw=active.zero_h_lw, zorder=1)
+
+                n_tr = mat_trials.shape[0]
+                if erp_split == "extremes" and n_tr >= 5:
+                    k_ext = max(1, int(round(0.20 * n_tr)))
+                    fast_mat = mat_trials[:k_ext]
+                    slow_mat = mat_trials[-k_ext:]
+                    groups_erp = [
+                        ("Fast 20%", fast_mat, active.colors[0]),
+                        ("Slow 20%", slow_mat, active.colors[1 % len(active.colors)]),
+                    ]
+                    for g_lbl, g_mat, g_col in groups_erp:
+                        mu = np.mean(g_mat, axis=0)
+                        ax_erp.plot(t_sec, mu, color=g_col, lw=active.linewidth, label=g_lbl, zorder=3)
+                        if show_ci and g_mat.shape[0] >= 2:
+                            se = np.std(g_mat, axis=0, ddof=1) / np.sqrt(g_mat.shape[0])
+                            ax_erp.fill_between(
+                                t_sec, mu - se, mu + se, color=g_col, alpha=active.sem_alpha, lw=0, zorder=2
+                            )
+                    ylo, yhi = ax_erp.get_ylim()
+                    yspan = max(yhi - ylo, 1e-6)
+                    if use_polarity == "negative_up":
+                        ax_erp.set_ylim(ylo - 0.36 * yspan, yhi + 0.05 * yspan)
+                    else:
+                        ax_erp.set_ylim(ylo - 0.05 * yspan, yhi + 0.36 * yspan)
+                    ax_erp.legend(
+                        frameon=False,
+                        prop=house_font(max(5.5, active.legend_size - 0.5)),
+                        loc="upper right",
+                        ncol=2,
+                        handlelength=1.3,
+                        columnspacing=0.9,
+                        borderaxespad=0.25,
+                    )
+                else:
+                    mu = np.mean(mat_trials, axis=0)
+                    col_erp = active.colors[0]
+                    ax_erp.plot(t_sec, mu, color=col_erp, lw=active.linewidth, zorder=3)
+                    if show_ci and n_tr >= 2:
+                        se = np.std(mat_trials, axis=0, ddof=1) / np.sqrt(n_tr)
+                        ax_erp.fill_between(
+                            t_sec, mu - se, mu + se, color=col_erp, alpha=active.sem_alpha, lw=0, zorder=2
+                        )
+
+                if use_polarity == "negative_up":
+                    ax_erp.invert_yaxis()
+                time_axis(ax_erp, t_sec, time_unit_img, mode="erp", legacy=is_legacy, style=active)
+                ax_erp.set_ylabel("µV", fontproperties=house_font(active.tick_size, legacy=is_legacy), color=active.ink)
+                axes_dict["erp"] = ax_erp
+
+            if cax_slot is not None:
+                axes_dict["cbar"] = cax_slot
+
+            # Forward xlabel to bottom ERP axes if bottom_erp is enabled
+            erp_xlabel = post_opts.pop("xlabel", None) if ax_erp is not None else None
+            disp = Display(rfig, axes_dict, kind="erp_image")
+            disp = apply_post_plot_options(disp, post_opts, active=active)
+            if erp_xlabel is not None and ax_erp is not None:
+                ax_erp.set_xlabel(str(erp_xlabel))
+            return disp
 
         if kind == "topo_grid":
             from ._render.waveform import plot_erp_topo_grid
