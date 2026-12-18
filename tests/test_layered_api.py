@@ -9,7 +9,6 @@ import re
 import sys
 import warnings
 from pathlib import Path
-from unittest.mock import patch
 
 import matplotlib
 
@@ -54,10 +53,7 @@ def test_layered_namespaces_zero_warnings_and_no_subprocess(real_eeg: dict):
         }
     )
 
-    with (
-        patch.object(bp, "_worker", side_effect=AssertionError("Direct mode must not spawn subprocess")),
-        warnings.catch_warnings(record=True) as caught,
-    ):
+    with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", DeprecationWarning)
 
         # bp.erp
@@ -214,56 +210,55 @@ def test_polymorphic_bp_plot_auto_dispatch(real_eeg: dict):
     spectrum = epochs.compute_psd(fmin=1.0, fmax=40.0, verbose=False)
     df = pd.DataFrame({"g": ["A", "A", "B", "B"], "y": [1.0, 2.0, 3.0, 4.0]})
 
-    with patch.object(bp, "_worker", side_effect=AssertionError("Direct bp.plot() must not spawn subprocess")):
-        # Evoked -> ERP waveform
-        r1 = bp.plot(d["grand_left"], picks=["Pz"])
-        assert isinstance(r1, bp.Display) and r1.kind == "erp"
-        r1.close()
+    # Evoked -> ERP waveform
+    r1 = bp.plot(d["grand_left"], picks=["Pz"])
+    assert isinstance(r1, bp.Display) and r1.kind == "erp"
+    r1.close()
 
-        # Evoked + time -> topomap
-        r2 = bp.plot(d["grand_left"], time=0.36)
-        assert isinstance(r2, bp.Display) and r2.kind == "topomap"
-        r2.close()
+    # Evoked + time -> topomap
+    r2 = bp.plot(d["grand_left"], time=0.36)
+    assert isinstance(r2, bp.Display) and r2.kind == "topomap"
+    r2.close()
 
-        # Epochs -> ERP image when sort_by passed
-        r3 = bp.plot(epochs, sort_by=np.arange(len(epochs)))
-        assert isinstance(r3, bp.Display) and r3.kind == "erp_image"
-        r3.close()
+    # Epochs -> ERP image when sort_by passed
+    r3 = bp.plot(epochs, sort_by=np.arange(len(epochs)))
+    assert isinstance(r3, bp.Display) and r3.kind == "erp_image"
+    r3.close()
 
-        # AverageTFR -> TFR power
-        r4 = bp.plot(d["tfr_left"], picks=["C3"], unit="dB")
-        assert isinstance(r4, bp.Display) and r4.kind == "tfr"
-        r4.close()
+    # AverageTFR -> TFR power
+    r4 = bp.plot(d["tfr_left"], picks=["C3"], unit="dB")
+    assert isinstance(r4, bp.Display) and r4.kind == "tfr"
+    r4.close()
 
-        # Spectrum -> PSD
-        r5 = bp.plot(spectrum, bands=True)
-        assert isinstance(r5, bp.Display) and r5.kind == "psd"
-        r5.close()
+    # Spectrum -> PSD
+    r5 = bp.plot(spectrum, bands=True)
+    assert isinstance(r5, bp.Display) and r5.kind == "psd"
+    r5.close()
 
-        # SourceEstimate -> source time-course
-        r6 = bp.plot(d["stc_rois"])
-        assert isinstance(r6, bp.Display) and r6.kind == "source"
-        r6.close()
+    # SourceEstimate -> source time-course
+    r6 = bp.plot(d["stc_rois"])
+    assert isinstance(r6, bp.Display) and r6.kind == "source"
+    r6.close()
 
-        # DataFrame -> behavior
-        r7 = bp.plot(df, x="g", y="y")
-        assert isinstance(r7, bp.Display) and r7.kind == "behavior"
-        r7.close()
+    # DataFrame -> behavior
+    r7 = bp.plot(df, x="g", y="y")
+    assert isinstance(r7, bp.Display) and r7.kind == "behavior"
+    r7.close()
 
-        # Square connectivity matrix -> conn
-        r8 = bp.plot(d["conn_matrix"], labels=d["conn_roi_names"])
-        assert isinstance(r8, bp.Display) and r8.kind == "conn"
-        r8.close()
+    # Square connectivity matrix -> conn
+    r8 = bp.plot(d["conn_matrix"], labels=d["conn_roi_names"])
+    assert isinstance(r8, bp.Display) and r8.kind == "conn"
+    r8.close()
 
-        # Temporal generalization (times, square_scores) -> mvpa
-        r9 = bp.plot(d["decoding_times"], d["decoding_gen"].mean(axis=0), chance=0.5)
-        assert isinstance(r9, bp.Display) and r9.kind == "mvpa"
-        r9.close()
+    # Temporal generalization (times, square_scores) -> mvpa
+    r9 = bp.plot(d["decoding_times"], d["decoding_gen"].mean(axis=0), chance=0.5)
+    assert isinstance(r9, bp.Display) and r9.kind == "mvpa"
+    r9.close()
 
-        # Sequence of strings -> microstate sequence
-        r10 = bp.plot(["S1", "S2", "S1", "S3", "S2"])
-        assert isinstance(r10, bp.Display) and r10.kind == "sequence"
-        r10.close()
+    # Sequence of strings -> microstate sequence
+    r10 = bp.plot(["S1", "S2", "S1", "S3", "S2"])
+    assert isinstance(r10, bp.Display) and r10.kind == "sequence"
+    r10.close()
 
 
 def test_polymorphic_bp_plot_rejects_arbitrary_objects():
@@ -324,39 +319,14 @@ LEGACY_ATTR_ALIASES = [
 
 
 @pytest.mark.parametrize("alias", LEGACY_ATTR_ALIASES)
-def test_legacy_flat_alias_emits_deprecation_warning(alias: str):
-    with pytest.warns(DeprecationWarning, match=r"brainplot\."):
-        obj = getattr(bp, alias)
-    assert obj is not None
+def test_legacy_flat_aliases_removed_in_v5(alias: str):
+    assert not hasattr(bp, alias), f"Legacy flat alias {alias!r} should be removed in v5.0"
 
 
-def test_calling_domain_namespaces_directly_emits_deprecation_warning(real_eeg: dict):
-    d = real_eeg
-    df = pd.DataFrame({"g": ["A", "A", "B", "B"], "x": [1.0, 2.0, 3.0, 4.0], "y": [2.0, 3.0, 4.0, 5.0]})
-
-    with pytest.warns(DeprecationWarning, match=r"brainplot\.erp\.plot"):
-        disp = bp.erp(d["grand_left"], picks=["Pz"])
-        disp.close()
-
-    with pytest.warns(DeprecationWarning, match=r"brainplot\.tfr\.plot"):
-        disp = bp.tfr(d["tfr_left"], picks=["C3"], unit="dB")
-        disp.close()
-
-    with pytest.warns(DeprecationWarning, match=r"brainplot\.microstate\.plot"):
-        disp = bp.microstate(d["ev_ms_ec"], kind="gfp")
-        disp.close()
-
-    with pytest.warns(DeprecationWarning, match=r"brainplot\.stats\.plot"):
-        disp = bp.stats(df, x="x", y="y", kind="scatter")
-        disp.close()
-
-    with pytest.warns(DeprecationWarning, match=r"brainplot\.source\.plot"):
-        disp = bp.source(d["stc_rois"])
-        disp.close()
-
-    with pytest.warns(DeprecationWarning, match=r"brainplot\.behavior\.plot"):
-        disp = bp.behavior(df, x="g", y="y", kind="box")
-        disp.close()
+def test_domain_namespaces_are_clean_modules_in_v5():
+    for ns in (bp.erp, bp.topo, bp.tfr, bp.microstate, bp.decoding, bp.stats, bp.source, bp.behavior):
+        assert not callable(ns), f"Domain namespace {ns.__name__} should not be directly callable in v5.0"
+        assert callable(ns.plot)
 
 
 # ---------------------------------------------------------------------------

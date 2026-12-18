@@ -1,117 +1,101 @@
 """Source-space & neuroimaging domain namespace (``brainplot.source`` / ``bp.source``).
 
-Supports in-process 2-D source time-courses/envelopes (no ``pyvista`` required),
-volumetric neuroimaging slices (``kind="neuro_map"``), and declarative 3-D
-cortical fsaverage rendering via the isolated worker (requires ``brainplot[source]``)::
+Supports in-process 2-D source time-courses/envelopes (no ``pyvista`` required)
+and volumetric neuroimaging slices (``kind="neuro_map"``)::
 
     import brainplot as bp
 
     disp = bp.source.plot(stc, kind="envelope")
     disp = bp.source.plot(volume_3d, kind="neuro_map", axis=2, threshold=0.2)
-    pngs = bp.source.plot("source_spec.json")  # 3-D cortical rendering via pyvista
 """
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
 from typing import Any
 
-from ._adapters import is_spec_input
 from ._display import Display
-from ._namespace import make_callable_namespace, validate_kind
+from ._namespace import validate_kind
+from ._pipeline import (
+    apply_post_plot_options,
+    collect_post_plot_options,
+    extract_style_overrides,
+    prepare_axes_and_cax,
+    root_figure,
+    scoped_style,
+)
 
 __all__ = ["plot"]
 
-_SOURCE_KINDS = ("envelope", "timecourse", "traces", "cortical", "neuro_map", "slice")
+_SOURCE_KINDS = ("envelope", "timecourse", "traces", "neuro_map", "slice")
 
 
 def plot(
     data: Any,
     *,
     kind: str = "envelope",
-    show: bool | int = True,
-    subjects_dir: str | os.PathLike[str] | None = None,
-    src: Any = None,
-    bem: Any = None,
-    fwd: Any = None,
+    ax: Any = None,
+    subfig: Any = None,
+    cax: Any = None,
+    style: Any = None,
     **kwargs: Any,
-) -> Display | list[Path]:
+) -> Display:
     """Plot source-space activations or volumetric neuroimaging slices.
 
     Parameters
     ----------
-    data : mne.SourceEstimate | nibabel.Nifti1Image | array-like | str | Path | dict
+    data : mne.SourceEstimate | nibabel.Nifti1Image | array-like
         - ``SourceEstimate`` or 1-D/2-D array for in-process 2-D rendering (no ``pyvista`` needed).
         - 2-D/3-D array or NIfTI image for ``kind='neuro_map'`` / ``'slice'``.
-        - JSON spec path or spec ``dict`` for declarative 3-D cortical rendering
-          (requires ``brainplot[source]``).
-    kind : {'envelope', 'traces', 'cortical', 'neuro_map', 'slice'}, default 'envelope'
+    kind : {'envelope', 'timecourse', 'traces', 'neuro_map', 'slice'}, default 'envelope'
         Plot type within the source/neuroimaging domain.
-    show : bool | int, default True
-        Display PNGs inline in notebooks (declarative spec mode).
-    subjects_dir : str | Path | None, optional
-        FreeSurfer subjects directory (declarative 3-D mode).
-    src, bem, fwd : Any, optional
-        Precomputed MNE source space, BEM solution, or forward solution (declarative 3-D mode).
+    ax, subfig, cax : matplotlib Axes / SubFigure, optional
+        Optional target containers for composition inside ``bp.mosaic``.
+    style : str | Style | None, optional
+        Optional style preset override.
     **kwargs
-        Forwarded to the underlying renderer.
+        Forwarded to the underlying renderer plus post-plot options
+        (``title``, ``xlabel``, ``ylabel``, ``xlim``, ``ylim``, ``caption``, ``save``).
 
     Returns
     -------
-    Display | list[Path]
-        :class:`brainplot.Display` in direct in-process mode; ``list[Path]`` in spec mode.
+    Display
+        :class:`brainplot.Display` handle wrapping the rendered figure.
     """
-    import brainplot as _bp
-
     validate_kind(kind, _SOURCE_KINDS, "source")
 
-    if kind in ("neuro_map", "slice"):
-        if is_spec_input(data):
-            return _bp._plot("neuro_map", data, show)
-        from ._render.modalities import plot_neuro_map
+    if ax is not None:
+        kwargs["ax"] = ax
+    if subfig is not None:
+        kwargs["subfig"] = subfig
+    if cax is not None:
+        kwargs["cax"] = cax
+    if style is not None:
+        kwargs["style"] = style
 
-        ax = plot_neuro_map(data, **kwargs)
-        return _bp._wrap_display(ax, kind="neuro_map")
+    post_opts = collect_post_plot_options(kwargs)
+    style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}))
 
-    if is_spec_input(data):
-        return _bp._plot("source", data, show, subjects_dir=subjects_dir, src=src, bem=bem, fwd=fwd)
+    with scoped_style(style_ov) as active:
+        if kind in ("neuro_map", "slice"):
+            from ._render._axes import style_colorbar
+            from ._render.modalities import plot_neuro_map
 
-    if kind == "cortical":
-        raise ValueError("bp.source.plot(..., kind='cortical') requires a declarative source spec path or dict.")
+            external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
+            ax_out = plot_neuro_map(data, **kwargs)
+            if ax_out.images:
+                if external_cax is not None:
+                    cb = root_figure(ax_out).colorbar(ax_out.images[0], cax=external_cax)
+                    style_colorbar(cb, vlim=ax_out.images[0].get_clim(), label="Intensity")
+                elif own_fig:
+                    cb = ax_out.figure.colorbar(ax_out.images[0], ax=ax_out, fraction=0.055, pad=0.04)
+                    style_colorbar(cb, vlim=ax_out.images[0].get_clim(), label="Intensity")
+            disp = Display(root_figure(ax_out), ax_out, kind="neuro_map")
+            return apply_post_plot_options(disp, post_opts, active=active)
 
-    from ._render.modalities import plot_source
+        from ._render.modalities import plot_source
 
-    src_kind = "timecourse" if kind == "traces" else kind
-    ax = plot_source(data, kind=src_kind, **kwargs)
-    return _bp._wrap_display(ax, kind="source")
-
-
-def _legacy_call(
-    spec_or_data: Any,
-    show: bool | int = True,
-    subjects_dir: str | os.PathLike[str] | None = None,
-    src: Any = None,
-    bem: Any = None,
-    fwd: Any = None,
-    **kwargs: Any,
-) -> Display | list[Path]:
-    kind = kwargs.pop("kind", "envelope")
-    return plot(
-        spec_or_data,
-        kind=kind,
-        show=show,
-        subjects_dir=subjects_dir,
-        src=src,
-        bem=bem,
-        fwd=fwd,
-        **kwargs,
-    )
-
-
-make_callable_namespace(
-    __name__,
-    _legacy_call,
-    old_name="brainplot.source(...)",
-    new_target="brainplot.source.plot(...)",
-)
+        prepare_axes_and_cax(kwargs, with_cax=False)
+        src_kind = "timecourse" if kind == "traces" else kind
+        ax_out = plot_source(data, kind=src_kind, **kwargs)
+        disp = Display(root_figure(ax_out), ax_out, kind="source")
+        return apply_post_plot_options(disp, post_opts, active=active)

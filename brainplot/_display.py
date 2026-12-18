@@ -289,9 +289,17 @@ class Display:
             Structured QA report from :func:`brainplot._qa.evaluate_figure`.
         """
         from ._qa import evaluate_figure
+        from ._style import active_style_context
 
+        ctx_mode = active_style_context().get("mode")
         resolved_mode = (
-            mode if mode is not None else self.meta.get("mode", getattr(self.fig, "_brainplot_qa_mode", None))
+            mode
+            if mode is not None
+            else (
+                self.meta.get("mode")
+                or getattr(self.fig, "_brainplot_qa_mode", None)
+                or (ctx_mode if ctx_mode != "house" else None)
+            )
         )
         resolved_free_aspect = (
             free_aspect
@@ -367,12 +375,19 @@ class Display:
         if bbox_inches is not None and "bbox_inches" not in extra:
             extra["bbox_inches"] = bbox_inches
         qa_spec = {"tight_export": extra.get("bbox_inches") == "tight"}
-        from ._style import resolve_style
+        from ._style import active_style_context, resolve_style
 
         qa_preset = resolve_style(style).name if style is not None else resolve_style().name
 
+        ctx_mode = active_style_context().get("mode")
         resolved_mode = (
-            mode if mode is not None else self.meta.get("mode", getattr(self.fig, "_brainplot_qa_mode", None))
+            mode
+            if mode is not None
+            else (
+                self.meta.get("mode")
+                or getattr(self.fig, "_brainplot_qa_mode", None)
+                or (ctx_mode if ctx_mode != "house" else None)
+            )
         )
         resolved_free_aspect = (
             free_aspect

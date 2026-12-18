@@ -74,7 +74,7 @@ def test_skill_docs_sync_check_passes_on_repo():
     assert root_skill == mirror_skill
 
     # Key progressive-disclosure sections and reference docs exist
-    for keyword in ("Fidelity Mode", "House-Style Mode", "Assembly-Only", "Dual-Mode"):
+    for keyword in ("Fidelity Mode", "House-Style Mode", "Assembly-Only", "Single-Track"):
         assert keyword in root_skill
     for ref_doc in ("customize.md", "assembly_rules.md", "plugins.md"):
         assert (REPO_ROOT / "brain-plot" / "references" / ref_doc).is_file()
@@ -334,14 +334,15 @@ def test_plugin_tier_metadata_and_legacy_aliases_preserved():
         assert info.tier == "plugin-tier"
         assert info.status == "frozen-extension"
         assert plugins.get_module_tier(mod_key) == "plugin-tier"
+        assert not info.module.startswith("brainplot._spec."), f"Stale _spec module in {mod_key}: {info.module}"
+        assert importlib.import_module(info.module) is not None
+        assert info.cli_command == "", f"Expected Python-API-only cli_command for {mod_key}, got {info.cli_command!r}"
 
-    # Verify legacy aliases remain completely intact
-    assert len(bp._LEGACY_SLIDE_EXPORTS) == 8
-    assert len(bp._LEGACY_RENDER_EXPORTS) == 20
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        for alias in ("erp_explore", "plot_erp_waveform", "plot_behavior", "topomap", "segment"):
-            assert hasattr(bp, alias), f"Missing legacy alias: {alias}"
+    # Verify legacy v4 flat aliases were removed in v5.0
+    assert not hasattr(bp, "_LEGACY_SLIDE_EXPORTS")
+    assert not hasattr(bp, "_LEGACY_RENDER_EXPORTS")
+    for alias in ("erp_explore", "plot_erp_waveform", "plot_behavior", "topomap", "segment"):
+        assert not hasattr(bp, alias), f"Legacy alias should be removed in v5.0: {alias}"
 
 
 def test_discover_external_plugins_force_rerun_is_idempotent_for_valid_entry_points(monkeypatch):
@@ -648,15 +649,15 @@ def test_pre_commit_routes_all_seven_new_suites_and_contract_checks():
         "scripts/sync_skill_docs.py": "tests/test_skill_contract_and_plugins.py",
         "brainplot/_qa.py": "tests/test_tiered_qa_and_display.py",
         "brainplot/_display.py": "tests/test_tiered_qa_and_display.py",
-        "brainplot/_style.py": "tests/test_local_style_box_and_ppt.py",
-        "brainplot/ppt.py": "tests/test_local_style_box_and_ppt.py",
+        "brainplot/_style.py": "tests/test_systematic_breakpoints.py",
+        "brainplot/ppt.py": "tests/test_systematic_breakpoints.py",
         "brainplot/compute.py": "tests/test_last_mile_compute.py",
         "brainplot/mosaic.py": "tests/test_canvas_blocks_and_mosaic.py",
-        "brainplot/_spec/compose.py": "tests/test_canvas_blocks_and_mosaic.py",
-        "brainplot/_export.py": "tests/test_headless_side_effects.py",
+        "brainplot/_pipeline.py": "tests/test_api_ergonomics_phase1.py",
+        "brainplot/erp.py": "tests/test_erp_joint.py",
+        "brainplot/_readers/bids.py": "tests/test_ingest_mne_and_bids.py",
         "brainplot/cli.py": "tests/test_lazy_imports_and_cli.py",
         "brainplot/__init__.py": "tests/test_lazy_imports_and_cli.py",
-        "brainplot/_worker.py": "tests/test_lazy_imports_and_cli.py",
     }
 
     for staged_file, expected_suite in expected_routes.items():
@@ -667,17 +668,20 @@ def test_pre_commit_routes_all_seven_new_suites_and_contract_checks():
     # Verify unrelated docs do not unnecessarily trigger Skill contract checks
     assert not hook.should_run_skill_contract(["README.md"])
 
-    # Verify all 7 newer suites are present in the global routed set
-    seven_new_suites = {
+    # Verify core v5.0 suites are present in the global routed set
+    core_v5_suites = {
         "tests/test_skill_contract_and_plugins.py",
         "tests/test_last_mile_compute.py",
         "tests/test_canvas_blocks_and_mosaic.py",
-        "tests/test_local_style_box_and_ppt.py",
         "tests/test_tiered_qa_and_display.py",
-        "tests/test_headless_side_effects.py",
         "tests/test_lazy_imports_and_cli.py",
+        "tests/test_erp_joint.py",
+        "tests/test_ingest_mne_and_bids.py",
+        "tests/test_systematic_breakpoints.py",
+        "tests/test_api_ergonomics_phase1.py",
+        "tests/test_api_ergonomics_phase2.py",
     }
-    assert seven_new_suites.issubset(hook.all_routed_test_targets())
+    assert core_v5_suites.issubset(hook.all_routed_test_targets())
 
 
 def test_pre_commit_routing_coverage_guard():

@@ -1,8 +1,8 @@
 """Behavioral & psychometric domain namespace (``brainplot.behavior`` / ``bp.behavior``).
 
 Covers raincloud/box/violin/bar behavioral plots, distribution diagnostics
-(ECDF, histogram, Q-Q, paired), correlation/scatter plots, and grammar-of-graphics
-layered plots::
+(ECDF, histogram, Q-Q, paired), and grammar-of-graphics layered plots.
+Correlation/scatter/forest plots route to :mod:`brainplot.stats`::
 
     import brainplot as bp
 
@@ -13,12 +13,18 @@ layered plots::
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
-from ._adapters import is_spec_input
 from ._display import Display
-from ._namespace import make_callable_namespace, validate_kind
+from ._namespace import validate_kind
+from ._pipeline import (
+    apply_post_plot_options,
+    collect_post_plot_options,
+    extract_style_overrides,
+    prepare_axes_and_cax,
+    root_figure,
+    scoped_style,
+)
 
 __all__ = ["plot"]
 
@@ -43,73 +49,73 @@ def plot(
     data: Any,
     *,
     kind: str = "raincloud",
-    show: bool | int = True,
+    ax: Any = None,
+    subfig: Any = None,
+    cax: Any = None,
+    style: Any = None,
     **kwargs: Any,
-) -> Display | list[Path]:
+) -> Display:
     """Plot behavioral, psychometric, distribution, correlation, or grammar-of-graphics figures.
 
     Parameters
     ----------
-    data : pandas.DataFrame | Mapping | array-like | str | Path | dict
-        Tabular behavioral dataset, array, or declarative spec path/dict.
+    data : pandas.DataFrame | Mapping | array-like
+        Tabular behavioral dataset or array.
     kind : {'raincloud', 'box', 'violin', 'bar', 'distribution', 'ecdf', 'hist', 'qq', 'paired', 'grammar', 'scatter', 'correlation', 'forest'}, default 'raincloud'
         Plot type within the behavioral domain.
-    show : bool | int, default True
-        Display PNGs inline in notebooks (declarative spec mode).
+    ax, subfig, cax : matplotlib Axes / SubFigure, optional
+        Optional target containers for composition inside ``bp.mosaic``.
+    style : str | Style | None, optional
+        Optional style preset override.
     **kwargs
-        Forwarded to the underlying renderer.
+        Forwarded to the underlying renderer plus post-plot options
+        (``title``, ``xlabel``, ``ylabel``, ``xlim``, ``ylim``, ``caption``, ``save``).
 
     Returns
     -------
-    Display | list[Path]
-        :class:`brainplot.Display` in direct in-process mode; ``list[Path]`` in spec mode.
+    Display
+        :class:`brainplot.Display` handle wrapping the rendered figure.
     """
-    import brainplot as _bp
-
     validate_kind(kind, _BEHAVIOR_KINDS, "behavior")
 
-    if kind == "grammar":
-        if is_spec_input(data):
-            return _bp._plot("grammar", data, show)
-        from ._render.modalities import plot_grammar
-
-        ax = plot_grammar(data, **kwargs)
-        return _bp._wrap_display(ax, kind="grammar")
-
-    if kind in ("distribution", "ecdf", "hist", "qq", "paired"):
-        if is_spec_input(data):
-            return _bp._plot("distribution", data, show)
-        from ._render.modalities import plot_distribution
-
-        dist_kind = "ecdf" if kind == "distribution" else kind
-        ax = plot_distribution(data, kind=dist_kind, **kwargs)
-        return _bp._wrap_display(ax, kind="distribution")
+    if ax is not None:
+        kwargs["ax"] = ax
+    if subfig is not None:
+        kwargs["subfig"] = subfig
+    if cax is not None:
+        kwargs["cax"] = cax
+    if style is not None:
+        kwargs["style"] = style
 
     if kind in ("scatter", "correlation", "forest"):
-        if is_spec_input(data):
-            return _bp._plot("stats", data, show)
-        from ._render.modalities import plot_stats
+        from . import stats
 
         stats_kind = "scatter" if kind == "correlation" else kind
-        ax = plot_stats(data, kind=stats_kind, **kwargs)
-        return _bp._wrap_display(ax, kind="stats")
+        return stats.plot(data, kind=stats_kind, **kwargs)
 
-    if is_spec_input(data):
-        return _bp._plot("behavior", data, show)
-    from ._render.modalities import plot_behavior
+    post_opts = collect_post_plot_options(kwargs)
+    style_ov = extract_style_overrides(kwargs)
 
-    ax = plot_behavior(data, kind=kind, **kwargs)
-    return _bp._wrap_display(ax, kind="behavior")
+    with scoped_style(style_ov) as active:
+        prepare_axes_and_cax(kwargs, with_cax=False)
 
+        if kind == "grammar":
+            from ._render.modalities import plot_grammar
 
-def _legacy_call(spec_or_data: Any, show: bool | int = True, **kwargs: Any) -> Display | list[Path]:
-    kind = kwargs.pop("kind", "raincloud")
-    return plot(spec_or_data, kind=kind, show=show, **kwargs)
+            ax_out = plot_grammar(data, **kwargs)
+            disp = Display(root_figure(ax_out), ax_out, kind="grammar")
+            return apply_post_plot_options(disp, post_opts, active=active)
 
+        if kind in ("distribution", "ecdf", "hist", "qq", "paired"):
+            from ._render.modalities import plot_distribution
 
-make_callable_namespace(
-    __name__,
-    _legacy_call,
-    old_name="brainplot.behavior(...)",
-    new_target="brainplot.behavior.plot(...)",
-)
+            dist_kind = "ecdf" if kind == "distribution" else kind
+            ax_out = plot_distribution(data, kind=dist_kind, **kwargs)
+            disp = Display(root_figure(ax_out), ax_out, kind="distribution")
+            return apply_post_plot_options(disp, post_opts, active=active)
+
+        from ._render.modalities import plot_behavior
+
+        ax_out = plot_behavior(data, kind=kind, **kwargs)
+        disp = Display(root_figure(ax_out), ax_out, kind="behavior")
+        return apply_post_plot_options(disp, post_opts, active=active)

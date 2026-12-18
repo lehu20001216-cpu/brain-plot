@@ -1,7 +1,8 @@
 """Decoding & MVPA domain namespace (``brainplot.decoding`` / ``bp.decoding``).
 
-Covers time-resolved classification/regression accuracy curves, temporal
-generalization matrices (train-time × test-time), and functional connectivity::
+Covers time-resolved classification/regression accuracy curves and temporal
+generalization matrices (train-time × test-time). Connectivity matrices route
+to :mod:`brainplot.stats`::
 
     import brainplot as bp
 
@@ -11,12 +12,18 @@ generalization matrices (train-time × test-time), and functional connectivity::
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
-from ._adapters import is_spec_input
 from ._display import Display
 from ._namespace import validate_kind
+from ._pipeline import (
+    apply_post_plot_options,
+    collect_post_plot_options,
+    extract_style_overrides,
+    prepare_axes_and_cax,
+    root_figure,
+    scoped_style,
+)
 
 __all__ = ["plot", "timecourse", "generalization"]
 
@@ -28,62 +35,69 @@ def plot(
     scores: Any = None,
     *,
     kind: str = "auto",
-    show: bool | int = True,
+    ax: Any = None,
+    subfig: Any = None,
+    cax: Any = None,
+    style: Any = None,
     **kwargs: Any,
-) -> Display | list[Path]:
+) -> Display:
     """Plot time-resolved MVPA decoding, temporal generalization, or connectivity.
 
     Parameters
     ----------
-    data : array-like | str | Path | dict
+    data : array-like
         - ``times`` array (in seconds) when ``scores`` is passed as the second positional argument.
         - ``scores`` array when ``times=...`` is passed as a keyword argument.
         - Square connectivity matrix for ``kind='conn'`` / ``'connectivity'``.
-        - JSON spec path or spec ``dict`` for declarative mode.
-    scores : array-like | bool | int | None, optional
-        Decoding scores array in direct mode, or ``show`` flag in declarative spec mode.
+    scores : array-like | None, optional
+        Decoding scores array when ``data`` is ``times``.
     kind : {'auto', 'timecourse', 'generalization', 'conn', 'connectivity'}, default 'auto'
         Decoding plot variant. ``'auto'`` chooses ``'generalization'`` when ``scores`` is
-        a square 2-D ``(n_times, n_times)`` matrix, otherwise ``'timecourse'``.
-    show : bool | int, default True
-        Display PNGs inline in notebooks (declarative spec mode).
+        a square 2-D ``(n_times, n_times)`` matrix (or 3-D subject stack), otherwise ``'timecourse'``.
+    ax, subfig, cax : matplotlib Axes / SubFigure, optional
+        Optional target containers for composition inside ``bp.mosaic``.
+    style : str | Style | None, optional
+        Optional style preset override.
     **kwargs
         Forwarded to the underlying renderer (e.g. ``sem``, ``chance``, ``sig_mask``,
-        ``metric``, ``vlim``, ``cmap``, ``ax``, ``cax``, ``style``).
+        ``metric``, ``vlim``, ``cmap``, ``stat_test``, ``auto_sem``, ``alpha``)
+        plus post-plot options (``title``, ``xlabel``, ``ylabel``, ``xlim``, ``ylim``,
+        ``caption``, ``save``).
 
     Returns
     -------
-    Display | list[Path]
-        :class:`brainplot.Display` in direct in-process mode; ``list[Path]`` in spec mode.
+    Display
+        :class:`brainplot.Display` handle wrapping the rendered figure.
     """
-    import brainplot as _bp
-
     validate_kind(kind, _DECODING_KINDS, "decoding")
 
+    if ax is not None:
+        kwargs["ax"] = ax
+    if subfig is not None:
+        kwargs["subfig"] = subfig
+    if cax is not None:
+        kwargs["cax"] = cax
+    if style is not None:
+        kwargs["style"] = style
+
     if kind in ("conn", "connectivity"):
-        if is_spec_input(data):
-            use_show = show if scores is None else scores
-            return _bp._plot("conn", data, use_show)
-        from ._render.modalities import plot_conn
+        from . import stats
 
-        ax = plot_conn(data, **kwargs)
-        return _bp._wrap_display(ax, kind="conn")
-
-    if is_spec_input(data):
-        use_show = show if scores is None else scores
-        return _bp._plot("mvpa", data, use_show)
+        return stats.plot(data, kind="conn", **kwargs)
 
     if scores is not None and not isinstance(scores, bool):
         times_arg, scores_arg = data, scores
     elif "times" in kwargs:
         times_arg, scores_arg = kwargs.pop("times"), data
     else:
-        raise ValueError("Direct bp.decoding.plot() requires (times, scores) or (scores, times=times).")
+        raise ValueError("bp.decoding.plot() requires (times, scores) or (scores, times=times).")
 
     import numpy as np
 
     from .compute import compute_paired_or_onesample_stats
 
+    post_opts = collect_post_plot_options(kwargs)
+    style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}))
     stat_test = kwargs.pop("stat_test", None)
     auto_sem = bool(kwargs.pop("auto_sem", False))
     alpha = float(kwargs.pop("alpha", 0.05))
@@ -94,13 +108,79 @@ def plot(
     is_gen = kind == "generalization" or (
         kind == "auto" and (is_subj_gen or (arr.ndim == 2 and arr.shape == (t_arr.size, t_arr.size)))
     )
-    if is_gen:
-        from ._render.decoding import plot_mvpa_generalization
 
+    with scoped_style(style_ov) as active:
+        if is_gen:
+            from ._render._axes import style_colorbar
+            from ._render.decoding import plot_mvpa_generalization
+
+            external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
+            plot_scores = arr
+            stat_res = None
+            if is_subj_gen:
+                plot_scores = arr.mean(axis=0)
+                if stat_test is not None and kwargs.get("sig_mask") is None:
+                    method_key = "fdr" if str(stat_test).strip().lower() == "fdr" else "none"
+                    stat_res = compute_paired_or_onesample_stats(
+                        arr,
+                        chance=float(kwargs.get("chance", 0.5)),
+                        method=method_key,
+                        alpha=alpha,
+                    )
+                    kwargs["sig_mask"] = stat_res["sig_mask"]
+
+            ax_out = plot_mvpa_generalization(times_arg, plot_scores, **kwargs)
+            metric_lbl = str(kwargs.get("metric", "AUC"))
+            mappable = ax_out.images[0] if ax_out.images else (ax_out.collections[0] if ax_out.collections else None)
+            if external_cax is not None and mappable is not None:
+                cb = root_figure(ax_out).colorbar(mappable, cax=external_cax)
+                style_colorbar(cb, vlim=mappable.get_clim(), label=metric_lbl)
+            elif own_fig and mappable is not None:
+                cb = ax_out.figure.colorbar(mappable, ax=ax_out, fraction=0.055, pad=0.04)
+                style_colorbar(cb, vlim=mappable.get_clim(), label=metric_lbl)
+
+            if is_subj_gen:
+                prov_steps = [
+                    {
+                        "step": "decoding_group_mean",
+                        "status": "applied",
+                        "params": {"n_subjects": int(arr.shape[0]), "kind": "generalization"},
+                    }
+                ]
+                if stat_res is not None:
+                    ax_out._brainplot_stats = stat_res
+                    prov_steps.append(
+                        {
+                            "step": "decoding_stat_test",
+                            "status": "applied",
+                            "params": {
+                                "method": str(stat_test),
+                                "chance": float(kwargs.get("chance", 0.5)),
+                                "alpha": alpha,
+                            },
+                        }
+                    )
+                root_figure(ax_out)._brainplot_provenance = {"steps": prov_steps}
+            disp = Display(root_figure(ax_out), ax_out, kind="mvpa")
+            return apply_post_plot_options(disp, post_opts, active=active)
+
+        from ._render.decoding import plot_mvpa_timecourse
+
+        prepare_axes_and_cax(kwargs, with_cax=False)
         plot_scores = arr
         stat_res = None
-        if is_subj_gen:
+        prov_steps_tc: list[dict[str, Any]] = []
+        if arr.ndim == 2 and arr.shape[1] == t_arr.size and (stat_test is not None or auto_sem):
             plot_scores = arr.mean(axis=0)
+            prov_steps_tc.append(
+                {
+                    "step": "decoding_group_mean",
+                    "status": "applied",
+                    "params": {"n_subjects": int(arr.shape[0]), "kind": "timecourse"},
+                }
+            )
+            if kwargs.get("sem") is None and arr.shape[0] >= 2:
+                kwargs["sem"] = arr.std(axis=0, ddof=1) / np.sqrt(arr.shape[0])
             if stat_test is not None and kwargs.get("sig_mask") is None:
                 method_key = "fdr" if str(stat_test).strip().lower() == "fdr" else "none"
                 stat_res = compute_paired_or_onesample_stats(
@@ -110,77 +190,28 @@ def plot(
                     alpha=alpha,
                 )
                 kwargs["sig_mask"] = stat_res["sig_mask"]
-        ax = plot_mvpa_generalization(times_arg, plot_scores, **kwargs)
-        if is_subj_gen:
-            prov_steps = [
-                {
-                    "step": "decoding_group_mean",
-                    "status": "applied",
-                    "params": {"n_subjects": int(arr.shape[0]), "kind": "generalization"},
-                }
-            ]
-            if stat_res is not None:
-                ax._brainplot_stats = stat_res
-                prov_steps.append(
+                prov_steps_tc.append(
                     {
                         "step": "decoding_stat_test",
                         "status": "applied",
-                        "params": {
-                            "method": str(stat_test),
-                            "chance": float(kwargs.get("chance", 0.5)),
-                            "alpha": alpha,
-                        },
+                        "params": {"method": method_key, "chance": float(kwargs.get("chance", 0.5)), "alpha": alpha},
                     }
                 )
-            ax.figure._brainplot_provenance = {"steps": prov_steps}
-        return _bp._wrap_display(ax, kind="mvpa")
 
-    from ._render.decoding import plot_mvpa_timecourse
-
-    plot_scores = arr
-    stat_res = None
-    prov_steps: list[dict[str, Any]] = []
-    if arr.ndim == 2 and arr.shape[1] == t_arr.size and (stat_test is not None or auto_sem):
-        plot_scores = arr.mean(axis=0)
-        prov_steps.append(
-            {
-                "step": "decoding_group_mean",
-                "status": "applied",
-                "params": {"n_subjects": int(arr.shape[0]), "kind": "timecourse"},
-            }
-        )
-        if kwargs.get("sem") is None and arr.shape[0] >= 2:
-            kwargs["sem"] = arr.std(axis=0, ddof=1) / np.sqrt(arr.shape[0])
-        if stat_test is not None and kwargs.get("sig_mask") is None:
-            method_key = "fdr" if str(stat_test).strip().lower() == "fdr" else "none"
-            stat_res = compute_paired_or_onesample_stats(
-                arr,
-                chance=float(kwargs.get("chance", 0.5)),
-                method=method_key,
-                alpha=alpha,
-            )
-            kwargs["sig_mask"] = stat_res["sig_mask"]
-            prov_steps.append(
-                {
-                    "step": "decoding_stat_test",
-                    "status": "applied",
-                    "params": {"method": method_key, "chance": float(kwargs.get("chance", 0.5)), "alpha": alpha},
-                }
-            )
-
-    ax = plot_mvpa_timecourse(times_arg, plot_scores, **kwargs)
-    if stat_res is not None:
-        ax._brainplot_stats = stat_res
-    if prov_steps:
-        ax.figure._brainplot_provenance = {"steps": prov_steps}
-    return _bp._wrap_display(ax, kind="mvpa")
+        ax_out = plot_mvpa_timecourse(times_arg, plot_scores, **kwargs)
+        if stat_res is not None:
+            ax_out._brainplot_stats = stat_res
+        if prov_steps_tc:
+            root_figure(ax_out)._brainplot_provenance = {"steps": prov_steps_tc}
+        disp = Display(root_figure(ax_out), ax_out, kind="mvpa")
+        return apply_post_plot_options(disp, post_opts, active=active)
 
 
-def timecourse(times: Any, scores: Any = None, *, show: bool | int = True, **kwargs: Any) -> Display | list[Path]:
+def timecourse(times: Any, scores: Any = None, **kwargs: Any) -> Display:
     """Convenience alias for ``bp.decoding.plot(..., kind='timecourse')``."""
-    return plot(times, scores, kind="timecourse", show=show, **kwargs)
+    return plot(times, scores, kind="timecourse", **kwargs)
 
 
-def generalization(times: Any, scores: Any = None, *, show: bool | int = True, **kwargs: Any) -> Display | list[Path]:
+def generalization(times: Any, scores: Any = None, **kwargs: Any) -> Display:
     """Convenience alias for ``bp.decoding.plot(..., kind='generalization')``."""
-    return plot(times, scores, kind="generalization", show=show, **kwargs)
+    return plot(times, scores, kind="generalization", **kwargs)

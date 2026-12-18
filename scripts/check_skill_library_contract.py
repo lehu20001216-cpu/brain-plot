@@ -526,30 +526,21 @@ def _extract_worker_plots(worker_path: Path) -> set[str]:
 
 
 def check_cli_worker_skill_consistency(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
-    """Verify CLI subcommands, worker plot operations, SKILL.md, and references/*.md match."""
+    """Verify CLI subcommands, SKILL.md, and references/*.md match."""
     root = Path(repo_root).resolve()
     cli_path = root / "brainplot" / "cli.py"
-    worker_path = root / "brainplot" / "_worker.py"
     skill_path = root / "SKILL.md"
     mirror_skill_path = root / "brain-plot" / "SKILL.md"
     refs_dir = root / "brain-plot" / "references"
     errors: list[str] = []
 
-    for required in (cli_path, worker_path, skill_path):
+    for required in (cli_path, skill_path):
         if not required.is_file():
             errors.append(f"Missing required file for consistency check: {required}")
     if errors:
         return errors
 
-    cli_subcommands, spec_ops, global_value_options = _extract_cli_subcommands(cli_path)
-    worker_plots = _extract_worker_plots(worker_path)
-
-    for cmd_name, op_name in sorted(spec_ops.items()):
-        if op_name not in worker_plots:
-            errors.append(
-                f"CLI subcommand {cmd_name!r} maps to worker operation {op_name!r}, "
-                "which is missing from brainplot/_worker.py::_PLOTS"
-            )
+    cli_subcommands, _, global_value_options = _extract_cli_subcommands(cli_path)
 
     skill_text = skill_path.read_text(encoding="utf-8")
     documented_in_skill = extract_documented_cli_subcommands(

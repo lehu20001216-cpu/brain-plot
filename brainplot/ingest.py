@@ -22,7 +22,9 @@ import numpy as np
 
 from ._display import Display
 from ._readers.besa import read_besa
+from ._readers.bids import inspect_bids_eeg, is_bids_eeg_dir, read_bids_eeg
 from ._readers.cartool import read_cartool
+from ._readers.eeg_io import read_epochs_any
 from ._readers.eeglab import read_eeglab, sniff_eeglab_set
 from ._readers.fieldtrip import read_fieldtrip, sniff_fieldtrip_mat
 from ._readers.schema import (
@@ -52,6 +54,7 @@ __all__ = [
     "load_analysis",
     "plot_loaded",
     "read_besa",
+    "read_bids_eeg",
     "read_cartool",
     "read_eeglab",
     "read_fieldtrip",
@@ -380,6 +383,76 @@ def _inspect_single_file(p: Path) -> InspectionReport:
             details=info,
         )
 
+    # --- Native MNE / Neurophysiology formats ---
+    name_low = p.name.lower()
+    if suf in (".vhdr", ".edf", ".bdf"):
+        companions = _find_companions(p, (".eeg", ".vmrk")) if suf == ".vhdr" else []
+        mods, plugins = _recommendations_for("waveforms")
+        return InspectionReport(
+            path=str(p),
+            software="mne",
+            artifact_type="waveforms",
+            companion_files=companions,
+            recommended_modules=mods,
+            recommended_plugins=plugins,
+        )
+    if suf == ".stc":
+        companions = []
+        if name_low.endswith("-lh.stc"):
+            other = p.with_name(p.name[:-7] + "-rh.stc")
+            if other.is_file():
+                companions.append(str(other))
+        elif name_low.endswith("-rh.stc"):
+            other = p.with_name(p.name[:-7] + "-lh.stc")
+            if other.is_file():
+                companions.append(str(other))
+        mods, plugins = _recommendations_for("source")
+        return InspectionReport(
+            path=str(p),
+            software="mne",
+            artifact_type="source",
+            companion_files=companions,
+            recommended_modules=mods,
+            recommended_plugins=plugins,
+        )
+    if name_low.endswith("-psd.h5") or name_low.endswith("-spectrum.h5"):
+        mods, plugins = _recommendations_for("tfr")
+        return InspectionReport(
+            path=str(p),
+            software="mne",
+            artifact_type="tfr",
+            recommended_modules=mods,
+            recommended_plugins=plugins,
+            details={"measure": "psd"},
+        )
+    if name_low.endswith("-tfr.h5"):
+        mods, plugins = _recommendations_for("tfr")
+        return InspectionReport(
+            path=str(p),
+            software="mne",
+            artifact_type="tfr",
+            recommended_modules=mods,
+            recommended_plugins=plugins,
+        )
+    if name_low.endswith("-ave.fif"):
+        mods, plugins = _recommendations_for("waveforms")
+        return InspectionReport(
+            path=str(p),
+            software="mne",
+            artifact_type="waveforms",
+            recommended_modules=mods,
+            recommended_plugins=plugins,
+        )
+    if name_low.endswith("-epo.fif"):
+        mods, plugins = _recommendations_for("epochs")
+        return InspectionReport(
+            path=str(p),
+            software="mne",
+            artifact_type="epochs",
+            recommended_modules=mods,
+            recommended_plugins=plugins,
+        )
+
     return _delegate_legacy_inspect(p)
 
 
@@ -411,6 +484,19 @@ def _select_fieldtrip_directory_files(
 
 
 def _inspect_directory(p: Path) -> InspectionReport:
+    # BIDS-EEG directory (checked first so BIDS roots containing .vhdr/.edf/.bdf/.set/.fif resolve as BIDS)
+    if is_bids_eeg_dir(p):
+        bids_info = inspect_bids_eeg(p)
+        mods, plugins = _recommendations_for("waveforms")
+        return InspectionReport(
+            path=str(p),
+            software="bids",
+            artifact_type="waveforms",
+            recommended_modules=mods,
+            recommended_plugins=plugins,
+            details=bids_info,
+        )
+
     # BESA Statistics cluster project
     besa_results = sorted(p.rglob("*Results.dat")) + sorted(p.rglob("*.bsa"))
     if besa_results:
@@ -478,6 +564,27 @@ def _inspect_directory(p: Path) -> InspectionReport:
             details=details,
         )
 
+    # Native MNE directory (*-ave.fif, *-epo.fif, *-tfr.h5, *-psd.h5, *.vhdr, *.edf, *.bdf, *.stc, *.fif)
+    mne_files = (
+        sorted(p.glob("*-ave.fif"))
+        + sorted(p.glob("*-epo.fif"))
+        + sorted(p.glob("*-tfr.h5"))
+        + sorted(p.glob("*-psd.h5"))
+        + sorted(p.glob("*-spectrum.h5"))
+        + sorted(p.glob("*.vhdr"))
+        + sorted(p.glob("*.edf"))
+        + sorted(p.glob("*.bdf"))
+        + sorted(p.glob("*.stc"))
+        + [f for f in sorted(p.glob("*.fif")) if not f.name.lower().endswith(("-ave.fif", "-epo.fif"))]
+    )
+    if mne_files:
+        primary_report = _inspect_single_file(mne_files[0])
+        primary_report.path = str(p)
+        primary_report.details["primary_file"] = str(mne_files[0])
+        if len(mne_files) > 1:
+            primary_report.details["all_files"] = [str(f) for f in mne_files]
+        return primary_report
+
     return _delegate_legacy_inspect(p)
 
 
@@ -503,19 +610,151 @@ def _extract_mne_montage(info: Any, ch_names: list[str]) -> ElectrodeMontage | N
 
 
 def read_mne(path: str | Path, **kwargs: Any) -> AnalysisBundle:
-    """Load an MNE file (``*-ave.fif``, ``*-epo.fif``, ``*-tfr.h5``) into an :class:`AnalysisBundle`."""
+    """Load an MNE or native EEG/MEG file into an :class:`AnalysisBundle`.
+
+    Supported formats: ``*-ave.fif``, ``*-epo.fif``, ``*-tfr.h5``, ``*-psd.h5`` /
+    ``*-spectrum.h5``, BrainVision (``.vhdr``), EDF (``.edf``), BDF (``.bdf``),
+    and SourceEstimate (``.stc``, auto-pairing ``-lh.stc`` / ``-rh.stc``).
+    """
     import mne
 
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(f"Path does not exist: {p}")
     if p.is_dir():
-        candidates = sorted(p.glob("*-ave.fif")) + sorted(p.glob("*-epo.fif")) + sorted(p.glob("*-tfr.h5"))
+        candidates = (
+            sorted(p.glob("*-ave.fif"))
+            + sorted(p.glob("*-epo.fif"))
+            + sorted(p.glob("*-tfr.h5"))
+            + sorted(p.glob("*-psd.h5"))
+            + sorted(p.glob("*-spectrum.h5"))
+            + sorted(p.glob("*.vhdr"))
+            + sorted(p.glob("*.edf"))
+            + sorted(p.glob("*.bdf"))
+            + sorted(p.glob("*.stc"))
+            + [f for f in sorted(p.glob("*.fif")) if not f.name.lower().endswith(("-ave.fif", "-epo.fif"))]
+        )
         if not candidates:
-            raise IngestionValidationError(f"{p}: no MNE (*-ave.fif, *-epo.fif, *-tfr.h5) files found in directory.")
+            raise IngestionValidationError(
+                f"{p}: no MNE (*-ave.fif, *-epo.fif, *-tfr.h5, *-psd.h5, *.vhdr, *.edf, *.bdf, *.stc) files found."
+            )
         p = candidates[0]
 
     name_low = p.name.lower()
+    suf = p.suffix.lower()
+
+    # --- Raw continuous recordings: BrainVision (.vhdr), EDF (.edf), BDF (.bdf) ---
+    if suf in (".vhdr", ".edf", ".bdf"):
+        try:
+            if suf == ".vhdr":
+                raw = mne.io.read_raw_brainvision(p, preload=True, verbose="error")
+                companions = _find_companions(p, (".eeg", ".vmrk"))
+            elif suf == ".edf":
+                raw = mne.io.read_raw_edf(p, preload=True, verbose="error")
+                companions = []
+            else:
+                raw = mne.io.read_raw_bdf(p, preload=True, verbose="error")
+                companions = []
+        except Exception as exc:
+            raise IngestionValidationError(f"{p}: failed to read {suf} recording via MNE: {exc}") from exc
+        raw_data = raw.get_data()
+        ch_names = validate_channel_names(raw.ch_names, expected_count=raw_data.shape[0], path=p)
+        sfreq = validate_sfreq(raw.info["sfreq"], p)
+        times_ms = validate_time_axis(
+            np.asarray(raw.times, dtype=np.float64) * 1000.0, raw_data.shape[1], sfreq=sfreq, path=p
+        )
+        data_uv, tr = convert_voltage(raw_data, "V", "uV")
+        validate_finite(data_uv, f"{suf} waveforms", p)
+        transforms = [tr] if tr else []
+        return AnalysisBundle(
+            data=data_uv,
+            ch_names=ch_names,
+            times_ms=times_ms,
+            sfreq=sfreq,
+            units=PhysicalUnits(voltage_unit="uV", time_unit="ms"),
+            montage=_extract_mne_montage(raw.info, ch_names),
+            provenance=Provenance(
+                source_software="mne",
+                artifact_type="waveforms",
+                source_files=make_source_list(p),
+                companion_files=companions,
+                transforms=transforms,
+                recomputed=False,
+                original_shape=tuple(raw_data.shape),
+                extra={"format": suf.lstrip(".")},
+            ),
+            aux={"bads": list(raw.info.get("bads", []))},
+        )
+
+    # --- SourceEstimate (.stc, auto-pairing -lh.stc / -rh.stc) ---
+    if suf == ".stc":
+        companions = []
+        if name_low.endswith("-lh.stc"):
+            other = p.with_name(p.name[:-7] + "-rh.stc")
+            if other.is_file():
+                companions.append(str(other))
+        elif name_low.endswith("-rh.stc"):
+            other = p.with_name(p.name[:-7] + "-lh.stc")
+            if other.is_file():
+                companions.append(str(other))
+        try:
+            stc = mne.read_source_estimate(str(p))
+        except Exception as exc:
+            raise IngestionValidationError(f"{p}: failed to read MNE SourceEstimate: {exc}") from exc
+        arr = validate_finite(np.asarray(stc.data, dtype=np.float64), "source estimate data", p)
+        times_ms = validate_time_axis(np.asarray(stc.times, dtype=np.float64) * 1000.0, arr.shape[1], path=p)
+        sfreq = float(1.0 / float(stc.tstep)) if float(stc.tstep) > 0 else None
+        ch_names = [f"V{i}" for i in range(arr.shape[0])]
+        return AnalysisBundle(
+            data=arr,
+            ch_names=ch_names,
+            times_ms=times_ms,
+            sfreq=sfreq,
+            units=PhysicalUnits(time_unit="ms"),
+            provenance=Provenance(
+                source_software="mne",
+                artifact_type="source",
+                source_files=make_source_list(p),
+                companion_files=companions,
+                recomputed=False,
+                original_shape=tuple(arr.shape),
+            ),
+            aux={
+                "vertices": [np.asarray(v).tolist() for v in stc.vertices],
+                "tstep": float(stc.tstep),
+                "subject": stc.subject,
+            },
+        )
+
+    # --- MNE Spectrum HDF5 (*-psd.h5 / *-spectrum.h5) ---
+    if name_low.endswith("-psd.h5") or name_low.endswith("-spectrum.h5"):
+        try:
+            spec = mne.time_frequency.read_spectrum(p)
+        except Exception as exc:
+            raise IngestionValidationError(f"{p}: failed to read MNE Spectrum HDF5 file: {exc}") from exc
+        raw_psd = validate_finite(np.asarray(spec.get_data(), dtype=np.float64), "spectrum data", p)
+        psd_2d = raw_psd.mean(axis=0) if raw_psd.ndim == 3 else raw_psd
+        if psd_2d.ndim != 2:
+            raise IngestionValidationError(f"{p}: expected 2-D/3-D spectrum data, got shape {raw_psd.shape}.")
+        ch_names = validate_channel_names(spec.ch_names, expected_count=psd_2d.shape[0], path=p)
+        freqs = validate_finite(np.asarray(spec.freqs, dtype=np.float64), "spectrum frequencies", p)
+        return AnalysisBundle(
+            data=psd_2d,
+            ch_names=ch_names,
+            freqs_hz=freqs,
+            sfreq=float(spec.info["sfreq"]) if spec.info.get("sfreq") else None,
+            units=PhysicalUnits(power_unit="V^2/Hz"),
+            montage=_extract_mne_montage(spec.info, ch_names),
+            provenance=Provenance(
+                source_software="mne",
+                artifact_type="tfr",
+                source_files=make_source_list(p),
+                recomputed=False,
+                original_shape=tuple(raw_psd.shape),
+            ),
+            aux={"measure": "psd", "label": "PSD", "psd_2d": psd_2d},
+        )
+
     if name_low.endswith("-tfr.h5"):
         from ._readers import tabular
 
@@ -599,7 +838,7 @@ def read_mne(path: str | Path, **kwargs: Any) -> AnalysisBundle:
 
     if name_low.endswith("-epo.fif") or p.suffix.lower() == ".fif":
         try:
-            epochs = mne.read_epochs(p, preload=True, verbose="error")
+            epochs = read_epochs_any(p, preload=True)
         except Exception as exc:
             raise IngestionValidationError(f"{p}: failed to read MNE epochs file: {exc}") from exc
         raw_data = epochs.get_data(copy=True)
@@ -632,7 +871,8 @@ def read_mne(path: str | Path, **kwargs: Any) -> AnalysisBundle:
         )
 
     raise IngestionValidationError(
-        f"{p}: unsupported MNE file {p.name!r}. Supported MNE formats: '*-ave.fif', '*-epo.fif', '*-tfr.h5'."
+        f"{p}: unsupported MNE file {p.name!r}. Supported MNE formats: "
+        "'*-ave.fif', '*-epo.fif', '*-tfr.h5', '*-psd.h5', '*.vhdr', '*.edf', '*.bdf', '*.stc'."
     )
 
 
@@ -826,6 +1066,8 @@ def load_analysis(
         return read_eeglab(p, fdt_path=fdt_path, **kwargs)
     if resolved_sw == "besa":
         return read_besa(p, coords_path=coords_path, **kwargs)
+    if resolved_sw == "bids":
+        return read_bids_eeg(p, **kwargs)
     if resolved_sw == "mne":
         return read_mne(p, **kwargs)
     if resolved_sw == "tabular":
@@ -833,7 +1075,7 @@ def load_analysis(
 
     raise IngestionValidationError(
         f"{p}: unsupported or unrecognized software {resolved_sw!r}. "
-        "Supported universal readers: 'cartool', 'fieldtrip', 'eeglab', 'besa', 'mne', 'tabular'."
+        "Supported universal readers: 'bids', 'cartool', 'fieldtrip', 'eeglab', 'besa', 'mne', 'tabular'."
     )
 
 
@@ -993,6 +1235,15 @@ def plot_loaded(
                 bp.topo.plot(evoked, time=t_kw, **kwargs) if "times" not in kwargs else bp.topo.plot(evoked, **kwargs)
             )
             return _apply_ppt_sizing(disp, ppt)
+        data_arr = np.asarray(payload["data"])
+        ch_names = payload.get("ch_names") or []
+        if (
+            chosen == "waveform"
+            and "labels" not in kwargs
+            and data_arr.ndim == 2
+            and len(ch_names) == data_arr.shape[0]
+        ):
+            kwargs["labels"] = list(ch_names)
         disp = bp.erp.plot(
             payload["data"],
             kind=chosen,
@@ -1011,6 +1262,15 @@ def plot_loaded(
             mat = bundle.data[:, ch_idx, :]
             disp = bp.erp.plot(mat, kind="image", times=payload["times"], unit=payload["unit"], **kwargs)
             return _apply_ppt_sizing(disp, ppt)
+        data_arr = np.asarray(payload["data"])
+        ch_names = payload.get("ch_names") or []
+        if (
+            chosen == "waveform"
+            and "labels" not in kwargs
+            and data_arr.ndim == 2
+            and len(ch_names) == data_arr.shape[0]
+        ):
+            kwargs["labels"] = list(ch_names)
         disp = bp.erp.plot(
             payload["data"],
             kind=chosen,

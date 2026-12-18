@@ -14,10 +14,8 @@ Polymorphic entrypoint & shared verbs
    :align: center
 
 .. autofunction:: brainplot.plot
-.. autofunction:: brainplot.explore
-.. autofunction:: brainplot.find_windows
+.. autofunction:: brainplot.load
 .. autofunction:: brainplot.inspect
-.. autofunction:: brainplot.compose
 .. autofunction:: brainplot.mosaic.mosaic
 
 Display handle, styling & export
@@ -30,10 +28,13 @@ Display handle, styling & export
 .. autoclass:: brainplot.Display
    :members: ax, add_window, caption, qa, save, close
 
+.. autoclass:: brainplot.Style
 .. autoclass:: brainplot.BrainPlotError
 
 .. autofunction:: brainplot.theme
 .. autofunction:: brainplot.house_context
+.. autofunction:: brainplot.ppt_context
+.. autofunction:: brainplot.active_style_context
 .. autofunction:: brainplot.set_style
 .. autofunction:: brainplot.panel_label
 .. autodata:: brainplot.SELECTABLE_STYLE_PRESETS
@@ -44,8 +45,8 @@ Display handle, styling & export
 Domain namespaces
 -----------------
 
-``bp.erp`` — ERP waveforms & single-trial images
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``bp.erp`` — ERP waveforms, joint butterfly+topomaps & single-trial images
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. image:: gallery/images/sphx_glr_plot_01_erp_waveform_001.png
    :width: 89mm
@@ -53,10 +54,8 @@ Domain namespaces
 
 .. autofunction:: brainplot.erp.plot
 .. autofunction:: brainplot.erp.waveform
+.. autofunction:: brainplot.erp.joint
 .. autofunction:: brainplot.erp.image
-.. autofunction:: brainplot.erp.explore
-.. autofunction:: brainplot.erp.find_windows
-.. autofunction:: brainplot.erp.inspect
 
 ``bp.topo`` — Scalp topographies & uncertainty encodings
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -85,7 +84,6 @@ Domain namespaces
 .. autofunction:: brainplot.tfr.power
 .. autofunction:: brainplot.tfr.itc
 .. autofunction:: brainplot.tfr.psd
-.. autofunction:: brainplot.tfr.cluster
 
 ``bp.microstate`` — GFP, butterfly, templates & state sequences
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -101,7 +99,6 @@ Domain namespaces
 .. autofunction:: brainplot.microstate.plot
 .. autofunction:: brainplot.microstate.segment
 .. autofunction:: brainplot.microstate.state_colour
-.. autofunction:: brainplot.microstate.inspect
 .. autofunction:: brainplot.microstate.align_templates
 .. autofunction:: brainplot.microstate.backfit
 .. autofunction:: brainplot.microstate.compare_approaches
@@ -130,7 +127,6 @@ Domain namespaces
 
 .. autofunction:: brainplot.stats.plot
 .. autofunction:: brainplot.stats.cluster
-.. autofunction:: brainplot.stats.find_windows
 
 ``bp.source`` — Source-space time-courses, cortical & neuro maps
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

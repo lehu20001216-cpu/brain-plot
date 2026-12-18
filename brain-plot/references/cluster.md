@@ -1,4 +1,4 @@
-# Cluster-permutation result figures (`brainplot cluster`)
+# Cluster-permutation result figures (`bp.stats.plot(..., kind='cluster')`)
 
 Read after `SKILL.md` when the request is a figure of saved cluster-permutation results. Two layouts (`layout`):
 `"columns"` (default, the house style) draws ONE figure for all tests (the user's reference, 2026-10-11) — one column
@@ -20,7 +20,7 @@ difference. Developer reference: `docs/rules.md`.
 
 | Command | Use |
 |---|---|
-| `brainplot cluster <spec.json>` | Read a saved cluster run and draw one figure per test. |
+| `bp.stats.plot(data, kind='cluster', ...)` | Read a saved cluster run and draw one figure per test. |
 
 ## BESA Statistics input
 

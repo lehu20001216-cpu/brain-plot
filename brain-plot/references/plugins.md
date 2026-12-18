@@ -8,14 +8,14 @@ Read after `SKILL.md` when inspecting registered plugins, authoring a custom dom
 
 | Module Key | Tier / Status | Implementation | CLI Subcommand |
 |---|---|---|---|
-| `behavior` | `plugin-tier` (`frozen-extension`) | `brainplot.behavior` | `brainplot behavior` |
-| `grammar` | `plugin-tier` (`frozen-extension`) | `brainplot._spec.grammar` | `brainplot grammar` |
-| `neuro_map` | `plugin-tier` (`frozen-extension`) | `brainplot._spec.neuro_map` | `brainplot neuro-map` |
-| `decoding` | `plugin-tier` (`frozen-extension`) | `brainplot.decoding` | `brainplot mvpa` |
-| `source` | `plugin-tier` (`frozen-extension`) | `brainplot.source` | `brainplot source` |
-| `sequence` | `plugin-tier` (`frozen-extension`) | `brainplot._spec.sequence` | `brainplot sequence` |
-| `topo_uncertainty` | `plugin-tier` (`frozen-extension`) | `brainplot._spec.topo_uncertainty` | `brainplot erp` |
-| `besa` | `plugin-tier` (`frozen-extension`) | `brainplot._readers.besa_run` | `brainplot cluster` |
+| `behavior` | `plugin-tier` (`frozen-extension`) | `brainplot.behavior` | `bp.behavior.plot(...)` |
+| `grammar` | `plugin-tier` (`frozen-extension`) | `brainplot._spec.grammar` | `bp.behavior.plot(..., kind='grammar')` |
+| `neuro_map` | `plugin-tier` (`frozen-extension`) | `brainplot._spec.neuro_map` | `bp.source.plot(..., kind='neuro_map')` |
+| `decoding` | `plugin-tier` (`frozen-extension`) | `brainplot.decoding` | `bp.decoding.plot(...)` |
+| `source` | `plugin-tier` (`frozen-extension`) | `brainplot.source` | `bp.source.plot(...)` |
+| `sequence` | `plugin-tier` (`frozen-extension`) | `brainplot._spec.sequence` | `bp.microstate.plot(..., kind='ribbon')` |
+| `topo_uncertainty` | `plugin-tier` (`frozen-extension`) | `brainplot._spec.topo_uncertainty` | `bp.topo.plot(..., kind='uncertainty')` |
+| `besa` | `plugin-tier` (`frozen-extension`) | `brainplot._readers.besa_run` | `bp.stats.plot(..., kind='cluster')` |
 
 Inspect programmatically via `brainplot.plugins.get_module_tier(name)` and `brainplot.plugins.list_plugin_tier_modules()`.
 
