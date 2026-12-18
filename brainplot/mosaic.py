@@ -217,16 +217,41 @@ class Mosaic:
                     fontweight="bold",
                 )
             else:
-                slot.text(
-                    0.01,
-                    0.99,
-                    text,
-                    ha="left",
-                    va="top",
-                    color=active.ink,
-                    fontproperties=fp,
-                    fontweight="bold",
-                )
+                child_axes = [a for a in getattr(slot, "axes", ()) if a.get_visible()]
+                if child_axes:
+                    # Anchor panel label to the top-left child data axis (Prototype B2a)
+                    data_axes = [
+                        a
+                        for a in child_axes
+                        if not getattr(a, "_colorbar", None) and (a.get_label() or "") != "<colorbar>"
+                    ]
+                    candidates = data_axes or child_axes
+                    top_left = min(
+                        candidates,
+                        key=lambda a: (-round(float(a.get_position().y1), 4), round(float(a.get_position().x0), 4)),
+                    )
+                    top_left.text(
+                        x,
+                        y,
+                        text,
+                        transform=top_left.transAxes,
+                        ha="left",
+                        va="bottom",
+                        color=active.ink,
+                        fontproperties=fp,
+                        fontweight="bold",
+                    )
+                else:
+                    slot.text(
+                        0.01,
+                        0.99,
+                        text,
+                        ha="left",
+                        va="top",
+                        color=active.ink,
+                        fontproperties=fp,
+                        fontweight="bold",
+                    )
         return self
 
     def to_display(
@@ -317,13 +342,25 @@ def mosaic(
         w_mm = min(183.0, max(89.0, 78.0 * ncols))
         h_mm = min(220.0, max(60.0, 56.0 * nrows))
         figsize = (w_mm * MM, h_mm * MM)
-    bg = active.facecolor if facecolor is None else facecolor
+    if facecolor is not None:
+        bg = facecolor
+    elif active.ppt_theme == "dark" and active.ppt_transparent:
+        bg = "none"
+    else:
+        bg = active.facecolor
 
     fig_kw = dict(kwargs)
     if layout_engine is not None and "layout" not in fig_kw:
         fig_kw["layout"] = layout_engine
     fig = Figure(figsize=figsize, dpi=dpi, facecolor=bg, **fig_kw)
     FigureCanvasAgg(fig)
+    if active.mode != "house":
+        fig._brainplot_qa_mode = active.mode
+    if active.ppt_theme == "dark":
+        fig._brainplot_ppt_dark_slide = True
+        if active.ppt_transparent:
+            fig.patch.set_facecolor("none")
+            fig.patch.set_alpha(0.0)
 
     gs_kw: dict[str, Any] = {}
     if width_ratios is not None:
@@ -353,9 +390,23 @@ def mosaic(
     for key, (r_slice, c_slice) in spans.items():
         if key in subfig_set:
             sf = fig.add_subfigure(gs[r_slice, c_slice], facecolor=bg)
+            if active.mode != "house":
+                sf._brainplot_qa_mode = active.mode
+            if active.ppt_theme == "dark":
+                sf._brainplot_ppt_dark_slide = True
+                if active.ppt_transparent:
+                    sf.patch.set_facecolor("none")
+                    sf.patch.set_alpha(0.0)
             slots[key] = sf
         else:
-            slots[key] = fig.add_subplot(gs[r_slice, c_slice])
+            ax_slot = fig.add_subplot(gs[r_slice, c_slice])
+            if active.ppt_theme == "dark":
+                if active.ppt_transparent:
+                    ax_slot.patch.set_facecolor("none")
+                    ax_slot.patch.set_alpha(0.0)
+                else:
+                    ax_slot.set_facecolor(active.axes_facecolor)
+            slots[key] = ax_slot
 
     return Mosaic(fig, slots, layout=grid, style=active)
 

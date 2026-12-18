@@ -431,22 +431,35 @@ def plot_erp_waveform(
     data_mod = (type(data).__module__ or "").split(".", 1)[0]
     is_mapping = isinstance(data, Mapping)
     is_mne_obj = False
+    is_mne_mapping = False
     mne = None
-    if is_mapping or data_mod == "mne":
+
+    def _is_mne_evoked_like(obj):
+        mod = (type(obj).__module__ or "").split(".", 1)[0]
+        return mod == "mne"
+
+    if is_mapping:
+        vals = list(data.values())
+        if vals:
+            first_v = vals[0]
+            if _is_mne_evoked_like(first_v) or (
+                isinstance(first_v, list) and first_v and _is_mne_evoked_like(first_v[0])
+            ):
+                is_mne_mapping = True
+
+    if is_mne_mapping or data_mod == "mne":
         import mne as _mne
 
         mne = _mne
         is_mne_obj = isinstance(data, (mne.Evoked, mne.BaseEpochs))
 
-    if is_mapping or is_mne_obj:
+    if is_mne_mapping or is_mne_obj:
         if times is not None or info is not None:
-            raise ValueError("MNE data supply times and info; do not override the time grid (times 单位为秒).")
+            raise ValueError("MNE data supply times and info; do not override the time grid.")
         if unit not in (None, "V"):
-            raise ValueError(
-                "MNE EEG data already use volts; omit unit or use 'V'; times 单位为秒 (times are in seconds)."
-            )
+            raise ValueError("MNE EEG data already use volts; omit unit or use 'V'.")
         scale = scale_eeg("V")
-        if is_mapping:
+        if is_mne_mapping:
             ts, roi_names, y, default_labels, limits = _evoked_groups(data, mne, picks, reduce, band)
         else:
             if isinstance(data, mne.BaseEpochs):
@@ -457,6 +470,71 @@ def plot_erp_waveform(
                 picks = data.ch_names
             ts, roi_names, curve = _evoked_trace(data, picks, reduce)
             y = curve[np.newaxis, :]
+    elif is_mapping:
+        if not data:
+            raise ValueError("Condition mapping must not be empty.")
+        if times is None:
+            raise ValueError("Array input needs a sample grid in seconds (pass times=...).")
+        if unit is None:
+            raise ValueError("Array input needs an explicit EEG unit such as 'V' or 'uV'.")
+        if isinstance(band, str) and band not in ("se", "ci95"):
+            raise ValueError("String band must be 'se' or 'ci95'.")
+        scale = scale_eeg(unit)
+        ts = seconds(times)
+        n_times = ts.size
+        cond_names: list[str] = []
+        cond_curves: list[np.ndarray] = []
+        cond_limits: list[tuple[np.ndarray, np.ndarray] | None] = []
+        for cond_name, val in data.items():
+            if not isinstance(cond_name, str) or not cond_name.strip():
+                raise ValueError("Condition keys must be non-empty strings.")
+            if np.iscomplexobj(val):
+                raise ValueError("ERP waveform amplitudes must be real.")
+            arr = np.asarray(val, dtype=float)
+            if arr.ndim == 1:
+                if arr.size != n_times:
+                    raise ValueError(
+                        f"Condition {cond_name!r} length ({arr.size}) must match times length ({n_times})."
+                    )
+                if isinstance(band, str):
+                    raise ValueError(
+                        f"Condition {cond_name!r} needs a 2-D (n_observations, n_times) array for band={band!r}."
+                    )
+                cond_curves.append(arr * scale)
+                cond_limits.append(None)
+            elif arr.ndim == 2:
+                if arr.shape[1] != n_times:
+                    raise ValueError(
+                        f"Condition {cond_name!r} time axis ({arr.shape[1]}) must match times length ({n_times})."
+                    )
+                if info is not None:
+                    idx, ch_names = _array_channels(info, arr.shape[0], picks)
+                    arr = arr[idx]
+                    if roi_names is None:
+                        roi_names = ch_names
+                arr_s = arr * scale
+                mean = arr_s.mean(axis=0)
+                cond_curves.append(mean)
+                if isinstance(band, str):
+                    n_obs = arr_s.shape[0]
+                    if n_obs < 2:
+                        raise ValueError(f"Condition {cond_name!r} needs at least two observations for band={band!r}.")
+                    se = arr_s.std(axis=0, ddof=1) / np.sqrt(n_obs)
+                    if band == "ci95":
+                        from scipy.stats import t as student_t
+
+                        se = se * student_t.ppf(0.975, df=n_obs - 1)
+                    cond_limits.append((mean - se, mean + se))
+                else:
+                    cond_limits.append(None)
+            else:
+                raise ValueError(
+                    f"Condition {cond_name!r} must be 1-D (n_times,) or 2-D (n_obs, n_times); got shape {arr.shape}."
+                )
+            cond_names.append(cond_name)
+        y = np.asarray(cond_curves, dtype=float)
+        default_labels = cond_names
+        limits = cond_limits if isinstance(band, str) else None
     else:
         if np.iscomplexobj(data):
             raise ValueError("ERP waveform amplitudes must be real.")
@@ -466,12 +544,10 @@ def plot_erp_waveform(
         if raw.ndim != 2 or not raw.shape[0]:
             raise ValueError("Array data must be shaped (n_times,) or (n_series, n_times).")
         if times is None:
-            raise ValueError("Array input needs a sample grid in seconds (times 单位为秒).")
+            raise ValueError("Array input needs a sample grid in seconds (pass times=...).")
         ts = seconds(times, size=raw.shape[-1])
         if unit is None:
-            raise ValueError(
-                "Array input needs an explicit EEG unit such as 'V' or 'uV'; times 单位为秒 (times are in seconds)."
-            )
+            raise ValueError("Array input needs an explicit EEG unit such as 'V' or 'uV'.")
         scale = scale_eeg(unit)
         idx, default_labels = _array_channels(info, raw.shape[0], picks)
         y = raw[idx] * scale

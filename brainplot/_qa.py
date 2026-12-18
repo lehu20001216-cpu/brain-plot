@@ -12,7 +12,7 @@ import matplotlib.contour as mcontour
 import matplotlib.transforms as mtransforms
 import numpy as np
 
-from brainplot._preset_style import audit_palette, contrast_ratio, get_preset, MM
+from brainplot._style import audit_palette, contrast_ratio, get_preset, MM
 
 #: Tier-1 hard structural & truthfulness checks — ALWAYS ``severity="FAIL"`` in BOTH house and fidelity modes.
 TIER1_HARD_CHECKS: frozenset[str] = frozenset(

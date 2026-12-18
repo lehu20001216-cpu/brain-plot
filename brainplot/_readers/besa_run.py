@@ -15,13 +15,21 @@ import argparse
 import csv
 import json
 import re
+import sys
 from pathlib import Path
 
 import mne
 import numpy as np
 from scipy import stats
 
-import brainplot._spec.erp as ep
+
+class _DieHelper:
+    @staticmethod
+    def die(msg: str) -> None:
+        sys.exit(f"ERROR: {msg}")
+
+
+ep = _DieHelper()
 
 M_TO_MM = 1000.0
 SPHERE_RADIUS_M = 0.095  # channels.elp positions scaled to the 9.5 cm head of the MNE head frame

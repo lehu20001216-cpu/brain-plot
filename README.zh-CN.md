@@ -1,8 +1,8 @@
 # brain-plot
 
-> **v4.0.0 统一出版级 House Style：** 底层 `brainplot` 图元与 spec 渲染器现已统一为期刊 L 形轴、内嵌与 Arial 同字宽的 `Arimo` 字体回退、半透明时间窗及重排后的微状态取色顺序。如需逐像素复现 v3.1.0 外观，请传 `style="legacy"`（可通过 `Style.legacy` 检查，或使用局部作用域 `bp.house_context("legacy")`）。查看 [前后对比清单](docs/house-style-v4/CHANGES.md) · [9 种新图与优化记录](docs/visual-upgrade-20261203.md)。
+> **v5.0.0 单轨极简 Python 核心：** 收敛为纯进程内 Python API（`bp.plot`、`bp.erp.joint`、`bp.mosaic`、`bp.load`、`bp.inspect`、`bp.theme`、`bp.ppt_context`），零导入副作用，原生支持 MNE 多格式（`.vhdr`/`.edf`/`.bdf`/`.stc`/`*-psd.h5`）与零额外依赖的 BIDS-EEG 目录读取，并提供 4 命令轻量化检查 CLI（`version`、`check-env`、`list-types`、`inspect`）。如需复现 v3.1.0 外观，请传 `style="legacy"` 或使用 `bp.house_context("legacy")`。
 
-从 Cartool、FieldTrip、EEGLAB、BESA、MNE 与标准表格绘制可直接投稿的 **ERP**、**EEG 微状态**、**时频**、**cluster permutation 结果**与**源定位**图，现已收敛为统一的 `brainplot` Python 包、命令行工具与可选智能体技能。
+从 BIDS-EEG、MNE、Cartool、FieldTrip、EEGLAB、BESA 与标准表格绘制可直接投稿的 **ERP（含 `bp.erp.joint` 蝴蝶图+峰值地形图联合面板）**、**EEG 微状态**、**时频**、**cluster permutation 结果**与**源定位**图。
 
 [English](README.md) · [EEG 绘图指南](docs/README.md) · [PDF 手册](docs/brain-plot-eeg-guide.pdf)
 

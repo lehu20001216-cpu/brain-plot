@@ -1,4 +1,4 @@
-# Spec format (`brainplot erp` v1)
+# Spec format (`bp.erp.plot(...)` v1)
 
 A JSON object. Unknown keys stop the script (an old spec with `out` stops too: delete the key). Examples:
 `examples/specs/` (synthetic data: `python examples/make_demo_data.py`). Relative `data` and `templates` paths are taken from the spec file's folder. Keep specs in `brain_plot_<data folder name>/specs/`.
@@ -53,9 +53,9 @@ Outputs go to `brain_plot_<data folder name>/` next to the data folder (rules O1
 
 ## Not supported in v1 (stop, don't approximate)
 
-Lateralised components (N2pc, LRP), CSD, response-locked data with no 0 in range, more than 7 overlaid lines. (Time–frequency is supported via `brainplot tfr`, PSD via `brainplot psd`, and MVPA decoding via `brainplot mvpa`.)
+Lateralised components (N2pc, LRP), CSD, response-locked data with no 0 in range, more than 7 overlaid lines. (Time–frequency is supported via `bp.tfr.plot(...)`, PSD via `bp.tfr.plot(..., kind='psd')`, and MVPA decoding via `bp.decoding.plot(...)`.)
 
-## Time–frequency spec (`brainplot tfr <spec.json>`)
+## Time–frequency spec (`bp.tfr.plot(...)`)
 
 Required: `data` (folder of `*-epo.fif` files), `conditions` (`{key: label}`), `channels` (ROI list, e.g. `["Fz", "Cz"]`), `measure` (`"power"` or `"itc"`).
 
@@ -85,7 +85,7 @@ Required: `data` (folder of `*-epo.fif` files), `conditions` (`{key: label}`), `
 Outputs go to `TFR/` under the output root: `TFR-<measure>_<channels>_<group>[_<windows>]_vNN.png/.svg`, `_run.json`, `_caption.md`.
 
 
-## Cluster spec (`brainplot cluster <spec.json>`)
+## Cluster spec (`bp.stats.plot(..., kind='cluster')`)
 
 Reads a saved MNE spatio-temporal cluster run: a folder with `time_axis.csv`, `channel_order.csv`, `run_metadata.json`,
 `input_manifest.csv` and one sub-folder per test, each with `observed_statistic.npy`, `significant_cluster_union_mask.npy`,
@@ -115,7 +115,7 @@ Required: `data` (the run folder), `tests` (non-empty list of test folder names,
 
 Outputs go to `cluster/` under the output root: with `layout: "columns"` (default) one figure, `cluster_<color>-<display>_columns_t<NN>[-t<NN>…]_topo-<bins<step>ms|clusters>[_lock-<event>]_vNN.png/.svg`, whose `_run.json` holds every test's record; with `layout: "waves"` one figure per drawable test (plus `_partN` when a test has more than 6 clusters), `cluster_waves_t<NN>[_partN][_lock-<event>]_vNN.png/.svg` (`NN` = the test's leading number).
 
-## Source reconstruction spec (`brainplot source <spec.json>`)
+## Source reconstruction spec (`bp.source.plot(...)`)
 
 Required: `data` (folder of `*-epo.fif` files), `conditions` (`{key: label}`).
 
@@ -142,7 +142,7 @@ Required: `data` (folder of `*-epo.fif` files), `conditions` (`{key: label}`).
 Outputs go to `source/` under the output root: `source-<figure>_<method>[_<windows>]_vNN.png/.svg`, `_run.json`.
 
 
-## Microstate spec (`brainplot microstate <spec.json>`)
+## Microstate spec (`bp.microstate.plot(...)`)
 
 Required: `data` (any loader layout, including `<condition>/<group>/<subject>*-ave.fif`), `conditions`, `templates`
 (path; `{k}` is replaced, e.g. `…/centers_k{k:02d}.npz`), `k` (integer for `figure: "states"`, list for `"by-K"`).
@@ -163,7 +163,7 @@ Required: `data` (any loader layout, including `<condition>/<group>/<subject>*-a
 | `identity_threshold` | 0.9 | by-K: signed r at which two templates count as the same map. |
 | `groups`, `exclude`, `flat_channels`, `width_mm`/`height_mm` (180 × default by layout, rule MS10: 1 row 62 with maps / 80 without; 2 rows 110 / 140, with both panel types 70 / 90; grid 100), `cmap`, `reference`, `time_locked_to` | | As above; the last two only feed the caption facts. |
 
-## Explore spec (`brainplot erp explore <spec.json>`)
+## Explore spec (`bp.erp.joint(...)`)
 
 Overview figures for choosing components and windows — not paper figures, no window bands, no interview needed.
 Required: `data`, `conditions`. Also accepted from above: `groups`, `group_by`, `exclude`, `query`, `colors`,
@@ -180,7 +180,7 @@ Outputs per group: `ERP/ERP-grid-<rows>x<cols>_conditions_<group>_vNN` (all cond
 y-range, legend centred under the grid) and `topo/topo-table_<components>_<group>_vNN` (rows = conditions +
 differences, columns = components), `.png/.svg`.
 
-## Universal Figure Contract v2.0 (`brainplot <inspect|validate|plot> <spec.json>`)
+## Universal Figure Contract v2.0 (`brainplot inspect <path>` / `bp.plot(...)`)
 
 Composes heterogeneous panels into a single publication figure with shared `IdentityRegistry` colours/scales and structured `brain_qa` auto-repair:
 

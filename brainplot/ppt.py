@@ -385,19 +385,26 @@ def ppt_context(
     ncols: int = 1,
     density: str = "normal",
     transparent: bool = True,
-    dark_slide: bool = False,
+    dark: bool | None = None,
+    dark_slide: bool | None = None,
     pad_inches: float = 0.04,
     style: str | Style | None = None,
     palette: str | tuple[str, ...] | list[str] | None = None,
 ):
-    """Context manager for free-aspect PPT rendering inheriting the active brain-plot style.
+    """Context manager for free-aspect PPT rendering backed by ``_style.ppt_context`` and ``mpl.rc_context``.
 
-    Temporarily applies Strategy B typography/stroke scaling, transparent canvas
-    defaults, and optional ``dark_slide=True`` light ink without mutating global
-    ``matplotlib.rcParams`` permanently.
+    Accepts both ``dark=`` and ``dark_slide=`` (matching ``brainplot.ppt_context``),
+    updates the thread-safe ``ContextVar`` style stack, and strictly restores both
+    ``ContextVar`` and ``matplotlib.rcParams`` on exit or exception.
     """
     import matplotlib as mpl
     from cycler import cycler
+
+    from ._style import ppt_context as _style_ppt_context
+
+    if dark is not None and dark_slide is not None and bool(dark) != bool(dark_slide):
+        raise ValueError("Conflicting values for dark and dark_slide")
+    is_dark = bool(dark) if dark is not None else bool(dark_slide)
 
     register_bundled_fonts()
     layout = compute_ppt_layout(
@@ -410,45 +417,50 @@ def ppt_context(
         ncols=ncols,
         density=density,
         transparent=transparent,
-        dark_slide=dark_slide,
+        dark_slide=is_dark,
         pad_inches=pad_inches,
     )
-    primary_ink, _, _, active = resolve_ppt_ink(dark_slide=dark_slide, style=style, palette=palette)
-    spine_color = DARK_SLIDE_SPINE if dark_slide else primary_ink
+    primary_ink, _, _, active = resolve_ppt_ink(dark_slide=is_dark, style=style, palette=palette)
+    spine_color = DARK_SLIDE_SPINE if is_dark else primary_ink
 
-    old_rc = mpl.rcParams.copy()
-    try:
-        mpl.rcParams.update(HOUSE_STYLE)
-        mpl.rcParams["figure.figsize"] = list(layout.figsize)
-        mpl.rcParams["font.size"] = layout.label_pt
-        mpl.rcParams["axes.titlesize"] = layout.title_pt
-        mpl.rcParams["axes.labelsize"] = layout.label_pt
-        mpl.rcParams["xtick.labelsize"] = layout.tick_pt
-        mpl.rcParams["ytick.labelsize"] = layout.tick_pt
-        mpl.rcParams["legend.fontsize"] = layout.legend_pt
-        mpl.rcParams["lines.linewidth"] = layout.linewidth
-        mpl.rcParams["lines.markersize"] = layout.marker_size
-        mpl.rcParams["axes.linewidth"] = layout.axes_linewidth
-        mpl.rcParams["xtick.major.width"] = layout.axes_linewidth
-        mpl.rcParams["ytick.major.width"] = layout.axes_linewidth
-        mpl.rcParams["xtick.major.size"] = layout.tick_length
-        mpl.rcParams["ytick.major.size"] = layout.tick_length
-        mpl.rcParams["axes.edgecolor"] = spine_color
-        mpl.rcParams["axes.labelcolor"] = primary_ink
-        mpl.rcParams["axes.titlecolor"] = primary_ink
-        mpl.rcParams["xtick.color"] = primary_ink
-        mpl.rcParams["ytick.color"] = primary_ink
-        mpl.rcParams["text.color"] = primary_ink
-        mpl.rcParams["axes.prop_cycle"] = cycler(color=list(active.colors))
-        if transparent:
-            mpl.rcParams["figure.facecolor"] = "none"
-            mpl.rcParams["axes.facecolor"] = "none"
-            mpl.rcParams["savefig.facecolor"] = "none"
-            mpl.rcParams["savefig.transparent"] = True
-        yield layout
-    finally:
-        mpl.rcParams.clear()
-        mpl.rcParams.update(old_rc)
+    layout_rc: dict[str, Any] = {
+        **HOUSE_STYLE,
+        "figure.figsize": list(layout.figsize),
+        "font.size": layout.label_pt,
+        "axes.titlesize": layout.title_pt,
+        "axes.labelsize": layout.label_pt,
+        "xtick.labelsize": layout.tick_pt,
+        "ytick.labelsize": layout.tick_pt,
+        "legend.fontsize": layout.legend_pt,
+        "lines.linewidth": layout.linewidth,
+        "lines.markersize": layout.marker_size,
+        "axes.linewidth": layout.axes_linewidth,
+        "xtick.major.width": layout.axes_linewidth,
+        "ytick.major.width": layout.axes_linewidth,
+        "xtick.major.size": layout.tick_length,
+        "ytick.major.size": layout.tick_length,
+        "axes.edgecolor": spine_color,
+        "axes.labelcolor": primary_ink,
+        "axes.titlecolor": primary_ink,
+        "xtick.color": primary_ink,
+        "ytick.color": primary_ink,
+        "text.color": primary_ink,
+        "axes.prop_cycle": cycler(color=list(active.colors)),
+    }
+    if transparent:
+        layout_rc["figure.facecolor"] = "none"
+        layout_rc["axes.facecolor"] = "none"
+        layout_rc["savefig.facecolor"] = "none"
+        layout_rc["savefig.transparent"] = True
+
+    with _style_ppt_context(
+        dark=is_dark,
+        transparent=transparent,
+        style=style,
+        palette=palette,
+    ):
+        with mpl.rc_context(layout_rc):
+            yield layout
 
 
 def save_ppt_figure(

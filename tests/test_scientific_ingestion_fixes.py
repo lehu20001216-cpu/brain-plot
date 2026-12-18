@@ -287,7 +287,6 @@ def test_nan_backfit_gfp_render_microstate_unassigned_and_share_row(monkeypatch:
         unit="uV",
         templates=templates,
         sfreq=sfreq,
-        show=False,
     )
     try:
         ax_ms = disp.ax

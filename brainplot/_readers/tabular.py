@@ -255,10 +255,17 @@ def inspect_path(target: str | Path) -> dict:
                         }
             df = load_stats_table(p, nrows=200)
             cols = list(df.columns)
-            low = {str(c).lower() for c in cols}
-            if {"time_ms", "value"} & low and ({"channel", "roi"} & low or "condition" in low):
+            low = {str(c).strip().lower() for c in cols}
+            time_cols = {"time_ms", "time_s", "time", "latency_ms", "latency"}
+            has_time_col = bool(time_cols & low)
+            numeric_non_time = [
+                c for c in cols if str(c).strip().lower() not in time_cols and pd.api.types.is_numeric_dtype(df[c])
+            ]
+            if ({"time_ms", "value"} & low and ({"channel", "roi"} & low or "condition" in low)) or (
+                has_time_col and len(numeric_non_time) >= 1 and not ({"subject_id", "participant_id"} & low)
+            ):
                 kind = "erp_table"
-                mods = ["brainplot.erp", "brainplot.compose (erp)", "brainplot.behavior"]
+                mods = ["brainplot.erp", "brainplot.topo", "brainplot.behavior"]
             elif ({"subject_id", "participant_id"} & low) and (
                 {"rt", "rt_ms", "acc", "accuracy", "trial", "score"} & low
             ):

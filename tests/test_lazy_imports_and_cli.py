@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -96,136 +94,52 @@ def test_deferred_heavy_imports_in_compute_plugins_and_display() -> None:
         assert forbidden not in display_loaded and not any(m.startswith(forbidden + ".") for m in display_loaded)
 
 
-def test_lazy_public_api_preserves_exports_dir_and_callable_namespaces() -> None:
+def test_lazy_public_api_preserves_exports_dir_and_clean_namespaces() -> None:
     code = (
-        "import json, warnings\n"
+        "import json, types\n"
         "import brainplot as bp\n"
-        "from brainplot import AnalysisBundle, Display, erp, load\n"
-        "from brainplot._namespace import CallableNamespaceModule\n"
+        "from brainplot import AnalysisBundle, Display, erp, load, mosaic\n"
         "missing = [name for name in bp.__all__ if name not in dir(bp)]\n"
-        "with warnings.catch_warnings(record=True) as caught:\n"
-        "    warnings.simplefilter('always', DeprecationWarning)\n"
-        "    legacy_fn = bp.erp_explore\n"
         "print(json.dumps({\n"
         "    'missing': missing,\n"
-        "    'erp_callable_ns': isinstance(erp, CallableNamespaceModule),\n"
+        "    'version': bp.__version__,\n"
+        "    'erp_is_module': isinstance(erp, types.ModuleType),\n"
+        "    'erp_not_callable': not callable(erp),\n"
+        "    'mosaic_callable': callable(mosaic),\n"
         "    'display_is_type': isinstance(Display, type),\n"
         "    'bundle_is_type': isinstance(AnalysisBundle, type),\n"
         "    'load_callable': callable(load),\n"
-        "    'legacy_callable': callable(legacy_fn),\n"
-        "    'dep_count': sum(issubclass(w.category, DeprecationWarning) for w in caught),\n"
+        "    'has_legacy_erp_explore': hasattr(bp, 'erp_explore'),\n"
         "}))\n"
     )
     data = _run_python_json(code)
     assert data["missing"] == []
-    assert data["erp_callable_ns"] is True
+    assert data["version"] == "5.0.0"
+    assert data["erp_is_module"] is True
+    assert data["erp_not_callable"] is True
+    assert data["mosaic_callable"] is True
     assert data["display_is_type"] is True
     assert data["bundle_is_type"] is True
     assert data["load_callable"] is True
-    assert data["legacy_callable"] is True
-    assert data["dep_count"] >= 1
+    assert data["has_legacy_erp_explore"] is False
 
 
-def _write_sequence_spec(tmp_path: Path) -> tuple[Path, Path]:
-    csv_path = tmp_path / "states.csv"
-    csv_path.write_text(
-        "subject,trial,state,start_ms,end_ms\n"
-        "S01,T1,A,0,120\n"
-        "S01,T1,B,120,260\n"
-        "S01,T1,C,260,400\n"
-        "S02,T1,A,0,150\n"
-        "S02,T1,C,150,300\n"
-        "S02,T1,B,300,400\n",
-        encoding="utf-8",
-    )
-    out_dir = tmp_path / "out_seq"
-    spec_path = tmp_path / "seq_spec.json"
-    spec_path.write_text(
-        json.dumps(
-            {
-                "data": str(csv_path),
-                "kind": "occupancy",
-                "out_dir": str(out_dir),
-                "title": "CLI In-Process Test",
-            }
-        ),
-        encoding="utf-8",
-    )
-    return spec_path, out_dir
-
-
-def test_cli_declarative_render_runs_in_process_by_default_and_respects_isolated(tmp_path: Path) -> None:
-    import matplotlib
-
-    matplotlib.use("Agg")
-    from matplotlib.figure import Figure
-
-    import brainplot as bp
+def test_cli_four_commands_and_inspect(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     from brainplot.cli import main as cli_main
 
-    spec_path, out_dir = _write_sequence_spec(tmp_path)
-    original_savefig = Figure.savefig
+    assert cli_main(["version"]) == 0
+    assert "brainplot 5.0.0" in capsys.readouterr().out
 
-    # Default CLI execution runs in-process without calling subprocess.run.
-    with patch("subprocess.run", side_effect=AssertionError("CLI default render must not spawn subprocess")):
-        rc = cli_main(["sequence", str(spec_path)])
-    assert rc == 0
-    assert any(out_dir.rglob("*.png"))
-    assert Figure.savefig is original_savefig
-    assert callable(bp._worker)
+    assert cli_main(["check-env"]) == 0
+    env_out = capsys.readouterr().out
+    assert "python" in env_out and "OK" in env_out
 
-    # --isolated before or after subcommand routes through brainplot._worker.
-    with patch.object(bp, "_worker", return_value=[]) as mock_worker:
-        assert cli_main(["--isolated", "sequence", str(spec_path)]) == 0
-        assert mock_worker.call_count == 1
-        assert mock_worker.call_args[0][0] == "sequence"
+    assert cli_main(["list-types"]) == 0
+    types_out = capsys.readouterr().out
+    assert "bp.erp.plot" in types_out and "joint" in types_out
 
-    with patch.object(bp, "_worker", return_value=[]) as mock_worker:
-        assert cli_main(["sequence", "--isolated", str(spec_path)]) == 0
-        assert mock_worker.call_count == 1
-        assert mock_worker.call_args[0][0] == "sequence"
-
-    # Environment switch BRAINPLOT_CLI_ISOLATED=1 also forces subprocess isolation.
-    with (
-        patch.dict(os.environ, {"BRAINPLOT_CLI_ISOLATED": "1"}),
-        patch.object(bp, "_worker", return_value=[]) as mock_worker,
-    ):
-        assert cli_main(["sequence", str(spec_path)]) == 0
-        assert mock_worker.call_count == 1
-
-
-def test_in_process_worker_restores_savefig_and_normalizes_errors(tmp_path: Path) -> None:
-    import matplotlib
-
-    matplotlib.use("Agg")
-    from matplotlib.figure import Figure
-
-    import brainplot as bp
-    from brainplot.cli import _load_worker_module
-
-    worker_mod = _load_worker_module()
-    original_savefig = Figure.savefig
-
-    # Error normalization parity with _worker.py main()
-    with patch.object(worker_mod, "_do", side_effect=SystemExit("ERROR: bad input")):
-        with pytest.raises(bp.BrainPlotError, match=r"^bad input$"):
-            worker_mod.run_in_process("erp", {})
-
-    with patch.object(worker_mod, "_do", side_effect=ModuleNotFoundError("No module named 'pyvista'", name="pyvista")):
-        with pytest.raises(bp.BrainPlotError, match=r"pyvista.*brainplot\[source\]"):
-            worker_mod.run_in_process("source", {})
-
-    with patch.object(worker_mod, "_do", side_effect=ValueError("bad value")):
-        with pytest.raises(bp.BrainPlotError, match=r"^ValueError: bad value$"):
-            worker_mod.run_in_process("erp", {})
-
-    with patch.object(worker_mod, "_do", side_effect=KeyboardInterrupt):
-        with pytest.raises(KeyboardInterrupt):
-            worker_mod.run_in_process("erp", {})
-
-    # Figure.savefig must be restored even when the renderer raises inside _do.
-    bad_spec = tmp_path / "bad_seq.json"
-    bad_spec.write_text(json.dumps({"kind": "occupancy"}), encoding="utf-8")
-    with pytest.raises(bp.BrainPlotError, match="requires 'data'"):
-        worker_mod.run_in_process("sequence", bad_spec)
-    assert Figure.savefig is original_savefig
+    csv_path = tmp_path / "erp_wide.csv"
+    csv_path.write_text("time_ms,Fz,Cz,Pz\n-100,0.1,0.2,0.3\n0,0.5,0.6,0.7\n100,1.2,1.5,1.8\n", encoding="utf-8")
+    assert cli_main(["inspect", str(csv_path)]) == 0
+    insp_out = json.loads(capsys.readouterr().out)
+    assert insp_out["artifact_type"] == "waveforms"

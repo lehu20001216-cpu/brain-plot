@@ -1,11 +1,11 @@
-"""Unified data adapters, unit/shape validators, and dual-mode dispatch helpers.
+"""Unified data adapters and unit/shape validators for the v5.0 single-track API.
 
 Heavy optional dependencies (``pyvista``, ``nilearn``, ``nibabel``) are never imported here.
+All adapters operate non-destructively and never mutate caller inputs.
 """
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from typing import Any
 
@@ -13,111 +13,15 @@ import numpy as np
 
 from ._inputs import require_voltage, scale_eeg, seconds
 
-_SPEC_KEYS = frozenset(
-    {
-        "data",
-        "kind",
-        "out",
-        "out_dir",
-        "panels",
-        "components",
-        "templates",
-        "figure_name",
-        "csv",
-        "formats",
-        "conditions",
-        "figure",
-        "run",
-        "measure",
-        "xlim_ms",
-        "window_ms",
-        "layers",
-        "geom",
-        "mapping",
-    }
-)
-
-
-def _top_module(obj: Any) -> str:
-    return (type(obj).__module__ or "").split(".", 1)[0]
-
-
-def _is_scientific_object(obj: Any) -> bool:
-    """Return True if *obj* is a NumPy array, pandas DataFrame/Series, or MNE/NIfTI data object."""
-    if isinstance(obj, np.ndarray):
-        return True
-    if _top_module(obj) in {"mne", "pandas", "nibabel", "scipy"}:
-        return True
-    if hasattr(obj, "get_fdata") and hasattr(obj, "affine"):
-        return True
-    return False
-
-
-_LIST_SPEC_KEYS = frozenset(
-    {
-        "panels",
-        "components",
-        "templates",
-        "formats",
-        "conditions",
-        "xlim_ms",
-        "window_ms",
-        "layers",
-    }
-)
-
-
-def _is_scalar_sequence(val: Any) -> bool:
-    """Return True if *val* is a non-empty list/tuple of scalar (non-container) values."""
-    if not isinstance(val, (list, tuple)) or len(val) == 0:
-        return False
-    return not any(isinstance(item, (Mapping, list, tuple, set)) for item in val)
-
-
-def is_spec_input(obj: Any) -> bool:
-    """Classify whether *obj* is a declarative JSON/spec input or direct scientific Python data.
-
-    Rules
-    -----
-    - ``None``, ``str``, ``os.PathLike``, and empty containers (``{}``, ``[]``) dispatch
-      to declarative spec mode so all existing error contracts remain 100% intact.
-    - A ``Mapping`` whose values include MNE objects, NumPy arrays, pandas objects, or
-      non-empty lists of MNE objects / NumPy arrays dispatches to direct in-process mode.
-    - A ``Mapping`` whose values are all non-empty 1-D scalar sequences (e.g. a columnar
-      table dict ``{"kind": ["A", "B"], "rt_ms": [300, 400]}``) dispatches to direct mode
-      unless it contains list-valued declarative spec keys (e.g. ``"panels"``, ``"conditions"``).
-    - A ``Mapping`` containing declarative spec keys (e.g. ``"data"``, ``"kind"``,
-      ``"out"``, ``"panels"``, ``"conditions"``) with JSON-compatible values dispatches
-      to declarative spec mode.
-    - Scientific Python objects (MNE ``Evoked``/``Epochs``/``AverageTFR``/``Spectrum``/
-      ``SourceEstimate``, ``numpy.ndarray``, ``pandas.DataFrame``, non-empty numeric lists)
-      dispatch to direct in-process mode.
-    """
-    if obj is None or isinstance(obj, (str, os.PathLike)):
-        return True
-    if _is_scientific_object(obj):
-        return False
-    if isinstance(obj, Mapping):
-        if not obj:
-            return True
-        for val in obj.values():
-            if _is_scientific_object(val):
-                return False
-            if isinstance(val, (list, tuple)) and val and all(_is_scientific_object(item) for item in val):
-                return False
-        if all(_is_scalar_sequence(v) for v in obj.values()) and not any(k in _LIST_SPEC_KEYS for k in obj.keys()):
-            return False
-        if any(k in _SPEC_KEYS for k in obj.keys()):
-            return True
-        # Dict of condition/column -> non-empty sequence (e.g. {"A": [1, 2], "label": ["N2", "P3"]})
-        if all(isinstance(v, (list, tuple)) and len(v) > 0 for v in obj.values()):
-            return False
-        return True
-    if isinstance(obj, (list, tuple)):
-        if len(obj) == 0:
-            return True
-        return False
-    return False
+__all__ = [
+    "extract_epochs_matrix",
+    "extract_source_data",
+    "extract_spectrum",
+    "normalize_2d_array",
+    "normalize_dataframe",
+    "validate_times",
+    "validate_unit",
+]
 
 
 def validate_times(times: Any, *, size: int | None = None, name: str = "times") -> np.ndarray:
@@ -161,11 +65,11 @@ def normalize_dataframe(
     required_cols: tuple[str, ...] | list[str] | None = None,
     name: str = "data",
 ):
-    """Normalize a ``pandas.DataFrame`` or columnar mapping into a validated DataFrame."""
+    """Normalize a ``pandas.DataFrame`` or columnar mapping into a validated DataFrame copy."""
     import pandas as pd
 
     if isinstance(data, pd.DataFrame):
-        df = data
+        df = data.copy(deep=False)
     elif isinstance(data, Mapping):
         try:
             df = pd.DataFrame(data)

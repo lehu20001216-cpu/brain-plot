@@ -1,9 +1,9 @@
 # brain-plot
 
-> **v4.0.0 Unified House Style:** Default rendering across both `brainplot` primitives and spec pipelines uses journal L-shaped axes, bundled `Arimo` metric-compatible font fallback, translucent time windows, and reordered microstate colors. Pass `style="legacy"` (checked via `Style.legacy`, or scoped with `bp.house_context("legacy")`) to reproduce the v3.1.0 appearance. See [before/after comparisons](docs/house-style-v4/CHANGES.md) · [visual upgrade ledger](docs/visual-upgrade-20261203.md).
+> **v5.0.0 Single-Track Python Core:** Converged onto a clean in-process Python API (`bp.plot`, `bp.erp.joint`, `bp.mosaic`, `bp.load`, `bp.inspect`, `bp.theme`, `bp.ppt_context`) with zero import-time side effects, native MNE formats (`.vhdr`/`.edf`/`.bdf`/`.stc`/`*-psd.h5`), zero-dependency BIDS-EEG ingestion, and a 4-command inspection CLI (`version`, `check-env`, `list-types`, `inspect`). Pass `style="legacy"` (or `bp.house_context("legacy")`) to reproduce the v3.1.0 appearance.
 
-Paper-ready **ERP**, **EEG microstate**, **time-frequency**, **cluster-permutation result**, and **source** figures
-from Cartool, FieldTrip, EEGLAB, BESA, MNE, and tidy tables — in one converged `brainplot` Python library, unified CLI, and optional Agent Skill.
+Paper-ready **ERP** (including joint butterfly + peak topomaps via `bp.erp.joint`), **EEG microstate**, **time-frequency**, **cluster-permutation result**, and **source** figures
+from BIDS-EEG, MNE, Cartool, FieldTrip, EEGLAB, BESA, and tidy/wide tables — in one clean `brainplot` Python library, inspection CLI, and optional Agent Skill.
 
 [中文说明](README.zh-CN.md) · [EEG plotting guide](docs/README.md) · [PDF manual](docs/brain-plot-eeg-guide.pdf)
 
