@@ -125,7 +125,11 @@ def _inset_axis_ids(fig) -> set[int]:
     for ax in all_axes:
         for child in getattr(ax, "child_axes", ()):
             insets.add(id(child))
-        if getattr(ax, "_brainplot_is_inset", False):
+        if (
+            getattr(ax, "_brainplot_is_inset", False)
+            or getattr(ax, "_brainplot_topo_inset", False)
+            or getattr(ax, "_brainplot_topo_scale", False)
+        ):
             insets.add(id(ax))
         loc = ax.get_axes_locator() if hasattr(ax, "get_axes_locator") else None
         if loc is not None and "inset" in type(loc).__name__.lower():
@@ -617,6 +621,9 @@ def _inspect_axis_data_content(
 
     Returns ``(is_data_panel, total_data_artists, finite_data_artists, failure_reason)``.
     """
+    if getattr(ax, "_brainplot_topo_scale", False):
+        return False, 0, 0, None
+
     total_artists = 0
     finite_artists = 0
 
@@ -1645,7 +1652,11 @@ def evaluate_figure(
                     inline_ok = len(inline_labels) >= n_colored and all(
                         lbl in visible_text_set for lbl in inline_labels
                     )
-                    if not (own_ok or fig_shared_ok or inline_ok):
+                    spatial_key_ok = any(
+                        getattr(child, "_brainplot_spatial_inset", False) and child.get_visible()
+                        for child in getattr(ax, "child_axes", ())
+                    )
+                    if not (own_ok or fig_shared_ok or inline_ok or spatial_key_ok):
                         missing_leg_panels.append(
                             {
                                 "panel_id": _panel_id_for_axis(ax, ax_index_map),

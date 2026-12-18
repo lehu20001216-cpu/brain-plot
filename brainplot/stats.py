@@ -170,15 +170,16 @@ def plot(
                     "pass a precomputed (n_nodes, n_nodes) connectivity matrix."
                 )
             conn_kind = "matrix" if kind == "conn" else kind
-            external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=(conn_kind == "matrix"))
+            external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
             ax_out = plot_conn(data, kind=conn_kind, **kwargs)
-            if conn_kind == "matrix" and ax_out.images:
+            mappable = ax_out.images[0] if ax_out.images else getattr(ax_out, "_brainplot_conn_mappable", None)
+            if mappable is not None:
                 if external_cax is not None:
-                    cb = root_figure(ax_out).colorbar(ax_out.images[0], cax=external_cax)
-                    style_colorbar(cb, vlim=ax_out.images[0].get_clim(), label="Connectivity")
-                elif own_fig:
-                    cb = ax_out.figure.colorbar(ax_out.images[0], ax=ax_out, fraction=0.055, pad=0.04)
-                    style_colorbar(cb, vlim=ax_out.images[0].get_clim(), label="Connectivity")
+                    cb = root_figure(ax_out).colorbar(mappable, cax=external_cax)
+                    style_colorbar(cb, vlim=mappable.get_clim(), label="Connectivity")
+                elif own_fig and active.name != "legacy":
+                    cb = ax_out.figure.colorbar(mappable, ax=ax_out, fraction=0.046, pad=0.04)
+                    style_colorbar(cb, vlim=mappable.get_clim(), label="Connectivity")
             disp = Display(root_figure(ax_out), ax_out, kind="conn")
             return apply_post_plot_options(disp, post_opts, active=active)
 

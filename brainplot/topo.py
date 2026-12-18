@@ -184,7 +184,7 @@ def plot(
             resolved = "uncertainty"
         elif "times" in kwargs and kwargs["times"] is not None:
             resolved = "row"
-        elif "band_label" in kwargs:
+        elif "band_label" in kwargs or "bands" in kwargs or (hasattr(data, "freqs") and hasattr(data, "get_data")):
             resolved = "psd"
         else:
             resolved = "single"
@@ -274,26 +274,87 @@ def plot(
         if resolved == "psd":
             import numpy as np
 
+            from ._adapters import extract_spectrum
             from ._render._axes import style_colorbar
-            from ._render.spectral import plot_psd_topomap
+            from ._render.spectral import _normalize_psd_bands, plot_psd_topomap, plot_psd_topomap_row
 
             fmin = kwargs.pop("fmin", None)
             fmax = kwargs.pop("fmax", None)
-            external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
+            bands = kwargs.pop("bands", None)
+            normalize = bool(kwargs.pop("normalize", False))
+            db = bool(kwargs.pop("db", False))
+            picks = kwargs.pop("picks", None)
             band_label = kwargs.get("band_label")
+            is_spectrum = hasattr(data, "freqs") and hasattr(data, "get_data")
 
-            if hasattr(data, "freqs") and hasattr(data, "get_data") and hasattr(data, "info"):
-                info = kwargs.pop("info", data.info)
-                freqs_arr = np.asarray(data.freqs, dtype=float)
-                psd_vals = np.asarray(data.get_data(), dtype=float)
-                if psd_vals.ndim == 3:
-                    psd_vals = psd_vals.mean(axis=0)
+            if bands is not None:
+                if is_spectrum:
+                    freqs_arr, psd_vals, _sem, spec_info = extract_spectrum(data, picks=picks, average_channels=False)
+                    info = kwargs.pop("info", spec_info if spec_info is not None else second)
+                else:
+                    freqs_arr = kwargs.pop("freqs", None)
+                    info = kwargs.pop("info", second)
+                    psd_vals = np.asarray(data, dtype=float)
+                if info is None:
+                    raise ValueError("bp.topo.plot(..., kind='psd', bands=...) requires info= (mne.Info).")
+                if freqs_arr is None:
+                    raise ValueError("bp.topo.plot(..., kind='psd', bands=...) requires freqs= for array inputs.")
+                band_items = _normalize_psd_bands(bands)
+                row_title = post_opts.pop("title", None) if len(band_items) > 1 else None
+                fig, row_axes = plot_psd_topomap_row(
+                    freqs_arr,
+                    psd_vals,
+                    info,
+                    bands=band_items,
+                    normalize=normalize,
+                    db=db,
+                    **kwargs,
+                )
+                if row_title:
+                    from ._render._axes import house_font
+
+                    target_container = kwargs.get("subfig") or fig
+                    target_container.suptitle(
+                        str(row_title),
+                        fontproperties=house_font(active.title_size + 0.5, legacy=(active.name == "legacy")),
+                        color=active.ink,
+                    )
+                fig._brainplot_provenance = {
+                    "steps": [
+                        {
+                            "step": "topo_psd_multiband_integration",
+                            "status": "applied",
+                            "params": {
+                                "bands": [(n, lo, hi) for n, lo, hi in band_items],
+                                "normalize": normalize,
+                                "db": db,
+                            },
+                        }
+                    ]
+                }
+                disp = Display(fig, list(row_axes), kind="psd_topomap")
+                return apply_post_plot_options(disp, post_opts, active=active)
+
+            external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
+
+            if is_spectrum:
+                freqs_arr, psd_vals, _sem, spec_info = extract_spectrum(data, picks=picks, average_channels=False)
+                info = kwargs.pop("info", spec_info if spec_info is not None else second)
+                if info is None:
+                    raise ValueError("bp.topo.plot(..., kind='psd') requires info= (mne.Info).")
                 lo_f = float(freqs_arr[0]) if fmin is None else float(fmin)
                 hi_f = float(freqs_arr[-1]) if fmax is None else float(fmax)
                 fmask = (freqs_arr >= lo_f - 1e-12) & (freqs_arr <= hi_f + 1e-12)
                 if not np.any(fmask):
                     raise ValueError(f"No frequency bins found in [{lo_f}, {hi_f}] Hz.")
-                band_power = np.mean(psd_vals[:, fmask], axis=-1)
+                if normalize:
+                    tot = np.sum(psd_vals, axis=-1)
+                    tot = np.where(np.abs(tot) > 1e-30, tot, 1.0)
+                    band_power = np.sum(psd_vals[:, fmask], axis=-1) / tot
+                else:
+                    band_power = np.mean(psd_vals[:, fmask], axis=-1)
+                if db:
+                    band_power = 10.0 * np.log10(np.maximum(band_power, 1e-30))
                 if "band_label" not in kwargs and (fmin is not None or fmax is not None):
                     band_label = f"{lo_f:g}–{hi_f:g} Hz"
                     kwargs["band_label"] = band_label
@@ -304,7 +365,7 @@ def plot(
                         {
                             "step": "topo_psd_band_integration",
                             "status": "applied",
-                            "params": {"fmin": lo_f, "fmax": hi_f},
+                            "params": {"fmin": lo_f, "fmax": hi_f, "normalize": normalize, "db": db},
                         }
                     ]
                 }
