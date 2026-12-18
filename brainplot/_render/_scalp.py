@@ -79,28 +79,33 @@ def _compute_topo_inset_boxes(xy_norm, avail_mm, fig_w_mm, fig_h_mm, target_aspe
         bw = bh * target_aspect
 
         # Deterministic gentle repulsion pass to resolve local pairwise overlaps while preserving topology.
+        from scipy.spatial import cKDTree
+
         need_x = bw + gap_mm
         need_y = bh + gap_mm
+        inv_need = np.array([1.0 / need_x, 1.0 / need_y], dtype=float)
         for _ in range(80):
+            pairs = cKDTree(pts * inv_need).query_pairs(r=1.0, p=np.inf)
+            if not pairs:
+                break
             moved = False
-            for i in range(n_ch):
-                for j in range(i + 1, n_ch):
-                    dx = pts[j, 0] - pts[i, 0]
-                    dy = pts[j, 1] - pts[i, 1]
-                    ox = need_x - abs(dx)
-                    oy = need_y - abs(dy)
-                    if ox > 0.0 and oy > 0.0:
-                        moved = True
-                        if ox / target_aspect < oy:
-                            sgn = 1.0 if dx >= 0 else -1.0
-                            shift = 0.52 * ox * sgn
-                            pts[i, 0] -= shift
-                            pts[j, 0] += shift
-                        else:
-                            sgn = 1.0 if dy >= 0 else -1.0
-                            shift = 0.52 * oy * sgn
-                            pts[i, 1] -= shift
-                            pts[j, 1] += shift
+            for i, j in sorted(pairs):
+                dx = pts[j, 0] - pts[i, 0]
+                dy = pts[j, 1] - pts[i, 1]
+                ox = need_x - abs(dx)
+                oy = need_y - abs(dy)
+                if ox > 0.0 and oy > 0.0:
+                    moved = True
+                    if ox / target_aspect < oy:
+                        sgn = 1.0 if dx >= 0 else -1.0
+                        shift = 0.52 * ox * sgn
+                        pts[i, 0] -= shift
+                        pts[j, 0] += shift
+                    else:
+                        sgn = 1.0 if dy >= 0 else -1.0
+                        shift = 0.52 * oy * sgn
+                        pts[i, 1] -= shift
+                        pts[j, 1] += shift
             if not moved:
                 break
 
