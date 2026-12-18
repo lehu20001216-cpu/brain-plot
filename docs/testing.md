@@ -1,74 +1,61 @@
 # Testing brain-plot
 
-Run these commands from the repository root in an isolated environment. The
-plotting regressions can use synthetic inputs only. The source test uses MNE's
-public **fsaverage template** and simulates the EEG in memory; no research
-recordings are needed.
+Run these commands from the repository root in an isolated environment. All
+plotting, ingestion, CLI, and hard-gate QA tests run on synthetic data and
+checked-in fixtures; no external research recordings are needed.
 
 ```sh
-python -m pip install -e ".[eeglab,neuro,excel,source]" -r docs/requirements.txt
-python -m pip install pytest eeglabio scikit-learn pyvistaqt PySide6
+python -m pip install -e ".[eeglab,neuro,excel,dev]" eeglabio scikit-learn
 python examples/make_demo_data.py
-python -c "import mne; print(mne.datasets.fetch_fsaverage())"
 ```
 
-Set `SUBJECTS_DIR` to the **parent** of the downloaded `fsaverage` directory if
-using a custom location. The release checks run each module in its own process
-to avoid retaining large Matplotlib and VTK objects between modules. To list
-the exact commands or run the suite on a graphical workstation:
+## Full v5.0 Regression Suite
 
 ```sh
-python tests/check_suite.py --list
-python tests/check_suite.py
+MPLBACKEND=Agg python -m pytest -q
 ```
 
-The runner invokes script-style modules as scripts, pytest-style modules via
-pytest, and ERP via `check_erp_synthetic.py`. That ERP wrapper runs the same
-assertions with temporary generated inputs, including four subjects, a split
-SET/FDT pair and epochs with a second, non-locking event. This validates the
-same cases without reading the bundled EEGLAB tutorial recording; it does not
-replace a format-interoperability test with the original fixture.
-
-## Source 3D: graphical desktop or Xvfb
-
-On a compatible Windows/conda desktop, with the source dependencies and
-fsaverage installed, run:
-
-```powershell
-python tests/test_source.py
-```
-
-On Linux with a working virtual X server, use Mesa plus Xvfb and xauth:
+To run targeted suites:
 
 ```sh
-PYVISTA_OFF_SCREEN=true xvfb-run -a python tests/test_source.py
+MPLBACKEND=Agg python -m pytest -q tests/test_lazy_imports_and_cli.py
+MPLBACKEND=Agg python -m pytest -q tests/test_legacy_pixel_parity.py
+MPLBACKEND=Agg python -m pytest -q tests/test_skill_contract_and_plugins.py
+MPLBACKEND=Agg python -m pytest -q tests/test_hard_gate_qa.py
 ```
 
-The restricted cloud runner could not open Xvfb's listening sockets; a printed
-`DISPLAY` was not enough to establish a working display. Check `xdpyinfo` inside
-`xvfb-run` if diagnosing it. Qt's own `offscreen` platform is not an equivalent
-substitute for a working `QOpenGLWidget`.
-
-## Source 3D: Linux VTK/EGL without X
-
-With a recent EGL-capable stock VTK wheel (tested VTK 9.7.2), Mesa's
-`libEGL.so.1` and software OpenGL, install the notebook backend's dependencies:
+## Lint, Format & Skill Contract Checks
 
 ```sh
-python -m pip install "vtk>=9.5" ipywidgets ipyevents trame trame-vtk trame-vuetify trame-pyvista
-PYVISTA_OFF_SCREEN=true LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 \
-  VTK_DEFAULT_OPENGL_WINDOW=vtkEGLRenderWindow \
-  python tests/test_source.py --egl
-# Or use 'python tests/check_suite.py --egl' with the same variables.
+ruff check .
+ruff format --check .
+python scripts/sync_skill_docs.py --check
+python scripts/check_skill_library_contract.py
 ```
 
-`--egl` uses MNE's notebook renderer but does not open its interactive
-widget in the test process. It does **not** substitute images: the real Brain
-and VTK renderer execute, including screenshot, hemisphere and blank-render
-checks. Normal CLI and desktop rendering are unchanged. On small Linux
-runners, avoid running this alongside other large figure suites. If needed,
-limit allocator retention with `MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=0
-PYTHONMALLOC=malloc` in the test process.
+## Source 3D & Neuroimaging (Xvfb / Headless Linux)
+
+Install the `source` and `neuro` extras along with Mesa/Xvfb system libraries, then run:
+
+```sh
+python -m pip install -e ".[source,neuro,dev]" nibabel scikit-learn
+PYVISTA_OFF_SCREEN=true LIBGL_ALWAYS_SOFTWARE=1 MPLBACKEND=Agg \
+  xvfb-run -a -s "-screen 0 1280x960x24" \
+  python -m pytest -q tests/test_ingest_mne_and_bids.py tests/test_wave3_mne_api.py
+```
+
+## Local Git Pre-Commit Hook
+
+Enable the repository hook once per clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+The hook validates staged `.md` files for control characters, runs `ruff check`
+and `ruff format --check` on staged Python files, checks Skill-Library doc sync
+and static contracts, and executes rule-routed test suites in an isolated staged
+snapshot (failing fast if `ruff` or `pytest` is missing).
 
 References: [PyVista installation and offscreen rendering](https://docs.pyvista.org/getting-started/installation),
 [VTK runtime settings](https://docs.vtk.org/en/latest/advanced/runtime_settings.html), and

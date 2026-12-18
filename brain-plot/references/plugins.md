@@ -4,17 +4,17 @@ Read after `SKILL.md` when inspecting registered plugins, authoring a custom dom
 
 ## Core Backbone vs Plugin-Tier / Frozen-Extension Modules
 
-`brain-plot` prioritizes an **80/20 core backbone** of 4 primary EEG domains (`erp`, `topo`, `tfr`, `microstate`). Eight specialized edge modules are gently tagged in `brainplot.plugins.PLUGIN_TIER_MODULES` as **`plugin-tier` (`frozen-extension`)** while keeping 100% of their existing code, CLI commands, and all 54 legacy top-level aliases intact:
+`brain-plot` prioritizes an **80/20 core backbone** of 4 primary EEG domains (`erp`, `topo`, `tfr`, `microstate`). Eight specialized edge domains are tagged in `brainplot.plugins.PLUGIN_TIER_MODULES` as **`plugin-tier` (`frozen-extension`)** and accessed through the 8 v5.0 Python domain namespaces:
 
-| Module Key | Tier / Status | Implementation | CLI Subcommand |
+| Module Key | Tier / Status | Implementation | Python API Entrypoint |
 |---|---|---|---|
 | `behavior` | `plugin-tier` (`frozen-extension`) | `brainplot.behavior` | `bp.behavior.plot(...)` |
-| `grammar` | `plugin-tier` (`frozen-extension`) | `brainplot._spec.grammar` | `bp.behavior.plot(..., kind='grammar')` |
-| `neuro_map` | `plugin-tier` (`frozen-extension`) | `brainplot._spec.neuro_map` | `bp.source.plot(..., kind='neuro_map')` |
+| `grammar` | `plugin-tier` (`frozen-extension`) | `brainplot.stats` | `bp.stats.plot(...)` |
+| `neuro_map` | `plugin-tier` (`frozen-extension`) | `brainplot.source` | `bp.source.plot(..., kind='neuro_map')` |
 | `decoding` | `plugin-tier` (`frozen-extension`) | `brainplot.decoding` | `bp.decoding.plot(...)` |
 | `source` | `plugin-tier` (`frozen-extension`) | `brainplot.source` | `bp.source.plot(...)` |
-| `sequence` | `plugin-tier` (`frozen-extension`) | `brainplot._spec.sequence` | `bp.microstate.plot(..., kind='ribbon')` |
-| `topo_uncertainty` | `plugin-tier` (`frozen-extension`) | `brainplot._spec.topo_uncertainty` | `bp.topo.plot(..., kind='uncertainty')` |
+| `sequence` | `plugin-tier` (`frozen-extension`) | `brainplot.microstate` | `bp.microstate.plot(..., kind='ribbon')` |
+| `topo_uncertainty` | `plugin-tier` (`frozen-extension`) | `brainplot.topo` | `bp.topo.plot(..., kind='uncertainty')` |
 | `besa` | `plugin-tier` (`frozen-extension`) | `brainplot._readers.besa_run` | `bp.stats.plot(..., kind='cluster')` |
 
 Inspect programmatically via `brainplot.plugins.get_module_tier(name)` and `brainplot.plugins.list_plugin_tier_modules()`.

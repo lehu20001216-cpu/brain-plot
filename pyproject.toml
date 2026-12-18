@@ -24,7 +24,7 @@ eeglab = ["pymatreader"]   # epoched EEGLAB .set input
 source = ["pyvista"]       # source maps (bp.source)
 neuro = ["nibabel", "nilearn"]  # NIfTI / surface panels in compose
 excel = ["openpyxl", "xlrd"]  # .xlsx / .xlsm and legacy .xls tables
-dev = ["ruff"]             # linting and formatting
+dev = ["ruff", "pytest"]   # linting, formatting, and testing
 all = ["pymatreader", "pyvista", "nibabel", "nilearn", "openpyxl", "xlrd"]
 
 [project.scripts]

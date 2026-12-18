@@ -764,5 +764,95 @@ def test_pre_commit_deletion_only_staged_changes_trigger_contract_and_routing():
     assert any("tests/test_skill_contract_and_plugins.py" in cmd for cmd in recorded_cmds), recorded_cmds
 
 
+def test_pre_commit_test_command_fails_fast_when_pytest_missing(tmp_path: Path):
+    hook = _load_pre_commit_module()
+    tests_dir = tmp_path / "tests"
+    tests_dir.mkdir(parents=True)
+
+    # 1. Pytest-based module must raise MissingPytestError when has_pytest=False
+    (tests_dir / "test_pytest_only.py").write_text("def test_example():\n    assert True\n", encoding="utf-8")
+    with pytest.raises(hook.MissingPytestError) as exc_info:
+        hook.test_command(str(tmp_path), "tests/test_pytest_only.py", has_pytest=False)
+    assert "pip install -e '.[dev]'" in str(exc_info.value)
+    assert hook.test_command(str(tmp_path), "tests/test_pytest_only.py", has_pytest=True) == [
+        sys.executable,
+        "-m",
+        "pytest",
+        "-q",
+        "tests/test_pytest_only.py",
+    ]
+
+    # 2. Script-only module (no pytest functions/classes) continues to run via plain Python
+    (tests_dir / "test_script_only.py").write_text("if __name__ == '__main__':\n    print('ok')\n", encoding="utf-8")
+    assert hook.test_command(str(tmp_path), "tests/test_script_only.py", has_pytest=False) == [
+        sys.executable,
+        "tests/test_script_only.py",
+    ]
+
+    # 3. Special-cased test_source.py runs via plain Python regardless of has_pytest
+    (tests_dir / "test_source.py").write_text("def test_3d():\n    pass\n", encoding="utf-8")
+    assert hook.test_command(str(tmp_path), "tests/test_source.py", has_pytest=False) == [
+        sys.executable,
+        "tests/test_source.py",
+    ]
+
+    # 4. Special-cased test_erp_plot.py falls back to check_erp_synthetic.py without counts.csv,
+    #    and runs directly when counts.csv exists
+    (tests_dir / "test_erp_plot.py").write_text("def test_erp():\n    pass\n", encoding="utf-8")
+    assert hook.test_command(str(tmp_path), "tests/test_erp_plot.py", has_pytest=False) == [
+        sys.executable,
+        str(Path("tests/check_erp_synthetic.py")),
+    ]
+    counts_csv = tests_dir / "data" / "eeglab" / "counts.csv"
+    counts_csv.parent.mkdir(parents=True, exist_ok=True)
+    counts_csv.write_text("subject,count\n", encoding="utf-8")
+    assert hook.test_command(str(tmp_path), "tests/test_erp_plot.py", has_pytest=False) == [
+        sys.executable,
+        "tests/test_erp_plot.py",
+    ]
+
+
+def test_pre_commit_main_exits_1_with_stderr_when_pytest_missing(capsys: pytest.CaptureFixture[str]):
+    hook = _load_pre_commit_module()
+    recorded_cmds: list[list[str]] = []
+
+    def _fake_git(*args: str) -> bytes:
+        if args == ("diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"):
+            return b""
+        if args == ("diff", "--cached", "--name-only", "--diff-filter=ACMRD", "-z"):
+            return b"brain-plot/references/erp.md\x00"
+        if args[:2] == ("checkout-index", "-a"):
+            prefix = args[2].split("--prefix=", 1)[1]
+            snap_tests = Path(prefix) / "tests"
+            snap_tests.mkdir(parents=True, exist_ok=True)
+            (snap_tests / "test_skill_contract_and_plugins.py").write_text("def test_ok(): pass\n", encoding="utf-8")
+            return b""
+        raise AssertionError(f"Unexpected git call: {args}")
+
+    def _fake_run(cmd: list[str], **kwargs):
+        recorded_cmds.append(cmd)
+        if cmd == [sys.executable, "-m", "pytest", "--version"]:
+            return subprocess.CompletedProcess(cmd, 1)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    with patch.object(hook, "git", side_effect=_fake_git), patch.object(hook.subprocess, "run", side_effect=_fake_run):
+        rc = hook.main()
+
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "pytest" in captured.err
+    assert "pip install -e '.[dev]'" in captured.err
+    assert [sys.executable, "tests/test_skill_contract_and_plugins.py"] not in recorded_cmds
+
+
+def test_pyproject_dev_extra_includes_pytest():
+    import tomllib
+
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    dev_deps = pyproject["project"]["optional-dependencies"]["dev"]
+    assert "ruff" in dev_deps
+    assert "pytest" in dev_deps
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))

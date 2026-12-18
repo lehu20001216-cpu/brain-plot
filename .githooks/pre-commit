@@ -148,6 +148,10 @@ def _has_pytest_targets(source: str) -> bool:
     return False
 
 
+class MissingPytestError(RuntimeError):
+    """Raised when a routed pytest test target cannot run because pytest is not installed."""
+
+
 def test_command(snap_root: str, test: str, has_pytest: bool) -> list[str]:
     test_path = Path(snap_root) / test
     if test_path.name == "test_source.py":
@@ -157,7 +161,12 @@ def test_command(snap_root: str, test: str, has_pytest: bool) -> list[str]:
             return [sys.executable, str(Path(test).with_name("check_erp_synthetic.py"))]
         return [sys.executable, test]
     source = test_path.read_text(encoding="utf-8")
-    if has_pytest and _has_pytest_targets(source):
+    if _has_pytest_targets(source):
+        if not has_pytest:
+            raise MissingPytestError(
+                f"pre-commit: 'pytest' is not installed in {sys.executable} (required for {test}); "
+                "install with `pip install -e '.[dev]'` or `pip install pytest`"
+            )
         return [sys.executable, "-m", "pytest", "-q", test]
     return [sys.executable, test]
 
@@ -230,11 +239,19 @@ def main() -> int:
                 demo_ready = False
 
         has_pytest = subprocess.run([sys.executable, "-m", "pytest", "--version"], capture_output=True).returncode == 0
+        reported_missing_pytest = False
         for test in scheduled_tests:
             if test == "tests/test_brainplot_api.py" and not demo_ready:
                 continue
+            try:
+                cmd = test_command(snap.name, test, has_pytest)
+            except MissingPytestError as exc:
+                if not reported_missing_pytest:
+                    print(str(exc), file=sys.stderr)
+                    reported_missing_pytest = True
+                fail = True
+                continue
             print(f"pre-commit: running {test}")
-            cmd = test_command(snap.name, test, has_pytest)
             if subprocess.run(cmd, cwd=snap.name, env=snap_env).returncode:
                 print(f"pre-commit: {test} failed", file=sys.stderr)
                 fail = True
