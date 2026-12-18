@@ -1,23 +1,27 @@
-Backward-Compatibility & Migration Reference
-============================================
+v4 to v5.0 Migration Reference
+==============================
 
-Legacy flat top-level symbols from earlier ``brainplot`` releases remain
-available for backward compatibility. Deprecated flat aliases emit a
-``DeprecationWarning`` pointing to their replacement in the layered
-domain-namespace API. Standalone legacy CLI scripts have been retired in favor
-of the unified ``brainplot`` CLI and ``brainplot.*`` package API; raw EEG
+In **v5.0.0**, ``brainplot`` converged onto a single-track Python API with 8 pure
+domain namespaces (``bp.erp``, ``bp.topo``, ``bp.tfr``, ``bp.microstate``,
+``bp.decoding``, ``bp.stats``, ``bp.source``, ``bp.behavior``), top-level verbs
+(``bp.plot``, ``bp.load``, ``bp.inspect``, ``bp.mosaic``), and a 4-command
+inspection CLI (``version``, ``check-env``, ``list-types``, ``inspect``).
+
+All 54 legacy flat top-level aliases, ``CallableNamespaceModule`` wrappers,
+``brainplot._spec`` JSON spec workers (``brainplot._worker``), and legacy
+plotting CLI subcommands were **permanently removed in v5.0.0**. Raw EEG
 preprocessing and from-scratch recomputation have likewise been retired from
 ``brainplot.compute`` in favor of upstream analysis software (Cartool,
 FieldTrip, EEGLAB, BESA, MNE) paired with deterministic last-mile derived
 helpers.
 
-.. list-table:: Migration from flat top-level exports to the layered API
+.. list-table:: Migration from v4 flat top-level exports to the v5.0 layered API
    :header-rows: 1
    :widths: 28 38 34
 
    * - Legacy top-level symbol
-     - New layered API replacement
-     - Status
+     - v5.0 layered API replacement
+     - v5.0 Status
    * - ``bp.BrainPlotError``
      - ``bp.BrainPlotError``
      - Retained (core error)
@@ -25,11 +29,11 @@ helpers.
      - ``bp.Display``
      - Retained (core return handle)
    * - ``bp.inspect(...)``
-     - ``bp.inspect(...)`` / ``bp.erp.inspect(...)``
+     - ``bp.inspect(...)``
      - Retained (shared verb)
    * - ``bp.compose(...)``
-     - ``bp.compose(...)``
-     - Retained (shared verb)
+     - ``bp.mosaic(...)``
+     - Replaced by ``bp.mosaic``
    * - ``bp.theme(...)``
      - ``bp.theme(...)``
      - Retained (styling)
@@ -44,136 +48,136 @@ helpers.
      - Retained (utility)
    * - ``bp.erp(...)``
      - ``bp.erp.plot(...)``
-     - Callable namespace (warns on direct call)
+     - Pure namespace module (not callable)
    * - ``bp.erp_explore(...)``
-     - ``bp.erp.explore(...)`` / ``bp.explore(...)``
-     - Deprecated alias
+     - ``bp.erp.joint(...)``
+     - Removed in v5.0
    * - ``bp.erp_windows(...)``
-     - ``bp.erp.find_windows(...)`` / ``bp.find_windows(...)``
-     - Deprecated alias
+     - ``bp.erp.plot(..., windows=...)``
+     - Removed in v5.0
    * - ``bp.erp_image(...)``
      - ``bp.erp.plot(..., kind="image")``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.tfr(...)``
      - ``bp.tfr.plot(..., kind="power")``
-     - Callable namespace (warns on direct call)
+     - Pure namespace module (not callable)
    * - ``bp.psd(...)``
      - ``bp.tfr.plot(..., kind="psd")``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.cluster(...)``
      - ``bp.stats.plot(..., kind="cluster")``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.microstate(...)``
      - ``bp.microstate.plot(..., kind="gfp"|"butterfly")``
-     - Callable namespace (warns on direct call)
+     - Pure namespace module (not callable)
    * - ``bp.sequence(...)``
-     - ``bp.microstate.plot(..., kind="sequence")``
-     - Deprecated alias
+     - ``bp.microstate.plot(..., kind="ribbon")``
+     - Removed in v5.0
    * - ``bp.mvpa(...)``
      - ``bp.decoding.plot(...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.stats(...)``
      - ``bp.stats.plot(...)``
-     - Callable namespace (warns on direct call)
+     - Pure namespace module (not callable)
    * - ``bp.conn(...)``
      - ``bp.stats.plot(..., kind="conn")``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.source(...)``
      - ``bp.source.plot(...)``
-     - Callable namespace (warns on direct call)
+     - Pure namespace module (not callable)
    * - ``bp.neuro_map(...)``
      - ``bp.source.plot(..., kind="neuro_map")``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.behavior(...)``
      - ``bp.behavior.plot(...)``
-     - Callable namespace (warns on direct call)
+     - Pure namespace module (not callable)
    * - ``bp.distribution(...)``
      - ``bp.behavior.plot(..., kind="distribution")``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.grammar(...)``
-     - ``bp.behavior.plot(..., kind="grammar")``
-     - Deprecated alias
+     - ``bp.stats.plot(...)``
+     - Removed in v5.0
    * - ``bp.plot_erp_waveform(...)``
      - ``bp.erp.plot(..., kind="waveform", ax=...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.plot_topomap(...)``
      - ``bp.topo.plot(..., kind="single", ax=...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.plot_topomap_row(...)``
      - ``bp.topo.plot(..., kind="row")``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.plot_butterfly(...)``
      - ``bp.microstate.plot(..., kind="butterfly", ax=...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.plot_gfp(...)``
      - ``bp.microstate.plot(..., kind="gfp", ax=...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.plot_tfr(...)``
      - ``bp.tfr.plot(..., kind="power", ax=...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.plot_cluster_raster(...)``
      - ``bp.stats.plot(..., kind="cluster", ax=...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.plot_psd(...)``
      - ``bp.tfr.plot(..., kind="psd", ax=...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.plot_psd_topomap(...)``
      - ``bp.topo.plot(..., kind="psd", ax=...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.plot_mvpa_timecourse(...)``
      - ``bp.decoding.plot(..., kind="timecourse", ax=...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.plot_mvpa_generalization(...)``
      - ``bp.decoding.plot(..., kind="generalization", ax=...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.plot_erp_image(...)``
      - ``bp.erp.plot(..., kind="image", ax=...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.plot_behavior(...)``
      - ``bp.behavior.plot(..., ax=...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.plot_conn(...)``
      - ``bp.stats.plot(..., kind="conn", ax=...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.plot_distribution(...)``
      - ``bp.behavior.plot(..., kind="distribution", ax=...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.plot_sequence(...)``
-     - ``bp.microstate.plot(..., kind="sequence", ax=...)``
-     - Deprecated alias
+     - ``bp.microstate.plot(..., kind="ribbon", ax=...)``
+     - Removed in v5.0
    * - ``bp.plot_stats(...)``
      - ``bp.stats.plot(..., ax=...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.plot_grammar(...)``
-     - ``bp.behavior.plot(..., kind="grammar", ax=...)``
-     - Deprecated alias
+     - ``bp.stats.plot(..., ax=...)``
+     - Removed in v5.0
    * - ``bp.plot_source(...)``
      - ``bp.source.plot(..., ax=...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.plot_neuro_map(...)``
      - ``bp.source.plot(..., kind="neuro_map", ax=...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.STATE_COLOURS``
      - ``bp.microstate.STATE_COLOURS``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.TOPO``
      - ``bp.topo.TOPO``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.common_sphere(...)``
      - ``bp.topo.common_sphere(...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.topomap(...)``
      - ``bp.topo.plot(...)`` / ``bp.topo.template(...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.segment(...)``
      - ``bp.microstate.segment(...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.state_colour(...)``
      - ``bp.microstate.state_colour(...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.to_info_order(...)``
      - ``bp.topo.to_info_order(...)``
-     - Deprecated alias
+     - Removed in v5.0
    * - ``bp.shared_vmax(...)``
      - ``bp.topo.shared_vmax(...)``
-     - Deprecated alias
+     - Removed in v5.0

@@ -9,18 +9,16 @@
 
 ## Map
 - Skill router: `brain-plot/SKILL.md`; per-module docs: `brain-plot/references/*.md`; the only rule list: `docs/rules.md`.
-- Run the test for the module you touched.
-- CI synthetic regression suite (all non-3D modules; `test_source` remains separate for 3D-capable environments):
-  `python tests/check_suite.py --exclude test_source`
-- 3D source localization check: `python tests/test_source.py` locally, or on headless Linux (matching CI):
-  `PYVISTA_OFF_SCREEN=true LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x960x24" python tests/test_source.py --egl`
-- Core visual pixel parity check matching CI: `python tests/check_core_pixel_parity.py --git-base HEAD~1`
+- Run the test for the module you touched with `python -m pytest -q tests/<test_file>.py`.
+- CI full regression suite (all non-3D tests, including real EEGLAB, BIDS-EEG, hard-gate QA, and Linux pixel parity):
+  `MPLBACKEND=Agg python -m pytest -q` (run `python examples/make_demo_data.py` first if demo data is absent).
+- 3D source / neuroimaging check on headless Linux (matching CI `source-3d`):
+  `PYVISTA_OFF_SCREEN=true LIBGL_ALWAYS_SOFTWARE=1 MPLBACKEND=Agg xvfb-run -a -s "-screen 0 1280x960x24" python -m pytest -q tests/test_ingest_mne_and_bids.py tests/test_wave3_mne_api.py`
+- Legacy pixel parity check (hardened for Linux without Arial): `MPLBACKEND=Agg python -m pytest -q tests/test_legacy_pixel_parity.py`
 - Lint and format checks matching CI: `ruff check .` and `ruff format --check .` (install with `pip install -e ".[dev]"`).
-- Enable local git hooks once per clone: `git config core.hooksPath .githooks` (runs Ruff, `scripts/sync_skill_docs.py --check`, `scripts/check_skill_library_contract.py`, and mapped module tests against an isolated staged snapshot with `PYTHONPATH` prepended, auto-generates demo data in the snapshot when `test_brainplot_api.py` is scheduled, and maps `scripts/build_blind_review_bundle.py`, `scripts/sync_skill_docs.py`, `scripts/check_skill_library_contract.py`, and `brainplot/_render/*.py` to their suites).
-- Subject inputs are `*-epo.fif`, `*-ave.fif` or epoched EEGLAB `*.set` (+ `.fdt`). Read them only through `brainplot._spec.erp.read_epochs_any`,
-  `read_info_any` and `is_epochs` (or universal `brainplot.load` / `brainplot.ingest`); never call `mne.read_epochs` / `mne.io.read_info` on a subject file. For `.set` the condition is the
-  event at latency 0 (MNE joins multi-event epochs as `a/b`), and baseline / filter are `None` (captions say "not recorded").
-- `brainplot._spec.cluster` reads a run folder; `brainplot._readers.besa_run` (`python -m brainplot._readers.besa_run convert`) builds one from a BESA Statistics result (test: `tests/test_besa.py`).
+- Enable local git hooks once per clone: `git config core.hooksPath .githooks` (runs Ruff, `scripts/sync_skill_docs.py --check`, `scripts/check_skill_library_contract.py`, and mapped module tests against an isolated staged snapshot with `PYTHONPATH` prepended, auto-generates demo data in the snapshot when `test_brainplot_api.py` is scheduled, and fails fast if `ruff` or `pytest` is missing).
+- Subject inputs are `*-epo.fif`, `*-ave.fif`, native MNE formats (`.vhdr`, `.edf`, `.bdf`, `.stc`, `*-psd.h5`), BIDS-EEG directories, or epoched EEGLAB `*.set` (+ `.fdt`). Read them through `brainplot.load` / `brainplot.ingest` (and `brainplot._readers.*`); never bypass loaders with ad-hoc raw readers. For `.set` the condition is the event at latency 0 (MNE joins multi-event epochs as `a/b`), and baseline / filter are `None` (captions say "not recorded").
+- `brainplot._readers.besa_run` (`python -m brainplot._readers.besa_run convert`) converts a BESA Statistics result into a cluster run folder; `bp.stats.plot(..., kind="cluster")` renders cluster results (tests: `tests/test_scientific_ingestion_fixes.py`, `tests/test_hard_gate_qa.py`).
 - `tests/data/eeglab/` holds real EEGLAB-authored fixtures: read-only; regenerate with `make_eeglab_fixture.m`
   (`D:\1\application\matlab_eeglab\bin\matlab.exe -batch "run('<path>')"`, EEGLAB in `D:\1\application\eeglab\eeglab2025.0.0`).
 - Python = conda env `mne` (Python 3.12, MNE dev main; pyvistaqt pinned 0.12.0 — 0.13.1 renders black 3D screenshots). MNE needs a writable `~/.mne`; in a sandbox set `_MNE_FAKE_HOME_DIR` to a temp dir.
