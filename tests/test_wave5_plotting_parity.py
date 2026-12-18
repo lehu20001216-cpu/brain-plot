@@ -293,6 +293,83 @@ def test_psd_validation_and_backward_compatibility() -> None:
     info = _make_info(n_ch=6)
     ax = plot_psd_topomap(np.linspace(0.5, 2.0, 6), info, band_label="Alpha")
     assert ax.images
+    assert len(ax.figure.axes) == 2
+    cbar_ax = [a for a in ax.figure.axes if a is not ax][0]
+    cbar_label = cbar_ax.get_ylabel() or cbar_ax.get_xlabel()
+    assert cbar_label == "Alpha"
+    assert "µV" not in cbar_label
+
+
+def test_single_band_psd_topomap_single_colorbar_no_uv() -> None:
+    spec = _make_spectrum(epochs=False)
+
+    # 1. Standalone Spectrum single-band PSD topomap
+    disp_spec = bp.topo.plot(spec, kind="psd", fmin=8, fmax=13)
+    try:
+        assert len(disp_spec.fig.axes) == 2
+        cbar_axes = [a for a in disp_spec.fig.axes if a is not disp_spec.ax]
+        assert len(cbar_axes) == 1
+        lbl = cbar_axes[0].get_ylabel() or cbar_axes[0].get_xlabel()
+        assert lbl == "8–13 Hz"
+        assert "µV" not in lbl
+        assert disp_spec._repr_png_()[:8] == b"\x89PNG\r\n\x1a\n"
+    finally:
+        disp_spec.close()
+
+    # 2. Standalone 1-D PSD array topomap
+    info = _make_info(n_ch=6)
+    psd_1d = np.linspace(0.5, 2.0, 6)
+    disp_arr = bp.topo.plot(psd_1d, info=info, kind="psd")
+    try:
+        assert len(disp_arr.fig.axes) == 2
+        cbar_axes = [a for a in disp_arr.fig.axes if a is not disp_arr.ax]
+        assert len(cbar_axes) == 1
+        lbl = cbar_axes[0].get_ylabel() or cbar_axes[0].get_xlabel()
+        assert lbl == "Power"
+        assert "µV" not in lbl
+        assert disp_arr._repr_png_()[:8] == b"\x89PNG\r\n\x1a\n"
+    finally:
+        disp_arr.close()
+
+    # 3. dB and normalized single-band PSD topomaps use Power (dB) / Rel. Power
+    disp_db = bp.topo.plot(spec, kind="psd", fmin=8, fmax=13, db=True)
+    try:
+        assert len(disp_db.fig.axes) == 2
+        cbar_ax = [a for a in disp_db.fig.axes if a is not disp_db.ax][0]
+        lbl = cbar_ax.get_ylabel() or cbar_ax.get_xlabel()
+        assert lbl == "Power (dB)"
+        assert "µV" not in lbl
+    finally:
+        disp_db.close()
+
+    disp_rel = bp.topo.plot(spec, kind="psd", fmin=8, fmax=13, normalize=True)
+    try:
+        assert len(disp_rel.fig.axes) == 2
+        cbar_ax = [a for a in disp_rel.fig.axes if a is not disp_rel.ax][0]
+        lbl = cbar_ax.get_ylabel() or cbar_ax.get_xlabel()
+        assert lbl == "Rel. Power"
+        assert "µV" not in lbl
+    finally:
+        disp_rel.close()
+
+    # 4. Embedded ax= preserves single-Axes contract (no auto colorbar)
+    fig_emb = Figure(figsize=(3.5, 3.0), dpi=100)
+    FigureCanvasAgg(fig_emb)
+    ax_emb = fig_emb.add_subplot(111)
+    disp_emb = bp.topo.plot(psd_1d, info=info, kind="psd", ax=ax_emb)
+    assert len(fig_emb.axes) == 1
+    assert disp_emb.ax is ax_emb
+
+    # 5. Embedded subfig= attaches exactly one colorbar with proper label
+    fig_sf = Figure(figsize=(5.0, 3.0), dpi=100)
+    FigureCanvasAgg(fig_sf)
+    sf = fig_sf.subfigures(1, 1)
+    disp_sf = bp.topo.plot(spec, kind="psd", fmin=8, fmax=13, subfig=sf)
+    assert len(fig_sf.axes) == 2
+    cbar_sf = [a for a in fig_sf.axes if a is not disp_sf.ax][0]
+    lbl_sf = cbar_sf.get_ylabel() or cbar_sf.get_xlabel()
+    assert lbl_sf == "8–13 Hz"
+    assert "µV" not in lbl_sf
 
 
 # ---------------------------------------------------------------------------

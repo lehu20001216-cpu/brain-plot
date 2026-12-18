@@ -1341,6 +1341,15 @@ def plot_psd(
             else (x_mid - x_lo_disp) / lin_span
         )
         half_u = (0.5 * len(str(b_name)) * band_fontsize * 0.68 + 3.0) / ax_w_pt
+        if half_u < 0.45:
+            u_clamped = min(1.0 - half_u - 0.012, max(u_mid, half_u + 0.012))
+            if u_clamped != u_mid:
+                u_mid = u_clamped
+                x_mid = (
+                    float(10.0 ** (log_lo + u_mid * log_span))
+                    if xscale == "log"
+                    else float(x_lo_disp + u_mid * lin_span)
+                )
         iv_lo, iv_hi = u_mid - half_u, u_mid + half_u
         placed_row = None
         for r_idx, intervals in enumerate(row_intervals):
@@ -1625,6 +1634,36 @@ def plot_psd_topomap(
         vlim = (low, high)
         default_cmap = "RdBu_r" if low < 0 < high else "viridis"
 
+    active = resolve_style(style)
+    if ax is not None and subfig is not None:
+        raise ValueError("Cannot specify both 'ax' and 'subfig'.")
+    if cax is not None and ax is None and subfig is None:
+        raise ValueError("Supply 'ax' or 'subfig' when passing an explicit colorbar 'cax'.")
+
+    own_fig = ax is None and subfig is None
+    auto_subfig_cax = None
+    if subfig is not None:
+        from matplotlib.figure import SubFigure
+
+        if not isinstance(subfig, SubFigure):
+            raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
+        if cax is None and active.name != "legacy":
+            ax, auto_subfig_cax = subfig.subplots(1, 2, gridspec_kw={"width_ratios": [1.0, 0.08]})
+        else:
+            ax = subfig.add_subplot(111)
+    else:
+        ax = new_ax(ax, mode="topomap", style=style)
+
+    active_cax = cax if cax is not None else auto_subfig_cax
+    root_fig = ax.get_figure(root=True) if hasattr(ax, "get_figure") else ax.figure
+    if cax is not None:
+        from matplotlib.axes import Axes
+
+        cax_root = cax.get_figure(root=True) if hasattr(cax, "get_figure") else cax.figure
+        if not isinstance(cax, Axes) or cax is ax or cax_root is not root_fig:
+            raise ValueError("cax must be a separate Matplotlib Axes in the same Figure as ax.")
+
+    # Pass an already-created ax so plot_topomap never attaches its default "µV" colorbar.
     ax = plot_topomap(
         vals,
         info=info,
@@ -1638,10 +1677,17 @@ def plot_psd_topomap(
         ax=ax,
         style=style,
     )
-    active = resolve_style(style)
-    if cax is not None and ax.images:
-        bar = ax.figure.colorbar(ax.images[-1], cax=cax)
-        style_colorbar(bar, vlim=None if active.name == "legacy" else vlim, label=band_label or "Power")
+    cbar_lbl = "Power (dB)" if db else ("Rel. Power" if normalize else (str(band_label) if band_label else "Power"))
+    if active_cax is not None and ax.images:
+        bar = root_fig.colorbar(ax.images[-1], cax=active_cax)
+        style_colorbar(bar, vlim=None if active.name == "legacy" else vlim, label=cbar_lbl)
+    elif own_fig and active.name != "legacy" and ax.images:
+        from .._house import MM
+
+        ax.figure.set_size_inches(54.0 * MM, 40.0 * MM, forward=True)
+        ax.figure.set_layout_engine("constrained")
+        bar = ax.figure.colorbar(ax.images[-1], ax=ax, shrink=0.72, fraction=0.06, pad=0.04)
+        style_colorbar(bar, vlim=vlim, label=cbar_lbl)
     if band_label:
         ax.set_title(
             str(band_label),

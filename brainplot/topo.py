@@ -345,7 +345,7 @@ def plot(
                 disp = Display(fig, list(row_axes), kind="psd_topomap")
                 return apply_post_plot_options(disp, post_opts, active=active)
 
-            external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
+            external_cax, _own_fig = prepare_axes_and_cax(kwargs, with_cax=(active.name != "legacy"))
 
             if is_spectrum:
                 freqs_arr, psd_vals, _sem, spec_info = extract_spectrum(data, picks=picks, average_channels=False)
@@ -368,7 +368,7 @@ def plot(
                 if "band_label" not in kwargs and (fmin is not None or fmax is not None):
                     band_label = f"{lo_f:g}–{hi_f:g} Hz"
                     kwargs["band_label"] = band_label
-                ax_psd = plot_psd_topomap(band_power, info, **kwargs)
+                ax_psd = plot_psd_topomap(band_power, info, normalize=normalize, db=db, **kwargs)
                 rfig = root_figure(ax_psd)
                 rfig._brainplot_provenance = {
                     "steps": [
@@ -394,15 +394,17 @@ def plot(
                         )
                     info, pick_idx, _ = _picked_info(info, picks, None)
                     data = arr_psd[pick_idx]
-                ax_psd = plot_psd_topomap(data, info, **kwargs)
+                ax_psd = plot_psd_topomap(data, info, normalize=normalize, db=db, **kwargs)
                 rfig = root_figure(ax_psd)
 
             if external_cax is not None and ax_psd.images:
+                cbar_lbl = (
+                    "Power (dB)"
+                    if db
+                    else ("Rel. Power" if normalize else (str(band_label) if band_label else "Power"))
+                )
                 cb = rfig.colorbar(ax_psd.images[-1], cax=external_cax)
-                style_colorbar(cb, vlim=ax_psd.images[-1].get_clim(), label=band_label or "Power")
-            elif own_fig and active.name != "legacy" and ax_psd.images:
-                cb = rfig.colorbar(ax_psd.images[-1], ax=ax_psd, shrink=0.72, fraction=0.06, pad=0.04)
-                style_colorbar(cb, vlim=ax_psd.images[-1].get_clim(), label=band_label or "Power")
+                style_colorbar(cb, vlim=ax_psd.images[-1].get_clim(), label=cbar_lbl)
 
             disp = Display(rfig, ax_psd, kind="psd_topomap")
             return apply_post_plot_options(disp, post_opts, active=active)
