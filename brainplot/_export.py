@@ -106,12 +106,12 @@ def export_figure(
     for fmt in fmt_list:
         dest = Path(f"{stem_path}.{fmt}")
         if fmt == "png":
-            fig.savefig(dest, dpi=dpi, **extra_kw)
+            png_kw = dict(extra_kw)
             if png_metadata_dpi is not None:
-                from PIL import Image
-
-                with Image.open(dest) as im:
-                    im.save(dest, dpi=png_metadata_dpi)
+                pil_kw = dict(png_kw.get("pil_kwargs") or {})
+                pil_kw["dpi"] = png_metadata_dpi
+                png_kw["pil_kwargs"] = pil_kw
+            fig.savefig(dest, dpi=dpi, **png_kw)
             outputs["png"] = dest
         elif fmt == "svg":
             with mpl.rc_context(vector_rc):
@@ -133,7 +133,11 @@ def export_figure(
             from PIL import Image
 
             buf = io.BytesIO()
-            fig.savefig(buf, format="png", dpi=dpi, **extra_kw)
+            tiff_kw = dict(extra_kw)
+            pil_kw = dict(tiff_kw.get("pil_kwargs") or {})
+            pil_kw["compression"] = "raw"
+            tiff_kw["pil_kwargs"] = pil_kw
+            fig.savefig(buf, format="tiff", dpi=dpi, **tiff_kw)
             buf.seek(0)
             with Image.open(buf) as im:
                 rgb = im.convert("RGB") if im.mode == "RGBA" else im

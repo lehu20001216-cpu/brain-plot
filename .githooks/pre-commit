@@ -31,9 +31,13 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_api_ergonomics_phase2.py",
         "tests/test_systematic_breakpoints.py",
     ),
-    "brainplot/_qa.py": ("tests/test_tiered_qa_and_display.py", "tests/test_systematic_breakpoints.py"),
+    "brainplot/_qa.py": (
+        "tests/test_tiered_qa_and_display.py",
+        "tests/test_systematic_breakpoints.py",
+        "tests/test_perf_qa_export.py",
+    ),
     "brainplot/_display.py": ("tests/test_tiered_qa_and_display.py", "tests/test_systematic_breakpoints.py"),
-    "brainplot/_export.py": ("tests/test_tiered_qa_and_display.py",),
+    "brainplot/_export.py": ("tests/test_tiered_qa_and_display.py", "tests/test_perf_qa_export.py"),
     "brainplot/cli.py": ("tests/test_lazy_imports_and_cli.py",),
     "brainplot/_style.py": (
         "tests/test_systematic_breakpoints.py",

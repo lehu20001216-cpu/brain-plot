@@ -605,6 +605,134 @@ def _axis_bg_rgb(ax, fig_bg_rgb: tuple[float, float, float]) -> tuple[float, flo
     return _blend_rgb(ax_fc, fig_bg_rgb)
 
 
+def _axis_interior_slice_bounds(
+    ax_bb,
+    h_px: int,
+    w_px: int,
+    probe_dpi: float,
+) -> tuple[int, int, int, int] | None:
+    """Compute inset pixel slice ``(y_top, y_bot, x0, x1)`` for an axis interior, or None if too small."""
+    base_pad = max(3, int(np.ceil(5.0 * float(probe_dpi) / 72.0)))
+    min_dim = min(float(ax_bb.width), float(ax_bb.height))
+    spine_pad = max(3, min(base_pad, int(0.18 * min_dim))) if min_dim > 0.0 else base_pad
+    x0 = max(0, min(w_px, int(np.ceil(ax_bb.x0)) + spine_pad))
+    x1 = max(0, min(w_px, int(np.floor(ax_bb.x1)) - spine_pad))
+    y_top = max(0, min(h_px, h_px - int(np.floor(ax_bb.y1)) + spine_pad))
+    y_bot = max(0, min(h_px, h_px - int(np.ceil(ax_bb.y0)) - spine_pad))
+    if (x1 - x0) < 8 or (y_bot - y_top) < 8:
+        return None
+    return y_top, y_bot, x0, x1
+
+
+def _rgba_interior_is_uniform(
+    rgba_buf: np.ndarray | None,
+    ax_bb,
+    probe_dpi: float,
+) -> bool:
+    """Return True if the inset interior of ``ax_bb`` in ``rgba_buf`` has constant pixel values."""
+    if rgba_buf is None or rgba_buf.ndim != 3 or rgba_buf.shape[0] <= 10 or rgba_buf.shape[1] <= 10:
+        return False
+    h_px, w_px = rgba_buf.shape[:2]
+    bounds = _axis_interior_slice_bounds(ax_bb, h_px, w_px, probe_dpi)
+    if bounds is None:
+        return False
+    y_top, y_bot, x0, x1 = bounds
+    interior = rgba_buf[y_top:y_bot, x0:x1, :]
+    if interior.size == 0:
+        return False
+    # Fast strided pre-check; only scan full interior if strided slice is constant
+    strided = interior[::4, ::4, :]
+    return bool(np.all(strided == strided[0, 0])) and bool(np.all(interior == interior[0, 0]))
+
+
+def _iter_axis_visible_data_artists(ax) -> list:
+    """Return visible non-reference data artists on ``ax`` sorted by ``zorder`` (excluding ``ax.patch``)."""
+    artists: list = []
+    seen: set[int] = set()
+    for group in (ax.lines, ax.images, ax.collections, ax.patches, getattr(ax, "artists", ())):
+        for artist in group:
+            if artist is ax.patch:
+                continue
+            aid = id(artist)
+            if aid in seen or not artist.get_visible():
+                continue
+            if _is_reference_transform(artist, ax):
+                continue
+            seen.add(aid)
+            artists.append(artist)
+    artists.sort(key=lambda a: a.get_zorder())
+    return artists
+
+
+def _probe_axis_data_raster_agg(
+    fig,
+    ax,
+    renderer,
+    buf_fn,
+    ax_bb,
+    fig_bg_rgb: tuple[float, float, float],
+    probe_dpi: float,
+    *,
+    restore_canvas: bool,
+) -> bool | None:
+    """Probe a single axis interior on an Agg canvas by drawing only its data artists.
+
+    Returns ``True`` if the axis interior is uniform (blank), ``False`` if non-uniform
+    (visible data rendered), or ``None`` if the canvas cannot be probed in-place and the
+    caller should fall back to hide-and-redraw.
+    """
+    live_buf = np.asarray(buf_fn())
+    if live_buf.ndim != 3 or live_buf.shape[0] <= 10 or live_buf.shape[1] <= 10:
+        return False
+    if not live_buf.flags.writeable:
+        return None
+    h_px, w_px = live_buf.shape[:2]
+    bounds = _axis_interior_slice_bounds(ax_bb, h_px, w_px, probe_dpi)
+    if bounds is None:
+        return False
+
+    data_artists = _iter_axis_visible_data_artists(ax)
+    saved_region = None
+    if restore_canvas:
+        has_unclipped = any(not a.get_clip_on() for a in data_artists)
+        if has_unclipped:
+            save_bb = mtransforms.Bbox.from_extents(0.0, 0.0, float(w_px), float(h_px))
+        else:
+            save_bb = mtransforms.Bbox.from_extents(
+                max(0.0, float(np.floor(ax_bb.x0)) - 2.0),
+                max(0.0, float(np.floor(ax_bb.y0)) - 2.0),
+                min(float(w_px), float(np.ceil(ax_bb.x1)) + 2.0),
+                min(float(h_px), float(np.ceil(ax_bb.y1)) + 2.0),
+            )
+        saved_region = fig.canvas.copy_from_bbox(save_bb)
+
+    clear_rgba = np.array(
+        [
+            int(round(max(0.0, min(1.0, fig_bg_rgb[0])) * 255.0)),
+            int(round(max(0.0, min(1.0, fig_bg_rgb[1])) * 255.0)),
+            int(round(max(0.0, min(1.0, fig_bg_rgb[2])) * 255.0)),
+            255,
+        ],
+        dtype=np.uint8,
+    )
+    bx0 = max(0, min(w_px, int(np.floor(ax_bb.x0))))
+    bx1 = max(0, min(w_px, int(np.ceil(ax_bb.x1))))
+    by_top = max(0, min(h_px, h_px - int(np.ceil(ax_bb.y1))))
+    by_bot = max(0, min(h_px, h_px - int(np.floor(ax_bb.y0))))
+
+    try:
+        live_buf[by_top:by_bot, bx0:bx1, :] = clear_rgba
+        if ax.patch.get_visible():
+            ax.patch.draw(renderer)
+        for artist in data_artists:
+            artist.draw(renderer)
+        probed_buf = np.asarray(buf_fn())
+        return _rgba_interior_is_uniform(probed_buf, ax_bb, probe_dpi)
+    finally:
+        if saved_region is not None:
+            fig.canvas.restore_region(saved_region)
+
+
 def _inspect_axis_data_content(
     ax,
     renderer,
@@ -612,6 +740,7 @@ def _inspect_axis_data_content(
     *,
     fig_bg_rgb: tuple[float, float, float] = (1.0, 1.0, 1.0),
     probe_dpi: float = 100.0,
+    check_raster: bool = True,
 ) -> tuple[bool, int, int, str | None]:
     """Inspect a visible non-colorbar axis for plotted finite data and visible rendered content.
 
@@ -952,23 +1081,10 @@ def _inspect_axis_data_content(
 
     # Raster interior check: catch invisible (e.g. white-on-white), out-of-range, or constant-fill renders.
     # Scale border inset with probe DPI so thick spines at high DPI never fool blank detection.
-    if rgba_buf is not None and rgba_buf.ndim == 3 and rgba_buf.shape[0] > 10 and rgba_buf.shape[1] > 10:
-        h_px, w_px = rgba_buf.shape[:2]
+    if check_raster and rgba_buf is not None:
         bb = ax_bb if ax_bb is not None else ax.get_window_extent(renderer=renderer)
-        base_pad = max(3, int(np.ceil(5.0 * float(probe_dpi) / 72.0)))
-        min_dim = min(float(bb.width), float(bb.height))
-        spine_pad = max(3, min(base_pad, int(0.18 * min_dim))) if min_dim > 0.0 else base_pad
-        x0 = max(0, min(w_px, int(np.ceil(bb.x0)) + spine_pad))
-        x1 = max(0, min(w_px, int(np.floor(bb.x1)) - spine_pad))
-        y_top = max(0, min(h_px, h_px - int(np.floor(bb.y1)) + spine_pad))
-        y_bot = max(0, min(h_px, h_px - int(np.ceil(bb.y0)) - spine_pad))
-        if (x1 - x0) >= 8 and (y_bot - y_top) >= 8:
-            interior = rgba_buf[y_top:y_bot, x0:x1, :]
-            if interior.size > 0:
-                # Fast strided pre-check; only scan full interior if strided slice is constant
-                strided = interior[::4, ::4, :]
-                if bool(np.all(strided == strided[0, 0])) and bool(np.all(interior == interior[0, 0])):
-                    return True, total_artists, finite_artists, "zero_visual_content_in_axes"
+        if _rgba_interior_is_uniform(rgba_buf, bb, probe_dpi):
+            return True, total_artists, finite_artists, "zero_visual_content_in_axes"
 
     return True, total_artists, finite_artists, None
 
@@ -1131,6 +1247,312 @@ def _extract_panel_series_palettes(
     return panel_palettes
 
 
+def _resolve_qa_mode_and_aspect(
+    fig,
+    spec: dict,
+    *,
+    mode: str | None = None,
+    free_aspect: bool | None = None,
+) -> tuple[str, bool, bool]:
+    """Resolve ``(resolved_mode, is_fidelity, is_free_aspect)`` for QA evaluation."""
+    raw_mode = mode if mode is not None else spec.get("mode") or getattr(fig, "_brainplot_qa_mode", None)
+    norm_mode = str(raw_mode).strip().lower() if raw_mode is not None else "house"
+    is_fidelity = norm_mode == "fidelity" or str(spec.get("qa_mode", "")).strip().lower() == "fidelity"
+    resolved_mode = "fidelity" if is_fidelity else ("ppt" if norm_mode == "ppt" else "house")
+    if free_aspect is not None:
+        is_free_aspect = bool(free_aspect)
+    else:
+        is_free_aspect = bool(
+            (norm_mode == "ppt")
+            or spec.get("free_aspect")
+            or (str(spec.get("mode", "")).strip().lower() == "ppt")
+            or getattr(fig, "_brainplot_ppt_free_aspect", False)
+        )
+    return resolved_mode, is_fidelity, is_free_aspect
+
+
+def _build_export_artifact_checks(
+    fig,
+    *,
+    spec: dict | None = None,
+    png_path: Path | None = None,
+    svg_path: Path | None = None,
+    pdf_path: Path | None = None,
+    eps_path: Path | None = None,
+    tiff_path: Path | None = None,
+    dpi: float | None = None,
+    free_aspect: bool | None = None,
+    mode: str | None = None,
+    needs_text: bool | None = None,
+) -> list[QACheck]:
+    """Run exported file artifact checks without calling ``fig.canvas.draw()``."""
+    spec = spec or {}
+    _, is_fidelity, is_free_aspect = _resolve_qa_mode_and_aspect(fig, spec, mode=mode, free_aspect=free_aspect)
+    orig_dpi = float(fig.dpi)
+    tight_export = bool(spec.get("tight_export", False))
+    w_mm = float(spec.get("width_mm", fig.get_figwidth() / MM))
+    h_mm = float(spec.get("height_mm", fig.get_figheight() / MM))
+    checks: list[QACheck] = []
+
+    if png_path is not None:
+        if not Path(png_path).exists():
+            checks.append(
+                QACheck(
+                    check_id="physical_png_size",
+                    panel_id="export",
+                    severity="FAIL",
+                    observed=f"missing {png_path}",
+                    expected="exported PNG file",
+                    fix="save PNG before running artifact QA",
+                    status="needs_fix",
+                )
+            )
+        else:
+            from PIL import Image
+
+            with Image.open(png_path) as im:
+                obs_w, obs_h = im.size
+                file_dpi = im.info.get("dpi")
+            export_dpi = float(dpi) if dpi is not None else orig_dpi
+            if dpi is None and is_free_aspect and isinstance(file_dpi, (tuple, list)) and len(file_dpi) >= 2:
+                try:
+                    fd_x, fd_y = float(file_dpi[0]), float(file_dpi[1])
+                    if np.isfinite(fd_x) and np.isfinite(fd_y) and fd_x > 10.0 and fd_y > 10.0:
+                        export_dpi = fd_x
+                except (TypeError, ValueError):
+                    pass
+            exp_w = round(w_mm * MM * export_dpi)
+            exp_h = round(h_mm * MM * export_dpi)
+            size_tol = max(4, round(0.01 * export_dpi))
+            if not tight_export and (abs(obs_w - exp_w) > size_tol or abs(obs_h - exp_h) > size_tol):
+                checks.append(
+                    QACheck(
+                        check_id="physical_png_size",
+                        panel_id="export",
+                        severity="WARN" if is_fidelity else "FAIL",
+                        observed=f"{obs_w}x{obs_h} px",
+                        expected=f"~{exp_w}x{exp_h} px ({w_mm:.1f}x{h_mm:.1f} mm @ {export_dpi:g} dpi)",
+                        fix="check savefig bbox_inches=None",
+                        status="ok" if is_fidelity else "needs_fix",
+                    )
+                )
+            else:
+                checks.append(
+                    QACheck(
+                        check_id="physical_png_size",
+                        panel_id="export",
+                        severity="PASS",
+                        observed=f"{obs_w}x{obs_h} px" + (" (tight bbox)" if tight_export else ""),
+                        expected=f"~{exp_w}x{exp_h} px" if not tight_export else "valid tight-cropped PNG",
+                        fix="none",
+                        status="ok",
+                    )
+                )
+    if svg_path is not None:
+        if not Path(svg_path).exists():
+            checks.append(
+                QACheck(
+                    check_id="svg_editable_text",
+                    panel_id="export",
+                    severity="FAIL",
+                    observed=f"missing {svg_path}",
+                    expected="exported SVG file",
+                    fix="save SVG before running artifact QA",
+                    status="needs_fix",
+                )
+            )
+        else:
+            svg_txt = Path(svg_path).read_text(encoding="utf8", errors="ignore")
+            has_text = bool(re.search(r"<text\b", svg_txt))
+            resolved_needs_text = len(_visible_texts(fig)) > 0 if needs_text is None else bool(needs_text)
+            ok_svg = has_text or not resolved_needs_text
+            checks.append(
+                QACheck(
+                    check_id="svg_editable_text",
+                    panel_id="export",
+                    severity="PASS" if ok_svg else "FAIL",
+                    observed="editable <text> present"
+                    if has_text
+                    else ("no visible text in figure" if not resolved_needs_text else "no <text> elements found"),
+                    expected="editable SVG text (svg.fonttype='none')",
+                    fix="none" if ok_svg else "set svg.fonttype='none'",
+                    status="ok" if ok_svg else "needs_fix",
+                )
+            )
+    if pdf_path is not None:
+        p = Path(pdf_path)
+        if not p.exists():
+            checks.append(
+                QACheck(
+                    check_id="pdf_artifact",
+                    panel_id="export",
+                    severity="FAIL",
+                    observed=f"missing {p}",
+                    expected="exported PDF file with TrueType fonts",
+                    fix="save PDF before running artifact QA",
+                    status="needs_fix",
+                )
+            )
+        else:
+            raw = p.read_bytes()
+            ok_pdf = raw.startswith(b"%PDF-") and len(raw) > 100
+            checks.append(
+                QACheck(
+                    check_id="pdf_artifact",
+                    panel_id="export",
+                    severity="PASS" if ok_pdf else "FAIL",
+                    observed=f"valid PDF ({len(raw)} bytes)" if ok_pdf else "invalid PDF header",
+                    expected="valid PDF with editable TrueType fonts (pdf.fonttype=42)",
+                    fix="none" if ok_pdf else "re-export PDF with pdf.fonttype=42",
+                    status="ok" if ok_pdf else "needs_fix",
+                )
+            )
+    if eps_path is not None:
+        p = Path(eps_path)
+        if not p.exists():
+            checks.append(
+                QACheck(
+                    check_id="eps_artifact",
+                    panel_id="export",
+                    severity="FAIL",
+                    observed=f"missing {p}",
+                    expected="exported EPS file with TrueType fonts",
+                    fix="save EPS before running artifact QA",
+                    status="needs_fix",
+                )
+            )
+        else:
+            head = p.read_bytes()[:128]
+            ok_eps = head.startswith(b"%!PS-Adobe-") and b"EPSF" in head
+            checks.append(
+                QACheck(
+                    check_id="eps_artifact",
+                    panel_id="export",
+                    severity="PASS" if ok_eps else "FAIL",
+                    observed="valid EPS header" if ok_eps else "invalid EPS header",
+                    expected="valid EPS with editable TrueType fonts (ps.fonttype=42)",
+                    fix="none" if ok_eps else "re-export EPS with ps.fonttype=42",
+                    status="ok" if ok_eps else "needs_fix",
+                )
+            )
+    if tiff_path is not None:
+        p = Path(tiff_path)
+        if not p.exists():
+            checks.append(
+                QACheck(
+                    check_id="tiff_artifact",
+                    panel_id="export",
+                    severity="FAIL",
+                    observed=f"missing {p}",
+                    expected="exported LZW-compressed TIFF file",
+                    fix="save TIFF before running artifact QA",
+                    status="needs_fix",
+                )
+            )
+        else:
+            from PIL import Image
+
+            with Image.open(p) as im:
+                obs_w, obs_h = im.size
+                comp = im.info.get("compression", "")
+                file_dpi = im.info.get("dpi")
+            export_dpi = float(dpi) if dpi is not None else orig_dpi
+            if dpi is None and is_free_aspect and isinstance(file_dpi, (tuple, list)) and len(file_dpi) >= 2:
+                try:
+                    fd_x, fd_y = float(file_dpi[0]), float(file_dpi[1])
+                    if np.isfinite(fd_x) and np.isfinite(fd_y) and fd_x > 10.0 and fd_y > 10.0:
+                        export_dpi = fd_x
+                except (TypeError, ValueError):
+                    pass
+            exp_w = round(w_mm * MM * export_dpi)
+            exp_h = round(h_mm * MM * export_dpi)
+            size_tol = max(4, round(0.01 * export_dpi))
+            ok_size = tight_export or (abs(obs_w - exp_w) <= size_tol and abs(obs_h - exp_h) <= size_tol)
+            checks.append(
+                QACheck(
+                    check_id="tiff_artifact",
+                    panel_id="export",
+                    severity="PASS" if ok_size else "FAIL",
+                    observed=f"{obs_w}x{obs_h} px ({comp})",
+                    expected=f"~{exp_w}x{exp_h} px (tiff_lzw)" if not tight_export else "valid tight-cropped TIFF",
+                    fix="none" if ok_size else "check savefig bbox_inches=None",
+                    status="ok" if ok_size else "needs_fix",
+                )
+            )
+
+    return checks
+
+
+def evaluate_exported_artifacts(
+    fig,
+    *,
+    spec: dict | None = None,
+    png_path: Path | None = None,
+    svg_path: Path | None = None,
+    pdf_path: Path | None = None,
+    eps_path: Path | None = None,
+    tiff_path: Path | None = None,
+    dpi: float | None = None,
+    free_aspect: bool | None = None,
+    mode: str | None = None,
+    base_qa: dict | None = None,
+) -> dict:
+    """Validate exported figure artifacts without triggering ``fig.canvas.draw()``.
+
+    When ``base_qa`` is supplied, returns a new QA report merging the export artifact
+    checks into ``base_qa`` (preserving extra fields such as ``repairs_applied``) and
+    recalculating ``fail_count``, ``warn_count``, and ``overall``.
+    """
+    spec_dict = spec or {}
+    effective_mode = mode if mode is not None else (base_qa.get("mode") if base_qa is not None else None)
+    resolved_mode, _, _ = _resolve_qa_mode_and_aspect(fig, spec_dict, mode=effective_mode, free_aspect=free_aspect)
+    artifact_checks = _build_export_artifact_checks(
+        fig,
+        spec=spec_dict,
+        png_path=png_path,
+        svg_path=svg_path,
+        pdf_path=pdf_path,
+        eps_path=eps_path,
+        tiff_path=tiff_path,
+        dpi=dpi,
+        free_aspect=free_aspect,
+        mode=effective_mode,
+    )
+    artifact_dicts = [c.to_dict() for c in artifact_checks]
+
+    if base_qa is None:
+        n_fail = sum(1 for c in artifact_dicts if c["severity"] == "FAIL")
+        n_warn = sum(1 for c in artifact_dicts if c["severity"] == "WARN")
+        overall = "FAIL" if n_fail else ("WARN" if n_warn else "PASS")
+        return {
+            "overall": overall,
+            "mode": resolved_mode,
+            "fail_count": n_fail,
+            "warn_count": n_warn,
+            "checks": artifact_dicts,
+        }
+
+    new_ids = {c["check_id"] for c in artifact_dicts}
+    merged_checks = [dict(c) for c in base_qa.get("checks", []) if c.get("check_id") not in new_ids]
+    insert_at = len(merged_checks)
+    for idx, chk in enumerate(merged_checks):
+        if chk.get("check_id") in ("palette_accessibility", "provenance_metadata"):
+            insert_at = idx
+            break
+    merged_checks[insert_at:insert_at] = artifact_dicts
+
+    n_fail = sum(1 for c in merged_checks if c.get("severity") == "FAIL")
+    n_warn = sum(1 for c in merged_checks if c.get("severity") == "WARN")
+    overall = "FAIL" if n_fail else ("WARN" if n_warn else "PASS")
+    merged = dict(base_qa)
+    merged["overall"] = overall
+    merged["mode"] = resolved_mode
+    merged["fail_count"] = n_fail
+    merged["warn_count"] = n_warn
+    merged["checks"] = merged_checks
+    return merged
+
+
 def evaluate_figure(
     fig,
     spec: dict | None = None,
@@ -1150,19 +1572,9 @@ def evaluate_figure(
     spec_was_none = spec is None
     spec = spec or {}
     preset = get_preset(preset_name)
-    raw_mode = mode if mode is not None else spec.get("mode") or getattr(fig, "_brainplot_qa_mode", None)
-    norm_mode = str(raw_mode).strip().lower() if raw_mode is not None else "house"
-    is_fidelity = norm_mode == "fidelity" or str(spec.get("qa_mode", "")).strip().lower() == "fidelity"
-    resolved_mode = "fidelity" if is_fidelity else ("ppt" if norm_mode == "ppt" else "house")
-    if free_aspect is not None:
-        is_free_aspect = bool(free_aspect)
-    else:
-        is_free_aspect = bool(
-            (norm_mode == "ppt")
-            or spec.get("free_aspect")
-            or (str(spec.get("mode", "")).strip().lower() == "ppt")
-            or getattr(fig, "_brainplot_ppt_free_aspect", False)
-        )
+    resolved_mode, is_fidelity, is_free_aspect = _resolve_qa_mode_and_aspect(
+        fig, spec, mode=mode, free_aspect=free_aspect
+    )
     resolved_plugin_name = plugin or getattr(fig, "_brainplot_plugin", None)
 
     orig_dpi = float(fig.dpi)
@@ -1518,48 +1930,121 @@ def evaluate_figure(
         if not visible_non_cbar_axes:
             empty_data_diags.append({"panel_id": "figure", "reason": "no_visible_axes"})
         else:
-            # Temporarily hide reference-transform artists (axvline/axhline/axvspan) before sampling
-            # axes interior pixels so a single reference line cannot masquerade as plotted data.
-            data_only_rgba_buf = rgba_buf
-            ref_artists = _iter_visible_reference_artists(visible_non_cbar_axes) if rgba_buf is not None else []
-            if ref_artists and callable(buf_fn):
-                rgba_buf = rgba_buf.copy()
-                saved_vis = [(artist, artist.get_visible()) for artist in ref_artists]
-                saved_layout = fig.get_layout_engine()
-                if saved_layout is not None:
-                    fig.set_layout_engine("none")
-                try:
-                    for artist, _ in saved_vis:
-                        artist.set_visible(False)
-                    fig.canvas.draw()
-                    try:
-                        data_only_rgba_buf = np.asarray(buf_fn()).copy()
-                    except (AttributeError, RuntimeError, ValueError):
-                        data_only_rgba_buf = rgba_buf
-                finally:
-                    try:
-                        for artist, orig_vis in saved_vis:
-                            artist.set_visible(orig_vis)
-                        fig.canvas.draw()
-                    finally:
-                        if saved_layout is not None:
-                            fig.set_layout_engine(saved_layout)
-
+            # First run structural data-artist inspection so non-data axes and axes that already
+            # fail with finite_artists == 0 skip raster probing completely.
+            structural_results: list[tuple[object, bool, int, int, str | None]] = []
             for ax in visible_non_cbar_axes:
                 is_dp, n_tot, n_fin, reason = _inspect_axis_data_content(
                     ax,
                     renderer,
-                    data_only_rgba_buf,
+                    None,
                     fig_bg_rgb=fig_bg_rgb,
                     probe_dpi=probe_dpi,
+                    check_raster=False,
                 )
+                structural_results.append((ax, is_dp, n_tot, n_fin, reason))
+
+            raster_candidates = [ax for ax, is_dp, _nt, _nf, reason in structural_results if is_dp and reason is None]
+            ref_axes_with_refs: set[int] = set()
+            if rgba_buf is not None and raster_candidates:
+                for ax in visible_non_cbar_axes:
+                    if _iter_visible_reference_artists([ax]):
+                        ref_axes_with_refs.add(id(ax))
+
+            def _axis_affected_by_refs(ax) -> bool:
+                if id(ax) in ref_axes_with_refs:
+                    return True
+                for ref_ax in visible_non_cbar_axes:
+                    if id(ref_ax) in ref_axes_with_refs and _axes_are_twinned(ax, ref_ax):
+                        return True
+                return False
+
+            ref_probe_axes = [ax for ax in raster_candidates if _axis_affected_by_refs(ax)]
+            raster_blank_ids: set[int] = set()
+
+            if rgba_buf is not None and raster_candidates:
+                # Non-reference axes can be checked directly against Draw #1 rgba_buf.
+                ref_probe_id_set = {id(ax) for ax in ref_probe_axes}
+                for ax in raster_candidates:
+                    if id(ax) not in ref_probe_id_set:
+                        bb = ax.get_window_extent(renderer=renderer)
+                        if _rgba_interior_is_uniform(rgba_buf, bb, probe_dpi):
+                            raster_blank_ids.add(id(ax))
+
+                if ref_probe_axes:
+                    can_agg_probe = (
+                        callable(buf_fn)
+                        and callable(getattr(fig.canvas, "copy_from_bbox", None))
+                        and callable(getattr(fig.canvas, "restore_region", None))
+                    )
+                    fallback_axes: list = []
+                    if can_agg_probe:
+                        # Preserve full-figure Draw #1 rgba_buf for text_contrast before modifying Agg buffer.
+                        if dpi_downgraded:
+                            rgba_buf = rgba_buf.copy()
+                        for ax in ref_probe_axes:
+                            bb = ax.get_window_extent(renderer=renderer)
+                            probed = _probe_axis_data_raster_agg(
+                                fig,
+                                ax,
+                                renderer,
+                                buf_fn,
+                                bb,
+                                fig_bg_rgb,
+                                probe_dpi,
+                                restore_canvas=not dpi_downgraded,
+                            )
+                            if probed is None:
+                                fallback_axes.append(ax)
+                            elif probed:
+                                raster_blank_ids.add(id(ax))
+                    else:
+                        fallback_axes = ref_probe_axes
+
+                    # Clean fallback for non-Agg canvases lacking copy_from_bbox / restore_region.
+                    if fallback_axes and callable(buf_fn):
+                        ref_artists = _iter_visible_reference_artists(visible_non_cbar_axes)
+                        if ref_artists:
+                            rgba_buf = rgba_buf.copy()
+                            saved_vis = [(artist, artist.get_visible()) for artist in ref_artists]
+                            saved_layout = fig.get_layout_engine()
+                            if saved_layout is not None:
+                                fig.set_layout_engine("none")
+                            try:
+                                for artist, _ in saved_vis:
+                                    artist.set_visible(False)
+                                fig.canvas.draw()
+                                try:
+                                    data_only_rgba_buf = np.asarray(buf_fn()).copy()
+                                except (AttributeError, RuntimeError, ValueError):
+                                    data_only_rgba_buf = rgba_buf
+                            finally:
+                                try:
+                                    for artist, orig_vis in saved_vis:
+                                        artist.set_visible(orig_vis)
+                                    if not dpi_downgraded:
+                                        fig.canvas.draw()
+                                finally:
+                                    if saved_layout is not None:
+                                        fig.set_layout_engine(saved_layout)
+                            for ax in fallback_axes:
+                                bb = ax.get_window_extent(renderer=renderer)
+                                if _rgba_interior_is_uniform(data_only_rgba_buf, bb, probe_dpi):
+                                    raster_blank_ids.add(id(ax))
+
+            for ax, is_dp, n_tot, n_fin, reason in structural_results:
                 if is_dp:
                     data_panel_axes.append(ax)
-                    if reason is not None:
+                    final_reason = (
+                        reason
+                        if reason is not None
+                        else ("zero_visual_content_in_axes" if id(ax) in raster_blank_ids else None)
+                    )
+                    if final_reason is not None:
                         empty_data_diags.append(
                             {
                                 "panel_id": _panel_id_for_axis(ax, ax_index_map),
-                                "reason": reason,
+                                "reason": final_reason,
                                 "total_data_artists": n_tot,
                                 "finite_data_artists": n_fin,
                             }
@@ -1813,7 +2298,6 @@ def evaluate_figure(
             fig.set_dpi(orig_dpi)
 
     # 2. Physical size & SVG editable text verification (if artifacts already written)
-    tight_export = bool(spec.get("tight_export", False))
     w_mm = float(spec.get("width_mm", fig.get_figwidth() / MM))
     h_mm = float(spec.get("height_mm", fig.get_figheight() / MM))
     if is_free_aspect:
@@ -1853,191 +2337,21 @@ def evaluate_figure(
                     status="needs_fix",
                 )
             )
-    if png_path is not None:
-        if not Path(png_path).exists():
-            checks.append(
-                QACheck(
-                    check_id="physical_png_size",
-                    panel_id="export",
-                    severity="FAIL",
-                    observed=f"missing {png_path}",
-                    expected="exported PNG file",
-                    fix="save PNG before running artifact QA",
-                    status="needs_fix",
-                )
-            )
-        else:
-            from PIL import Image
-
-            with Image.open(png_path) as im:
-                obs_w, obs_h = im.size
-                file_dpi = im.info.get("dpi")
-            export_dpi = float(dpi) if dpi is not None else orig_dpi
-            if dpi is None and is_free_aspect and isinstance(file_dpi, (tuple, list)) and len(file_dpi) >= 2:
-                try:
-                    fd_x, fd_y = float(file_dpi[0]), float(file_dpi[1])
-                    if np.isfinite(fd_x) and np.isfinite(fd_y) and fd_x > 10.0 and fd_y > 10.0:
-                        export_dpi = fd_x
-                except (TypeError, ValueError):
-                    pass
-            exp_w = round(w_mm * MM * export_dpi)
-            exp_h = round(h_mm * MM * export_dpi)
-            size_tol = max(4, round(0.01 * export_dpi))
-            if not tight_export and (abs(obs_w - exp_w) > size_tol or abs(obs_h - exp_h) > size_tol):
-                checks.append(
-                    QACheck(
-                        check_id="physical_png_size",
-                        panel_id="export",
-                        severity="WARN" if is_fidelity else "FAIL",
-                        observed=f"{obs_w}x{obs_h} px",
-                        expected=f"~{exp_w}x{exp_h} px ({w_mm:.1f}x{h_mm:.1f} mm @ {export_dpi:g} dpi)",
-                        fix="check savefig bbox_inches=None",
-                        status="ok" if is_fidelity else "needs_fix",
-                    )
-                )
-            else:
-                checks.append(
-                    QACheck(
-                        check_id="physical_png_size",
-                        panel_id="export",
-                        severity="PASS",
-                        observed=f"{obs_w}x{obs_h} px" + (" (tight bbox)" if tight_export else ""),
-                        expected=f"~{exp_w}x{exp_h} px" if not tight_export else "valid tight-cropped PNG",
-                        fix="none",
-                        status="ok",
-                    )
-                )
-    if svg_path is not None:
-        if not Path(svg_path).exists():
-            checks.append(
-                QACheck(
-                    check_id="svg_editable_text",
-                    panel_id="export",
-                    severity="FAIL",
-                    observed=f"missing {svg_path}",
-                    expected="exported SVG file",
-                    fix="save SVG before running artifact QA",
-                    status="needs_fix",
-                )
-            )
-        else:
-            svg_txt = Path(svg_path).read_text(encoding="utf8", errors="ignore")
-            has_text = bool(re.search(r"<text\b", svg_txt))
-            needs_text = len(texts) > 0
-            ok_svg = has_text or not needs_text
-            checks.append(
-                QACheck(
-                    check_id="svg_editable_text",
-                    panel_id="export",
-                    severity="PASS" if ok_svg else "FAIL",
-                    observed="editable <text> present"
-                    if has_text
-                    else ("no visible text in figure" if not needs_text else "no <text> elements found"),
-                    expected="editable SVG text (svg.fonttype='none')",
-                    fix="none" if ok_svg else "set svg.fonttype='none'",
-                    status="ok" if ok_svg else "needs_fix",
-                )
-            )
-    if pdf_path is not None:
-        p = Path(pdf_path)
-        if not p.exists():
-            checks.append(
-                QACheck(
-                    check_id="pdf_artifact",
-                    panel_id="export",
-                    severity="FAIL",
-                    observed=f"missing {p}",
-                    expected="exported PDF file with TrueType fonts",
-                    fix="save PDF before running artifact QA",
-                    status="needs_fix",
-                )
-            )
-        else:
-            raw = p.read_bytes()
-            ok_pdf = raw.startswith(b"%PDF-") and len(raw) > 100
-            checks.append(
-                QACheck(
-                    check_id="pdf_artifact",
-                    panel_id="export",
-                    severity="PASS" if ok_pdf else "FAIL",
-                    observed=f"valid PDF ({len(raw)} bytes)" if ok_pdf else "invalid PDF header",
-                    expected="valid PDF with editable TrueType fonts (pdf.fonttype=42)",
-                    fix="none" if ok_pdf else "re-export PDF with pdf.fonttype=42",
-                    status="ok" if ok_pdf else "needs_fix",
-                )
-            )
-    if eps_path is not None:
-        p = Path(eps_path)
-        if not p.exists():
-            checks.append(
-                QACheck(
-                    check_id="eps_artifact",
-                    panel_id="export",
-                    severity="FAIL",
-                    observed=f"missing {p}",
-                    expected="exported EPS file with TrueType fonts",
-                    fix="save EPS before running artifact QA",
-                    status="needs_fix",
-                )
-            )
-        else:
-            head = p.read_bytes()[:128]
-            ok_eps = head.startswith(b"%!PS-Adobe-") and b"EPSF" in head
-            checks.append(
-                QACheck(
-                    check_id="eps_artifact",
-                    panel_id="export",
-                    severity="PASS" if ok_eps else "FAIL",
-                    observed="valid EPS header" if ok_eps else "invalid EPS header",
-                    expected="valid EPS with editable TrueType fonts (ps.fonttype=42)",
-                    fix="none" if ok_eps else "re-export EPS with ps.fonttype=42",
-                    status="ok" if ok_eps else "needs_fix",
-                )
-            )
-    if tiff_path is not None:
-        p = Path(tiff_path)
-        if not p.exists():
-            checks.append(
-                QACheck(
-                    check_id="tiff_artifact",
-                    panel_id="export",
-                    severity="FAIL",
-                    observed=f"missing {p}",
-                    expected="exported LZW-compressed TIFF file",
-                    fix="save TIFF before running artifact QA",
-                    status="needs_fix",
-                )
-            )
-        else:
-            from PIL import Image
-
-            with Image.open(p) as im:
-                obs_w, obs_h = im.size
-                comp = im.info.get("compression", "")
-                file_dpi = im.info.get("dpi")
-            export_dpi = float(dpi) if dpi is not None else orig_dpi
-            if dpi is None and is_free_aspect and isinstance(file_dpi, (tuple, list)) and len(file_dpi) >= 2:
-                try:
-                    fd_x, fd_y = float(file_dpi[0]), float(file_dpi[1])
-                    if np.isfinite(fd_x) and np.isfinite(fd_y) and fd_x > 10.0 and fd_y > 10.0:
-                        export_dpi = fd_x
-                except (TypeError, ValueError):
-                    pass
-            exp_w = round(w_mm * MM * export_dpi)
-            exp_h = round(h_mm * MM * export_dpi)
-            size_tol = max(4, round(0.01 * export_dpi))
-            ok_size = tight_export or (abs(obs_w - exp_w) <= size_tol and abs(obs_h - exp_h) <= size_tol)
-            checks.append(
-                QACheck(
-                    check_id="tiff_artifact",
-                    panel_id="export",
-                    severity="PASS" if ok_size else "FAIL",
-                    observed=f"{obs_w}x{obs_h} px ({comp})",
-                    expected=f"~{exp_w}x{exp_h} px (tiff_lzw)" if not tight_export else "valid tight-cropped TIFF",
-                    fix="none" if ok_size else "check savefig bbox_inches=None",
-                    status="ok" if ok_size else "needs_fix",
-                )
-            )
+    checks.extend(
+        _build_export_artifact_checks(
+            fig,
+            spec=spec,
+            png_path=png_path,
+            svg_path=svg_path,
+            pdf_path=pdf_path,
+            eps_path=eps_path,
+            tiff_path=tiff_path,
+            dpi=dpi,
+            free_aspect=free_aspect,
+            mode=mode,
+            needs_text=len(texts) > 0,
+        )
+    )
 
     # 2b. Default CVD / grayscale palette accessibility check (Tier 2: FAIL in house, WARN in fidelity)
     if spec.get("check_palette", True):
