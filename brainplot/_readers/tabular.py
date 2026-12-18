@@ -230,7 +230,7 @@ def inspect_path(target: str | Path) -> dict:
                 "coordinate_space": coord_space,
                 "recommended_modules": [
                     "brainplot.source",
-                    "brainplot.compose (brain_slice/brain_glass/brain_surface)",
+                    "brainplot.mosaic (neuro_map)",
                 ],
             }
         if suf in (".csv", ".tsv", ".txt", ".xlsx", ".xls", ".parquet", ".json", ".sav"):
@@ -251,7 +251,7 @@ def inspect_path(target: str | Path) -> dict:
                             "keys": list(raw_obj.keys()),
                             "file_size_bytes": file_size_bytes,
                             "matched_plugins": matched_obj,
-                            "recommended_modules": _append_plugin_recommendations(["brainplot.compose"], matched_obj),
+                            "recommended_modules": _append_plugin_recommendations(["brainplot.mosaic"], matched_obj),
                         }
             df = load_stats_table(p, nrows=200)
             cols = list(df.columns)
@@ -273,13 +273,13 @@ def inspect_path(target: str | Path) -> dict:
                 cond_c = next((c for c in cols if str(c).lower() in ("condition", "cond", "task")), None)
                 is_trial = (df.groupby([subj_c] + ([cond_c] if cond_c else [])).size().max() > 1) if len(df) else False
                 kind = "behavior_trial_table" if is_trial else "behavior_subject_table"
-                mods = ["brainplot.behavior", "brainplot.compose (grammar/behavior_*)"]
+                mods = ["brainplot.behavior", "brainplot.mosaic"]
             elif len(cols) >= 3 and str(cols[0]).lower() in ("", "unnamed: 0", "label", "channel", "roi", "node"):
                 kind = "connectivity_matrix"
-                mods = ["brainplot.stats", "brainplot.compose (conn_matrix/conn_circle)"]
+                mods = ["brainplot.stats", "brainplot.mosaic"]
             else:
                 kind = "stats_table"
-                mods = ["brainplot.stats", "brainplot.behavior", "brainplot.compose (grammar/stats_*)"]
+                mods = ["brainplot.stats", "brainplot.behavior", "brainplot.mosaic"]
             schema = infer_table_schema(df, source=p)
             matched = _match_registered_plugins(cols, data_format=suf)
             if suf in (".csv", ".tsv", ".txt"):
@@ -323,20 +323,20 @@ def inspect_path(target: str | Path) -> dict:
             with np.load(p, allow_pickle=False) as z:
                 keys = list(z.files)
             if "centers" in keys:
-                kind, mods = "microstate_templates", ["brainplot.microstate", "brainplot.compose (microstate_3in1)"]
+                kind, mods = "microstate_templates", ["brainplot.microstate", "brainplot.mosaic"]
             elif "matrix" in keys:
-                kind, mods = "connectivity_matrix", ["brainplot.stats", "brainplot.compose (conn_matrix)"]
+                kind, mods = "connectivity_matrix", ["brainplot.stats", "brainplot.mosaic"]
             elif "psd" in keys and "freqs" in keys:
-                kind, mods = "psd_npz", ["brainplot.tfr", "brainplot.compose (psd_spectrum/psd_band_topomaps)"]
+                kind, mods = "psd_npz", ["brainplot.tfr", "brainplot.mosaic"]
             elif ("scores" in keys or "generalization" in keys) and ("times" in keys or "times_ms" in keys):
                 kind, mods = (
                     "mvpa_npz",
-                    ["brainplot.decoding", "brainplot.compose (mvpa_timecourse/mvpa_generalization)"],
+                    ["brainplot.decoding", "brainplot.mosaic"],
                 )
             elif "freqs" in keys:
-                kind, mods = "tfr_npz", ["brainplot.tfr", "brainplot.compose (tfr)"]
+                kind, mods = "tfr_npz", ["brainplot.tfr", "brainplot.mosaic"]
             else:
-                kind, mods = "npz_generic", ["brainplot.compose"]
+                kind, mods = "npz_generic", ["brainplot.mosaic"]
             matched = _match_registered_plugins(keys, data_format=".npz")
             return {
                 "path": str(p),
@@ -349,7 +349,7 @@ def inspect_path(target: str | Path) -> dict:
             return {
                 "path": str(p),
                 "detected_kind": "tfr_h5",
-                "recommended_modules": ["brainplot.tfr", "brainplot.compose (tfr)"],
+                "recommended_modules": ["brainplot.tfr", "brainplot.mosaic"],
             }
         if suf == ".stc":
             from brainplot._provenance import normalize_coordinate_space
@@ -391,7 +391,7 @@ def inspect_path(target: str | Path) -> dict:
             "sample_subjects": subs[:10],
             "modalities": modalities,
             "has_participants_tsv": (p / "participants.tsv").exists(),
-            "recommended_modules": ["brainplot.compose", "brainplot.behavior", "brainplot.source", "brainplot.erp"],
+            "recommended_modules": ["brainplot.mosaic", "brainplot.behavior", "brainplot.source", "brainplot.erp"],
         }
     if (p / "run_metadata.json").exists() and (p / "time_axis.csv").exists():
         meta = json.loads((p / "run_metadata.json").read_text(encoding="utf8"))

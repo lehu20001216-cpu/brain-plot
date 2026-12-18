@@ -1235,6 +1235,15 @@ def plot_loaded(
                 bp.topo.plot(evoked, time=t_kw, **kwargs) if "times" not in kwargs else bp.topo.plot(evoked, **kwargs)
             )
             return _apply_ppt_sizing(disp, ppt)
+        data_arr = np.asarray(payload["data"])
+        ch_names = payload.get("ch_names") or []
+        if (
+            chosen == "waveform"
+            and "labels" not in kwargs
+            and data_arr.ndim == 2
+            and len(ch_names) == data_arr.shape[0]
+        ):
+            kwargs["labels"] = list(ch_names)
         disp = bp.erp.plot(
             payload["data"],
             kind=chosen,
@@ -1253,6 +1262,15 @@ def plot_loaded(
             mat = bundle.data[:, ch_idx, :]
             disp = bp.erp.plot(mat, kind="image", times=payload["times"], unit=payload["unit"], **kwargs)
             return _apply_ppt_sizing(disp, ppt)
+        data_arr = np.asarray(payload["data"])
+        ch_names = payload.get("ch_names") or []
+        if (
+            chosen == "waveform"
+            and "labels" not in kwargs
+            and data_arr.ndim == 2
+            and len(ch_names) == data_arr.shape[0]
+        ):
+            kwargs["labels"] = list(ch_names)
         disp = bp.erp.plot(
             payload["data"],
             kind=chosen,

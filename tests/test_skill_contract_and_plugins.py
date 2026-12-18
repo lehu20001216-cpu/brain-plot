@@ -334,6 +334,9 @@ def test_plugin_tier_metadata_and_legacy_aliases_preserved():
         assert info.tier == "plugin-tier"
         assert info.status == "frozen-extension"
         assert plugins.get_module_tier(mod_key) == "plugin-tier"
+        assert not info.module.startswith("brainplot._spec."), f"Stale _spec module in {mod_key}: {info.module}"
+        assert importlib.import_module(info.module) is not None
+        assert info.cli_command == "", f"Expected Python-API-only cli_command for {mod_key}, got {info.cli_command!r}"
 
     # Verify legacy v4 flat aliases were removed in v5.0
     assert not hasattr(bp, "_LEGACY_SLIDE_EXPORTS")

@@ -126,7 +126,7 @@ Units, style presets, and dataset provenance
 * Pass ``unit="uV"`` when supplying EEG NumPy arrays. MNE objects already store
   SI volts and seconds.
 * Three publication style presets are selectable via ``bp.theme(...)``,
-  ``bp.set_style(...)``, ``bp.house_context(...)``, or CLI ``--style``:
+  ``bp.set_style(...)``, or ``bp.house_context(...)``:
 
   * ``brain-paper`` (alias ``default``) — print-safe Okabe-Ito 6-color palette,
     cool charcoal ink/slate spine hierarchy (``tone="cool"``; selectable
@@ -148,5 +148,6 @@ Units, style presets, and dataset provenance
 * Offline examples load ``examples/data/eegbci_real_fixture.npz`` via
   ``np.load(..., allow_pickle=False)`` (derived from PhysioNet EEGBCI v1.0.0,
   ODC-By 1.0 license; regenerate via ``python examples/build_real_eeg_fixture.py``).
-* For declarative JSON publication specs, see :doc:`high_level`. For migrating
-  legacy v3/v4.0 flat names, see :doc:`migration`.
+* For the high-level ergonomic API and ``bp.mosaic`` composition, see
+  :doc:`high_level`. For migrating legacy v3/v4.0 flat names, see
+  :doc:`migration`.

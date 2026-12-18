@@ -44,17 +44,15 @@ disp = bp.plot(waves, times=times, labels=["Standard", "Target", "Target - Stand
 disp.add_window(0.30, 0.46, label="P3").caption("Offline synthetic P3 ERP").save("quickstart_p3.png", dpi=300)
 ```
 
-### 命令行 CLI（合成多被试示例数据）
+### 命令行 CLI（4 命令轻量化检查工具）
 
 ```bash
+brainplot version                                   # 打印已安装版本
 brainplot check-env                                 # 纯标准库环境与字体检查
+brainplot list-types                                # 列出 v5.0 支持的绘图领域与类型
 python examples/make_demo_data.py                   # 生成 2 组 x 12 被试（standard/target）
 brainplot inspect examples/demo_data                # 结构化查看分组、条件与通道
-brainplot erp examples/specs/p3_combo.json          # ERP 波形 + 头皮地形图
-brainplot microstate examples/specs/microstate_k4.json
 ```
-
-输出文件写在 `examples/brain_plot_demo_data/` 下（`ERP_topo/`、`microstate/`）。
 
 ---
 
@@ -63,7 +61,7 @@ brainplot microstate examples/specs/microstate_k4.json
 `brain-plot` 严格分层为两条轨道，并由 CI 静态契约守卫（`scripts/check_skill_library_contract.py` 与 `scripts/sync_skill_docs.py --check`）持续校验：
 
 1. **无头 Python 库（`brainplot/` + `brainplot` CLI）**：纯绘图、通用数据读取（`bp.load`、`bp.inspect`）、局部作用域样式（`bp.house_context`、`bp.ppt_context`、`bp.theme`）、可组合画布（`bp.mosaic`、`ax=` / `cax=` / `subfig=`）、末段派生计算（`brainplot.compute`）及硬门控 QA（`Display.qa`）。完全不依赖 `SKILL.md` 或对话状态，可直接用于脚本、Notebook 与 CI。
-2. **智能体技能外壳（`SKILL.md` + `brain-plot/references/`）**：[Claude Code](https://claude.com/claude-code) 交互工作流外壳，负责数据检查、分轮访谈确认、生成 JSON spec、调用 `brainplot <subcommand>`、管理 `.cache/` 与 `_run.json` 审计记录，以及逐区视觉 PNG QA。
+2. **智能体技能外壳（`SKILL.md` + `brain-plot/references/`）**：[Claude Code](https://claude.com/claude-code) 交互工作流外壳，负责通过 `brainplot inspect` 检查数据、分轮访谈确认、生成并运行 v5.0 Python 绘图调用（`bp.erp.joint`、`bp.mosaic` 等），以及逐区视觉 PNG QA。
 
 > **专注可视化 + 末段派生计算（只组装，不重算上游分析）。** 连续脑电预处理和从头聚类/TFR/PSD 估计仍由 MNE、FieldTrip、EEGLAB、Cartool 或 BESA 完成；`brainplot.compute` 仅提供幂等且带 provenance 追踪的绘图前末段辅助函数（ERP 基线/差异波/时间窗幅值、参考/极性对齐、TFR 基线归一化、GFP 与峰值定位、Cartool 全时间点微状态回拟合、绘图前汇总统计）。
 
@@ -109,13 +107,16 @@ mklink /J "%USERPROFILE%\.claude\skills\brain-plot" "%CD%\brain-plot"
 ```python
 import brainplot as bp
 
-summary = bp.inspect("examples/demo_data")          # 支持 Cartool/FieldTrip/EEGLAB/BESA/MNE/CSV 等
-bundle = bp.load("path/to/file_or_folder")          # 返回带 provenance 的 AnalysisBundle
-disp = bp.plot(bundle)                              # 进程内返回 Display；spec 模式返回 list[Path]
-disp.add_window(0.30, 0.46, label="P3").save("figure.png", dpi=600)
+summary = bp.inspect("examples/demo_data")          # 支持 BIDS-EEG、MNE (.fif/.vhdr/.edf/.bdf/.stc/*-psd.h5)、Cartool、FieldTrip、EEGLAB、BESA、CSV
+bundle = bp.load("path/to/file_or_bids_folder")     # 返回带 provenance 的 AnalysisBundle（支持 subject/session/task/run 筛选）
+disp = bp.plot(bundle)                              # 返回进程内 Display 句柄
+disp.add_window(0.30, 0.46, label="P3").save("figure.png", dpi=600, validate_qa=True)
+
+# 联合蝴蝶图 + 峰值头皮地形图（自动 GFP 寻峰或显式传入秒级 times）
+bp.erp.joint(evoked, times=[0.12, 0.30, 0.45]).save("erp_joint.png", dpi=600, validate_qa=True)
 ```
 
-也可以直接调用领域命名空间：`bp.erp.plot`、`bp.tfr.plot`、`bp.topo.plot`、`bp.microstate.plot`、`bp.decoding.plot`、`bp.stats.plot`、`bp.source.plot`、`bp.behavior.plot`，以及声明式总览与合成接口 `bp.erp.explore(...)`、`bp.erp.find_windows(...)`、`bp.compose(...)`。
+也可以直接调用 8 个领域命名空间：`bp.erp.plot`（含 `bp.erp.joint`、`bp.erp.waveform`、`bp.erp.image`、`bp.erp.topo_grid`）、`bp.topo.plot`、`bp.tfr.plot`、`bp.microstate.plot`、`bp.decoding.plot`、`bp.stats.plot`、`bp.source.plot`、`bp.behavior.plot`，以及多子图排版 `bp.mosaic(...)`。
 
 ### 2. 局部非全局样式：House vs. Fidelity 与 PPT 上下文
 
@@ -178,22 +179,24 @@ disp.save("checked.png", dpi=600, validate_qa=True) # 若 fail_count > 0 则抛 
 
 ---
 
-## 能画什么（统一 CLI 与声明式 Spec）
+## 能画什么（v5.0 单轨 Python API 与 4 命令 CLI）
 
-| 图 | 命令 / spec | 内容 |
+| 领域 / 入口 | 核心调用 | 内容 |
 |---|---|---|
-| ERP + 地形图 | `brainplot erp`，`kind: "combo"`（默认） | 纵向排列 ROI 波形分图（含灰带时间窗）+ 右侧共色标头皮地形图 |
-| 地形图 / 波形图 | `kind: "topo"` / `kind: "erp"` | 地形图分块，或 ROI / 单通道 / 通道网格波形 |
-| 总览与候选时间窗 | `bp.erp.explore(...)` / `bp.erp.find_windows(...)` | 3 × 3 波形总览网格与启发式候选时间窗 |
-| 微状态与跨 K 对比 | `brainplot microstate` | 模板地形图、butterfly 或 GFP、分段色带，或跨 K 模板行 |
-| 时频与功率谱 | `brainplot tfr` / `brainplot psd` | ROI 功率（dB）或 ITC（含时频窗与地形图行）；PSD 曲线与频段地形图 |
-| cluster permutation 结果 | `brainplot cluster` | 通道 × 时间 t/F 栅格 + µV 地形图，或按 cluster 展示峰值地形图与条件波形 |
-| 多子图合成 | `brainplot plot` / `brainplot compose` | Figure Contract v2.0 跨模态多子图排版合成器 |
-| 源定位图 | `brainplot source` | fsaverage 上的 dSPM / sLORETA / eLORETA 皮层图（需 `.[source]`） |
+| 通用读取与自动分发 | `bp.inspect(path)`、`bp.load(path)`、`bp.plot(data)` | 原生支持 MNE（`.fif`/`.vhdr`/`.edf`/`.bdf`/`.stc`/`*-psd.h5`）、零依赖 BIDS-EEG、Cartool、FieldTrip、EEGLAB、BESA 与宽/长表格自动读取与绘图 |
+| ERP 与联合蝴蝶地形图 | `bp.erp.plot(...)`、`bp.erp.joint(evoked)` | 总平均/多条件波形（支持 `dict[str, np.ndarray]` 与 MNE）、单试次 ERP Image、2-D 头皮通道网格、蝴蝶图 + 峰值地形图与引导线 |
+| 头皮地形图 | `bp.topo.plot(...)` | 单张地形图、时间序列地形图行、PSD 频段地形图与不确定性编码 |
+| 时频与功率谱 | `bp.tfr.plot(...)`、`bp.tfr.power(...)`、`bp.tfr.itc(...)`、`bp.tfr.psd(...)` | 时频功率（dB）、ITC 与 PSD 曲线，自动附加校准色标 |
+| 微状态分析 | `bp.microstate.plot(...)` | 模板地形图、butterfly/GFP 分段色带、状态转移矩阵与多方法对比 |
+| MVPA 解码 | `bp.decoding.plot(...)` | 解码时间进程与 2-D 时间泛化矩阵（含随机水平参考线） |
+| 统计与连接 | `bp.stats.plot(...)`、`bp.stats.cluster(...)`、`bp.stats.find_windows(...)` | cluster permutation 通道 × 时间栅格、功能连接矩阵/圆环、散点图与森林图 |
+| 源空间与脑成像 | `bp.source.plot(..., kind="envelope" \| "neuro_map")` | 进程内源空间包络/时间序列（`.stc` / `mne.SourceEstimate`）与体素 NIfTI 切片图 |
+| 行为与分布统计 | `bp.behavior.plot(...)` | 雨云图、箱线图、柱状图、相关性图与热图 |
+| 多子图组合 | `bp.mosaic(layout, subfigure_keys=...)` | 可组合多面板画布，自动继承 `SubFigure` 样式并通过 `label_panels()` 锚定子图字母 |
 
-声明式 spec 渲染均输出 PNG（600 dpi）、文字可编辑 SVG、`_caption.md` 与 `_run.json`，自动递增版本号（`_v01`、`_v02`…）并将旧版本归档至 `_history/`。每次 spec 调用均在独立子进程（`brainplot._worker`）执行，不改变 Notebook 的 Matplotlib 状态。
+所有绘图调用均直接在进程内执行，返回支持链式操作的 `Display` 句柄（`.add_window(...)`、`.caption(...)`、`.qa(...)`、`.save(path, dpi=600, validate_qa=True)`），并统一支持人体工学参数（`title`、`xlabel`、`ylabel`、`xlim`、`ylim`、`caption`、`save`、`style`、`palette`、`tone`、`mode`、`ax`、`subfig`、`cax`）。
 
-全部 54 个旧版扁平顶层函数仍作为向后兼容别名保留（触发 `DeprecationWarning`，迁移对照表见 [docs/manual/migration.rst](docs/manual/migration.rst)）。完整 spec 字段见 [`brain-plot/references/spec.md`](brain-plot/references/spec.md)；参考图复刻指南见 [`brain-plot/references/customize.md`](brain-plot/references/customize.md)。
+轻量化 `brainplot` CLI 仅保留 4 个检查与诊断子命令：`brainplot version`、`brainplot check-env`、`brainplot list-types` 与 `brainplot inspect <path>`。旧版 v4 扁平顶层别名、JSON spec 子进程引擎（`brainplot._worker`）与旧绘图 CLI 子命令已在 v5.0 中移除（迁移对照表见 [docs/manual/migration.rst](docs/manual/migration.rst)）。参考图复刻指南见 [`brain-plot/references/customize.md`](brain-plot/references/customize.md)。
 
 ---
 
@@ -203,18 +206,16 @@ disp.save("checked.png", dpi=600, validate_qa=True) # 若 fail_count > 0 则抛 
 
 1. **检查数据**（`brainplot inspect`）并阅读分析笔记；
 2. **分轮提问**并给出推荐默认值（论文或幻灯片画布、核心比较、分组、成分与时间窗）；
-3. 展示 **JSON spec** 等待确认；
-4. **渲染并检查 PNG**，核验 `layout_issues` 与视觉 QA 清单，交付图片与图注事实。
+3. 确认 **v5.0 Python 绘图调用**（`bp.erp.joint`、`bp.mosaic` 等）；
+4. 通过 `validate_qa=True` **渲染并检查 PNG**，核验视觉 QA 清单，交付图片与图注事实。
 
 ---
 
 ## 规则、测试与 Pre-Commit
 
 - [`docs/rules.md`](docs/rules.md)：完整科学、版面、风格与输出规则。
-- 测试套件位于根目录 [`tests/`](tests/)（无头 3D 环境配置见 [`docs/testing.md`](docs/testing.md)）：
-  - 非 3D 全量回归套件：`python tests/check_suite.py --exclude test_source`
-  - 单独运行 pytest 用例：`MPLBACKEND=Agg python -m pytest tests/`
-  - 与 `main` 逐像素一致性校验：`MPLBACKEND=Agg python tests/check_core_pixel_parity.py --git-base main`
+- 测试套件位于根目录 [`tests/`](tests/)：
+  - 全量 v5.0 回归测试：`MPLBACKEND=Agg python -m pytest -q`
   - 安装态 API 冒烟测试：`python examples/make_demo_data.py && python tests/test_brainplot_api.py`
   - 技能同步与静态契约检查：`python scripts/sync_skill_docs.py --check && python scripts/check_skill_library_contract.py`
 - 启用本地 pre-commit 钩子（在暂存快照上自动运行 Ruff、Skill 同步与契约检查及对应模块测试）：

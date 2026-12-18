@@ -94,6 +94,19 @@ def test_breakpoint2_directory_scan_mne_and_wide_csv(tmp_path: Path):
     assert list(b_csv.ch_names) == ["Fz", "Cz", "Pz"]
     assert b_csv.times_ms is not None and len(b_csv.times_ms) == 4
 
+    # End-to-end bp.plot(bp.load(wide_csv)).save(..., validate_qa=True) must preserve CSV channel names in legend
+    disp_csv = bp.plot(b_csv)
+    try:
+        leg = disp_csv.ax.get_legend()
+        assert leg is not None, "Wide CSV plot must include a legend with CSV channel names"
+        legend_labels = [t.get_text() for t in leg.get_texts()]
+        assert legend_labels == ["Fz", "Cz", "Pz"]
+        out_png = tmp_path / "wide_csv_erp.png"
+        saved = disp_csv.save(out_png, dpi=150, validate_qa=True)
+        assert saved.is_file()
+    finally:
+        disp_csv.close()
+
 
 # ---------------------------------------------------------------------------
 # Breakpoint 3: Default QA passes on built-in scalar figures; missing_colorbar stays FAIL
