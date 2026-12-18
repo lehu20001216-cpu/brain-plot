@@ -125,11 +125,7 @@ def _inset_axis_ids(fig) -> set[int]:
     for ax in all_axes:
         for child in getattr(ax, "child_axes", ()):
             insets.add(id(child))
-        if (
-            getattr(ax, "_brainplot_is_inset", False)
-            or getattr(ax, "_brainplot_topo_inset", False)
-            or getattr(ax, "_brainplot_topo_scale", False)
-        ):
+        if getattr(ax, "_brainplot_is_inset", False):
             insets.add(id(ax))
         loc = ax.get_axes_locator() if hasattr(ax, "get_axes_locator") else None
         if loc is not None and "inset" in type(loc).__name__.lower():
@@ -1398,6 +1394,16 @@ def evaluate_figure(
                 ax_b, pid_b, bb_b = ax_extents[j]
                 if _axes_are_twinned(ax_a, ax_b):
                     continue
+                a_bg = bool(getattr(ax_a, "_brainplot_is_background", False))
+                b_bg = bool(getattr(ax_b, "_brainplot_is_background", False))
+                a_topo = bool(
+                    getattr(ax_a, "_brainplot_topo_inset", False) or getattr(ax_a, "_brainplot_topo_scale", False)
+                )
+                b_topo = bool(
+                    getattr(ax_b, "_brainplot_topo_inset", False) or getattr(ax_b, "_brainplot_topo_scale", False)
+                )
+                if (a_bg and b_topo) or (b_bg and a_topo):
+                    continue
                 ow = min(float(bb_a.x1), float(bb_b.x1)) - max(float(bb_a.x0), float(bb_b.x0))
                 if ow <= ax_tol:
                     continue
@@ -1652,9 +1658,24 @@ def evaluate_figure(
                     inline_ok = len(inline_labels) >= n_colored and all(
                         lbl in visible_text_set for lbl in inline_labels
                     )
+
+                    def _has_rendered_spatial_sensors(child) -> bool:
+                        if not (getattr(child, "_brainplot_spatial_inset", False) and child.get_visible()):
+                            return False
+                        for coll in getattr(child, "collections", ()):
+                            if not coll.get_visible():
+                                continue
+                            try:
+                                offsets = np.asarray(coll.get_offsets(), dtype=float)
+                            except (AttributeError, TypeError, ValueError):
+                                continue
+                            if offsets.ndim == 2 and offsets.shape[0] >= 2 and offsets.shape[1] >= 2:
+                                if int(np.isfinite(offsets[:, :2]).all(axis=1).sum()) >= 2:
+                                    return True
+                        return False
+
                     spatial_key_ok = any(
-                        getattr(child, "_brainplot_spatial_inset", False) and child.get_visible()
-                        for child in getattr(ax, "child_axes", ())
+                        _has_rendered_spatial_sensors(child) for child in getattr(ax, "child_axes", ())
                     )
                     if not (own_ok or fig_shared_ok or inline_ok or spatial_key_ok):
                         missing_leg_panels.append(

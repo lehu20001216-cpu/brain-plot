@@ -299,6 +299,16 @@ def plot(
                     raise ValueError("bp.topo.plot(..., kind='psd', bands=...) requires info= (mne.Info).")
                 if freqs_arr is None:
                     raise ValueError("bp.topo.plot(..., kind='psd', bands=...) requires freqs= for array inputs.")
+                if not is_spectrum and picks is not None:
+                    from ._render.topomap import _picked_info
+
+                    if psd_vals.ndim != 2 or psd_vals.shape[0] != len(info["ch_names"]):
+                        raise ValueError(
+                            f"psd_2d must have shape (n_channels, n_freqs) matching info ({len(info['ch_names'])}); "
+                            f"got {psd_vals.shape}."
+                        )
+                    info, pick_idx, _ = _picked_info(info, picks, None)
+                    psd_vals = psd_vals[pick_idx]
                 band_items = _normalize_psd_bands(bands)
                 row_title = post_opts.pop("title", None) if len(band_items) > 1 else None
                 fig, row_axes = plot_psd_topomap_row(
@@ -373,6 +383,17 @@ def plot(
                 info = kwargs.pop("info", second)
                 if info is None:
                     raise ValueError("bp.topo.plot(..., kind='psd') requires info= (mne.Info).")
+                if picks is not None:
+                    from ._render.topomap import _picked_info
+
+                    arr_psd = np.asarray(data, dtype=float)
+                    if arr_psd.ndim not in (1, 2) or arr_psd.shape[0] != len(info["ch_names"]):
+                        raise ValueError(
+                            f"psd array must have first dimension matching info ({len(info['ch_names'])}); "
+                            f"got {arr_psd.shape}."
+                        )
+                    info, pick_idx, _ = _picked_info(info, picks, None)
+                    data = arr_psd[pick_idx]
                 ax_psd = plot_psd_topomap(data, info, **kwargs)
                 rfig = root_figure(ax_psd)
 

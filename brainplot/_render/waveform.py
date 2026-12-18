@@ -953,6 +953,7 @@ def render_erp_topo_grid(
     ]
     head_ax = _add_slot_axes(head_rect, zorder=0)
     head_ax.set_facecolor("none")
+    head_ax._brainplot_is_background = True
     _draw_head_outline(head_ax, active_style, legacy=is_legacy)
 
     # 2. Per-channel inset Axes.

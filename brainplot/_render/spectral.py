@@ -798,6 +798,7 @@ def plot_tfr_topo_grid(
     ]
     head_ax = _add_slot_axes(head_rect, zorder=0)
     head_ax.set_facecolor("none")
+    head_ax._brainplot_is_background = True
     _draw_head_outline(head_ax, active, legacy=is_legacy)
 
     # 2. Per-channel spectrogram insets
@@ -808,7 +809,6 @@ def plot_tfr_topo_grid(
     for ch_idx, (ch_name, rect) in enumerate(zip(picked_info["ch_names"], boxes_fig)):
         ch_ax = _add_slot_axes(rect, zorder=2)
         ch_ax._brainplot_topo_inset = True
-        ch_ax._brainplot_is_inset = True
         last_mesh = draw_tfr_mesh(
             ch_ax,
             t_s,
@@ -1316,6 +1316,17 @@ def plot_psd(
         x_lo_disp, x_hi_disp = lo_f, hi_f
         ax.set_xlim(x_lo_disp, x_hi_disp)
 
+    # Place band shading and non-overlapping band labels (stagger vertically when narrow bands collide)
+    ax_pos = ax.get_position()
+    root_fig = ax.get_figure(root=True) if hasattr(ax, "get_figure") else ax.figure
+    fig_w_in = float(root_fig.get_figwidth()) if hasattr(root_fig, "get_figwidth") else 3.5
+    ax_w_pt = max(float(ax_pos.width * fig_w_in * 72.0), 72.0)
+    band_fontsize = 5.5
+    row_intervals: list[list[tuple[float, float]]] = []
+    log_lo = float(np.log10(max(x_lo_disp, 1e-12))) if xscale == "log" else 0.0
+    log_span = max(float(np.log10(max(x_hi_disp, 1e-12))) - log_lo, 1e-9) if xscale == "log" else 1.0
+    lin_span = max(float(x_hi_disp - x_lo_disp), 1e-9)
+
     for b_idx, (b_name, b_lo, b_hi) in enumerate(band_items):
         x0 = max(b_lo, x_lo_disp)
         x1 = min(b_hi, x_hi_disp)
@@ -1324,26 +1335,77 @@ def plot_psd(
         shade = "#E2E8F0" if b_idx % 2 == 0 else "#CBD5E1"
         ax.axvspan(x0, x1, color=shade, alpha=0.22, lw=0, zorder=0)
         x_mid = float(np.sqrt(x0 * x1)) if xscale == "log" else 0.5 * (x0 + x1)
+        u_mid = (
+            (float(np.log10(max(x_mid, 1e-12))) - log_lo) / log_span
+            if xscale == "log"
+            else (x_mid - x_lo_disp) / lin_span
+        )
+        half_u = (0.5 * len(str(b_name)) * band_fontsize * 0.68 + 3.0) / ax_w_pt
+        iv_lo, iv_hi = u_mid - half_u, u_mid + half_u
+        placed_row = None
+        for r_idx, intervals in enumerate(row_intervals):
+            if all(iv_hi <= prev_lo or iv_lo >= prev_hi for prev_lo, prev_hi in intervals):
+                intervals.append((iv_lo, iv_hi))
+                placed_row = r_idx
+                break
+        if placed_row is None:
+            placed_row = len(row_intervals)
+            row_intervals.append([(iv_lo, iv_hi)])
+        y_lbl = max(0.72, 0.98 - placed_row * 0.095)
         ax.text(
             x_mid,
-            0.98,
+            y_lbl,
             b_name,
             transform=ax.get_xaxis_transform(),
             ha="center",
             va="top",
-            fontsize=5.5,
+            fontsize=band_fontsize,
             color="#475569",
             zorder=4,
         )
 
     if spatial_xy is not None and spatial_rgb is not None:
+        from matplotlib.patches import Circle
+
         from ._scalp import _draw_head_outline
 
-        # Place compact sensor inset in lower-left (away from upper-right legend and top band labels)
-        inset_rect = [0.03, 0.05, 0.20, 0.30] if (band_items or labels is not None) else [0.78, 0.64, 0.20, 0.32]
+        # Choose the least-crowded corner for the spatial sensor color-key inset
+        y_lo_ax, y_hi_ax = ax.get_ylim()
+        y_span_ax = max(float(y_hi_ax - y_lo_ax), 1e-12)
+        if xscale == "log":
+            u_pts = (np.log10(np.maximum(f_plot, 1e-12)) - log_lo) / log_span
+        else:
+            u_pts = (f_plot - x_lo_disp) / lin_span
+        v_pts = (y_plot - y_lo_ax) / y_span_ax
+        candidates = [
+            [0.77, 0.05, 0.21, 0.31],  # lower-right
+            [0.03, 0.05, 0.21, 0.31],  # lower-left
+        ]
+        if labels is None:
+            top_y = 0.56 if band_items else 0.64
+            candidates.insert(0, [0.77, top_y, 0.21, 0.31])  # upper-right (below band labels if present)
+
+        def _corner_crowding(rect: list[float]) -> int:
+            rx0, ry0, rw, rh = rect
+            in_x = (u_pts >= rx0 - 0.02) & (u_pts <= rx0 + rw + 0.02)
+            if not np.any(in_x):
+                return 0
+            sub_v = v_pts[:, in_x]
+            return int(np.sum((sub_v >= ry0 - 0.02) & (sub_v <= ry0 + rh + 0.02)))
+
+        inset_rect = min(candidates, key=_corner_crowding)
         sensor_ax = ax.inset_axes(inset_rect, zorder=6)
         sensor_ax.set_facecolor("none")
         sensor_ax._brainplot_spatial_inset = True
+        backdrop = Circle(
+            (0.0, 0.0),
+            1.06,
+            facecolor=active.facecolor,
+            edgecolor="none",
+            alpha=0.94,
+            zorder=0.5,
+        )
+        sensor_ax.add_patch(backdrop)
         _draw_head_outline(sensor_ax, active, legacy=is_legacy)
         sensor_ax.scatter(
             spatial_xy[:, 0],

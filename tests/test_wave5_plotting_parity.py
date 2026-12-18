@@ -519,3 +519,224 @@ def test_wave5_modes_pass_strict_qa(tmp_path) -> None:
         d_conn.save(tmp_path / "conn_circle.png", validate_qa=True)
     finally:
         d_conn.close()
+
+
+# ---------------------------------------------------------------------------
+# 5. Adversarial QA & PR #40 blind-review regression tests
+# ---------------------------------------------------------------------------
+
+
+def test_qa_detects_overlapping_topo_insets_and_empty_spatial_inset() -> None:
+    """Fix 1A & 1B: QA must catch overlapping topo_grid insets and empty _brainplot_spatial_inset bypasses."""
+    from brainplot._qa import evaluate_figure
+
+    # (a) Moving two topo_grid channel insets to overlap must fail axes_overlap
+    tfr = _make_average_tfr()
+    disp = bp.tfr.topo_grid(tfr, unit="dB", title="Overlap Test")
+    try:
+        insets = [a for a in disp.fig.axes if getattr(a, "_brainplot_topo_inset", False)]
+        assert len(insets) >= 2
+        insets[1].set_position(insets[0].get_position())
+        report = evaluate_figure(disp.fig)
+        overlap_checks = [c for c in report["checks"] if c["check_id"] == "axes_overlap"]
+        assert overlap_checks and overlap_checks[0]["severity"] == "FAIL"
+    finally:
+        disp.close()
+
+    # (b) An empty axes tagged _brainplot_spatial_inset=True must fail missing_legend
+    fig = Figure(figsize=(4.0, 3.0), dpi=100)
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot(111)
+    x = np.linspace(1.0, 40.0, 40)
+    ax.plot(x, np.sin(x), color="#1f77b4")
+    ax.plot(x, np.cos(x), color="#d62728")
+    fake_inset = ax.inset_axes([0.75, 0.65, 0.2, 0.3])
+    fake_inset._brainplot_spatial_inset = True
+    fake_inset.axis("off")
+    report2 = evaluate_figure(fig)
+    leg_checks = [c for c in report2["checks"] if c["check_id"] == "missing_legend"]
+    assert leg_checks and leg_checks[0]["severity"] == "FAIL"
+
+
+def test_psd_topomap_realistic_1e11_spectrum_colorbar_ticks_and_qa(tmp_path) -> None:
+    """Fix 2: Real MNE Spectrum (~1e-11 V²/Hz) PSD topomap colorbar ticks must be distinct and pass QA."""
+    spec = _make_spectrum(epochs=False, include_dc=True)
+    # Verify realistic EEG PSD magnitude (~1e-11 to 1e-10 V²/Hz)
+    raw_vals = spec.get_data()
+    assert 0.0 < float(np.max(raw_vals)) < 1e-8
+
+    d1 = bp.tfr.plot(spec, kind="psd_topomap", bands=True)
+    try:
+        cbar_ax = d1.axes[-1].child_axes[0]
+        tick_labels = [t.get_text() for t in cbar_ax.get_yticklabels() if t.get_text()]
+        assert len(set(tick_labels)) >= 3, f"Colorbar ticks collapsed: {tick_labels}"
+        d1.save(tmp_path / "psd_1e11_tfr.png", validate_qa=True)
+    finally:
+        d1.close()
+
+    d2 = bp.topo.plot(spec, kind="psd", bands=True)
+    try:
+        d2.save(tmp_path / "psd_1e11_topo.png", validate_qa=True)
+    finally:
+        d2.close()
+
+
+def test_circular_connectome_32ch_grouped_passes_qa(tmp_path) -> None:
+    """Fix 3: 32-channel grouped circular connectome passes strict QA via stats.plot and decoding.plot."""
+    ch_32 = [
+        "Fp1",
+        "Fp2",
+        "F7",
+        "F3",
+        "Fz",
+        "F4",
+        "F8",
+        "FC5",
+        "FC1",
+        "FC2",
+        "FC6",
+        "T7",
+        "C3",
+        "Cz",
+        "C4",
+        "T8",
+        "CP5",
+        "CP1",
+        "CP2",
+        "CP6",
+        "P7",
+        "P3",
+        "Pz",
+        "P4",
+        "P8",
+        "PO7",
+        "PO3",
+        "POz",
+        "PO4",
+        "PO8",
+        "O1",
+        "O2",
+    ]
+    groups = {
+        "Frontal": ch_32[:11],
+        "Central": ch_32[11:20],
+        "Parietal": ch_32[20:25],
+        "Occipital": ch_32[25:],
+    }
+    rng = np.random.default_rng(42)
+    raw = rng.uniform(-0.9, 0.9, size=(32, 32))
+    mat32 = 0.5 * (raw + raw.T)
+    np.fill_diagonal(mat32, 0.0)
+
+    d_stats = bp.stats.plot(
+        mat32,
+        kind="circle",
+        labels=ch_32,
+        node_groups=groups,
+        top_k=45,
+        title="32-ch Connectome (stats)",
+    )
+    try:
+        d_stats.save(tmp_path / "conn_32ch_stats.png", validate_qa=True)
+    finally:
+        d_stats.close()
+
+    d_dec = bp.decoding.plot(
+        mat32,
+        kind="circle",
+        labels=ch_32,
+        node_groups=groups,
+        top_k=45,
+        title="32-ch Connectome (decoding)",
+    )
+    try:
+        d_dec.save(tmp_path / "conn_32ch_decoding.png", validate_qa=True)
+    finally:
+        d_dec.close()
+
+
+def test_erp_image_no_bottom_erp_no_colorbar_passes_qa(tmp_path) -> None:
+    """Fix 4: bp.erp.plot(..., kind='image', bottom_erp=False, colorbar=False) must not clip xlabel."""
+    t = np.linspace(-0.2, 0.6, 41)
+    trials = np.sin(2.0 * np.pi * 2.0 * t)[None, :] + np.linspace(-2.0, 2.0, 12)[:, None]
+    disp = bp.erp.plot(trials, kind="image", times=t, unit="uV", bottom_erp=False, colorbar=False)
+    try:
+        disp.save(tmp_path / "erp_img_bare.png", validate_qa=True)
+    finally:
+        disp.close()
+
+
+def test_psd_linear_0_60hz_bands_staggered_and_spatial_backdrop_passes_qa(tmp_path) -> None:
+    """Fix 5 & 6: Linear 0–60 Hz PSD with bands=True avoids Delta/Theta overlap; spatial inset has backdrop."""
+    spec = _make_spectrum(epochs=False, include_dc=True)
+    d_lin = bp.tfr.plot(
+        spec,
+        kind="psd",
+        fmin=0.0,
+        fmax=60.0,
+        xscale="linear",
+        bands=True,
+        title="Linear PSD 0-60 Hz",
+    )
+    try:
+        band_pos = {t.get_text(): t.get_position()[1] for t in d_lin.ax.texts}
+        assert "Delta" in band_pos and "Theta" in band_pos
+        assert band_pos["Delta"] != band_pos["Theta"]
+        d_lin.save(tmp_path / "psd_linear_bands.png", validate_qa=True)
+    finally:
+        d_lin.close()
+
+    d_sp = bp.tfr.plot(
+        spec,
+        kind="psd",
+        fmin=1.0,
+        fmax=60.0,
+        xscale="log",
+        bands=True,
+        spatial_colors=True,
+        title="Spatial PSD Backdrop",
+    )
+    try:
+        insets = [c for c in d_sp.ax.child_axes if getattr(c, "_brainplot_spatial_inset", False)]
+        assert len(insets) == 1
+        # Opaque circular backdrop patch exists in addition to head outline circle
+        assert len(insets[0].patches) >= 2
+        d_sp.save(tmp_path / "psd_spatial_backdrop.png", validate_qa=True)
+    finally:
+        d_sp.close()
+
+
+def test_topo_psd_array_respects_picks() -> None:
+    """Fix 8: bp.topo.plot(..., kind='psd') respects picks on 2-D/1-D array + info inputs."""
+    info = _make_info(n_ch=8)
+    freqs = np.linspace(1.0, 40.0, 40)
+    rng = np.random.default_rng(99)
+    psd_2d = rng.uniform(0.5, 1.5, size=(8, freqs.size))
+    # Put huge power in unpicked channels (indices 5..7) so ignoring picks would inflate clim to ~100
+    psd_2d[5:, :] = 100.0
+    subset = ["Fp1", "Fp2", "F3", "Fz", "F4"]
+
+    disp = bp.topo.plot(
+        psd_2d,
+        info,
+        kind="psd",
+        freqs=freqs,
+        bands={"Alpha": (8.0, 13.0), "Beta": (13.0, 30.0)},
+        picks=subset,
+    )
+    try:
+        assert len(disp.axes) == 2
+        clim_hi = float(disp.axes[0].images[0].get_clim()[1])
+        assert clim_hi < 5.0, f"Unpicked high-power channels leaked into topomap: clim_hi={clim_hi}"
+    finally:
+        disp.close()
+
+    with pytest.raises(ValueError, match="Unknown channel"):
+        bp.topo.plot(
+            psd_2d,
+            info,
+            kind="psd",
+            freqs=freqs,
+            bands={"Alpha": (8.0, 13.0)},
+            picks=["NONEXISTENT"],
+        )

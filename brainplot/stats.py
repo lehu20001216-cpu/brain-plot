@@ -178,7 +178,11 @@ def plot(
                     cb = root_figure(ax_out).colorbar(mappable, cax=external_cax)
                     style_colorbar(cb, vlim=mappable.get_clim(), label="Connectivity")
                 elif own_fig and active.name != "legacy":
-                    cb = ax_out.figure.colorbar(mappable, ax=ax_out, fraction=0.046, pad=0.04)
+                    if conn_kind == "circle":
+                        ax_out.figure.subplots_adjust(left=0.04, right=0.80, top=0.90, bottom=0.05)
+                        cb = ax_out.figure.colorbar(mappable, ax=ax_out, shrink=0.72, fraction=0.042, pad=0.04)
+                    else:
+                        cb = ax_out.figure.colorbar(mappable, ax=ax_out, fraction=0.046, pad=0.04)
                     style_colorbar(cb, vlim=mappable.get_clim(), label="Connectivity")
             disp = Display(root_figure(ax_out), ax_out, kind="conn")
             return apply_post_plot_options(disp, post_opts, active=active)

@@ -551,8 +551,8 @@ def _draw_conn_circle(
     ax.scatter(xs, ys, s=30 if n <= 24 else 18, c=resolved_colors, edgecolor="white", lw=0.6, zorder=4)
 
     # Radial upright node labels outside the circle
-    lbl_size = 5.5 if n <= 20 else (4.8 if n <= 36 else 4.0)
-    r_lbl = 1.09
+    lbl_size = 5.5 if n <= 20 else (4.6 if n <= 36 else 3.8)
+    r_lbl = 1.09 if n <= 20 else 1.11
     for ang, x0, y0, lbl in zip(angles, xs, ys, node_labels):
         deg = float(np.degrees(ang) % 360.0)
         if 90.0 < deg < 270.0:
@@ -575,8 +575,8 @@ def _draw_conn_circle(
             zorder=5,
         )
 
-    ax.set_xlim(-1.45, 1.45)
-    ax.set_ylim(-1.45, 1.45)
+    ax.set_xlim(-1.48, 1.48)
+    ax.set_ylim(-1.48, 1.48)
     ax.set_aspect("equal", adjustable="box")
     ax.axis("off")
 
@@ -680,7 +680,12 @@ def plot_conn(
         default_cmap = ERP_CMAP if lo < 0 < hi else "viridis"
     use_cmap = default_cmap if cmap is None else cmap
 
-    ax = new_ax(ax, mode="tfr", style=style)
+    if kind == "circle" and ax is None:
+        h_in = 3.8 if n <= 16 else (4.8 if n <= 24 else min(7.2, 5.6 + max(0, n - 32) * 0.06))
+        w_in = h_in + 1.0
+        ax = new_ax(ax, figsize=(w_in, h_in), mode="tfr", style=style)
+    else:
+        ax = new_ax(ax, mode="tfr", style=style)
     _validate_cax(ax, cax)
     active = apply_style(ax, style)
     is_legacy = active.name == "legacy"

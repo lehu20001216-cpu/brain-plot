@@ -207,7 +207,12 @@ def plot(
                     ax_img = container.add_subplot(gs[0, 0])
                     cax_slot = container.add_subplot(gs[0, 1])
                 else:
-                    ax_img = container.add_subplot(111)
+                    gs = container.add_gridspec(
+                        1,
+                        1,
+                        **({"left": 0.14, "right": 0.94, "top": 0.90, "bottom": 0.16} if own_fig else {}),
+                    )
+                    ax_img = container.add_subplot(gs[0, 0])
                     cax_slot = caller_cax
                 ax_erp = None
 
@@ -219,6 +224,8 @@ def plot(
             if same_fig_cax is not None:
                 img_kwargs["cax"] = same_fig_cax
             plot_erp_image(data, **img_kwargs)
+            if not colorbar and caller_cax is None:
+                ax_img._brainplot_colorbar_optional = True
 
             if ext_cax is not None and ax_img.images:
                 im = ax_img.images[0]
@@ -265,7 +272,21 @@ def plot(
                             ax_erp.fill_between(
                                 t_sec, mu - se, mu + se, color=g_col, alpha=active.sem_alpha, lw=0, zorder=2
                             )
-                    ax_erp.legend(frameon=False, prop=house_font(max(5.5, active.legend_size - 0.5)), loc="upper right")
+                    ylo, yhi = ax_erp.get_ylim()
+                    yspan = max(yhi - ylo, 1e-6)
+                    if use_polarity == "negative_up":
+                        ax_erp.set_ylim(ylo - 0.36 * yspan, yhi + 0.05 * yspan)
+                    else:
+                        ax_erp.set_ylim(ylo - 0.05 * yspan, yhi + 0.36 * yspan)
+                    ax_erp.legend(
+                        frameon=False,
+                        prop=house_font(max(5.5, active.legend_size - 0.5)),
+                        loc="upper right",
+                        ncol=2,
+                        handlelength=1.3,
+                        columnspacing=0.9,
+                        borderaxespad=0.25,
+                    )
                 else:
                     mu = np.mean(mat_trials, axis=0)
                     col_erp = active.colors[0]
