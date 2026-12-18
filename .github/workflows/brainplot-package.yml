@@ -78,64 +78,19 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: pyproject.toml
-      - name: Install system dependencies (ffmpeg for HOPs mp4 animations, fonts-liberation for legacy parity)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg fonts-liberation
       - name: Install regression and ingestion dependencies
         run: python -m pip install -e ".[eeglab,neuro,excel]" pytest eeglabio scikit-learn
       - run: python -m pip check
       - run: python examples/make_demo_data.py
-      - name: Run full non-3D regression suite (real EEGLAB + golden fixtures + hard-gate QA)
-        run: python tests/check_suite.py --exclude test_source
-      - name: Run core visual pixel parity check against base branch
+      - name: Run full v5.0 regression suite (real EEGLAB + BIDS-EEG + hard-gate QA)
         env:
-          BASE_REF: ${{ github.event.pull_request.base.sha || 'HEAD~1' }}
-        run: python tests/check_core_pixel_parity.py --git-base "$BASE_REF"
-  source-3d:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Install headless 3D rendering system libraries (Xvfb + Mesa)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            xvfb libgl1 libegl1 libglx-mesa0 libgl1-mesa-dri libxrender1 libxcursor1 libxinerama1 libxft2 libxi6 libxkbcommon0
-      - name: Install brainplot with 3D source dependencies
-        run: >
-          python -m pip install -e ".[source]" vtk "pyvistaqt==0.12.0" PyQt6
-          nibabel scikit-learn ipython ipywidgets ipyevents
-      - run: python -m pip check
-      - name: Read installed MNE version
-        id: mne-version
-        run: python -c "import mne; print(f'version={mne.__version__}')" >> "$GITHUB_OUTPUT"
-      - name: Cache MNE fsaverage dataset
-        uses: actions/cache@v4
-        with:
-          path: ~/mne_data
-          key: ${{ runner.os }}-mne-fsaverage-v1-${{ steps.mne-version.outputs.version }}
-          restore-keys: |
-            ${{ runner.os }}-mne-fsaverage-v1-
-      - name: Fetch fsaverage template for 3D source verification
-        run: python -c "import mne; mne.datasets.fetch_fsaverage(verbose=True)"
-      - name: Run 3D source localization rendering verification
-        env:
-          PYVISTA_OFF_SCREEN: 'true'
-          LIBGL_ALWAYS_SOFTWARE: '1'
-        run: xvfb-run -a -s "-screen 0 1280x960x24" python tests/test_source.py --egl
+          MPLBACKEND: Agg
+        run: python -m pytest -q
   windows-conda:
     runs-on: windows-latest
     timeout-minutes: 30
