@@ -238,6 +238,96 @@ def _parse_eph_header(first_line: str, path: Path) -> tuple[int, int, float]:
     return n_ch, n_tf, sfreq
 
 
+def _assemble_cartool_bundle(
+    raw: np.ndarray,
+    path: Path,
+    *,
+    coords_path: str | Path | None,
+    coord_unit: str | None,
+    voltage_unit: str,
+    sfreq: float | None,
+    tmin_ms: float,
+    is_templates: bool,
+    channel_context: str,
+    extra_companions: list[str] | None = None,
+    template_sfreq: float | None = None,
+    template_extra: dict[str, Any] | None = None,
+    require_sfreq: bool = False,
+) -> AnalysisBundle:
+    """Assemble a canonical Cartool ``AnalysisBundle`` and ``Provenance`` from a parsed matrix."""
+    n_rows, n_cols = raw.shape
+    companions: list[str] = list(extra_companions) if extra_companions else []
+    montage, coord_tr, coord_files = _load_cartool_coords(coords_path, coord_unit=coord_unit)
+    transforms: list[str] = list(coord_tr)
+    companions.extend(coord_files)
+
+    if montage is not None:
+        validate_channel_count(n_cols, len(montage.ch_names), channel_context, path)
+        ch_names = list(montage.ch_names)
+    else:
+        ch_names = [f"E{i + 1}" for i in range(n_cols)]
+
+    scaled, v_tr = convert_voltage(raw, voltage_unit, "uV")
+    if v_tr:
+        transforms.append(v_tr)
+
+    if is_templates:
+        # Canonical templates shape: (n_states, n_channels)
+        state_names = [f"S{i + 1}" for i in range(n_rows)]
+        prov_kwargs: dict[str, Any] = {
+            "source_software": "cartool",
+            "artifact_type": "templates",
+            "source_files": make_source_list(path),
+            "companion_files": companions,
+            "transforms": transforms,
+            "recomputed": False,
+            "original_shape": (n_rows, n_cols),
+            "original_dimord": "map_chan",
+        }
+        if template_extra is not None:
+            prov_kwargs["extra"] = dict(template_extra)
+        return AnalysisBundle(
+            data=scaled,
+            ch_names=ch_names,
+            times_ms=None,
+            sfreq=template_sfreq,
+            units=PhysicalUnits(voltage_unit="uV", time_unit="ms", coord_unit="m"),
+            montage=montage,
+            state_names=state_names,
+            provenance=Provenance(**prov_kwargs),
+        )
+
+    # Waveforms: transpose (n_timeframes, n_channels) -> canonical (n_channels, n_times)
+    times_ms: np.ndarray | None = None
+    validated_sfreq: float | None = None
+    if require_sfreq or sfreq is not None:
+        validated_sfreq = validate_sfreq(sfreq, path)
+        times_ms = float(tmin_ms) + np.arange(n_rows, dtype=np.float64) * (1000.0 / validated_sfreq)
+        validate_time_axis(times_ms, n_rows, sfreq=validated_sfreq, path=path)
+
+    data_ch_time = scaled.T.copy()
+    transforms.append("transpose:time_chan->chan_time")
+
+    return AnalysisBundle(
+        data=data_ch_time,
+        ch_names=ch_names,
+        times_ms=times_ms,
+        sfreq=validated_sfreq,
+        units=PhysicalUnits(voltage_unit="uV", time_unit="ms", coord_unit="m"),
+        montage=montage,
+        provenance=Provenance(
+            source_software="cartool",
+            artifact_type="waveforms",
+            source_files=make_source_list(path),
+            companion_files=companions,
+            transforms=transforms,
+            recomputed=False,
+            original_shape=(n_rows, n_cols),
+            original_dimord="time_chan",
+        ),
+    )
+
+
 def read_ep(
     path: str | Path,
     *,
@@ -257,8 +347,7 @@ def read_ep(
     lines = p.read_text(encoding="utf-8-sig", errors="replace").splitlines()
     raw = parse_ascii_matrix(lines, path=p, context="Cartool .ep matrix")
     n_rows, n_cols = raw.shape
-    transforms: list[str] = []
-    companions: list[str] = []
+    extra_companions: list[str] = []
 
     if header_path is not None:
         hp = Path(header_path)
@@ -275,72 +364,22 @@ def read_ep(
             )
         if sfreq is None and h_sfreq > 0:
             sfreq = h_sfreq
-        companions.append(str(hp))
+        extra_companions.append(str(hp))
 
-    montage, coord_tr, coord_files = _load_cartool_coords(coords_path, coord_unit=coord_unit)
-    transforms.extend(coord_tr)
-    companions.extend(coord_files)
-
-    if montage is not None:
-        validate_channel_count(n_cols, len(montage.ch_names), ".ep columns vs coordinate file", p)
-        ch_names = list(montage.ch_names)
-    else:
-        ch_names = [f"E{i + 1}" for i in range(n_cols)]
-
-    scaled, v_tr = convert_voltage(raw, voltage_unit, "uV")
-    if v_tr:
-        transforms.append(v_tr)
-
-    if is_templates:
-        # Canonical templates shape: (n_states, n_channels)
-        state_names = [f"S{i + 1}" for i in range(n_rows)]
-        return AnalysisBundle(
-            data=scaled,
-            ch_names=ch_names,
-            times_ms=None,
-            sfreq=float(sfreq) if (sfreq is not None and sfreq > 0) else None,
-            units=PhysicalUnits(voltage_unit="uV", time_unit="ms", coord_unit="m"),
-            montage=montage,
-            state_names=state_names,
-            provenance=Provenance(
-                source_software="cartool",
-                artifact_type="templates",
-                source_files=make_source_list(p),
-                companion_files=companions,
-                transforms=transforms,
-                recomputed=False,
-                original_shape=(n_rows, n_cols),
-                original_dimord="map_chan",
-            ),
-        )
-
-    # Waveforms: transpose (n_timeframes, n_channels) -> canonical (n_channels, n_times)
-    data_ch_time = scaled.T.copy()
-    transforms.append("transpose:time_chan->chan_time")
-    times_ms: np.ndarray | None = None
-    validated_sfreq: float | None = None
-    if sfreq is not None:
-        validated_sfreq = validate_sfreq(sfreq, p)
-        times_ms = float(tmin_ms) + np.arange(n_rows, dtype=np.float64) * (1000.0 / validated_sfreq)
-        validate_time_axis(times_ms, n_rows, sfreq=validated_sfreq, path=p)
-
-    return AnalysisBundle(
-        data=data_ch_time,
-        ch_names=ch_names,
-        times_ms=times_ms,
-        sfreq=validated_sfreq,
-        units=PhysicalUnits(voltage_unit="uV", time_unit="ms", coord_unit="m"),
-        montage=montage,
-        provenance=Provenance(
-            source_software="cartool",
-            artifact_type="waveforms",
-            source_files=make_source_list(p),
-            companion_files=companions,
-            transforms=transforms,
-            recomputed=False,
-            original_shape=(n_rows, n_cols),
-            original_dimord="time_chan",
-        ),
+    return _assemble_cartool_bundle(
+        raw,
+        p,
+        coords_path=coords_path,
+        coord_unit=coord_unit,
+        voltage_unit=voltage_unit,
+        sfreq=sfreq,
+        tmin_ms=tmin_ms,
+        is_templates=is_templates,
+        channel_context=".ep columns vs coordinate file",
+        extra_companions=extra_companions,
+        template_sfreq=float(sfreq) if (sfreq is not None and sfreq > 0) else None,
+        template_extra=None,
+        require_sfreq=False,
     )
 
 
@@ -371,66 +410,22 @@ def read_eph(
         context="Cartool .eph matrix",
     )
 
-    montage, coord_tr, coord_files = _load_cartool_coords(coords_path, coord_unit=coord_unit)
-    transforms: list[str] = list(coord_tr)
-    if montage is not None:
-        validate_channel_count(n_ch, len(montage.ch_names), ".eph header vs coordinate file", p)
-        ch_names = list(montage.ch_names)
-    else:
-        ch_names = [f"E{i + 1}" for i in range(n_ch)]
-
-    scaled, v_tr = convert_voltage(raw, voltage_unit, "uV")
-    if v_tr:
-        transforms.append(v_tr)
-
     # Detect templates vs waveforms: Cartool sets sfreq == 0 for template/cluster map .eph files
     detected_templates = (sfreq == 0.0) if is_templates is None else bool(is_templates)
-    if detected_templates:
-        state_names = [f"S{i + 1}" for i in range(n_tf)]
-        return AnalysisBundle(
-            data=scaled,
-            ch_names=ch_names,
-            times_ms=None,
-            sfreq=None,
-            units=PhysicalUnits(voltage_unit="uV", time_unit="ms", coord_unit="m"),
-            montage=montage,
-            state_names=state_names,
-            provenance=Provenance(
-                source_software="cartool",
-                artifact_type="templates",
-                source_files=make_source_list(p),
-                companion_files=coord_files,
-                transforms=transforms,
-                recomputed=False,
-                original_shape=(n_tf, n_ch),
-                original_dimord="map_chan",
-                extra={"eph_header_sfreq": sfreq},
-            ),
-        )
-
-    validated_sfreq = validate_sfreq(sfreq, p)
-    data_ch_time = scaled.T.copy()
-    transforms.append("transpose:time_chan->chan_time")
-    times_ms = float(tmin_ms) + np.arange(n_tf, dtype=np.float64) * (1000.0 / validated_sfreq)
-    validate_time_axis(times_ms, n_tf, sfreq=validated_sfreq, path=p)
-
-    return AnalysisBundle(
-        data=data_ch_time,
-        ch_names=ch_names,
-        times_ms=times_ms,
-        sfreq=validated_sfreq,
-        units=PhysicalUnits(voltage_unit="uV", time_unit="ms", coord_unit="m"),
-        montage=montage,
-        provenance=Provenance(
-            source_software="cartool",
-            artifact_type="waveforms",
-            source_files=make_source_list(p),
-            companion_files=coord_files,
-            transforms=transforms,
-            recomputed=False,
-            original_shape=(n_tf, n_ch),
-            original_dimord="time_chan",
-        ),
+    return _assemble_cartool_bundle(
+        raw,
+        p,
+        coords_path=coords_path,
+        coord_unit=coord_unit,
+        voltage_unit=voltage_unit,
+        sfreq=sfreq,
+        tmin_ms=tmin_ms,
+        is_templates=detected_templates,
+        channel_context=".eph header vs coordinate file",
+        extra_companions=None,
+        template_sfreq=None,
+        template_extra={"eph_header_sfreq": sfreq},
+        require_sfreq=True,
     )
 
 
