@@ -985,39 +985,40 @@ def _inspect_axis_data_content(
                 and len(coll.get_paths()) > 0
                 and (offsets.size == 0 or (offsets.shape == (1, 2) and np.allclose(offsets, 0.0)))
             )
-            if not is_data_path_coll and offsets.ndim == 2 and offsets.shape[0] > 0 and offsets.shape[1] >= 2:
-                fin_mask = np.isfinite(offsets[:, 0]) & np.isfinite(offsets[:, 1])
-                if fin_mask.any():
-                    if has_valid_limits and (
-                        coll.get_offset_transform() == ax.transData or coll.get_transform() == ax.transData
-                    ):
-                        ox = offsets[fin_mask, 0]
-                        oy = offsets[fin_mask, 1]
-                        xpad = max(1e-9, 0.05 * abs(xhi - xlo))
-                        ypad = max(1e-9, 0.05 * abs(yhi - ylo))
-                        in_view = (ox >= xlo - xpad) & (ox <= xhi + xpad) & (oy >= ylo - ypad) & (oy <= yhi + ypad)
-                        if not in_view.any():
-                            continue
-                    if not has_backdrop_fill and arr is None:
-                        fc_arr = coll.get_facecolor()
-                        lw_arr = coll.get_linewidth()
-                        has_edge_lw = True
-                        if lw_arr is not None:
-                            try:
-                                lw_np = np.asarray(lw_arr, dtype=float)
-                                has_edge_lw = bool(lw_np.size == 0 or np.any(np.isfinite(lw_np) & (lw_np > 0.0)))
-                            except (TypeError, ValueError):
-                                has_edge_lw = True
-                        color_rows: list = []
-                        if fc_arr is not None and len(fc_arr) > 0:
-                            color_rows.extend(fc_arr)
-                        if has_edge_lw:
-                            ec_arr = coll.get_edgecolor()
-                            if ec_arr is not None and len(ec_arr) > 0:
-                                color_rows.extend(ec_arr)
-                        if not color_rows or not _color_rows_visible_against_bg(color_rows, mult_alpha=1.0):
-                            continue
-                    finite_artists += 1
+            if not is_data_path_coll:
+                if offsets.ndim == 2 and offsets.shape[0] > 0 and offsets.shape[1] >= 2:
+                    fin_mask = np.isfinite(offsets[:, 0]) & np.isfinite(offsets[:, 1])
+                    if fin_mask.any():
+                        if has_valid_limits and (
+                            coll.get_offset_transform() == ax.transData or coll.get_transform() == ax.transData
+                        ):
+                            ox = offsets[fin_mask, 0]
+                            oy = offsets[fin_mask, 1]
+                            xpad = max(1e-9, 0.05 * abs(xhi - xlo))
+                            ypad = max(1e-9, 0.05 * abs(yhi - ylo))
+                            in_view = (ox >= xlo - xpad) & (ox <= xhi + xpad) & (oy >= ylo - ypad) & (oy <= yhi + ypad)
+                            if not in_view.any():
+                                continue
+                        if not has_backdrop_fill and arr is None:
+                            fc_arr = coll.get_facecolor()
+                            lw_arr = coll.get_linewidth()
+                            has_edge_lw = True
+                            if lw_arr is not None:
+                                try:
+                                    lw_np = np.asarray(lw_arr, dtype=float)
+                                    has_edge_lw = bool(lw_np.size == 0 or np.any(np.isfinite(lw_np) & (lw_np > 0.0)))
+                                except (TypeError, ValueError):
+                                    has_edge_lw = True
+                            color_rows: list = []
+                            if fc_arr is not None and len(fc_arr) > 0:
+                                color_rows.extend(fc_arr)
+                            if has_edge_lw:
+                                ec_arr = coll.get_edgecolor()
+                                if ec_arr is not None and len(ec_arr) > 0:
+                                    color_rows.extend(ec_arr)
+                            if not color_rows or not _color_rows_visible_against_bg(color_rows, mult_alpha=1.0):
+                                continue
+                        finite_artists += 1
                 continue
         if isinstance(coll, mcollections.QuadMesh):
             if arr is not None and _array_has_finite_values(arr):

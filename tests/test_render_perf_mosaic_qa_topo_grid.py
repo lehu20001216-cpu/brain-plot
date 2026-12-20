@@ -388,3 +388,50 @@ def test_conn_circle_o1_edge_artist_count_and_strict_qa(tmp_path: FsPath) -> Non
     rep = evaluate_figure(fig_qa)
     empty_chk = [c for c in rep["checks"] if c["check_id"] == "empty_data_panel"][0]
     assert empty_chk["severity"] == "PASS"
+
+
+def test_empty_data_panel_qa_rejects_empty_scatter_and_invisible_data_path_collections() -> None:
+    def _empty_panel_severity(fig: Figure) -> str:
+        rep = evaluate_figure(fig)
+        return [c for c in rep["checks"] if c["check_id"] == "empty_data_panel"][0]["severity"]
+
+    # (a) Empty scatter plot must FAIL empty_data_panel QA (no fall-through to marker unit-circle path)
+    fig_scatter = Figure(figsize=(3.5, 3.5), dpi=100)
+    FigureCanvasAgg(fig_scatter)
+    ax_scatter = fig_scatter.add_subplot(111)
+    ax_scatter.scatter([], [], color="blue")
+    assert _empty_panel_severity(fig_scatter) == "FAIL"
+
+    # (b) Out-of-view data-space PathCollection must FAIL empty_data_panel QA
+    fig_oov = Figure(figsize=(3.5, 3.5), dpi=100)
+    FigureCanvasAgg(fig_oov)
+    ax_oov = fig_oov.add_subplot(111)
+    p_oov = Path([(10.0, 10.0), (11.0, 11.0), (12.0, 10.0)], [Path.MOVETO, Path.CURVE3, Path.CURVE3])
+    coll_oov = PathCollection([p_oov], facecolors="none", edgecolors=[(0.1, 0.2, 0.7, 0.9)], linewidths=[1.5])
+    ax_oov.add_collection(coll_oov, autolim=False)
+    ax_oov.set_xlim(-1.0, 1.0)
+    ax_oov.set_ylim(-1.0, 1.0)
+    assert _empty_panel_severity(fig_oov) == "FAIL"
+
+    # (c1) Transparent (alpha=0.0) data-space PathCollection must FAIL empty_data_panel QA
+    fig_alpha = Figure(figsize=(3.5, 3.5), dpi=100)
+    FigureCanvasAgg(fig_alpha)
+    ax_alpha = fig_alpha.add_subplot(111)
+    p_vis = Path([(-0.8, 0.0), (0.0, 0.4), (0.8, 0.0)], [Path.MOVETO, Path.CURVE3, Path.CURVE3])
+    coll_alpha = PathCollection(
+        [p_vis], facecolors="none", edgecolors=[(0.1, 0.2, 0.7, 0.9)], linewidths=[1.5], alpha=0.0
+    )
+    ax_alpha.add_collection(coll_alpha, autolim=False)
+    ax_alpha.set_xlim(-1.0, 1.0)
+    ax_alpha.set_ylim(-1.0, 1.0)
+    assert _empty_panel_severity(fig_alpha) == "FAIL"
+
+    # (c2) Zero-linewidth with facecolors="none" data-space PathCollection must FAIL empty_data_panel QA
+    fig_zero_lw = Figure(figsize=(3.5, 3.5), dpi=100)
+    FigureCanvasAgg(fig_zero_lw)
+    ax_zero_lw = fig_zero_lw.add_subplot(111)
+    coll_zero_lw = PathCollection([p_vis], facecolors="none", edgecolors=[(0.1, 0.2, 0.7, 0.9)], linewidths=[0.0])
+    ax_zero_lw.add_collection(coll_zero_lw, autolim=False)
+    ax_zero_lw.set_xlim(-1.0, 1.0)
+    ax_zero_lw.set_ylim(-1.0, 1.0)
+    assert _empty_panel_severity(fig_zero_lw) == "FAIL"
