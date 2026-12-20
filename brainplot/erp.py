@@ -230,7 +230,8 @@ def plot(
             if ext_cax is not None and ax_img.images:
                 im = ax_img.images[0]
                 bar = rfig.colorbar(im, cax=ext_cax)
-                style_colorbar(bar, vlim=im.get_clim(), label="µV")
+                cbar_lbl = "a.u." if kwargs.get("unit") in ("a.u.", "au") else "µV"
+                style_colorbar(bar, vlim=im.get_clim(), label=cbar_lbl)
 
             axes_dict: dict[str, Any] = {"image": ax_img}
             if ax_erp is not None:
@@ -300,7 +301,10 @@ def plot(
                 if use_polarity == "negative_up":
                     ax_erp.invert_yaxis()
                 time_axis(ax_erp, t_sec, time_unit_img, mode="erp", legacy=is_legacy, style=active)
-                ax_erp.set_ylabel("µV", fontproperties=house_font(active.tick_size, legacy=is_legacy), color=active.ink)
+                erp_unit_lbl = "a.u." if kwargs.get("unit") in ("a.u.", "au") else "µV"
+                ax_erp.set_ylabel(
+                    erp_unit_lbl, fontproperties=house_font(active.tick_size, legacy=is_legacy), color=active.ink
+                )
                 axes_dict["erp"] = ax_erp
 
             if cax_slot is not None:

@@ -79,9 +79,21 @@ def test_blank_screenshot_detection_and_threshold_cmap():
     assert cmap(0)[3] == pytest.approx(0.0)
     assert cmap(255)[3] == pytest.approx(1.0)
 
-    blank = np.full((100, 100, 3), 255, dtype=np.uint8)
+    all_white = np.full((100, 100, 3), 255, dtype=np.uint8)
     with pytest.raises(RuntimeError, match="Blank 3-D cortical brain render"):
-        _crop_and_validate_screenshot(blank, label="lh/lateral")
+        _crop_and_validate_screenshot(all_white, label="lh/lateral")
+
+    all_black = np.zeros((100, 100, 3), dtype=np.uint8)
+    with pytest.raises(RuntimeError, match="Blank 3-D cortical brain render"):
+        _crop_and_validate_screenshot(all_black, label="lh/lateral")
+
+    uniform_grey = np.full((100, 100, 3), 128, dtype=np.uint8)
+    with pytest.raises(RuntimeError, match="Blank 3-D cortical brain render"):
+        _crop_and_validate_screenshot(uniform_grey, label="lh/lateral")
+
+    uniform_float = np.zeros((100, 100, 3), dtype=np.float32)
+    with pytest.raises(RuntimeError, match="Blank 3-D cortical brain render"):
+        _crop_and_validate_screenshot(uniform_float, label="lh/lateral")
 
 
 def test_source_cortical_composition_and_qa_with_mock_renderer(tmp_path: Path):

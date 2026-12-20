@@ -102,11 +102,17 @@ def _crop_and_validate_screenshot(
         raise RuntimeError(f"Invalid 3-D cortical screenshot shape for {label}: {arr.shape}.")
 
     rgb = arr[..., :3]
-    if np.issubdtype(rgb.dtype, np.floating):
-        thresh = 0.995
-    else:
-        thresh = 254
+    is_float = np.issubdtype(rgb.dtype, np.floating)
+    rgb_f = rgb.astype(np.float64) if is_float else rgb.astype(np.float64) / 255.0
+    rgb_range = float(np.max(rgb_f) - np.min(rgb_f))
+    rgb_std = float(np.std(rgb_f))
+    if rgb_range < 1e-2 or rgb_std < 1e-3:
+        raise RuntimeError(
+            f"Blank 3-D cortical brain render detected for {label} "
+            f"(uniform frame: std={rgb_std:.4f}, range={rgb_range:.4f})."
+        )
 
+    thresh = 0.995 if is_float else 254
     mask = ~np.all(rgb >= thresh, axis=-1)
     fg_frac = float(np.mean(mask))
     if fg_frac < float(min_foreground_fraction):

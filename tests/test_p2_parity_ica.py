@@ -73,6 +73,9 @@ def test_ica_properties_four_panel_mosaic_and_qa(tmp_path: Path):
         assert disp.kind == "ica_properties"
         # Topomap + ERP image (with bottom trace) + PSD + Variance (+ colorbars)
         assert len(disp.fig.axes) >= 4
+        ylabels = [ax.get_ylabel() for ax in disp.fig.axes if ax.get_ylabel()]
+        assert not any("µV" in lbl or "uV" in lbl for lbl in ylabels)
+        assert any("a.u." in lbl for lbl in ylabels)
         out_png = tmp_path / "ica_properties.png"
         disp.save(out_png, dpi=150, validate_qa=True)
         assert out_png.is_file() and out_png.stat().st_size > 1000

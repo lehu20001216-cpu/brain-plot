@@ -438,7 +438,7 @@ def properties(
         img_disp = erp.image(
             comp_epochs,
             times=times_s,
-            unit="uV",
+            unit="a.u.",
             subfig=img_sub,
             bottom_erp=True,
             colorbar=True,

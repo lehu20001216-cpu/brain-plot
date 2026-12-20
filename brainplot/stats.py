@@ -572,24 +572,34 @@ def _plot_cluster_topomap_impl(
         else:
             cluster_chs = np.arange(mat.shape[0])
 
+        wf_ylabel = "Amplitude"
         if conditions:
-            for c_idx, (c_name, c_mat) in enumerate(conditions.items()):
+            cond_traces: list[tuple[str, np.ndarray]] = []
+            for c_name, c_mat in conditions.items():
                 c_arr = np.asarray(c_mat, dtype=float)
-                if c_arr.ndim == 2 and c_arr.shape[0] == mat.shape[0]:
-                    trace = np.mean(c_arr[cluster_chs], axis=0)
-                    # Convert V -> uV if raw MNE Evoked magnitudes look like SI Volts
-                    if np.max(np.abs(trace)) < 1e-2:
-                        trace = trace * 1e6
-                        wf_ylabel = "Amplitude (µV)"
-                    else:
-                        wf_ylabel = "Amplitude"
-                    wf_ax.plot(
-                        times_s,
-                        trace,
-                        color=active.colors[c_idx % len(active.colors)],
-                        lw=1.3,
-                        label=str(c_name),
+                if c_arr.ndim != 2 or c_arr.shape != mat.shape:
+                    raise ValueError(
+                        f"Condition {c_name!r} has shape {c_arr.shape}; expected {mat.shape} to match statistic map."
                     )
+                cond_traces.append((str(c_name), np.mean(c_arr[cluster_chs], axis=0)))
+
+            # Decide V -> uV scaling consistently across all condition traces combined
+            peak_amp = max((float(np.max(np.abs(tr))) for _, tr in cond_traces), default=0.0)
+            if 0.0 < peak_amp < 1e-2:
+                scale = 1e6
+                wf_ylabel = "Amplitude (µV)"
+            else:
+                scale = 1.0
+                wf_ylabel = "Amplitude"
+
+            for c_idx, (c_name, trace) in enumerate(cond_traces):
+                wf_ax.plot(
+                    times_s,
+                    trace * scale,
+                    color=active.colors[c_idx % len(active.colors)],
+                    lw=1.3,
+                    label=c_name,
+                )
             wf_ax.legend(frameon=False, fontsize=6.5, loc="upper right")
         else:
             trace = np.mean(mat[cluster_chs], axis=0)

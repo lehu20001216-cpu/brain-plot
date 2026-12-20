@@ -245,7 +245,8 @@ def plot_erp_image(
     ax.set_ylabel("Trials" + (" (sorted)" if sort_by is not None else ""), fontproperties=house_font(legacy=is_legacy))
     if cax is not None:
         bar = ax.figure.colorbar(im, cax=cax)
-        style_colorbar(bar, vlim=(lo, hi), label="µV")
+        cbar_label = "a.u." if unit in ("a.u.", "au") else "µV"
+        style_colorbar(bar, vlim=(lo, hi), label=cbar_label)
     return ax
 
 

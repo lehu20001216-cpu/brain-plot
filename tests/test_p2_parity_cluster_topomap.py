@@ -168,3 +168,47 @@ def test_plot_loaded_forwards_info_and_cluster_pvalues(tmp_path: Path):
         assert out_png.is_file()
     finally:
         disp.close()
+
+
+def test_cluster_topomap_waveform_condition_validation_and_consistent_scaling():
+    info = _make_eeg_info()
+    times = np.linspace(-0.1, 0.4, 51)
+    n_ch = len(info["ch_names"])
+    t_vals = np.zeros((n_ch, times.size), dtype=float)
+    sig_mask = np.zeros_like(t_vals, dtype=bool)
+    sig_mask[8:11, 25:40] = True
+    t_vals[8:11, 25:40] = 3.5
+
+    # Mismatched condition array shape must raise ValueError (never UnboundLocalError)
+    with pytest.raises(ValueError, match="expected"):
+        bp.stats.cluster_topomap(
+            t_vals,
+            times=times,
+            info=info,
+            sig_mask=sig_mask,
+            show_waveform=True,
+            conditions={"BadShape": np.zeros((n_ch + 2, times.size))},
+        )
+
+    # Mixed magnitudes straddling 1e-2 must share a single consistent scale factor
+    cond_small = np.full((n_ch, times.size), 0.005, dtype=float)
+    cond_large = np.full((n_ch, times.size), 0.05, dtype=float)
+    disp = bp.stats.cluster_topomap(
+        t_vals,
+        times=times,
+        info=info,
+        sig_mask=sig_mask,
+        show_waveform=True,
+        conditions={"Small": cond_small, "Large": cond_large},
+    )
+    try:
+        wf_ax = disp.ax
+        lines = {
+            line.get_label(): line.get_ydata() for line in wf_ax.get_lines() if not line.get_label().startswith("_")
+        }
+        assert "Small" in lines and "Large" in lines
+        assert np.max(np.abs(lines["Small"])) == pytest.approx(0.005)
+        assert np.max(np.abs(lines["Large"])) == pytest.approx(0.05)
+        assert wf_ax.get_ylabel() == "Amplitude"
+    finally:
+        disp.close()
