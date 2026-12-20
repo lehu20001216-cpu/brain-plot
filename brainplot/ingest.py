@@ -771,6 +771,7 @@ def read_mne(path: str | Path, **kwargs: Any) -> AnalysisBundle:
             if times_ms.size >= 2 and float(np.median(np.diff(times_ms))) > 0
             else None
         )
+        tfr_info = res.get("info")
         return AnalysisBundle(
             data=arr,
             ch_names=ch_names,
@@ -778,6 +779,7 @@ def read_mne(path: str | Path, **kwargs: Any) -> AnalysisBundle:
             freqs_hz=freqs,
             sfreq=sfreq,
             units=PhysicalUnits(power_unit=str(res["label"])),
+            montage=_extract_mne_montage(tfr_info, ch_names) if tfr_info is not None else None,
             provenance=Provenance(
                 source_software="mne",
                 artifact_type="tfr",
@@ -1167,6 +1169,58 @@ def _validate_builtin_plugin_payload(plugin: str, payload: dict[str, Any]) -> No
         )
 
 
+_MAX_WAVEFORM_LEGEND_CHANNELS = 8
+
+
+def _dispatch_erp_bundle(
+    bp: Any,
+    bundle: AnalysisBundle,
+    payload: dict[str, Any],
+    chosen: str,
+    ppt: bool,
+    kwargs: dict[str, Any],
+) -> Display:
+    """Dispatch waveforms/epochs bundle to ``bp.erp.plot`` with info forwarding and safe legend capping."""
+    call_kw = dict(kwargs)
+    if chosen in ("joint", "combo", "topo_grid"):
+        if chosen in ("joint", "combo") and "times" in call_kw and bundle.montage is not None:
+            evoked = bundle.to_mne_evoked()
+            disp = bp.erp.plot(evoked, kind=chosen, **call_kw)
+            return _apply_ppt_sizing(disp, ppt)
+        if "info" not in call_kw and payload.get("info") is not None:
+            call_kw["info"] = payload["info"]
+        disp = bp.erp.plot(
+            payload["data"],
+            kind=chosen,
+            times=payload["times"],
+            unit=payload["unit"],
+            **call_kw,
+        )
+        return _apply_ppt_sizing(disp, ppt)
+
+    data_arr = np.asarray(payload["data"])
+    ch_names = payload.get("ch_names") or []
+    if chosen == "waveform":
+        if "picks" in call_kw:
+            if "info" not in call_kw and payload.get("info") is not None:
+                call_kw["info"] = payload["info"]
+        elif (
+            "labels" not in call_kw
+            and data_arr.ndim == 2
+            and len(ch_names) == data_arr.shape[0]
+            and len(ch_names) <= _MAX_WAVEFORM_LEGEND_CHANNELS
+        ):
+            call_kw["labels"] = list(ch_names)
+    disp = bp.erp.plot(
+        payload["data"],
+        kind=chosen,
+        times=payload["times"],
+        unit=payload["unit"],
+        **call_kw,
+    )
+    return _apply_ppt_sizing(disp, ppt)
+
+
 def plot_loaded(
     bundle: AnalysisBundle,
     *,
@@ -1235,23 +1289,7 @@ def plot_loaded(
                 bp.topo.plot(evoked, time=t_kw, **kwargs) if "times" not in kwargs else bp.topo.plot(evoked, **kwargs)
             )
             return _apply_ppt_sizing(disp, ppt)
-        data_arr = np.asarray(payload["data"])
-        ch_names = payload.get("ch_names") or []
-        if (
-            chosen == "waveform"
-            and "labels" not in kwargs
-            and data_arr.ndim == 2
-            and len(ch_names) == data_arr.shape[0]
-        ):
-            kwargs["labels"] = list(ch_names)
-        disp = bp.erp.plot(
-            payload["data"],
-            kind=chosen,
-            times=payload["times"],
-            unit=payload["unit"],
-            **kwargs,
-        )
-        return _apply_ppt_sizing(disp, ppt)
+        return _dispatch_erp_bundle(bp, bundle, payload, chosen, ppt, kwargs)
 
     if art == "epochs":
         payload = bundle.to_erp_payload()
@@ -1262,23 +1300,7 @@ def plot_loaded(
             mat = bundle.data[:, ch_idx, :]
             disp = bp.erp.plot(mat, kind="image", times=payload["times"], unit=payload["unit"], **kwargs)
             return _apply_ppt_sizing(disp, ppt)
-        data_arr = np.asarray(payload["data"])
-        ch_names = payload.get("ch_names") or []
-        if (
-            chosen == "waveform"
-            and "labels" not in kwargs
-            and data_arr.ndim == 2
-            and len(ch_names) == data_arr.shape[0]
-        ):
-            kwargs["labels"] = list(ch_names)
-        disp = bp.erp.plot(
-            payload["data"],
-            kind=chosen,
-            times=payload["times"],
-            unit=payload["unit"],
-            **kwargs,
-        )
-        return _apply_ppt_sizing(disp, ppt)
+        return _dispatch_erp_bundle(bp, bundle, payload, chosen, ppt, kwargs)
 
     if art == "tfr":
         ch = kwargs.pop("channel", None)
@@ -1288,6 +1310,22 @@ def plot_loaded(
             psd_vals = bundle.aux.get("psd_2d")
             y = psd_vals.mean(axis=0) if psd_vals is not None else payload["data_2d"].mean(axis=-1)
             disp = bp.tfr.plot(payload["freqs"], y, kind="psd", **kwargs)
+            return _apply_ppt_sizing(disp, ppt)
+        if chosen in ("joint", "topo_grid"):
+            tfr_arr = np.asarray(payload["data"], dtype=np.float64)
+            if tfr_arr.ndim == 4:
+                tfr_arr = tfr_arr.mean(axis=0)
+            tfr_kw = dict(kwargs)
+            if "info" not in tfr_kw and payload.get("info") is not None:
+                tfr_kw["info"] = payload["info"]
+            disp = bp.tfr.plot(
+                tfr_arr,
+                kind=chosen,
+                times=payload["times"],
+                freqs=payload["freqs"],
+                unit=payload["unit"],
+                **tfr_kw,
+            )
             return _apply_ppt_sizing(disp, ppt)
         disp = bp.tfr.plot(
             payload["data_2d"],

@@ -1271,6 +1271,29 @@ def _resolve_qa_mode_and_aspect(
     return resolved_mode, is_fidelity, is_free_aspect
 
 
+_MIN_RASTER_EXPORT_PX = 32
+
+
+def _inspect_raster_artifact(path: Path) -> tuple[int, int, float, dict]:
+    """Open a saved PNG/TIFF once and return ``(width, height, non_bg_ratio, info)`` without redrawing."""
+    from PIL import Image
+
+    with Image.open(path) as im:
+        obs_w, obs_h = im.size
+        info = dict(im.info)
+        if obs_w <= 0 or obs_h <= 0:
+            return obs_w, obs_h, 0.0, info
+        rgb = im.convert("RGB")
+        extrema = rgb.getextrema()
+        if all(lo == hi for lo, hi in extrema):
+            return obs_w, obs_h, 0.0, info
+        arr = np.asarray(rgb)
+        bg = arr[0, 0]
+        non_bg = (arr[..., 0] != bg[0]) | (arr[..., 1] != bg[1]) | (arr[..., 2] != bg[2])
+        non_bg_ratio = float(np.count_nonzero(non_bg)) / float(obs_w * obs_h)
+        return obs_w, obs_h, non_bg_ratio, info
+
+
 def _build_export_artifact_checks(
     fig,
     *,
@@ -1308,11 +1331,8 @@ def _build_export_artifact_checks(
                 )
             )
         else:
-            from PIL import Image
-
-            with Image.open(png_path) as im:
-                obs_w, obs_h = im.size
-                file_dpi = im.info.get("dpi")
+            obs_w, obs_h, non_bg_ratio, file_info = _inspect_raster_artifact(Path(png_path))
+            file_dpi = file_info.get("dpi")
             export_dpi = float(dpi) if dpi is not None else orig_dpi
             if dpi is None and is_free_aspect and isinstance(file_dpi, (tuple, list)) and len(file_dpi) >= 2:
                 try:
@@ -1324,7 +1344,30 @@ def _build_export_artifact_checks(
             exp_w = round(w_mm * MM * export_dpi)
             exp_h = round(h_mm * MM * export_dpi)
             size_tol = max(4, round(0.01 * export_dpi))
-            if not tight_export and (abs(obs_w - exp_w) > size_tol or abs(obs_h - exp_h) > size_tol):
+            too_small = obs_w < _MIN_RASTER_EXPORT_PX or obs_h < _MIN_RASTER_EXPORT_PX
+            is_blank = non_bg_ratio <= 0.0
+            if too_small or is_blank:
+                reasons = []
+                if too_small:
+                    reasons.append(f"below minimum {_MIN_RASTER_EXPORT_PX}x{_MIN_RASTER_EXPORT_PX} px")
+                if is_blank:
+                    reasons.append("blank/uniform image (non-background ink ratio = 0.0)")
+                checks.append(
+                    QACheck(
+                        check_id="physical_png_size",
+                        panel_id="export",
+                        severity="FAIL",
+                        observed=f"{obs_w}x{obs_h} px ({'; '.join(reasons)})",
+                        expected=(
+                            f">={_MIN_RASTER_EXPORT_PX}x{_MIN_RASTER_EXPORT_PX} px non-blank PNG"
+                            if tight_export
+                            else f"~{exp_w}x{exp_h} px non-blank PNG"
+                        ),
+                        fix="verify figure content and export pipeline produced a non-blank image",
+                        status="needs_fix",
+                    )
+                )
+            elif not tight_export and (abs(obs_w - exp_w) > size_tol or abs(obs_h - exp_h) > size_tol):
                 checks.append(
                     QACheck(
                         check_id="physical_png_size",
@@ -1450,12 +1493,9 @@ def _build_export_artifact_checks(
                 )
             )
         else:
-            from PIL import Image
-
-            with Image.open(p) as im:
-                obs_w, obs_h = im.size
-                comp = im.info.get("compression", "")
-                file_dpi = im.info.get("dpi")
+            obs_w, obs_h, non_bg_ratio, file_info = _inspect_raster_artifact(p)
+            comp = str(file_info.get("compression", ""))
+            file_dpi = file_info.get("dpi")
             export_dpi = float(dpi) if dpi is not None else orig_dpi
             if dpi is None and is_free_aspect and isinstance(file_dpi, (tuple, list)) and len(file_dpi) >= 2:
                 try:
@@ -1467,16 +1507,38 @@ def _build_export_artifact_checks(
             exp_w = round(w_mm * MM * export_dpi)
             exp_h = round(h_mm * MM * export_dpi)
             size_tol = max(4, round(0.01 * export_dpi))
-            ok_size = tight_export or (abs(obs_w - exp_w) <= size_tol and abs(obs_h - exp_h) <= size_tol)
+            ok_min_size = obs_w >= _MIN_RASTER_EXPORT_PX and obs_h >= _MIN_RASTER_EXPORT_PX
+            ok_size = ok_min_size and (
+                tight_export or (abs(obs_w - exp_w) <= size_tol and abs(obs_h - exp_h) <= size_tol)
+            )
+            ok_ink = non_bg_ratio > 0.0
+            ok_comp = comp == "tiff_lzw"
+            ok_tiff = ok_size and ok_ink and ok_comp
+            fail_reasons = []
+            if not ok_min_size:
+                fail_reasons.append(f"below minimum {_MIN_RASTER_EXPORT_PX}x{_MIN_RASTER_EXPORT_PX} px")
+            elif not ok_size:
+                fail_reasons.append(f"expected ~{exp_w}x{exp_h} px")
+            if not ok_ink:
+                fail_reasons.append("blank/uniform image (non-background ink ratio = 0.0)")
+            if not ok_comp:
+                fail_reasons.append(f"compression={comp!r} != 'tiff_lzw'")
+            observed_str = f"{obs_w}x{obs_h} px ({comp})"
+            if fail_reasons:
+                observed_str = f"{observed_str}: {'; '.join(fail_reasons)}"
             checks.append(
                 QACheck(
                     check_id="tiff_artifact",
                     panel_id="export",
-                    severity="PASS" if ok_size else "FAIL",
-                    observed=f"{obs_w}x{obs_h} px ({comp})",
-                    expected=f"~{exp_w}x{exp_h} px (tiff_lzw)" if not tight_export else "valid tight-cropped TIFF",
-                    fix="none" if ok_size else "check savefig bbox_inches=None",
-                    status="ok" if ok_size else "needs_fix",
+                    severity="PASS" if ok_tiff else "FAIL",
+                    observed=observed_str,
+                    expected=(
+                        f"~{exp_w}x{exp_h} px (tiff_lzw, non-blank)"
+                        if not tight_export
+                        else f">={_MIN_RASTER_EXPORT_PX}x{_MIN_RASTER_EXPORT_PX} px tight-cropped TIFF (tiff_lzw, non-blank)"
+                    ),
+                    fix="none" if ok_tiff else "export non-blank LZW-compressed TIFF (compression='tiff_lzw')",
+                    status="ok" if ok_tiff else "needs_fix",
                 )
             )
 
