@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import importlib.machinery
+import importlib.metadata
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -169,9 +170,27 @@ def test_pyproject_pep639_and_fonts_packaging_metadata() -> None:
     assert data["tool"]["setuptools"]["package-data"]["brainplot.fonts"] == ["*.ttf", "OFL.txt"]
 
 
+def _has_local_setuptools_77() -> bool:
+    try:
+        raw_ver = importlib.metadata.version("setuptools")
+    except importlib.metadata.PackageNotFoundError:
+        return False
+    parts = []
+    for token in raw_ver.split("."):
+        digits = "".join(ch for ch in token if ch.isdigit())
+        if not digits:
+            break
+        parts.append(int(digits))
+    return bool(parts) and parts[0] >= 77
+
+
 def test_wheel_build_zero_setuptools_warnings_and_contains_fonts_and_license(tmp_path: Path) -> None:
+    cmd = [sys.executable, "-m", "pip", "wheel", "--no-deps"]
+    if _has_local_setuptools_77():
+        cmd.append("--no-build-isolation")
+    cmd.extend([".", "-w", str(tmp_path)])
     proc = subprocess.run(
-        [sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", ".", "-w", str(tmp_path)],
+        cmd,
         cwd=str(REPO_ROOT),
         capture_output=True,
         text=True,
