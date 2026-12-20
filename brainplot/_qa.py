@@ -1283,7 +1283,13 @@ def _inspect_raster_artifact(path: Path) -> tuple[int, int, float, dict]:
         info = dict(im.info)
         if obs_w <= 0 or obs_h <= 0:
             return obs_w, obs_h, 0.0, info
-        rgb = im.convert("RGB")
+        if im.mode in ("RGBA", "LA") or "transparency" in im.info:
+            rgba = im.convert("RGBA")
+            if rgba.getextrema()[3][1] == 0:
+                return obs_w, obs_h, 0.0, info
+            rgb = Image.alpha_composite(Image.new("RGBA", im.size, (255, 255, 255, 255)), rgba).convert("RGB")
+        else:
+            rgb = im.convert("RGB")
         extrema = rgb.getextrema()
         if all(lo == hi for lo, hi in extrema):
             return obs_w, obs_h, 0.0, info

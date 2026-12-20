@@ -1189,10 +1189,10 @@ def _dispatch_erp_bundle(
             return _apply_ppt_sizing(disp, ppt)
         if "info" not in call_kw and payload.get("info") is not None:
             call_kw["info"] = payload["info"]
+        call_kw.setdefault("times", payload["times"])
         disp = bp.erp.plot(
             payload["data"],
             kind=chosen,
-            times=payload["times"],
             unit=payload["unit"],
             **call_kw,
         )

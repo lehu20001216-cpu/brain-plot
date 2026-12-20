@@ -175,13 +175,18 @@ def _has_local_setuptools_77() -> bool:
         raw_ver = importlib.metadata.version("setuptools")
     except importlib.metadata.PackageNotFoundError:
         return False
-    parts = []
-    for token in raw_ver.split("."):
-        digits = "".join(ch for ch in token if ch.isdigit())
-        if not digits:
-            break
-        parts.append(int(digits))
-    return bool(parts) and parts[0] >= 77
+    try:
+        from packaging.version import Version
+
+        return Version(raw_ver) >= Version("77")
+    except Exception:
+        major = ""
+        for ch in raw_ver.strip():
+            if ch.isdigit():
+                major += ch
+            else:
+                break
+        return bool(major) and int(major) >= 77
 
 
 def test_wheel_build_zero_setuptools_warnings_and_contains_fonts_and_license(tmp_path: Path) -> None:
@@ -194,9 +199,10 @@ def test_wheel_build_zero_setuptools_warnings_and_contains_fonts_and_license(tmp
         cwd=str(REPO_ROOT),
         capture_output=True,
         text=True,
-        check=True,
+        check=False,
     )
     combined = proc.stdout + "\n" + proc.stderr
+    assert proc.returncode == 0, combined
     assert "BuildBackendWarning" not in combined, combined
     assert "SetuptoolsDeprecationWarning" not in combined, combined
     assert "project.license" not in combined, combined
@@ -267,6 +273,43 @@ def test_export_qa_rejects_all_white_blank_png_without_redraw(tmp_path: Path) ->
         assert qa_exact["fail_count"] >= 1, qa_exact
         assert {c["check_id"]: c for c in qa_tight["checks"]}["physical_png_size"]["severity"] == "FAIL"
         assert {c["check_id"]: c for c in qa_exact["checks"]}["physical_png_size"]["severity"] == "FAIL"
+    finally:
+        plt.close(fig)
+
+
+def test_export_qa_passes_rgba_black_ink_on_transparent_bg(tmp_path: Path) -> None:
+    fig = _make_valid_fig()
+    try:
+        rgba_png = tmp_path / "black_ink_transparent_bg.png"
+        arr = np.zeros((250, 400, 4), dtype=np.uint8)
+        arr[60:190, 80:320] = (0, 0, 0, 255)
+        Image.fromarray(arr, mode="RGBA").save(rgba_png, format="PNG")
+
+        with patch.object(fig.canvas, "draw", side_effect=AssertionError("Must not call fig.canvas.draw()")):
+            qa = _qa.evaluate_exported_artifacts(fig, spec={"tight_export": True}, png_path=rgba_png, dpi=100)
+        chk = {c["check_id"]: c for c in qa["checks"]}["physical_png_size"]
+        assert chk["severity"] == "PASS", qa
+        assert qa["fail_count"] == 0, qa
+    finally:
+        plt.close(fig)
+
+
+def test_export_qa_rejects_fully_transparent_rgba_with_hidden_rgb_bytes(tmp_path: Path) -> None:
+    fig = _make_valid_fig()
+    try:
+        hidden_png = tmp_path / "fully_transparent_hidden_rgb.png"
+        arr = np.zeros((250, 400, 4), dtype=np.uint8)
+        arr[..., 0] = np.linspace(0, 255, 400, dtype=np.uint8)[None, :]
+        arr[..., 1] = np.linspace(255, 0, 250, dtype=np.uint8)[:, None]
+        arr[..., 2] = 128
+        arr[..., 3] = 0
+        Image.fromarray(arr, mode="RGBA").save(hidden_png, format="PNG")
+
+        with patch.object(fig.canvas, "draw", side_effect=AssertionError("Must not call fig.canvas.draw()")):
+            qa = _qa.evaluate_exported_artifacts(fig, spec={"tight_export": True}, png_path=hidden_png, dpi=100)
+        chk = {c["check_id"]: c for c in qa["checks"]}["physical_png_size"]
+        assert chk["severity"] == "FAIL", qa
+        assert qa["fail_count"] >= 1, qa
     finally:
         plt.close(fig)
 
