@@ -1,10 +1,11 @@
 """Offscreen 3-D cortical surface renderer for ``bp.source.plot(..., kind='3d')``.
 
-Ports the PyVista / ``mne.viz.Brain`` offscreen rendering pipeline with:
+Implements an offscreen PyVista cortical surface rendering pipeline with:
 - Lazy ``pyvista`` import (never imported at ``brainplot`` package import time)
+- Pure PyVista offscreen rendering (no Qt / ``pyvistaqt`` dependency)
 - Transparent-below-threshold colormap revealing grey cortex below ``fmin``
 - Tight white-margin cropping and blank-render validation
-- Automatic ``mne.viz.Brain`` cleanup in ``finally`` / context manager
+- Automatic ``pyvista.Plotter`` cleanup in ``finally`` / context manager
 - Matplotlib Figure / SubFigure / Axes composition compatible with ``Display`` and QA
 """
 
@@ -121,8 +122,61 @@ def _crop_and_validate_screenshot(
     return arr[r0 : r1 + 1, c0 : c1 + 1]
 
 
+def _smooth_vertex_values(
+    values: np.ndarray,
+    vertices: np.ndarray,
+    n_verts: int,
+    adj: Any,
+    *,
+    smoothing_steps: int = 10,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Smooth sparse vertex values onto the full cortical mesh without attenuating amplitude."""
+    from scipy import sparse
+
+    verts = np.asarray(vertices, dtype=np.int64).ravel()
+    vals = np.asarray(values, dtype=np.float64).ravel()
+    if verts.size != vals.size:
+        raise ValueError(f"vertices length ({verts.size}) does not match values length ({vals.size}).")
+
+    valid = (verts >= 0) & (verts < n_verts) & np.isfinite(vals)
+    data_vec = np.zeros(n_verts, dtype=np.float64)
+    active = np.zeros(n_verts, dtype=np.float64)
+    if not np.any(valid):
+        return data_vec, active > 0.0
+
+    data_vec[verts[valid]] = vals[valid]
+    active[verts[valid]] = 1.0
+
+    adj_with_self = (adj + sparse.eye(n_verts, format="csr")).tocsr()
+    for _ in range(int(smoothing_steps)):
+        counts = np.asarray(adj_with_self @ active, dtype=np.float64)
+        sums = np.asarray(adj_with_self @ data_vec, dtype=np.float64)
+        nz = counts > 0.0
+        next_data = np.zeros(n_verts, dtype=np.float64)
+        next_data[nz] = sums[nz] / counts[nz]
+        data_vec = next_data
+        active = nz.astype(np.float64)
+
+    return data_vec, active > 0.0
+
+
+def _camera_vectors(hemi: str, view: str) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """Return (direction_from_center, viewup) unit vectors in FreeSurfer RAS coordinates."""
+    if view == "lateral":
+        direction = (-1.0, 0.0, 0.0) if hemi == "lh" else (1.0, 0.0, 0.0)
+        return direction, (0.0, 0.0, 1.0)
+    if view == "medial":
+        direction = (1.0, 0.0, 0.0) if hemi == "lh" else (-1.0, 0.0, 0.0)
+        return direction, (0.0, 0.0, 1.0)
+    if view == "dorsal":
+        return (0.0, 0.0, 1.0), (0.0, 1.0, 0.0)
+    if view == "ventral":
+        return (0.0, 0.0, -1.0), (0.0, 1.0, 0.0)
+    raise ValueError(f"Unsupported cortical view {view!r}; expected one of {_VALID_VIEWS}.")
+
+
 class BrainRenderer:
-    """Offscreen PyVista / ``mne.viz.Brain`` renderer with guaranteed resource cleanup."""
+    """Offscreen PyVista cortical surface renderer with guaranteed resource cleanup."""
 
     def __init__(
         self,
@@ -140,7 +194,9 @@ class BrainRenderer:
         self.surface = str(surface)
         self.cmap_name = str(cmap_name)
         self.size = int(size)
-        self._brains: dict[str, Any] = {}
+        self._pv = pv
+        self._surfaces: dict[str, tuple[Any, np.ndarray, Any]] = {}
+        self._plotters: list[Any] = []
 
     def __enter__(self) -> BrainRenderer:
         return self
@@ -150,26 +206,63 @@ class BrainRenderer:
         return False
 
     def close(self) -> None:
-        brains_dict = getattr(self, "_brains", None)
-        if not brains_dict:
-            return
-        brains = list(brains_dict.values())
-        brains_dict.clear()
-        first_err: Exception | None = None
-        for b in brains:
-            try:
-                b.close()
-            except Exception as exc:
-                if first_err is None:
-                    first_err = exc
-        if first_err is not None:
-            raise first_err
+        plotters = getattr(self, "_plotters", None)
+        if plotters:
+            items = list(plotters)
+            plotters.clear()
+            first_err: Exception | None = None
+            for pl in items:
+                try:
+                    pl.close()
+                except Exception as exc:
+                    if first_err is None:
+                        first_err = exc
+            if first_err is not None:
+                raise first_err
+        surfaces = getattr(self, "_surfaces", None)
+        if surfaces:
+            surfaces.clear()
 
     def __del__(self) -> None:
         try:
             self.close()
         except Exception:
             pass
+
+    def _load_surface(self, hemi: str) -> tuple[Any, np.ndarray, Any]:
+        cached = self._surfaces.get(hemi)
+        if cached is not None:
+            return cached
+
+        import mne
+
+        surf_dir = Path(self.subjects_dir) / self.subject / "surf"
+        surf_path = surf_dir / f"{hemi}.{self.surface}"
+        if not surf_path.is_file():
+            raise FileNotFoundError(
+                f"FreeSurfer surface mesh not found: {surf_path}. "
+                'Fetch fsaverage with `python -c "import mne; mne.datasets.fetch_fsaverage()"` '
+                "or pass subjects_dir=<path>."
+            )
+
+        coords, faces = mne.read_surface(surf_path)
+        n_verts = coords.shape[0]
+        pv_faces = np.hstack([np.full((faces.shape[0], 1), 3, dtype=np.int64), faces]).ravel()
+        mesh = self._pv.PolyData(np.asarray(coords, dtype=np.float32), pv_faces)
+        adj = mne.surface.mesh_edges(faces).tocsr()
+
+        curv_path = surf_dir / f"{hemi}.curv"
+        if curv_path.is_file():
+            curv = mne.surface.read_curvature(curv_path, binary=False)
+            # Match MNE low_contrast cortex shading (gyri lighter, sulci darker)
+            base_gray = np.where(np.asarray(curv) < 0.0, 0.78, 0.58).astype(np.float32)
+        else:
+            base_gray = np.full(n_verts, 0.72, dtype=np.float32)
+        base_rgb = np.repeat(base_gray[:, None], 3, axis=1)
+
+        entry = (mesh, base_rgb, adj)
+        self._surfaces[hemi] = entry
+        return entry
 
     def render(
         self,
@@ -184,37 +277,54 @@ class BrainRenderer:
         label: str | None = None,
     ) -> np.ndarray:
         """Render one hemisphere/view offscreen and return the tightly cropped RGB(A) image."""
-        import mne
+        _ = fmid  # retained for signature compatibility with plot_source_3d / mocks
+        base_mesh, base_rgb, adj = self._load_surface(hemi)
+        n_verts = base_mesh.n_points
 
-        mne.viz.set_3d_backend("pyvistaqt")
-        b = self._brains.get(hemi)
-        if b is None:
-            b = mne.viz.Brain(
-                self.subject,
-                hemi,
-                self.surface,
-                subjects_dir=self.subjects_dir,
-                background="white",
-                cortex="low_contrast",
-                show=False,
-                size=self.size,
-            )
-            self._brains[hemi] = b
-
-        b.show_view(view)
-        b.add_data(
-            np.asarray(values, dtype=float),
-            fmin=float(fmin),
-            fmid=float(fmid),
-            fmax=float(fmax),
-            transparent=False,
-            colormap=threshold_cmap(self.cmap_name),
-            colorbar=False,
-            vertices=np.asarray(vertices),
-            hemi=hemi,
+        smoothed, active_mask = _smooth_vertex_values(
+            values,
+            vertices,
+            n_verts,
+            adj,
             smoothing_steps=10,
         )
-        raw_img = b.screenshot()
+
+        cmap = threshold_cmap(self.cmap_name)
+        denom = max(float(fmax) - float(fmin), 1e-12)
+        t = np.zeros(n_verts, dtype=np.float64)
+        above = active_mask & np.isfinite(smoothed) & (smoothed > float(fmin))
+        if np.any(above):
+            norm_vals = np.clip((smoothed[above] - float(fmin)) / denom, 0.0, 1.0)
+            t[above] = (1.0 / 255.0) + norm_vals * (254.0 / 255.0)
+
+        rgba = cmap(t)
+        alpha = rgba[:, 3:4]
+        rgb = (1.0 - alpha) * base_rgb + alpha * rgba[:, :3]
+        rgb_u8 = np.clip(np.round(rgb * 255.0), 0, 255).astype(np.uint8)
+
+        mesh = base_mesh.copy(deep=False)
+        mesh.point_data["colors"] = rgb_u8
+
+        pl = self._pv.Plotter(off_screen=True, window_size=(self.size, self.size))
+        self._plotters.append(pl)
+        try:
+            pl.set_background("white")
+            pl.add_mesh(mesh, scalars="colors", rgb=True, smooth_shading=True, show_scalar_bar=False)
+            center = np.asarray(mesh.center, dtype=float)
+            bounds = mesh.bounds
+            span = max(bounds[1] - bounds[0], bounds[3] - bounds[2], bounds[5] - bounds[4], 1.0)
+            direction, viewup = _camera_vectors(hemi, view)
+            cam_pos = center + np.asarray(direction, dtype=float) * (2.6 * span)
+            pl.camera_position = [tuple(cam_pos), tuple(center), viewup]
+            pl.reset_camera()
+            raw_img = pl.screenshot(return_img=True)
+        finally:
+            try:
+                pl.close()
+            finally:
+                if pl in self._plotters:
+                    self._plotters.remove(pl)
+
         return _crop_and_validate_screenshot(raw_img, label=label or f"{hemi}/{view}")
 
 

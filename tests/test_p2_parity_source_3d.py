@@ -12,7 +12,12 @@ import numpy as np
 import pytest
 
 import brainplot as bp
-from brainplot._render.source_3d import _crop_and_validate_screenshot, threshold_cmap
+from brainplot._render.source_3d import (
+    _camera_vectors,
+    _crop_and_validate_screenshot,
+    _smooth_vertex_values,
+    threshold_cmap,
+)
 from brainplot.cli import main as cli_main
 
 
@@ -116,3 +121,36 @@ def test_source_3d_mosaic_embedding_and_cli_list_types(capsys):
     assert "ortho" in out and "glass_brain" in out and "3d" in out
     assert "cluster_topomap" in out
     assert "bp.ica.plot" in out
+
+
+def test_smooth_vertex_values_and_camera_vectors():
+    from scipy import sparse
+
+    # Simple 4-vertex chain: 0 - 1 - 2 - 3
+    adj = sparse.csr_matrix(
+        [
+            [0, 1, 0, 0],
+            [1, 0, 1, 0],
+            [0, 1, 0, 1],
+            [0, 0, 1, 0],
+        ],
+        dtype=float,
+    )
+    smoothed, active = _smooth_vertex_values(
+        np.array([4.0]),
+        np.array([0]),
+        n_verts=4,
+        adj=adj,
+        smoothing_steps=2,
+    )
+    assert active.tolist() == [True, True, True, False]
+    assert smoothed[0] == pytest.approx(4.0)
+    assert smoothed[2] == pytest.approx(4.0)
+    assert smoothed[3] == pytest.approx(0.0)
+
+    assert _camera_vectors("lh", "lateral") == ((-1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    assert _camera_vectors("rh", "lateral") == ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    assert _camera_vectors("lh", "medial") == ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    assert _camera_vectors("rh", "medial") == ((-1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    assert _camera_vectors("lh", "dorsal") == ((0.0, 0.0, 1.0), (0.0, 1.0, 0.0))
+    assert _camera_vectors("rh", "ventral") == ((0.0, 0.0, -1.0), (0.0, 1.0, 0.0))
