@@ -13,6 +13,7 @@ Supports:
 from __future__ import annotations
 
 from pathlib import Path
+import re
 from typing import Any
 
 import numpy as np
@@ -181,19 +182,70 @@ def _parse_chanlocs(
     return ch_names, None, transforms
 
 
+_WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def _is_contained_in_dir(candidate: Path, base_dir: Path) -> bool:
+    """Return True iff *candidate* resolves inside *base_dir* (blocking escaping symlinks)."""
+    try:
+        return candidate.resolve().is_relative_to(base_dir)
+    except (OSError, ValueError):
+        return False
+
+
 def _resolve_fdt_path(set_path: Path, ref_name: str, fdt_path: str | Path | None) -> Path:
-    """Resolve companion .fdt path, falling back to sibling basename for stale absolute paths."""
+    """Resolve companion .fdt path confined to ``set_path.parent``, with sibling fallback for stale absolute paths."""
     if fdt_path is not None:
         return Path(fdt_path)
-    direct = set_path.parent / ref_name
-    if direct.is_file():
-        return direct
-    basename = ref_name.replace("\\", "/").rsplit("/", 1)[-1]
-    if basename:
-        sibling = set_path.parent / basename
+
+    base_dir = set_path.parent.resolve()
+    ref_str = str(ref_name).strip()
+    if not ref_str:
+        raise IngestionValidationError(f"{set_path}: empty companion .fdt reference in EEG.data.")
+
+    norm = ref_str.replace("\\", "/")
+    is_abs = Path(ref_str).is_absolute() or norm.startswith("/") or bool(_WIN_DRIVE_RE.match(ref_str))
+    parts = [seg for seg in norm.split("/") if seg]
+    has_traversal = ".." in parts
+
+    if has_traversal:
+        raise IngestionValidationError(
+            f"{set_path}: companion .fdt reference {ref_name!r} contains disallowed parent traversal ('..')."
+        )
+
+    if not is_abs and parts:
+        direct = set_path.parent.joinpath(*parts)
+        if direct.exists() or direct.is_symlink():
+            if not _is_contained_in_dir(direct, base_dir):
+                raise IngestionValidationError(
+                    f"{set_path}: companion .fdt path {ref_name!r} resolves outside dataset directory {base_dir}."
+                )
+            if direct.is_file():
+                return direct
+
+    # Sibling-basename fallback (supports stale POSIX/Windows absolute paths from another machine)
+    basename = norm.rsplit("/", 1)[-1]
+    if not basename or basename in (".", "..") or ":" in basename:
+        raise IngestionValidationError(
+            f"{set_path}: companion .fdt reference {ref_name!r} resolves outside dataset directory {base_dir}."
+        )
+
+    sibling = set_path.parent / basename
+    if sibling.exists() or sibling.is_symlink():
+        if not _is_contained_in_dir(sibling, base_dir):
+            raise IngestionValidationError(
+                f"{set_path}: companion .fdt path {ref_name!r} resolves outside dataset directory {base_dir}."
+            )
         if sibling.is_file():
             return sibling
-    return direct
+
+    if is_abs:
+        raise IngestionValidationError(
+            f"{set_path}: companion .fdt path {ref_name!r} points outside dataset directory {base_dir} "
+            f"and no sibling {basename!r} was found in {set_path.parent}."
+        )
+
+    return sibling
 
 
 def sniff_eeglab_set(path: str | Path) -> dict[str, Any]:
@@ -272,8 +324,11 @@ def sniff_eeglab_set(path: str | Path) -> dict[str, Any]:
 
     companions: list[str] = []
     if fdt_ref:
-        resolved_fdt = _resolve_fdt_path(p, fdt_ref, None)
-        if resolved_fdt.is_file():
+        try:
+            resolved_fdt = _resolve_fdt_path(p, fdt_ref, None)
+        except IngestionValidationError:
+            resolved_fdt = None
+        if resolved_fdt is not None and resolved_fdt.is_file():
             companions.append(str(resolved_fdt))
 
     return {

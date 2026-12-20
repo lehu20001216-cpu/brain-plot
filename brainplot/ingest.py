@@ -13,20 +13,30 @@ without manual conversion or recomputation::
 
 from __future__ import annotations
 
-import re
-from dataclasses import dataclass, field
+import fnmatch
+import os
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from ._display import Display
+from ._inspect import (
+    InspectionReport,
+    _find_all_bids_eeg_files,
+    _find_companions,
+    _find_mne_files_in_dir,
+    _group_mne_files,
+    _normalize_filter,
+    _select_fieldtrip_directory_files,
+    inspect_path,
+)
 from ._readers.besa import read_besa
-from ._readers.bids import inspect_bids_eeg, is_bids_eeg_dir, read_bids_eeg
+from ._readers.bids import read_bids_eeg
 from ._readers.cartool import read_cartool
 from ._readers.eeg_io import read_epochs_any
-from ._readers.eeglab import read_eeglab, sniff_eeglab_set
-from ._readers.fieldtrip import read_fieldtrip, sniff_fieldtrip_mat
+from ._readers.eeglab import read_eeglab
+from ._readers.fieldtrip import read_fieldtrip
 from ._readers.schema import (
     AnalysisBundle,
     ElectrodeMontage,
@@ -63,541 +73,6 @@ __all__ = [
 ]
 
 
-@dataclass
-class InspectionReport:
-    """Structured triage report returned by :func:`inspect_path`."""
-
-    path: str
-    software: str
-    artifact_type: str
-    companion_files: list[str] = field(default_factory=list)
-    n_channels: int | None = None
-    n_times: int | None = None
-    n_freqs: int | None = None
-    n_states: int | None = None
-    sfreq: float | None = None
-    time_range_ms: tuple[float, float] | None = None
-    recommended_modules: list[str] = field(default_factory=list)
-    recommended_plugins: list[str] = field(default_factory=list)
-    details: dict[str, Any] = field(default_factory=dict)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "path": self.path,
-            "software": self.software,
-            "artifact_type": self.artifact_type,
-            "companion_files": list(self.companion_files),
-            "n_channels": self.n_channels,
-            "n_times": self.n_times,
-            "n_freqs": self.n_freqs,
-            "n_states": self.n_states,
-            "sfreq": self.sfreq,
-            "time_range_ms": list(self.time_range_ms) if self.time_range_ms is not None else None,
-            "recommended_modules": list(self.recommended_modules),
-            "recommended_plugins": list(self.recommended_plugins),
-            "details": dict(self.details),
-        }
-
-
-def _recommendations_for(artifact_type: str) -> tuple[list[str], list[str]]:
-    mapping: dict[str, tuple[list[str], list[str]]] = {
-        "waveforms": (["brainplot.erp", "brainplot.topo", "brainplot.microstate"], ["brainplot.ppt"]),
-        "epochs": (["brainplot.erp", "brainplot.topo", "brainplot.tfr"], ["brainplot.ppt"]),
-        "tfr": (["brainplot.tfr"], ["brainplot.ppt"]),
-        "templates": (["brainplot.microstate", "brainplot.topo"], ["brainplot.ppt"]),
-        "segmentation": (["brainplot.microstate"], ["brainplot.ppt"]),
-        "stats": (["brainplot.stats", "brainplot.topo"], ["brainplot.ppt"]),
-        "source": (["brainplot.source"], ["brainplot.ppt"]),
-        "montage": (["brainplot.topo"], []),
-    }
-    return mapping.get(artifact_type, (["brainplot.erp"], []))
-
-
-def _delegate_legacy_inspect(p: Path) -> InspectionReport:
-    """Delegate tabular, NPZ, and generic MNE formats to ``brainplot._readers.tabular``."""
-    from ._readers import tabular
-
-    try:
-        raw: dict[str, Any] = tabular.inspect_path(p)
-    except Exception as exc:
-        raw = {"path": str(p), "detected_kind": "unknown", "error": str(exc), "recommended_modules": []}
-
-    kind = str(raw.get("detected_kind", "unknown"))
-    suf = p.suffix.lower() if p.is_file() else ""
-    if suf == ".npz" or kind.endswith("_npz") or kind == "microstate_templates":
-        software = "brainplot_npz"
-    elif suf in (".fif", ".stc", ".edf", ".bdf", ".vhdr", ".snirf") or kind in (
-        "mne_or_neuro_recording",
-        "tfr_h5",
-        "source_stc",
-    ):
-        software = "mne"
-    elif (
-        suf in (".csv", ".tsv", ".txt", ".xlsx", ".xls", ".parquet", ".json", ".sav")
-        and (suf != ".txt" or kind != "unknown")
-    ) or "table" in kind:
-        software = "tabular"
-    else:
-        software = "unknown"
-
-    art_map = {
-        "microstate_templates": "templates",
-        "tfr_npz": "tfr",
-        "tfr_h5": "tfr",
-        "psd_npz": "tfr",
-        "source_stc": "source",
-        "cluster_run": "stats",
-        "erp_table": "waveforms",
-        "mne_or_neuro_recording": "epochs",
-    }
-    artifact_type = art_map.get(kind, kind)
-    mods = list(raw.get("recommended_modules", []))
-    matched_plugins = list(raw.get("matched_plugins", []))
-    return InspectionReport(
-        path=str(p),
-        software=software,
-        artifact_type=artifact_type,
-        recommended_modules=mods,
-        recommended_plugins=matched_plugins,
-        details={"legacy_inspect": raw},
-    )
-
-
-def _sniff_text_head(path: Path, n_lines: int = 4) -> list[str]:
-    lines: list[str] = []
-    with open(path, encoding="utf8", errors="replace") as fh:
-        for _ in range(n_lines * 3):
-            ln = fh.readline()
-            if not ln:
-                break
-            if ln.strip():
-                lines.append(ln.strip())
-                if len(lines) >= n_lines:
-                    break
-    return lines
-
-
-def _find_companions(p: Path, extensions: tuple[str, ...]) -> list[str]:
-    found: list[str] = []
-    for ext in extensions:
-        exact = p.parent / f"{p.stem}{ext}"
-        if exact.is_file() and exact != p:
-            found.append(str(exact))
-        else:
-            siblings = [s for s in sorted(p.parent.glob(f"*{ext}")) if s != p]
-            if len(siblings) == 1:
-                found.append(str(siblings[0]))
-    return found
-
-
-def _inspect_single_file(p: Path) -> InspectionReport:
-    suf = p.suffix.lower()
-
-    # --- Cartool ---
-    if suf in (".ep", ".eph", ".sef", ".seg", ".xyz", ".els"):
-        head = [] if suf == ".sef" else _sniff_text_head(p, 3)
-        companions = _find_companions(p, (".xyz", ".els", ".eph")) if suf in (".ep", ".eph", ".sef") else []
-        n_ch = n_t = n_states = None
-        sfreq = None
-        if suf == ".sef":
-            import struct
-
-            artifact = "waveforms"
-            with open(p, "rb") as fh:
-                raw_hdr = fh.read(34)
-            if len(raw_hdr) >= 20 and raw_hdr[:4] == b"SE01":
-                _, n_ch_v, _, n_tf_v, sfreq_v = struct.unpack_from("<4siiif", raw_hdr, 0)
-                n_ch, n_t, sfreq = int(n_ch_v), int(n_tf_v), float(sfreq_v)
-        elif suf == ".eph" and head:
-            parts = head[0].split()
-            if len(parts) >= 3:
-                try:
-                    n_ch, n_t, sfreq_raw = int(parts[0]), int(parts[1]), float(parts[2])
-                    if sfreq_raw == 0.0:
-                        artifact = "templates"
-                        n_states = n_t
-                        n_t = None
-                    else:
-                        artifact = "waveforms"
-                        sfreq = sfreq_raw
-                except ValueError:
-                    artifact = "waveforms"
-            else:
-                artifact = "waveforms"
-        elif suf == ".ep":
-            artifact = "waveforms"
-            if head:
-                n_ch = len(head[0].split())
-        elif suf == ".seg":
-            artifact = "segmentation"
-            if head:
-                parts = head[0].split()
-                if len(parts) >= 3:
-                    try:
-                        n_states, _, n_t = int(parts[0]), int(parts[1]), int(parts[2])
-                    except ValueError:
-                        pass
-        else:
-            artifact = "montage"
-            if suf == ".xyz" and head:
-                try:
-                    n_ch = int(head[0].split()[0])
-                except (ValueError, IndexError):
-                    pass
-            elif suf == ".els" and len(head) >= 2:
-                try:
-                    n_ch = int(head[1])
-                except ValueError:
-                    pass
-        mods, plugins = _recommendations_for(artifact)
-        return InspectionReport(
-            path=str(p),
-            software="cartool",
-            artifact_type=artifact,
-            companion_files=companions,
-            n_channels=n_ch,
-            n_times=n_t,
-            n_states=n_states,
-            sfreq=sfreq,
-            recommended_modules=mods,
-            recommended_plugins=plugins,
-        )
-
-    # --- BESA ---
-    if suf in (".avr", ".mul", ".tfc", ".elp", ".bsa") or (
-        suf == ".dat" and "<TValues>" in "\n".join(_sniff_text_head(p, 8))
-    ):
-        head = _sniff_text_head(p, 4)
-        companions: list[str] = []
-        n_ch = n_t = n_f = None
-        sfreq = None
-        time_range = None
-        if suf == ".avr" and head:
-            artifact = "waveforms"
-            companions = _find_companions(p, (".elp",))
-            m_npts = re.search(r"Npts=\s*(\d+)", head[0])
-            m_nch = re.search(r"Nchan=\s*(\d+)", head[0])
-            m_tsb = re.search(r"TSB=\s*([+-]?[\d.]+)", head[0])
-            m_di = re.search(r"DI=\s*([+-]?[\d.]+)", head[0])
-            if m_nch:
-                n_ch = int(m_nch.group(1))
-            if m_npts:
-                n_t = int(m_npts.group(1))
-            if m_di and float(m_di.group(1)) > 0:
-                di = float(m_di.group(1))
-                sfreq = 1000.0 / di
-                if m_tsb and n_t:
-                    tsb = float(m_tsb.group(1))
-                    time_range = (tsb, tsb + (n_t - 1) * di)
-        elif suf == ".mul" and head:
-            artifact = "waveforms"
-            companions = _find_companions(p, (".elp",))
-            m_tp = re.search(r"TimePoints=\s*(\d+)", head[0])
-            m_ch = re.search(r"Channels=\s*(\d+)", head[0])
-            m_si = re.search(r"SamplingInterval\[ms\]=\s*([+-]?[\d.]+)", head[0])
-            if m_ch:
-                n_ch = int(m_ch.group(1))
-            if m_tp:
-                n_t = int(m_tp.group(1))
-            if m_si and float(m_si.group(1)) > 0:
-                sfreq = 1000.0 / float(m_si.group(1))
-        elif suf == ".tfc" and head:
-            artifact = "tfr"
-            companions = _find_companions(p, (".elp",))
-            m_nt = re.search(r"NumberTimeSamples=\s*(\d+)", head[0])
-            m_nf = re.search(r"NumberFrequencies=\s*(\d+)", head[0])
-            m_nc = re.search(r"NumberChannels=\s*(\d+)", head[0])
-            if m_nc:
-                n_ch = int(m_nc.group(1))
-            if m_nt:
-                n_t = int(m_nt.group(1))
-            if m_nf:
-                n_f = int(m_nf.group(1))
-        elif suf == ".elp":
-            artifact = "montage"
-        else:
-            artifact = "stats"
-            companions = _find_companions(p, (".elp", ".csv"))
-        mods, plugins = _recommendations_for(artifact)
-        return InspectionReport(
-            path=str(p),
-            software="besa",
-            artifact_type=artifact,
-            companion_files=companions,
-            n_channels=n_ch,
-            n_times=n_t,
-            n_freqs=n_f,
-            sfreq=sfreq,
-            time_range_ms=time_range,
-            recommended_modules=mods,
-            recommended_plugins=plugins,
-        )
-
-    # --- EEGLAB ---
-    if suf in (".set", ".daterp", ".datersp", ".datspec", ".study"):
-        companions = _find_companions(p, (".fdt",)) if suf == ".set" else []
-        art_map = {
-            ".set": "epochs",
-            ".daterp": "waveforms",
-            ".datersp": "tfr",
-            ".datspec": "tfr",
-            ".study": "waveforms",
-        }
-        artifact = art_map[suf]
-        n_ch = n_t = None
-        sfreq = None
-        if suf == ".set":
-            try:
-                info = sniff_eeglab_set(p)
-                artifact = str(info["artifact_type"])
-                n_ch = info["n_channels"]
-                n_t = info["n_times"]
-                sfreq = info["sfreq"]
-                companions = list(info["companion_files"])
-            except Exception:
-                pass
-        mods, plugins = _recommendations_for(artifact)
-        return InspectionReport(
-            path=str(p),
-            software="eeglab",
-            artifact_type=artifact,
-            companion_files=companions,
-            n_channels=n_ch,
-            n_times=n_t,
-            sfreq=sfreq,
-            recommended_modules=mods,
-            recommended_plugins=plugins,
-        )
-
-    # --- FieldTrip (.mat) ---
-    if suf == ".mat":
-        info = sniff_fieldtrip_mat(p)
-        artifact = str(info.get("artifact_type", "unknown"))
-        mods, plugins = _recommendations_for(artifact)
-        return InspectionReport(
-            path=str(p),
-            software="fieldtrip",
-            artifact_type=artifact,
-            recommended_modules=mods,
-            recommended_plugins=plugins,
-            details=info,
-        )
-
-    # --- Native MNE / Neurophysiology formats ---
-    name_low = p.name.lower()
-    if suf in (".vhdr", ".edf", ".bdf"):
-        companions = _find_companions(p, (".eeg", ".vmrk")) if suf == ".vhdr" else []
-        mods, plugins = _recommendations_for("waveforms")
-        return InspectionReport(
-            path=str(p),
-            software="mne",
-            artifact_type="waveforms",
-            companion_files=companions,
-            recommended_modules=mods,
-            recommended_plugins=plugins,
-        )
-    if suf == ".stc":
-        companions = []
-        if name_low.endswith("-lh.stc"):
-            other = p.with_name(p.name[:-7] + "-rh.stc")
-            if other.is_file():
-                companions.append(str(other))
-        elif name_low.endswith("-rh.stc"):
-            other = p.with_name(p.name[:-7] + "-lh.stc")
-            if other.is_file():
-                companions.append(str(other))
-        mods, plugins = _recommendations_for("source")
-        return InspectionReport(
-            path=str(p),
-            software="mne",
-            artifact_type="source",
-            companion_files=companions,
-            recommended_modules=mods,
-            recommended_plugins=plugins,
-        )
-    if name_low.endswith("-psd.h5") or name_low.endswith("-spectrum.h5"):
-        mods, plugins = _recommendations_for("tfr")
-        return InspectionReport(
-            path=str(p),
-            software="mne",
-            artifact_type="tfr",
-            recommended_modules=mods,
-            recommended_plugins=plugins,
-            details={"measure": "psd"},
-        )
-    if name_low.endswith("-tfr.h5"):
-        mods, plugins = _recommendations_for("tfr")
-        return InspectionReport(
-            path=str(p),
-            software="mne",
-            artifact_type="tfr",
-            recommended_modules=mods,
-            recommended_plugins=plugins,
-        )
-    if name_low.endswith("-ave.fif"):
-        mods, plugins = _recommendations_for("waveforms")
-        return InspectionReport(
-            path=str(p),
-            software="mne",
-            artifact_type="waveforms",
-            recommended_modules=mods,
-            recommended_plugins=plugins,
-        )
-    if name_low.endswith("-epo.fif"):
-        mods, plugins = _recommendations_for("epochs")
-        return InspectionReport(
-            path=str(p),
-            software="mne",
-            artifact_type="epochs",
-            recommended_modules=mods,
-            recommended_plugins=plugins,
-        )
-
-    return _delegate_legacy_inspect(p)
-
-
-def _select_fieldtrip_directory_files(
-    mats: list[Path],
-) -> tuple[Path, Path | None, list[Path], dict[str, Any] | None]:
-    """Prioritize data structs (timelock/freq/stat/source) over montage structs (elec/grad/layout)."""
-    data_mats: list[Path] = []
-    elec_mats: list[Path] = []
-    other_mats: list[Path] = []
-    sniffed: dict[Path, dict[str, Any]] = {}
-    for cand in mats:
-        try:
-            info = sniff_fieldtrip_mat(cand)
-            sniffed[cand] = info
-            ft_type = info.get("ft_type")
-        except Exception:
-            ft_type = "unknown"
-        if ft_type in ("timelock", "freq", "stat", "source"):
-            data_mats.append(cand)
-        elif ft_type == "elec":
-            elec_mats.append(cand)
-        else:
-            other_mats.append(cand)
-    primary = data_mats[0] if data_mats else (other_mats[0] if other_mats else elec_mats[0])
-    coords = elec_mats[0] if (elec_mats and elec_mats[0] != primary) else None
-    companions = [m for m in mats if m != primary]
-    return primary, coords, companions, sniffed.get(primary)
-
-
-def _inspect_directory(p: Path) -> InspectionReport:
-    # BIDS-EEG directory (checked first so BIDS roots containing .vhdr/.edf/.bdf/.set/.fif resolve as BIDS)
-    if is_bids_eeg_dir(p):
-        bids_info = inspect_bids_eeg(p)
-        mods, plugins = _recommendations_for("waveforms")
-        return InspectionReport(
-            path=str(p),
-            software="bids",
-            artifact_type="waveforms",
-            recommended_modules=mods,
-            recommended_plugins=plugins,
-            details=bids_info,
-        )
-
-    # BESA Statistics cluster project
-    besa_results = sorted(p.rglob("*Results.dat")) + sorted(p.rglob("*.bsa"))
-    if besa_results:
-        companions = [str(f) for f in sorted(p.rglob("*.elp")) + sorted(p.rglob("*.csv"))]
-        mods, plugins = _recommendations_for("stats")
-        return InspectionReport(
-            path=str(p),
-            software="besa",
-            artifact_type="stats",
-            companion_files=companions,
-            recommended_modules=mods,
-            recommended_plugins=plugins,
-            details={"primary_results": str(besa_results[0])},
-        )
-
-    # Cartool directory
-    cartool_data = sorted(p.glob("*.eph")) + sorted(p.glob("*.sef")) + sorted(p.glob("*.ep")) + sorted(p.glob("*.seg"))
-    if cartool_data:
-        primary_report = _inspect_single_file(cartool_data[0])
-        coords = sorted(p.glob("*.xyz")) + sorted(p.glob("*.els"))
-        primary_report.path = str(p)
-        primary_report.companion_files = [str(c) for c in coords]
-        primary_report.details["primary_file"] = str(cartool_data[0])
-        return primary_report
-
-    # EEGLAB directory
-    eeglab_files = (
-        sorted(p.glob("*.study")) + sorted(p.glob("*.daterp")) + sorted(p.glob("*.datersp")) + sorted(p.glob("*.set"))
-    )
-    if eeglab_files:
-        primary_report = _inspect_single_file(eeglab_files[0])
-        primary_report.path = str(p)
-        primary_report.details["primary_file"] = str(eeglab_files[0])
-        return primary_report
-
-    # BESA waveform/TFR directory
-    besa_files = sorted(p.glob("*.tfc")) + sorted(p.glob("*.avr")) + sorted(p.glob("*.mul"))
-    if besa_files:
-        primary_report = _inspect_single_file(besa_files[0])
-        elps = sorted(p.glob("*.elp"))
-        primary_report.path = str(p)
-        primary_report.companion_files = [str(e) for e in elps]
-        primary_report.details["primary_file"] = str(besa_files[0])
-        return primary_report
-
-    # FieldTrip directory
-    mats = sorted(p.glob("*.mat"))
-    if mats:
-        primary, coords, companions, primary_info = _select_fieldtrip_directory_files(mats)
-        if primary_info is None:
-            primary_info = sniff_fieldtrip_mat(primary)
-        artifact = str(primary_info.get("artifact_type", "unknown"))
-        mods, plugins = _recommendations_for(artifact)
-        details = dict(primary_info)
-        details["primary_file"] = str(primary)
-        if coords is not None:
-            details["coords_file"] = str(coords)
-        return InspectionReport(
-            path=str(p),
-            software="fieldtrip",
-            artifact_type=artifact,
-            companion_files=[str(m) for m in companions] if companions else [],
-            recommended_modules=mods,
-            recommended_plugins=plugins,
-            details=details,
-        )
-
-    # Native MNE directory (*-ave.fif, *-epo.fif, *-tfr.h5, *-psd.h5, *.vhdr, *.edf, *.bdf, *.stc, *.fif)
-    mne_files = (
-        sorted(p.glob("*-ave.fif"))
-        + sorted(p.glob("*-epo.fif"))
-        + sorted(p.glob("*-tfr.h5"))
-        + sorted(p.glob("*-psd.h5"))
-        + sorted(p.glob("*-spectrum.h5"))
-        + sorted(p.glob("*.vhdr"))
-        + sorted(p.glob("*.edf"))
-        + sorted(p.glob("*.bdf"))
-        + sorted(p.glob("*.stc"))
-        + [f for f in sorted(p.glob("*.fif")) if not f.name.lower().endswith(("-ave.fif", "-epo.fif"))]
-    )
-    if mne_files:
-        primary_report = _inspect_single_file(mne_files[0])
-        primary_report.path = str(p)
-        primary_report.details["primary_file"] = str(mne_files[0])
-        if len(mne_files) > 1:
-            primary_report.details["all_files"] = [str(f) for f in mne_files]
-        return primary_report
-
-    return _delegate_legacy_inspect(p)
-
-
-def inspect_path(path: str | Path) -> InspectionReport:
-    """Fingerprint a file or directory to identify software, artifact type, companions, and plotting targets."""
-    p = Path(path)
-    if not p.exists():
-        raise FileNotFoundError(f"Path does not exist: {p}")
-    if p.is_file():
-        return _inspect_single_file(p)
-    return _inspect_directory(p)
-
-
 def _extract_mne_montage(info: Any, ch_names: list[str]) -> ElectrodeMontage | None:
     """Build an ElectrodeMontage from an MNE Info if all channels have finite non-zero 3-D positions."""
     try:
@@ -609,36 +84,156 @@ def _extract_mne_montage(info: Any, ch_names: list[str]) -> ElectrodeMontage | N
     return None
 
 
-def read_mne(path: str | Path, **kwargs: Any) -> AnalysisBundle:
-    """Load an MNE or native EEG/MEG file into an :class:`AnalysisBundle`.
+def _bundle_from_mne_raw(
+    raw: Any,
+    p: Path,
+    *,
+    companions: list[str],
+    fmt: str,
+) -> AnalysisBundle:
+    """Convert an MNE ``BaseRaw`` object into a validated ``AnalysisBundle``."""
+    raw_data = raw.get_data()
+    ch_names = validate_channel_names(raw.ch_names, expected_count=raw_data.shape[0], path=p)
+    sfreq = validate_sfreq(raw.info["sfreq"], p)
+    times_ms = validate_time_axis(
+        np.asarray(raw.times, dtype=np.float64) * 1000.0, raw_data.shape[1], sfreq=sfreq, path=p
+    )
+    data_uv, tr = convert_voltage(raw_data, "V", "uV")
+    validate_finite(data_uv, f".{fmt} waveforms", p)
+    transforms = [tr] if tr else []
+    return AnalysisBundle(
+        data=data_uv,
+        ch_names=ch_names,
+        times_ms=times_ms,
+        sfreq=sfreq,
+        units=PhysicalUnits(voltage_unit="uV", time_unit="ms"),
+        montage=_extract_mne_montage(raw.info, ch_names),
+        provenance=Provenance(
+            source_software="mne",
+            artifact_type="waveforms",
+            source_files=make_source_list(p),
+            companion_files=companions,
+            transforms=transforms,
+            recomputed=False,
+            original_shape=tuple(raw_data.shape),
+            extra={"format": fmt},
+        ),
+        aux={"bads": list(raw.info.get("bads", []))},
+    )
 
-    Supported formats: ``*-ave.fif``, ``*-epo.fif``, ``*-tfr.h5``, ``*-psd.h5`` /
-    ``*-spectrum.h5``, BrainVision (``.vhdr``), EDF (``.edf``), BDF (``.bdf``),
-    and SourceEstimate (``.stc``, auto-pairing ``-lh.stc`` / ``-rh.stc``).
+
+def _filter_mne_dir_candidates(
+    root: Path,
+    candidates: list[Path],
+    *,
+    group: str | None = None,
+    subject: str | None = None,
+    pattern: str | None = None,
+) -> tuple[list[Path], list[str], str | None]:
+    """Filter discovered MNE directory files by optional *group*, *subject*, and *pattern*."""
+    groups, _ = _group_mne_files(root, candidates)
+    filtered = list(candidates)
+
+    if group is not None and str(group).strip():
+        g_norm = str(group).strip().lower()
+        by_grp: list[Path] = []
+        for f in filtered:
+            try:
+                rel = f.relative_to(root)
+            except ValueError:
+                continue
+            if len(rel.parts) >= 2 and rel.parts[0].lower() == g_norm:
+                by_grp.append(f)
+        if not by_grp:
+            raise IngestionValidationError(f"{root}: no MNE files matched group={group!r}. Available groups: {groups}.")
+        filtered = by_grp
+
+    if subject is not None and str(subject).strip():
+        s_norm = str(subject).strip().lower()
+        by_sub = [f for f in filtered if s_norm in f.name.lower()]
+        if not by_sub:
+            avail = [f.name for f in filtered[:8]]
+            raise IngestionValidationError(
+                f"{root}: no MNE files matched subject={subject!r}. Available files: {avail}."
+            )
+        filtered = by_sub
+
+    if pattern is not None and str(pattern).strip():
+        pat = str(pattern).strip()
+        by_pat: list[Path] = []
+        for f in filtered:
+            rel_str = f.relative_to(root).as_posix() if f.is_relative_to(root) else f.name
+            if fnmatch.fnmatch(f.name, pat) or fnmatch.fnmatch(rel_str, pat):
+                by_pat.append(f)
+        if not by_pat:
+            avail = [f.name for f in filtered[:8]]
+            raise IngestionValidationError(
+                f"{root}: no MNE files matched pattern={pattern!r}. Available files: {avail}."
+            )
+        filtered = by_pat
+
+    selected_group: str | None = None
+    if filtered:
+        try:
+            rel0 = filtered[0].relative_to(root)
+            if len(rel0.parts) >= 2:
+                selected_group = rel0.parts[0]
+        except ValueError:
+            pass
+    return filtered, groups, selected_group
+
+
+def read_mne(
+    path: str | Path,
+    *,
+    group: str | None = None,
+    subject: str | None = None,
+    pattern: str | None = None,
+    _discovered_files: list[Path] | None = None,
+    **kwargs: Any,
+) -> AnalysisBundle:
+    """Load an MNE or native EEG/MEG file or nested group folder into an :class:`AnalysisBundle`.
+
+    Supported formats: ``*-ave.fif``, ``*-epo.fif``, ``*-raw.fif`` / ``*_eeg.fif`` /
+    raw ``*.fif``, ``*-tfr.h5``, ``*-psd.h5`` / ``*-spectrum.h5``, BrainVision
+    (``.vhdr``), EDF (``.edf``), BDF (``.bdf``), and SourceEstimate (``.stc``,
+    auto-pairing ``-lh.stc`` / ``-rh.stc``).
     """
     import mne
 
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(f"Path does not exist: {p}")
+
+    dir_meta: dict[str, Any] | None = None
     if p.is_dir():
-        candidates = (
-            sorted(p.glob("*-ave.fif"))
-            + sorted(p.glob("*-epo.fif"))
-            + sorted(p.glob("*-tfr.h5"))
-            + sorted(p.glob("*-psd.h5"))
-            + sorted(p.glob("*-spectrum.h5"))
-            + sorted(p.glob("*.vhdr"))
-            + sorted(p.glob("*.edf"))
-            + sorted(p.glob("*.bdf"))
-            + sorted(p.glob("*.stc"))
-            + [f for f in sorted(p.glob("*.fif")) if not f.name.lower().endswith(("-ave.fif", "-epo.fif"))]
-        )
+        if _discovered_files is not None:
+            candidates = list(_discovered_files)
+        else:
+            candidates = _find_mne_files_in_dir(p, recursive=False)
+            if not candidates:
+                candidates = _find_mne_files_in_dir(p, recursive=True)
         if not candidates:
             raise IngestionValidationError(
-                f"{p}: no MNE (*-ave.fif, *-epo.fif, *-tfr.h5, *-psd.h5, *.vhdr, *.edf, *.bdf, *.stc) files found."
+                f"{p}: no MNE (*-ave.fif, *-epo.fif, *-raw.fif, *-tfr.h5, *-psd.h5, *.vhdr, *.edf, *.bdf, *.stc) files found."
             )
-        p = candidates[0]
+        matched, groups, selected_group = _filter_mne_dir_candidates(
+            p, candidates, group=group, subject=subject, pattern=pattern
+        )
+        dir_meta = {
+            "directory_root": str(p),
+            "matched_files": [str(f) for f in matched],
+        }
+        if groups:
+            dir_meta["groups"] = groups
+        if selected_group is not None:
+            dir_meta["selected_group"] = selected_group
+        p = matched[0]
+
+    def _attach_dir_meta(bundle: AnalysisBundle) -> AnalysisBundle:
+        if dir_meta is not None:
+            bundle.aux.update(dir_meta)
+        return bundle
 
     name_low = p.name.lower()
     suf = p.suffix.lower()
@@ -657,34 +252,18 @@ def read_mne(path: str | Path, **kwargs: Any) -> AnalysisBundle:
                 companions = []
         except Exception as exc:
             raise IngestionValidationError(f"{p}: failed to read {suf} recording via MNE: {exc}") from exc
-        raw_data = raw.get_data()
-        ch_names = validate_channel_names(raw.ch_names, expected_count=raw_data.shape[0], path=p)
-        sfreq = validate_sfreq(raw.info["sfreq"], p)
-        times_ms = validate_time_axis(
-            np.asarray(raw.times, dtype=np.float64) * 1000.0, raw_data.shape[1], sfreq=sfreq, path=p
-        )
-        data_uv, tr = convert_voltage(raw_data, "V", "uV")
-        validate_finite(data_uv, f"{suf} waveforms", p)
-        transforms = [tr] if tr else []
-        return AnalysisBundle(
-            data=data_uv,
-            ch_names=ch_names,
-            times_ms=times_ms,
-            sfreq=sfreq,
-            units=PhysicalUnits(voltage_unit="uV", time_unit="ms"),
-            montage=_extract_mne_montage(raw.info, ch_names),
-            provenance=Provenance(
-                source_software="mne",
-                artifact_type="waveforms",
-                source_files=make_source_list(p),
-                companion_files=companions,
-                transforms=transforms,
-                recomputed=False,
-                original_shape=tuple(raw_data.shape),
-                extra={"format": suf.lstrip(".")},
-            ),
-            aux={"bads": list(raw.info.get("bads", []))},
-        )
+        return _attach_dir_meta(_bundle_from_mne_raw(raw, p, companions=companions, fmt=suf.lstrip(".")))
+
+    # --- Raw FIF recordings (*-raw.fif, *_raw.fif, *_eeg.fif) ---
+    if name_low.endswith(("-raw.fif", "_raw.fif", "_eeg.fif")):
+        try:
+            raw = mne.io.read_raw_fif(p, preload=True, verbose="error")
+        except Exception as exc:
+            if name_low.endswith(("-raw.fif", "_raw.fif")):
+                raise IngestionValidationError(f"{p}: failed to read raw FIF recording via MNE: {exc}") from exc
+            raw = None
+        if raw is not None:
+            return _attach_dir_meta(_bundle_from_mne_raw(raw, p, companions=[], fmt="fif"))
 
     # --- SourceEstimate (.stc, auto-pairing -lh.stc / -rh.stc) ---
     if suf == ".stc":
@@ -705,25 +284,27 @@ def read_mne(path: str | Path, **kwargs: Any) -> AnalysisBundle:
         times_ms = validate_time_axis(np.asarray(stc.times, dtype=np.float64) * 1000.0, arr.shape[1], path=p)
         sfreq = float(1.0 / float(stc.tstep)) if float(stc.tstep) > 0 else None
         ch_names = [f"V{i}" for i in range(arr.shape[0])]
-        return AnalysisBundle(
-            data=arr,
-            ch_names=ch_names,
-            times_ms=times_ms,
-            sfreq=sfreq,
-            units=PhysicalUnits(time_unit="ms"),
-            provenance=Provenance(
-                source_software="mne",
-                artifact_type="source",
-                source_files=make_source_list(p),
-                companion_files=companions,
-                recomputed=False,
-                original_shape=tuple(arr.shape),
-            ),
-            aux={
-                "vertices": [np.asarray(v).tolist() for v in stc.vertices],
-                "tstep": float(stc.tstep),
-                "subject": stc.subject,
-            },
+        return _attach_dir_meta(
+            AnalysisBundle(
+                data=arr,
+                ch_names=ch_names,
+                times_ms=times_ms,
+                sfreq=sfreq,
+                units=PhysicalUnits(time_unit="ms"),
+                provenance=Provenance(
+                    source_software="mne",
+                    artifact_type="source",
+                    source_files=make_source_list(p),
+                    companion_files=companions,
+                    recomputed=False,
+                    original_shape=tuple(arr.shape),
+                ),
+                aux={
+                    "vertices": [np.asarray(v).tolist() for v in stc.vertices],
+                    "tstep": float(stc.tstep),
+                    "subject": stc.subject,
+                },
+            )
         )
 
     # --- MNE Spectrum HDF5 (*-psd.h5 / *-spectrum.h5) ---
@@ -738,21 +319,23 @@ def read_mne(path: str | Path, **kwargs: Any) -> AnalysisBundle:
             raise IngestionValidationError(f"{p}: expected 2-D/3-D spectrum data, got shape {raw_psd.shape}.")
         ch_names = validate_channel_names(spec.ch_names, expected_count=psd_2d.shape[0], path=p)
         freqs = validate_finite(np.asarray(spec.freqs, dtype=np.float64), "spectrum frequencies", p)
-        return AnalysisBundle(
-            data=psd_2d,
-            ch_names=ch_names,
-            freqs_hz=freqs,
-            sfreq=float(spec.info["sfreq"]) if spec.info.get("sfreq") else None,
-            units=PhysicalUnits(power_unit="V^2/Hz"),
-            montage=_extract_mne_montage(spec.info, ch_names),
-            provenance=Provenance(
-                source_software="mne",
-                artifact_type="tfr",
-                source_files=make_source_list(p),
-                recomputed=False,
-                original_shape=tuple(raw_psd.shape),
-            ),
-            aux={"measure": "psd", "label": "PSD", "psd_2d": psd_2d},
+        return _attach_dir_meta(
+            AnalysisBundle(
+                data=psd_2d,
+                ch_names=ch_names,
+                freqs_hz=freqs,
+                sfreq=float(spec.info["sfreq"]) if spec.info.get("sfreq") else None,
+                units=PhysicalUnits(power_unit="V^2/Hz"),
+                montage=_extract_mne_montage(spec.info, ch_names),
+                provenance=Provenance(
+                    source_software="mne",
+                    artifact_type="tfr",
+                    source_files=make_source_list(p),
+                    recomputed=False,
+                    original_shape=tuple(raw_psd.shape),
+                ),
+                aux={"measure": "psd", "label": "PSD", "psd_2d": psd_2d},
+            )
         )
 
     if name_low.endswith("-tfr.h5"):
@@ -771,21 +354,23 @@ def read_mne(path: str | Path, **kwargs: Any) -> AnalysisBundle:
             if times_ms.size >= 2 and float(np.median(np.diff(times_ms))) > 0
             else None
         )
-        return AnalysisBundle(
-            data=arr,
-            ch_names=ch_names,
-            times_ms=times_ms,
-            freqs_hz=freqs,
-            sfreq=sfreq,
-            units=PhysicalUnits(power_unit=str(res["label"])),
-            provenance=Provenance(
-                source_software="mne",
-                artifact_type="tfr",
-                source_files=make_source_list(p),
-                recomputed=False,
-                original_shape=tuple(arr.shape),
-            ),
-            aux={"measure": str(res["measure"]), "label": str(res["label"])},
+        return _attach_dir_meta(
+            AnalysisBundle(
+                data=arr,
+                ch_names=ch_names,
+                times_ms=times_ms,
+                freqs_hz=freqs,
+                sfreq=sfreq,
+                units=PhysicalUnits(power_unit=str(res["label"])),
+                provenance=Provenance(
+                    source_software="mne",
+                    artifact_type="tfr",
+                    source_files=make_source_list(p),
+                    recomputed=False,
+                    original_shape=tuple(arr.shape),
+                ),
+                aux={"measure": str(res["measure"]), "label": str(res["label"])},
+            )
         )
 
     if name_low.endswith("-ave.fif") or (p.suffix.lower() == ".fif" and not name_low.endswith("-epo.fif")):
@@ -797,7 +382,10 @@ def read_mne(path: str | Path, **kwargs: Any) -> AnalysisBundle:
             evokeds = None
         if evokeds is not None:
             if not evokeds:
-                raise IngestionValidationError(f"{p}: MNE evoked file contains no Evoked objects.")
+                if name_low.endswith("-ave.fif"):
+                    raise IngestionValidationError(f"{p}: MNE evoked file contains no Evoked objects.")
+                evokeds = None
+        if evokeds is not None:
             ev0 = evokeds[0]
             ch_names = validate_channel_names(ev0.ch_names, expected_count=ev0.data.shape[0], path=p)
             sfreq = validate_sfreq(ev0.info["sfreq"], p)
@@ -817,62 +405,78 @@ def read_mne(path: str | Path, **kwargs: Any) -> AnalysisBundle:
                     arr_c, _ = convert_voltage(ev.data, "V", "uV")
                     validate_finite(arr_c, f"evoked condition {key!r}", p)
                     conditions[key] = arr_c
-            return AnalysisBundle(
-                data=data_uv,
-                ch_names=ch_names,
-                times_ms=times_ms,
-                sfreq=sfreq,
-                units=PhysicalUnits(voltage_unit="uV", time_unit="ms"),
-                montage=_extract_mne_montage(ev0.info, ch_names),
-                conditions=conditions,
-                provenance=Provenance(
-                    source_software="mne",
-                    artifact_type="waveforms",
-                    source_files=make_source_list(p),
-                    transforms=transforms,
-                    recomputed=False,
-                    original_shape=tuple(ev0.data.shape),
-                ),
-                aux={"comment": str(ev0.comment), "nave": int(ev0.nave)},
+            return _attach_dir_meta(
+                AnalysisBundle(
+                    data=data_uv,
+                    ch_names=ch_names,
+                    times_ms=times_ms,
+                    sfreq=sfreq,
+                    units=PhysicalUnits(voltage_unit="uV", time_unit="ms"),
+                    montage=_extract_mne_montage(ev0.info, ch_names),
+                    conditions=conditions,
+                    provenance=Provenance(
+                        source_software="mne",
+                        artifact_type="waveforms",
+                        source_files=make_source_list(p),
+                        transforms=transforms,
+                        recomputed=False,
+                        original_shape=tuple(ev0.data.shape),
+                    ),
+                    aux={"comment": str(ev0.comment), "nave": int(ev0.nave)},
+                )
             )
 
     if name_low.endswith("-epo.fif") or p.suffix.lower() == ".fif":
         try:
             epochs = read_epochs_any(p, preload=True)
         except Exception as exc:
-            raise IngestionValidationError(f"{p}: failed to read MNE epochs file: {exc}") from exc
-        raw_data = epochs.get_data(copy=True)
-        if raw_data.ndim != 3 or raw_data.shape[0] == 0:
-            raise IngestionValidationError(f"{p}: MNE epochs data must be non-empty 3-D, got {raw_data.shape}.")
-        ch_names = validate_channel_names(epochs.ch_names, expected_count=raw_data.shape[1], path=p)
-        sfreq = validate_sfreq(epochs.info["sfreq"], p)
-        times_ms = validate_time_axis(
-            np.asarray(epochs.times, dtype=np.float64) * 1000.0, raw_data.shape[2], sfreq=sfreq, path=p
-        )
-        data_uv, tr = convert_voltage(raw_data, "V", "uV")
-        validate_finite(data_uv, "epochs data", p)
-        transforms = [tr] if tr else []
-        return AnalysisBundle(
-            data=data_uv,
-            ch_names=ch_names,
-            times_ms=times_ms,
-            sfreq=sfreq,
-            units=PhysicalUnits(voltage_unit="uV", time_unit="ms"),
-            montage=_extract_mne_montage(epochs.info, ch_names),
-            provenance=Provenance(
-                source_software="mne",
-                artifact_type="epochs",
-                source_files=make_source_list(p),
-                transforms=transforms,
-                recomputed=False,
-                original_shape=tuple(raw_data.shape),
-            ),
-            aux={"event_id": dict(epochs.event_id)},
-        )
+            if name_low.endswith("-epo.fif"):
+                raise IngestionValidationError(f"{p}: failed to read MNE epochs file: {exc}") from exc
+            epochs = None
+        if epochs is not None:
+            raw_data = epochs.get_data(copy=True)
+            if raw_data.ndim != 3 or raw_data.shape[0] == 0:
+                raise IngestionValidationError(f"{p}: MNE epochs data must be non-empty 3-D, got {raw_data.shape}.")
+            ch_names = validate_channel_names(epochs.ch_names, expected_count=raw_data.shape[1], path=p)
+            sfreq = validate_sfreq(epochs.info["sfreq"], p)
+            times_ms = validate_time_axis(
+                np.asarray(epochs.times, dtype=np.float64) * 1000.0, raw_data.shape[2], sfreq=sfreq, path=p
+            )
+            data_uv, tr = convert_voltage(raw_data, "V", "uV")
+            validate_finite(data_uv, "epochs data", p)
+            transforms = [tr] if tr else []
+            return _attach_dir_meta(
+                AnalysisBundle(
+                    data=data_uv,
+                    ch_names=ch_names,
+                    times_ms=times_ms,
+                    sfreq=sfreq,
+                    units=PhysicalUnits(voltage_unit="uV", time_unit="ms"),
+                    montage=_extract_mne_montage(epochs.info, ch_names),
+                    provenance=Provenance(
+                        source_software="mne",
+                        artifact_type="epochs",
+                        source_files=make_source_list(p),
+                        transforms=transforms,
+                        recomputed=False,
+                        original_shape=tuple(raw_data.shape),
+                    ),
+                    aux={"event_id": dict(epochs.event_id)},
+                )
+            )
+
+        # Fallback for generic .fif files containing raw continuous data
+        try:
+            raw = mne.io.read_raw_fif(p, preload=True, verbose="error")
+        except Exception as exc:
+            raise IngestionValidationError(
+                f"{p}: failed to read MNE FIF file as evoked, epochs, or raw: {exc}"
+            ) from exc
+        return _attach_dir_meta(_bundle_from_mne_raw(raw, p, companions=[], fmt="fif"))
 
     raise IngestionValidationError(
         f"{p}: unsupported MNE file {p.name!r}. Supported MNE formats: "
-        "'*-ave.fif', '*-epo.fif', '*-tfr.h5', '*-psd.h5', '*.vhdr', '*.edf', '*.bdf', '*.stc'."
+        "'*-ave.fif', '*-epo.fif', '*-raw.fif', '*_eeg.fif', '*-tfr.h5', '*-psd.h5', '*.vhdr', '*.edf', '*.bdf', '*.stc'."
     )
 
 
@@ -1040,11 +644,40 @@ def load_analysis(
         raise FileNotFoundError(f"Path does not exist: {p}")
 
     report: InspectionReport | None = None
+    discovered_bids_files: list[Path] | None = None
     if software is not None:
         resolved_sw = software.strip().lower()
     else:
-        report = inspect_path(p)
-        resolved_sw = report.software
+        # Fast path for filtered BIDS directory loads: avoid full-tree enumeration when
+        # subject/session filters are supplied on a BIDS root/subdir.
+        if p.is_dir() and ("subject" in kwargs or "session" in kwargs):
+            has_bids_marker = (
+                (p / "dataset_description.json").is_file() or p.name.startswith(("sub-", "ses-")) or p.name == "eeg"
+            )
+            if not has_bids_marker:
+                try:
+                    with os.scandir(p) as it:
+                        has_bids_marker = any(
+                            e.is_dir() and (e.name.startswith(("sub-", "ses-")) or e.name == "eeg") for e in it
+                        )
+                except OSError:
+                    has_bids_marker = False
+            if has_bids_marker:
+                sub_f = _normalize_filter(kwargs.get("subject"), "sub")
+                ses_f = _normalize_filter(kwargs.get("session"), "ses")
+                pruned = _find_all_bids_eeg_files(p, subject=sub_f, session=ses_f)
+                if pruned:
+                    discovered_bids_files = pruned
+                    resolved_sw = "bids"
+                else:
+                    report = inspect_path(p)
+                    resolved_sw = report.software
+            else:
+                report = inspect_path(p)
+                resolved_sw = report.software
+        else:
+            report = inspect_path(p)
+            resolved_sw = report.software
     if resolved_sw == "cartool":
         return read_cartool(p, coords_path=coords_path, header_path=header_path, **kwargs)
     if resolved_sw == "fieldtrip":
@@ -1067,9 +700,17 @@ def load_analysis(
     if resolved_sw == "besa":
         return read_besa(p, coords_path=coords_path, **kwargs)
     if resolved_sw == "bids":
-        return read_bids_eeg(p, **kwargs)
+        if discovered_bids_files is None and report is not None and "eeg_files" in report.details:
+            discovered_bids_files = [Path(f) for f in report.details["eeg_files"]]
+        return read_bids_eeg(p, _discovered_files=discovered_bids_files, **kwargs)
     if resolved_sw == "mne":
-        return read_mne(p, **kwargs)
+        discovered_mne: list[Path] | None = None
+        if p.is_dir() and report is not None:
+            if "all_files" in report.details:
+                discovered_mne = [Path(f) for f in report.details["all_files"]]
+            elif "primary_file" in report.details:
+                discovered_mne = [Path(report.details["primary_file"])]
+        return read_mne(p, _discovered_files=discovered_mne, **kwargs)
     if resolved_sw == "tabular":
         return read_tabular(p, **kwargs)
 

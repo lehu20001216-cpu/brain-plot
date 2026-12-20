@@ -283,11 +283,3 @@ def eval_query_mask(df: pd.DataFrame, query: str) -> pd.Series:
     tree, col_map = _parse_and_validate(query)
     result = _eval_node(tree.body, df, col_map, query)
     return _to_bool_series(result, df.index)
-
-
-def filter_dataframe(df: pd.DataFrame, query: str | None) -> pd.DataFrame:
-    """Return a filtered copy of ``df`` using the safe AST query evaluator."""
-    if not query:
-        return df.copy()
-    mask = eval_query_mask(df, query)
-    return df.loc[mask].copy()

@@ -6,11 +6,10 @@ import datetime
 import io
 import json
 import math
+import os
 from pathlib import Path
 import numpy as np
 import pandas as pd
-
-from brainplot._safe_query import filter_dataframe
 
 _STREAM_EXACT_ROW_LIMIT_BYTES = 32 * 1024 * 1024
 _JSON_FULL_READ_LIMIT_BYTES = 8 * 1024 * 1024
@@ -405,87 +404,55 @@ def inspect_path(target: str | Path) -> dict:
             "recommended_modules": ["brainplot.stats"],
         }
 
-    epo = sorted(p.rglob("*-epo.fif"))
-    ave = sorted(p.rglob("*-ave.fif"))
-    sets = sorted(p.rglob("*.set"))
-    tfrs = sorted(p.rglob("*-tfr.h5"))
-    stcs = sorted(p.rglob("*.stc"))
-    csvs = sorted(p.rglob("*.csv"))
-    npzs = sorted(p.rglob("*.npz"))
+    epo_count = 0
+    ave_count = 0
+    set_count = 0
+    tfr_count = 0
+    stc_count = 0
+    csv_count = 0
+    npz_count = 0
+    for _dirpath, dirnames, filenames in os.walk(p):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        for fname in filenames:
+            low_name = fname.lower()
+            if low_name.endswith("-epo.fif"):
+                epo_count += 1
+            elif low_name.endswith("-ave.fif"):
+                ave_count += 1
+            elif low_name.endswith(".set"):
+                set_count += 1
+            elif low_name.endswith("-tfr.h5"):
+                tfr_count += 1
+            elif low_name.endswith(".stc"):
+                stc_count += 1
+            elif low_name.endswith(".csv"):
+                csv_count += 1
+            elif low_name.endswith(".npz"):
+                npz_count += 1
     mods = []
-    if epo or ave or sets:
+    if epo_count or ave_count or set_count:
         mods.append("brainplot.erp")
-    if epo or tfrs:
+    if epo_count or tfr_count:
         mods.append("brainplot.tfr")
-    if epo or stcs:
+    if epo_count or stc_count:
         mods.append("brainplot.source")
-    if npzs:
+    if npz_count:
         mods.append("brainplot.microstate / brainplot.stats")
-    if csvs:
+    if csv_count:
         mods.append("brainplot.stats / brainplot.behavior")
     return {
         "path": str(p),
         "detected_kind": "directory",
         "counts": {
-            "epo_fif": len(epo),
-            "ave_fif": len(ave),
-            "eeglab_set": len(sets),
-            "tfr_h5": len(tfrs),
-            "stc": len(stcs),
-            "csv": len(csvs),
-            "npz": len(npzs),
+            "epo_fif": epo_count,
+            "ave_fif": ave_count,
+            "eeglab_set": set_count,
+            "tfr_h5": tfr_count,
+            "stc": stc_count,
+            "csv": csv_count,
+            "npz": npz_count,
         },
         "recommended_modules": mods,
-    }
-
-
-def load_erp_table(
-    path: str | Path,
-    group_col: str = "group",
-    condition_col: str = "condition",
-    subject_col: str = "subject_id",
-    time_col: str = "time_ms",
-    channel_col: str = "channel",
-    value_col: str = "value",
-) -> dict:
-    """Load tidy ERP table (CSV/TSV) into structured arrays per (group, condition)."""
-    p = Path(path)
-    sep = "\t" if p.suffix.lower() == ".tsv" else ","
-    df = pd.read_csv(p, sep=sep)
-    if time_col not in df.columns or value_col not in df.columns:
-        raise ValueError(f"{p}: ERP table requires at least {time_col!r} and {value_col!r} columns")
-    if group_col not in df.columns:
-        df[group_col] = "All"
-    if condition_col not in df.columns:
-        df[condition_col] = "Condition"
-    if subject_col not in df.columns:
-        df[subject_col] = "grand_avg"
-    if channel_col not in df.columns:
-        df[channel_col] = "ROI"
-
-    for key in (time_col, value_col):
-        df[key] = pd.to_numeric(df[key], errors="raise")
-        if not np.isfinite(df[key].to_numpy(dtype=float)).all():
-            raise ValueError(f"{p}: non-finite ERP table column {key}")
-    if df[[group_col, condition_col, subject_col, channel_col]].isna().any().any():
-        raise ValueError(f"{p}: incomplete ERP table identifiers")
-    times_ms = np.sort(df[time_col].unique().astype(float))
-    channels = list(dict.fromkeys(df[channel_col].astype(str)))
-    groups = list(dict.fromkeys(df[group_col].astype(str)))
-    conditions = list(dict.fromkeys(df[condition_col].astype(str)))
-
-    series: dict[tuple[str, str, str], np.ndarray] = {}
-    for (grp, cond, ch), sub in df.groupby([group_col, condition_col, channel_col], sort=False):
-        piv = sub.pivot_table(index=subject_col, columns=time_col, values=value_col, aggfunc="mean")
-        piv = piv.reindex(columns=times_ms)
-        series[(str(grp), str(cond), str(ch))] = piv.to_numpy(dtype=float)
-
-    return {
-        "times_ms": times_ms,
-        "channels": channels,
-        "groups": groups,
-        "conditions": conditions,
-        "series": series,  # (group, condition, channel) -> (n_subj, n_times)
     }
 
 
@@ -549,30 +516,6 @@ def load_tfr_precomputed(path: str | Path) -> dict:
     return dict(data=arr, freqs=freqs, times_ms=times_ms, ch_names=ch_names, measure=measure, label=label)
 
 
-def load_connectivity(path: str | Path) -> dict:
-    """Load labeled connectivity matrix from .csv/.tsv or .npz, aligning rows to column label order."""
-    p = Path(path)
-    if p.suffix.lower() == ".npz":
-        with np.load(p, allow_pickle=False) as z:
-            mat = np.array(z["matrix"], dtype=float)
-            labels = [str(x) for x in z["labels"]]
-            mask = np.array(z["mask"], dtype=bool) if "mask" in z.files else None
-            return {"matrix": mat, "labels": labels, "mask": mask}
-    sep = "\t" if p.suffix.lower() == ".tsv" else ","
-    df = pd.read_csv(p, sep=sep, index_col=0)
-    if df.shape[0] != df.shape[1]:
-        raise ValueError(f"{p}: connectivity matrix must be square (got {df.shape})")
-    col_labels = [str(c) for c in df.columns]
-    row_labels = [str(r) for r in df.index]
-    if row_labels != col_labels:
-        if set(row_labels) != set(col_labels):
-            raise ValueError(f"{p}: connectivity row labels {row_labels} do not match column labels {col_labels}")
-        df.index = row_labels
-        df.columns = col_labels
-        df = df.reindex(index=col_labels, columns=col_labels)
-    return {"matrix": df.to_numpy(dtype=float), "labels": col_labels, "mask": None}
-
-
 def load_stats_table(path: str | Path, sheet: str | int | None = 0, nrows: int | None = None) -> pd.DataFrame:
     """Load tidy statistical/behavioral table from CSV, TSV, Excel, Parquet, JSON, or SPSS (.sav)."""
     p = Path(path)
@@ -620,177 +563,6 @@ def load_stats_table(path: str | Path, sheet: str | int | None = 0, nrows: int |
     if df.empty:
         raise ValueError(f"{p}: table is empty")
     return df
-
-
-def load_any_table(
-    path: str | Path,
-    sheet: str | int | None = 0,
-    query: str | None = None,
-    mapping: dict[str, str] | None = None,
-    dropna_cols: list[str] | None = None,
-) -> tuple[pd.DataFrame, dict]:
-    """Universal tidy table loader with optional Excel sheet, query filtering, and column mapping."""
-    df_raw = load_stats_table(path, sheet=sheet)
-    n_raw = int(len(df_raw))
-    df = filter_dataframe(df_raw, query)
-    if mapping:
-        # mapping maps source_col -> target_col (or target_col -> source_col? support source -> target explicitly)
-        missing_src = [src for src in mapping if src not in df.columns]
-        if missing_src:
-            raise ValueError(f"{path}: mapping source column(s) {missing_src} not found; available: {list(df.columns)}")
-        df = df.rename(columns=mapping)
-    if dropna_cols:
-        missing_chk = [c for c in dropna_cols if c not in df.columns]
-        if missing_chk:
-            raise ValueError(f"{path}: missing required column(s) {missing_chk}; available: {list(df.columns)}")
-        df = df.dropna(subset=dropna_cols).copy()
-    if df.empty:
-        raise ValueError(f"{path}: 0 rows remain after filtering/mapping")
-    return df, {
-        "source": str(path),
-        "n_rows_raw": n_raw,
-        "n_rows_used": int(len(df)),
-        "query": query,
-    }
-
-
-def load_continuous_timeseries(
-    path: str | Path,
-    channels: list[str] | None = None,
-    tmin_s: float = 0.0,
-    tmax_s: float | None = None,
-    resample_hz: float | None = None,
-) -> tuple[pd.DataFrame, dict]:
-    """Load continuous MNE-supported recording (.fif/.edf/.bdf/.vhdr/.snirf) into tidy time-series DataFrame."""
-    import mne
-
-    p = Path(path)
-    raw = mne.io.read_raw(p, preload=True, verbose="error")
-    if channels:
-        missing = [c for c in channels if c not in raw.ch_names]
-        if missing:
-            raise ValueError(f"{p}: unknown channel(s) {missing}; available: {raw.ch_names}")
-        raw.pick(channels)
-    if resample_hz:
-        raw.resample(float(resample_hz), verbose="error")
-    if tmax_s is not None or tmin_s > 0.0:
-        raw.crop(tmin=float(tmin_s), tmax=float(tmax_s) if tmax_s is not None else None)
-    data, times = raw.get_data(return_times=True)
-    rows = []
-    for ci, ch in enumerate(raw.ch_names):
-        rows.append(pd.DataFrame({"time_s": times, "value": data[ci], "channel": ch}))
-    df = pd.concat(rows, ignore_index=True)
-    return df, {"source": str(p), "n_channels": len(raw.ch_names), "sfreq": float(raw.info["sfreq"])}
-
-
-def aggregate_behavior_table(
-    path: str | Path,
-    value_col: str = "value",
-    subject_col: str = "subject_id",
-    group_col: str | None = None,
-    condition_col: str | None = None,
-    x_col: str | None = None,
-    extra_cols: list[str] | None = None,
-    agg: str = "mean",
-    filter_query: str | None = None,
-) -> tuple[pd.DataFrame, dict]:
-    """Aggregate trial-level or subject-level behavioral CSV/TSV to subject level.
-
-    Prevents pseudoreplication by requiring `subject_col` whenever multiple rows
-    exist per cell, and records trial/subject provenance.
-    """
-    df_raw = load_stats_table(path)
-    n_trials_raw = int(len(df_raw))
-    df = filter_dataframe(df_raw, filter_query)
-    if value_col not in df.columns:
-        raise ValueError(f"{path}: missing value_col {value_col!r}; available: {list(df.columns)}")
-    df = df[np.isfinite(pd.to_numeric(df[value_col], errors="coerce"))].copy()
-    df[value_col] = df[value_col].astype(float)
-    n_trials_used = int(len(df))
-    if n_trials_used == 0:
-        raise ValueError(f"{path}: 0 valid rows remain after filtering/NaN removal")
-
-    cell_cols: list[str] = []
-    for c in [group_col, condition_col, x_col, *(extra_cols or [])]:
-        if c and c not in cell_cols:
-            if c not in df.columns:
-                raise ValueError(f"{path}: missing column {c!r}; available: {list(df.columns)}")
-            cell_cols.append(c)
-
-    if subject_col not in df.columns:
-        max_per_cell = int(df.groupby(cell_cols).size().max()) if cell_cols else len(df)
-        if max_per_cell > 1:
-            raise ValueError(
-                f"{path}: multiple rows per cell ({max_per_cell}) without subject_col={subject_col!r}; "
-                "provide subject_col to aggregate trial-level data and prevent pseudoreplication"
-            )
-        df[subject_col] = [f"S{i + 1:03d}" for i in range(len(df))]
-    else:
-        df = df[df[subject_col].notna() & (df[subject_col].astype(str).str.strip() != "")].copy()
-        n_trials_used = int(len(df))
-        if n_trials_used == 0:
-            raise ValueError(f"{path}: 0 valid rows remain after dropping empty {subject_col!r}")
-
-    if agg not in ("mean", "median", "rate"):
-        raise ValueError(f"Unsupported agg {agg!r}; expected 'mean', 'median', or 'rate'")
-    if agg == "rate":
-        vals = df[value_col].to_numpy()
-        if np.any((vals < 0.0) | (vals > 1.0)):
-            raise ValueError(f"{path}: agg='rate' requires {value_col!r} values in [0, 1]")
-
-    group_keys = [subject_col] + cell_cols
-    grouped = df.groupby(group_keys, sort=False, as_index=False)[value_col]
-    agg_df = grouped.median() if agg == "median" else grouped.mean()
-
-    if group_col and group_col in agg_df.columns:
-        n_subj_grp = {str(g): int(sub[subject_col].nunique()) for g, sub in agg_df.groupby(group_col, sort=False)}
-    else:
-        n_subj_grp = {"all": int(agg_df[subject_col].nunique())}
-
-    provenance = {
-        "source": str(path),
-        "filter_query": filter_query,
-        "aggregation_method": agg,
-        "n_trials_raw": n_trials_raw,
-        "n_trials_used": n_trials_used,
-        "n_subjects_per_group": n_subj_grp,
-    }
-    return agg_df, provenance
-
-
-def load_subject_wide_table(
-    path: str | Path,
-    cols: list[str],
-    subject_col: str = "subject_id",
-    group_col: str | None = None,
-    filter_query: str | None = None,
-) -> tuple[pd.DataFrame, dict]:
-    """Load subject-level table for correlation/heatmap; rejects duplicate subject_id rows (no pseudoreplication)."""
-    df_raw = load_stats_table(path)
-    n_raw = int(len(df_raw))
-    df = filter_dataframe(df_raw, filter_query)
-    for c in cols:
-        if c not in df.columns:
-            raise ValueError(f"{path}: missing column {c!r}; available: {list(df.columns)}")
-    if subject_col in df.columns:
-        df = df[df[subject_col].notna() & (df[subject_col].astype(str).str.strip() != "")].copy()
-        dups = df[subject_col].astype(str).duplicated(keep=False)
-        if dups.any():
-            bad_ids = sorted(df.loc[dups, subject_col].astype(str).unique().tolist())[:5]
-            raise ValueError(
-                f"{path}: duplicate {subject_col!r} rows detected for correlation/heatmap ({bad_ids}); "
-                "aggregate or filter to one row per subject to prevent pseudoreplication"
-            )
-    if df.empty:
-        raise ValueError(f"{path}: 0 valid rows remain for correlation/heatmap")
-    prov = {
-        "source": str(path),
-        "filter_query": filter_query,
-        "aggregation_method": "subject_level_unique",
-        "n_rows_raw": n_raw,
-        "n_subjects": int(df[subject_col].nunique()) if subject_col in df.columns else int(len(df)),
-    }
-    return df, prov
 
 
 def _infer_column_unit(col_name: str, series: pd.Series) -> tuple[str, str]:
@@ -936,45 +708,3 @@ def infer_table_schema(df: pd.DataFrame, *, source: str | Path | None = None) ->
         "missing_counts": missing_counts,
         "warnings": warnings,
     }
-
-
-def validate_table_schema(
-    df: pd.DataFrame,
-    *,
-    required_roles: list[str] | tuple[str, ...] | None = None,
-    expected_units: dict[str, str] | None = None,
-    require_finite: list[str] | tuple[str, ...] | None = None,
-    source: str | Path | None = None,
-) -> dict:
-    """Validate inferred semantic roles, physical units, and finiteness; raise clear ValueError on mismatch."""
-    prefix = f"{source}: " if source is not None else ""
-    if df.empty:
-        raise ValueError(f"{prefix}table is empty (0 rows)")
-    schema = infer_table_schema(df, source=source)
-    errors: list[str] = []
-
-    for role in required_roles or ():
-        val = schema["roles"].get(role)
-        if not val:
-            errors.append(f"missing required semantic role {role!r}; available columns: {list(df.columns)}")
-
-    for col, exp_unit in (expected_units or {}).items():
-        if col not in df.columns:
-            errors.append(f"expected unit check column {col!r} not found; available: {list(df.columns)}")
-            continue
-        obs = schema["units"].get(col, {}).get("unit", "unknown")
-        if obs != exp_unit:
-            errors.append(f"column {col!r} inferred unit {obs!r} does not match expected unit {exp_unit!r}")
-
-    for col in require_finite or ():
-        if col not in df.columns:
-            errors.append(f"required finite column {col!r} not found; available: {list(df.columns)}")
-            continue
-        vals = pd.to_numeric(df[col], errors="coerce").to_numpy(dtype=float)
-        if not np.isfinite(vals).all():
-            bad = int((~np.isfinite(vals)).sum())
-            errors.append(f"column {col!r} has {bad} non-finite or non-numeric value(s)")
-
-    if errors:
-        raise ValueError(prefix + "; ".join(errors))
-    return schema

@@ -17,6 +17,7 @@ NEED = {
     "scipy": (1, 9),
     "pandas": (1, 5),
     "h5py": (3, 8),
+    "h5io": (0, 2),
 }
 OPTIONAL = {
     "pymatreader": "epoched EEGLAB .set input (brainplot[eeglab])",
