@@ -711,14 +711,16 @@ def plot_tfr_topo_grid(
     ax=None,
 ):
     """Render non-overlapping per-channel TFR spectrograms positioned inside a 2-D head outline."""
-    from matplotlib.axes import Axes
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib.figure import Figure, SubFigure
+    from matplotlib.figure import SubFigure
 
-    from .._house import MM
     from ._axes import house_families
-    from ._scalp import _compute_topo_inset_boxes, _draw_head_outline, _project_scalp_positions
-    from .topomap import _root_figure
+    from ._scalp import (
+        _compute_topo_inset_boxes,
+        _draw_topo_grid_head_background,
+        _place_topo_scale_axes,
+        _project_scalp_positions,
+        _resolve_topo_grid_canvas,
+    )
 
     check_time_unit(time_unit)
     provided_targets = sum(x is not None for x in (fig, subfig, ax))
@@ -735,41 +737,14 @@ def plot_tfr_topo_grid(
     use_cmap = _resolve_tfr_cmap(measure, cmap, active)
     cbar_label = _tfr_colorbar_label(measure, unit)
 
-    w_mm, h_mm = float(figsize_mm[0]), float(figsize_mm[1])
-    container = None
-    host_ax = None
-    if ax is not None:
-        if not isinstance(ax, Axes):
-            raise TypeError("ax must be a matplotlib.axes.Axes.")
-        host_ax = ax
-        root_fig = _root_figure(ax)
-        pos_box = ax.get_position()
-        fig_w_in, fig_h_in = root_fig.get_size_inches()
-        w_mm = max(25.0, float(pos_box.width * fig_w_in) / MM)
-        h_mm = max(25.0, float(pos_box.height * fig_h_in) / MM)
-        ax.set_axis_off()
-    elif subfig is not None:
-        if not isinstance(subfig, SubFigure):
-            raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
-        container = subfig
-        root_fig = _root_figure(subfig)
-        fig_w_in, fig_h_in = root_fig.get_size_inches()
-        rel = subfig.bbox_relative
-        w_mm = max(25.0, float(rel.width * fig_w_in) / MM)
-        h_mm = max(25.0, float(rel.height * fig_h_in) / MM)
-    elif fig is None:
-        fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=dpi, facecolor=active.facecolor)
-        FigureCanvasAgg(fig)
-        container = fig
-        root_fig = fig
-    else:
-        container = fig
-        root_fig = _root_figure(fig)
-
-    def _add_slot_axes(rect, *, zorder):
-        if host_ax is not None:
-            return host_ax.inset_axes(rect, zorder=zorder)
-        return container.add_axes(rect, zorder=zorder)
+    w_mm, h_mm, container, host_ax, root_fig, _add_slot_axes = _resolve_topo_grid_canvas(
+        fig,
+        subfig,
+        ax,
+        figsize_mm=figsize_mm,
+        dpi=dpi,
+        style=active,
+    )
 
     top_margin_mm = 9.0 if title else 3.5
     bottom_margin_mm = 4.0
@@ -787,19 +762,16 @@ def plot_tfr_topo_grid(
     )
 
     # 1. Background head outline
-    head_half_x = 1.12 * r_head
-    head_half_y_bot = 1.10 * r_head
-    head_half_y_top = 1.15 * r_head
-    head_rect = [
-        (cx_head - head_half_x) / w_mm,
-        (cy_head - head_half_y_bot) / h_mm,
-        (2.0 * head_half_x) / w_mm,
-        (head_half_y_bot + head_half_y_top) / h_mm,
-    ]
-    head_ax = _add_slot_axes(head_rect, zorder=0)
-    head_ax.set_facecolor("none")
-    head_ax._brainplot_is_background = True
-    _draw_head_outline(head_ax, active, legacy=is_legacy)
+    _draw_topo_grid_head_background(
+        _add_slot_axes,
+        cx_head=cx_head,
+        cy_head=cy_head,
+        r_head=r_head,
+        w_mm=w_mm,
+        h_mm=h_mm,
+        style=active,
+        legacy=is_legacy,
+    )
 
     # 2. Per-channel spectrogram insets
     ch_font_pt = float(np.clip(bh_mm * 0.40, 3.6, 6.2))
@@ -856,28 +828,19 @@ def plot_tfr_topo_grid(
         channel_axes.append(ch_ax)
 
     # 3. Shared scale key in bottom-left corner (non-overlapping with channel insets)
-    ref_w_mm = float(np.clip(0.13 * w_mm, 14.0, 22.0))
-    ref_h_mm = float(np.clip(0.11 * h_mm, 10.0, 16.0))
-    ref_x0 = left_margin_mm + 4.0
-    ref_y0 = bottom_margin_mm + 4.0
-
-    def _overlaps_any(rx0, ry0, rw, rh, pad=1.2):
-        for bx0, by0, bw, bh in boxes_mm:
-            if not (rx0 + rw + pad <= bx0 or bx0 + bw + pad <= rx0 or ry0 + rh + pad <= by0 or by0 + bh + pad <= ry0):
-                return True
-        return False
-
-    for shrink in (1.0, 0.85, 0.72, 0.6):
-        rw_try, rh_try = ref_w_mm * shrink, ref_h_mm * shrink
-        if not _overlaps_any(ref_x0, ref_y0, rw_try, rh_try):
-            ref_w_mm, ref_h_mm = rw_try, rh_try
-            break
-    else:
-        ref_w_mm, ref_h_mm = ref_w_mm * 0.6, ref_h_mm * 0.6
-
-    scale_ax = _add_slot_axes([ref_x0 / w_mm, ref_y0 / h_mm, ref_w_mm / w_mm, ref_h_mm / h_mm], zorder=3)
-    scale_ax.set_facecolor(active.facecolor)
-    scale_ax._brainplot_topo_scale = True
+    scale_ax = _place_topo_scale_axes(
+        _add_slot_axes,
+        boxes_mm=boxes_mm,
+        w_mm=w_mm,
+        h_mm=h_mm,
+        origin_x_mm=left_margin_mm + 4.0,
+        origin_y_mm=bottom_margin_mm + 4.0,
+        width_frac=0.13,
+        width_bounds_mm=(14.0, 22.0),
+        height_frac=0.11,
+        height_bounds_mm=(10.0, 16.0),
+        style=active,
+    )
     scale_ax.set_yscale("log")
     scale_ax.set_xlim(float(t_s[0]), float(t_s[-1]))
     if len(f_hz) > 1:

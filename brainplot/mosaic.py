@@ -24,7 +24,7 @@ import numpy as np
 
 from ._display import Display
 from ._house import MM
-from ._style import resolve_style
+from ._style import _scoped_style_context, resolve_style
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
@@ -121,6 +121,7 @@ class Mosaic:
         self.slots: dict[Any, Axes | SubFigure] = dict(slots)
         self.layout: list[list[Any]] = [list(row) for row in layout]
         self._style = style
+        self._style_ctx_stack: list[Any] = []
 
     @property
     def axes(self) -> dict[Any, Axes]:
@@ -270,9 +271,20 @@ class Mosaic:
         return self.to_display().save(path, **kwargs)
 
     def __enter__(self) -> Mosaic:
+        active = resolve_style(self._style)
+        ctx = _scoped_style_context(
+            active,
+            apply_rc=True,
+            include_prop_cycle=(active.ppt_theme is not None),
+        )
+        ctx.__enter__()
+        self._style_ctx_stack.append(ctx)
         return self
 
     def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        if self._style_ctx_stack:
+            ctx = self._style_ctx_stack.pop()
+            ctx.__exit__(exc_type, exc, tb)
         return None
 
 
@@ -352,26 +364,6 @@ def mosaic(
     fig_kw = dict(kwargs)
     if layout_engine is not None and "layout" not in fig_kw:
         fig_kw["layout"] = layout_engine
-    fig = Figure(figsize=figsize, dpi=dpi, facecolor=bg, **fig_kw)
-    FigureCanvasAgg(fig)
-    if active.mode != "house":
-        fig._brainplot_qa_mode = active.mode
-    if active.ppt_theme == "dark":
-        fig._brainplot_ppt_dark_slide = True
-        if active.ppt_transparent:
-            fig.patch.set_facecolor("none")
-            fig.patch.set_alpha(0.0)
-
-    gs_kw: dict[str, Any] = {}
-    if width_ratios is not None:
-        gs_kw["width_ratios"] = list(width_ratios)
-    if height_ratios is not None:
-        gs_kw["height_ratios"] = list(height_ratios)
-    if wspace is not None:
-        gs_kw["wspace"] = wspace
-    if hspace is not None:
-        gs_kw["hspace"] = hspace
-    gs = fig.add_gridspec(nrows, ncols, **gs_kw)
 
     if subfigure_keys is True or (isinstance(subfigure_keys, str) and subfigure_keys.strip().lower() == "all"):
         subfig_set = set(spans.keys())
@@ -386,27 +378,50 @@ def mosaic(
     if unknown:
         raise ValueError(f"subfigure_keys contains unknown panel key(s): {sorted(unknown)!r}")
 
-    slots: dict[Any, Axes | SubFigure] = {}
-    for key, (r_slice, c_slice) in spans.items():
-        if key in subfig_set:
-            sf = fig.add_subfigure(gs[r_slice, c_slice], facecolor=bg)
-            if active.mode != "house":
-                sf._brainplot_qa_mode = active.mode
-            if active.ppt_theme == "dark":
-                sf._brainplot_ppt_dark_slide = True
-                if active.ppt_transparent:
-                    sf.patch.set_facecolor("none")
-                    sf.patch.set_alpha(0.0)
-            slots[key] = sf
-        else:
-            ax_slot = fig.add_subplot(gs[r_slice, c_slice])
-            if active.ppt_theme == "dark":
-                if active.ppt_transparent:
-                    ax_slot.patch.set_facecolor("none")
-                    ax_slot.patch.set_alpha(0.0)
-                else:
-                    ax_slot.set_facecolor(active.axes_facecolor)
-            slots[key] = ax_slot
+    gs_kw: dict[str, Any] = {}
+    if width_ratios is not None:
+        gs_kw["width_ratios"] = list(width_ratios)
+    if height_ratios is not None:
+        gs_kw["height_ratios"] = list(height_ratios)
+    if wspace is not None:
+        gs_kw["wspace"] = wspace
+    if hspace is not None:
+        gs_kw["hspace"] = hspace
+
+    with _scoped_style_context(active, apply_rc=True, include_prop_cycle=(active.ppt_theme is not None)):
+        fig = Figure(figsize=figsize, dpi=dpi, facecolor=bg, **fig_kw)
+        FigureCanvasAgg(fig)
+        if active.mode != "house":
+            fig._brainplot_qa_mode = active.mode
+        if active.ppt_theme == "dark":
+            fig._brainplot_ppt_dark_slide = True
+            if active.ppt_transparent:
+                fig.patch.set_facecolor("none")
+                fig.patch.set_alpha(0.0)
+
+        gs = fig.add_gridspec(nrows, ncols, **gs_kw)
+
+        slots: dict[Any, Axes | SubFigure] = {}
+        for key, (r_slice, c_slice) in spans.items():
+            if key in subfig_set:
+                sf = fig.add_subfigure(gs[r_slice, c_slice], facecolor=bg)
+                if active.mode != "house":
+                    sf._brainplot_qa_mode = active.mode
+                if active.ppt_theme == "dark":
+                    sf._brainplot_ppt_dark_slide = True
+                    if active.ppt_transparent:
+                        sf.patch.set_facecolor("none")
+                        sf.patch.set_alpha(0.0)
+                slots[key] = sf
+            else:
+                ax_slot = fig.add_subplot(gs[r_slice, c_slice])
+                if active.ppt_theme == "dark":
+                    if active.ppt_transparent:
+                        ax_slot.patch.set_facecolor("none")
+                        ax_slot.patch.set_alpha(0.0)
+                    else:
+                        ax_slot.set_facecolor(active.axes_facecolor)
+                slots[key] = ax_slot
 
     return Mosaic(fig, slots, layout=grid, style=active)
 

@@ -9,7 +9,8 @@ import numpy as np
 import pytest
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
-from matplotlib.patches import ConnectionPatch, PathPatch, Rectangle
+from matplotlib.collections import PathCollection
+from matplotlib.patches import ConnectionPatch, Rectangle
 from matplotlib.path import Path
 
 import brainplot as bp
@@ -481,10 +482,12 @@ def test_circular_connectome_bezier_groups_radial_labels_and_colorbar() -> None:
         cax=cax,
     )
     try:
-        # Quadratic Bezier PathPatches capped at top_k=10
-        bezier_patches = [p for p in ax.patches if isinstance(p, PathPatch)]
-        assert len(bezier_patches) == 10
-        assert Path.CURVE3 in bezier_patches[0].get_path().codes
+        # Quadratic Bezier edges batched into a single PathCollection, capped at top_k=10
+        assert len(ax.patches) == 0
+        edge_colls = [c for c in ax.collections if isinstance(c, PathCollection) and c.get_transform() == ax.transData]
+        assert len(edge_colls) == 1
+        assert len(edge_colls[0].get_paths()) == 10
+        assert Path.CURVE3 in edge_colls[0].get_paths()[0].codes
         # Colorbar populated
         assert len(cax.get_yticks()) >= 2
         # Radial labels rotated and upright (left half ha='right', right half ha='left')
@@ -514,7 +517,10 @@ def test_circular_connectome_validation_and_decoding_forwarding() -> None:
 
     # Opt-in symmetrization succeeds
     ax = plot_conn(asym, kind="circle", symmetrize=True)
-    assert len([p for p in ax.patches if isinstance(p, PathPatch)]) == 3
+    assert len(ax.patches) == 0
+    edge_colls = [c for c in ax.collections if isinstance(c, PathCollection) and c.get_transform() == ax.transData]
+    assert len(edge_colls) == 1
+    assert len(edge_colls[0].get_paths()) == 3
 
     # Conflicting top_k and n_lines raises ValueError
     sym = 0.5 * (asym + asym.T)
@@ -525,7 +531,12 @@ def test_circular_connectome_validation_and_decoding_forwarding() -> None:
     disp = bp.decoding.plot(sym, kind="circle", labels=["A", "B", "C"], n_lines=2)
     try:
         assert disp.kind == "conn"
-        assert len([p for p in disp.ax.patches if isinstance(p, PathPatch)]) == 2
+        assert len(disp.ax.patches) == 0
+        edge_colls = [
+            c for c in disp.ax.collections if isinstance(c, PathCollection) and c.get_transform() == disp.ax.transData
+        ]
+        assert len(edge_colls) == 1
+        assert len(edge_colls[0].get_paths()) == 2
     finally:
         disp.close()
 

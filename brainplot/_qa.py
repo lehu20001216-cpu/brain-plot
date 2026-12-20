@@ -979,7 +979,13 @@ def _inspect_axis_data_content(
                 offsets = np.asarray(coll.get_offsets(), dtype=float)
             except (TypeError, ValueError):
                 offsets = np.empty((0, 2), dtype=float)
-            if offsets.ndim == 2 and offsets.shape[0] > 0 and offsets.shape[1] >= 2:
+            is_data_path_coll = (
+                coll.get_transform() == ax.transData
+                and coll.get_offset_transform() != ax.transData
+                and len(coll.get_paths()) > 0
+                and (offsets.size == 0 or (offsets.shape == (1, 2) and np.allclose(offsets, 0.0)))
+            )
+            if not is_data_path_coll and offsets.ndim == 2 and offsets.shape[0] > 0 and offsets.shape[1] >= 2:
                 fin_mask = np.isfinite(offsets[:, 0]) & np.isfinite(offsets[:, 1])
                 if fin_mask.any():
                     if has_valid_limits and (
@@ -1012,7 +1018,7 @@ def _inspect_axis_data_content(
                         if not color_rows or not _color_rows_visible_against_bg(color_rows, mult_alpha=1.0):
                             continue
                     finite_artists += 1
-            continue
+                continue
         if isinstance(coll, mcollections.QuadMesh):
             if arr is not None and _array_has_finite_values(arr):
                 finite_artists += 1

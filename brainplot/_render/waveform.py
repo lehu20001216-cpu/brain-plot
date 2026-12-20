@@ -774,7 +774,13 @@ def _pick_topo_eeg_instance(inst, picks):
     return picked
 
 
-from ._scalp import _compute_topo_inset_boxes, _draw_head_outline, _project_scalp_positions
+from ._scalp import (
+    _compute_topo_inset_boxes,
+    _draw_topo_grid_head_background,
+    _place_topo_scale_axes,
+    _project_scalp_positions,
+    _resolve_topo_grid_canvas,
+)
 
 
 def render_erp_topo_grid(
@@ -815,9 +821,6 @@ def render_erp_topo_grid(
         Per-series uncertainty envelopes, each ``None`` or ``(lo_arr, hi_arr)``
         with shape ``(n_channels, n_times)`` in µV.
     """
-    from matplotlib.axes import Axes
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib.figure import Figure, SubFigure
     from .._style import resolve_style
 
     provided_targets = sum(x is not None for x in (fig, subfig, ax))
@@ -879,41 +882,14 @@ def render_erp_topo_grid(
         if y_lo == y_hi:
             y_lo, y_hi = y_lo - 1.0, y_hi + 1.0
 
-    w_mm, h_mm = float(figsize_mm[0]), float(figsize_mm[1])
-    container = None
-    host_ax = None
-    if ax is not None:
-        if not isinstance(ax, Axes):
-            raise TypeError("ax must be a matplotlib.axes.Axes.")
-        host_ax = ax
-        root_fig = _root_figure(ax)
-        pos_box = ax.get_position()
-        fig_w_in, fig_h_in = root_fig.get_size_inches()
-        w_mm = max(25.0, float(pos_box.width * fig_w_in) / MM)
-        h_mm = max(25.0, float(pos_box.height * fig_h_in) / MM)
-        ax.set_axis_off()
-    elif subfig is not None:
-        if not isinstance(subfig, SubFigure):
-            raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
-        container = subfig
-        root_fig = _root_figure(subfig)
-        fig_w_in, fig_h_in = root_fig.get_size_inches()
-        rel = subfig.bbox_relative
-        w_mm = max(25.0, float(rel.width * fig_w_in) / MM)
-        h_mm = max(25.0, float(rel.height * fig_h_in) / MM)
-    elif fig is None:
-        fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=dpi, facecolor=active_style.facecolor)
-        FigureCanvasAgg(fig)
-        container = fig
-        root_fig = fig
-    else:
-        container = fig
-        root_fig = _root_figure(fig)
-
-    def _add_slot_axes(rect, *, zorder):
-        if host_ax is not None:
-            return host_ax.inset_axes(rect, zorder=zorder)
-        return container.add_axes(rect, zorder=zorder)
+    w_mm, h_mm, container, host_ax, root_fig, _add_slot_axes = _resolve_topo_grid_canvas(
+        fig,
+        subfig,
+        ax,
+        figsize_mm=figsize_mm,
+        dpi=dpi,
+        style=active_style,
+    )
 
     # Reserve margins for optional title (top) and shared legend (bottom).
     top_margin_mm = 9.0 if title else 3.5
@@ -942,19 +918,16 @@ def render_erp_topo_grid(
         warnings.warn(msg, UserWarning, stacklevel=3)
 
     # 1. Background head outline Axes centered at (cx_head, cy_head) with radius r_head.
-    head_half_x = 1.12 * r_head
-    head_half_y_bot = 1.10 * r_head
-    head_half_y_top = 1.15 * r_head
-    head_rect = [
-        (cx_head - head_half_x) / w_mm,
-        (cy_head - head_half_y_bot) / h_mm,
-        (2.0 * head_half_x) / w_mm,
-        (head_half_y_bot + head_half_y_top) / h_mm,
-    ]
-    head_ax = _add_slot_axes(head_rect, zorder=0)
-    head_ax.set_facecolor("none")
-    head_ax._brainplot_is_background = True
-    _draw_head_outline(head_ax, active_style, legacy=is_legacy)
+    head_ax = _draw_topo_grid_head_background(
+        _add_slot_axes,
+        cx_head=cx_head,
+        cy_head=cy_head,
+        r_head=r_head,
+        w_mm=w_mm,
+        h_mm=h_mm,
+        style=active_style,
+        legacy=is_legacy,
+    )
 
     # 2. Per-channel inset Axes.
     win_style = (
@@ -1023,28 +996,19 @@ def render_erp_topo_grid(
         channel_axes.append(ax)
 
     # 3. Shared scale reference Axes in the bottom-left corner (non-overlapping with channel insets).
-    ref_w_mm = float(np.clip(0.14 * w_mm, 14.0, 24.0))
-    ref_h_mm = float(np.clip(0.11 * h_mm, 10.0, 17.0))
-    ref_x0 = side_margin_mm + 4.5
-    ref_y0 = bottom_margin_mm + 4.5
-
-    def _overlaps_any(rx0, ry0, rw, rh, pad=1.2):
-        for bx0, by0, bw, bh in boxes_mm:
-            if not (rx0 + rw + pad <= bx0 or bx0 + bw + pad <= rx0 or ry0 + rh + pad <= by0 or by0 + bh + pad <= ry0):
-                return True
-        return False
-
-    for shrink in (1.0, 0.85, 0.72, 0.6):
-        rw_try, rh_try = ref_w_mm * shrink, ref_h_mm * shrink
-        if not _overlaps_any(ref_x0, ref_y0, rw_try, rh_try):
-            ref_w_mm, ref_h_mm = rw_try, rh_try
-            break
-    else:
-        ref_w_mm, ref_h_mm = ref_w_mm * 0.6, ref_h_mm * 0.6
-
-    scale_ax = _add_slot_axes([ref_x0 / w_mm, ref_y0 / h_mm, ref_w_mm / w_mm, ref_h_mm / h_mm], zorder=3)
-    scale_ax.set_facecolor(active_style.facecolor)
-    scale_ax._brainplot_topo_scale = True
+    scale_ax = _place_topo_scale_axes(
+        _add_slot_axes,
+        boxes_mm=boxes_mm,
+        w_mm=w_mm,
+        h_mm=h_mm,
+        origin_x_mm=side_margin_mm + 4.5,
+        origin_y_mm=bottom_margin_mm + 4.5,
+        width_frac=0.14,
+        width_bounds_mm=(14.0, 24.0),
+        height_frac=0.11,
+        height_bounds_mm=(10.0, 17.0),
+        style=active_style,
+    )
     for start, end, _wlab in windows:
         scale_ax.axvspan(start, end, **win_style)
     if lo_x <= 0.0 <= hi_x:
