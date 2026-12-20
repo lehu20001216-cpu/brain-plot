@@ -6,7 +6,9 @@ Read after `SKILL.md` when the request is a cortical source reconstruction map (
 
 | Command | Use |
 |---|---|
-| `bp.source.plot(stc, kind='envelope')` | Compute/load source estimates and draw cortical figures (`windows` or `timeline`). |
+| `bp.source.plot(stc, kind='3d')` / `bp.source.cortical(stc)` | Render offscreen 3-D cortical source maps on `fsaverage` (requires `brainplot[source]`, `pyvista`, and `fsaverage`). |
+| `bp.source.plot(stc, kind='envelope')` | Plot 2-D source activation envelope or ROI traces (`kind='traces'`) without requiring `pyvista`. |
+| `bp.source.plot(img, kind='ortho')` / `bp.source.plot(img, kind='glass_brain')` | Plot affine-aware 3-plane orthogonal slices or glass-brain projections from NIfTI volumes (requires `brainplot[neuro]`). |
 
 ## Interview rounds
 
