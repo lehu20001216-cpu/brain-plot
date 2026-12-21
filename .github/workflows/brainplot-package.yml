@@ -13,8 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Install Ruff
@@ -47,12 +47,12 @@ jobs:
           - python: '3.12'
             lower: false
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - name: Cache pip packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-linux-${{ matrix.python }}-lower-${{ matrix.lower }}-${{ hashFiles('pyproject.toml', '.github/workflows/brainplot-package.yml') }}
@@ -80,12 +80,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Cache pip packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-synthetic-regressions-3.12-${{ hashFiles('pyproject.toml', '.github/workflows/brainplot-package.yml') }}
@@ -103,12 +103,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Cache pip packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-source-3d-3.12-${{ hashFiles('pyproject.toml', '.github/workflows/brainplot-package.yml') }}
@@ -197,26 +197,28 @@ jobs:
       run:
         shell: bash -el {0}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Cache conda packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/conda_pkgs_dir
-          key: ${{ runner.os }}-conda-pkgs-${{ hashFiles('pyproject.toml') }}
+          key: ${{ runner.os }}-conda-pkgs-windows-conda-3.12-${{ hashFiles('pyproject.toml', '.github/workflows/brainplot-package.yml') }}
           restore-keys: |
-            ${{ runner.os }}-conda-pkgs-
+            ${{ runner.os }}-conda-pkgs-windows-conda-3.12-
       - name: Cache pip packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/AppData/Local/pip/Cache
-          key: ${{ runner.os }}-pip-${{ hashFiles('pyproject.toml') }}
+          key: ${{ runner.os }}-pip-windows-conda-3.12-${{ hashFiles('pyproject.toml', '.github/workflows/brainplot-package.yml') }}
           restore-keys: |
-            ${{ runner.os }}-pip-
-      - uses: conda-incubator/setup-miniconda@v3
+            ${{ runner.os }}-pip-windows-conda-3.12-
+      - uses: conda-incubator/setup-miniconda@v4
         with:
           activate-environment: brainplot-check
           python-version: '3.12'
-          auto-activate-base: false
+          auto-activate: false
+          channels: conda-forge
+          conda-remove-defaults: true
           use-only-tar-bz2: true
       - run: python -m pip install -e .
       - run: python -m pip check

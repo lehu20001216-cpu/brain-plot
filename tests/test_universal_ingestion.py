@@ -2285,3 +2285,81 @@ class TestStrictPluginContractsAndAdapters:
         fig15 = plot_loaded(b15, plugin="microstate_approach_share", validate_qa=True)
         assert fig15._brainplot_qa["fail_count"] == 0
         plt.close(fig15)
+
+
+def test_eeglab_fdt_path_traversal_and_symlink_escape_blocked(tmp_path: Path) -> None:
+    """Proof test for Insight 8f100294: block relative, absolute, and symlink escapes in EEG.data."""
+    from brainplot._readers.eeglab import sniff_eeglab_set
+
+    outside_dir = tmp_path / "outside"
+    dataset_dir = tmp_path / "dataset"
+    outside_dir.mkdir()
+    dataset_dir.mkdir()
+
+    sentinel = outside_dir / "sentinel.bin"
+    np.array([1.25, -2.5, 3.75, 42.0], dtype="<f4").tofile(sentinel)
+
+    # 1. Relative ../ traversal
+    probe_rel = dataset_dir / "probe_rel.set"
+    savemat(probe_rel, {"nbchan": 1, "pnts": 4, "trials": 1, "srate": 250.0, "data": "../outside/sentinel.bin"})
+    assert sniff_eeglab_set(probe_rel)["companion_files"] == []
+    assert bp.inspect(probe_rel)["companion_files"] == []
+    with pytest.raises(IngestionValidationError, match="traversal|outside"):
+        load_analysis(probe_rel)
+
+    # 2. Absolute POSIX path pointing to an existing outside file (no sibling inside dataset_dir)
+    probe_abs = dataset_dir / "probe_abs.set"
+    savemat(probe_abs, {"nbchan": 1, "pnts": 4, "trials": 1, "srate": 250.0, "data": str(sentinel.resolve())})
+    assert sniff_eeglab_set(probe_abs)["companion_files"] == []
+    assert bp.inspect(probe_abs)["companion_files"] == []
+    with pytest.raises(IngestionValidationError, match="outside"):
+        load_analysis(probe_abs)
+
+    # 3. Escaping symlink inside dataset_dir
+    escape_link = dataset_dir / "escape.fdt"
+    escape_link.symlink_to(sentinel)
+    probe_sym = dataset_dir / "probe_sym.set"
+    savemat(probe_sym, {"nbchan": 1, "pnts": 4, "trials": 1, "srate": 250.0, "data": "escape.fdt"})
+    assert sniff_eeglab_set(probe_sym)["companion_files"] == []
+    with pytest.raises(IngestionValidationError, match="outside"):
+        load_analysis(probe_sym)
+
+    # 4. Valid sibling .fdt inside dataset_dir still works
+    valid_fdt = dataset_dir / "valid.fdt"
+    expected = np.array([1.0, 2.0, 3.0, 4.0], dtype="<f4")
+    expected.tofile(valid_fdt)
+    valid_set = dataset_dir / "valid.set"
+    savemat(valid_set, {"nbchan": 1, "pnts": 4, "trials": 1, "srate": 250.0, "data": "valid.fdt"})
+    assert sniff_eeglab_set(valid_set)["companion_files"] == [str(valid_fdt)]
+    bundle_valid = load_analysis(valid_set)
+    assert np.allclose(bundle_valid.data.ravel(), expected, atol=1e-6)
+
+    # 5. Explicit trusted caller fdt_path= override still works
+    bundle_override = read_eeglab(probe_abs, fdt_path=sentinel)
+    assert np.allclose(bundle_override.data.ravel(), [1.25, -2.5, 3.75, 42.0], atol=1e-6)
+
+
+def test_orphaned_tabular_loaders_and_filter_dataframe_removed() -> None:
+    """Proof test for Insight edf28fe2: 7 dead tabular loaders and filter_dataframe are removed."""
+    from brainplot import _safe_query
+    from brainplot._readers import tabular
+
+    removed_tabular = (
+        "load_erp_table",
+        "load_connectivity",
+        "load_any_table",
+        "load_continuous_timeseries",
+        "aggregate_behavior_table",
+        "load_subject_wide_table",
+        "validate_table_schema",
+        "filter_dataframe",
+    )
+    for name in removed_tabular:
+        assert not hasattr(tabular, name), f"Orphaned symbol {name!r} should be removed from tabular.py"
+
+    assert not hasattr(_safe_query, "filter_dataframe")
+    assert callable(_safe_query.validate_query)
+    assert callable(_safe_query.eval_query_mask)
+    assert callable(tabular.load_tfr_precomputed)
+    assert callable(tabular.load_stats_table)
+    assert callable(tabular.infer_table_schema)

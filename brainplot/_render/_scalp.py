@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import numpy as np
 
-from .._house import common_sphere
+from .._house import MM, common_sphere
 
 __all__ = [
     "_compute_topo_inset_boxes",
     "_draw_head_outline",
+    "_draw_topo_grid_head_background",
+    "_place_topo_scale_axes",
     "_project_scalp_positions",
+    "_resolve_topo_grid_canvas",
 ]
 
 
@@ -175,3 +178,131 @@ def _draw_head_outline(ax, style, *, legacy: bool | None = None):
     ax.set_yticks([])
     ax.set_aspect("equal", adjustable="box")
     ax.axis("off")
+
+
+def _resolve_topo_grid_canvas(fig, subfig, ax, *, figsize_mm, dpi: int, style):
+    """Validate target exclusivity and resolve topo grid canvas dimensions, container, and slot factory."""
+    from matplotlib.axes import Axes
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure, SubFigure
+
+    from .topomap import _root_figure
+
+    provided_targets = sum(x is not None for x in (fig, subfig, ax))
+    if provided_targets > 1:
+        raise ValueError("Specify at most one of 'fig', 'subfig', or 'ax'.")
+
+    w_mm, h_mm = float(figsize_mm[0]), float(figsize_mm[1])
+    container = None
+    host_ax = None
+    if ax is not None:
+        if not isinstance(ax, Axes):
+            raise TypeError("ax must be a matplotlib.axes.Axes.")
+        host_ax = ax
+        root_fig = _root_figure(ax)
+        pos_box = ax.get_position()
+        fig_w_in, fig_h_in = root_fig.get_size_inches()
+        w_mm = max(25.0, float(pos_box.width * fig_w_in) / MM)
+        h_mm = max(25.0, float(pos_box.height * fig_h_in) / MM)
+        ax.set_axis_off()
+    elif subfig is not None:
+        if not isinstance(subfig, SubFigure):
+            raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
+        container = subfig
+        root_fig = _root_figure(subfig)
+        fig_w_in, fig_h_in = root_fig.get_size_inches()
+        rel = subfig.bbox_relative
+        w_mm = max(25.0, float(rel.width * fig_w_in) / MM)
+        h_mm = max(25.0, float(rel.height * fig_h_in) / MM)
+    elif fig is None:
+        fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=dpi, facecolor=style.facecolor)
+        FigureCanvasAgg(fig)
+        container = fig
+        root_fig = fig
+    else:
+        container = fig
+        root_fig = _root_figure(fig)
+
+    def _add_slot_axes(rect, *, zorder):
+        if host_ax is not None:
+            return host_ax.inset_axes(rect, zorder=zorder)
+        return container.add_axes(rect, zorder=zorder)
+
+    return w_mm, h_mm, container, host_ax, root_fig, _add_slot_axes
+
+
+def _draw_topo_grid_head_background(
+    add_slot_axes,
+    *,
+    cx_head: float,
+    cy_head: float,
+    r_head: float,
+    w_mm: float,
+    h_mm: float,
+    style,
+    legacy: bool | None = None,
+):
+    """Create the background head outline Axes for a 2D topo grid and mark it for QA."""
+    head_half_x = 1.12 * r_head
+    head_half_y_bot = 1.10 * r_head
+    head_half_y_top = 1.15 * r_head
+    head_rect = [
+        (cx_head - head_half_x) / w_mm,
+        (cy_head - head_half_y_bot) / h_mm,
+        (2.0 * head_half_x) / w_mm,
+        (head_half_y_bot + head_half_y_top) / h_mm,
+    ]
+    head_ax = add_slot_axes(head_rect, zorder=0)
+    head_ax.set_facecolor("none")
+    head_ax._brainplot_is_background = True
+    _draw_head_outline(head_ax, style, legacy=legacy)
+    return head_ax
+
+
+def _place_topo_scale_axes(
+    add_slot_axes,
+    *,
+    boxes_mm,
+    w_mm: float,
+    h_mm: float,
+    origin_x_mm: float,
+    origin_y_mm: float,
+    width_frac: float,
+    width_bounds_mm: tuple[float, float],
+    height_frac: float,
+    height_bounds_mm: tuple[float, float],
+    style,
+    pad_mm: float = 1.2,
+    shrink_steps: tuple[float, ...] = (1.0, 0.85, 0.72, 0.6),
+):
+    """Place a non-overlapping bottom-left scale key Axes for a 2D topo grid and mark it for QA."""
+    ref_w_mm = float(np.clip(width_frac * w_mm, width_bounds_mm[0], width_bounds_mm[1]))
+    ref_h_mm = float(np.clip(height_frac * h_mm, height_bounds_mm[0], height_bounds_mm[1]))
+
+    def _overlaps_any(rx0: float, ry0: float, rw: float, rh: float) -> bool:
+        for bx0, by0, bw, bh in boxes_mm:
+            if not (
+                rx0 + rw + pad_mm <= bx0
+                or bx0 + bw + pad_mm <= rx0
+                or ry0 + rh + pad_mm <= by0
+                or by0 + bh + pad_mm <= ry0
+            ):
+                return True
+        return False
+
+    for shrink in shrink_steps:
+        rw_try, rh_try = ref_w_mm * shrink, ref_h_mm * shrink
+        if not _overlaps_any(origin_x_mm, origin_y_mm, rw_try, rh_try):
+            ref_w_mm, ref_h_mm = rw_try, rh_try
+            break
+    else:
+        final_shrink = shrink_steps[-1] if shrink_steps else 1.0
+        ref_w_mm, ref_h_mm = ref_w_mm * final_shrink, ref_h_mm * final_shrink
+
+    scale_ax = add_slot_axes(
+        [origin_x_mm / w_mm, origin_y_mm / h_mm, ref_w_mm / w_mm, ref_h_mm / h_mm],
+        zorder=3,
+    )
+    scale_ax.set_facecolor(style.facecolor)
+    scale_ax._brainplot_topo_scale = True
+    return scale_ax

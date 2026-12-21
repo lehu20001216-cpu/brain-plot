@@ -208,6 +208,7 @@ def plot(
                         ax_out.figure.subplots_adjust(left=0.04, right=0.80, top=0.90, bottom=0.05)
                         cb = ax_out.figure.colorbar(mappable, ax=ax_out, shrink=0.72, fraction=0.042, pad=0.04)
                     else:
+                        ax_out.figure.set_layout_engine("constrained")
                         cb = ax_out.figure.colorbar(mappable, ax=ax_out, fraction=0.046, pad=0.04)
                     style_colorbar(cb, vlim=mappable.get_clim(), label="Connectivity")
             disp = Display(root_figure(ax_out), ax_out, kind="conn")

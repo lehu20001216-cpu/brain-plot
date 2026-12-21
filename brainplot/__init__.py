@@ -365,7 +365,9 @@ def inspect(data_path: str | os.PathLike[str]) -> dict[str, Any]:
     dict[str, Any]
         Structured inspection report dictionary.
     """
-    return _get_lazy("ingest").inspect_path(Path(data_path)).to_dict()
+    from ._inspect import inspect_path
+
+    return inspect_path(Path(data_path)).to_dict()
 
 
 def export_figure(

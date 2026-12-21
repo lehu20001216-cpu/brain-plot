@@ -14,12 +14,19 @@ from __future__ import annotations
 
 import csv
 import json
-import re
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from .._inspect import (
+    _entity_matches,
+    _find_all_bids_eeg_files,
+    _normalize_filter,
+    _parse_bids_entities,
+    inspect_bids_eeg,
+    is_bids_eeg_dir,
+)
 from .schema import (
     AnalysisBundle,
     ElectrodeMontage,
@@ -34,76 +41,6 @@ __all__ = [
     "_find_bids_sidecar",
     "_parse_bids_entities",
 ]
-
-_BIDS_EEG_EXTS: tuple[str, ...] = (".vhdr", ".edf", ".bdf", ".set", ".fif")
-_ENTITY_RE = re.compile(r"^([a-zA-Z0-9]+)-([a-zA-Z0-9]+)$")
-
-
-def _parse_bids_entities(name_or_stem: str) -> dict[str, str]:
-    """Extract BIDS ``key-value`` entities from a filename or stem."""
-    stem = name_or_stem
-    for ext in (".tsv", ".json", ".vhdr", ".edf", ".bdf", ".set", ".fif", ".eeg", ".vmrk"):
-        if stem.lower().endswith(ext):
-            stem = stem[: -len(ext)]
-            break
-    entities: dict[str, str] = {}
-    for token in stem.split("_"):
-        m = _ENTITY_RE.match(token)
-        if m:
-            entities[m.group(1)] = m.group(2)
-    return entities
-
-
-def _normalize_filter(value: str | int | None, prefix: str) -> str | None:
-    if value is None:
-        return None
-    s = str(value).strip()
-    if not s:
-        return None
-    pref = f"{prefix}-"
-    if s.startswith(pref):
-        s = s[len(pref) :]
-    return s
-
-
-def _entity_matches(actual: str | None, expected: str | None, *, numeric_run: bool = False) -> bool:
-    if expected is None:
-        return True
-    if actual is None:
-        return False
-    if actual == expected:
-        return True
-    if numeric_run and actual.isdigit() and expected.isdigit():
-        return int(actual) == int(expected)
-    return False
-
-
-def _find_all_bids_eeg_files(root: Path) -> list[Path]:
-    """Recursively find all ``*_eeg.<ext>`` files under *root*, sorted deterministically."""
-    found: list[Path] = []
-    for ext in _BIDS_EEG_EXTS:
-        found.extend(root.rglob(f"*_eeg{ext}"))
-    # Exclude hidden/derivatives noise only if top-level sub-* recordings exist
-    dedup = sorted({p.resolve(): p for p in found if p.is_file()}.values(), key=lambda x: str(x))
-    return dedup
-
-
-def is_bids_eeg_dir(path: str | Path) -> bool:
-    """Return True if *path* is a BIDS-EEG root or subject/session/eeg directory."""
-    p = Path(path)
-    if not p.is_dir():
-        return False
-    has_desc = (p / "dataset_description.json").is_file()
-    eeg_files = _find_all_bids_eeg_files(p)
-    if not eeg_files:
-        return False
-    if has_desc:
-        return True
-    # Also recognize sub-* / ses-* / eeg subdirectories containing *_eeg.* files
-    name = p.name
-    if name.startswith("sub-") or name.startswith("ses-") or name == "eeg":
-        return True
-    return any(f.parent.name == "eeg" and "sub-" in f.name for f in eeg_files)
 
 
 def _find_bids_root(start: Path, fallback_root: Path) -> Path:
@@ -265,45 +202,6 @@ def _read_bids_channels(channels_tsv: Path) -> tuple[list[str], list[str]]:
     return bads, [str(channels_tsv)]
 
 
-def inspect_bids_eeg(path: str | Path) -> dict[str, Any]:
-    """Summarize subjects, sessions, tasks, runs, and EEG recordings in a BIDS-EEG directory."""
-    p = Path(path)
-    eeg_files = _find_all_bids_eeg_files(p)
-    subjects: list[str] = []
-    sessions: list[str] = []
-    tasks: list[str] = []
-    runs: list[str] = []
-    for f in eeg_files:
-        ent = _parse_bids_entities(f.name)
-        if "sub" in ent and ent["sub"] not in subjects:
-            subjects.append(ent["sub"])
-        if "ses" in ent and ent["ses"] not in sessions:
-            sessions.append(ent["ses"])
-        if "task" in ent and ent["task"] not in tasks:
-            tasks.append(ent["task"])
-        if "run" in ent and ent["run"] not in runs:
-            runs.append(ent["run"])
-
-    dataset_name: str | None = None
-    desc_path = p / "dataset_description.json"
-    if desc_path.is_file():
-        try:
-            dataset_name = json.loads(desc_path.read_text(encoding="utf-8")).get("Name")
-        except Exception:
-            dataset_name = None
-
-    return {
-        "dataset_name": dataset_name,
-        "subjects": subjects,
-        "sessions": sessions,
-        "tasks": tasks,
-        "runs": runs,
-        "n_recordings": len(eeg_files),
-        "eeg_files": [str(f) for f in eeg_files],
-        "primary_file": str(eeg_files[0]) if eeg_files else None,
-    }
-
-
 def read_bids_eeg(
     path: str | Path,
     *,
@@ -311,6 +209,7 @@ def read_bids_eeg(
     session: str | None = None,
     task: str | None = None,
     run: str | int | None = None,
+    _discovered_files: list[Path] | None = None,
     **kwargs: Any,
 ) -> AnalysisBundle:
     """Load a BIDS-EEG recording with inherited electrode montage and channel status.
@@ -342,8 +241,17 @@ def read_bids_eeg(
     task_f = _normalize_filter(task, "task")
     run_f = _normalize_filter(run, "run")
 
-    all_files = _find_all_bids_eeg_files(p)
+    all_files = (
+        list(_discovered_files)
+        if _discovered_files is not None
+        else _find_all_bids_eeg_files(p, subject=sub_f, session=ses_f)
+    )
     if not all_files:
+        if sub_f is not None or ses_f is not None:
+            raise IngestionValidationError(
+                f"{p}: no BIDS EEG recording matched filters "
+                f"(subject={subject!r}, session={session!r}, task={task!r}, run={run!r})."
+            )
         raise IngestionValidationError(f"{p}: no BIDS *_eeg.* recordings found.")
 
     matched: list[Path] = []

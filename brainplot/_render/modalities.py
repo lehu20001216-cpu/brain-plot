@@ -454,8 +454,8 @@ def _draw_conn_circle(
     """Shared circular connectogram renderer with quadratic Bezier bundling, grouping, radial labels, and colorbar."""
     from matplotlib import colormaps
     from matplotlib.cm import ScalarMappable
+    from matplotlib.collections import PathCollection
     from matplotlib.colors import Normalize
-    from matplotlib.patches import PathPatch
     from matplotlib.path import Path
 
     n = mat.shape[0]
@@ -497,38 +497,61 @@ def _draw_conn_circle(
     norm = Normalize(vmin=lo, vmax=hi)
     thresh = 0.0 if threshold is None else float(threshold)
 
-    edges: list[tuple[int, int, float]] = []
-    for i in range(n):
-        for j in range(i + 1, n):
-            val = float(mat[i, j])
-            if not np.isfinite(val) or abs(val) < thresh:
-                continue
-            edges.append((i, j, val))
+    tri_i, tri_j = np.triu_indices(n, k=1)
+    tri_vals = mat[tri_i, tri_j].astype(float, copy=False)
+    keep = np.isfinite(tri_vals) & (np.abs(tri_vals) >= thresh)
+    ei = tri_i[keep]
+    ej = tri_j[keep]
+    evals = tri_vals[keep]
 
-    if edge_cap is not None and len(edges) > edge_cap:
-        edges.sort(key=lambda e: abs(e[2]), reverse=True)
-        edges = edges[:edge_cap]
+    if edge_cap is not None:
+        if edge_cap == 0:
+            ei = ei[:0]
+            ej = ej[:0]
+            evals = evals[:0]
+        elif evals.size > edge_cap:
+            top_idx = np.argpartition(np.abs(evals), -edge_cap)[-edge_cap:]
+            ei = ei[top_idx]
+            ej = ej[top_idx]
+            evals = evals[top_idx]
 
-    # Sort ascending by magnitude so strongest connections are drawn last (highest z-order)
-    edges.sort(key=lambda e: abs(e[2]))
-    denom = max(abs(lo), abs(hi), 1e-9)
-    n_edges = max(len(edges), 1)
-    for rank, (i, j, val) in enumerate(edges):
-        strength = min(1.0, abs(val) / denom)
-        p0 = np.array([xs[i], ys[i]], dtype=float)
-        p2 = np.array([xs[j], ys[j]], dtype=float)
-        mid = 0.5 * (p0 + p2)
-        p1 = (1.0 - bundling_f) * mid
-        path = Path([p0, p1, p2], [Path.MOVETO, Path.CURVE3, Path.CURVE3])
-        patch = PathPatch(
-            path,
-            facecolor="none",
-            edgecolor=cm(norm(val)),
-            lw=0.6 + 2.2 * strength,
-            alpha=0.35 + 0.55 * strength,
-            zorder=2.0 + (rank / n_edges),
+    if evals.size > 0:
+        # Sort ascending by magnitude so strongest connections are drawn last
+        order = np.argsort(np.abs(evals), kind="mergesort")
+        ei = ei[order]
+        ej = ej[order]
+        evals = evals[order]
+
+        denom = max(abs(lo), abs(hi), 1e-9)
+        strength = np.minimum(1.0, np.abs(evals) / denom)
+        rgba = np.asarray(cm(norm(evals)), dtype=float)
+        rgba[:, 3] = 0.35 + 0.55 * strength
+        linewidths = 0.6 + 2.2 * strength
+
+        p0x, p0y = xs[ei], ys[ei]
+        p2x, p2y = xs[ej], ys[ej]
+        scale_mid = 0.5 * (1.0 - bundling_f)
+        p1x = scale_mid * (p0x + p2x)
+        p1y = scale_mid * (p0y + p2y)
+
+        verts = np.empty((evals.size, 3, 2), dtype=float)
+        verts[:, 0, 0] = p0x
+        verts[:, 0, 1] = p0y
+        verts[:, 1, 0] = p1x
+        verts[:, 1, 1] = p1y
+        verts[:, 2, 0] = p2x
+        verts[:, 2, 1] = p2y
+
+        codes = (Path.MOVETO, Path.CURVE3, Path.CURVE3)
+        paths = [Path(v, codes) for v in verts]
+        coll = PathCollection(
+            paths,
+            facecolors="none",
+            edgecolors=rgba,
+            linewidths=linewidths,
+            zorder=2.5,
         )
-        ax.add_patch(patch)
+        ax.add_collection(coll, autolim=False)
 
     # Resolve node colors
     if node_colors is not None:
@@ -886,12 +909,18 @@ def plot_sequence(
                 mat[idx_map[a], idx_map[b]] += 1.0
         row_sums = mat.sum(axis=1, keepdims=True)
         probs = np.divide(mat, row_sums, out=np.zeros_like(mat), where=row_sums > 0)
-        ax.imshow(probs, cmap="Blues", vmin=0.0, vmax=max(float(probs.max()), 1e-6), aspect="equal")
+        vmax = max(float(probs.max()), 1e-6)
+        im = ax.imshow(probs, cmap="Blues", vmin=0.0, vmax=vmax, aspect="equal")
         ax.set_xticks(np.arange(k), [str(s) for s in order])
         ax.set_yticks(np.arange(k), [str(s) for s in order])
         ax.set_xlabel("To state", fontproperties=house_font(active.font_size, legacy=is_legacy))
         ax.set_ylabel("From state", fontproperties=house_font(active.font_size, legacy=is_legacy))
+        if not is_legacy:
+            cb = ax.figure.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+            style_colorbar(cb, vlim=(0.0, vmax), label="Probability")
     else:  # ribbon
+        from matplotlib.patches import Rectangle
+
         t = validate_times(times, size=seq.size) if times is not None else np.arange(seq.size, dtype=float)
         dt = float(t[1] - t[0]) if t.size > 1 else 1.0
         idx_map = {s: i for i, s in enumerate(order)}
@@ -904,13 +933,16 @@ def plot_sequence(
             if s in idx_map:
                 idx = idx_map[s]
                 col = palette[idx % len(palette)]
-                span_kw = {"facecolor": col, "lw": 0}
+                x0 = float(t[start] - 0.5 * dt)
+                x1 = float(t[end - 1] + 0.5 * dt)
+                span_kw: dict[str, Any] = {"facecolor": col, "edgecolor": "none", "lw": 0}
                 if use_hatch:
                     span_kw["hatch"] = MICROSTATE_HATCHES[idx % len(MICROSTATE_HATCHES)]
                     span_kw["edgecolor"] = "#FFFFFF"
-                ax.axvspan(t[start] - 0.5 * dt, t[end - 1] + 0.5 * dt, **span_kw)
+                ax.add_patch(Rectangle((x0, 0.0), x1 - x0, 1.0, **span_kw))
             start = end
         ax.set_xlim(t[0] - 0.5 * dt, t[-1] + 0.5 * dt)
+        ax.set_ylim(0.0, 1.0)
         ax.set_yticks([])
         ax.set_xlabel(
             "Time (s)" if times is not None else "Sample",

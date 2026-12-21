@@ -223,3 +223,236 @@ def test_bids_sidecar_strict_entity_subset_matching(tmp_path: Path):
     # space-CapTrak electrodes.tsv MUST match even though eeg_file has no space- entity
     found_elec = _find_bids_sidecar(eeg_file, "electrodes.tsv", root=bids_root)
     assert found_elec is not None and found_elec.name == "sub-01_ses-01_space-CapTrak_electrodes.tsv"
+
+
+def test_ingest_bids_raw_fif_and_standalone_raw_fif(tmp_path: Path):
+    """Proof test for Insight 416f283a: BIDS *_eeg.fif and raw .fif load cleanly via read_mne."""
+    raw = _make_raw(n_ch=4, sfreq=100.0, duration=2.0)
+
+    # 1. BIDS-EEG *_eeg.fif recording
+    bids_root = tmp_path / "bids_fif"
+    bids_root.mkdir()
+    (bids_root / "dataset_description.json").write_text(
+        json.dumps({"Name": "BIDS FIF Test", "BIDSVersion": "1.9.0"}), encoding="utf-8"
+    )
+    eeg_dir = bids_root / "sub-01" / "ses-01" / "eeg"
+    eeg_dir.mkdir(parents=True)
+    bids_fif = eeg_dir / "sub-01_ses-01_task-rest_eeg.fif"
+    raw.save(bids_fif, overwrite=True, verbose=False)
+
+    assert is_bids_eeg_dir(bids_root) is True
+    b_bids = bp.load(bids_root, subject="01", session="01", task="rest")
+    assert b_bids.artifact_type == "waveforms"
+    assert b_bids.provenance.source_software == "bids"
+    assert b_bids.data.shape == (4, 200)
+    assert float(np.max(np.abs(b_bids.data))) > 5.0  # scaled to uV
+
+    # 2. Standalone *-raw.fif and generic continuous .fif
+    raw_fif = tmp_path / "sub01-raw.fif"
+    generic_fif = tmp_path / "continuous_recording.fif"
+    raw.save(raw_fif, overwrite=True, verbose=False)
+    raw.save(generic_fif, overwrite=True, verbose=False)
+
+    for target in (raw_fif, generic_fif):
+        bundle = bp.load(target)
+        assert bundle.artifact_type == "waveforms"
+        assert bundle.data.shape == (4, 200)
+        assert float(np.max(np.abs(bundle.data))) > 5.0
+
+
+def test_h5io_declared_in_core_dependencies_and_tfr_h5_roundtrip(tmp_path: Path):
+    """Proof test for Insight 416f283a: h5io is a core dependency and MNE *-tfr.h5 loads out of the box."""
+    import tomllib
+
+    from brainplot import _check_env
+
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    meta = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    deps = meta["project"]["dependencies"]
+    assert any(d.lower().startswith("h5io") for d in deps), f"h5io missing from core dependencies: {deps}"
+    assert "h5io" in _check_env.NEED
+
+    # Real MNE AverageTFR *-tfr.h5 roundtrip (no monkeypatch)
+    info = mne.create_info(["Fz", "Cz", "Pz"], sfreq=100.0, ch_types="eeg")
+    rng = np.random.default_rng(11)
+    ep_data = rng.normal(0.0, 10e-6, size=(4, 3, 100))
+    epochs = mne.EpochsArray(ep_data, info, tmin=-0.2, verbose=False)
+    freqs = np.array([8.0, 12.0, 20.0])
+    tfr = epochs.compute_tfr("morlet", freqs=freqs, n_cycles=2.0, average=True, verbose=False)
+    tfr_path = tmp_path / "sub01-tfr.h5"
+    tfr.save(tfr_path, overwrite=True)
+
+    bundle = bp.load(tfr_path)
+    assert bundle.artifact_type == "tfr"
+    assert bundle.data.shape == (3, 3, 100)
+    assert np.allclose(bundle.freqs_hz, freqs)
+
+
+def test_nested_mne_group_folder_inspect_and_filtered_load(tmp_path: Path):
+    """Proof test for Insight 397418e1: nested MNE group folders inspect and load with group/subject/pattern filters."""
+    from brainplot.ingest import IngestionValidationError
+
+    info = mne.create_info(["Fz", "Cz", "Pz"], sfreq=100.0, ch_types="eeg")
+    times = np.arange(50) / 100.0
+    root = tmp_path / "study_nested"
+    for grp, offset in (("Control", 1.0), ("Patient", 5.0)):
+        gdir = root / grp
+        gdir.mkdir(parents=True)
+        for idx in (1, 2):
+            ev = mne.EvokedArray(
+                np.full((3, times.size), (offset + idx) * 1e-6),
+                info,
+                tmin=-0.1,
+                comment="target",
+                nave=20,
+            )
+            mne.write_evokeds(gdir / f"{grp[0]}{idx:02d}_demo-ave.fif", [ev], overwrite=True, verbose=False)
+
+    rep = bp.inspect(root)
+    assert rep["software"] == "mne"
+    assert rep["artifact_type"] == "waveforms"
+    assert rep["details"]["nested"] is True
+    assert rep["details"]["groups"] == ["Control", "Patient"]
+    assert rep["details"]["n_files"] == 4
+    assert set(rep["details"]["files_by_group"].keys()) == {"Control", "Patient"}
+
+    b_default = bp.load(root)
+    assert b_default.artifact_type == "waveforms"
+    assert b_default.aux["groups"] == ["Control", "Patient"]
+    assert b_default.aux["selected_group"] == "Control"
+
+    b_pat = bp.load(root, group="Patient")
+    assert b_pat.aux["selected_group"] == "Patient"
+    assert np.isclose(b_pat.data[0, 0], 6.0, atol=1e-4)
+
+    b_sub = bp.load(root, group="Patient", subject="P02")
+    assert np.isclose(b_sub.data[0, 0], 7.0, atol=1e-4)
+
+    b_pat_match = bp.load(root, pattern="*C02*")
+    assert np.isclose(b_pat_match.data[0, 0], 3.0, atol=1e-4)
+
+    with pytest.raises(IngestionValidationError, match="no MNE files matched group"):
+        bp.load(root, group="NonExistentGroup")
+
+
+def test_single_pass_walk_bids_inspect_load_and_pruning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Proof test for Insight 03c7a4d9: single-pass os.walk, zero rglob, and sub-/ses-/derivatives pruning."""
+    import os
+
+    from brainplot._readers.bids import read_bids_eeg
+    from brainplot._readers import tabular
+
+    bids_root = tmp_path / "bids_multi"
+    bids_root.mkdir()
+    (bids_root / "dataset_description.json").write_text(
+        json.dumps({"Name": "Multi-Sub BIDS", "BIDSVersion": "1.9.0"}), encoding="utf-8"
+    )
+
+    ch_names = ["Fz", "Cz", "Pz", "Oz"]
+    sfreq = 100
+    times = np.arange(2 * sfreq) / sfreq
+    data_uv = np.vstack([10.0 * np.sin(2 * np.pi * (8.0 + i) * times) for i in range(4)])
+
+    for s_idx in range(1, 5):
+        eeg_dir = bids_root / f"sub-{s_idx:02d}" / "ses-01" / "eeg"
+        eeg_dir.mkdir(parents=True)
+        _write_minimal_edf(eeg_dir / f"sub-{s_idx:02d}_ses-01_task-oddball_eeg.edf", ch_names, data_uv, sfreq=sfreq)
+
+    # Decoy derivatives directory that MUST be pruned during BIDS traversal
+    deriv_dir = bids_root / "derivatives" / "prep" / "sub-99" / "eeg"
+    deriv_dir.mkdir(parents=True)
+    _write_minimal_edf(deriv_dir / "sub-99_task-oddball_eeg.edf", ch_names, data_uv, sfreq=sfreq)
+
+    real_walk = os.walk
+    real_rglob = Path.rglob
+    walk_calls: list[str] = []
+    visited_dirs: list[str] = []
+    rglob_calls: list[str] = []
+
+    def counting_walk(top, *args, **kwargs):
+        walk_calls.append(str(top))
+        for dirpath, dirnames, filenames in real_walk(top, *args, **kwargs):
+            visited_dirs.append(str(dirpath))
+            yield dirpath, dirnames, filenames
+
+    def counting_rglob(self, pattern, *args, **kwargs):
+        rglob_calls.append(f"{self}:{pattern}")
+        return real_rglob(self, pattern, *args, **kwargs)
+
+    monkeypatch.setattr(os, "walk", counting_walk)
+    monkeypatch.setattr(Path, "rglob", counting_rglob)
+
+    # 1. inspect_path on BIDS root: at most 1 os.walk, 0 rglob, derivatives never visited
+    rep = bp.inspect(bids_root)
+    assert rep["software"] == "bids"
+    assert rep["details"]["n_recordings"] == 4
+    assert len(walk_calls) == 1
+    assert len(rglob_calls) == 0
+    assert not any("derivatives" in d for d in visited_dirs)
+
+    # 2. Auto-detected load_analysis without filters: at most 1 os.walk, 0 rglob
+    walk_calls.clear()
+    visited_dirs.clear()
+    rglob_calls.clear()
+    bundle_auto = bp.load(bids_root)
+    assert bundle_auto.provenance.source_software == "bids"
+    assert len(walk_calls) == 1
+    assert len(rglob_calls) == 0
+
+    # 3. Filtered read_bids_eeg & load_analysis: at most 1 os.walk, never visits other sub-* or derivatives
+    for fn in (
+        lambda: read_bids_eeg(bids_root, subject="02", session="01"),
+        lambda: bp.load(bids_root, subject="02", session="01"),
+    ):
+        walk_calls.clear()
+        visited_dirs.clear()
+        rglob_calls.clear()
+        b_filt = fn()
+        assert b_filt.aux["bids_entities"]["sub"] == "02"
+        assert len(walk_calls) == 1
+        assert len(rglob_calls) == 0
+        assert not any("sub-01" in d or "sub-03" in d or "sub-04" in d or "derivatives" in d for d in visited_dirs)
+
+    # 4. Non-BIDS FieldTrip directory with nested archive: 0 recursive walks
+    from scipy.io import savemat
+
+    ft_dir = tmp_path / "ft_shallow"
+    (ft_dir / "archive" / "deep").mkdir(parents=True)
+    for i in range(5):
+        (ft_dir / "archive" / "deep" / f"junk_{i}.txt").write_text("x", encoding="utf-8")
+    savemat(
+        ft_dir / "timelock.mat",
+        {
+            "timelock": {
+                "label": np.array(["Fz", "Cz"], dtype=object),
+                "time": np.array([0.0, 0.1]),
+                "avg": np.zeros((2, 2)),
+            }
+        },
+    )
+    walk_calls.clear()
+    rglob_calls.clear()
+    rep_ft = bp.inspect(ft_dir)
+    assert rep_ft["software"] == "fieldtrip"
+    assert len(walk_calls) == 0
+    assert len(rglob_calls) == 0
+
+    # 5. Generic non-BIDS directory: at most 1 os.walk and 0 rglob in both bp.inspect and tabular.inspect_path
+    gen_dir = tmp_path / "generic_dir"
+    (gen_dir / "subA").mkdir(parents=True)
+    (gen_dir / "subA" / "table.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+
+    walk_calls.clear()
+    rglob_calls.clear()
+    rep_gen = bp.inspect(gen_dir)
+    assert rep_gen["artifact_type"] == "directory"
+    assert rep_gen["details"]["legacy_inspect"]["counts"]["csv"] == 1
+    assert len(walk_calls) == 1
+    assert len(rglob_calls) == 0
+
+    walk_calls.clear()
+    rglob_calls.clear()
+    rep_tab = tabular.inspect_path(gen_dir)
+    assert rep_tab["counts"]["csv"] == 1
+    assert len(walk_calls) == 1
+    assert len(rglob_calls) == 0
