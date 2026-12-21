@@ -143,3 +143,55 @@ def test_cli_four_commands_and_inspect(tmp_path: Path, capsys: pytest.CaptureFix
     assert cli_main(["inspect", str(csv_path)]) == 0
     insp_out = json.loads(capsys.readouterr().out)
     assert insp_out["artifact_type"] == "waveforms"
+
+
+def test_inspect_and_cli_inspect_defer_heavy_scientific_imports(tmp_path: Path) -> None:
+    """Proof test for Insight f8cebaa1: brainplot.inspect & CLI inspect stay stdlib-only on Cartool/BIDS/BESA/MNE."""
+    # Prepare lightweight fixtures for Cartool, BESA, MNE, and BIDS-EEG
+    eph_path = tmp_path / "sample.eph"
+    eph_path.write_text("2 2 250.0\n0.1 0.2\n0.3 0.4\n", encoding="utf-8")
+
+    avr_path = tmp_path / "sample.avr"
+    avr_path.write_text(
+        "Npts= 2 TSB= 0.0 DI= 4.0 SB= 1.0 SC= 200.0 Nchan= 2\nFz Cz\n0.1 0.2\n0.3 0.4\n", encoding="utf-8"
+    )
+
+    ave_path = tmp_path / "sub01-ave.fif"
+    ave_path.write_bytes(b"placeholder-fif")
+
+    bids_dir = tmp_path / "bids_study"
+    eeg_dir = bids_dir / "sub-01" / "ses-01" / "eeg"
+    eeg_dir.mkdir(parents=True)
+    (bids_dir / "dataset_description.json").write_text('{"Name": "Fast BIDS"}', encoding="utf-8")
+    (eeg_dir / "sub-01_ses-01_task-rest_eeg.edf").write_bytes(b"placeholder-edf")
+
+    forbidden = ("numpy", "pandas", "matplotlib", "scipy", "mne", "brainplot.ingest")
+    targets = [
+        ("cartool", eph_path),
+        ("besa", avr_path),
+        ("mne", ave_path),
+        ("bids", bids_dir),
+    ]
+
+    for expected_sw, target in targets:
+        for mode in ("api", "cli"):
+            if mode == "api":
+                stmt = f"rep = brainplot.inspect({str(target)!r})"
+            else:
+                stmt = (
+                    "import brainplot.cli; "
+                    f"assert brainplot.cli.main(['inspect', {str(target)!r}]) == 0; "
+                    "rep = json.loads(buf.getvalue())"
+                )
+            code = (
+                "import contextlib, io, json, sys, brainplot\n"
+                "buf = io.StringIO()\n"
+                "with contextlib.redirect_stdout(buf):\n"
+                f"    {stmt}\n"
+                "print(json.dumps({'software': rep['software'], 'loaded': sorted(sys.modules)}))\n"
+            )
+            data = _run_python_json(code)
+            assert data["software"] == expected_sw
+            loaded = set(data["loaded"])
+            leaked = [m for m in forbidden if m in loaded or any(x.startswith(m + ".") for x in loaded)]
+            assert not leaked, f"Unexpected heavy imports for {mode} inspect on {expected_sw}: {leaked}"

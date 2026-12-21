@@ -83,6 +83,12 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
     "brainplot/_readers/bids.py": ("tests/test_ingest_mne_and_bids.py",),
     "brainplot/_readers/eeg_io.py": ("tests/test_ingest_mne_and_bids.py", "tests/test_universal_ingestion.py"),
     "brainplot/_readers/tabular.py": ("tests/test_universal_ingestion.py", "tests/test_systematic_breakpoints.py"),
+    "brainplot/_provenance.py": ("tests/test_provenance_coordinate_space.py",),
+    "brainplot/_inspect.py": (
+        "tests/test_lazy_imports_and_cli.py",
+        "tests/test_ingest_mne_and_bids.py",
+        "tests/test_universal_ingestion.py",
+    ),
     "brainplot/ingest.py": (
         "tests/test_universal_ingestion.py",
         "tests/test_ingest_mne_and_bids.py",
