@@ -459,6 +459,7 @@ def inspect_path(target: str | Path) -> dict:
 def load_tfr_precomputed(path: str | Path) -> dict:
     """Load precomputed MNE *-tfr.h5 or labeled .npz TFR array."""
     p = Path(path)
+    tfr_info = None
     if p.suffix.lower() == ".npz":
         with np.load(p, allow_pickle=False) as z:
             named = {"power", "itc"}.intersection(z.files)
@@ -497,6 +498,7 @@ def load_tfr_precomputed(path: str | Path) -> dict:
         freqs = np.asarray(tfr.freqs, dtype=float)
         times_ms = np.asarray(tfr.times, dtype=float) * 1000.0
         ch_names = list(tfr.ch_names)
+        tfr_info = getattr(tfr, "info", None)
     if np.iscomplexobj(arr):
         raise ValueError(f"{p}: expected real TFR values")
     arr = np.asarray(arr, dtype=float)
@@ -513,7 +515,9 @@ def load_tfr_precomputed(path: str | Path) -> dict:
         or freqs.min() <= 0
     ):
         raise ValueError(f"{p}: inconsistent TFR channels, frequency or time coordinates")
-    return dict(data=arr, freqs=freqs, times_ms=times_ms, ch_names=ch_names, measure=measure, label=label)
+    return dict(
+        data=arr, freqs=freqs, times_ms=times_ms, ch_names=ch_names, measure=measure, label=label, info=tfr_info
+    )
 
 
 def load_stats_table(path: str | Path, sheet: str | int | None = 0, nrows: int | None = None) -> pd.DataFrame:

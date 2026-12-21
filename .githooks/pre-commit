@@ -31,26 +31,55 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_api_ergonomics_phase2.py",
         "tests/test_systematic_breakpoints.py",
     ),
+    "pyproject.toml": ("tests/test_p1_plot_loaded_packaging_export_qa.py",),
     "brainplot/_qa.py": (
         "tests/test_tiered_qa_and_display.py",
         "tests/test_systematic_breakpoints.py",
         "tests/test_perf_qa_export.py",
+        "tests/test_hard_gate_qa.py",
+        "tests/test_p1_plot_loaded_packaging_export_qa.py",
     ),
-    "brainplot/_display.py": ("tests/test_tiered_qa_and_display.py", "tests/test_systematic_breakpoints.py"),
-    "brainplot/_export.py": ("tests/test_tiered_qa_and_display.py", "tests/test_perf_qa_export.py"),
+    "brainplot/_display.py": (
+        "tests/test_tiered_qa_and_display.py",
+        "tests/test_systematic_breakpoints.py",
+        "tests/test_hard_gate_qa.py",
+        "tests/test_p1_plot_loaded_packaging_export_qa.py",
+    ),
+    "brainplot/_export.py": (
+        "tests/test_tiered_qa_and_display.py",
+        "tests/test_perf_qa_export.py",
+        "tests/test_hard_gate_qa.py",
+        "tests/test_p1_plot_loaded_packaging_export_qa.py",
+    ),
     "brainplot/cli.py": ("tests/test_lazy_imports_and_cli.py",),
     "brainplot/_style.py": (
         "tests/test_systematic_breakpoints.py",
         "tests/test_tiered_qa_and_display.py",
+        "tests/test_legacy_pixel_parity.py",
     ),
     "brainplot/mosaic.py": ("tests/test_canvas_blocks_and_mosaic.py", "tests/test_systematic_breakpoints.py"),
-    "brainplot/erp.py": ("tests/test_erp_joint.py", "tests/test_layered_api.py", "tests/test_wave5_plotting_parity.py"),
+    "brainplot/erp.py": (
+        "tests/test_erp_joint.py",
+        "tests/test_erp_topo_grid.py",
+        "tests/test_layered_api.py",
+        "tests/test_wave5_plotting_parity.py",
+    ),
     "brainplot/tfr.py": ("tests/test_wave5_plotting_parity.py", "tests/test_wave3_mne_api.py"),
     "brainplot/topo.py": ("tests/test_wave5_plotting_parity.py", "tests/test_layered_api.py"),
     "brainplot/_render/joint.py": ("tests/test_erp_joint.py",),
     "brainplot/_render/spectral.py": ("tests/test_wave5_plotting_parity.py", "tests/test_wave3_mne_api.py"),
     "brainplot/_render/modalities.py": ("tests/test_wave5_plotting_parity.py", "tests/test_brainplot_api.py"),
-    "brainplot/_render/_scalp.py": ("tests/test_wave5_plotting_parity.py", "tests/test_canvas_blocks_and_mosaic.py"),
+    "brainplot/_render/waveform.py": (
+        "tests/test_erp_topo_grid.py",
+        "tests/test_legacy_pixel_parity.py",
+        "tests/test_wave5_plotting_parity.py",
+    ),
+    "brainplot/_render/_scalp.py": (
+        "tests/test_erp_topo_grid.py",
+        "tests/test_legacy_pixel_parity.py",
+        "tests/test_wave5_plotting_parity.py",
+        "tests/test_canvas_blocks_and_mosaic.py",
+    ),
     "brainplot/_readers/bids.py": ("tests/test_ingest_mne_and_bids.py",),
     "brainplot/_readers/eeg_io.py": ("tests/test_ingest_mne_and_bids.py", "tests/test_universal_ingestion.py"),
     "brainplot/_readers/tabular.py": ("tests/test_universal_ingestion.py", "tests/test_systematic_breakpoints.py"),
@@ -64,8 +93,15 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_universal_ingestion.py",
         "tests/test_ingest_mne_and_bids.py",
         "tests/test_scientific_ingestion_fixes.py",
+        "tests/test_hard_gate_qa.py",
+        "tests/test_p1_plot_loaded_packaging_export_qa.py",
     ),
-    "brainplot/compute.py": ("tests/test_compute_to_plot_pipeline.py", "tests/test_last_mile_compute.py"),
+    "brainplot/compute.py": (
+        "tests/test_compute_to_plot_pipeline.py",
+        "tests/test_last_mile_compute.py",
+        "tests/test_short_segment_merge.py",
+    ),
+    "brainplot/_slide_helpers.py": ("tests/test_short_segment_merge.py",),
     "brainplot/ppt.py": (
         "tests/test_plugin_registry_and_ppt.py",
         "tests/test_systematic_breakpoints.py",
@@ -169,12 +205,6 @@ class MissingPytestError(RuntimeError):
 
 def test_command(snap_root: str, test: str, has_pytest: bool) -> list[str]:
     test_path = Path(snap_root) / test
-    if test_path.name == "test_source.py":
-        return [sys.executable, test]
-    if test_path.name == "test_erp_plot.py":
-        if not (test_path.parent / "data" / "eeglab" / "counts.csv").exists():
-            return [sys.executable, str(Path(test).with_name("check_erp_synthetic.py"))]
-        return [sys.executable, test]
     source = test_path.read_text(encoding="utf-8")
     if _has_pytest_targets(source):
         if not has_pytest:
