@@ -262,24 +262,26 @@ def _house_maps(vlim, values, picked, kind, cmap):
     if lo is None or hi is None:
         # Match the spec: cubic interpolation can overshoot the largest
         # sensor value, so measure the displayed field, not just the input.
-        scratch = new_ax()
-        power = float(np.max(np.abs(values)))
-        for row in values:
-            scratch.clear()
-            im, _ = draw_topomap(
-                row,
+        from brainplot._slide_helpers import TopomapGridInterpolator, shared_vmax
+
+        interpolator = TopomapGridInterpolator(
+            picked,
+            sphere,
+            image_interp=TOPO["image_interp"],
+            extrapolate=TOPO["extrapolate"],
+            ch_type=kind,
+        )
+        power = max(
+            float(np.max(np.abs(values))),
+            shared_vmax(
+                values,
                 picked,
-                axes=scratch,
-                ch_type=kind,
-                contours=0,
-                sensors=False,
-                extrapolate=TOPO["extrapolate"],
+                sphere,
                 image_interp=TOPO["image_interp"],
-                sphere=sphere,
-            )
-            field = im.get_array()
-            if np.ma.count(field):
-                power = max(power, float(np.ma.abs(field).max()))
+                interpolator=interpolator,
+                ch_type=kind,
+            ),
+        )
         lo = -max(power, 1e-6) if lo is None else lo
         hi = max(power, 1e-6) if hi is None else hi
     if lo >= hi:

@@ -65,6 +65,7 @@ class TopomapGridInterpolator:
         extrapolate: str | None = None,
         res: int = 64,
         border: str = "mean",
+        ch_type: str | None = None,
     ):
         self.info = info
         self.sphere = sphere
@@ -72,6 +73,7 @@ class TopomapGridInterpolator:
         self.image_interp = image_interp or TOPO["image_interp"]
         self.res = int(res)
         self.border = border
+        self.ch_type = ch_type
         self._fallback = False
         self.extent = None
         self.Xi = None
@@ -108,22 +110,27 @@ class TopomapGridInterpolator:
         from matplotlib.figure import Figure
         from mne.viz import plot_topomap
 
-        ax = Figure().subplots()
-        im, _ = plot_topomap(
-            vec,
-            self.info,
-            axes=ax,
-            show=False,
-            contours=0,
-            sensors=False,
-            extrapolate=self.extrapolate,
-            image_interp=self.image_interp,
-            sphere=self.sphere,
-            res=self.res,
-            border=self.border,
-        )
-        grid = np.ma.masked_invalid(np.ma.array(im.get_array(), dtype=float))
-        extent = tuple(float(x) for x in im.get_extent())
+        fig = Figure()
+        try:
+            ax = fig.subplots()
+            plot_kw = dict(
+                axes=ax,
+                show=False,
+                contours=0,
+                sensors=False,
+                extrapolate=self.extrapolate,
+                image_interp=self.image_interp,
+                sphere=self.sphere,
+                res=self.res,
+                border=self.border,
+            )
+            if self.ch_type is not None:
+                plot_kw["ch_type"] = self.ch_type
+            im, _ = plot_topomap(vec, self.info, **plot_kw)
+            grid = np.ma.masked_invalid(np.ma.array(im.get_array(), dtype=float))
+            extent = tuple(float(x) for x in im.get_extent())
+        finally:
+            fig.clear()
         xi = np.linspace(extent[0], extent[1], grid.shape[1])
         yi = np.linspace(extent[2], extent[3], grid.shape[0])
         Xi, Yi = np.meshgrid(xi, yi)
@@ -606,10 +613,10 @@ def to_info_order(maps: np.ndarray, ch_names, info) -> np.ndarray:
     return np.asarray(maps)[..., [ch_names.index(c) for c in info.ch_names]]
 
 
-def shared_vmax(maps, info, sphere, image_interp=None, *, interpolator=None) -> float:
+def shared_vmax(maps, info, sphere, image_interp=None, *, interpolator=None, ch_type: str | None = None) -> float:
     """One symmetric colour limit for every map drawn together: the largest ``|value|`` of the interpolated images."""
     maps_list = list(maps)
     if not maps_list:
         return 0.0
-    interp = interpolator or TopomapGridInterpolator(info, sphere, image_interp=image_interp)
+    interp = interpolator or TopomapGridInterpolator(info, sphere, image_interp=image_interp, ch_type=ch_type)
     return max(interp.peak(m) for m in maps_list)
