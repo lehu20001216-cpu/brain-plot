@@ -17,10 +17,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Build blind review bundle
@@ -31,7 +31,7 @@ jobs:
             --head "${{ github.event.pull_request.head.sha }}" \
             --output-dir blind-review-bundle
       - name: Upload blind-review-bundle artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: blind-review-bundle
           path: |
