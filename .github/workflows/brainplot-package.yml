@@ -150,6 +150,9 @@ jobs:
           with tempfile.TemporaryDirectory() as td:
               out_env = Path(td) / "source_envelope.png"
               out_map = Path(td) / "neuro_map.png"
+              out_ortho = Path(td) / "neuro_ortho.png"
+              out_glass = Path(td) / "neuro_glass.png"
+              out_3d = Path(td) / "source_3d.png"
               d_env = bp.source.plot(stc, kind="envelope", title="Source Envelope Smoke")
               try:
                   d_env.save(out_env, dpi=150, validate_qa=True)
@@ -163,6 +166,28 @@ jobs:
                   assert out_map.is_file()
               finally:
                   d_map.close()
+
+              d_ortho = bp.source.plot(vol, kind="ortho", bg_img=None, title="Ortho Smoke")
+              try:
+                  d_ortho.save(out_ortho, dpi=150, validate_qa=True)
+                  assert out_ortho.is_file()
+              finally:
+                  d_ortho.close()
+
+              d_glass = bp.source.plot(vol, kind="glass_brain", title="Glass Brain Smoke")
+              try:
+                  d_glass.save(out_glass, dpi=150, validate_qa=True)
+                  assert out_glass.is_file()
+              finally:
+                  d_glass.close()
+
+              fs_dir = Path(mne.datasets.fetch_fsaverage(verbose=False)).parent
+              d_3d = bp.source.cortical(stc, subjects_dir=fs_dir, hemi="both", views="lateral", title="Cortical 3D Smoke")
+              try:
+                  d_3d.save(out_3d, dpi=150, validate_qa=True)
+                  assert out_3d.is_file() and out_3d.stat().st_size > 1024
+              finally:
+                  d_3d.close()
           print("v5.0 source-3d smoke verification passed.")
           PY
   windows-conda:

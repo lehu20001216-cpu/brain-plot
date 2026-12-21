@@ -24,9 +24,9 @@ from ._pipeline import (
     scoped_style,
 )
 
-__all__ = ["plot"]
+__all__ = ["plot", "cortical"]
 
-_SOURCE_KINDS = ("envelope", "timecourse", "traces", "neuro_map", "slice")
+_SOURCE_KINDS = ("envelope", "timecourse", "traces", "neuro_map", "slice", "ortho", "glass_brain", "3d", "cortical")
 
 
 def plot(
@@ -39,14 +39,15 @@ def plot(
     style: Any = None,
     **kwargs: Any,
 ) -> Display:
-    """Plot source-space activations or volumetric neuroimaging slices.
+    """Plot source-space activations, 3-D cortical maps, or volumetric neuroimaging slices.
 
     Parameters
     ----------
     data : mne.SourceEstimate | nibabel.Nifti1Image | array-like
         - ``SourceEstimate`` or 1-D/2-D array for in-process 2-D rendering (no ``pyvista`` needed).
-        - 2-D/3-D array or NIfTI image for ``kind='neuro_map'`` / ``'slice'``.
-    kind : {'envelope', 'timecourse', 'traces', 'neuro_map', 'slice'}, default 'envelope'
+        - ``SourceEstimate`` for ``kind='3d'`` / ``'cortical'`` (requires ``brainplot[source]``).
+        - 2-D/3-D array or NIfTI image for ``kind='neuro_map'`` / ``'slice'`` / ``'ortho'`` / ``'glass_brain'``.
+    kind : {'envelope', 'timecourse', 'traces', 'neuro_map', 'slice', 'ortho', 'glass_brain', '3d', 'cortical'}, default 'envelope'
         Plot type within the source/neuroimaging domain.
     ax, subfig, cax : matplotlib Axes / SubFigure, optional
         Optional target containers for composition inside ``bp.mosaic``.
@@ -76,6 +77,36 @@ def plot(
     style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}))
 
     with scoped_style(style_ov) as active:
+        if kind in ("ortho", "glass_brain"):
+            from ._render.modalities import plot_glass_brain_map, plot_ortho_map
+
+            kwargs.pop("cax", None)
+            title_opt = post_opts.pop("title", None)
+            if title_opt is not None:
+                kwargs["title"] = str(title_opt)
+            renderer_fn = plot_ortho_map if kind == "ortho" else plot_glass_brain_map
+            ax_out = renderer_fn(data, style=style, **kwargs)
+            disp = Display(root_figure(ax_out), ax_out, kind=kind)
+            return apply_post_plot_options(disp, post_opts, active=active)
+
+        if kind in ("3d", "cortical"):
+            from ._render.source_3d import plot_source_3d
+
+            title_opt = post_opts.pop("title", None)
+            ax_out = plot_source_3d(data, style=style, **kwargs)
+            rfig = root_figure(ax_out)
+            if title_opt is not None:
+                from ._render._axes import house_font
+
+                rfig.suptitle(
+                    str(title_opt),
+                    color=active.ink,
+                    fontproperties=house_font(8.5, legacy=(active.name == "legacy")),
+                    fontweight="bold",
+                )
+            disp = Display(rfig, ax_out, kind="3d")
+            return apply_post_plot_options(disp, post_opts, active=active)
+
         if kind in ("neuro_map", "slice"):
             from ._render._axes import style_colorbar
             from ._render.modalities import plot_neuro_map
@@ -99,3 +130,8 @@ def plot(
         ax_out = plot_source(data, kind=src_kind, **kwargs)
         disp = Display(root_figure(ax_out), ax_out, kind="source")
         return apply_post_plot_options(disp, post_opts, active=active)
+
+
+def cortical(data: Any, **kwargs: Any) -> Display:
+    """Convenience alias for ``bp.source.plot(data, kind='3d', ...)``."""
+    return plot(data, kind="3d", **kwargs)

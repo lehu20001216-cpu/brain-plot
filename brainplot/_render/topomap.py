@@ -96,9 +96,14 @@ def _picked_info(info, picks, ch_type):
     return mne.pick_info(info, idx, copy=True), idx, selected_types.pop()
 
 
+_DIMENSIONLESS_UNITS = frozenset({"t", "F", "a.u."})
+
+
 def _factor(unit, kind, is_evoked):
     if is_evoked and unit is not None:
         raise ValueError("unit applies only to arrays; Evoked already stores data in SI units.")
+    if not is_evoked and unit in _DIMENSIONLESS_UNITS:
+        return 1.0
     if kind in {"eeg", "ecog", "seeg", "dbs"}:
         if is_evoked:
             return 1e6
@@ -437,7 +442,11 @@ def plot_topomap(
     im, _cn = draw_topomap(
         values[0], picked, axes=ax, ch_type=kind, mask=masks[0], legacy=(spec.name == "legacy"), **house
     )
-    cbar_unit = {"eeg": "µV", "ecog": "µV", "seeg": "µV", "dbs": "µV", "mag": "T", "grad": "T/m"}.get(kind, "")
+    cbar_unit = (
+        str(unit)
+        if unit in _DIMENSIONLESS_UNITS
+        else {"eeg": "µV", "ecog": "µV", "seeg": "µV", "dbs": "µV", "mag": "T", "grad": "T/m"}.get(kind, "")
+    )
     if active_cax is not None:
         cb = _root_figure(ax).colorbar(im, cax=active_cax)
         style_colorbar(cb, vlim=None if spec.name == "legacy" else house["vlim"], label=cbar_unit)
@@ -638,7 +647,9 @@ def plot_topomap_row(
     if active_cax is not None:
         bar = fig.colorbar(im, cax=active_cax)
         unit_lbl = None
-        if kind in {"eeg", "ecog", "seeg", "dbs"}:
+        if unit in _DIMENSIONLESS_UNITS:
+            unit_lbl = str(unit)
+        elif kind in {"eeg", "ecog", "seeg", "dbs"}:
             unit_lbl = "µV"
         elif kind in {"mag", "grad"}:
             unit_lbl = "T" if kind == "mag" else "T/m"

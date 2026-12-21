@@ -245,7 +245,8 @@ def plot_erp_image(
     ax.set_ylabel("Trials" + (" (sorted)" if sort_by is not None else ""), fontproperties=house_font(legacy=is_legacy))
     if cax is not None:
         bar = ax.figure.colorbar(im, cax=cax)
-        style_colorbar(bar, vlim=(lo, hi), label="µV")
+        cbar_label = "a.u." if unit in ("a.u.", "au") else "µV"
+        style_colorbar(bar, vlim=(lo, hi), label=cbar_label)
     return ax
 
 
@@ -1240,14 +1241,12 @@ def plot_source(
     matplotlib.axes.Axes
         The Axes containing the source time course.
     """
-    if kind == "3d":
-        try:
-            import pyvista  # noqa: F401
-        except ModuleNotFoundError as exc:
-            raise ImportError("3-D cortical surface plotting requires pyvista (install brainplot[source]).") from exc
-        raise ValueError("For full 3-D fsaverage source rendering, pass a declarative spec dict to bp.source(spec).")
+    if kind in ("3d", "cortical"):
+        from .source_3d import plot_source_3d
+
+        return plot_source_3d(data, ax=ax, style=style)
     if kind not in ("timecourse", "envelope"):
-        raise ValueError("kind must be 'timecourse', 'envelope', or '3d'.")
+        raise ValueError("kind must be 'timecourse', 'envelope', '3d', or 'cortical'.")
 
     check_time_unit(time_unit)
     mat, t_sec = extract_source_data(data, times=times)
@@ -1364,3 +1363,207 @@ def plot_neuro_map(
         bar = ax.figure.colorbar(im, cax=cax)
         style_colorbar(bar, vlim=(lo, hi), label="Intensity")
     return ax
+
+
+def _ensure_nifti_image(data: Any, *, affine: Any = None) -> Any:
+    """Wrap a 3-D array or return an existing nibabel NIfTI image."""
+    if hasattr(data, "get_fdata") and hasattr(data, "affine"):
+        return data
+    try:
+        import nibabel as nib
+    except ModuleNotFoundError as exc:
+        raise ImportError(
+            "Volumetric ortho/glass-brain plotting requires nibabel and nilearn "
+            "(install with `pip install brainplot[neuro]`)."
+        ) from exc
+    arr = np.asarray(data, dtype=float)
+    if arr.ndim != 3:
+        raise ValueError(f"Expected a 3-D volume or nibabel NIfTI image; got shape {arr.shape}.")
+    aff = np.eye(4, dtype=float) if affine is None else np.asarray(affine, dtype=float)
+    if aff.shape != (4, 4):
+        raise ValueError(f"affine must have shape (4, 4); got {aff.shape}.")
+    return nib.Nifti1Image(arr, aff)
+
+
+def _import_nilearn_plotting() -> Any:
+    try:
+        from nilearn import plotting as nl_plotting
+    except ModuleNotFoundError as exc:
+        raise ImportError(
+            "Volumetric ortho and glass-brain plots require nilearn (install with `pip install brainplot[neuro]`)."
+        ) from exc
+    return nl_plotting
+
+
+def _prepare_nilearn_target(ax: Any, subfig: Any, *, figsize: tuple[float, float], style: Any) -> tuple[Any, Any]:
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure, SubFigure
+
+    from .._style import resolve_style
+
+    if ax is not None and subfig is not None:
+        raise ValueError("Cannot specify both 'ax' and 'subfig'.")
+    active = resolve_style(style)
+    if ax is not None:
+        return ax.figure, ax
+    if subfig is not None:
+        if not isinstance(subfig, SubFigure):
+            raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
+        host_ax = subfig.add_subplot(111)
+        host_ax.set_axis_off()
+        return subfig.figure, host_ax
+    fig = Figure(figsize=figsize, dpi=150, facecolor=active.facecolor)
+    FigureCanvasAgg(fig)
+    return fig, None
+
+
+def _pick_nilearn_primary_ax(slicer: Any, fig: Any) -> Any:
+    axes_dict = getattr(slicer, "axes", None)
+    if isinstance(axes_dict, dict) and axes_dict:
+        first_view = next(iter(axes_dict.values()))
+        if hasattr(first_view, "ax"):
+            return first_view.ax
+    if fig.axes:
+        return fig.axes[0]
+    raise RuntimeError("Nilearn renderer did not produce any Matplotlib Axes.")
+
+
+def _clean_nilearn_colorbar(slicer: Any) -> None:
+    """Prevent overlapping colorbar ticks (e.g. 0 and tiny auto-threshold) on Nilearn slicers."""
+    cbar = getattr(slicer, "_cbar", None)
+    if cbar is None:
+        return
+    try:
+        ticks = np.asarray(cbar.get_ticks(), dtype=float)
+        if ticks.size <= 2:
+            return
+        span = float(ticks[-1] - ticks[0])
+        if span <= 0.0:
+            return
+        min_gap = 0.12 * span
+        kept: list[float] = [float(ticks[0])]
+        for val in ticks[1:-1]:
+            if abs(float(val) - kept[-1]) >= min_gap and abs(float(ticks[-1]) - float(val)) >= min_gap:
+                kept.append(float(val))
+        kept.append(float(ticks[-1]))
+        if len(kept) != ticks.size:
+            cbar.set_ticks(kept)
+    except Exception:
+        pass
+
+
+def plot_ortho_map(
+    data: Any,
+    *,
+    cut_coords: Any = None,
+    bg_img: Any = "MNI152",
+    display_mode: str = "ortho",
+    threshold: float | str | None = 1e-6,
+    cmap: Any = None,
+    vlim: tuple[float, float] | None = None,
+    annotate: bool = True,
+    draw_cross: bool = True,
+    colorbar: bool = True,
+    black_bg: bool = False,
+    title: str | None = None,
+    affine: Any = None,
+    ax: Axes | None = None,
+    subfig: Any = None,
+    style: str | Style | None = None,
+    **kwargs: Any,
+) -> Axes:
+    """Render an affine-aware 3-plane orthogonal stat map via ``nilearn.plotting.plot_stat_map``."""
+    nl_plotting = _import_nilearn_plotting()
+    img = _ensure_nifti_image(data, affine=affine)
+
+    from .._house import MM
+
+    fig, target_ax = _prepare_nilearn_target(ax, subfig, figsize=(150.0 * MM, 62.0 * MM), style=style)
+    nl_kwargs: dict[str, Any] = {
+        "cut_coords": cut_coords,
+        "display_mode": display_mode,
+        "threshold": threshold,
+        "annotate": annotate,
+        "draw_cross": draw_cross,
+        "colorbar": colorbar,
+        "black_bg": black_bg,
+        "cmap": ERP_CMAP if cmap is None else cmap,
+        "title": title,
+    }
+    if bg_img != "MNI152":
+        nl_kwargs["bg_img"] = bg_img
+    if vlim is not None:
+        lo, hi = map(float, vlim)
+        if not np.isfinite([lo, hi]).all() or lo >= hi:
+            raise ValueError("vlim must be a pair of finite increasing limits.")
+        nl_kwargs["vmin"] = lo
+        nl_kwargs["vmax"] = hi
+    if target_ax is not None:
+        nl_kwargs["axes"] = target_ax
+    else:
+        nl_kwargs["figure"] = fig
+    nl_kwargs.update(kwargs)
+
+    slicer = nl_plotting.plot_stat_map(img, **nl_kwargs)
+    _clean_nilearn_colorbar(slicer)
+    primary_ax = _pick_nilearn_primary_ax(slicer, fig)
+    fig._brainplot_nilearn_slicer = slicer
+    return primary_ax
+
+
+def plot_glass_brain_map(
+    data: Any,
+    *,
+    display_mode: str = "ortho",
+    cut_coords: Any = None,
+    threshold: float | str | None = "auto",
+    cmap: Any = None,
+    vlim: tuple[float, float] | None = None,
+    plot_abs: bool = True,
+    annotate: bool = True,
+    colorbar: bool = True,
+    black_bg: bool = False,
+    title: str | None = None,
+    affine: Any = None,
+    ax: Axes | None = None,
+    subfig: Any = None,
+    style: str | Style | None = None,
+    **kwargs: Any,
+) -> Axes:
+    """Render a glass-brain projection via ``nilearn.plotting.plot_glass_brain``."""
+    nl_plotting = _import_nilearn_plotting()
+    img = _ensure_nifti_image(data, affine=affine)
+
+    from .._house import MM
+
+    w_mm = 170.0 if display_mode in ("lyrz", "lzry") else 145.0
+    fig, target_ax = _prepare_nilearn_target(ax, subfig, figsize=(w_mm * MM, 60.0 * MM), style=style)
+    nl_kwargs: dict[str, Any] = {
+        "display_mode": display_mode,
+        "cut_coords": cut_coords,
+        "threshold": threshold,
+        "plot_abs": plot_abs,
+        "annotate": annotate,
+        "colorbar": colorbar,
+        "black_bg": black_bg,
+        "title": title,
+    }
+    if cmap is not None:
+        nl_kwargs["cmap"] = cmap
+    if vlim is not None:
+        lo, hi = map(float, vlim)
+        if not np.isfinite([lo, hi]).all() or lo >= hi:
+            raise ValueError("vlim must be a pair of finite increasing limits.")
+        nl_kwargs["vmin"] = lo
+        nl_kwargs["vmax"] = hi
+    if target_ax is not None:
+        nl_kwargs["axes"] = target_ax
+    else:
+        nl_kwargs["figure"] = fig
+    nl_kwargs.update(kwargs)
+
+    slicer = nl_plotting.plot_glass_brain(img, **nl_kwargs)
+    _clean_nilearn_colorbar(slicer)
+    primary_ax = _pick_nilearn_primary_ax(slicer, fig)
+    fig._brainplot_nilearn_slicer = slicer
+    return primary_ax

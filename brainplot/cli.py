@@ -21,6 +21,7 @@ _DOMAIN_KINDS: dict[str, tuple[str, ...]] = {
         "scatter",
         "forest",
         "cluster",
+        "cluster_topomap",
         "conn",
         "matrix",
         "circle",
@@ -29,7 +30,8 @@ _DOMAIN_KINDS: dict[str, tuple[str, ...]] = {
         "hist",
         "qq",
     ),
-    "source": ("envelope", "traces", "neuro_map", "slice"),
+    "source": ("envelope", "traces", "neuro_map", "slice", "ortho", "glass_brain", "3d", "cortical"),
+    "ica": ("components", "properties"),
     "behavior": ("raincloud", "box", "violin", "bar", "distribution", "ecdf", "hist", "qq", "grammar"),
 }
 

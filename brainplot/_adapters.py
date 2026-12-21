@@ -150,7 +150,9 @@ def extract_epochs_matrix(
         raise ValueError("Array input for ERP image requires times in seconds.")
     ts = seconds(times, size=mat.shape[1])
     if unit is None:
-        raise ValueError("Array input for ERP image requires unit ('V', 'mV', or 'uV').")
+        raise ValueError("Array input for ERP image requires unit ('V', 'mV', 'uV', or 'a.u.').")
+    if unit in ("a.u.", "au"):
+        return mat, ts
     return mat * scale_eeg(unit), ts
 
 

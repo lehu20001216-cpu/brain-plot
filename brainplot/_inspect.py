@@ -86,6 +86,8 @@ def _recommendations_for(artifact_type: str) -> tuple[list[str], list[str]]:
         "segmentation": (["brainplot.microstate"], ["brainplot.ppt"]),
         "stats": (["brainplot.stats", "brainplot.topo"], ["brainplot.ppt"]),
         "source": (["brainplot.source"], ["brainplot.ppt"]),
+        "nifti_volume": (["brainplot.source"], ["brainplot.ppt"]),
+        "ica": (["brainplot.ica", "brainplot.topo"], ["brainplot.ppt"]),
         "montage": (["brainplot.topo"], []),
     }
     return mapping.get(artifact_type, (["brainplot.erp"], []))
@@ -298,7 +300,7 @@ def _classify_mne_file(name_low: str) -> int | None:
         return 7
     if name_low.endswith(".stc"):
         return 8
-    if name_low.endswith(".fif"):
+    if name_low.endswith((".fif", "-ica.fif.gz", "_ica.fif.gz")):
         return 9
     return None
 
@@ -362,7 +364,10 @@ def _delegate_legacy_inspect(p: Path) -> InspectionReport:
 
     kind = str(raw.get("detected_kind", "unknown"))
     suf = p.suffix.lower() if p.is_file() else ""
-    if suf == ".npz" or kind.endswith("_npz") or kind == "microstate_templates":
+    name_low = p.name.lower() if p.is_file() else ""
+    if kind == "nifti_volume" or suf == ".nii" or name_low.endswith(".nii.gz"):
+        software = "nifti"
+    elif suf == ".npz" or kind.endswith("_npz") or kind == "microstate_templates":
         software = "brainplot_npz"
     elif suf in (".fif", ".stc", ".edf", ".bdf", ".vhdr", ".snirf") or kind in (
         "mne_or_neuro_recording",
@@ -671,6 +676,29 @@ def _inspect_single_file(p: Path) -> InspectionReport:
             path=str(p),
             software="mne",
             artifact_type="tfr",
+            recommended_modules=mods,
+            recommended_plugins=plugins,
+        )
+    if name_low.endswith(".nii") or name_low.endswith(".nii.gz"):
+        mods, plugins = _recommendations_for("nifti_volume")
+        return InspectionReport(
+            path=str(p),
+            software="nifti",
+            artifact_type="nifti_volume",
+            recommended_modules=mods,
+            recommended_plugins=plugins,
+        )
+    if (
+        name_low.endswith("-ica.fif")
+        or name_low.endswith("-ica.fif.gz")
+        or name_low.endswith("_ica.fif")
+        or name_low.endswith("_ica.fif.gz")
+    ):
+        mods, plugins = _recommendations_for("ica")
+        return InspectionReport(
+            path=str(p),
+            software="mne",
+            artifact_type="ica",
             recommended_modules=mods,
             recommended_plugins=plugins,
         )

@@ -69,6 +69,7 @@ __all__ = [
     "read_eeglab",
     "read_fieldtrip",
     "read_mne",
+    "read_nifti",
     "read_tabular",
 ]
 
@@ -375,6 +376,42 @@ def read_mne(
             )
         )
 
+    if (
+        name_low.endswith("-ica.fif")
+        or name_low.endswith("-ica.fif.gz")
+        or name_low.endswith("_ica.fif")
+        or name_low.endswith("_ica.fif.gz")
+    ):
+        try:
+            ica = mne.preprocessing.read_ica(p, verbose="error")
+        except Exception as exc:
+            raise IngestionValidationError(f"{p}: failed to read MNE ICA file: {exc}") from exc
+        comps = np.asarray(ica.get_components(), dtype=np.float64)
+        ch_names = validate_channel_names(list(ica.ch_names), expected_count=comps.shape[0], path=p)
+        return _attach_dir_meta(
+            AnalysisBundle(
+                data=comps,
+                ch_names=ch_names,
+                times_ms=None,
+                sfreq=float(ica.info["sfreq"]) if "sfreq" in ica.info else None,
+                units=PhysicalUnits(voltage_unit="a.u.", time_unit="ms"),
+                montage=_extract_mne_montage(ica.info, ch_names),
+                provenance=Provenance(
+                    source_software="mne",
+                    artifact_type="ica",
+                    source_files=make_source_list(p),
+                    transforms=[],
+                    recomputed=False,
+                    original_shape=tuple(comps.shape),
+                ),
+                aux={
+                    "ica": ica,
+                    "n_components": int(getattr(ica, "n_components_", comps.shape[1])),
+                    "exclude": [int(i) for i in (getattr(ica, "exclude", None) or [])],
+                },
+            )
+        )
+
     if name_low.endswith("-ave.fif") or (p.suffix.lower() == ".fif" and not name_low.endswith("-epo.fif")):
         try:
             evokeds = mne.read_evokeds(p, verbose="error")
@@ -631,6 +668,55 @@ def read_tabular(
     )
 
 
+def read_nifti(path: str | Path, **kwargs: Any) -> AnalysisBundle:
+    """Load a NIfTI volumetric file (``.nii`` / ``.nii.gz``) into an :class:`AnalysisBundle`."""
+    p = Path(path)
+    if not p.is_file():
+        raise FileNotFoundError(f"NIfTI file not found: {p}")
+    try:
+        import nibabel as nib
+    except ModuleNotFoundError as exc:
+        raise ImportError(
+            "Loading NIfTI (.nii/.nii.gz) files requires nibabel (install with `pip install brainplot[neuro]`)."
+        ) from exc
+    try:
+        img = nib.load(str(p))
+        data = np.asarray(img.get_fdata(), dtype=np.float64)
+    except Exception as exc:
+        raise IngestionValidationError(f"{p}: failed to load NIfTI volume: {exc}") from exc
+    if data.ndim < 2:
+        raise IngestionValidationError(f"{p}: NIfTI volume must be at least 2-D, got shape {data.shape}.")
+    affine = np.asarray(img.affine, dtype=np.float64)
+    zooms = tuple(float(z) for z in img.header.get_zooms()[:3])
+    sform_code = 0
+    try:
+        _, sform_code = img.header.get_sform(coded=True)
+    except Exception:
+        sform_code = 0
+    space_map = {1: "scanner", 2: "aligned", 3: "talairach", 4: "mni152"}
+    coord_space = space_map.get(int(sform_code), "unknown")
+    return AnalysisBundle(
+        data=data,
+        ch_names=[],
+        times_ms=None,
+        sfreq=None,
+        units=PhysicalUnits(voltage_unit="a.u.", time_unit="ms"),
+        provenance=Provenance(
+            source_software="nifti",
+            artifact_type="nifti_volume",
+            source_files=make_source_list(p),
+            recomputed=False,
+            original_shape=tuple(data.shape),
+        ),
+        aux={
+            "nifti_img": img,
+            "affine": affine,
+            "zooms": zooms,
+            "coord_space": coord_space,
+        },
+    )
+
+
 def load_analysis(
     path: str | Path,
     *,
@@ -713,12 +799,14 @@ def load_analysis(
             elif "primary_file" in report.details:
                 discovered_mne = [Path(report.details["primary_file"])]
         return read_mne(p, _discovered_files=discovered_mne, **kwargs)
+    if resolved_sw == "nifti":
+        return read_nifti(p, **kwargs)
     if resolved_sw == "tabular":
         return read_tabular(p, **kwargs)
 
     raise IngestionValidationError(
         f"{p}: unsupported or unrecognized software {resolved_sw!r}. "
-        "Supported universal readers: 'bids', 'cartool', 'fieldtrip', 'eeglab', 'besa', 'mne', 'tabular'."
+        "Supported universal readers: 'bids', 'cartool', 'fieldtrip', 'eeglab', 'besa', 'mne', 'nifti', 'tabular'."
     )
 
 
@@ -980,15 +1068,40 @@ def plot_loaded(
 
     if art == "stats":
         payload = bundle.to_stats_payload()
+        chosen = kind or "cluster"
+        stat_kw = dict(kwargs)
+        if chosen == "cluster_topomap":
+            for meta_key in ("info", "prob", "cluster_ids", "posclusters", "negclusters", "clusters", "conditions"):
+                if payload.get(meta_key) is not None and meta_key not in stat_kw:
+                    stat_kw[meta_key] = payload[meta_key]
         disp = bp.stats.plot(
             payload["values"],
-            kind=kind or "cluster",
+            kind=chosen,
             times=payload["times"],
             channels=payload["channels"],
             sig_mask=payload["sig_mask"],
             statistic=payload["statistic"],
-            **kwargs,
+            **stat_kw,
         )
+        return _apply_ppt_sizing(disp, ppt)
+
+    if art == "nifti_volume":
+        from importlib.util import find_spec
+
+        img = bundle.aux.get("nifti_img")
+        if img is None:
+            img = bundle.data
+            if "affine" not in kwargs and bundle.aux.get("affine") is not None:
+                kwargs["affine"] = bundle.aux["affine"]
+        chosen = kind or ("ortho" if find_spec("nilearn") is not None else "neuro_map")
+        disp = bp.source.plot(img, kind=chosen, **kwargs)
+        return _apply_ppt_sizing(disp, ppt)
+
+    if art == "ica":
+        ica_obj = bundle.aux.get("ica")
+        if ica_obj is None:
+            raise IngestionValidationError("Cannot plot ICA bundle: missing 'ica' object in bundle.aux.")
+        disp = bp.ica.plot(ica_obj, kind=kind or "auto", **kwargs)
         return _apply_ppt_sizing(disp, ppt)
 
     if art == "source":

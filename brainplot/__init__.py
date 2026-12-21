@@ -46,6 +46,7 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset(
         "compute",
         "decoding",
         "erp",
+        "ica",
         "ingest",
         "microstate",
         "mosaic",
@@ -90,6 +91,7 @@ __all__ = [
     "decoding",
     "stats",
     "source",
+    "ica",
     "behavior",
     # Universal ingestion & derived compute
     "ingest",
@@ -194,10 +196,19 @@ def _plot_dispatch_impl(data: Any, *args: Any, kind: str | None = None, **kwargs
 
     # 1. NIfTI / neuroimaging volume
     if hasattr(data, "get_fdata") and hasattr(data, "affine"):
-        return _get_lazy("source").plot(data, kind=kind or "neuro_map", **kwargs)
+        if kind is None:
+            from importlib.util import find_spec
+
+            default_kind = "ortho" if find_spec("nilearn") is not None else "neuro_map"
+        else:
+            default_kind = kind
+        return _get_lazy("source").plot(data, kind=default_kind, **kwargs)
 
     # 2. MNE objects
     if mod == "mne":
+        # ICA
+        if cls_name == "ICA" or (hasattr(data, "get_components") and hasattr(data, "unmixing_matrix_")):
+            return _get_lazy("ica").plot(data, kind=kind or "auto", **kwargs)
         # Spectrum / EpochsSpectrum
         if hasattr(data, "freqs") and hasattr(data, "get_data") and not hasattr(data, "times"):
             return _get_lazy("tfr").plot(data, kind=kind or "psd", **kwargs)
@@ -301,9 +312,9 @@ def _plot_dispatch_impl(data: Any, *args: Any, kind: str | None = None, **kwargs
             return _get_lazy("microstate").plot(data, kind=kind, **kwargs)
         if kind in ("timecourse", "generalization"):
             return _get_lazy("decoding").plot(data, kind=kind, **kwargs)
-        if kind in ("cluster", "paired", "scatter", "forest", "conn", "matrix", "circle"):
+        if kind in ("cluster", "cluster_topomap", "paired", "scatter", "forest", "conn", "matrix", "circle"):
             return _get_lazy("stats").plot(data, kind=kind, **kwargs)
-        if kind in ("envelope", "traces", "neuro_map", "slice"):
+        if kind in ("envelope", "traces", "neuro_map", "slice", "ortho", "glass_brain", "3d", "cortical"):
             return _get_lazy("source").plot(data, kind=kind, **kwargs)
         if kind in ("raincloud", "box", "violin", "bar", "distribution", "ecdf", "hist", "qq", "grammar"):
             return _get_lazy("behavior").plot(data, kind=kind, **kwargs)
