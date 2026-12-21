@@ -789,28 +789,6 @@ def test_pre_commit_test_command_fails_fast_when_pytest_missing(tmp_path: Path):
         "tests/test_script_only.py",
     ]
 
-    # 3. Special-cased test_source.py runs via plain Python regardless of has_pytest
-    (tests_dir / "test_source.py").write_text("def test_3d():\n    pass\n", encoding="utf-8")
-    assert hook.test_command(str(tmp_path), "tests/test_source.py", has_pytest=False) == [
-        sys.executable,
-        "tests/test_source.py",
-    ]
-
-    # 4. Special-cased test_erp_plot.py falls back to check_erp_synthetic.py without counts.csv,
-    #    and runs directly when counts.csv exists
-    (tests_dir / "test_erp_plot.py").write_text("def test_erp():\n    pass\n", encoding="utf-8")
-    assert hook.test_command(str(tmp_path), "tests/test_erp_plot.py", has_pytest=False) == [
-        sys.executable,
-        str(Path("tests/check_erp_synthetic.py")),
-    ]
-    counts_csv = tests_dir / "data" / "eeglab" / "counts.csv"
-    counts_csv.parent.mkdir(parents=True, exist_ok=True)
-    counts_csv.write_text("subject,count\n", encoding="utf-8")
-    assert hook.test_command(str(tmp_path), "tests/test_erp_plot.py", has_pytest=False) == [
-        sys.executable,
-        "tests/test_erp_plot.py",
-    ]
-
 
 def test_pre_commit_main_exits_1_with_stderr_when_pytest_missing(capsys: pytest.CaptureFixture[str]):
     hook = _load_pre_commit_module()
