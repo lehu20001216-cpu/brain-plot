@@ -1,0 +1,191 @@
+Binary files a/skills/cinematic-film/scripts/__pycache__/captions.cpython-312.pyc and b/skills/cinematic-film/scripts/__pycache__/captions.cpython-312.pyc differ
+Binary files a/skills/cinematic-film/scripts/__pycache__/engine.cpython-312.pyc and b/skills/cinematic-film/scripts/__pycache__/engine.cpython-312.pyc differ
+diff -ruN a/skills/cinematic-film/scripts/burn_captions.py b/skills/cinematic-film/scripts/burn_captions.py
+--- a/skills/cinematic-film/scripts/burn_captions.py	2026-11-09 15:35:09.000000000 +0000
++++ b/skills/cinematic-film/scripts/burn_captions.py	2026-12-21 13:40:12.869855981 +0000
+@@ -65,7 +65,7 @@
+ 
+ 
+ def srt(timing, out):
+-    from captions import chunks_for
++    from captions import chunks_for, join_words
+     total = timing["total_duration"]
+ 
+     def ts(x):
+@@ -73,8 +73,8 @@
+     rows = chunks_for(timing, "clean")
+     lines = []
+     for i, c in enumerate(rows, 1):
+-        lines += [str(i), f"{ts(c['t0'])} --> {ts(min(c['t1'], total))}", " ".join(w for w, _ in c["words"]), ""]
+-    pathlib.Path(out).write_text("\n".join(lines))
++        lines += [str(i), f"{ts(c['t0'])} --> {ts(min(c['t1'], total))}", join_words(w for w, _ in c["words"]), ""]
++    pathlib.Path(out).write_text("\n".join(lines), encoding="utf-8")
+     print(f"srt: {out} ({len(rows)} cues)")
+ 
+ 
+@@ -90,7 +90,7 @@
+     ap.add_argument("--srt-only", action="store_true")
+     a = ap.parse_args()
+     proj = pathlib.Path(a.project).resolve()
+-    rel = lambda p: p if pathlib.Path(p).is_absolute() else proj / p
++    rel = lambda p: pathlib.Path(p) if pathlib.Path(p).is_absolute() else proj / p
+     timing = json.loads((proj / "audio" / "timing.json").read_text())
+     out = rel(a.out); out.parent.mkdir(parents=True, exist_ok=True)
+     if a.srt_only:
+diff -ruN a/skills/cinematic-film/scripts/captions.py b/skills/cinematic-film/scripts/captions.py
+--- a/skills/cinematic-film/scripts/captions.py	2026-11-09 15:35:09.000000000 +0000
++++ b/skills/cinematic-film/scripts/captions.py	2026-12-21 13:40:59.033307184 +0000
+@@ -19,12 +19,34 @@
+ MAX_WORDS = {"highlighter": 6, "clean": 9, "paper": 8, "redbar": 5}
+ 
+ 
++CJK_RE = re.compile(r"[\u4e00-\u9fff]")
++
++
++def join_words(words):
++    out = ""
++    for w in words:
++        if not out:
++            out = w
++        elif CJK_RE.search(out[-1]) and CJK_RE.search(w[0]):
++            out += w
++        elif out[-1] in "，。！？；：、（）(" or w[0] in "，。！？；：、（）)":
++            out += w
++        else:
++            out += " " + w
++    return out
++
++
+ def words_with_times(seg):
+     """[(word as displayed, start time)] for one line: display text, spoken-text timing."""
+-    disp = seg["caption"].replace('"', "").split()
++    raw = seg["caption"].replace('"', "").strip()
++    if CJK_RE.search(raw):
++        disp = re.findall(r"[\u4e00-\u9fff][，。！？；：、）]*|[（(]?[A-Za-z0-9_.:/=+-]+[）),.;:!?，。！？；：、]*|[·+]", raw)
++    else:
++        disp = raw.split()
+     lens = []
+     for w in disp:
+-        letters = len(re.sub(r"[^A-Za-z]", "", w))
++        cjk = len(CJK_RE.findall(w))
++        letters = len(re.sub(r"[^A-Za-z]", "", w)) + 2 * cjk
+         if re.search(r"\d", w):                      # 1929 is long when spoken ("nineteen twenty-nine")
+             letters = max(letters, 6 * len(re.sub(r"[^0-9]", "", w)) // 2 + 4)
+         lens.append(max(1, letters))
+@@ -41,10 +63,17 @@
+     out = []
+     for seg in timing["segments"]:
+         ws = words_with_times(seg)
++        is_cjk = bool(CJK_RE.search(seg["caption"]))
+         cur, line = [], []
+         for i, (w, t) in enumerate(ws):
+             cur.append((w, t))
+-            if len(cur) >= mx or (w[-1] in ".,?!;:" and len(cur) >= max(2, mx // 2)) or i == len(ws) - 1:
++            if is_cjk:
++                txt = join_words(x for x, _ in cur)
++                at_punct = w[-1] in "，。！？；：" or w in ("·", "+")
++                rem = len(ws) - 1 - i
++                if i == len(ws) - 1 or (at_punct and len(txt) >= 14 and rem >= 4):
++                    line.append({"words": cur, "t0": cur[0][1]}); cur = []
++            elif len(cur) >= mx or (w[-1] in ".,?!;:" and len(cur) >= max(2, mx // 2)) or i == len(ws) - 1:
+                 line.append({"words": cur, "t0": cur[0][1]}); cur = []
+         for a, b in zip(line, line[1:]):
+             a["t1"] = b["t0"]
+@@ -78,7 +107,7 @@
+         return self.surface.makeImageSnapshot().toarray(colorType=skia.ColorType.kRGBA_8888_ColorType)
+ 
+     def _text(self, c, upper=False):
+-        txt = " ".join(w for w, _ in c["words"])
++        txt = join_words(w for w, _ in c["words"])
+         return txt.upper() if upper else txt
+ 
+     def _highlighter(self, cv, c, t):
+@@ -110,16 +139,17 @@
+             x += wd + gap
+ 
+     def _clean(self, cv, c, t):
+-        k = self.k; size = 52 * k; f = "labelm"
++        k = self.k; size = 40 * k; f = "labelm"
+         txt = self._text(c)
+         a = ramp(t, c["t0"] - 0.05, 0.15) * (1 - ramp(t, c["t1"] - 0.12, 0.12))
+-        g = skia.GradientShader.MakeLinear([skia.Point(0, self.H * 0.68), skia.Point(0, self.H)], [skia.Color(0, 0, 0, 0), skia.Color(0, 0, 0, int(190 * a))])
+-        gp = skia.Paint(); gp.setShader(g); cv.drawRect(skia.Rect.MakeXYWH(0, self.H * 0.68, self.W, self.H * 0.32), gp)
++        g = skia.GradientShader.MakeLinear([skia.Point(0, self.H * 0.84), skia.Point(0, self.H)], [skia.Color(0, 0, 0, 0), skia.Color(0, 0, 0, int(195 * a))])
++        gp = skia.Paint(); gp.setShader(g); cv.drawRect(skia.Rect.MakeXYWH(0, self.H * 0.84, self.W, self.H * 0.16), gp)
+         lines = [txt]
+-        if text_width(self.res, txt, size, f) > self.W * 0.7:
+-            ws = txt.split(); half = len(ws) // 2 + (len(ws) % 2)
+-            lines = [" ".join(ws[:half]), " ".join(ws[half:])]
+-        y0 = self.H * 0.885 - (len(lines) - 1) * size * 1.25
++        if text_width(self.res, txt, size, f) > self.W * 0.82:
++            cuts = [m.end() for m in re.finditer(r"[，。！？；：、·+\s]", txt) if 0.25 * len(txt) <= m.end() <= 0.78 * len(txt)]
++            split_at = min(cuts, key=lambda idx: abs(idx - len(txt) / 2)) if cuts else len(txt) // 2
++            lines = [txt[:split_at].strip(), txt[split_at:].strip()]
++        y0 = self.H * 0.958 - (len(lines) - 1) * size * 1.25
+         for i, ln in enumerate(lines):
+             y = y0 + i * size * 1.25
+             cv.save(); cv.translate(0, 3 * k)
+diff -ruN a/skills/cinematic-film/scripts/engine.py b/skills/cinematic-film/scripts/engine.py
+--- a/skills/cinematic-film/scripts/engine.py	2026-11-09 15:35:09.000000000 +0000
++++ b/skills/cinematic-film/scripts/engine.py	2026-12-21 13:43:17.592378839 +0000
+@@ -156,7 +156,7 @@
+         """When `word` is spoken in line i, by its letter share of the line (pauses spread evenly).
+         Search the SPOKEN text: "1929" is spoken "nineteen twenty-nine", so ask for "nineteen"."""
+         vo = self.seg[i]["vo"]
+-        letters = re.sub(r"[^a-z]", "", vo.lower())
++        letters = re.sub(r"[^a-z0-9\u4e00-\u9fff]", "", vo.lower())
+         idx, start = -1, 0
+         for _ in range(nth + 1):
+             idx = vo.lower().find(word.lower(), start); start = idx + 1
+@@ -164,7 +164,7 @@
+                 break
+         if idx < 0:
+             raise ValueError(f"{word!r} (occurrence {nth}) is not in the spoken text of line {i}: {vo!r}")
+-        before = len(re.sub(r"[^a-z]", "", vo[:idx].lower()))
++        before = len(re.sub(r"[^a-z0-9\u4e00-\u9fff]", "", vo[:idx].lower()))
+         return self.L(i) + (self.E(i) - self.L(i)) * before / max(1, len(letters)) + 0.04
+ 
+     def on(self, pr, fx, fy):
+@@ -236,10 +236,11 @@
+ def resolve_typeface(role, fonts_dir=None):
+     """(typeface, description) for a font role: project override file, then the candidates, then the default."""
+     if fonts_dir:
+-        for ext in (".ttf", ".otf"):
++        for ext in (".ttf", ".otf", ".ttc"):
+             p = pathlib.Path(fonts_dir) / f"{role}{ext}"
+             if p.exists():
+-                tf = skia.Typeface.MakeFromFile(str(p))
++                tf = skia.Typeface.MakeFromFile(str(p), 2) if ext == ".ttc" else skia.Typeface.MakeFromFile(str(p))
++                tf = tf or skia.Typeface.MakeFromFile(str(p))
+                 if tf:
+                     return tf, f"{p.name} (project file)"
+     mgr = skia.FontMgr.RefDefault()
+diff -ruN a/skills/cinematic-film/scripts/split_takes.py b/skills/cinematic-film/scripts/split_takes.py
+--- a/skills/cinematic-film/scripts/split_takes.py	2026-11-09 15:35:09.000000000 +0000
++++ b/skills/cinematic-film/scripts/split_takes.py	2026-12-21 13:40:09.109590774 +0000
+@@ -53,8 +53,14 @@
+ 
+ 
+ def weight(text):
+-    """Rough speaking-time weight: letters, plus allowances for commas and sentence breaks inside the line."""
+-    return len(re.sub(r"[^A-Za-z]", "", text)) + 6 * text.count(",") + 14 * len(re.findall(r"[.!?](?=\s+\S)", text.strip()))
++    """Rough speaking-time weight: letters/CJK chars, plus allowances for commas and sentence breaks."""
++    cjk = len(re.findall(r"[\u4e00-\u9fff]", text))
++    return (
++        len(re.sub(r"[^A-Za-z]", "", text))
++        + 2 * cjk
++        + 6 * (text.count(",") + text.count("，") + text.count("、"))
++        + 14 * len(re.findall(r"[.!?。！？](?=\s*\S)", text.strip()))
++    )
+ 
+ 
+ def choose_cuts(cands, w, start, end, p0=0.55):
+@@ -144,7 +150,7 @@
+                  "-ar", "48000", "-ac", "1", str(odir / f"seg{line['id']:02d}.wav")])
+             pause = sum(min(e, t1) - max(s, t0) for s, e in sil if e > t0 and s < t1)
+             speech = max(0.01, (t1 - t0) - pause)
+-            letters = len(re.sub(r"[^A-Za-z]", "", line["spoken"]))
++            letters = len(re.sub(r"[^A-Za-z]", "", line["spoken"])) + 2 * len(re.findall(r"[\u4e00-\u9fff]", line["spoken"]))
+             report.append({"id": line["id"], "take": take["take"], "start": round(t0, 3), "end": round(t1, 3),
+                            "speech_s": round(speech, 2), "letters": letters, "lps": round(letters / speech, 2), "text": line["text"]})
+             last = i == len(lines) - 1

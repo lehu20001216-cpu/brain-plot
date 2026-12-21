@@ -1,0 +1,47 @@
+{
+  "grade": "natural",
+  "photos": [
+    {
+      "id": "P01",
+      "file": "p01_paper_print.png",
+      "kind": "photo",
+      "caption": "180 mm 论文印刷 · brain-paper"
+    },
+    {
+      "id": "P02",
+      "file": "p02_ppt_dark_16x9.png",
+      "kind": "photo",
+      "caption": "16:9 深色 PPT · bp.ppt_context"
+    },
+    {
+      "id": "P03",
+      "file": "p03_erp_joint.png",
+      "kind": "photo",
+      "caption": "bp.erp.joint() · 蝴蝶图 + 地形图"
+    },
+    {
+      "id": "P04",
+      "file": "p04_ica_components.png",
+      "kind": "photo",
+      "caption": "bp.ica.components() · 成分诊断"
+    },
+    {
+      "id": "P05",
+      "file": "p05_source_ortho.png",
+      "kind": "photo",
+      "caption": "bp.source.plot(kind='ortho') · 三视图"
+    },
+    {
+      "id": "P06",
+      "file": "p06_source_glass.png",
+      "kind": "photo",
+      "caption": "bp.source.plot · 玻璃脑 / 3D 皮层"
+    },
+    {
+      "id": "P07",
+      "file": "p07_mosaic_figure1.png",
+      "kind": "photo",
+      "caption": "bp.mosaic() · 一键拼装论文 Figure 1"
+    }
+  ]
+}

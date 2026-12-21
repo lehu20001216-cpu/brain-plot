@@ -1,0 +1,91 @@
+{
+  "title": "brain-plot v5.0 Launch Promo Film",
+  "language": "zh-CN",
+  "takes": [
+    {
+      "take": "T01_act1_pain",
+      "lines": [
+        {
+          "id": 1,
+          "text": "分析算完了，面对 BIDS、MNE、EEGLAB 杂乱格式，还要手写几十行 Matplotlib 调尺寸字体边距。",
+          "spoken": "分析算完了，面对 BIDS、MNE、EEGLAB 杂乱格式，还要手写几十行 Matplotlib 调尺寸、字体和边距。",
+          "gap_after": 0.55
+        },
+        {
+          "id": 2,
+          "text": "brain-plot v5.0，只管从分析结果到出版成图的最后一公里。",
+          "spoken": "brain plot 五点零，只管从分析结果到出版成图的最后一公里。",
+          "gap_after": 1.05
+        }
+      ]
+    },
+    {
+      "take": "T02_act2_dual_media",
+      "lines": [
+        {
+          "id": 3,
+          "text": "一行 bp.load 与 bp.plot 自动识别 64 导真实脑电，省去重复适配。",
+          "spoken": "一行 load 与 plot 自动识别六十四导真实脑电，省去重复适配。",
+          "gap_after": 0.55
+        },
+        {
+          "id": 4,
+          "text": "同一份数据，一键切换 88/180 mm 论文印刷版与 16:9 深色 PPT 汇报版。",
+          "spoken": "同一份数据，一键切换八十八或一百八十毫米论文印刷版，与十六比九深色汇报版。",
+          "gap_after": 1.05
+        }
+      ]
+    },
+    {
+      "take": "T03_act3_multimodal_mosaic",
+      "lines": [
+        {
+          "id": 5,
+          "text": "ERP 联合地形图、时频能量与 bp.ica 独立成分诊断，全套风格自动统一。",
+          "spoken": "联合蝴蝶地形图、时频能量与独立成分诊断，全套风格自动统一。",
+          "gap_after": 0.55
+        },
+        {
+          "id": 6,
+          "text": "Nilearn 正交三视图、玻璃脑与 3D 皮层源成像，跨模态统一接入。",
+          "spoken": "正交三视图、玻璃脑与三维皮层源成像，跨模态直接接入同一体系。",
+          "gap_after": 0.55
+        },
+        {
+          "id": 7,
+          "text": "用 bp.mosaic 一键拼装，自动编号对齐，合成投稿级论文 Figure 1 主图。",
+          "spoken": "用 mosaic 一键拼装，自动编号对齐，直接合成投稿级论文主图。",
+          "gap_after": 1.05
+        }
+      ]
+    },
+    {
+      "take": "T04_act4_moat",
+      "lines": [
+        {
+          "id": 8,
+          "text": "落盘硬质检门禁（validate_qa=True），拦截文字压线、色条裁切与空图。",
+          "spoken": "落盘前触发硬质检门禁，直接拦截文字压线、色条裁切与空图。",
+          "gap_after": 0.55
+        },
+        {
+          "id": 9,
+          "text": "参考图双模式复刻（House / Fidelity）+ 纯 Python 库与 AI 技能双态解耦。",
+          "spoken": "支持参考图双模式复刻，纯库与 AI 技能双态解耦，脚本和对话都能用。",
+          "gap_after": 1.05
+        }
+      ]
+    },
+    {
+      "take": "T05_act5_close",
+      "lines": [
+        {
+          "id": 10,
+          "text": "只做真实组装 · 零导入副作用 · 600 DPI 离屏直出 · brain-plot v5.0 开源即用。",
+          "spoken": "只做真实组装，零导入副作用，六百 DPI 离屏直出，brain plot 五点零，开源即用。",
+          "gap_after": 0.6
+        }
+      ]
+    }
+  ]
+}
