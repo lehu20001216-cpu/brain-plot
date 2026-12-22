@@ -6,12 +6,21 @@ from matplotlib.axes import Axes
 from .._inputs import seconds, uniform_centers
 from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO_LEGACY
 from .._style import resolve_style
-from .._tokens import MULTI_CONDITION_DASHES
+from .._tokens import MAGNITUDE_CMAP, MULTI_CONDITION_DASHES
 from ._axes import apply_style, check_time_unit, house_font, new_ax, style_colorbar, time_axis
 
 
 def draw_tfr_mesh(ax, times, freqs, values, **kwargs):
     """Draw a prepared TFR using the caller's exact plotting coordinates and style."""
+    if kwargs.get("shading") == "gouraud":
+        # Agg leaves vertical seams between Gouraud triangles about a pixel wide: draw the same
+        # (linear in time, linear in log frequency) interpolation as fine flat cells instead.
+        t, lf, z = np.asarray(times, float), np.log(np.asarray(freqs, float)), np.ma.filled(values, np.nan)
+        tt = np.linspace(t[0], t[-1], max(len(t), 600))
+        ff = np.linspace(lf[0], lf[-1], max(len(lf), 300))
+        z = np.stack([np.interp(tt, t, row) for row in z])
+        z = np.stack([np.interp(ff, lf, col) for col in z.T], axis=1)
+        times, freqs, values, kwargs = tt, np.exp(ff), z, {**kwargs, "shading": "nearest"}
     return ax.pcolormesh(times, freqs, values, **kwargs)
 
 
@@ -213,7 +222,7 @@ def _configure_tfr_axes(ax, times, freqs, *, time_unit, active):
     time_axis(ax, times, time_unit, mode="tfr", legacy=is_legacy, style=active)
     ax.set_ylabel(
         "Frequency (Hz)",
-        fontproperties=house_font(6 if is_legacy else active.tick_size, legacy=is_legacy),
+        fontproperties=house_font(active.font_size, legacy=is_legacy),
         color=active.ink,
         labelpad=2,
     )
@@ -529,7 +538,7 @@ def plot_tfr_joint(
             fi = int(np.argmin(np.abs(f_hz - f0)))
             vec = vals_3d[:, fi, ti]
             t_lbl = f"{int(round(t0 * 1000.0))} ms" if time_unit == "ms" else f"{t0:g} s"
-            map_titles.append(f"{t_lbl}, {f0:g} Hz")
+            map_titles.append(f"{t_lbl}, {f0:.3g} Hz")
         else:
             t_mask = (t_s >= t0 - 1e-12) & (t_s <= t1 + 1e-12)
             f_mask = (f_hz >= f0 - 1e-12) & (f_hz <= f1 + 1e-12)
@@ -551,22 +560,35 @@ def plot_tfr_joint(
     use_cmap = _resolve_tfr_cmap(measure, cmap, active)
     cbar_label = _tfr_colorbar_label(measure, unit)
 
+    from .._house import MM
+    from .._tokens import LAYOUT_TOKENS, snap_width_mm
+
+    bf_h_mm = LAYOUT_TOKENS.ts_panel_h_mm
+    topo_d_mm = bf_h_mm * LAYOUT_TOKENS.topo_to_wave_ratio
     if subfig is not None:
         if not isinstance(subfig, SubFigure):
             raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
         container = subfig
         root = _root_figure(subfig)
     else:
-        default_w = max(5.6, 1.55 * n_maps + 1.2)
-        default_h = 4.2
-        fig = Figure(figsize=figsize or (default_w, default_h), dpi=150, facecolor=active.facecolor)
+        content_w_mm = max(
+            LAYOUT_TOKENS.ts_panel_w_mm + 20.0,
+            n_maps * (topo_d_mm + 4.0) + 20.0,
+        )
+        default_w_mm = snap_width_mm(content_w_mm)
+        default_h_mm = topo_d_mm + bf_h_mm + 32.0
+        fig = Figure(
+            figsize=figsize or (default_w_mm * MM, default_h_mm * MM),
+            dpi=300,
+            facecolor=active.facecolor,
+        )
         FigureCanvasAgg(fig)
         container = fig
         root = fig
 
     gs_kw = {
-        "height_ratios": [1.15, 1.55],
-        "width_ratios": [1.0] * n_maps + [0.08],
+        "height_ratios": [topo_d_mm, bf_h_mm],
+        "width_ratios": [1.0] * n_maps + [0.06],
         "hspace": 0.42,
         "wspace": 0.22,
     }
@@ -856,7 +878,7 @@ def plot_tfr_topo_grid(
     scale_ax.set_xticks([float(t_s[0]), float(t_s[-1])])
     scale_ax.set_xticklabels(
         [f"{t_s[0] * scale_x:g}", f"{t_s[-1] * scale_x:g} {time_unit}"],
-        fontsize=4.6,
+        fontsize=active.tick_size,
         color=active.muted,
         fontfamily=house_families(legacy=is_legacy),
     )
@@ -867,7 +889,7 @@ def plot_tfr_topo_grid(
     scale_ax.set_yticks([float(f_hz[0]), float(f_hz[-1])])
     scale_ax.set_yticklabels(
         [f"{f_hz[0]:g}", f"{f_hz[-1]:g} Hz"],
-        fontsize=4.6,
+        fontsize=active.tick_size,
         color=active.muted,
         fontfamily=house_families(legacy=is_legacy),
     )
@@ -1005,7 +1027,7 @@ def plot_cluster_raster(
     artist = draw_cluster_raster(ax, mat, sig, display, times, palette, low, high, legacy=is_legacy)
     ytick_size = 5.0 if is_legacy else max(5.5, active.tick_size)
     n_ch = len(channels)
-    if not is_legacy and n_ch > 20:
+    if n_ch > 20:
         fig_h_in = float(ax.figure.get_figheight())
         ax_h_pt = max(24.0, float(ax.get_position().height) * fig_h_in * 72.0)
         min_pitch_pt = max(ytick_size * 1.85, 10.5)
@@ -1284,7 +1306,7 @@ def plot_psd(
     root_fig = ax.get_figure(root=True) if hasattr(ax, "get_figure") else ax.figure
     fig_w_in = float(root_fig.get_figwidth()) if hasattr(root_fig, "get_figwidth") else 3.5
     ax_w_pt = max(float(ax_pos.width * fig_w_in * 72.0), 72.0)
-    band_fontsize = 5.5
+    band_fontsize = active.tick_size
     row_intervals: list[list[tuple[float, float]]] = []
     log_lo = float(np.log10(max(x_lo_disp, 1e-12))) if xscale == "log" else 0.0
     log_span = max(float(np.log10(max(x_hi_disp, 1e-12))) - log_lo, 1e-9) if xscale == "log" else 1.0
@@ -1331,8 +1353,8 @@ def plot_psd(
             transform=ax.get_xaxis_transform(),
             ha="center",
             va="top",
-            fontsize=band_fontsize,
-            color="#475569",
+            fontproperties=house_font(band_fontsize),
+            color="#000000",
             zorder=4,
         )
 
@@ -1393,7 +1415,7 @@ def plot_psd(
     ax.set_xlabel("Frequency (Hz)", fontproperties=house_font(legacy=is_legacy), labelpad=2)
     ax.set_ylabel(f"PSD ({y_unit})", fontproperties=house_font(legacy=is_legacy), labelpad=2)
     if labels is not None:
-        ax.legend(frameon=False, fontsize=5.5, loc="upper right")
+        ax.legend(frameon=False, prop=house_font(active.legend_size, legacy=is_legacy), loc="upper right")
     return ax
 
 
@@ -1435,7 +1457,7 @@ def plot_psd_topomap_row(
         if np.min(all_vals) >= 0:
             hi = float(np.max(all_vals)) or 1.0
             resolved_vlim = (0.0, hi)
-            default_cmap = "viridis"
+            default_cmap = MAGNITUDE_CMAP
         else:
             peak = float(np.max(np.abs(all_vals))) or 1.0
             resolved_vlim = (-peak, peak)
@@ -1443,7 +1465,7 @@ def plot_psd_topomap_row(
     else:
         low, high = _limits(vlim)
         resolved_vlim = (low, high)
-        default_cmap = "RdBu_r" if low < 0 < high else "viridis"
+        default_cmap = "RdBu_r" if low < 0 < high else MAGNITUDE_CMAP
 
     active = resolve_style(style)
     is_legacy = active.name == "legacy"
@@ -1587,7 +1609,7 @@ def plot_psd_topomap(
         if np.min(vals) >= 0:
             hi = float(np.max(vals)) or 1.0
             vlim = (0.0, hi)
-            default_cmap = "viridis"
+            default_cmap = MAGNITUDE_CMAP
         else:
             peak = float(np.max(np.abs(vals))) or 1.0
             vlim = (-peak, peak)
@@ -1595,7 +1617,7 @@ def plot_psd_topomap(
     else:
         low, high = _limits(vlim)
         vlim = (low, high)
-        default_cmap = "RdBu_r" if low < 0 < high else "viridis"
+        default_cmap = "RdBu_r" if low < 0 < high else MAGNITUDE_CMAP
 
     active = resolve_style(style)
     if ax is not None and subfig is not None:

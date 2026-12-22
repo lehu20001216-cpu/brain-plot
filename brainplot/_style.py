@@ -90,8 +90,8 @@ class Style:
     ink: str
     grid: bool
     redundant: bool = False
-    spine: str = "#3F4D5C"
-    muted: str = "#3F4D5C"
+    spine: str = "#000000"
+    muted: str = "#000000"
     guide: str = "#DCE4EC"
     facecolor: str = "#FFFFFF"
     tone: str = "cool"
@@ -122,6 +122,9 @@ class Style:
     ppt_theme: str | None = None
     ppt_transparent: bool = False
     butterfly_color: str = "#3a4350"
+    font: str | None = None
+    topo_steps: int = 10
+    topo_contours: str = "dotted"
 
     @property
     def legacy(self) -> bool:

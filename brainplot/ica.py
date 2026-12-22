@@ -142,6 +142,8 @@ def components(
 
     Components listed in ``ica.exclude`` are visually distinguished with muted
     typography, an ``(excluded)`` tag, and dimmed/dashed styling.
+
+    The size of a component is arbitrary, so each map is scaled to its own largest weight; ``vlim`` keeps the raw weights.
     """
     _validate_ica_object(ica)
     if ax is not None and subfig is not None:
@@ -169,6 +171,9 @@ def components(
         if len(picked["ch_names"]) < 2:
             raise ValueError(f"ICA topomap plotting requires at least 2 channels; got {len(picked['ch_names'])}.")
         values = selected_maps[:, idx_ch]
+        if vlim is None:
+            values = values / np.maximum(np.abs(values).max(axis=1, keepdims=True), 1e-30)
+            vlim = (-1.0, 1.0)
         use_cmap = active.cmap if cmap is None else cmap
         house = _house_maps(vlim, values, picked, ch_type, use_cmap)
         house.update(
@@ -267,7 +272,13 @@ def components(
                 else:
                     ax_i.axis("off")
 
-            active_cax = cax if cax is not None else container.add_subplot(gs[:, -1])
+            if cax is None:
+                slot = container.add_subplot(gs[:, -1])
+                slot.axis("off")
+                tall = min(1.0, 0.8 / use_nrows)  # as tall as one head, not as the figure
+                active_cax = slot.inset_axes([0.0, 0.5 - tall / 2, 1.0, tall])
+            else:
+                active_cax = cax
             if last_im is not None:
                 cb = fig.colorbar(last_im, cax=active_cax)
                 style_colorbar(cb, vlim=house["vlim"], label="a.u.")
@@ -369,6 +380,10 @@ def properties(
     info = _extract_ica_info(ica)
     comp_map = np.asarray(ica.get_components(), dtype=float)[:, comp_idx]
     comp_epochs, times_s, sfreq = _extract_component_epochs(ica, inst, comp_idx)
+    # ICA activations have an arbitrary offset and scale; standardise so the image is never one flat colour.
+    comp_sd = float(np.std(comp_epochs))
+    comp_epochs = (comp_epochs - np.mean(comp_epochs)) / (comp_sd if comp_sd > 0 else 1.0)
+    img_lim = float(np.ceil(np.percentile(np.abs(comp_epochs), 99))) or 1.0
 
     from scipy.signal import welch
 
@@ -404,7 +419,7 @@ def properties(
             m = mosaic.mosaic(
                 [["topo", "image"], ["psd", "variance"]],
                 subfigure_keys=["topo", "image"],
-                figsize=(180.0 * MM, 148.0 * MM),
+                figsize=(140.0 * MM, 104.0 * MM),
                 wspace=0.32,
                 hspace=0.34,
                 style=style,
@@ -429,28 +444,31 @@ def properties(
         topo_disp.ax.set_title(
             comp_title,
             color="#777777" if is_excl else active.ink,
-            fontproperties=house_font(7.5, legacy=is_legacy),
+            fontproperties=house_font(active.title_size, legacy=is_legacy),
             fontstyle="italic" if is_excl else "normal",
             pad=3,
         )
 
-        # Panel 2: Single-trial ERP image + bottom average trace
+        # Panel 2: Single-trial ERP image
         img_disp = erp.image(
             comp_epochs,
             times=times_s,
             unit="a.u.",
             subfig=img_sub,
-            bottom_erp=True,
+            bottom_erp=False,
             colorbar=True,
+            vlim=(-img_lim, img_lim),
             show_ci=False,
         )
         img_disp.ax.set_title(
-            "Epoch activity", fontproperties=house_font(7.2, legacy=is_legacy), color=active.ink, pad=2
+            "Epoch activity", fontproperties=house_font(active.title_size, legacy=is_legacy), color=active.ink, pad=2
         )
 
         # Panel 3: Power spectral density
         tfr.psd(freqs, psd_db, ax=psd_ax, ylabel="Power (dB)")
-        psd_ax.set_title("Spectrum", fontproperties=house_font(7.2, legacy=is_legacy), color=active.ink, pad=3)
+        psd_ax.set_title(
+            "Spectrum", fontproperties=house_font(active.title_size, legacy=is_legacy), color=active.ink, pad=3
+        )
 
         # Panel 4: Epoch variance
         apply_style(var_ax, style, mode="erp")
@@ -460,7 +478,9 @@ def properties(
         var_ax.plot(ep_idx, epoch_var, color=col, lw=0.75, alpha=0.45, zorder=2)
         var_ax.set_xlabel("Epoch", fontproperties=house_font(legacy=is_legacy))
         var_ax.set_ylabel("Variance (a.u.)", fontproperties=house_font(legacy=is_legacy))
-        var_ax.set_title("Epoch variance", fontproperties=house_font(7.2, legacy=is_legacy), color=active.ink, pad=3)
+        var_ax.set_title(
+            "Epoch variance", fontproperties=house_font(active.title_size, legacy=is_legacy), color=active.ink, pad=3
+        )
         set_tick_fonts(var_ax, legacy=is_legacy)
 
         fig._brainplot_provenance = {

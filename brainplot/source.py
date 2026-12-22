@@ -24,7 +24,7 @@ from ._pipeline import (
     scoped_style,
 )
 
-__all__ = ["plot", "cortical"]
+__all__ = ["plot", "cortical", "wave"]
 
 _SOURCE_KINDS = ("envelope", "timecourse", "traces", "neuro_map", "slice", "ortho", "glass_brain", "3d", "cortical")
 
@@ -104,7 +104,17 @@ def plot(
                     fontproperties=house_font(8.5, legacy=(active.name == "legacy")),
                     fontweight="bold",
                 )
-            disp = Display(rfig, ax_out, kind="3d")
+            from ._compose import mappable_guides
+
+            sm = getattr(ax_out, "_brainplot_mappable", None)
+            disp = Display(
+                rfig,
+                ax_out,
+                kind="3d",
+                guides=mappable_guides(
+                    [sm] if sm is not None else [], str(kwargs.get("colorbar_label", "Source amplitude"))
+                ),
+            )
             return apply_post_plot_options(disp, post_opts, active=active)
 
         if kind in ("neuro_map", "slice"):
@@ -135,3 +145,10 @@ def plot(
 def cortical(data: Any, **kwargs: Any) -> Display:
     """Convenience alias for ``bp.source.plot(data, kind='3d', ...)``."""
     return plot(data, kind="3d", **kwargs)
+
+
+def wave(stc: Any, evoked: Any, **kwargs: Any) -> Display:
+    """Plot source-space envelope (left) + sensor-space ERP waveform (right) via mosaic."""
+    from ._render.presets import plot_source_wave
+
+    return plot_source_wave(stc, evoked, **kwargs)

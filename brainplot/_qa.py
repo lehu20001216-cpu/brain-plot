@@ -287,7 +287,9 @@ def _mappable_scale_sig(m) -> tuple[str, float, float] | None:
     """Return ``(cmap_name, vmin, vmax)`` for a scalar mappable, or ``None`` if unavailable."""
     try:
         cmap = m.get_cmap()
-        cmap_name = str(getattr(cmap, "name", cmap))
+        cmap_name = re.sub(
+            r"_\d{1,2}$", "", str(getattr(cmap, "name", cmap))
+        )  # "RdBu_r_10": the same map in flat steps
         vmin, vmax = m.get_clim()
         if vmin is None or vmax is None:
             return None

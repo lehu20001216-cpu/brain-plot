@@ -27,9 +27,16 @@ from ._pipeline import (
 )
 from ._slide_helpers import TOPO, common_sphere, shared_vmax, to_info_order
 from ._slide_helpers import topomap as template
+from ._tokens import MAGNITUDE_CMAP
 
 __all__ = [
     "plot",
+    "row",
+    "table",
+    "timeseries",
+    "uncertainty",
+    "hop_gif",
+    "animate",
     "template",
     "TOPO",
     "common_sphere",
@@ -37,7 +44,7 @@ __all__ = [
     "shared_vmax",
 ]
 
-_TOPO_KINDS = ("auto", "single", "row", "psd", "uncertainty", "template")
+_TOPO_KINDS = ("auto", "single", "row", "table", "psd", "uncertainty", "template")
 
 
 def _plot_uncertainty_direct(
@@ -92,7 +99,7 @@ def _plot_uncertainty_direct(
         ax_mean, ax_unc = axes
         fig = root_figure(ax_mean)
     else:
-        fig = Figure(figsize=(5.4, 2.5), dpi=150, facecolor=active.facecolor, layout="constrained")
+        fig = Figure(figsize=(3.4, 1.6), dpi=300, facecolor=active.facecolor, layout="constrained")
         FigureCanvasAgg(fig)
         ax_mean, ax_unc = fig.subplots(1, 2)
 
@@ -106,7 +113,7 @@ def _plot_uncertainty_direct(
         style=style,
         **kwargs,
     )
-    ax_mean.set_title("Mean", fontproperties=house_font(8.0), color=active.ink, pad=4)
+    ax_mean.set_title("Mean", fontproperties=house_font(active.title_size), color=active.ink, pad=4)
 
     vmax_u = float(np.max(unc_arr)) if float(np.max(unc_arr)) > 0 else 1.0
     plot_topomap(
@@ -114,16 +121,18 @@ def _plot_uncertainty_direct(
         info=info,
         unit=unit or "uV",
         vlim=(0.0, vmax_u),
-        cmap="YlOrRd",
+        cmap=MAGNITUDE_CMAP,
         ax=ax_unc,
         style=style,
     )
-    ax_unc.set_title(f"Uncertainty ({uncertainty_label})", fontproperties=house_font(8.0), color=active.ink, pad=4)
+    ax_unc.set_title(
+        f"Uncertainty ({uncertainty_label})", fontproperties=house_font(active.title_size), color=active.ink, pad=4
+    )
 
     if (own_fig or subfig is not None) and active.name != "legacy":
         if ax_mean.images:
             cb_m = fig.colorbar(ax_mean.images[0], ax=ax_mean, shrink=0.72, fraction=0.06, pad=0.04)
-            style_colorbar(cb_m, vlim=ax_mean.images[0].get_clim(), label=unit or "µV")
+            style_colorbar(cb_m, vlim=ax_mean.images[0].get_clim(), label="µV" if unit in (None, "uV") else unit)
         if ax_unc.images:
             cb_u = fig.colorbar(ax_unc.images[0], ax=ax_unc, shrink=0.72, fraction=0.06, pad=0.04)
             style_colorbar(cb_u, vlim=(0.0, vmax_u), label=uncertainty_label)
@@ -141,6 +150,9 @@ def plot(
     subfig: Any = None,
     cax: Any = None,
     style: Any = None,
+    compose: bool = False,
+    diameter_mm: float | None = None,
+    quantity: str | None = None,
     **kwargs: Any,
 ) -> Display:
     """Plot scalp topographies (single map, time-series row, PSD band map, or uncertainty map).
@@ -210,6 +222,15 @@ def plot(
                     second, (bool, np.bool_)
                 ):
                     kwargs.setdefault("time", float(second))
+
+            method = str(kwargs.pop("method", "adjacent"))
+            if method != "adjacent":
+                from ._render.topo_uncertainty import draw
+
+                kwargs.pop("compose", None)
+                fig, map_axes = draw(data, uncertainty, method=method, **kwargs)
+                disp = Display(fig, map_axes[0], kind="topo_uncertainty")
+                return apply_post_plot_options(disp, post_opts, active=active)
 
             error_mode = str(kwargs.pop("error", "se")).strip().lower()
             if error_mode not in ("se", "sd"):
@@ -435,6 +456,12 @@ def plot(
             v = float(vmax)
             kwargs["vlim"] = (-v, v)
 
+        if resolved == "table":
+            from ._render.presets import plot_topo_table
+
+            disp = plot_topo_table(data, **kwargs)
+            return apply_post_plot_options(disp, post_opts, active=active)
+
         if resolved == "row":
             if "time" in kwargs and kwargs["time"] is not None:
                 raise ValueError("Cannot specify both 'time' and 'times'")
@@ -452,6 +479,115 @@ def plot(
 
         from ._render.topomap import plot_topomap
 
-        ax_single = plot_topomap(data, **kwargs)
-        disp = Display(root_figure(ax_single), ax_single, kind="topomap")
+        ax_single = plot_topomap(data, compose=compose, **kwargs)
+        nat_size = None
+        guides = None
+        if compose:
+            from ._compose import ColorGuide
+            from ._tokens import LAYOUT_TOKENS
+
+            d = float(LAYOUT_TOKENS.topo_row_mm if diameter_mm is None else diameter_mm)
+            nat_size = (d, d)
+            guides = []
+            if getattr(ax_single, "images", None):
+                im = ax_single.images[0]
+                unit_lbl = str(getattr(ax_single, "_brainplot_cbar_unit", "µV"))
+                guides.append(
+                    ColorGuide(cmap=im.get_cmap(), norm=im.norm, unit=unit_lbl, quantity=quantity or unit_lbl)
+                )
+        disp = Display(root_figure(ax_single), ax_single, kind="topomap", natural_size_mm=nat_size, guides=guides)
         return apply_post_plot_options(disp, post_opts, active=active)
+
+
+def row(data: Any, **kwargs: Any) -> Display:
+    """Convenience wrapper for ``bp.topo.plot(data, kind='row', ...)``."""
+    return plot(data, kind="row", **kwargs)
+
+
+def uncertainty(data: Any, info: Any = None, *, method: str = "adjacent", **kwargs: Any) -> Display:
+    """Scalp map with its uncertainty. ``data`` is subjects x channels, or channel means with ``uncertainty=``.
+
+    ``method``: ``'adjacent'`` (mean beside SE; the default for papers), ``'ci'`` (lower limit, mean, upper limit),
+    ``'markers'`` (ring size = SE), ``'range'`` or ``'corners'`` (two-dimensional colour), ``'hop'`` (bootstrap mean maps;
+    :func:`hop_gif` writes the animation).
+    """
+    return plot(data, kind="uncertainty", info=info, method=method, **kwargs)
+
+
+def hop_gif(data: Any, path: Any, info: Any = None, **kwargs: Any) -> Any:
+    """Write an animated hypothetical outcome plot (one bootstrap mean map per frame) and return its path."""
+    from ._render.topo_uncertainty import hop_gif as write
+
+    return write(data, path, info=info, **kwargs)
+
+
+def animate(data: Any, path: Any, **kwargs: Any) -> Any:
+    """Write a GIF of the scalp map moving through time above its waveform and return the path.
+
+    ``data`` is one Evoked (map above butterfly) or ``{name: Evoked}`` (one map per condition above their GFP curves).
+    ``picks`` puts the ERP of those electrodes below instead, with ``band`` and ``windows`` as in ``bp.erp.plot``.
+    ``times`` are in seconds, every 20 ms by default; ``average`` is the window around each time.
+    """
+    from ._render.topo_animate import animate as write
+
+    return write(data, path, **kwargs)
+
+
+def table(
+    data: Any,
+    components: Any,
+    *,
+    info: Any = None,
+    cond_labels: Any = None,
+    differences: Any = None,
+    topo_scale: str = "global",
+    cmap: str | None = None,
+    figsize: tuple[float, float] | None = None,
+    style: Any = None,
+    **kwargs: Any,
+) -> Display:
+    """Plot a condition × component topomap table with shared colorbars."""
+    from ._render.presets import plot_topo_table
+
+    return plot_topo_table(
+        data,
+        components,
+        info=info,
+        cond_labels=cond_labels,
+        differences=differences,
+        topo_scale=topo_scale,
+        cmap=cmap,
+        figsize=figsize,
+        style=style,
+        **kwargs,
+    )
+
+
+def timeseries(
+    data: Any,
+    times: Any,
+    *,
+    info: Any = None,
+    labels: Any = None,
+    average: float | None = None,
+    vlim: tuple[float, float] | None = None,
+    cmap: str | None = None,
+    figsize: tuple[float, float] | None = None,
+    style: Any = None,
+    **kwargs: Any,
+) -> Display:
+    """Plot a topomap time-series row with one shared rounded colorbar via mosaic."""
+    from ._render.presets import plot_topo_timeseries
+
+    return plot_topo_timeseries(
+        data,
+        times,
+        info=info,
+        labels=labels,
+        average=average,
+        vlim=vlim,
+        cmap=cmap,
+        figsize=figsize,
+        style=style,
+        **kwargs,
+    )

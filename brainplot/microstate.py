@@ -25,7 +25,7 @@ from ._pipeline import (
     root_figure,
     scoped_style,
 )
-from ._slide_helpers import STATE_COLOURS, segment, state_colour
+from ._slide_helpers import STATE_COLOURS, match_state_colours, segment, state_colour
 from .compute import (
     align_templates,
     backfit_microstates as backfit,
@@ -37,6 +37,11 @@ __all__ = [
     "plot",
     "gfp",
     "butterfly",
+    "templates",
+    "states",
+    "compare_grid",
+    "subject_ribbons",
+    "match_state_colours",
     "segment",
     "state_colour",
     "STATE_COLOURS",
@@ -45,7 +50,18 @@ __all__ = [
     "compare_approaches",
 ]
 
-_MICROSTATE_KINDS = ("gfp", "butterfly", "sequence", "occupancy", "transitions", "ribbon")
+_MICROSTATE_KINDS = (
+    "gfp",
+    "butterfly",
+    "sequence",
+    "occupancy",
+    "transitions",
+    "ribbon",
+    "raster",
+    "share",
+    "templates",
+    "states",
+)
 
 
 def plot(
@@ -55,6 +71,7 @@ def plot(
     ax: Any = None,
     subfig: Any = None,
     style: Any = None,
+    compose: bool = False,
     **kwargs: Any,
 ) -> Display:
     """Plot microstate GFP, butterfly traces, or state sequences.
@@ -63,7 +80,9 @@ def plot(
     ----------
     data : mne.Evoked | mne.BaseEpochs | np.ndarray | Sequence[str]
         MNE object, multichannel array, or 1-D state label sequence.
-    kind : {'gfp', 'butterfly', 'sequence', 'occupancy', 'transitions', 'ribbon'}, default 'gfp'
+    kind : {'gfp', 'butterfly', 'sequence', 'occupancy', 'transitions', 'ribbon', 'raster', 'share'}, default 'gfp'
+        ``'raster'`` (one row per subject) and ``'share'`` (percent of subjects per state) take
+        an ``(n_subjects, n_times)`` label array.
         Plot type within the microstate domain.
     ax, subfig : matplotlib Axes / SubFigure, optional
         Optional target containers for composition inside ``bp.mosaic``.
@@ -90,14 +109,34 @@ def plot(
     style_ov = extract_style_overrides(kwargs)
 
     with scoped_style(style_ov) as active:
-        prepare_axes_and_cax(kwargs, with_cax=False)
+        if kind not in ("templates", "states"):
+            prepare_axes_and_cax(kwargs, with_cax=False)
+
+        if kind in ("raster", "share"):
+            from ._render import summary
+
+            draw = summary.plot_state_raster if kind == "raster" else summary.plot_state_share
+            own_fig = kwargs.get("ax") is None
+            ax_out = draw(data, **kwargs)
+            if own_fig:  # beside templates the coloured frames are the key; alone the panel needs its own
+                summary.state_key(ax_out, data, kwargs.get("state_order"), kwargs.get("state_colors"), active)
+            disp = Display(root_figure(ax_out), ax_out, kind="microstate")
+            return apply_post_plot_options(disp, post_opts, active=active)
 
         if kind in ("sequence", "occupancy", "transitions", "ribbon"):
             from ._render.modalities import plot_sequence
 
             seq_kind = "ribbon" if kind == "sequence" else kind
-            ax_seq = plot_sequence(data, kind=seq_kind, **kwargs)
-            disp = Display(root_figure(ax_seq), ax_seq, kind="sequence")
+            ax_seq = plot_sequence(data, kind=seq_kind, compose=compose, **kwargs)
+            nat_size = None
+            if compose and seq_kind == "ribbon":
+                import numpy as _np
+                from ._tokens import LAYOUT_TOKENS
+
+                raw_arr = _np.asarray(data, dtype=object)
+                n_rows = raw_arr.shape[0] if raw_arr.ndim == 2 else 1
+                nat_size = (LAYOUT_TOKENS.ts_panel_w_mm, LAYOUT_TOKENS.ms_ribbon_h_mm * n_rows)
+            disp = Display(root_figure(ax_seq), ax_seq, kind="sequence", natural_size_mm=nat_size)
             return apply_post_plot_options(disp, post_opts, active=active)
 
         if kind == "gfp":
@@ -105,7 +144,7 @@ def plot(
 
             from ._render.microstate import plot_gfp
 
-            templates = kwargs.pop("templates", None)
+            gfp_templates = kwargs.pop("templates", None)
             n_states = kwargs.pop("n_states", None)
             average_ref = bool(kwargs.pop("average_ref", False))
             force_ref = bool(kwargs.pop("force_ref", False))
@@ -123,8 +162,8 @@ def plot(
                 plot_data = data
 
             bf_res = None
-            if templates is not None or n_states is not None:
-                if templates is None:
+            if gfp_templates is not None or n_states is not None:
+                if gfp_templates is None:
                     raise ValueError(
                         "brainplot does not fit microstate templates from scratch; "
                         "pass pre-fitted templates= from Cartool, EEGLAB, or MNE/Pycrostates."
@@ -145,7 +184,7 @@ def plot(
                         sf = 160.0
                 bf_res = backfit(
                     eeg_arr,
-                    templates,
+                    gfp_templates,
                     sfreq=sf,
                     min_ms=min_ms,
                     polarity_sensitive=polarity_sensitive,
@@ -161,13 +200,26 @@ def plot(
                 )
                 kwargs["labels"] = labels_arr
 
-            ax_gfp = plot_gfp(plot_data, **kwargs)
+            ax_gfp = plot_gfp(plot_data, compose=compose, **kwargs)
             if bf_res is not None:
                 ax_gfp._brainplot_backfit = bf_res
             rfig = root_figure(ax_gfp)
             if prov_steps:
                 rfig._brainplot_provenance = {"steps": prov_steps}
-            disp = Display(rfig, ax_gfp, kind="microstate")
+            nat_size = None
+            if compose:
+                from ._tokens import LAYOUT_TOKENS
+
+                nat_size = (LAYOUT_TOKENS.ts_panel_w_mm, LAYOUT_TOKENS.ts_panel_h_mm)
+            disp = Display(rfig, ax_gfp, kind="microstate", natural_size_mm=nat_size)
+            return apply_post_plot_options(disp, post_opts, active=active)
+
+        if kind == "templates":
+            disp = templates(data, compose=compose, **kwargs)
+            return apply_post_plot_options(disp, post_opts, active=active)
+
+        if kind == "states":
+            disp = states(data, **kwargs)
             return apply_post_plot_options(disp, post_opts, active=active)
 
         # kind == "butterfly"
@@ -186,3 +238,207 @@ def gfp(data: Any, **kwargs: Any) -> Display:
 def butterfly(data: Any, **kwargs: Any) -> Display:
     """Convenience wrapper for ``bp.microstate.plot(data, kind='butterfly', ...)``."""
     return plot(data, kind="butterfly", **kwargs)
+
+
+def templates(
+    centers: Any,
+    info: Any = None,
+    *,
+    labels: Any = None,
+    colors: Any = None,
+    sub_labels: Any = None,
+    vlim: tuple[float, float] | None = None,
+    cmap: str | None = None,
+    axes: Any = None,
+    subfig: Any = None,
+    figsize: tuple[float, float] | None = None,
+    frame_lw: float = 0.9,
+    compose: bool = False,
+    style: Any = None,
+    **kwargs: Any,
+) -> Display:
+    """Plot a row of microstate template topomaps with colored rounded frames and ``S`` labels.
+
+    Parameters
+    ----------
+    centers : array-like, shape (K, n_channels)
+        Pre-fitted microstate template maps ordered as ``info['ch_names']``.
+    info : mne.Info
+        Sensor metadata with head-frame montage positions.
+    labels : sequence of str | None, optional
+        State names shown above each frame; defaults to ``S1..SK``.
+    colors : sequence of str | None, optional
+        Border and label color per state; defaults to house ``STATE_COLOURS``.
+    sub_labels : sequence of str | None, optional
+        Optional short text lines drawn below each framed template map.
+    vlim : tuple of float | None, optional
+        Symmetric color limit ``(-vmax, vmax)``; auto-computed over all maps when None.
+    cmap : str | None, optional
+        Diverging colormap; defaults to the active style cmap (``RdBu_r``).
+    axes : sequence of Axes | None, optional
+        Optional row of K Matplotlib Axes.
+    subfig : matplotlib.figure.SubFigure | None, optional
+        Optional target SubFigure slot inside ``bp.mosaic``.
+    figsize : tuple of float | None, optional
+        Figure size in inches when creating a standalone figure (defaults to 180 × 40 mm).
+    frame_lw : float, default 0.9
+        Rounded border line width in points.
+    style : str | Style | None, optional
+        Optional style preset override.
+
+    Returns
+    -------
+    Display
+        :class:`brainplot.Display` handle wrapping the template row figure.
+    """
+    import numpy as np
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure, SubFigure
+
+    from ._house import MM
+    from ._slide_helpers import common_sphere, shared_vmax, topomap as slide_topomap
+    from ._style import resolve_style
+
+    if info is None:
+        raise ValueError("bp.microstate.templates() requires info= (mne.Info).")
+    mat = np.asarray(centers, dtype=float)
+    if mat.ndim == 1:
+        mat = mat[np.newaxis, :]
+    if mat.ndim != 2 or mat.shape[1] != len(info["ch_names"]):
+        raise ValueError(
+            f"centers must have shape (K, n_channels) matching info ({len(info['ch_names'])}); got {mat.shape}."
+        )
+    k = mat.shape[0]
+    active = resolve_style(style)
+    is_legacy = active.name == "legacy"
+    use_cmap = cmap if cmap is not None else active.cmap
+    use_labels = list(labels) if labels is not None else [f"S{i + 1}" for i in range(k)]
+    if len(use_labels) != k:
+        raise ValueError(f"labels length ({len(use_labels)}) must match number of templates ({k}).")
+    use_colors = list(colors) if colors is not None else [STATE_COLOURS[i % len(STATE_COLOURS)] for i in range(k)]
+    if len(use_colors) != k:
+        raise ValueError(f"colors length ({len(use_colors)}) must match number of templates ({k}).")
+    use_subs = list(sub_labels) if sub_labels is not None else [""] * k
+    if len(use_subs) != k:
+        raise ValueError(f"sub_labels length ({len(use_subs)}) must match number of templates ({k}).")
+
+    sphere = common_sphere(info)
+    if vlim is not None:
+        vmax = float(max(abs(vlim[0]), abs(vlim[1])))
+    else:
+        vmax = max(float(np.max(np.abs(mat))), float(shared_vmax(mat, info, sphere)), 1e-6)
+
+    if axes is not None and subfig is not None:
+        raise ValueError("Cannot specify both 'axes' and 'subfig'.")
+
+    if subfig is not None:
+        if not isinstance(subfig, SubFigure):
+            raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
+        fig = root_figure(subfig)
+        row_axes = list(subfig.subplots(1, k, squeeze=False)[0])
+        subfig._brainplot_map_axes = row_axes
+    elif axes is not None:
+        row_axes = list(axes)
+        if len(row_axes) != k:
+            raise ValueError(f"axes length ({len(row_axes)}) must match number of templates ({k}).")
+        fig = root_figure(row_axes[0])
+    else:
+        from ._tokens import LAYOUT_TOKENS, snap_width_mm
+
+        has_sub = any(bool(s) for s in use_subs)
+        topo_s = LAYOUT_TOKENS.topo_row_mm
+        gap_mm = 2.5
+        side_mm = 4.0
+        w_mm = snap_width_mm(k * topo_s + max(0, k - 1) * gap_mm + 2 * side_mm)
+        h_mm = 38.0 if has_sub else 34.0
+        if figsize is None:
+            figsize = (w_mm * MM, h_mm * MM)
+        else:
+            w_mm, h_mm = figsize[0] / MM, figsize[1] / MM
+        fig = Figure(figsize=figsize, dpi=300, facecolor=active.facecolor)
+        FigureCanvasAgg(fig)
+        top_mm = 6.5
+        bot_mm = 7.5 if has_sub else 3.0
+        s_mm = min(LAYOUT_TOKENS.topo_row_max_mm, (w_mm - 2 * side_mm - (k - 1) * gap_mm) / k, h_mm - top_mm - bot_mm)
+        x_start = 0.5 * (w_mm - (k * s_mm + (k - 1) * gap_mm))
+        y_mm = bot_mm + 0.5 * (h_mm - top_mm - bot_mm - s_mm)
+        row_axes = [
+            fig.add_axes([(x_start + i * (s_mm + gap_mm)) / w_mm, y_mm / h_mm, s_mm / w_mm, s_mm / h_mm])
+            for i in range(k)
+        ]
+
+    for i, ax_i in enumerate(row_axes):
+        slide_topomap(
+            ax_i,
+            mat[i],
+            info,
+            sphere,
+            vmax,
+            use_colors[i],
+            label=use_labels[i],
+            sub=use_subs[i],
+            cmap=use_cmap,
+            label_pt=active.title_size,
+            sub_pt=active.tick_size,
+            frame_lw=frame_lw,
+            legacy=is_legacy,
+        )
+    nat_size = None
+    if compose:
+        from ._tokens import LAYOUT_TOKENS
+
+        d_t = LAYOUT_TOKENS.ms_template_mm
+        nat_size = (k * d_t + max(0, k - 1) * 3.5, d_t)
+    return Display(fig, row_axes, kind="microstate_templates", natural_size_mm=nat_size)
+
+
+def states(
+    data: Any,
+    centers: Any = None,
+    *,
+    info: Any = None,
+    cond_labels: Any = None,
+    grid: Any = None,
+    window_ms: tuple[float, float] = (0.0, 800.0),
+    min_segment_ms: float = 30.0,
+    polarity: str = "sensitive",
+    blocks: tuple[str, ...] = ("topo", "butterfly", "ribbon"),
+    state_labels: Any = None,
+    colors: Any = None,
+    figsize: tuple[float, float] | None = None,
+    style: Any = None,
+    **kwargs: Any,
+) -> Display:
+    """Render the composite microstate figure (templates + butterfly/GFP + ribbon)."""
+    from ._render.presets import plot_microstate_states
+
+    return plot_microstate_states(
+        data,
+        centers,
+        info=info,
+        cond_labels=cond_labels,
+        grid=grid,
+        window_ms=window_ms,
+        min_segment_ms=min_segment_ms,
+        polarity=polarity,
+        blocks=blocks,
+        state_labels=state_labels,
+        colors=colors,
+        figsize=figsize,
+        style=style,
+        **kwargs,
+    )
+
+
+def compare_grid(evoked: Any, templates_by_method: Any, **kwargs: Any) -> Display:
+    """Plot multi-method / multi-K template row + state-colored GFP grid via mosaic."""
+    from ._render.presets import plot_microstate_compare_grid
+
+    return plot_microstate_compare_grid(evoked, templates_by_method, **kwargs)
+
+
+def subject_ribbons(subject_evokeds: Any, centers: Any, **kwargs: Any) -> Display:
+    """Plot template maps row + per-subject segmentation ribbons via mosaic."""
+    from ._render.presets import plot_microstate_subject_ribbons
+
+    return plot_microstate_subject_ribbons(subject_evokeds, centers, **kwargs)

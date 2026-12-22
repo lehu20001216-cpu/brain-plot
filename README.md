@@ -1,21 +1,29 @@
 # brain-plot
 
-> **v5.0.0 Single-Track Python Core:** Converged onto a clean in-process Python API (`bp.plot`, `bp.erp.joint`, `bp.mosaic`, `bp.load`, `bp.inspect`, `bp.theme`, `bp.ppt_context`) with zero import-time side effects, native MNE formats (`.vhdr`/`.edf`/`.bdf`/`.stc`/`*-psd.h5`), zero-dependency BIDS-EEG ingestion, and a 4-command inspection CLI (`version`, `check-env`, `list-types`, `inspect`). Pass `style="legacy"` (or `bp.house_context("legacy")`) to reproduce the v3.1.0 appearance.
+> **v5.0.0 Single-Track Python Core:** Converged onto a clean in-process Python API (`bp.plot`, `bp.erp.joint`, `bp.mosaic`, `bp.load`, `bp.inspect`, `bp.theme`, `bp.ppt_context`) with zero import-time side effects, native MNE formats (`.vhdr`/`.edf`/`.bdf`/`.stc`/`*-psd.h5`), zero-dependency BIDS-EEG ingestion, and a 4-command inspection CLI (`version`, `check-env`, `list-types`, `inspect`). `style="legacy"` keeps the older ERP look with axes crossing at zero.
 
 Paper-ready **ERP** (including joint butterfly + peak topomaps via `bp.erp.joint`), **EEG microstate**, **time-frequency**, **cluster-permutation result**, and **source** figures
 from BIDS-EEG, MNE, Cartool, FieldTrip, EEGLAB, BESA, and tidy/wide tables — in one clean `brainplot` Python library, inspection CLI, and optional Agent Skill.
 
 [中文说明](README.zh-CN.md) · [EEG plotting guide](docs/README.md) · [PDF manual](docs/brain-plot-eeg-guide.pdf)
 
-| ERP waveforms + topographies (`bp.erp` + `bp.topo`) | Microstate templates + GFP segmentation (`bp.microstate`) |
+![Four ERP components: conditions with 95 % intervals, and the difference on the head](docs/images/example-erp.png)
+
+![Microstate templates, butterfly plot and segmentation for two conditions](docs/images/example-microstate.png)
+
+![Time-frequency power, decoding over time and temporal generalization](docs/images/example-decoding.png)
+
+| ERP and scalp maps over time (`bp.topo.animate`) |
+|---|
+| ![Animation](docs/images/example-animation.gif) |
+
+**Copy the look of a published figure.** `bp.look.read("figure.png")` measures its layout, colours, frame and map positions; `look.mosaic({...})` draws your data in them.
+
+| A figure from a paper | The same look, other data |
 |---|---|
-| ![ERP](docs/images/example-erp.png) | ![microstate](docs/images/example-microstate.png) |
+| ![Original](docs/images/look-original.png) | ![Redrawn](docs/images/example-look.png) |
 
-![Microstate templates + 64-channel butterfly + segmentation ribbon](docs/images/example-microstate-butterfly.png)
-
-![Resting Alpha PSD, Motor Imagery ERD, and Temporal Generalization Decoding](docs/images/example-tfr-decoding.png)
-
-*All showcase figures are rendered from real open-source 64-channel human EEG data from the [PhysioNet EEG Motor Movement/Imagery Dataset (EEGBCI v1.0.0)](https://physionet.org/content/eegmmidb/1.0.0/) (Schalk et al., 2004; ODC-By 1.0 license) via the compact offline fixture `examples/data/eegbci_real_fixture.npz` (`python examples/build_readme_figures.py`).*
+*Every figure is drawn from [ERP CORE](https://doi.org/10.1016/j.neuroimage.2020.117465) (Kappenman et al., 2021; 40 participants; CC BY 4.0) with `python examples/build_readme_figures.py`. The original on the left is Fig. 1 of [doi 10.1038/s42003-022-03091-8](https://www.nature.com/articles/s42003-022-03091-8) (CC BY 4.0).*
 
 ---
 
@@ -119,7 +127,21 @@ bp.erp.joint(evoked, times=[0.12, 0.30, 0.45]).save("erp_joint.png", dpi=600, va
 
 Explicit domain namespaces with `kind=` consolidation are also available: `bp.erp.plot` (plus `bp.erp.joint`, `bp.erp.waveform`, `bp.erp.image`, `bp.erp.topo_grid`), `bp.topo.plot`, `bp.tfr.plot`, `bp.microstate.plot`, `bp.decoding.plot`, `bp.stats.plot`, `bp.source.plot`, `bp.behavior.plot`, and multi-panel composition via `bp.mosaic(...)`.
 
-### 2. Local non-global styling: House vs. Fidelity & PPT contexts
+### 2. Copy the look of a published figure: `bp.look`
+
+```python
+look = bp.look.read("paper_fig1.png", width_mm=180)   # measures colours, colour bar, frame, strokes and layout
+print(look.describe())                                # check against the picture first
+look = look.change(font="Arial", font_size=7)         # correct what pixels cannot tell
+look.mosaic({"a": draw_waves, "b": draw_maps}).save("figure.png")   # same layout, your data
+
+with look.apply():                                    # works for a single figure too
+    bp.erp.plot(evokeds, picks=["Pz"])
+```
+
+Only the style is taken over, never the data in the picture. Details: `brain-plot/references/customize.md`.
+
+### 3. Local non-global styling: House vs. Fidelity & PPT contexts
 
 All style overrides use thread-safe `ContextVar` + `matplotlib.rc_context` — global `mpl.rcParams` is never permanently mutated:
 
@@ -143,7 +165,7 @@ with bp.house_context(mode="fidelity", facecolor="#FAFAFA", spines=("bottom", "l
 with bp.ppt_context(dark=True):
     disp_slide = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
 
-# Exact v3.1.0 appearance via style="legacy" (Style.legacy == True)
+# The older look, axes crossing at zero (Style.legacy == True)
 with bp.house_context("legacy") as legacy_style:
     assert legacy_style.legacy
     disp_v3 = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")

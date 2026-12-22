@@ -2,6 +2,28 @@
 
 Read after `SKILL.md` when the user supplies a reference figure (PNG, PDF, PPTX slide, or published figure) and asks to replicate its look or adapt its layout to their own data.
 
+## Copying a published figure: `bp.look`
+
+`bp.look.read` measures the picture, so nobody has to pick colours by hand:
+
+```python
+look = bp.look.read("paper_fig1.png", width_mm=180)   # printed width; use the publisher's full-size image
+print(look.describe())                                # curve colours, colour bar, frame, strokes, map details, panels
+look = look.change(font="Arial", font_size=7)         # correct what pixels cannot tell
+look.save("paper.json")                               # and later: bp.look.load("paper.json")
+
+with look.apply():                                    # any single brainplot figure in this look
+    bp.erp.plot(evokeds, picks=["Pz"])
+
+look.mosaic({"a": draw_waves, "b": draw_maps, "c": draw_bars}).save("figure.png")   # the same panel layout
+```
+
+1. **Measured**: colours of curves and fills, colour bar (smooth or stepped), background, which axes lines are drawn, grid, line widths, contour lines and electrodes on scalp maps, panel boxes, and the places of scalp maps inside a plot (`look.inset_axes(ax, "a")` returns axes there and keeps the curves clear of them).
+2. **Not measured**: the typeface, and what a panel shows. Look at the picture, choose the plotting function for each panel, and set the font by name.
+3. **Check** `look.describe()` against the picture before drawing. Wrong boxes: pass `panels=[(left, top, width, height), ...]` in pixels. A single part of a figure: `crop=(left, top, right, bottom)`.
+4. **Compare** the result with the original side by side: size of maps relative to waveforms, legend position, panel letters.
+5. Take over the style only. Never reuse the data, the text or the picture itself, and cite the paper if the design is recognisably its own.
+
 ## Dual Modes
 
 Always confirm which mode the user wants in Round 1 (default: **House-Style Mode** unless the user explicitly asks to match the reference's colors, typography, or slide aesthetic):

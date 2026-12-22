@@ -156,7 +156,7 @@ def plot_mvpa_timecourse(
         f"Decoding ({metric})" if metric else "Decoding", fontproperties=house_font(legacy=is_legacy), labelpad=2
     )
     if effective_labels is not None:
-        ax.legend(frameon=False, fontsize=5.5, loc="upper right")
+        ax.legend(frameon=False, fontsize=active.legend_size, loc="upper right")
     return ax
 
 
@@ -250,8 +250,8 @@ def plot_mvpa_generalization(
         scale = 1000.0 if time_unit == "ms" else 1.0
         ax.set_yticklabels([f"{v * scale:g}" for v in in_range])
     unit_suffix = "ms" if time_unit == "ms" else "s"
-    ax.set_xlabel(f"Test time ({unit_suffix})", fontproperties=house_font(6, legacy=is_legacy), labelpad=2)
-    ax.set_ylabel(f"Train time ({unit_suffix})", fontproperties=house_font(6, legacy=is_legacy), labelpad=2)
+    ax.set_xlabel(f"Test time ({unit_suffix})", fontproperties=house_font(legacy=is_legacy), labelpad=2)
+    ax.set_ylabel(f"Train time ({unit_suffix})", fontproperties=house_font(legacy=is_legacy), labelpad=2)
 
     if cax is not None:
         bar = ax.figure.colorbar(artist, cax=cax)

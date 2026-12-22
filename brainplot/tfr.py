@@ -26,9 +26,9 @@ from ._pipeline import (
     scoped_style,
 )
 
-__all__ = ["plot", "power", "itc", "psd", "joint", "topo_grid"]
+__all__ = ["plot", "power", "itc", "psd", "joint", "topo_grid", "erp_tfr"]
 
-_TFR_KINDS = ("power", "itc", "psd", "psd_topomap", "cluster", "joint", "topo_grid")
+_TFR_KINDS = ("power", "itc", "psd", "psd_topomap", "cluster", "joint", "topo_grid", "aperiodic")
 
 
 def _plot_psd_direct(data: Any, psd_values: Any = None, **kwargs: Any) -> Any:
@@ -75,7 +75,7 @@ def plot(
     values : array-like | mne.Info | None, optional
         Optional second positional argument (PSD values when ``data`` is ``freqs``,
         or ``mne.Info`` for ``kind='psd_topomap'``).
-    kind : {'power', 'itc', 'psd', 'psd_topomap', 'cluster', 'joint', 'topo_grid'}, default 'power'
+    kind : {'power', 'itc', 'psd', 'psd_topomap', 'cluster', 'joint', 'topo_grid', 'aperiodic'}, default 'power'
         Plot type within the spectral/time-frequency domain. ``'psd_topomap'``
         delegates cleanly to :func:`brainplot.topo.plot`; ``'cluster'`` delegates
         cleanly to :func:`brainplot.stats.plot`.
@@ -112,6 +112,7 @@ def plot(
 
         return stats.plot(data, kind="cluster", **kwargs)
 
+    kwargs.pop("compose", None)  # with ax= no colorbar is drawn anyway; accepted so every panel is called alike
     post_opts = collect_post_plot_options(kwargs)
     style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}))
 
@@ -121,6 +122,13 @@ def plot(
             ax_psd = _plot_psd_direct(data, values, **kwargs)
             disp = Display(root_figure(ax_psd), ax_psd, kind="psd")
             return apply_post_plot_options(disp, post_opts, active=active)
+
+        if kind == "aperiodic":
+            from ._render.group_panels import plot_aperiodic
+
+            prepare_axes_and_cax(kwargs, with_cax=False)
+            ax_ap = plot_aperiodic(data, values, **kwargs)
+            return apply_post_plot_options(Display(root_figure(ax_ap), ax_ap, kind="psd"), post_opts, active=active)
 
         from .compute import apply_tfr_baseline
 
@@ -223,7 +231,10 @@ def plot(
         rfig = root_figure(ax_tfr)
         if prov_steps:
             rfig._brainplot_provenance = {"steps": prov_steps}
-        disp = Display(rfig, ax_tfr, kind="tfr")
+        from ._compose import mappable_guides
+
+        unit_lbl = "ITC" if kwargs.get("measure") == "itc" else str(kwargs.get("unit") or "Power")
+        disp = Display(rfig, ax_tfr, kind="tfr", guides=mappable_guides(ax_tfr.collections, unit_lbl))
         return apply_post_plot_options(disp, post_opts, active=active)
 
 
@@ -250,3 +261,10 @@ def joint(data: Any, **kwargs: Any) -> Display:
 def topo_grid(data: Any, **kwargs: Any) -> Display:
     """Convenience wrapper for ``bp.tfr.plot(data, kind='topo_grid', ...)``."""
     return plot(data, kind="topo_grid", **kwargs)
+
+
+def erp_tfr(evoked: Any, tfr: Any, **kwargs: Any) -> Display:
+    """Plot stacked ERP waveform + TFR power spectrogram sharing time axis via mosaic."""
+    from ._render.presets import plot_erp_tfr
+
+    return plot_erp_tfr(evoked, tfr, **kwargs)

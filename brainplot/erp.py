@@ -27,7 +27,7 @@ from ._pipeline import (
     scoped_style,
 )
 
-__all__ = ["plot", "waveform", "image", "topo_grid", "joint"]
+__all__ = ["plot", "waveform", "image", "topo_grid", "joint", "combo", "rt_image"]
 
 _ERP_KINDS = ("waveform", "image", "topo_grid", "joint", "combo")
 
@@ -43,6 +43,7 @@ def plot(
     subfig: Any = None,
     cax: Any = None,
     style: Any = None,
+    compose: bool = False,
     **kwargs: Any,
 ) -> Display:
     """Plot ERP waveforms, single-trial ERP images, scalp topo grids, or joint butterfly + topomaps.
@@ -95,6 +96,22 @@ def plot(
     if style is not None:
         kwargs["style"] = style
 
+    if kind == "combo":
+        is_combo_mapping = isinstance(data, Mapping) and (
+            "map_placement" in kwargs
+            or "window" in kwargs
+            or "windows" in kwargs
+            or (bool(data) and isinstance(next(iter(data.values())), Mapping))
+        )
+        if is_combo_mapping:
+            post_opts = collect_post_plot_options(kwargs)
+            style_ov = extract_style_overrides(kwargs, keep=frozenset({"polarity", "cmap"}))
+            with scoped_style(style_ov) as active:
+                from ._render.presets import plot_erp_combo
+
+                disp = plot_erp_combo(data, **kwargs)
+                return apply_post_plot_options(disp, post_opts, active=active)
+
     if kind in ("joint", "combo"):
         post_opts = collect_post_plot_options(kwargs)
         joint_title = post_opts.pop("title", None)
@@ -142,7 +159,12 @@ def plot(
                     im = ax_out.images[0]
                     bar = root_figure(ax_out).colorbar(im, cax=external_cax)
                     style_colorbar(bar, vlim=im.get_clim(), label="µV")
-                disp = Display(root_figure(ax_out), ax_out, kind="erp_image")
+                from ._compose import mappable_guides
+
+                unit_lbl = "a.u." if kwargs.get("unit") in ("a.u.", "au") else "µV"
+                disp = Display(
+                    root_figure(ax_out), ax_out, kind="erp_image", guides=mappable_guides(ax_out.images, unit_lbl)
+                )
                 return apply_post_plot_options(disp, post_opts, active=active)
 
             # Standalone or subfig without explicit ax=
@@ -153,9 +175,11 @@ def plot(
 
             own_fig = subfig_arg is None
             if own_fig:
-                w_mm = 92.0
-                h_mm = 78.0 if bottom_erp else 56.0
-                fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=150, facecolor=active.facecolor)
+                from ._tokens import LAYOUT_TOKENS
+
+                w_mm = LAYOUT_TOKENS.single_panel_fig_w_mm
+                h_mm = 84.0 if bottom_erp else 58.0
+                fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=300, facecolor=active.facecolor)
                 FigureCanvasAgg(fig)
                 container = fig
                 rfig = fig
@@ -175,11 +199,20 @@ def plot(
                     gs = container.add_gridspec(
                         2,
                         2,
-                        height_ratios=[2.35, 1.0],
+                        height_ratios=[1.5, 1.0],
                         width_ratios=[1.0, 0.048],
-                        hspace=0.10,
-                        wspace=0.05,
-                        **({"left": 0.14, "right": 0.87, "top": 0.90, "bottom": 0.13} if own_fig else {}),
+                        hspace=0.14,
+                        wspace=0.06,
+                        **(
+                            {
+                                "left": 0.14,
+                                "right": 0.87,
+                                "top": 0.91 if post_opts.get("title") else 0.97,
+                                "bottom": 0.115,
+                            }
+                            if own_fig
+                            else {}
+                        ),
                     )
                     ax_img = container.add_subplot(gs[0, 0])
                     ax_erp = container.add_subplot(gs[1, 0], sharex=ax_img)
@@ -188,9 +221,18 @@ def plot(
                     gs = container.add_gridspec(
                         2,
                         1,
-                        height_ratios=[2.35, 1.0],
-                        hspace=0.10,
-                        **({"left": 0.14, "right": 0.94, "top": 0.90, "bottom": 0.13} if own_fig else {}),
+                        height_ratios=[1.5, 1.0],
+                        hspace=0.14,
+                        **(
+                            {
+                                "left": 0.14,
+                                "right": 0.94,
+                                "top": 0.91 if post_opts.get("title") else 0.97,
+                                "bottom": 0.115,
+                            }
+                            if own_fig
+                            else {}
+                        ),
                     )
                     ax_img = container.add_subplot(gs[0, 0])
                     ax_erp = container.add_subplot(gs[1, 0], sharex=ax_img)
@@ -438,7 +480,9 @@ def plot(
                 plot_data = means
 
         prepare_axes_and_cax(kwargs, with_cax=False)
-        ax_wf = plot_erp_waveform(plot_data, **kwargs)
+        if post_opts.get("ylim") is not None:
+            kwargs["ylim"] = post_opts["ylim"]  # ticks must follow the requested range, not this panel's data
+        ax_wf = plot_erp_waveform(plot_data, compose=compose, **kwargs)
         if stat_result is not None and stat_times is not None:
             sig_mask = np.asarray(stat_result["sig_mask"], dtype=bool)
             if sig_mask.any():
@@ -460,7 +504,16 @@ def plot(
         rfig = root_figure(ax_wf)
         if prov_steps_wf:
             rfig._brainplot_provenance = {"steps": prov_steps_wf}
-        disp = Display(rfig, ax_wf, kind="erp")
+        nat_size = None
+        guides = None
+        if compose:
+            from ._compose import extract_legend_guide
+            from ._tokens import LAYOUT_TOKENS
+
+            nat_size = (LAYOUT_TOKENS.ts_panel_w_mm, LAYOUT_TOKENS.ts_panel_h_mm)
+            lg = extract_legend_guide(ax_wf)
+            guides = [lg] if lg is not None else []
+        disp = Display(rfig, ax_wf, kind="erp", natural_size_mm=nat_size, guides=guides)
         return apply_post_plot_options(disp, post_opts, active=active)
 
 
@@ -513,3 +566,83 @@ def joint(
         :class:`brainplot.Display` handle wrapping the joint ERP figure.
     """
     return plot(data, kind="joint", times=times, picks=picks, n_peaks=n_peaks, show_gfp=show_gfp, **kwargs)
+
+
+def combo(
+    data: Any,
+    *,
+    picks: Sequence[str] | str | None = None,
+    window: tuple[float, float] | None = None,
+    windows: Sequence[tuple[Any, ...]] | None = None,
+    component: str | None = None,
+    map_placement: str = "side",
+    overlay: str | None = None,
+    cond_labels: Mapping[str, str] | None = None,
+    group_labels: Mapping[str, str] | None = None,
+    grid: Sequence[Sequence[str]] | None = None,
+    colors: Sequence[str] | None = None,
+    linestyles: Sequence[str] | None = None,
+    xlim: tuple[float, float] | None = None,
+    polarity: str | None = None,
+    cmap: str | None = None,
+    axes_style: str | None = None,
+    figsize: tuple[float, float] | None = None,
+    style: Any = None,
+    **kwargs: Any,
+) -> Display:
+    """Plot an ERP waveform + scalp topomap combo figure (condition × group).
+
+    Parameters
+    ----------
+    data : Mapping
+        ``{group: {cond_key: mne.Evoked}}`` or single-group ``{cond_key: mne.Evoked}``.
+    picks : str | sequence of str | None, optional
+        ROI channel name(s) averaged for the waveform panels.
+    window : tuple of float | None, optional
+        Component window ``(tmin, tmax)`` in seconds (or ms if > 10).
+    windows : sequence of tuple | None, optional
+        Optional ``[(tmin, tmax, name)]`` list; uses the first window for topomaps.
+    component : str | None, optional
+        Component label (e.g. ``'N400'``) placed above the window band / panel.
+    map_placement : {'side', 'inset'}, default 'side'
+        ``'side'`` places topomaps beside each group waveform panel; ``'inset'``
+        places group topomaps inside each condition waveform panel avoiding curves.
+    overlay : {'conditions', 'groups'} | None, optional
+        Which factor is overlaid as curves within each panel.
+    cond_labels, group_labels : Mapping | None, optional
+        Display names for condition keys and group keys.
+    grid : sequence of sequence of str | None, optional
+        Panel key arrangement for ``map_placement='inset'``.
+    axes_style : {'cross', 'box'} | None, optional
+        Axis geometry override (``'cross'`` for legacy cross-axes, ``'box'`` for L-axes).
+    """
+    from ._render.presets import plot_erp_combo
+
+    return plot_erp_combo(
+        data,
+        picks=picks,
+        window=window,
+        windows=windows,
+        component=component,
+        map_placement=map_placement,
+        overlay=overlay,
+        cond_labels=cond_labels,
+        group_labels=group_labels,
+        grid=grid,
+        colors=colors,
+        linestyles=linestyles,
+        xlim=xlim,
+        polarity=polarity,
+        cmap=cmap,
+        axes_style=axes_style,
+        figsize=figsize,
+        style=style,
+        **kwargs,
+    )
+
+
+def rt_image(epochs: Any, **kwargs: Any) -> Display:
+    """Plot RT-sorted single-trial ERP image + grand-average ROI waveform via mosaic."""
+    from ._render.presets import plot_erp_rt_image
+
+    return plot_erp_rt_image(epochs, **kwargs)

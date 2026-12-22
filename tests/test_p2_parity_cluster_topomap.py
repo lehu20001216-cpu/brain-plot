@@ -17,7 +17,7 @@ from brainplot._readers.schema import AnalysisBundle, ElectrodeMontage, Physical
 def _make_eeg_info() -> mne.Info:
     ch_names = ["Fp1", "Fp2", "F3", "Fz", "F4", "C3", "Cz", "C4", "P3", "Pz", "P4", "O1", "O2"]
     info = mne.create_info(ch_names=ch_names, sfreq=100.0, ch_types="eeg")
-    info.set_montage("standard_1020")
+    info.set_montage("colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020")
     return info
 
 
@@ -161,8 +161,8 @@ def test_plot_loaded_forwards_info_and_cluster_pvalues(tmp_path: Path):
     try:
         assert isinstance(disp, bp.Display)
         assert disp.kind == "cluster_topomap"
-        xlabels = [ax.get_xlabel() for ax in disp.fig.axes if ax.get_xlabel()]
-        assert any("p = 0.012" in lbl for lbl in xlabels)
+        shown = [t.get_text() for ax in disp.fig.axes for t in (ax.xaxis.label, *ax.texts)]
+        assert any("p = 0.012" in lbl for lbl in shown)
         out_png = tmp_path / "cluster_topo_bundle.png"
         disp.save(out_png, dpi=150, validate_qa=True)
         assert out_png.is_file()

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from ._house import ERP_WINDOW_V4, STYLE
+from ._house import ERP_WINDOW_V4
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
@@ -114,12 +114,16 @@ class Display:
         kind: str = "figure",
         caption: str | None = None,
         meta: dict[str, Any] | None = None,
+        natural_size_mm: tuple[float, float] | None = None,
+        guides: list[Any] | None = None,
     ) -> None:
         self.fig: Figure = _resolve_root_figure(fig)
         self.axes: Axes | list[Axes] | dict[str, Axes] = axes
         self.kind: str = kind
         self._caption: str | None = caption
         self.meta: dict[str, Any] = dict(meta or {})
+        self.natural_size_mm: tuple[float, float] | None = natural_size_mm
+        self.guides: list[Any] = list(guides) if guides is not None else []
 
     @classmethod
     def _wrap_display(
@@ -213,7 +217,9 @@ class Display:
         target.axvspan(a, b, **span_kw)
         if label:
             from ._render._axes import house_families
+            from ._style import resolve_active_style
 
+            active = resolve_active_style()
             target.text(
                 0.5 * (a + b),
                 0.97,
@@ -221,10 +227,10 @@ class Display:
                 transform=target.get_xaxis_transform(),
                 ha="center",
                 va="top",
-                fontsize=6.0,
+                fontsize=active.tick_size,
                 fontweight="bold",
                 fontfamily=house_families(),
-                color=STYLE.get("text.color", "black"),
+                color=active.ink,
                 zorder=max(float(span_kw.get("zorder", default_zorder)), 3.0) + 1.0,
             )
         return self

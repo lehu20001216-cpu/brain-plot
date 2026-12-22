@@ -25,12 +25,16 @@ from ._pipeline import (
     scoped_style,
 )
 
-__all__ = ["plot", "cluster", "cluster_topomap"]
+__all__ = ["plot", "cluster", "cluster_topomap", "cluster_summary"]
 
 _STATS_KINDS = (
     "paired",
     "scatter",
     "forest",
+    "curve",
+    "timecourse",
+    "null",
+    "heatmap",
     "cluster",
     "cluster_topomap",
     "conn",
@@ -59,7 +63,7 @@ def plot(
     ----------
     data : pandas.DataFrame | Mapping | array-like
         Input statistical table, statistic matrix, or connectivity matrix.
-    kind : {'paired', 'scatter', 'forest', 'cluster', 'conn', 'matrix', 'circle', 'distribution', 'ecdf', 'hist', 'qq'}, default 'paired'
+    kind : {'paired', 'scatter', 'forest', 'curve', 'timecourse', 'null', 'heatmap', 'cluster', 'conn', 'matrix', 'circle', 'distribution', 'ecdf', 'hist', 'qq'}, default 'paired'
         Plot type within the statistics domain.
     ax, subfig, cax : matplotlib Axes / SubFigure, optional
         Optional target containers for composition inside ``bp.mosaic``.
@@ -85,6 +89,7 @@ def plot(
     if style is not None:
         kwargs["style"] = style
 
+    kwargs.pop("compose", None)  # with ax= no colorbar is drawn anyway; accepted so every panel is called alike
     post_opts = collect_post_plot_options(kwargs)
     style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}))
 
@@ -162,9 +167,21 @@ def plot(
             from ._render._axes import style_colorbar
             from ._render.spectral import plot_cluster_raster
 
+            highlight_window = kwargs.pop("highlight_window", None)
+            quantity = kwargs.pop("quantity", None)  # colour-bar name when the cells are not a statistic, e.g. "µV"
             external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
             ax_out = plot_cluster_raster(plot_vals, **kwargs)
-            stat_lbl = str(kwargs.get("statistic", "t"))
+            if highlight_window is not None:
+                ax_out.axvspan(
+                    float(highlight_window[0]),
+                    float(highlight_window[1]),
+                    color="none",
+                    ec=active.ink,
+                    lw=0.6,
+                    ls="--",
+                    zorder=5,
+                )
+            stat_lbl = quantity or str(kwargs.get("statistic", "t"))
             if external_cax is not None and ax_out.images:
                 cb = root_figure(ax_out).colorbar(ax_out.images[0], cax=external_cax)
                 style_colorbar(cb, vlim=ax_out.images[0].get_clim(), label=stat_lbl)
@@ -183,8 +200,32 @@ def plot(
                         }
                     ]
                 }
-            disp = Display(root_figure(ax_out), ax_out, kind="cluster")
+            from ._compose import mappable_guides
+
+            disp = Display(root_figure(ax_out), ax_out, kind="cluster", guides=mappable_guides(ax_out.images, stat_lbl))
             return apply_post_plot_options(disp, post_opts, active=active)
+
+        if kind in ("curve", "heatmap"):
+            from ._compose import mappable_guides
+            from ._compose import mappable_guides
+            from ._render import summary
+            from ._render._axes import style_colorbar
+
+            unit = str(kwargs.pop("quantity", "Effect")) if kind == "heatmap" else ""
+            external_cax, _own = prepare_axes_and_cax(kwargs, with_cax=kind == "heatmap")
+            ax_out = summary.plot_curve(data, **kwargs) if kind == "curve" else summary.plot_heatmap(data, **kwargs)
+            if external_cax is not None:
+                bar = root_figure(ax_out).colorbar(ax_out.images[0], cax=external_cax)
+                style_colorbar(bar, vlim=ax_out.images[0].get_clim(), label=unit)
+            disp = Display(root_figure(ax_out), ax_out, kind="stats", guides=mappable_guides(ax_out.images, unit))
+            return apply_post_plot_options(disp, post_opts, active=active)
+
+        if kind in ("timecourse", "null"):
+            from ._render import group_panels
+
+            prepare_axes_and_cax(kwargs, with_cax=False)
+            ax_out = (group_panels.plot_timecourse if kind == "timecourse" else group_panels.plot_null)(data, **kwargs)
+            return apply_post_plot_options(Display(root_figure(ax_out), ax_out, kind="stats"), post_opts, active=active)
 
         if kind in ("conn", "matrix", "circle"):
             from ._render._axes import style_colorbar
@@ -516,13 +557,9 @@ def _plot_cluster_topomap_impl(
         use_vlim = (float(vlim[0]), float(vlim[1]))
 
     use_cmap = ("magma" if stat_unit == "F" else active.cmap) if cmap is None else cmap
-    use_mask_params = {
-        "marker": "o",
-        "markerfacecolor": "#FFFFFF",
-        "markeredgecolor": "#111111",
-        "markeredgewidth": 0.9,
-        "markersize": 4.5,
-    }
+    from ._render.topomap import _MASK_MARK
+
+    use_mask_params = dict(_MASK_MARK)
     if mask_params:
         use_mask_params.update(mask_params)
 
@@ -601,7 +638,7 @@ def _plot_cluster_topomap_impl(
                     lw=1.3,
                     label=c_name,
                 )
-            wf_ax.legend(frameon=False, fontsize=6.5, loc="upper right")
+            wf_ax.legend(frameon=False, fontsize=active.legend_size, loc="upper right")
         else:
             trace = np.mean(mat[cluster_chs], axis=0)
             wf_ax.plot(times_s, trace, color=active.colors[0], lw=1.3, label=f"Mean {stat_unit}")
@@ -682,3 +719,10 @@ def cluster(data: Any, **kwargs: Any) -> Display:
 def cluster_topomap(data: Any, **kwargs: Any) -> Display:
     """Convenience alias for ``bp.stats.plot(data, kind='cluster_topomap', ...)``."""
     return plot(data, kind="cluster_topomap", **kwargs)
+
+
+def cluster_summary(stat_data: Any, **kwargs: Any) -> Display:
+    """Plot cluster raster (left) + mean statistic topomap (right) via mosaic."""
+    from ._render.presets import plot_cluster_summary
+
+    return plot_cluster_summary(stat_data, **kwargs)

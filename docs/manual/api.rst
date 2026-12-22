@@ -128,6 +128,15 @@ Domain namespaces
 .. autofunction:: brainplot.stats.plot
 .. autofunction:: brainplot.stats.cluster
 
+``bp.look`` — The look of a published figure
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``bp.look.read(image)`` measures curve colours, colour bar, frame, strokes, scalp-map details and panel layout.
+``look.apply()`` draws single figures in that look; ``look.mosaic({...})`` fills the same layout with your panels.
+
+.. automodule:: brainplot.look
+   :members: read, load, Look, Panel
+
 ``bp.source`` — Source-space time-courses, cortical & neuro maps
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

@@ -1190,8 +1190,11 @@ def plot_loaded(
                 pass
         pos = np.asarray(bundle.data, dtype=np.float64)
         disp = bp.stats.plot({"x": pos[:, 0], "y": pos[:, 1]}, x="x", y="y", kind="scatter", **kwargs)
+        from ._tokens import get_tokens
+
+        ch_fs = get_tokens().typography.font_size
         for i, ch in enumerate(bundle.ch_names):
-            disp.ax.text(pos[i, 0], pos[i, 1], f" {ch}", fontsize=7)
+            disp.ax.text(pos[i, 0], pos[i, 1], f" {ch}", fontsize=ch_fs)
         disp.ax.set_aspect("equal")
         if title:
             disp.ax.set_title(title)

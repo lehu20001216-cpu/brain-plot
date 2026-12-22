@@ -13,7 +13,8 @@ from typing import Any
 
 import numpy as np
 
-from .._house import ERP_CMAP, TOPO, common_sphere
+from .._house import ERP_CMAP, MM, TOPO, common_sphere
+from .._tokens import LAYOUT_TOKENS, snap_width_mm
 from .._inputs import require_voltage, scale_eeg, seconds
 from .._style import resolve_style
 from ._axes import apply_style, house_font, set_tick_fonts, style_colorbar, time_axis
@@ -215,18 +216,35 @@ def plot_erp_joint(
     is_dark = active.ppt_theme == "dark"
     is_transparent = bool(active.ppt_transparent)
 
+    bf_h_mm = LAYOUT_TOKENS.ts_panel_h_mm  # 42.0 mm exact plot height
+    topo_d_mm = bf_h_mm * LAYOUT_TOKENS.topo_to_wave_ratio
+    gap_v_mm = max(7.0, LAYOUT_TOKENS.combo_gap_v_mm + 3.0)  # room for latency titles, legend & leader lines
+    top_m_mm = 11.0 if title else 7.0
+    bot_m_mm = 10.0
+    left_m_mm = 13.0
+    right_m_mm = 11.0
     if subfig is not None:
         if not isinstance(subfig, SubFigure):
             raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
         container = subfig
         root = _root_figure(subfig)
+        use_manual_mm = False
     else:
-        default_w = max(5.4, 1.45 * n_maps + 1.1)
-        default_h = 3.9
-        fig = Figure(figsize=figsize or (default_w, default_h), dpi=150, facecolor=active.facecolor)
+        content_w_mm = max(
+            LAYOUT_TOKENS.ts_panel_w_mm + left_m_mm + right_m_mm,
+            n_maps * (topo_d_mm + 4.0) + left_m_mm + right_m_mm,
+        )
+        default_w_mm = snap_width_mm(content_w_mm)
+        default_h_mm = top_m_mm + topo_d_mm + gap_v_mm + bf_h_mm + bot_m_mm
+        fig = Figure(
+            figsize=figsize or (default_w_mm * MM, default_h_mm * MM),
+            dpi=300,
+            facecolor=active.facecolor,
+        )
         FigureCanvasAgg(fig)
         container = fig
         root = fig
+        use_manual_mm = True
 
     if is_dark:
         container._brainplot_ppt_dark_slide = True
@@ -240,22 +258,43 @@ def plot_erp_joint(
     elif hasattr(container, "patch"):
         container.patch.set_facecolor(active.facecolor)
 
-    gs_kw: dict[str, Any] = {
-        "height_ratios": [1.1, 1.45],
-        "width_ratios": [1.0] * n_maps + [0.09],
-        "hspace": 0.42,
-        "wspace": 0.22,
-    }
-    if not isinstance(container, SubFigure):
-        gs_kw.update(
-            {
-                "left": 0.11,
-                "right": 0.90,
-                "top": 0.88 if title else 0.93,
-                "bottom": 0.14,
-            }
-        )
-    gs = container.add_gridspec(2, n_maps + 1, **gs_kw)
+    if use_manual_mm:
+        fw_mm, fh_mm = fig.get_size_inches() * 25.4
+        bf_w_mm = fw_mm - left_m_mm - right_m_mm - 5.0
+        exact_bf_h = bf_h_mm
+        exact_topo_d = exact_bf_h * LAYOUT_TOKENS.topo_to_wave_ratio
+        if top_m_mm + exact_topo_d + gap_v_mm + exact_bf_h + bot_m_mm > fh_mm:
+            avail_h = fh_mm - top_m_mm - gap_v_mm - bot_m_mm
+            exact_bf_h = avail_h / (1 + LAYOUT_TOKENS.topo_to_wave_ratio)
+            exact_topo_d = exact_bf_h * LAYOUT_TOKENS.topo_to_wave_ratio
+        bf_y_mm = bot_m_mm
+        topo_y_mm = bf_y_mm + exact_bf_h + gap_v_mm
+        bf_rect = [left_m_mm / fw_mm, bf_y_mm / fh_mm, bf_w_mm / fw_mm, exact_bf_h / fh_mm]
+        if n_maps == 1:
+            topo_xs = [left_m_mm + 0.5 * (bf_w_mm - exact_topo_d)]
+        else:
+            # Spread maps comfortably inside butterfly width
+            margin_t = min(6.0, 0.10 * bf_w_mm)
+            span_t = bf_w_mm - 2 * margin_t - exact_topo_d
+            topo_xs = [left_m_mm + margin_t + i * (span_t / (n_maps - 1)) for i in range(n_maps)]
+        topo_rects = [[tx / fw_mm, topo_y_mm / fh_mm, exact_topo_d / fw_mm, exact_topo_d / fh_mm] for tx in topo_xs]
+        cbar_h_mm = exact_topo_d * 0.78
+        cbar_y_mm = topo_y_mm + 0.5 * (exact_topo_d - cbar_h_mm)
+        cax_rect = [
+            (left_m_mm + bf_w_mm + LAYOUT_TOKENS.cbar_gap_mm) / fw_mm,
+            cbar_y_mm / fh_mm,
+            2.4 / fw_mm,
+            cbar_h_mm / fh_mm,
+        ]
+        gs = None
+    else:
+        gs_kw: dict[str, Any] = {
+            "height_ratios": [topo_d_mm, bf_h_mm],
+            "width_ratios": [1.0] * n_maps + [0.06],
+            "hspace": 0.42,
+            "wspace": 0.22,
+        }
+        gs = container.add_gridspec(2, n_maps + 1, **gs_kw)
 
     # Extract scalp maps at each peak latency
     map_vecs = []
@@ -286,7 +325,7 @@ def plot_erp_joint(
     topo_axes = []
     last_im = None
     for i, (tv, vec) in enumerate(zip(peak_times, map_vecs)):
-        ax_t = container.add_subplot(gs[0, i])
+        ax_t = container.add_axes(topo_rects[i]) if use_manual_mm else container.add_subplot(gs[0, i])
         if is_transparent:
             ax_t.patch.set_facecolor("none")
             ax_t.patch.set_alpha(0.0)
@@ -303,7 +342,7 @@ def plot_erp_joint(
         topo_axes.append(ax_t)
 
     # Calibrated shared colorbar
-    cax = container.add_subplot(gs[0, n_maps])
+    cax = container.add_axes(cax_rect) if use_manual_mm else container.add_subplot(gs[0, n_maps])
     if is_transparent:
         cax.patch.set_facecolor("none")
         cax.patch.set_alpha(0.0)
@@ -313,7 +352,7 @@ def plot_erp_joint(
     cb.set_label("µV", fontproperties=house_font(active.tick_size), color=active.ink)
 
     # Bottom row: multi-channel butterfly + GFP envelope
-    ax_bf = container.add_subplot(gs[1, :n_maps])
+    ax_bf = container.add_axes(bf_rect) if use_manual_mm else container.add_subplot(gs[1, :n_maps])
     ax_fc = "none" if is_transparent else (active.axes_facecolor or active.facecolor)
     ax_bf.patch.set_facecolor(ax_fc)
     if is_transparent:
@@ -326,13 +365,13 @@ def plot_erp_joint(
             color=active.butterfly_color,
             lw=0.55,
             alpha=0.5,
-            label="Channels" if ch_idx == 0 else "_nolegend_",
+            label="_nolegend_",
             zorder=2,
         )
 
     gfp = np.std(ch_data, axis=0, ddof=0)
     if show_gfp:
-        gfp_color = active.colors[0] if active.colors else "#00468B"
+        gfp_color = active.ink
         ax_bf.plot(
             t_s,
             gfp,
@@ -358,18 +397,23 @@ def plot_erp_joint(
 
     ax_bf.set_xlim(float(t_s[0]), float(t_s[-1]))
     apply_style(ax_bf, active)
-    time_axis(ax_bf, t_s, "s", style=active)
+    time_axis(ax_bf, t_s, "ms", style=active)
     ax_bf.set_ylabel("Amplitude (µV)", fontproperties=house_font(active.font_size), color=active.ink)
     set_tick_fonts(ax_bf)
 
     if show_gfp:
-        leg = ax_bf.legend(
-            loc="upper right",
-            frameon=False,
-            prop=house_font(active.legend_size),
+        ax_bf.annotate(
+            "GFP",
+            (t_s[-1], gfp[-1]),
+            xytext=(3, 0),
+            textcoords="offset points",
+            va="center",
+            ha="left",
+            fontproperties=house_font(active.tick_size),
+            fontweight="bold",
+            color=gfp_color,
+            annotation_clip=False,
         )
-        for txt in leg.get_texts():
-            txt.set_color(active.ink)
 
     # Callout leader lines connecting each topomap bottom-center to the latency marker top on the butterfly axis
     y_callout = ax_bf.get_ylim()[1]

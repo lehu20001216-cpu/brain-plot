@@ -23,7 +23,9 @@ from .._adapters import (
 )
 from .._house import ERP_CMAP, STYLE
 from .._slide_helpers import STATE_COLOURS
-from ._axes import apply_style, check_time_unit, house_font, new_ax, style_colorbar, time_axis
+from .._tokens import MAGNITUDE_CMAP
+from ._axes import apply_style, check_time_unit, house_font, measure_on, new_ax, style_colorbar, time_axis
+from .microstate import default_state_order
 
 if TYPE_CHECKING:
     from .._style import Style
@@ -32,6 +34,18 @@ if TYPE_CHECKING:
 def _validate_cax(ax: Axes, cax: Axes | None) -> None:
     if cax is not None and (not isinstance(cax, Axes) or cax is ax or cax.figure is not ax.figure):
         raise ValueError("cax must be a separate Matplotlib Axes in the same Figure as ax.")
+
+
+def _axis_label(name: Any) -> str:
+    """Readable default axis title from a column name (``amplitude_uv`` -> ``Amplitude (µV)``)."""
+    s = str(name)
+    unit = ""
+    for suffix, txt in (("_uv", " (µV)"), ("_ms", " (ms)"), ("_hz", " (Hz)"), ("_db", " (dB)")):
+        if s.lower().endswith(suffix):
+            s, unit = s[: -len(suffix)], txt
+            break
+    s = s.replace("_", " ").strip()
+    return (s[:1].upper() + s[1:] if s.islower() else s) + unit
 
 
 def _grouped_arrays(
@@ -239,8 +253,8 @@ def plot_erp_image(
     if overlay_curve is not None:
         row_y = np.arange(1.0, n_trials + 1.0, dtype=float)
         # Draw a subtle light halo beneath the dark ink curve for crisp readability on any colormap
-        ax.plot(overlay_curve, row_y, color="white", lw=2.0, alpha=0.75, zorder=4, clip_on=True)
-        ax.plot(overlay_curve, row_y, color=active.ink, lw=1.05, zorder=5, clip_on=True, label="_sort_curve")
+        ax.plot(overlay_curve, row_y, color="white", lw=1.5, alpha=0.65, zorder=4, clip_on=True)
+        ax.plot(overlay_curve, row_y, color=active.ink, lw=0.75, zorder=5, clip_on=True, label="_sort_curve")
     time_axis(ax, t_sec, time_unit, mode="tfr", legacy=is_legacy, style=active)
     ax.set_ylabel("Trials" + (" (sorted)" if sort_by is not None else ""), fontproperties=house_font(legacy=is_legacy))
     if cax is not None:
@@ -250,46 +264,291 @@ def plot_erp_image(
     return ax
 
 
+def _mean_ci95(vals: np.ndarray) -> tuple[float, float]:
+    """Return (mean, half_width_of_95_ci) for finite 1-D observations."""
+    arr = np.asarray(vals, dtype=float)
+    arr = arr[np.isfinite(arr)]
+    n = arr.size
+    if n == 0:
+        return np.nan, 0.0
+    m = float(np.mean(arr))
+    if n < 2:
+        return m, 0.0
+    se = float(np.std(arr, ddof=1) / np.sqrt(n))
+    try:
+        from scipy.stats import t as student_t
+
+        crit = float(student_t.ppf(0.975, df=n - 1))
+    except Exception:
+        crit = 1.96
+    return m, crit * se
+
+
 def plot_behavior(
     data: Any,
     *,
     x: str | None = None,
     y: str | None = None,
-    kind: str = "raincloud",
+    hue: str | None = None,
+    subject: str | None = None,
+    kind: str = "point_ci",
     order: Sequence[str] | None = None,
+    hue_order: Sequence[str] | None = None,
+    show_points: bool = True,
     ax: Axes | None = None,
     style: str | Style | None = None,
 ) -> Axes:
-    """Draw a behavioral summary plot (raincloud, box, bar, line, violin, scatter) on one Axes.
+    """Draw a behavioral summary plot on one Axes.
 
-    Parameters
-    ----------
-    data : pandas.DataFrame | Mapping[str, array-like] | array-like
-        Tabular behavioral measurements, dict of group arrays, or 1-D/2-D numeric array.
-    x : str | None, optional
-        Grouping column name (for DataFrame) or x-axis label.
-    y : str | None, optional
-        Value column name (for DataFrame) or y-axis label.
-    kind : {'raincloud', 'box', 'bar', 'line', 'violin', 'scatter'}, default 'raincloud'
-        Plot geometry.
-    order : sequence of str | None, optional
-        Explicit group display order.
-    ax : matplotlib.axes.Axes | None, optional
-        Target Axes; created automatically if None.
-    style : str | Style | None, optional
-        Per-call brainplot style override.
+    Recommended publication-ready geometries (Okabe-Ito, 95% CI, no heavy fills):
+    - ``'paired_points'``: within-subject dots linked by thin gray lines + mean & 95% CI.
+    - ``'point_ci'``: individual jittered dots + mean & 95% CI; with ``hue``, one dodged point per level.
+    - ``'interaction'``: group (``hue``) × condition (``x``) means with 95% CI and optional raw dots.
 
-    Returns
-    -------
-    matplotlib.axes.Axes
-        The Axes containing the behavioral plot.
+    Legacy / diagnostic geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
+    ``'violin'``, ``'scatter'``) remain available for backwards compatibility.
     """
-    valid_kinds = ("raincloud", "box", "bar", "line", "violin", "scatter")
+    valid_kinds = (
+        "paired_points",
+        "point_ci",
+        "interaction",
+        "raincloud",
+        "box",
+        "bar",
+        "line",
+        "violin",
+        "scatter",
+    )
     if kind not in valid_kinds:
         raise ValueError(f"kind must be one of {valid_kinds}; got {kind!r}.")
 
+    # Resolve DataFrame directly for paired_points and interaction
+    mod = (type(data).__module__ or "").split(".", 1)[0]
+    is_df = mod == "pandas" and hasattr(data, "columns")
+
+    dodge = kind == "point_ci" and hue is not None and hue != x
+    if hue is not None and hue != x and kind not in ("interaction", "point_ci", "scatter"):
+        raise ValueError(
+            f"kind={kind!r} draws one group per x value and has no hue=; use kind='point_ci' or 'interaction'."
+        )
+    if kind == "interaction" or dodge:
+        if not is_df:
+            raise ValueError(f"kind={kind!r} with hue requires a pandas DataFrame with x, y, and hue columns.")
+        if x is None or y is None or hue is None:
+            raise ValueError(f"kind={kind!r} requires x=, y=, and hue= column names.")
+        for col in (x, y, hue):
+            if col not in data.columns:
+                raise ValueError(f"Column {col!r} not found in behavior DataFrame; available: {list(data.columns)}.")
+        df = data.dropna(subset=[x, y, hue]).copy()
+        groups = list(order) if order is not None else list(dict.fromkeys(df[x].astype(str)))
+        hues = list(hue_order) if hue_order is not None else list(dict.fromkeys(df[hue].astype(str)))
+        from .._house import MM
+        from .._tokens import LAYOUT_TOKENS
+
+        beh_w_mm = min(
+            88.0, max(66.0 if len(hues) > 2 else 54.0, len(groups) * 14.0 + LAYOUT_TOKENS.behavior_margin_mm)
+        )
+        beh_h_mm = 56.0
+        ax = new_ax(ax, figsize=(beh_w_mm * MM, beh_h_mm * MM), mode="behavior", style=style)
+        active = apply_style(ax, style, n_series=len(hues))
+        is_legacy = active.name == "legacy"
+        pos = np.arange(len(groups), dtype=float)
+        rng = np.random.default_rng(0)
+        half = 0.27 if dodge else 0.14
+        offsets = np.linspace(-half, half, len(hues)) if len(hues) > 1 else np.array([0.0])
+
+        for h_i, h_val in enumerate(hues):
+            col = active.colors[h_i % len(active.colors)]
+            xs_h = pos + offsets[h_i]
+            means_h, cis_h = [], []
+            for g_i, g_val in enumerate(groups):
+                vals = np.asarray(
+                    df.loc[(df[x].astype(str) == str(g_val)) & (df[hue].astype(str) == str(h_val)), y],
+                    dtype=float,
+                )
+                vals = vals[np.isfinite(vals)]
+                if show_points and vals.size > 0:
+                    jitter = (
+                        rng.uniform(-0.075, 0.075, size=vals.size)
+                        if dodge
+                        else rng.uniform(-0.045, 0.045, size=vals.size)
+                    )
+                    ax.scatter(
+                        np.full(vals.size, xs_h[g_i]) + jitter,
+                        vals,
+                        s=6,
+                        color=col,
+                        alpha=0.28,
+                        lw=0,
+                        zorder=2,
+                    )
+                m, ci = _mean_ci95(vals)
+                means_h.append(m)
+                cis_h.append(ci)
+            ax.errorbar(
+                xs_h,
+                means_h,
+                yerr=cis_h,
+                color=col,
+                marker="o",
+                markersize=4.5,
+                markeredgecolor="white",
+                markeredgewidth=0.5,
+                linewidth=0 if dodge else 1.35,  # x levels without an order are not joined
+                elinewidth=1.1,
+                capsize=2.0,
+                capthick=0.9,
+                label=str(h_val),
+                zorder=4,
+            )
+
+        ax.set_xticks(pos, groups)
+        ax.set_xlim(-0.45, len(groups) - 0.55)
+        ax.set_xlabel(_axis_label(x), fontproperties=house_font(active.font_size, legacy=is_legacy))
+        ax.set_ylabel(_axis_label(y), fontproperties=house_font(active.font_size, legacy=is_legacy))
+        ax.legend(
+            loc="lower left",
+            bbox_to_anchor=(0.0, 1.02),
+            ncol=min(len(hues), 3),
+            frameon=False,
+            prop=house_font(active.legend_size, legacy=is_legacy),
+            handlelength=1.2,
+            columnspacing=1.0,
+            borderaxespad=0.0,
+        )
+        return ax
+
+    if kind == "paired_points":
+        groups, arrays, x_lbl, y_lbl = _grouped_arrays(data, x=x, y=y, order=order, name="behavior data")
+        from .._house import MM
+        from .._tokens import LAYOUT_TOKENS
+
+        beh_w_mm = min(
+            88.0, max(45.0, len(groups) * LAYOUT_TOKENS.behavior_cond_step_mm + LAYOUT_TOKENS.behavior_margin_mm)
+        )
+        beh_h_mm = 56.0
+        ax = new_ax(ax, figsize=(beh_w_mm * MM, beh_h_mm * MM), mode="behavior", style=style)
+        active = apply_style(ax, style, n_series=len(groups))
+        is_legacy = active.name == "legacy"
+        pos = np.arange(len(groups), dtype=float)
+
+        # Draw within-subject connecting lines when subject IDs are available
+        sub_col = subject
+        if is_df and sub_col is None:
+            for cand in ("sub", "subject", "participant", "id"):
+                if cand in data.columns:
+                    sub_col = cand
+                    break
+        if is_df and sub_col is not None and x is not None and y is not None and sub_col in data.columns:
+            piv = data.pivot_table(index=sub_col, columns=x, values=y, aggfunc="mean")
+            for _, row_s in piv.iterrows():
+                xs_s, ys_s = [], []
+                for g_i, g_val in enumerate(groups):
+                    if g_val in row_s.index and np.isfinite(row_s[g_val]):
+                        xs_s.append(pos[g_i])
+                        ys_s.append(float(row_s[g_val]))
+                if len(xs_s) >= 2:
+                    ax.plot(xs_s, ys_s, color="#B0B0B0", lw=0.45, alpha=0.55, zorder=2)
+
+        for i, vals in enumerate(arrays):
+            col = active.colors[i % len(active.colors)]
+            ax.scatter(
+                np.full(vals.size, pos[i]),
+                vals,
+                s=8,
+                color=col,
+                alpha=0.42,
+                lw=0,
+                zorder=3,
+            )
+            m, ci = _mean_ci95(vals)
+            ax.errorbar(
+                [pos[i]],
+                [m],
+                yerr=[ci],
+                color=active.ink,
+                marker="o",
+                markersize=4.8,
+                markerfacecolor=col,
+                markeredgecolor="white",
+                markeredgewidth=0.6,
+                ecolor=col,
+                elinewidth=1.4,
+                capsize=2.2,
+                capthick=1.1,
+                zorder=5,
+            )
+
+        ax.set_xticks(pos, groups)
+        ax.set_xlim(-0.42, len(groups) - 0.58)
+        ax.set_xlabel(_axis_label(x_lbl), fontproperties=house_font(active.font_size, legacy=is_legacy))
+        ax.set_ylabel(_axis_label(y_lbl), fontproperties=house_font(active.font_size, legacy=is_legacy))
+        return ax
+
+    if kind == "point_ci":
+        groups, arrays, x_lbl, y_lbl = _grouped_arrays(data, x=x, y=y, order=order, name="behavior data")
+        from .._house import MM
+        from .._tokens import LAYOUT_TOKENS
+
+        beh_w_mm = min(
+            88.0, max(45.0, len(groups) * LAYOUT_TOKENS.behavior_cond_step_mm + LAYOUT_TOKENS.behavior_margin_mm)
+        )
+        beh_h_mm = 56.0
+        ax = new_ax(ax, figsize=(beh_w_mm * MM, beh_h_mm * MM), mode="behavior", style=style)
+        active = apply_style(ax, style, n_series=len(groups))
+        is_legacy = active.name == "legacy"
+        pos = np.arange(len(groups), dtype=float)
+        rng = np.random.default_rng(0)
+
+        for i, vals in enumerate(arrays):
+            col = active.colors[i % len(active.colors)]
+            if show_points and vals.size > 0:
+                jitter = rng.uniform(-0.14, 0.14, size=vals.size)
+                ax.scatter(
+                    np.full(vals.size, pos[i]) + jitter,
+                    vals,
+                    s=8,
+                    color=col,
+                    alpha=0.38,
+                    lw=0,
+                    zorder=2,
+                )
+            m, ci = _mean_ci95(vals)
+            ax.errorbar(
+                [pos[i]],
+                [m],
+                yerr=[ci],
+                color=col,
+                marker="o",
+                markersize=4.8,
+                markerfacecolor=col,
+                markeredgecolor="white",
+                markeredgewidth=0.6,
+                elinewidth=1.4,
+                capsize=2.2,
+                capthick=1.1,
+                zorder=5,
+            )
+
+        ax.set_xticks(pos, groups)
+        ax.set_xlim(-0.45, len(groups) - 0.55)
+        ax.set_xlabel(_axis_label(x_lbl), fontproperties=house_font(active.font_size, legacy=is_legacy))
+        ax.set_ylabel(_axis_label(y_lbl), fontproperties=house_font(active.font_size, legacy=is_legacy))
+        return ax
+
     groups, arrays, x_lbl, y_lbl = _grouped_arrays(data, x=x, y=y, order=order, name="behavior data")
-    ax = new_ax(ax, mode="erp", style=style)
+    from .._house import MM
+    from .._tokens import LAYOUT_TOKENS
+
+    if kind == "raincloud":
+        beh_w_mm = min(88.0, max(54.0, len(groups) * 13.0 + 22.0))
+        beh_h_mm = 56.0
+    else:
+        beh_w_mm = min(
+            88.0, max(45.0, len(groups) * LAYOUT_TOKENS.behavior_cond_step_mm + LAYOUT_TOKENS.behavior_margin_mm)
+        )
+        beh_h_mm = 56.0
+    ax = new_ax(ax, figsize=(beh_w_mm * MM, beh_h_mm * MM), mode="behavior", style=style)
     active = apply_style(ax, style, n_series=len(groups))
     is_legacy = active.name == "legacy"
     pos = np.arange(len(groups), dtype=float)
@@ -298,11 +557,26 @@ def plot_behavior(
     if kind == "raincloud":
         for i, vals in enumerate(arrays):
             col = active.colors[i % len(active.colors)]
-            jitter = rng.uniform(-0.12, 0.12, size=vals.size)
-            ax.scatter(np.full(vals.size, pos[i] - 0.16) + jitter, vals, s=10, color=col, alpha=0.55, lw=0, zorder=3)
+            # Half-violin cloud (low saturation KDE) on the right side of each condition
+            if vals.size >= 3 and float(np.std(vals)) > 0:
+                try:
+                    from scipy.stats import gaussian_kde
+
+                    kde = gaussian_kde(vals)
+                    y_grid = np.linspace(float(np.min(vals)), float(np.max(vals)), 80)
+                    dens = kde(y_grid)
+                    dens = dens / max(float(np.max(dens)), 1e-12) * 0.24
+                    ax.fill_betweenx(y_grid, pos[i] + 0.04, pos[i] + 0.04 + dens, color=col, alpha=0.22, lw=0, zorder=2)
+                    ax.plot(pos[i] + 0.04 + dens, y_grid, color=col, lw=0.7, alpha=0.75, zorder=2)
+                except Exception:
+                    pass
+            # One jittered dot per subject on the left side
+            jitter = rng.uniform(-0.10, 0.10, size=vals.size)
+            ax.scatter(np.full(vals.size, pos[i] - 0.14) + jitter, vals, s=8, color=col, alpha=0.52, lw=0, zorder=3)
+            # IQR bar + median dot
             q25, med, q75 = np.percentile(vals, [25, 50, 75])
-            ax.plot([pos[i] + 0.10, pos[i] + 0.10], [q25, q75], color=col, lw=3.0, solid_capstyle="round", zorder=4)
-            ax.scatter([pos[i] + 0.10], [med], s=18, color="white", edgecolor=col, lw=1.0, zorder=5)
+            ax.plot([pos[i] + 0.04, pos[i] + 0.04], [q25, q75], color=col, lw=2.6, solid_capstyle="round", zorder=4)
+            ax.scatter([pos[i] + 0.04], [med], s=18, color="white", edgecolor=col, lw=1.0, zorder=5)
     elif kind == "box":
         bp_art = ax.boxplot(arrays, positions=pos, widths=0.45, patch_artist=True, showfliers=False)
         for i, patch in enumerate(bp_art["boxes"]):
@@ -311,14 +585,23 @@ def plot_behavior(
             patch.set_alpha(0.35)
             patch.set_edgecolor(col)
             patch.set_linewidth(0.9)
-        for med in bp_art["medians"]:
-            med.set_color(active.ink)
-            med.set_linewidth(1.1)
+            for part in (*bp_art["whiskers"][2 * i : 2 * i + 2], *bp_art["caps"][2 * i : 2 * i + 2]):
+                part.set(color=col, linewidth=0.9)
+            bp_art["medians"][i].set(color=col, linewidth=1.8, solid_capstyle="butt")
     elif kind == "bar":
         means = [float(np.mean(v)) for v in arrays]
         sems = [float(np.std(v, ddof=1) / np.sqrt(len(v))) if len(v) > 1 else 0.0 for v in arrays]
         cols = [active.colors[i % len(active.colors)] for i in range(len(groups))]
-        ax.bar(pos, means, yerr=sems, width=0.55, color=cols, alpha=0.82, capsize=2.5, edgecolor=active.ink, lw=0.6)
+        ax.bar(
+            pos,
+            means,
+            yerr=sems,
+            width=0.55,
+            color=cols,
+            lw=0,
+            capsize=2.0,
+            error_kw=dict(ecolor=active.ink, elinewidth=0.8, capthick=0.8),
+        )
     elif kind == "line":
         means = [float(np.mean(v)) for v in arrays]
         sems = [float(np.std(v, ddof=1) / np.sqrt(len(v))) if len(v) > 1 else 0.0 for v in arrays]
@@ -330,6 +613,8 @@ def plot_behavior(
             body.set_facecolor(col)
             body.set_alpha(0.45)
             body.set_edgecolor(col)
+        parts["cmedians"].set_color([active.colors[i % len(active.colors)] for i in range(len(arrays))])
+        parts["cmedians"].set_linewidth(1.4)
     else:  # scatter
         for i, vals in enumerate(arrays):
             col = active.colors[i % len(active.colors)]
@@ -337,8 +622,10 @@ def plot_behavior(
             ax.scatter(np.full(vals.size, pos[i]) + jitter, vals, s=14, color=col, alpha=0.75, lw=0, zorder=3)
 
     ax.set_xticks(pos, groups)
-    ax.set_xlabel(x_lbl, fontproperties=house_font(legacy=is_legacy))
-    ax.set_ylabel(y_lbl, fontproperties=house_font(legacy=is_legacy))
+    if kind == "raincloud":
+        ax.set_xlim(-0.48, len(groups) - 0.52)
+    ax.set_xlabel(_axis_label(x_lbl), fontproperties=house_font(active.font_size, legacy=is_legacy))
+    ax.set_ylabel(_axis_label(y_lbl), fontproperties=house_font(active.font_size, legacy=is_legacy))
     return ax
 
 
@@ -692,7 +979,7 @@ def plot_conn(
     if vlim is None:
         if np.min(mat) >= 0:
             lo, hi = 0.0, float(np.max(mat)) or 1.0
-            default_cmap = "viridis"
+            default_cmap = MAGNITUDE_CMAP
         else:
             peak = float(np.max(np.abs(mat))) or 1.0
             lo, hi = -peak, peak
@@ -701,7 +988,7 @@ def plot_conn(
         lo, hi = map(float, vlim)
         if not np.isfinite([lo, hi]).all() or lo >= hi:
             raise ValueError("vlim must be a pair of finite increasing limits.")
-        default_cmap = ERP_CMAP if lo < 0 < hi else "viridis"
+        default_cmap = ERP_CMAP if lo < 0 < hi else MAGNITUDE_CMAP
     use_cmap = default_cmap if cmap is None else cmap
 
     if kind == "circle" and ax is None:
@@ -717,8 +1004,8 @@ def plot_conn(
     if kind == "matrix":
         shown = np.ma.masked_where(np.abs(mat) < float(threshold), mat) if threshold is not None else mat
         im = ax.imshow(shown, cmap=use_cmap, vmin=lo, vmax=hi, aspect="equal", interpolation="nearest")
-        ax.set_xticks(np.arange(n), node_labels, rotation=45, ha="right", fontsize=5.5)
-        ax.set_yticks(np.arange(n), node_labels, fontsize=5.5)
+        ax.set_xticks(np.arange(n), node_labels, rotation=45, ha="right", fontsize=active.tick_size)
+        ax.set_yticks(np.arange(n), node_labels, fontsize=active.tick_size)
         if cax is not None:
             bar = ax.figure.colorbar(im, cax=cax)
             style_colorbar(bar, vlim=(lo, hi), label="Connectivity")
@@ -791,16 +1078,17 @@ def plot_distribution(
             p = np.arange(1, s.size + 1, dtype=float) / s.size
             col = active.colors[i % len(active.colors)]
             ax.step(s, p, where="post", color=col, lw=1.2, label=g if len(groups) > 1 else None)
-        ax.set_xlabel(val_lbl, fontproperties=house_font(legacy=is_legacy))
+        ax.set_xlabel(_axis_label(val_lbl), fontproperties=house_font(legacy=is_legacy))
         ax.set_ylabel("Cumulative probability", fontproperties=house_font(legacy=is_legacy))
         ax.set_ylim(0.0, 1.02)
     elif kind == "hist":
+        edges = np.histogram_bin_edges(np.concatenate(arrays), bins="auto")  # one set of bins, or counts do not compare
         for i, (g, vals) in enumerate(zip(groups, arrays)):
             col = active.colors[i % len(active.colors)]
             ax.hist(
-                vals, bins="auto", color=col, alpha=0.45, edgecolor=col, lw=0.7, label=g if len(groups) > 1 else None
+                vals, bins=edges, color=col, alpha=0.45, edgecolor=col, lw=0.7, label=g if len(groups) > 1 else None
             )
-        ax.set_xlabel(val_lbl, fontproperties=house_font(legacy=is_legacy))
+        ax.set_xlabel(_axis_label(val_lbl), fontproperties=house_font(legacy=is_legacy))
         ax.set_ylabel("Count", fontproperties=house_font(legacy=is_legacy))
     elif kind == "qq":
         from scipy.stats import norm
@@ -812,7 +1100,7 @@ def plot_distribution(
         slope, intercept = np.polyfit(theo, vals, 1) if vals.size >= 2 else (1.0, 0.0)
         ax.plot(theo, slope * theo + intercept, color=active.ink, lw=0.8, ls="--")
         ax.set_xlabel("Theoretical quantiles", fontproperties=house_font(legacy=is_legacy))
-        ax.set_ylabel(f"Sample quantiles ({val_lbl})", fontproperties=house_font(legacy=is_legacy))
+        ax.set_ylabel(f"Sample quantiles ({_axis_label(val_lbl)})", fontproperties=house_font(legacy=is_legacy))
     else:  # paired
         if len(arrays) < 2 or arrays[0].size != arrays[1].size:
             raise ValueError("kind='paired' requires two equal-length groups.")
@@ -823,11 +1111,21 @@ def plot_distribution(
         ax.scatter(np.ones(b.size), b, s=16, color=active.colors[1 % len(active.colors)], zorder=3)
         ax.set_xticks([0, 1], groups[:2])
         ax.set_xlim(-0.35, 1.35)
-        ax.set_ylabel(val_lbl, fontproperties=house_font(legacy=is_legacy))
+        ax.set_ylabel(_axis_label(val_lbl), fontproperties=house_font(legacy=is_legacy))
 
     if len(groups) > 1 and kind in ("ecdf", "hist"):
-        ax.legend(frameon=False, fontsize=STYLE["legend.fontsize"], loc="best")
+        ax.legend(frameon=False, prop=house_font(active.legend_size, legacy=is_legacy), loc="best")
     return ax
+
+
+def _contrast_ink(color: str) -> str:
+    """Return black text on light state backgrounds, white on dark/saturated backgrounds."""
+    from matplotlib.colors import to_rgb
+
+    rgb = np.asarray(to_rgb(color), dtype=float)
+    lin = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+    lum = float(np.array([0.2126, 0.7152, 0.0722]) @ lin)
+    return "black" if lum > 0.3 else "white"
 
 
 def plot_sequence(
@@ -835,10 +1133,16 @@ def plot_sequence(
     *,
     times: Any = None,
     state_order: Sequence[Any] | None = None,
+    row_labels: Sequence[str] | None = None,
+    state_colors: Sequence[str] | None = None,
+    show_state_labels: bool = True,
+    bar_height: float = 0.76,
     kind: str = "occupancy",
+    time_unit: str = "ms",
     accessible: bool | None = None,
     grayscale: bool = False,
     hatch: bool | None = None,
+    compose: bool = False,
     ax: Axes | None = None,
     style: str | Style | None = None,
 ) -> Axes:
@@ -871,17 +1175,30 @@ def plot_sequence(
 
     if kind not in ("occupancy", "transitions", "ribbon"):
         raise ValueError("kind must be 'occupancy', 'transitions', or 'ribbon'.")
-    seq = np.asarray(states, dtype=object).ravel()
-    if seq.size == 0:
-        raise ValueError("states sequence must be non-empty.")
-    order = list(state_order) if state_order is not None else list(dict.fromkeys(s for s in seq if s is not None))
+    raw_seq = np.asarray(states, dtype=object)
+    is_2d_ribbon = kind == "ribbon" and raw_seq.ndim == 2
+    if is_2d_ribbon:
+        if raw_seq.shape[0] == 0 or raw_seq.shape[1] == 0:
+            raise ValueError("states sequence must be non-empty.")
+        flat_items = raw_seq.ravel()
+        order = list(state_order) if state_order is not None else default_state_order(flat_items)
+        seq = raw_seq[0]
+    else:
+        seq = raw_seq.ravel()
+        if seq.size == 0:
+            raise ValueError("states sequence must be non-empty.")
+        order = list(state_order) if state_order is not None else default_state_order(seq)
     if not order:
         raise ValueError("states sequence contains no non-null state labels.")
 
     ax = new_ax(ax, mode="erp", style=style)
     active = apply_style(ax, style, n_series=len(order))
     is_legacy = active.name == "legacy"
-    palette = STATE_COLOURS if active.name in ("brain-paper", "nature", "cell", "legacy") else active.colors
+    palette = (
+        list(state_colors)
+        if state_colors is not None
+        else (STATE_COLOURS if active.name in ("brain-paper", "nature", "cell", "legacy") else active.colors)
+    )
     use_hatch = (
         bool(hatch)
         if hatch is not None
@@ -893,7 +1210,7 @@ def plot_sequence(
         fracs = 100.0 * counts / max(counts.sum(), 1.0)
         cols = [palette[i % len(palette)] for i in range(len(order))]
         pos = np.arange(len(order))
-        bars = ax.bar(pos, fracs, color=cols, width=0.6, edgecolor=active.ink, lw=0.6)
+        bars = ax.bar(pos, fracs, color=cols, width=0.6, lw=0)
         if use_hatch:
             for i, bar in enumerate(bars):
                 bar.set_hatch(MICROSTATE_HATCHES[i % len(MICROSTATE_HATCHES)])
@@ -910,7 +1227,7 @@ def plot_sequence(
         row_sums = mat.sum(axis=1, keepdims=True)
         probs = np.divide(mat, row_sums, out=np.zeros_like(mat), where=row_sums > 0)
         vmax = max(float(probs.max()), 1e-6)
-        im = ax.imshow(probs, cmap="Blues", vmin=0.0, vmax=vmax, aspect="equal")
+        im = ax.imshow(probs, cmap=MAGNITUDE_CMAP, vmin=0.0, vmax=vmax, aspect="equal")
         ax.set_xticks(np.arange(k), [str(s) for s in order])
         ax.set_yticks(np.arange(k), [str(s) for s in order])
         ax.set_xlabel("To state", fontproperties=house_font(active.font_size, legacy=is_legacy))
@@ -921,33 +1238,75 @@ def plot_sequence(
     else:  # ribbon
         from matplotlib.patches import Rectangle
 
-        t = validate_times(times, size=seq.size) if times is not None else np.arange(seq.size, dtype=float)
+        from ._axes import check_time_unit, time_axis
+
+        check_time_unit(time_unit)
+        n_t = raw_seq.shape[1] if is_2d_ribbon else seq.size
+        t = validate_times(times, size=n_t) if times is not None else np.arange(n_t, dtype=float)
         dt = float(t[1] - t[0]) if t.size > 1 else 1.0
+        t_lo = float(t[0] - 0.5 * dt)
+        t_hi = float(t[-1] + 0.5 * dt)
         idx_map = {s: i for i, s in enumerate(order)}
-        start = 0
-        while start < seq.size:
-            s = seq[start]
-            end = start + 1
-            while end < seq.size and seq[end] == s:
-                end += 1
-            if s in idx_map:
-                idx = idx_map[s]
-                col = palette[idx % len(palette)]
-                x0 = float(t[start] - 0.5 * dt)
-                x1 = float(t[end - 1] + 0.5 * dt)
-                span_kw: dict[str, Any] = {"facecolor": col, "edgecolor": "none", "lw": 0}
-                if use_hatch:
-                    span_kw["hatch"] = MICROSTATE_HATCHES[idx % len(MICROSTATE_HATCHES)]
-                    span_kw["edgecolor"] = "#FFFFFF"
-                ax.add_patch(Rectangle((x0, 0.0), x1 - x0, 1.0, **span_kw))
-            start = end
-        ax.set_xlim(t[0] - 0.5 * dt, t[-1] + 0.5 * dt)
-        ax.set_ylim(0.0, 1.0)
-        ax.set_yticks([])
-        ax.set_xlabel(
-            "Time (s)" if times is not None else "Sample",
-            fontproperties=house_font(active.font_size, legacy=is_legacy),
-        )
+        rows_arr = raw_seq if is_2d_ribbon else raw_seq.reshape(1, -1)
+        n_rows = rows_arr.shape[0]
+        bh = 1.0 if not is_2d_ribbon else float(bar_height)
+        pad_y = 0.5 * (1.0 - bh)
+        ax.set_xlim(t_lo, t_hi)
+        renderer = measure_on(ax)
+
+        for r_i in range(n_rows):
+            row_seq = rows_arr[r_i]
+            y_base = (n_rows - 1 - r_i) + pad_y
+            start = 0
+            while start < row_seq.size:
+                s = row_seq[start]
+                end = start + 1
+                while end < row_seq.size and row_seq[end] == s:
+                    end += 1
+                if s in idx_map:
+                    idx = idx_map[s]
+                    col = palette[idx % len(palette)]
+                    x0 = float(t[start] - 0.5 * dt)
+                    x1 = float(t[end - 1] + 0.5 * dt)
+                    span_kw: dict[str, Any] = {"facecolor": col, "edgecolor": "none", "lw": 0}
+                    if use_hatch:
+                        span_kw["hatch"] = MICROSTATE_HATCHES[idx % len(MICROSTATE_HATCHES)]
+                        span_kw["edgecolor"] = "#FFFFFF"
+                    ax.add_patch(Rectangle((x0, y_base), x1 - x0, bh, **span_kw))
+                    if show_state_labels and not is_2d_ribbon:
+                        lab = ax.text(
+                            0.5 * (x0 + x1),
+                            y_base + 0.5 * bh,
+                            str(s),
+                            ha="center",
+                            va="center",
+                            fontproperties=house_font(active.tick_size, legacy=is_legacy),
+                            color=_contrast_ink(col),
+                            fontweight="bold",
+                            zorder=5,
+                        )
+                        block_px = np.ptp(ax.transData.transform([(x0, 0.0), (x1, 0.0)])[:, 0])
+                        if lab.get_window_extent(renderer).width > 0.85 * block_px:
+                            lab.remove()
+                start = end
+        ax.set_xlim(t_lo, t_hi)
+        ax.set_ylim(0.0, float(n_rows))
+        if is_2d_ribbon:
+            ax.set_yticks([n_rows - 0.5 - i for i in range(n_rows)])
+            y_labs = list(row_labels) if row_labels is not None else [f"S{i + 1:02d}" for i in range(n_rows)]
+            ax.set_yticklabels(y_labs, fontproperties=house_font(active.tick_size, legacy=is_legacy), color=active.ink)
+            ax.spines["left"].set_visible(False)
+            ax.tick_params(axis="y", length=0, pad=2.0)
+        else:
+            ax.set_yticks([])
+        if times is not None:
+            time_axis(ax, t, time_unit, mode="microstate", legacy=is_legacy, style=active)
+            ax.set_xlim(t_lo, t_hi)
+        else:
+            ax.set_xlabel(
+                "Sample",
+                fontproperties=house_font(active.font_size, legacy=is_legacy),
+            )
     return ax
 
 
@@ -956,6 +1315,7 @@ def plot_stats(
     *,
     x: str | None = None,
     y: str | None = None,
+    hue: str | None = None,
     kind: str = "paired",
     ci: Sequence[float] | np.ndarray | None = None,
     labels: Sequence[str] | None = None,
@@ -970,6 +1330,8 @@ def plot_stats(
         Statistical observations or effect sizes.
     x, y : str | None, optional
         Column names for DataFrame input.
+    hue : str | None, optional
+        Group column colouring the points of ``kind='scatter'`` (one shared fit).
     kind : {'paired', 'scatter', 'forest'}, default 'paired'
         Statistical plot layout.
     ci : array-like | None, optional
@@ -1008,13 +1370,35 @@ def plot_stats(
         yv = np.asarray(df[yc], dtype=float)
         ok = np.isfinite(xv) & np.isfinite(yv)
         xv, yv = xv[ok], yv[ok]
-        ax.scatter(xv, yv, s=16, color=active.colors[0], alpha=0.8, lw=0)
+        if hue is None:
+            ax.scatter(xv, yv, s=12, color=active.colors[0], alpha=0.65, lw=0)
+        else:
+            hv = np.asarray(df[hue]).astype(str)[ok]
+            for i, h in enumerate(dict.fromkeys(hv)):
+                ax.scatter(
+                    xv[hv == h],
+                    yv[hv == h],
+                    s=12,
+                    color=active.colors[i % len(active.colors)],
+                    alpha=0.7,
+                    lw=0,
+                    label=h,
+                )
+            ax.legend(frameon=False, prop=house_font(active.legend_size, legacy=is_legacy), handletextpad=0.2)
         if xv.size >= 2:
             slope, intercept = np.polyfit(xv, yv, 1)
             xs = np.linspace(xv.min(), xv.max(), 50)
-            ax.plot(xs, slope * xs + intercept, color=active.ink, lw=1.0, ls="--")
-        ax.set_xlabel(str(xc), fontproperties=house_font(legacy=is_legacy))
-        ax.set_ylabel(str(yc), fontproperties=house_font(legacy=is_legacy))
+            fit = slope * xs + intercept
+            sxx = float(((xv - xv.mean()) ** 2).sum())
+            if xv.size > 2 and sxx > 0:
+                from scipy.stats import t as student_t
+
+                s = float(np.sqrt(((yv - slope * xv - intercept) ** 2).sum() / (xv.size - 2)))
+                half = student_t.ppf(0.975, xv.size - 2) * s * np.sqrt(1 / xv.size + (xs - xv.mean()) ** 2 / sxx)
+                ax.fill_between(xs, fit - half, fit + half, color=active.ink, alpha=0.10, lw=0, zorder=1)
+            ax.plot(xs, fit, color=active.ink, lw=1.0)
+        ax.set_xlabel(_axis_label(xc), fontproperties=house_font(legacy=is_legacy))
+        ax.set_ylabel(_axis_label(yc), fontproperties=house_font(legacy=is_legacy))
         return ax
 
     # forest
@@ -1143,10 +1527,9 @@ def plot_grammar(
                         yerr=sems,
                         width=slot_w * 0.88,
                         color=col,
-                        alpha=0.82,
-                        capsize=2.5,
-                        edgecolor=active.ink,
-                        lw=0.6,
+                        lw=0,
+                        capsize=2.0,
+                        error_kw=dict(ecolor=active.ink, elinewidth=0.8, capthick=0.8),
                         label=str(g),
                     )
         else:  # box
@@ -1193,8 +1576,8 @@ def plot_grammar(
             else:  # line
                 ax.plot(sub[xc], sub[yc], color=col, lw=1.2, marker="o", ms=3, label=lbl)
 
-    ax.set_xlabel(str(xc), fontproperties=house_font(legacy=is_legacy))
-    ax.set_ylabel(str(yc), fontproperties=house_font(legacy=is_legacy))
+    ax.set_xlabel(_axis_label(xc), fontproperties=house_font(legacy=is_legacy))
+    ax.set_ylabel(_axis_label(yc), fontproperties=house_font(legacy=is_legacy))
     if hue is not None:
         if legend_handles is not None:
             ax.legend(handles=legend_handles, frameon=False, fontsize=STYLE["legend.fontsize"], loc="best")
@@ -1227,7 +1610,7 @@ def plot_source(
     labels : sequence of str | None, optional
         Optional labels when plotting individual ROI traces.
     kind : {'timecourse', 'envelope', '3d'}, default 'timecourse'
-        ``'timecourse'`` draws up to 6 ROI traces (or mean ± SD when many vertices);
+        ``'timecourse'`` draws up to 6 ROI traces, or every vertex as a hairline with the mean on top;
         ``'envelope'`` draws the mean and min/max envelope across vertices.
     time_unit : {'ms', 's'}, default 'ms'
         Display unit for time ticks.
@@ -1255,13 +1638,24 @@ def plot_source(
     active = apply_style(ax, style, n_series=n_series)
     is_legacy = active.name == "legacy"
 
-    if kind == "envelope" or mat.shape[0] > 6:
+    if kind == "timecourse" and mat.shape[0] > 6:
+        from .._house import BUTTERFLY_TRACE
+        from .microstate import draw_butterfly
+
+        draw_butterfly(
+            ax, t_sec, mat, use_collection=True, color=active.muted, alpha=0.35, lw=BUTTERFLY_TRACE["lw"], zorder=2
+        )
+        ax.plot(t_sec, mat.mean(axis=0), color=active.colors[0], lw=active.linewidth, zorder=3, label="Mean")
+        lo, hi = float(mat.min()), float(mat.max())
+        ax.set_ylim(lo - 0.04 * (hi - lo), hi + 0.04 * (hi - lo) if hi > lo else hi + 1)
+        ax.legend(frameon=False, prop=house_font(active.legend_size, legacy=is_legacy), loc="upper left")
+    elif kind == "envelope":
         mean = mat.mean(axis=0)
         lo, hi = mat.min(axis=0), mat.max(axis=0)
         col = active.colors[0]
         ax.fill_between(t_sec, lo, hi, color=col, alpha=0.18, lw=0, label="Min–Max")
         ax.plot(t_sec, mean, color=col, lw=1.2, label="Mean")
-        ax.legend(frameon=False, fontsize=STYLE["legend.fontsize"], loc="upper right")
+        ax.legend(frameon=False, prop=house_font(active.legend_size, legacy=is_legacy), loc="upper right")
     else:
         for i in range(mat.shape[0]):
             col = active.colors[i % len(active.colors)]
@@ -1270,7 +1664,7 @@ def plot_source(
             )
             ax.plot(t_sec, mat[i], color=col, lw=1.1, label=lbl)
         if mat.shape[0] > 1 or labels is not None:
-            ax.legend(frameon=False, fontsize=STYLE["legend.fontsize"], loc="upper right")
+            ax.legend(frameon=False, prop=house_font(active.legend_size, legacy=is_legacy), loc="upper right")
 
     if t_sec[0] <= 0.0 <= t_sec[-1]:
         ax.axvline(0.0, color="0.65", lw=0.6, ls="--", zorder=1)

@@ -24,10 +24,40 @@ from ._pipeline import (
     root_figure,
     scoped_style,
 )
+from ._tokens import MAGNITUDE_CMAP
 
 __all__ = ["plot", "timecourse", "generalization"]
 
-_DECODING_KINDS = ("auto", "timecourse", "generalization", "conn", "connectivity", "circle")
+_DECODING_KINDS = ("auto", "timecourse", "generalization", "conn", "connectivity", "circle", "network", "confusion")
+
+
+def _network(matrix: Any, info: Any, *, quantity: str = "Connectivity", **kwargs: Any) -> Display:
+    from ._compose import ColorGuide
+    from ._house import MM
+    from ._render._axes import style_colorbar
+    from ._render.group_panels import plot_network
+
+    kwargs.pop("compose", None)
+    post_opts = collect_post_plot_options(kwargs)
+    with scoped_style(extract_style_overrides(kwargs, keep=frozenset({"cmap"}))) as active:
+        external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
+        ax = plot_network(matrix, info, **kwargs)
+        m = ax._brainplot_conn_mappable
+        if external_cax is not None or own_fig:
+            where = (
+                {"cax": external_cax}
+                if external_cax is not None
+                else {"ax": ax, "shrink": 0.6, "fraction": 0.05, "pad": 0.03}
+            )
+            style_colorbar(root_figure(ax).colorbar(m, **where), vlim=m.get_clim(), label=quantity)
+        if own_fig:
+            fig = root_figure(ax)
+            fig.set_size_inches(58 * MM, 46 * MM)
+            fig.subplots_adjust(left=0.01, right=0.86, bottom=0.02, top=0.98)
+        guide = ColorGuide(cmap=m.get_cmap(), norm=m.norm, unit=quantity, quantity=quantity)
+        return apply_post_plot_options(
+            Display(root_figure(ax), ax, kind="conn", guides=[guide]), post_opts, active=active
+        )
 
 
 def plot(
@@ -51,7 +81,7 @@ def plot(
         - Square connectivity matrix for ``kind='conn'`` / ``'connectivity'``.
     scores : array-like | None, optional
         Decoding scores array when ``data`` is ``times``.
-    kind : {'auto', 'timecourse', 'generalization', 'conn', 'connectivity'}, default 'auto'
+    kind : {'auto', 'timecourse', 'generalization', 'conn', 'connectivity', 'circle', 'network', 'confusion'}, default 'auto'
         Decoding plot variant. ``'auto'`` chooses ``'generalization'`` when ``scores`` is
         a square 2-D ``(n_times, n_times)`` matrix (or 3-D subject stack), otherwise ``'timecourse'``.
     ax, subfig, cax : matplotlib Axes / SubFigure, optional
@@ -85,6 +115,22 @@ def plot(
 
         return stats.plot(data, kind="circle" if kind == "circle" else "conn", **kwargs)
 
+    if kind == "confusion":  # rows true class, columns predicted class, cells as shares of each row
+        from . import stats
+
+        cells = {
+            "cmap": MAGNITUDE_CMAP,
+            "fmt": ".0%",
+            "vlim": (0.0, 1.0),
+            "quantity": "Share",
+            "xlabel": "Predicted",
+            "ylabel": "True",
+        }
+        labels = kwargs.pop("labels", None)
+        return stats.plot(data, kind="heatmap", **{**cells, "row_labels": labels, "col_labels": labels, **kwargs})
+    if kind == "network":
+        return _network(data, scores if scores is not None else kwargs.pop("info"), **kwargs)
+
     if scores is not None and not isinstance(scores, bool):
         times_arg, scores_arg = data, scores
     elif "times" in kwargs:
@@ -101,6 +147,7 @@ def plot(
     stat_test = kwargs.pop("stat_test", None)
     auto_sem = bool(kwargs.pop("auto_sem", False))
     alpha = float(kwargs.pop("alpha", 0.05))
+    kwargs.pop("compose", None)  # accepted so every panel is called alike
 
     arr = np.asarray(scores_arg, dtype=float)
     t_arr = np.asarray(times_arg, dtype=float)
@@ -161,7 +208,14 @@ def plot(
                         }
                     )
                 root_figure(ax_out)._brainplot_provenance = {"steps": prov_steps}
-            disp = Display(root_figure(ax_out), ax_out, kind="mvpa")
+            from ._compose import mappable_guides
+
+            disp = Display(
+                root_figure(ax_out),
+                ax_out,
+                kind="mvpa",
+                guides=mappable_guides([mappable] if mappable is not None else [], metric_lbl),
+            )
             return apply_post_plot_options(disp, post_opts, active=active)
 
         from ._render.decoding import plot_mvpa_timecourse

@@ -5,6 +5,7 @@ import warnings
 
 import numpy as np
 
+from .._color import tint
 from .._inputs import require_voltage, scale_eeg, seconds
 from .._house import (
     ERP_BAND,
@@ -17,8 +18,9 @@ from .._house import (
     format_tick_value,
     journal_l_axes,
     legend_room,
+    row_major,
 )
-from .._tokens import MULTI_CONDITION_DASHES
+from .._tokens import MULTI_CONDITION_DASHES, TWO_FACTOR_DASHES
 from ._axes import (
     apply_style,
     check_time_unit,
@@ -26,9 +28,43 @@ from ._axes import (
     house_font,
     measure_on,
     new_ax,
+    panel_name,
     set_tick_fonts,
     time_axis,
 )
+
+
+def _place_roi_label(ax, text, renderer):
+    """Keep the in-axes ROI label off the onset line and curves: left corner, right of onset, then above."""
+    ab = ax.get_window_extent(renderer)
+    curves = []
+    for ln in ax.lines:
+        if len(ln.get_xdata()) > 2:
+            xy = ln.get_transform().transform(ln.get_xydata())
+            curves.append(xy[np.isfinite(xy).all(axis=1)])
+    lo, hi = ax.get_xlim()
+    onset_px = ax.transData.transform((0.0, 0.0))[0] if lo < 0 < hi else None
+    pad = 1.5 * _root_figure(ax).dpi / 72.0
+    others = [t.get_window_extent(renderer) for t in ax.texts if t is not text and t.get_text().strip()]
+
+    def _clear():
+        b = text.get_window_extent(renderer)
+        if onset_px is not None and b.x0 - pad < onset_px < b.x1 + pad:
+            return False
+        if b.x1 > ab.x1 or any(b.overlaps(o) for o in others):
+            return False
+        return not any(
+            ((c[:, 0] > b.x0 - pad) & (c[:, 0] < b.x1 + pad) & (c[:, 1] > b.y0 - pad) & (c[:, 1] < b.y1 + pad)).any()
+            for c in curves
+        )
+
+    if _clear():
+        return
+    if onset_px is not None:
+        text.set_x((onset_px + 2.0 * pad - ab.x0) / ab.width)
+        if _clear():
+            return
+    text.set(x=1.0, y=1.02, ha="right", va="bottom")
 
 
 def _root_figure(obj):
@@ -328,10 +364,14 @@ def plot_erp_waveform(
     invert_y=None,
     dash_redundancy=None,
     linestyles=None,
+    two_factor=None,
+    group_label=None,
+    ylim=None,
     legend_loc=None,
     time_unit="ms",
     roi_label=True,
     significance_mask=None,
+    compose=False,
     ax=None,
     subfig=None,
     style=None,
@@ -393,6 +433,8 @@ def plot_erp_waveform(
     time_unit : {"ms", "s"}, optional
         Display milliseconds (default) or seconds without changing the input
         time vector, windows, or plotted coordinates.
+    roi_label : bool or str, optional
+        True shows the averaged channel names, a string shows that text, False hides it.
     ax : matplotlib.axes.Axes, optional
         Draw on this axes without clearing it; otherwise create one.
     style : str or Style, optional
@@ -575,20 +617,23 @@ def plot_erp_waveform(
     theme = apply_style(ax, style, n_series=len(y))
     is_legacy = _is_legacy_style(theme, legacy=legacy)
     font = {"fontfamily": house_families(legacy=is_legacy), "color": theme.ink}
-    if roi_label and roi_names:
+    roi_text = roi_label if isinstance(roi_label, str) else (", ".join(roi_names) if roi_label and roi_names else "")
+    roi_artist = None
+    if roi_text:
         if is_legacy:
             if not ax.get_title():
-                ax.set_title(", ".join(roi_names), pad=11, fontsize=STYLE["axes.titlesize"], **font)
+                ax.set_title(roi_text, pad=4 if compose else 11, fontsize=theme.tick_size, **font)
+                ax._brainplot_keep_title = compose
         else:
-            ax.text(
+            roi_artist = ax.text(
                 0.02,
                 0.96,
-                ", ".join(roi_names),
+                roi_text,
                 transform=ax.transAxes,
                 ha="left",
                 va="top",
-                fontsize=theme.title_size,
-                fontweight="bold",
+                fontsize=theme.tick_size,
+                fontweight="normal",
                 **font,
             )
     if invert_y is not None:
@@ -598,27 +643,33 @@ def plot_erp_waveform(
     else:
         negative_up = theme.polarity == "negative_up"
 
-    win_style = ERP_WINDOW if is_legacy else dict(color=theme.window_color, alpha=theme.window_alpha, lw=0, zorder=0)
+    win_style = dict(color=theme.window_color, alpha=theme.window_alpha, lw=0, zorder=0)
     for start, end, label in window_list:
         ax.axvspan(start, end, **win_style)
         if label:
             ax.text(
                 (start + end) / 2,
-                1.0 if is_legacy else 0.97,
+                0.97,
                 label,
                 transform=ax.get_xaxis_transform(),
                 ha="center",
-                va="bottom" if is_legacy else "top",
-                fontsize=6.5 if is_legacy else max(6.0, theme.tick_size),
+                va="top",
+                fontsize=theme.title_size,
                 fontweight="bold",
                 **font,
             )
     low_env, high_env, series = [], [], []
-    lw_use = 0.9 if is_legacy else theme.linewidth
-    sem_alpha = ERP_BAND["alpha"] if is_legacy else theme.sem_alpha
-    auto_dash = (not is_legacy) and (dash_redundancy is True or (dash_redundancy is None and len(y) >= 4))
+    lw_use = theme.linewidth
+    sem_alpha = theme.sem_alpha
+    use_two_factor = (
+        bool(two_factor) if two_factor is not None else (linestyles is None and not theme.redundant and len(y) >= 4)
+    )
+    n_cond = (len(y) // 2 if len(y) % 2 == 0 else min(3, len(y))) if use_two_factor else len(theme.colors)
+    auto_dash = dash_redundancy is True
     for i, curve in enumerate(y):
-        color = theme.colors[i % len(theme.colors)]
+        color = (
+            theme.colors[(i % n_cond) % len(theme.colors)] if use_two_factor else theme.colors[i % len(theme.colors)]
+        )
         line_kw = {
             "color": color,
             "lw": lw_use,
@@ -628,6 +679,11 @@ def plot_erp_waveform(
             line_kw["solid_capstyle"] = "round"
         if linestyles is not None:
             line_kw["ls"] = linestyles[i % len(linestyles)]
+        elif use_two_factor:
+            if is_legacy:
+                line_kw["ls"] = TWO_FACTOR_DASHES[(i // n_cond) % len(TWO_FACTOR_DASHES)]
+            elif i >= n_cond:  # second factor: a lighter tint reads calmer than six tangled dash patterns
+                line_kw["color"] = color = tint(color)
         elif theme.redundant:
             markers = ("o", "s", "^", "D", "P", "X")
             line_kw.update(
@@ -637,7 +693,7 @@ def plot_erp_waveform(
                 ms=3,
             )
         elif auto_dash:
-            line_kw["ls"] = MULTI_CONDITION_DASHES[i % len(MULTI_CONDITION_DASHES)]
+            line_kw["ls"] = TWO_FACTOR_DASHES[i % len(TWO_FACTOR_DASHES)]
         draw_waveform_trace(
             ax, ts, curve, line_kw=line_kw, band=limits[i], fill_kw={"color": color, "alpha": sem_alpha, "lw": 0}
         )
@@ -650,23 +706,28 @@ def plot_erp_waveform(
     renderer = measure_on(ax)
     root_fig = _root_figure(ax)
     height_pt = ax.get_window_extent(renderer).height * 72 / root_fig.dpi
-    ylim = data_ylim(dict(enumerate(series)), height_pt, negative_up)
+    if ylim is not None:
+        ylim = [float(min(ylim)), float(max(ylim))]
+    else:
+        ylim = data_ylim(dict(enumerate(series)), height_pt, negative_up)
     lo, hi = ts[0], ts[-1]
-    if labels and len(labels) > 1:
-        use_top_strip = (not is_legacy) and (
-            legend_loc == "top_strip" or (legend_loc is None and (len(labels) >= 4 or bool(window_list)))
+    if (not compose) and labels and len(labels) > 1:
+        use_top_strip = legend_loc == "top_strip" or (
+            legend_loc is None and (not is_legacy) and (len(labels) >= 4 or bool(window_list))
         )
         if use_top_strip:
+            ncol = min(len(labels), 3)
             legend = ax.legend(
+                handles=row_major(ax.get_legend_handles_labels()[0], ncol),
                 loc="lower left",
-                bbox_to_anchor=(0.0, 1.02),
-                ncol=min(len(labels), 4),
-                prop=house_font(theme.legend_size),
+                bbox_to_anchor=(0.0, 1.05 if is_legacy else 1.02),
+                ncol=ncol,
+                prop=house_font(theme.legend_size, legacy=is_legacy),
                 frameon=False,
                 borderaxespad=0.0,
-                handlelength=2.0,
-                columnspacing=1.2,
-                labelspacing=0.3,
+                handlelength=1.6,
+                columnspacing=0.9,
+                labelspacing=0.25,
             )
         elif legend_loc is not None:
             legend = ax.legend(
@@ -723,6 +784,7 @@ def plot_erp_waveform(
             ms_labels=time_unit == "ms",
             renderer=renderer,
             text_style=font,
+            windows=[w[:2] for w in window_list],
         )
         set_tick_fonts(ax)
     elif not is_legacy:
@@ -753,9 +815,27 @@ def plot_erp_waveform(
         # Legacy windows that exclude the event cannot show a vertical axis at zero.
         ax.set_ylim(*(ylim[::-1] if negative_up else ylim))
         time_axis(ax, ts, time_unit, mode="tfr", legacy=True)
-        ax.set_ylabel("Amplitude (µV)", fontproperties=house_font(6, legacy=True), labelpad=2)
+        ax.set_ylabel("Amplitude (µV)", fontproperties=house_font(theme.tick_size, legacy=True), labelpad=2)
     if significance_mask is not None:
         draw_significance_mask_bar(ax, ts, significance_mask, color=theme.ink if not is_legacy else "#1E293B")
+    if roi_artist is not None:
+        _place_roi_label(ax, roi_artist, renderer)
+    if group_label and compose and not is_legacy:
+        panel_name(ax, group_label, size=theme.title_size, color=theme.ink)
+    elif group_label:
+        below_pt = 26.0 if not is_legacy else 10.0
+        ax.annotate(
+            str(group_label),
+            (0.5, 0.0),
+            xycoords="axes fraction",
+            xytext=(0, -below_pt),
+            textcoords="offset points",
+            ha="center",
+            va="top",
+            fontproperties=house_font(theme.title_size, legacy=is_legacy),
+            fontweight="bold",
+            color=theme.ink,
+        )
     return ax
 
 
@@ -783,6 +863,95 @@ from ._scalp import (
 )
 
 
+def _is_interactive_backend() -> bool:
+    """Return True when the active Matplotlib backend is interactive (Jupyter widget / GUI window)."""
+    import matplotlib
+
+    be = str(matplotlib.get_backend() or "").lower()
+    if not be:
+        return False
+    non_interactive = ("agg", "svg", "pdf", "ps", "cairo", "template", "pgf", "inline")
+    # Note: 'module://ipympl.backend_nbagg' and 'widget'/'nbagg' are interactive.
+    if any(tok in be for tok in ("ipympl", "widget", "nbagg")):
+        return True
+    if any(be == tok or be.endswith(tok) for tok in non_interactive):
+        return False
+    return True
+
+
+def _attach_topo_grid_click_handler(
+    root_fig,
+    channel_axes,
+    ch_names,
+    ts,
+    y_means,
+    *,
+    bands_err=None,
+    labels=None,
+    colors=None,
+    linestyles=None,
+    windows=(),
+    negative_up=False,
+    time_unit="ms",
+    times_in_ms=False,
+    style=None,
+    legacy=None,
+):
+    """Connect button_press_event so clicking any channel inset pops up its full ERP waveform."""
+    ch_ax_to_idx = {a: i for i, a in enumerate(channel_axes)}
+    t_sec = ts / 1000.0 if times_in_ms else ts
+    popups = []
+
+    def _on_click(event):
+        if event.inaxes not in ch_ax_to_idx:
+            return None
+        ch_idx = ch_ax_to_idx[event.inaxes]
+        ch_name = ch_names[ch_idx]
+        curves = y_means[:, ch_idx, :]
+        band_arg = None
+        if bands_err is not None and any(b is not None for b in bands_err):
+            lo_list = [b[0][ch_idx] if b is not None else curves[k] for k, b in enumerate(bands_err)]
+            hi_list = [b[1][ch_idx] if b is not None else curves[k] for k, b in enumerate(bands_err)]
+            band_arg = (np.asarray(lo_list), np.asarray(hi_list))
+        win_sec = (
+            [(float(w[0]) / 1000.0, float(w[1]) / 1000.0, *w[2:]) for w in windows] if times_in_ms else list(windows)
+        )
+        zoom_ax = plot_erp_waveform(
+            curves,
+            times=t_sec,
+            unit="uV",
+            labels=list(labels) if labels is not None else None,
+            band=band_arg,
+            windows=win_sec or None,
+            linestyles=list(linestyles) if linestyles is not None else None,
+            polarity="negative_up" if negative_up else "positive_up",
+            time_unit=time_unit,
+            style=style,
+            legacy=legacy,
+        )
+        zoom_fig = _root_figure(zoom_ax)
+        zoom_ax.set_title(
+            str(ch_name),
+            fontproperties=house_font(style.title_size if style is not None else 7.0, legacy=bool(legacy)),
+            fontweight="bold",
+            pad=10,
+        )
+        zoom_fig._brainplot_zoom_channel = str(ch_name)
+        popups.append(zoom_fig)
+        root_fig._brainplot_last_popup = zoom_fig
+        if _is_interactive_backend():
+            try:
+                zoom_fig.show()
+            except Exception:
+                pass
+        return zoom_fig
+
+    cid = root_fig.canvas.mpl_connect("button_press_event", _on_click)
+    root_fig._brainplot_topo_click_cid = cid
+    root_fig._brainplot_topo_popups = popups
+    root_fig._brainplot_topo_click_callback = _on_click
+
+
 def render_erp_topo_grid(
     info,
     times,
@@ -806,6 +975,7 @@ def render_erp_topo_grid(
     subfig=None,
     ax=None,
     legacy=None,
+    interactive=None,
 ):
     """Shared montage-aware 2D topographic ERP waveform grid renderer.
 
@@ -905,7 +1075,7 @@ def render_erp_topo_grid(
     )
 
     boxes_fig, boxes_mm, (cx_head, cy_head, r_head), (bw_mm, bh_mm) = _compute_topo_inset_boxes(
-        xy_norm, avail_mm, w_mm, h_mm, target_aspect=1.35
+        xy_norm, avail_mm, w_mm, h_mm, target_aspect=1.55, min_box_mm=(14.0, 9.0)
     )
 
     layout_warnings = []
@@ -937,7 +1107,7 @@ def render_erp_topo_grid(
     )
     sem_alpha = ERP_BAND["alpha"] if is_legacy else active_style.sem_alpha
     lw_trace = float(np.clip(bh_mm * 0.065, 0.45, 0.95))
-    ch_font_pt = float(np.clip(bh_mm * 0.42, 3.6, 6.2))
+    ch_font_pt = 5.0
     font_kw = {"fontfamily": house_families(legacy=is_legacy), "color": active_style.ink}
 
     channel_axes = []
@@ -1023,13 +1193,18 @@ def render_erp_topo_grid(
         scale_ax.spines[side].set_color(active_style.spine)
         scale_ax.spines[side].set_linewidth(active_style.axes_linewidth)
 
-    x_ticks_vals = [lo_x, 0.0, hi_x] if lo_x < 0.0 < hi_x else [lo_x, hi_x]
+    # Sampling rarely ends on a round time: label the last tenth of a second inside the range.
+    tenth = 100.0 if times_in_ms else 0.1
+    x0_t, x1_t = np.ceil(lo_x / tenth - 0.05) * tenth, np.floor(hi_x / tenth + 0.05) * tenth
+    if x0_t >= x1_t:
+        x0_t, x1_t = lo_x, hi_x
+    x_ticks_vals = [x0_t, 0.0, x1_t] if x0_t < 0.0 < x1_t else [x0_t, x1_t]
     scale_factor = 1.0 if times_in_ms else (1000.0 if time_unit == "ms" else 1.0)
     x_unit_lbl = "ms" if (times_in_ms or time_unit == "ms") else "s"
     scale_ax.set_xticks(x_ticks_vals)
     scale_ax.set_xticklabels(
         [format_tick_value(v * scale_factor) for v in x_ticks_vals],
-        fontsize=4.8,
+        fontsize=active_style.tick_size,
         fontfamily=house_families(legacy=is_legacy),
         color=active_style.muted,
     )
@@ -1037,14 +1212,17 @@ def render_erp_topo_grid(
     scale_ax.set_yticks(y_ticks_vals)
     scale_ax.set_yticklabels(
         [format_tick_value(v) for v in y_ticks_vals],
-        fontsize=4.8,
+        fontsize=active_style.tick_size,
         fontfamily=house_families(legacy=is_legacy),
         color=active_style.muted,
     )
-    scale_ax.tick_params(length=1.8, width=0.45, pad=1.2, colors=active_style.muted)
-    scale_ax.set_xlabel(f"Time ({x_unit_lbl})", fontsize=5.0, labelpad=1.2, **font_kw)
+    scale_ax.tick_params(length=1.8, width=0.45, pad=2.8, colors=active_style.muted)
+    scale_ax.set_xlabel(f"Time ({x_unit_lbl})", fontsize=active_style.tick_size, labelpad=1.5, **font_kw)
     pol_lbl = "−µV up" if negative_up else "+µV up"
-    scale_ax.set_ylabel(f"µV ({pol_lbl})", fontsize=5.0, labelpad=1.2, **font_kw)
+    scale_ax.set_ylabel(f"µV ({pol_lbl})", fontsize=active_style.tick_size, labelpad=1.5, **font_kw)
+    from ._axes import avoid_corner_tick_overlap
+
+    avoid_corner_tick_overlap(scale_ax, min_pad_px=0.5)
 
     # 4. Shared legend centered at the bottom.
     if legend_handles and labels:
@@ -1069,7 +1247,7 @@ def render_erp_topo_grid(
                 transform=host_ax.transAxes,
                 ha="center",
                 va="top",
-                fontsize=active_style.title_size + 0.5,
+                fontsize=active_style.title_size,
                 fontweight="bold",
                 **font_kw,
             )
@@ -1080,10 +1258,30 @@ def render_erp_topo_grid(
                 str(title),
                 ha="center",
                 va="top",
-                fontsize=active_style.title_size + 0.5,
+                fontsize=active_style.title_size,
                 fontweight="bold",
                 **font_kw,
             )
+
+    use_interactive = _is_interactive_backend() if interactive is None else bool(interactive)
+    if use_interactive and channel_axes:
+        _attach_topo_grid_click_handler(
+            root_fig,
+            channel_axes,
+            list(info["ch_names"]),
+            ts,
+            y_means,
+            bands_err=bands_err,
+            labels=labels,
+            colors=colors,
+            linestyles=linestyles,
+            windows=windows,
+            negative_up=negative_up,
+            time_unit=time_unit,
+            times_in_ms=times_in_ms,
+            style=active_style,
+            legacy=is_legacy,
+        )
 
     return root_fig, {
         "channel_axes": channel_axes,
@@ -1174,10 +1372,12 @@ def plot_erp_topo_grid(
     time_unit="ms",
     title=None,
     figsize=None,
+    size=None,
     ax=None,
     subfig=None,
     style=None,
     legacy=None,
+    interactive=None,
 ):
     """Plot multi-condition ERP waveforms arranged at 2D scalp electrode coordinates."""
     check_time_unit(time_unit)
@@ -1288,9 +1488,10 @@ def plot_erp_topo_grid(
 
     if figsize is not None:
         figsize_mm = (float(figsize[0]) / MM, float(figsize[1]) / MM)
+    elif str(size).lower() == "full":
+        figsize_mm = (180.0, 240.0)
     else:
-        n_ch = len(picked_info["ch_names"])
-        figsize_mm = (210.0, 165.0) if n_ch >= 64 else (180.0, 140.0)
+        figsize_mm = (180.0, 180.0)
 
     fig, _meta = render_erp_topo_grid(
         picked_info,
@@ -1311,5 +1512,6 @@ def plot_erp_topo_grid(
         ax=ax,
         subfig=subfig,
         legacy=is_legacy,
+        interactive=interactive,
     )
     return fig

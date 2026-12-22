@@ -12,6 +12,7 @@ Implements an offscreen PyVista cortical surface rendering pipeline with:
 from __future__ import annotations
 
 import os
+import warnings
 from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
@@ -19,12 +20,13 @@ from typing import Any
 
 import numpy as np
 
-from .._house import MM
+from .._house import ERP_CMAP, MM
 from ._axes import apply_style, house_font, style_colorbar
 
 __all__ = [
     "BrainRenderer",
     "plot_source_3d",
+    "signed_threshold_cmap",
     "threshold_cmap",
 ]
 
@@ -46,6 +48,18 @@ def _threshold_cmap(cmap_name: str):
 def threshold_cmap(cmap_name: str = "hot"):
     """Return a colormap whose lowest LUT entry is transparent (values <= fmin reveal grey cortex)."""
     return _threshold_cmap(str(cmap_name))
+
+
+def signed_threshold_cmap(cmap_name: str, fmin: float, fmax: float):
+    """Diverging colormap over ``[-fmax, fmax]`` that is transparent where ``|value| <= fmin``."""
+    import matplotlib
+    import matplotlib.colors
+
+    x = np.linspace(-1.0, 1.0, 256) * float(fmax)
+    depth = np.clip((np.abs(x) - fmin) / max(fmax - fmin, 1e-12), 0.0, 1.0)
+    lut = matplotlib.colormaps[cmap_name](0.5 + 0.5 * np.sign(x) * (0.3 + 0.7 * depth))  # start at a visible tint
+    lut[np.abs(x) <= fmin, 3] = 0.0
+    return matplotlib.colors.ListedColormap(lut)
 
 
 def _require_pyvista():
@@ -192,6 +206,7 @@ class BrainRenderer:
         surface: str = "inflated",
         cmap_name: str = "hot",
         size: int = 800,
+        signed: bool = False,
     ) -> None:
         pv = _require_pyvista()
         pv.OFF_SCREEN = True
@@ -200,6 +215,7 @@ class BrainRenderer:
         self.surface = str(surface)
         self.cmap_name = str(cmap_name)
         self.size = int(size)
+        self.signed = bool(signed)
         self._pv = pv
         self._surfaces: dict[str, tuple[Any, np.ndarray, Any]] = {}
         self._plotters: list[Any] = []
@@ -295,13 +311,18 @@ class BrainRenderer:
             smoothing_steps=10,
         )
 
-        cmap = threshold_cmap(self.cmap_name)
-        denom = max(float(fmax) - float(fmin), 1e-12)
-        t = np.zeros(n_verts, dtype=np.float64)
-        above = active_mask & np.isfinite(smoothed) & (smoothed > float(fmin))
-        if np.any(above):
-            norm_vals = np.clip((smoothed[above] - float(fmin)) / denom, 0.0, 1.0)
-            t[above] = (1.0 / 255.0) + norm_vals * (254.0 / 255.0)
+        if self.signed:
+            cmap = signed_threshold_cmap(self.cmap_name, float(fmin), float(fmax))
+            shown = np.where(active_mask & np.isfinite(smoothed), smoothed, 0.0)
+            t = np.clip(0.5 + 0.5 * shown / float(fmax), 0.0, 1.0)
+        else:
+            cmap = threshold_cmap(self.cmap_name)
+            denom = max(float(fmax) - float(fmin), 1e-12)
+            t = np.zeros(n_verts, dtype=np.float64)
+            above = active_mask & np.isfinite(smoothed) & (smoothed > float(fmin))
+            if np.any(above):
+                norm_vals = np.clip((smoothed[above] - float(fmin)) / denom, 0.0, 1.0)
+                t[above] = (1.0 / 255.0) + norm_vals * (254.0 / 255.0)
 
         rgba = cmap(t)
         alpha = rgba[:, 3:4]
@@ -440,11 +461,13 @@ def plot_source_3d(
     window: tuple[float, float] | None = None,
     threshold_pct: float = 90.0,
     max_pct: float = 99.5,
-    cmap: str = "hot",
+    cmap: str | None = None,
+    signed: bool = False,
     subjects_dir: str | os.PathLike[str] | None = None,
     subject: str | None = None,
     size: int = 800,
     colorbar_label: str = "Source amplitude",
+    clim: tuple[float, float] | None = None,
     ax: Any = None,
     cax: Any = None,
     subfig: Any = None,
@@ -471,8 +494,11 @@ def plot_source_3d(
         Percentile for ``fmin`` below which the cortex remains grey.
     max_pct : float, default 99.5
         Percentile for ``fmax`` (upper limit of the colormap).
-    cmap : str, default 'hot'
-        Matplotlib colormap name.
+    cmap : str | None, optional
+        Matplotlib colormap name; ``'hot'`` by default, ``'RdBu_r'`` with ``signed=True``.
+    signed : bool, default False
+        Colour both directions (t values, differences): ``|value| <= fmin`` stays grey and the scale is ``±fmax``.
+        Without it negative values are not drawn.
     subjects_dir : str | Path | None, optional
         FreeSurfer ``SUBJECTS_DIR`` containing *subject*.
     subject : str | None, optional
@@ -481,6 +507,8 @@ def plot_source_3d(
         Offscreen screenshot resolution in pixels.
     colorbar_label : str, default 'Source amplitude'
         Label for the horizontal colorbar.
+    clim : tuple of (float, float) | None, optional
+        Fixed ``(fmin, fmax)``, so several windows or conditions share one scale. Overrides both percentiles.
     ax, cax, subfig : matplotlib containers, optional
         Optional target containers for composition inside ``bp.mosaic``.
     style : str | Style | None, optional
@@ -506,6 +534,20 @@ def plot_source_3d(
     hemis = ["lh", "rh"] if hemi == "both" else [hemi]
     values_by_hemi, verts_by_hemi, _time_label = _extract_stc_hemi_values(data, time=time, window=window)
     fmin, fmid, fmax = _compute_clim(values_by_hemi, hemis, threshold_pct=threshold_pct, max_pct=max_pct)
+    if clim is not None:
+        fmin, fmax = map(float, clim)
+        if not fmin < fmax:
+            raise ValueError(f"clim must be (fmin, fmax) with fmin < fmax; got {clim!r}.")
+        fmid = 0.5 * (fmin + fmax)
+    if signed and not 0 <= fmin < fmax:
+        raise ValueError(f"signed maps need 0 <= fmin < fmax; got ({fmin}, {fmax}).")
+    cmap = cmap or (ERP_CMAP if signed else "hot")
+    if not signed and any((np.asarray(values_by_hemi[h]) < -abs(fmin)).any() for h in hemis):
+        warnings.warn(
+            "Source map has negative values beyond fmin that are not drawn; pass signed=True.",
+            UserWarning,
+            stacklevel=2,
+        )
     resolved_subject = str(subject or getattr(data, "subject", None) or "fsaverage")
 
     # Render hemisphere x view images offscreen, always closing Brain instances in finally
@@ -527,7 +569,9 @@ def plot_source_3d(
     else:
         _require_pyvista()
         s_dir = _resolve_subjects_dir(subjects_dir, subject=resolved_subject)
-        with BrainRenderer(s_dir, subject=resolved_subject, surface=surface, cmap_name=cmap, size=size) as br:
+        with BrainRenderer(
+            s_dir, subject=resolved_subject, surface=surface, cmap_name=cmap, size=size, signed=signed
+        ) as br:
             for view in view_list:
                 for h in hemis:
                     img = br.render(
@@ -551,8 +595,10 @@ def plot_source_3d(
 
     active = resolve_style(style)
     is_legacy = active.name == "legacy"
-    norm = mcolors.Normalize(vmin=fmin, vmax=fmax)
-    sm = cm.ScalarMappable(norm=norm, cmap=threshold_cmap(cmap))
+    lo = -fmax if signed else fmin
+    norm = mcolors.Normalize(vmin=lo, vmax=fmax)
+    bar_cmap = signed_threshold_cmap(cmap, fmin, fmax) if signed else threshold_cmap(cmap)
+    sm = cm.ScalarMappable(norm=norm, cmap=bar_cmap)
     sm.set_array([])
 
     # Single-Axes embedding (e.g. inside bp.mosaic)
@@ -563,9 +609,10 @@ def plot_source_3d(
         ax.set_yticks([])
         for side in ("left", "bottom", "top", "right"):
             ax.spines[side].set_visible(False)
+        ax._brainplot_mappable = sm
         if cax is not None:
             cb = ax.figure.colorbar(sm, cax=cax)
-            style_colorbar(cb, vlim=(fmin, fmax), label=colorbar_label)
+            style_colorbar(cb, vlim=(lo, fmax), label=colorbar_label)
         return ax
 
     n_cols = len(panels)
@@ -609,9 +656,13 @@ def plot_source_3d(
         img_axes.append(ax_i)
 
     cbar_ax = cax if cax is not None else container.add_subplot(gs[1, :])
+    if cax is None:
+        box = cbar_ax.get_position()
+        cbar_ax.set_position([box.x0 + 0.34 * box.width, box.y0, 0.32 * box.width, box.height * 0.8])
     cb = root_fig.colorbar(sm, cax=cbar_ax, orientation="horizontal")
-    cb.set_ticks([fmin, fmid, fmax])
-    cb.set_ticklabels([f"{fmin:.2f}", f"{fmid:.2f}", f"{fmax:.2f}"])
+    ticks = (-fmax, -fmin, fmin, fmax) if signed else (fmin, fmid, fmax)
+    cb.set_ticks(ticks)
+    cb.set_ticklabels([f"{v:.3g}" for v in ticks])
     cb.outline.set_linewidth(0.5)
     cb.outline.set_edgecolor(active.ink)
     cb.ax.tick_params(labelsize=6.5, length=2.0, width=0.5, colors=active.ink)

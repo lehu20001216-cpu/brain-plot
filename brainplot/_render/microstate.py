@@ -1,5 +1,7 @@
 """In-memory butterfly and GFP plots, shared with the legacy time panels."""
 
+import re
+
 import numpy as np
 
 from .._inputs import scale_eeg, seconds
@@ -11,7 +13,6 @@ from .._house import (
     GFP_TRACE_LEGACY,
     LANCET,
     MICROSTATE_TRACE,
-    MS_LANCET,
     resolve_butterfly_colors,
 )
 from ._axes import apply_style, check_time_unit, house_font, new_ax, time_axis
@@ -58,6 +59,18 @@ def draw_butterfly(ax, x, amplitude, *, use_collection=None, **kwargs):
         ax.autoscale_view()
         return lc
     return ax.plot(x_arr, arr.T, **kwargs)
+
+
+def default_state_order(labels):
+    """State order used for colours when none is given: S1, S2, ... so colours match the template maps.
+
+    Numbered labels include missing numbers, so S5 keeps its colour even when S3 never occurs.
+    """
+    present = list(dict.fromkeys(s for s in labels if s is not None))
+    parsed = [re.fullmatch(r"([^\d]*)([1-9]\d?)", s) if isinstance(s, str) else None for s in present]
+    if present and all(parsed) and len({m[1] for m in parsed}) == 1:
+        return [f"{parsed[0][1]}{i}" for i in range(1, max(int(m[2]) for m in parsed) + 1)]
+    return present
 
 
 def draw_gfp(ax, x, gfp, **kwargs):
@@ -197,15 +210,14 @@ def plot_butterfly(
                 textcoords="offset points",
                 va="center",
                 ha="left",
-                fontsize=6,
+                fontproperties=house_font(active.tick_size, legacy=is_legacy),
                 fontweight="bold",
                 color=gfp_col,
                 annotation_clip=False,
             )
-        raw_max = float(np.abs(amplitude).max())
-        if raw_max > 0:
-            amp = float(np.ceil(raw_max))
-            ax.set_ylim(-amp, amp)
+        lo, hi = min(0.0, float(amplitude.min())), max(0.0, float(amplitude.max()))
+        if hi > lo:
+            ax.set_ylim(lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo))
     time_axis(ax, t, time_unit, mode="microstate", legacy=is_legacy, style=active)
     if not is_legacy:
         ax.tick_params(axis="both", which="major", pad=3.0)
@@ -213,7 +225,7 @@ def plot_butterfly(
         "Amplitude (µV)",
         fontproperties=house_font(active.font_size, legacy=is_legacy),
         color=active.ink,
-        labelpad=1,
+        labelpad=1 if is_legacy else 3,
     )
     return ax
 
@@ -227,10 +239,20 @@ def plot_gfp(
     unit=None,
     reduce=None,
     labels=None,
+    state_order=None,
+    state_colors=None,
+    fill_alpha=0.55,
+    show_butterfly=False,
+    butterfly_color=None,
+    butterfly_alpha=0.42,
+    butterfly_lw=0.28,
+    show_dividers=False,
     accessible=None,
     grayscale=False,
     hatch=None,
     time_unit="ms",
+    ylim=None,
+    compose=False,
     ax=None,
     style=None,
 ):
@@ -282,22 +304,29 @@ def plot_gfp(
     gfp = amplitude.std(axis=0) if amplitude.ndim == 2 else amplitude
     if np.any(gfp < 0):
         raise ValueError("precomputed GFP values must be non-negative")
-    state_order = []
+    resolved_order = []
     if labels is not None:
         labels = np.asarray(labels, dtype=object)
         if labels.shape != gfp.shape:
             raise ValueError("labels must have one state per sample; times 单位为秒 (times are in seconds)")
-        state_order = list(dict.fromkeys(state for state in labels if state is not None))
+        if state_order is not None:
+            resolved_order = list(state_order)
+        else:
+            resolved_order = default_state_order(labels)
 
     from .._style import _PRESETS, _current_overrides
-    from .._tokens import MICROSTATE_HATCHES, OKABE_ITO_PRINT
+    from .._tokens import HOUSE_COLORS, MICROSTATE_HATCHES, OKABE_ITO_PRINT
 
     ax = new_ax(ax, mode="gfp", style=style)
     active = apply_style(ax, style, mode="microstate")
     preset = _PRESETS.get(active.name)
     is_legacy = active.name == "legacy"
-    default_ms = tuple(MS_LANCET) if not is_legacy else tuple(LANCET)
-    palette = default_ms if active.colors in (tuple(LANCET), OKABE_ITO_PRINT) else active.colors
+    default_ms = tuple(STATE_COLOURS)  # both styles: one state, one colour, as in templates and ribbons
+    palette = (
+        tuple(state_colors)
+        if state_colors is not None
+        else (default_ms if active.colors in (tuple(LANCET), OKABE_ITO_PRINT, HOUSE_COLORS) else active.colors)
+    )
     house = active.name in ("brain-paper", "nature", "cell", "legacy")
     has_text_override = "text_color" in _current_overrides.get() or (preset is not None and active.ink != preset.ink)
     use_active_ink = active.ppt_theme == "dark" or active.mode == "fidelity" or has_text_override
@@ -308,30 +337,59 @@ def plot_gfp(
         if hatch is not None
         else (bool(accessible) if accessible is not None else (bool(grayscale) or active.accessible))
     )
+    for i, state in enumerate(resolved_order):
+        if use_hatch:
+            fill_kw = dict(
+                facecolor=palette[i % len(palette)],
+                edgecolor="#FFFFFF",
+                lw=0.3,
+                alpha=fill_alpha,
+                hatch=MICROSTATE_HATCHES[i % len(MICROSTATE_HATCHES)],
+                zorder=1.5 if show_butterfly else 2,
+                label=str(state),
+            )
+        else:
+            fill_kw = dict(
+                color=palette[i % len(palette)],
+                lw=0,
+                alpha=fill_alpha,
+                zorder=1.5 if show_butterfly else 2,
+                label=str(state),
+            )
+        fill_state(ax, t, gfp, labels == state, **fill_kw)
+    if show_butterfly and amplitude.ndim == 2:
+        draw_butterfly(
+            ax,
+            t,
+            amplitude,
+            color=active.ink if butterfly_color is None else butterfly_color,
+            alpha=butterfly_alpha,
+            lw=butterfly_lw,
+            zorder=2,
+        )
     draw_gfp(
         ax,
         t,
         gfp,
         color=gfp_color,
         lw=gfp_kw["lw"] if house else active.linewidth,
-        zorder=gfp_kw["zorder"],
+        zorder=3 if show_butterfly else gfp_kw["zorder"],
     )
-    for i, state in enumerate(state_order):
-        if use_hatch:
-            fill_kw = dict(
-                facecolor=palette[i % len(palette)],
-                edgecolor="#FFFFFF",
-                lw=0.3,
-                hatch=MICROSTATE_HATCHES[i % len(MICROSTATE_HATCHES)],
-                zorder=2,
-                label=str(state),
-            )
-        else:
-            fill_kw = dict(color=palette[i % len(palette)], lw=0, zorder=2, label=str(state))
-        fill_state(ax, t, gfp, labels == state, **fill_kw)
-    gmax = float(gfp.max()) * (1.10 if is_legacy else 1.05)
-    if gmax:
-        ax.set_ylim(0, gmax)
+    if show_dividers and labels is not None and len(t) > 1:
+        dt = float(t[1] - t[0])
+        change_idx = np.flatnonzero(labels[1:] != labels[:-1]) + 1
+        for ci in change_idx:
+            ax.axvline(float(t[ci] - 0.5 * dt), color="#5A626D", lw=0.45, ls=":", zorder=1)
+    if ylim is not None:
+        ax.set_ylim(float(ylim[0]), float(ylim[1]))
+    elif show_butterfly and amplitude.ndim == 2:
+        amp = float(np.abs(amplitude).max()) * 1.08
+        if amp:
+            ax.set_ylim(-amp, amp)
+    else:
+        gmax = float(gfp.max()) * (1.10 if is_legacy else 1.05)
+        if gmax:
+            ax.set_ylim(0, gmax)
     time_axis(ax, t, time_unit, mode="microstate", legacy=is_legacy, style=active)
     if not is_legacy:
         ax.tick_params(axis="both", which="major", pad=3.0)
@@ -339,7 +397,7 @@ def plot_gfp(
         "GFP (µV)",
         fontproperties=house_font(active.font_size, legacy=is_legacy),
         color=active.ink,
-        labelpad=1,
+        labelpad=1 if is_legacy else 3,
     )
     return ax
 
