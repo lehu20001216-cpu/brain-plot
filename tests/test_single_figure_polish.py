@@ -240,3 +240,14 @@ def test_key_keeps_the_order_and_the_look_asked_for(kw):
     rows = np.array_split([t.get_text()[-1] for t in key.get_texts()], key._ncols)
     assert "".join(np.ravel(rows, order="F")) == "1234"
     assert key.get_texts()[0].get_size() == kw.get("legend_size", key.get_texts()[0].get_size())
+
+
+@pytest.mark.parametrize("group,centred", [("Older", True), ("A very long name of one group", False)])
+def test_electrode_names_stand_above_the_middle_and_clear_of_the_panel_name(group, centred):
+    d = bp.erp.waveform(curves(0.0), times=T, unit="uV", roi_label="PO7, PO8, P7, P8", group_label=group, compose=True)
+    d.fig.canvas.draw()
+    name = next(t for t in d.ax.texts if t.get_text().startswith("PO7")).get_window_extent()
+    title = next(t for t in d.ax.texts if t.get_text() == group).get_window_extent()
+    panel = d.ax.get_window_extent()
+    assert not name.overlaps(title) and name.y0 >= panel.y1
+    assert (abs((name.x0 + name.x1 - panel.x0 - panel.x1) / 2) < 2) == centred

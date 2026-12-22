@@ -49,7 +49,7 @@ def test_electrodes_stand_in_one_spot_whatever_the_data():
         d = bp.erp.waveform_topomap(evokeds(n, n), picks=NAMES[:3], window=(0.2, 0.4))
         (text,) = [t for ax in d.fig.axes for t in ax.texts if t.get_text() == ", ".join(NAMES[:3])]
         spots.add(text.get_position())
-    assert spots == {(1.0, 1.02)}
+    assert spots == {(0.5, 1.02)}
 
 
 def _heads(fig, boxes):

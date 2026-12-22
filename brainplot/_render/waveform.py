@@ -43,7 +43,7 @@ _ROI_SPOTS = {
     "upper right": (0.98, 0.96, "right", "top"),
     "lower left": (0.02, 0.04, "left", "bottom"),
     "lower right": (0.98, 0.04, "right", "bottom"),
-    "above": (1.0, 1.02, "right", "bottom"),
+    "above": (0.5, 1.02, "center", "bottom"),
 }
 
 
@@ -885,7 +885,11 @@ def plot_erp_waveform(
     elif roi_artist is not None:
         _place_roi_label(ax, roi_artist, renderer)
     if group_label and compose and not is_legacy:
-        panel_name(ax, group_label, size=theme.title_size, color=theme.ink)
+        title = panel_name(ax, group_label, size=theme.title_size, color=theme.ink)
+        if roi_artist is not None and title.get_window_extent(renderer).overlaps(
+            roi_artist.get_window_extent(renderer)
+        ):
+            roi_artist.set(x=1.0, ha="right")
     elif group_label:
         below_pt = 26.0 if not is_legacy else 10.0
         ax.annotate(

@@ -14,7 +14,7 @@
   left, whichever holds no curve, band, name or mark). With no corner free the vertical axis grows by up to 30 %; if that
   is not enough, or with a fixed `ylim`, the key stays outside. The same holds for the waveform of `waveform_topomap`,
   `waveform_tfr` and `envelope_waveform` when it is the only one. `legend="above"` brings the old place back. Figures with
-  several panels keep one shared key outside. A waveform's axis also leaves room for the names of its windows, and
+  several panels keep one shared key outside. In combined figures the electrode names stand centred above the waveform. A waveform's axis also leaves room for the names of its windows, and
   `legend_ncol=` no longer changes the order of the names.
 - Behaviour figures: every error bar is the 95 % CI (`bar` drew the standard error), `bar` shows the subjects, `box` shows
   values past the whiskers, `violin` shows the quartiles. `paired` is one drawing for any number of conditions, with mean
