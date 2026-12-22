@@ -21,6 +21,7 @@ from ._parts import size_in
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
+    draw_combined,
     extract_style_overrides,
     prepare_axes_and_cax,
     root_figure,
@@ -36,9 +37,6 @@ from .compute import (
 
 __all__ = [
     "plot",
-    "templates_butterfly_ribbon",
-    "templates_gfp",
-    "templates_ribbon",
     "match_state_colours",
     "segment",
     "state_colour",
@@ -116,13 +114,14 @@ def plot(
 
     if kind == "transitions" and "cmap" in kwargs:
         kwargs.setdefault("image_cmap", kwargs.pop("cmap"))
+    if kind == "templates_butterfly_ribbon":
+        return _draw_templates_butterfly_ribbon(data, **kwargs)
     post_opts = collect_post_plot_options(kwargs)
-    single = kind != "templates_butterfly_ribbon"
-    figure = "microstate.gfp" if kind == "gfp" else kind if single else None
+    figure = "microstate.gfp" if kind == "gfp" else kind
     style_ov = extract_style_overrides(kwargs, figure=figure)
 
     with scoped_style(style_ov) as active:
-        if kind not in ("templates", "templates_butterfly_ribbon"):
+        if kind != "templates":
             prepare_axes_and_cax(kwargs, with_cax=False)
 
         if kind == "share" or by == "subject":
@@ -231,11 +230,7 @@ def plot(
             disp = Display(rfig, ax_gfp, kind="microstate", natural_size_mm=nat_size)
             return apply_post_plot_options(disp, post_opts, active=active)
 
-        if kind == "templates":
-            disp = _templates(data, compose=compose, **kwargs)
-            return apply_post_plot_options(disp, post_opts, active=active)
-
-        disp = templates_butterfly_ribbon(data, **kwargs)
+        disp = _templates(data, compose=compose, **kwargs)
         return apply_post_plot_options(disp, post_opts, active=active)
 
 
@@ -396,56 +391,22 @@ def _templates(
     return Display(fig, row_axes, kind="microstate_templates", natural_size_mm=nat_size)
 
 
-def templates_butterfly_ribbon(
-    data: Any,
-    centers: Any = None,
-    *,
-    info: Any = None,
-    cond_labels: Any = None,
-    grid: Any = None,
-    window_ms: tuple[float, float] = (0.0, 800.0),
-    min_segment_ms: float = 30.0,
-    polarity: str = "sensitive",
-    blocks: tuple[str, ...] = ("topo", "butterfly", "ribbon"),
-    state_labels: Any = None,
-    colors: Any = None,
-    figsize: tuple[float, float] | None = None,
-    style: Any = None,
-    **kwargs: Any,
-) -> Display:
-    """Render the composite microstate figure (templates + butterfly/GFP + ribbon)."""
+def _draw_templates_butterfly_ribbon(data: Any, centers: Any, **kwargs: Any) -> Display:
     from ._render.presets import plot_microstate_states
 
-    return plot_microstate_states(
-        data,
-        centers,
-        info=info,
-        cond_labels=cond_labels,
-        grid=grid,
-        window_ms=window_ms,
-        min_segment_ms=min_segment_ms,
-        polarity=polarity,
-        blocks=blocks,
-        state_labels=state_labels,
-        colors=colors,
-        figsize=figsize,
-        style=style,
-        **kwargs,
-    )
+    return draw_combined("templates_butterfly_ribbon", plot_microstate_states, data, centers, **kwargs)
 
 
-def templates_gfp(evoked: Any, templates_by_method: Any, **kwargs: Any) -> Display:
-    """Plot multi-method / multi-K template row + state-colored GFP grid via mosaic."""
+def _draw_templates_gfp(evoked: Any, templates_by_method: Any, **kwargs: Any) -> Display:
     from ._render.presets import plot_microstate_compare_grid
 
-    return plot_microstate_compare_grid(evoked, templates_by_method, **kwargs)
+    return draw_combined("templates_gfp", plot_microstate_compare_grid, evoked, templates_by_method, **kwargs)
 
 
-def templates_ribbon(subject_evokeds: Any, centers: Any, **kwargs: Any) -> Display:
-    """Plot template maps row + per-subject segmentation ribbons via mosaic."""
+def _draw_templates_ribbon(subject_evokeds: Any, centers: Any, **kwargs: Any) -> Display:
     from ._render.presets import plot_microstate_subject_ribbons
 
-    return plot_microstate_subject_ribbons(subject_evokeds, centers, **kwargs)
+    return draw_combined("templates_ribbon", plot_microstate_subject_ribbons, subject_evokeds, centers, **kwargs)
 
 
 __getattr__ = figure_getattr(__name__)

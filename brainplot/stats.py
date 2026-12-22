@@ -21,13 +21,14 @@ from ._parts import AS_DRAWN, size_in, tag
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
+    draw_combined,
     extract_style_overrides,
     prepare_axes_and_cax,
     root_figure,
     scoped_style,
 )
 
-__all__ = ["plot", "raster_topomap"]
+__all__ = ["plot"]
 
 _STATS_KINDS = (
     "paired",
@@ -755,11 +756,10 @@ def _draw_network(matrix: Any, info: Any, *, quantity: str = "Connectivity", **k
         )
 
 
-def raster_topomap(stat_data: Any, **kwargs: Any) -> Display:
-    """Plot cluster raster (left) + mean statistic topomap (right) via mosaic."""
+def _draw_raster_topomap(stat_data: Any, **kwargs: Any) -> Display:
     from ._render.presets import plot_cluster_summary
 
-    return plot_cluster_summary(stat_data, **kwargs)
+    return draw_combined("raster_topomap", plot_cluster_summary, stat_data, **kwargs)
 
 
 __getattr__ = figure_getattr(__name__)

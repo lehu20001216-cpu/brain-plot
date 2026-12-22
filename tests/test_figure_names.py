@@ -60,7 +60,6 @@ def test_old_names_draw_and_name_the_new_one():
 
 def test_kept_aliases_and_new_names_are_silent():
     assert QUIET == {("erp", "joint"), ("ica", "properties"), ("topo", "auto")}
-    assert bp.erp.joint is bp.erp.butterfly_topomap
     with warnings.catch_warnings():
         warnings.simplefilter("error", FutureWarning)
         bp.stats.raster(RNG.normal(size=(6, 61)), times=T, channels=list("abcdef")).close()

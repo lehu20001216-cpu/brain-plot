@@ -23,8 +23,9 @@ import numpy as np
 
 from ._display import Display
 from ._house import MM, common_sphere, row_major
-from ._parts import shared_legend, tag, trial
+from ._parts import shared_colorbar, shared_legend, tag, trial
 from ._slide_helpers import shared_vmax
+from ._restyle import apply_look
 from ._style import resolve_style
 from ._tokens import LAYOUT_TOKENS
 
@@ -164,6 +165,8 @@ def measure_head_outline_bbox_px(ax: Any, renderer: Any) -> tuple[float, float, 
     """Measure the head outline circle bbox (x0, y0, x1, y1) in display pixels."""
     best = None
     best_n = 0
+    if ax.get_aspect() == "auto":  # a curve may happen to be as wide as high in data units
+        return None
     for ln in getattr(ax, "lines", ()):
         xd = np.asarray(ln.get_xdata(), dtype=float)
         yd = np.asarray(ln.get_ydata(), dtype=float)
@@ -266,6 +269,9 @@ def _group_tight_deco_mm(
     return (lx, rx, tx, bx)
 
 
+_MAX_SPREAD = 1.8  # widest gap between maps of one row, in map diameters
+
+
 @dataclass
 class MeasuredSlot:
     """Measured natural geometry of one panel slot before final placement."""
@@ -364,7 +370,7 @@ def topo_grid_panel_spec(
     nrow: int,
     ncol: int,
     diameter_mm: float | None = None,
-    col_gap_mm: float = 3.0,
+    col_gap_mm: float | None = None,
     row_gap_mm: float = 5.0,
     group_header: str | None = None,
     group: str | None = None,
@@ -376,8 +382,11 @@ def topo_grid_panel_spec(
     """Create a declarative grid of topomaps (e.g. 2x3 side maps in ERP combo).
 
     ``flush`` sets the outer heads, not their wider axes, on the panel edges; ``middle`` centres the grid in its row.
+    Without ``col_gap_mm`` a single row spreads to the width of the panel above or below it.
     """
     d = float(LAYOUT_TOKENS.ts_panel_h_mm * LAYOUT_TOKENS.topo_to_wave_ratio if diameter_mm is None else diameter_mm)
+    spread = col_gap_mm is None and nrow == 1
+    col_gap_mm = 3.0 if col_gap_mm is None else col_gap_mm
     return PanelSpec(
         draw=lambda _ax: None,
         natural_size_mm=(
@@ -396,6 +405,7 @@ def topo_grid_panel_spec(
             "col_gap_mm": float(col_gap_mm),
             "row_gap_mm": float(row_gap_mm),
             "flush": flush,
+            "spread": spread,
             "middle": middle,
             "group_header": group_header,
         },
@@ -456,12 +466,17 @@ def templates_panel_spec(
     *,
     n_templates: int,
     diameter_mm: float | None = None,
-    gap_mm: float = 3.5,
+    gap_mm: float | None = None,
     group: str | None = None,
     label_panel: bool = True,
     panel_label: str | None = None,
 ) -> PanelSpec:
-    """Create a declarative row of microstate template topomaps (24 mm including colored frame)."""
+    """Create a declarative row of microstate template topomaps (24 mm including colored frame).
+
+    Without ``gap_mm`` the row spreads to the width of the panels above or below it.
+    """
+    spread = gap_mm is None
+    gap_mm = 3.5 if gap_mm is None else gap_mm
     d = float(LAYOUT_TOKENS.ms_template_mm if diameter_mm is None else diameter_mm)
     return PanelSpec(
         draw=_in_panel(draw_fn, "axes"),
@@ -470,7 +485,7 @@ def templates_panel_spec(
         label_panel=label_panel,
         panel_label=panel_label,
         kind="templates",
-        meta={"n_templates": int(n_templates), "diameter_mm": d, "gap_mm": float(gap_mm)},
+        meta={"n_templates": int(n_templates), "diameter_mm": d, "gap_mm": float(gap_mm), "spread": spread},
     )
 
 
@@ -580,6 +595,17 @@ def _measure_legend_guide_mm(
     return float(bb.width) * px_to_mm + 1.0, float(bb.height) * px_to_mm + 1.0
 
 
+def _style_guide_bar(bar: Any, vlim: tuple[float, float], unit: str | None, active: Any) -> None:
+    from ._render._axes import house_font, style_colorbar
+
+    if active.name == "legacy":
+        style_colorbar(bar, size=active.tick_size, vlim=vlim)
+        bar.ax.set_title(unit or "", fontproperties=house_font(active.tick_size, legacy=True), pad=2.5)
+    else:
+        style_colorbar(bar, size=active.tick_size, vlim=vlim, label=unit or None)
+        bar.ax.yaxis.label.set_color(active.ink)
+
+
 def _measure_color_guide_mm(
     guide: ColorGuide,
     *,
@@ -593,10 +619,7 @@ def _measure_color_guide_mm(
     from matplotlib.cm import ScalarMappable
     from matplotlib.figure import Figure
 
-    from ._render._axes import house_font, style_colorbar
-
     active = resolve_style(style)
-    is_legacy = active.name == "legacy"
     bar_w_mm = float(LAYOUT_TOKENS.cbar_width_mm)
     fig = Figure(figsize=(40.0 * MM, max(30.0, bar_height_mm + 20.0) * MM), dpi=dpi, facecolor="#FFFFFF")
     FigureCanvasAgg(fig)
@@ -607,12 +630,7 @@ def _measure_color_guide_mm(
     sm.set_array([])
     cb = fig.colorbar(sm, cax=cax)
     vlim = (float(guide.norm.vmin), float(guide.norm.vmax))
-    style_colorbar(cb, size=active.tick_size, vlim=vlim, label=None)
-    use_hdr = guide.unit if title is None else title
-    if use_hdr:
-        cb.ax.set_title(
-            use_hdr, fontproperties=house_font(active.tick_size, legacy=is_legacy), pad=2.5, color=active.ink
-        )
+    _style_guide_bar(cb, vlim, guide.unit if title is None else title, active)
     fig.canvas.draw()
     _, right_mm, top_mm, bot_mm = _tight_deco_mm(cax, fig, fig.canvas.get_renderer(), (x0, y0, bar_w_mm, bar_height_mm))
     return (bar_w_mm, right_mm, top_mm, bot_mm)
@@ -905,7 +923,7 @@ def compose_mosaic(
     from matplotlib.figure import Figure
     from matplotlib.lines import Line2D
 
-    from ._render._axes import house_font, panel_name, shift_key, style_colorbar
+    from ._render._axes import house_font, panel_name, shift_key
     from .mosaic import _extract_spans, _index_to_panel_label, _parse_layout
 
     active = resolve_style(style)
@@ -961,7 +979,8 @@ def compose_mosaic(
                 seen_col.add(g.dedup_key)
 
     # Match color guides to cbar slots.
-    cbar_assign = _assign_colorbars(cbar_slots, col_guides, measured, spans)
+    bar_look = shared_colorbar() if cbar_slots else {}
+    cbar_assign = _assign_colorbars(cbar_slots, col_guides, measured, spans) if bar_look is not None else {}
 
     # Match legend guides to legend slots.
     leg_assign: dict[Any, LegendGuide] = {}
@@ -1138,6 +1157,40 @@ def compose_mosaic(
         row_y1.append(cur_y)
         cur_y -= row_total[r] + (row_gaps[r] if r < nrows - 1 else 0.0)
 
+    def data_span(k: Any) -> tuple[float, float]:
+        first, last = spans[k][1].start, spans[k][1].stop - 1
+        return col_x0[first] + col_left[first], col_x0[last] + col_left[last] + col_data_w[last]
+
+    def spread_row(k: Any) -> None:
+        """Set the outer heads of a row of maps flush with the data boxes of the panels in the same columns.
+
+        Beside another row of maps the heads keep half a gap at both ends, so the two rows stay two groups.
+        """
+        spec, m, (rows, cols) = specs[k], measured[k], spans[k]
+        n = int(spec.meta.get("n_templates") or spec.meta.get("ncol") or 0)
+        wide = [spans[j][1] for j in specs if specs[j].kind in ("single", "stack")]
+        if n < 2 or not spec.meta.get("spread"):
+            return
+        if not any(c.start >= cols.start and c.stop <= cols.stop for c in wide):
+            return
+        x0, x1 = data_span(k)
+        d = float(spec.meta["diameter_mm"])
+        gap_new = (x1 - x0 - n * d) / (n - 1)
+        beside = [data_span(j) for j in specs if j != k and spans[j][0] == rows and specs[j].meta.get("spread")]
+        inset = 0.0
+        if any(max(x0 - right, left - x1) < 1.5 * gap_new for left, right in beside):
+            gap_new = (x1 - x0) / n - d
+            inset = 0.5 * gap_new
+        if not float(spec.meta.get("gap_mm", spec.meta.get("col_gap_mm"))) < gap_new <= _MAX_SPREAD * d:
+            return
+        extra = {"gap_mm": gap_new, "x0_mm": x0 + inset}
+        if spec.kind == "grid":
+            extra |= {"step_x": d + gap_new, "inset_mm": 0.5 * (m.extra["ax_side_mm"] - d)}
+        measured[k] = replace(m, extra={**m.extra, **extra})
+
+    for k in specs:
+        spread_row(k)
+
     # Create root Figure with layout_engine="none".
     fig = Figure(figsize=(fig_w_mm * MM, fig_h_mm * MM), dpi=dpi, facecolor=active.facecolor, layout="none")
     FigureCanvasAgg(fig)
@@ -1157,7 +1210,9 @@ def compose_mosaic(
         r_sl, c_sl = spans[k]
         r0, c0 = r_sl.start, c_sl.start
 
-        if c_sl.stop - c_sl.start == 1:
+        if "x0_mm" in m.extra:
+            dx0 = m.extra["x0_mm"]
+        elif c_sl.stop - c_sl.start == 1:
             dx0 = col_x0[c0] + col_left[c0]
         else:
             span_w = sum(col_total[c_sl]) + sum(col_gaps[c_sl.start : c_sl.stop - 1])
@@ -1347,14 +1402,11 @@ def compose_mosaic(
         sm.set_array([])
         vlim = (float(cg.norm.vmin), float(cg.norm.vmax))
         cb = fig.colorbar(sm, cax=cax)
-        style_colorbar(cb, size=active.tick_size, vlim=vlim, label=None)
-        use_hdr = cg.unit if meta["title"] is None else meta["title"]
-        if use_hdr:
-            cb.ax.set_title(
-                use_hdr, fontproperties=house_font(active.tick_size, legacy=is_legacy), pad=2.5, color=active.ink
-            )
+        _style_guide_bar(cb, vlim, cg.unit if meta["title"] is None else meta["title"], active)
         cb.ax.tick_params(labelsize=active.tick_size, width=0.4, length=2.0, colors=active.ink)
         cb.ax._brainplot_cbar_quantity = cg.quantity or cg.unit
+        if bar_look:
+            apply_look(cax, bar_look, "colorbar")
 
     # Step 4: Deterministic house rules (clear titles + bold lowercase 8 pt panel letters).
     def _is_cbar(ax):
@@ -1370,7 +1422,7 @@ def compose_mosaic(
     if labeled_keys:
         fp_panel = house_font(active.panel_label_size, legacy=is_legacy)
         for idx, pk in enumerate(labeled_keys):
-            lbl = specs[pk].panel_label or _index_to_panel_label(idx, upper=False)
+            lbl = specs[pk].panel_label or _index_to_panel_label(idx, upper=active.panel_label_case == "upper")
             ax_lead = lead_axes[pk]
             shift_key(ax_lead, right=0.8 * active.panel_label_size)
             # Fixed offset from the data box, so letters in one row or column line up whatever the panel size.

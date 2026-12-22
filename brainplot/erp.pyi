@@ -232,7 +232,7 @@ def waveform(
         zero_line_color, zero_line_width, zero_line_style, zero_line_alpha
     window : marked stretch of time or frequency
         window_color, window_alpha
-    window_name : name of a window
+    window_name : name of a window, or of the moment a map shows
         window_name_color, window_name_size, window_name_weight
     significance : mark of significant times, cells or electrodes
         significance_color, significance_width, significance_y, significance_alpha
@@ -765,6 +765,7 @@ def waveform_topomap(
     linewidth: Any = ...,
     mode: Any = ...,
     palette: Any = ...,
+    panel_label_case: Any = ...,
     ppt_theme: Any = ...,
     ppt_transparent: Any = ...,
     size_mm: Any = ...,
@@ -827,7 +828,7 @@ def waveform_topomap(
         zero_line_color, zero_line_width, zero_line_style, zero_line_alpha
     window : marked stretch of time or frequency
         window_color, window_alpha
-    window_name : name of a window
+    window_name : name of a window, or of the moment a map shows
         window_name_color, window_name_size, window_name_weight
     significance : mark of significant times, cells or electrodes
         significance_color, significance_width, significance_y, significance_alpha, significance_edge_color, significance_edge_width, significance_size, significance_marker
@@ -871,10 +872,99 @@ def waveform_topomap(
 
 def butterfly_topomap(
     data: Any,
-    **kwargs: Any,
+    *,
+    times: Any = ...,
+    info: Any = ...,
+    picks: Any = ...,
+    unit: Any = ...,
+    n_peaks: Any = ...,
+    min_peak_distance_s: Any = ...,
+    show_gfp: Any = ...,
+    vlim: Any = ...,
+    cmap: Any = ...,
+    polarity: Any = ...,
+    sensors: Any = ...,
+    title: Any = ...,
+    subfig: Any = ...,
+    figsize: Any = ...,
+    style: Any = ...,
+    topomap_args: Any = ...,
+    line: bool | None = ...,
+    line_color: Any = ...,
+    line_width: float | list[float] | None = ...,
+    line_style: str | list[str] | None = ...,
+    line_alpha: float | list[float] | None = ...,
+    gfp: bool | None = ...,
+    gfp_color: Any = ...,
+    gfp_width: float | None = ...,
+    gfp_style: str | None = ...,
+    gfp_alpha: float | None = ...,
+    event_line: bool | None = ...,
+    event_line_color: Any = ...,
+    event_line_width: float | None = ...,
+    event_line_style: str | None = ...,
+    event_line_alpha: float | None = ...,
+    zero_line: bool | None = ...,
+    zero_line_color: Any = ...,
+    zero_line_width: float | None = ...,
+    zero_line_style: str | None = ...,
+    zero_line_alpha: float | None = ...,
+    mark: bool | None = ...,
+    mark_color: Any = ...,
+    mark_width: float | list[float] | None = ...,
+    mark_style: str | list[str] | None = ...,
+    mark_alpha: float | list[float] | None = ...,
+    name: bool | None = ...,
+    name_color: Any = ...,
+    name_size: float | None = ...,
+    name_weight: str | None = ...,
+    image: bool | None = ...,
+    image_cmap: Any = ...,
+    image_alpha: float | None = ...,
+    contour: bool | None = ...,
+    contour_color: Any = ...,
+    contour_width: float | None = ...,
+    contour_alpha: float | None = ...,
+    head: bool | None = ...,
+    head_color: Any = ...,
+    head_width: float | None = ...,
+    head_alpha: float | None = ...,
+    window_name: bool | None = ...,
+    window_name_color: Any = ...,
+    window_name_size: float | None = ...,
+    window_name_weight: str | None = ...,
+    link: bool | None = ...,
+    link_color: Any = ...,
+    link_width: float | None = ...,
+    link_style: str | None = ...,
+    link_alpha: float | None = ...,
+    colorbar: bool | None = ...,
+    colorbar_size: float | None = ...,
+    colorbar_length: float | None = ...,
+    colorbar_label: str | None = ...,
+    axes_facecolor: Any = ...,
+    facecolor: Any = ...,
+    font_size: Any = ...,
+    grid: Any = ...,
+    linewidth: Any = ...,
+    mode: Any = ...,
+    ppt_theme: Any = ...,
+    ppt_transparent: Any = ...,
+    size_mm: Any = ...,
+    spines: Any = ...,
+    text_color: Any = ...,
+    tone: Any = ...,
+    topomap_sensors: Any = ...,
+    xlabel: Any = ...,
+    ylabel: Any = ...,
+    xlim: Any = ...,
+    ylim: Any = ...,
+    caption: Any = ...,
+    save: Any = ...,
+    parts: Any = ...,
 ) -> Display:
     r"""
-    Plot an ERP butterfly + GFP trace with peak scalp topomaps and callout leader lines.
+    Render an ERP joint plot: scalp topomaps at GFP peaks connected to a butterfly + GFP trace.
 
     Parameters
     ----------
@@ -882,29 +972,230 @@ def butterfly_topomap(
         Preprocessed ``mne.Evoked`` or 2-D ``(n_channels, n_times)`` array (with ``info``,
         ``times``, and ``unit``).
     times : sequence of float | float | 'peaks' | None, optional
-        Topomap latencies in seconds (auto-detects GFP peaks when ``None``).
+        Latencies in seconds for the scalp topomaps. When ``None`` or ``'peaks'``,
+        up to ``n_peaks`` GFP peaks are auto-detected.
+    info : mne.Info | None, optional
+        Sensor info required when ``data`` is a NumPy array.
     picks : str | sequence of str | None, optional
         Optional channel selection.
+    unit : str | None, optional
+        Voltage unit for array inputs (``'V'``, ``'mV'``, ``'uV'``).
     n_peaks : int, default 3
-        Number of GFP peaks to auto-detect when ``times`` is None.
+        Maximum number of auto-detected GFP peaks when ``times`` is None.
+    min_peak_distance_s : float, default 0.05
+        Minimum separation in seconds between auto-detected GFP peaks.
     show_gfp : bool, default True
-        Overlay the GFP envelope on the butterfly trace.
-    **kwargs
-        Additional options forwarded to :func:`brainplot._render.joint.plot_erp_joint`
-        and post-plot options (``title``, ``caption``, ``save``, ``style``, etc.).
+        Overlay the Global Field Power (GFP) envelope on the butterfly trace.
+    vlim : tuple[float, float] | None, optional
+        Shared symmetric color limits ``(vmin, vmax)`` in µV across all topomaps.
+    cmap : str | None, optional
+        Diverging colormap name (defaults to active style or ``'RdBu_r'``).
+    polarity : {'positive_up', 'negative_up'} | None, optional
+        ERP y-axis polarity (defaults to active style ``'positive_up'``).
+    sensors : bool | str | None, optional
+        Whether to draw sensor markers on the topomaps (defaults to active style).
+    title : str | None, optional
+        Optional overall title for the joint panel.
+    subfig : matplotlib.figure.SubFigure | None, optional
+        Optional ``SubFigure`` container (e.g. from ``bp.mosaic(..., subfigure_keys=...)``).
+    figsize : tuple[float, float] | None, optional
+        Figure size ``(width_in, height_in)`` when creating a standalone Figure.
+    style : str | Style | None, optional
+        Optional style preset override.
+    topomap_args : dict | None, optional
+        Extra keyword arguments forwarded to :func:`brainplot._render.topomap.draw_topomap`.
 
-    Returns
-    -------
-    Display
-        :class:`brainplot.Display` handle wrapping the joint ERP figure.
+    Parts
+    -----
+    line : main curve
+        line_color, line_width, line_style, line_alpha
+    gfp : global field power on a butterfly plot
+        gfp_color, gfp_width, gfp_style, gfp_alpha
+    event_line : vertical line at time zero
+        event_line_color, event_line_width, event_line_style, event_line_alpha
+    zero_line : line at value zero
+        zero_line_color, zero_line_width, zero_line_style, zero_line_alpha
+    mark : observed or chosen value
+        mark_color, mark_width, mark_style, mark_alpha
+    name : name of an electrode, condition, state or region
+        name_color, name_size, name_weight
+    image : surface that shows values as colour
+        image_cmap, image_alpha
+    contour : contour lines of a scalp map
+        contour_color, contour_width, contour_alpha
+    head : head outline, nose and ears
+        head_color, head_width, head_alpha
+    window_name : name of a window, or of the moment a map shows
+        window_name_color, window_name_size, window_name_weight
+    link : line joining the values of one person, fixations in order, or a map and its moment
+        link_color, link_width, link_style, link_alpha
+    colorbar : colour bar
+        colorbar_size, colorbar_length, colorbar_label
+
+    Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
+    condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
+    figure (``parts={'topomap.2': {...}}``) or for a whole paper (``bp.theme(parts=...)``).
+
+    Settings
+    --------
+    color : colour
+    alpha : opacity, 0 to 1
+    width : line width in points
+    style : line style, such as '--'
+    size : diameter of a dot or size of the text, in points
+    weight : 'normal' or 'bold'
+    length : length as a share of the panel height
+    label : text
+    cmap : colour map
     """
 
 def erpimage_waveform(
     data: Any,
-    **kwargs: Any,
+    *,
+    times: Any = ...,
+    picks: Any = ...,
+    unit: Any = ...,
+    sort_by: Any = ...,
+    overlay_times: Any = ...,
+    show_sort_curve: Any = ...,
+    sigma: Any = ...,
+    vlim: Any = ...,
+    cmap: Any = ...,
+    time_unit: Any = ...,
+    ax: Any = ...,
+    cax: Any = ...,
+    style: Any = ...,
+    bottom_erp: Any = ...,
+    erp_split: Any = ...,
+    show_ci: Any = ...,
+    polarity: Any = ...,
+    image: bool | None = ...,
+    image_cmap: Any = ...,
+    image_alpha: float | None = ...,
+    overlay: bool | None = ...,
+    overlay_color: Any = ...,
+    overlay_width: float | None = ...,
+    overlay_style: str | None = ...,
+    overlay_alpha: float | None = ...,
+    event_line: bool | None = ...,
+    event_line_color: Any = ...,
+    event_line_width: float | None = ...,
+    event_line_style: str | None = ...,
+    event_line_alpha: float | None = ...,
+    line: bool | None = ...,
+    line_color: Any = ...,
+    line_width: float | list[float] | None = ...,
+    line_style: str | list[str] | None = ...,
+    line_alpha: float | list[float] | None = ...,
+    band: bool | None = ...,
+    band_color: Any = ...,
+    band_alpha: float | list[float] | None = ...,
+    zero_line: bool | None = ...,
+    zero_line_color: Any = ...,
+    zero_line_width: float | None = ...,
+    zero_line_style: str | None = ...,
+    zero_line_alpha: float | None = ...,
+    legend: bool | str | None = ...,
+    legend_loc: str | None = ...,
+    legend_ncol: int | None = ...,
+    legend_size: float | None = ...,
+    legend_color: Any = ...,
+    colorbar: bool | None = ...,
+    colorbar_size: float | None = ...,
+    colorbar_length: float | None = ...,
+    colorbar_label: str | None = ...,
+    axes_facecolor: Any = ...,
+    facecolor: Any = ...,
+    font_size: Any = ...,
+    grid: Any = ...,
+    linewidth: Any = ...,
+    mode: Any = ...,
+    palette: Any = ...,
+    ppt_theme: Any = ...,
+    ppt_transparent: Any = ...,
+    size_mm: Any = ...,
+    spines: Any = ...,
+    text_color: Any = ...,
+    tone: Any = ...,
+    title: Any = ...,
+    xlabel: Any = ...,
+    ylabel: Any = ...,
+    xlim: Any = ...,
+    ylim: Any = ...,
+    caption: Any = ...,
+    save: Any = ...,
+    parts: Any = ...,
 ) -> Display:
     r"""
-    Same as ``bp.erp.plot(..., kind='erpimage_waveform')``.
+    Draw a single-trial ERP image (trials × time) on one Axes.
+
+    Parameters
+    ----------
+    data : mne.BaseEpochs | array-like
+        Epoched MNE object or 2-D array of shape ``(n_trials, n_times)``.
+    times : array-like of float | None, optional
+        Strictly increasing sample times in seconds (required for arrays).
+    picks : str | sequence | None, optional
+        Channel selection for MNE ``Epochs`` (defaults to all EEG channels).
+    unit : {'V', 'mV', 'uV', 'µV'} | None, optional
+        Amplitude unit for array input; MNE ``Epochs`` default to volts.
+    sort_by : array-like of float | None, optional
+        Optional 1-D vector of length ``n_trials`` used to sort trials in ascending order.
+    overlay_times : array-like of float | None, optional
+        Optional 1-D vector of per-trial event/RT latencies (in seconds) to overlay across
+        trial rows. Reordered by ``sort_by`` when ``sort_by`` is provided.
+    show_sort_curve : bool | None, optional
+        Whether to draw the overlaid event/RT curve. Defaults to ``True`` when
+        ``overlay_times`` is supplied or when ``sort_by`` values fall within the epoch time
+        window (i.e. represent latencies in seconds).
+    sigma : float, default 0.0
+        Optional Gaussian smoothing kernel standard deviation along the trial axis.
+    vlim : tuple[float, float] | None, optional
+        Explicit symmetric or custom color limits ``(vmin, vmax)`` in µV.
+    cmap : str | Colormap | None, optional
+        Colormap override (defaults to ``'RdBu_r'``).
+    time_unit : {'ms', 's'}, default 'ms'
+        Display unit for time ticks (input ``times`` is always in seconds).
+    ax, cax : matplotlib.axes.Axes | None, optional
+        Target plotting Axes and optional colorbar Axes in the same Figure.
+    style : str | Style | None, optional
+        Per-call brainplot style preset override.
+
+    Parts
+    -----
+    image : surface that shows values as colour
+        image_cmap, image_alpha
+    overlay : curve over a single-trial image
+        overlay_color, overlay_width, overlay_style, overlay_alpha
+    event_line : vertical line at time zero
+        event_line_color, event_line_width, event_line_style, event_line_alpha
+    line : main curve
+        line_color, line_width, line_style, line_alpha
+    band : shaded interval around a curve
+        band_color, band_alpha
+    zero_line : line at value zero
+        zero_line_color, zero_line_width, zero_line_style, zero_line_alpha
+    legend : key
+        legend_loc, legend_ncol, legend_size, legend_color
+    colorbar : colour bar
+        colorbar_size, colorbar_length, colorbar_label
+
+    Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
+    condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
+    figure (``parts={'topomap.2': {...}}``) or for a whole paper (``bp.theme(parts=...)``).
+
+    Settings
+    --------
+    color : colour
+    alpha : opacity, 0 to 1
+    width : line width in points
+    style : line style, such as '--'
+    size : diameter of a dot or size of the text, in points
+    loc : place, such as 'upper right' or 'above'
+    ncol : number of columns
+    length : length as a share of the panel height
+    label : text
+    cmap : colour map
     """
 
 def __getattr__(name: str) -> Any: ...

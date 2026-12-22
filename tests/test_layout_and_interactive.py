@@ -8,6 +8,7 @@ matplotlib.use("Agg")
 import mne
 import numpy as np
 import pandas as pd
+import pytest
 from matplotlib.backend_bases import MouseEvent
 
 import brainplot as bp
@@ -78,7 +79,7 @@ def test_topo_grid_full_size():
     plt.close(disp.fig)
 
 
-def test_rt_image_uses_mne_with_overlay_and_sorted_order():
+def test_erp_image_sorted_by_a_metadata_column():
     chs = ["Cz", "Pz"]
     info = mne.create_info(chs, sfreq=100.0, ch_types="eeg")
     info.set_montage("biosemi64", on_missing="ignore")
@@ -93,9 +94,12 @@ def test_rt_image_uses_mne_with_overlay_and_sorted_order():
     disp = bp.erp.erpimage_waveform(ep, picks=["Cz", "Pz"], sort_by="RT", overlay_times=rt_s, sigma=1.0)
     fig = disp.fig
     # Trial order must equal ascending RT
-    order = getattr(fig, "_brainplot_rt_order", None)
-    assert order is not None
-    assert np.array_equal(order, np.argsort(rt_s, kind="mergesort"))
+    from scipy.ndimage import gaussian_filter1d
+
+    sorted_uv = data.mean(axis=1)[np.argsort(rt_s)] * 1e6
+    assert np.allclose(fig.axes[0].images[0].get_array(), gaussian_filter1d(sorted_uv, 1.0, axis=0, mode="reflect"))
+    with pytest.raises(ValueError, match="columns: RT"):
+        bp.erp.erpimage_waveform(ep, sort_by="rt")
 
     # Image axes must contain a monotonic overlay RT curve matching sorted RT
     img_ax = fig.axes[0]

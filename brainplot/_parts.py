@@ -33,7 +33,7 @@ PARTS: dict[str, str] = {
     "box": "middle half of the values",
     "median": "median line or dot",
     "whisker": "whiskers of a box plot",
-    "link": "line joining the values of one person, or fixations in order",
+    "link": "line joining the values of one person, fixations in order, or a map and its moment",
     "fit": "fitted line",
     "gfp": "global field power on a butterfly plot",
     "overlay": "curve over a single-trial image",
@@ -56,7 +56,7 @@ PARTS: dict[str, str] = {
     "crosshair": "position lines of a slice view",
     "name": "name of an electrode, condition, state or region",
     "value": "number in a cell or on a fixation",
-    "window_name": "name of a window",
+    "window_name": "name of a window, or of the moment a map shows",
     "stat_text": "p value, correlation or similar",
     "legend": "key",
     "colorbar": "colour bar",
@@ -182,7 +182,33 @@ AS_DRAWN: dict[str, dict[str, dict[str, Any]]] = {
     "slice": {"image": _IMAGE, "colorbar": _SCALE},
     "templates": {"image": _IMAGE, "contour": _RULE, "head": _RULE, "name": _TEXT_LOOK},
 }
+# Combined figures drawn in one go; the others are put together from single figures, which bring their own parts
+_MAP = {"image": _IMAGE, "contour": _RULE, "head": _RULE, "window_name": _TEXT_LOOK, "link": _STROKE}
+AS_DRAWN |= {
+    "butterfly_topomap": {
+        **{k: _STROKE for k in ("line", "gfp", "event_line", "zero_line", "mark")},
+        "name": _TEXT_LOOK,
+        **_MAP,
+        "colorbar": _SCALE,
+    },
+    "tfr_topomap": {
+        "event_line": _STROKE,
+        "mark": dict.fromkeys(("edge_color", "edge_width")),
+        **_MAP,
+        "colorbar": _SCALE,
+    },
+    "erpimage_waveform": {
+        **{k: AS_DRAWN["erpimage"][k] for k in ("image", "overlay", "event_line")},
+        **{k: _CURVES[k] for k in ("line", "band", "zero_line", "legend")},
+        "colorbar": _SCALE,
+    },
+}
 LOOKS.update(AS_DRAWN)
+# Combined figures whose words are not the keys of this table
+_PANELS = {
+    "templates_gfp": ("templates", "microstate.gfp"),
+    "templates_butterfly_ribbon": ("templates", "microstate.gfp", "ribbon"),
+}
 # Parts drawn once per condition, window or state
 LISTED = {"line", "band", "window", "point", "estimate", "errorbar", "bar", "box", "median", "whisker", "density"}
 LISTED |= {"state", "fit", "mark"}
@@ -248,6 +274,11 @@ _NO_EFFECT: dict[str, set[str]] = {
     "ribbon": _CELLS - {"accessible"} | {"cmap", "grid"},
     "connectogram": _CELLS - {"palette"} | {"grid", "spines", "font_size"},
     **dict.fromkeys(("network", "slice"), _CELLS | {"grid", "spines", "font_size"}),
+    "butterfly_topomap": {"palette", "panel_label_case", "accessible"},
+    "tfr_topomap": _CELLS - {"topomap_sensors"} | {"grid"},
+    "erpimage_waveform": {"panel_label_case", "accessible", "topomap_sensors"},
+    "topomap_erpimage_psd_variance": {"panel_label_case", "polarity", "accessible"},
+    **dict.fromkeys(("templates_butterfly_ribbon", "templates_gfp"), {"palette", "topomap_sensors", "linewidth"}),
     "templates": _CELLS | {"tone", "visual_tone", "text_color", "grid", "spines"},
 }
 
@@ -288,14 +319,27 @@ def _nearest(word: str, options: Iterable[str]) -> str:
     return f" (did you mean {close[0]!r}?)" if close else ""
 
 
+def panels(figure: str) -> list[str]:
+    """The entries of ``LOOKS`` that ``figure`` shows: its own, or those of the single figures it is made of."""
+    names = (figure,) if figure in LOOKS else _PANELS.get(figure, figure.split("_"))
+    return [n for n in LOOKS if n.split(" by ")[0] in names]
+
+
+def useless_style(figure: str) -> set[str]:
+    """Style arguments that cannot show in ``figure``; a combined one shows whatever one of its panels shows."""
+    if figure in _NO_EFFECT:
+        return _NO_EFFECT[figure]
+    out = set.intersection(*(_NO_EFFECT.get(n, set()) for n in panels(figure)))
+    return out - {"panel_label_case"} if "_" in figure else out
+
+
 def flat_names(figure: str) -> dict[str, tuple[str, str | None]]:
     """``{"line_width": ("line", "width"), "legend": ("legend", None), ...}`` for a single or a combined figure."""
     out: dict[str, tuple[str, str | None]] = {}
-    for name, fig in LOOKS.items():
-        if name.split(" by ")[0] == figure or name in figure.split("_"):
-            for part, props in fig.items():
-                out[part] = (part, None)
-                out.update({f"{part}_{p}": (part, p) for p in props if p != "show"})
+    for name in panels(figure):
+        for part, props in LOOKS[name].items():
+            out[part] = (part, None)
+            out.update({f"{part}_{p}": (part, p) for p in props if p != "show"})
     return out
 
 
@@ -386,6 +430,12 @@ def check_parts(parts: Any, *, figure: str | None = None, looks: Mapping[str, An
     return dict(parts)
 
 
+def _refuse_useless(figure: str, style_args: Iterable[str]) -> None:
+    useless = sorted(set(style_args) & useless_style(figure))
+    if useless:
+        raise ValueError(f"{', '.join(useless)} cannot change a {figure} figure; leave it out.")
+
+
 @contextmanager
 def call_scope(parts=None, style_args: Iterable[str] = (), *, size_mm=None, figure=None):
     """One public plotting call: remembers its ``parts`` and refuses, at the end, whatever had no effect."""
@@ -396,6 +446,8 @@ def call_scope(parts=None, style_args: Iterable[str] = (), *, size_mm=None, figu
         _check_value("size_mm", "size", [w, h])
         if min(w, h) < 15:
             raise ValueError(f"size_mm is width and height in millimetres; {size_mm!r} is too small to draw in.")
+    if figure is not None and figure not in LOOKS:  # put together from other figures, which cannot refuse for it
+        _refuse_useless(figure, style_args)
     call = _Call(dict(parts or {}), frozenset(style_args), size_mm, _call.get(), figure)
     token = _call.set(call)
     try:
@@ -515,10 +567,8 @@ class part_looks:  # noqa: N801  (used like a function)
         call = self.call
         if call is None:
             return
-        useless = sorted(call.style_args & _NO_EFFECT.get(figure, set()))
-        if useless:
-            raise ValueError(f"{', '.join(useless)} cannot change a {figure} figure; leave it out.")
-        name = figure.split(" by ")[0]
+        _refuse_useless(figure, call.style_args)
+        name = figure.split(" by ")[0].split(".")[-1]
         chain, outer = [], call.parent
         while outer is not None:
             chain.append(outer)
@@ -610,6 +660,19 @@ def shared_legend(active: Any) -> dict[str, Any] | None:
         elif value is not None:
             shown = value
     return out if shown else None
+
+
+def shared_colorbar() -> dict[str, Any] | None:
+    """What was asked for the colour bars of a combined figure; None when they are off."""
+    call = _call.get()
+    if call is None:
+        return {}
+    call.offered["colorbar"] = None
+    value = call.parts.get("colorbar", {})
+    if "colorbar" in call.parts:
+        call.asked.add("colorbar")
+        value = check_parts({"colorbar": value})["colorbar"]
+    return None if value is False else {} if value is True else dict(value)
 
 
 def picked(look: Mapping[str, Any], i: int, n: int, part: str) -> dict[str, Any]:

@@ -1031,11 +1031,116 @@ def connectogram(
     """
 
 def raster_topomap(
-    data: Any,
-    **kwargs: Any,
+    stat_data: Any,
+    *,
+    times: Any = ...,
+    channels: Any = ...,
+    info: Any = ...,
+    window: Any = ...,
+    sig_mask: Any = ...,
+    vlim: Any = ...,
+    cmap: Any = ...,
+    figsize: Any = ...,
+    style: Any = ...,
+    image: bool | None = ...,
+    image_cmap: Any = ...,
+    image_alpha: float | None = ...,
+    contour: bool | None = ...,
+    contour_color: Any = ...,
+    contour_width: float | None = ...,
+    contour_style: str | None = ...,
+    contour_alpha: float | None = ...,
+    head: bool | None = ...,
+    head_color: Any = ...,
+    head_width: float | None = ...,
+    sensor: bool | None = ...,
+    sensor_color: Any = ...,
+    sensor_size: float | None = ...,
+    sensor_alpha: float | None = ...,
+    significance: bool | None = ...,
+    significance_color: Any = ...,
+    significance_edge_color: Any = ...,
+    significance_edge_width: float | None = ...,
+    significance_size: float | None = ...,
+    significance_marker: str | None = ...,
+    name: bool | None = ...,
+    name_color: Any = ...,
+    name_size: float | None = ...,
+    name_weight: str | None = ...,
+    name_loc: str | None = ...,
+    colorbar: bool | None = ...,
+    colorbar_size: float | None = ...,
+    colorbar_length: float | None = ...,
+    colorbar_label: str | None = ...,
+    significance_width: float | None = ...,
+    significance_alpha: float | None = ...,
+    event_line: bool | None = ...,
+    event_line_color: Any = ...,
+    event_line_width: float | None = ...,
+    event_line_style: str | None = ...,
+    event_line_alpha: float | None = ...,
+    facecolor: Any = ...,
+    font_size: Any = ...,
+    grid: Any = ...,
+    mode: Any = ...,
+    panel_label_case: Any = ...,
+    ppt_theme: Any = ...,
+    ppt_transparent: Any = ...,
+    size_mm: Any = ...,
+    spines: Any = ...,
+    text_color: Any = ...,
+    tone: Any = ...,
+    topomap_sensors: Any = ...,
+    title: Any = ...,
+    xlabel: Any = ...,
+    ylabel: Any = ...,
+    xlim: Any = ...,
+    ylim: Any = ...,
+    caption: Any = ...,
+    save: Any = ...,
+    parts: Any = ...,
 ) -> Display:
     r"""
-    Plot cluster raster (left) + mean statistic topomap (right) via mosaic.
+    Cluster-permutation raster (left) + mean statistic topomap (right) via mosaic.
+
+    Parts
+    -----
+    image : surface that shows values as colour
+        image_cmap, image_alpha
+    contour : contour lines of a scalp map
+        contour_color, contour_width, contour_style, contour_alpha
+    head : head outline, nose and ears
+        head_color, head_width
+    sensor : electrode
+        sensor_color, sensor_size, sensor_alpha
+    significance : mark of significant times, cells or electrodes
+        significance_color, significance_edge_color, significance_edge_width, significance_size, significance_marker, significance_width, significance_alpha
+    name : name of an electrode, condition, state or region
+        name_color, name_size, name_weight, name_loc
+    colorbar : colour bar
+        colorbar_size, colorbar_length, colorbar_label
+    event_line : vertical line at time zero
+        event_line_color, event_line_width, event_line_style, event_line_alpha
+
+    Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
+    condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
+    figure (``parts={'topomap.2': {...}}``) or for a whole paper (``bp.theme(parts=...)``).
+
+    Settings
+    --------
+    color : colour
+    alpha : opacity, 0 to 1
+    width : line width in points
+    style : line style, such as '--'
+    size : diameter of a dot or size of the text, in points
+    weight : 'normal' or 'bold'
+    loc : place, such as 'upper right' or 'above'
+    marker : marker shape, such as 'o'
+    edge_color : colour of the outline
+    edge_width : width of the outline in points
+    length : length as a share of the panel height
+    label : text
+    cmap : colour map
     """
 
 def __getattr__(name: str) -> Any: ...

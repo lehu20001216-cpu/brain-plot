@@ -30,6 +30,16 @@ def _sample_mask(ms: np.ndarray, lo: float, hi: float) -> np.ndarray:
     return (ms >= lo - 1e-3) & (ms <= hi + 1e-3)
 
 
+def _grid_rows(grid: Any) -> list[list[str]]:
+    if not isinstance(grid, (list, tuple)) or not all(isinstance(r, (list, tuple)) for r in grid):
+        raise ValueError(f"grid= takes rows of names, such as [['A', 'B'], ['C', 'D']]; got {grid!r}.")
+    return [list(r) for r in grid]
+
+
+def _needs_key(evoked: Any) -> bool:
+    return isinstance(evoked, Mapping) and len(evoked) > 1
+
+
 def _normalize_window(window: Any, windows: Any, component: str | None) -> tuple[float, float, str]:
     """Return ``(tmin_ms, tmax_ms, comp_name)`` from window/windows/component arguments."""
     if windows is not None:
@@ -282,7 +292,7 @@ def plot_erp_combo(
 
     panel_keys = [k for k, _ in panels_meta]
     if grid is not None:
-        rows = [list(r) for r in grid]
+        rows = _grid_rows(grid)
     else:
         n_p = len(panel_keys)
         ncol = 3 if n_p >= 3 else max(1, n_p)
@@ -377,7 +387,7 @@ def plot_microstate_states(
     info: Any = None,
     cond_labels: Mapping[str, str] | None = None,
     grid: Sequence[Sequence[str]] | None = None,
-    window_ms: tuple[float, float] = (0.0, 1000.0),
+    window_ms: tuple[float, float] = (0.0, 800.0),
     min_segment_ms: float = 30.0,
     polarity: str = "sensitive",
     blocks: Sequence[str] = ("topo", "butterfly", "ribbon"),
@@ -437,9 +447,7 @@ def plot_microstate_states(
         labels_by_cond[ck] = [use_slabels[int(v)] for v in idx_lab]
 
     if grid is not None:
-        rows = [list(r) for r in grid]
-    elif len(cond_keys) <= 2:
-        rows = [[ck] for ck in cond_keys]
+        rows = _grid_rows(grid)
     else:
         ncol = 3
         rows = [cond_keys[i : i + ncol] for i in range(0, len(cond_keys), ncol)]
@@ -472,7 +480,6 @@ def plot_microstate_states(
             ),
             n_templates=k,
             diameter_mm=float(tok["template"]),
-            gap_mm=float(tok["template_gap"]),
         )
 
     gfp_sz = tuple(tok["gfp"])
@@ -503,9 +510,9 @@ def plot_microstate_states(
                             state_colors=use_colors,
                             fill_alpha=0.45,
                             show_butterfly=True,
-                            butterfly_color=active.ink,
-                            butterfly_alpha=0.42,
-                            butterfly_lw=0.28,
+                            butterfly_color=active.butterfly_color,
+                            butterfly_alpha=0.5,
+                            butterfly_lw=0.4,
                             show_dividers=True,
                             ylim=ylim,
                             compose=True,
@@ -746,15 +753,21 @@ def plot_erp_tfr(
     from ..mosaic import compose_mosaic, panel_spec
 
     size = (LAYOUT_TOKENS.ts_panel_w_mm, 36.0)
-    return compose_mosaic(
-        [["erp", "."], ["tfr", "cbar"]],
+    disp = compose_mosaic(
+        [["erp", "."], ["tfr", "cbar"]] + [["legend", "."]] * _needs_key(evoked),
         {
             "erp": panel_spec(partial(_erp.plot, evoked, picks=picks, windows=windows, style=style), size),
             "tfr": panel_spec(partial(_tfr.plot, tfr, picks=picks, reduce="mean", unit=unit, style=style), size),
         },
         style=style,
         kind="erp_tfr",
+        outer_labels="x",
     )
+    stacked = [ax for ax in disp.fig.axes if not hasattr(ax, "_colorbar")]
+    start, stop = zip(*(ax.get_xlim() for ax in stacked))
+    for ax in stacked:  # the two recordings rarely span the same time; one axis serves both only where they overlap
+        ax.set_xlim(max(start), min(stop))
+    return disp
 
 
 def plot_cluster_summary(
@@ -832,7 +845,7 @@ def plot_cluster_summary(
                     quantity="t",
                     vlim=vlim,
                     cmap=cmap or active.cmap,
-                    label=f"{w_lo * 1000:g}–{w_hi * 1000:g} ms",
+                    label=f"{w_lo * 1000:.0f}–{w_hi * 1000:.0f} ms".replace("-", "−"),
                     diameter_mm=d_topo,
                     style=style,
                 ),
@@ -861,7 +874,7 @@ def plot_source_wave(
 
     size = (52.0, 38.0)
     return compose_mosaic(
-        [["source", "wave"]],
+        [["source", "wave"]] + [[".", "legend"]] * _needs_key(evoked),
         {
             "source": panel_spec(partial(_source.plot, stc, kind="envelope", style=style), size),
             "wave": panel_spec(partial(_erp.plot, evoked, picks=picks, windows=windows, style=style), size),
@@ -869,147 +882,6 @@ def plot_source_wave(
         style=style,
         kind="source_wave",
     )
-
-
-def plot_erp_rt_image(
-    epochs: Any,
-    *,
-    picks: Sequence[str] | str | None = None,
-    sort_by: str | Sequence[float] = "RT",
-    sigma: float = 3.0,
-    overlay_times: Any = None,
-    figsize: tuple[float, float] | None = None,
-    style: Any = None,
-) -> Display:
-    """D-group layout: delegate to native ``mne.viz.plot_epochs_image`` and apply house styling."""
-    import mne
-    from matplotlib.ticker import FuncFormatter
-    from .._house import MM
-    from .._tokens import LAYOUT_TOKENS
-    from ..mosaic import mosaic
-    from ._axes import house_font
-
-    active = resolve_style(style)
-    is_legacy = active.name == "legacy"
-
-    rt_vals: np.ndarray | None = None
-    if isinstance(sort_by, str):
-        if getattr(epochs, "metadata", None) is not None and sort_by in epochs.metadata:
-            raw = np.asarray(epochs.metadata[sort_by], dtype=float)
-            rt_vals = raw / 1000.0 if np.nanmedian(np.abs(raw[np.isfinite(raw)])) > 10.0 else raw
-    elif sort_by is not None:
-        rt_vals = np.asarray(sort_by, dtype=float).ravel()
-
-    ov_vals: np.ndarray | None = None
-    if overlay_times is not None:
-        ov_vals = np.asarray(overlay_times, dtype=float).ravel()
-    elif rt_vals is not None:
-        ov_vals = rt_vals
-
-    ep_plot = epochs
-    order_idx: np.ndarray | None = None
-    if rt_vals is not None:
-        valid = np.isfinite(rt_vals)
-        if not valid.all():
-            ep_plot = epochs[valid]
-            rt_vals = rt_vals[valid]
-            if ov_vals is not None:
-                ov_vals = ov_vals[valid]
-        order_idx = np.argsort(rt_vals, kind="mergesort")
-
-    w_in, h_in = (LAYOUT_TOKENS.single_panel_fig_w_mm * MM, 110.0 * MM) if figsize is None else figsize
-    hspace_tok = max(0.08, LAYOUT_TOKENS.combo_gap_v_mm / 36.0)
-    with mosaic(
-        [["image", "cbar"], ["erp", "."]],
-        figsize=(w_in, h_in),
-        height_ratios=[1.25, 1.0],
-        width_ratios=[1.0, 0.045],
-        hspace=hspace_tok,
-        wspace=0.06,
-        style=style,
-    ) as m:
-        ax_img = m.ax("image")
-        ax_ev = m.ax("erp")
-        cax = m.ax("cbar")
-        mne.viz.plot_epochs_image(
-            ep_plot,
-            picks=picks if picks is not None else "eeg",
-            sigma=float(sigma),
-            colorbar=True,
-            order=order_idx,
-            overlay_times=ov_vals,
-            combine="mean",
-            evoked=True,
-            cmap=active.cmap,
-            axes=[ax_img, ax_ev, cax],
-            show=False,
-            title=None,
-            ts_args=dict(colors={"cond": active.colors[0]}, show_sensors=False, legend=False, time_unit="s"),
-        )
-        fp_font = house_font(active.font_size, legacy=is_legacy)
-
-        for ax_cur in (ax_img, ax_ev):
-            ax_cur.set_title("")
-            ax_cur.spines["top"].set_visible(False)
-            ax_cur.spines["right"].set_visible(False)
-            for sp in ("left", "bottom"):
-                ax_cur.spines[sp].set_color(active.ink)
-                ax_cur.spines[sp].set_linewidth(active.axes_linewidth)
-            ax_cur.tick_params(
-                labelsize=active.tick_size,
-                colors=active.ink,
-                width=active.axes_linewidth,
-                length=active.tick_length,
-            )
-
-        for ln in ax_img.lines:
-            xdata = np.asarray(ln.get_xdata(), dtype=float)
-            if xdata.size >= 3:
-                ln.set_color(active.ink)
-                ln.set_linewidth(0.75)
-                ln.set_zorder(5)
-            elif xdata.size == 2 and np.allclose(xdata, 0.0):
-                ln.set_color(active.zero_v_color)
-                ln.set_linewidth(active.zero_v_lw)
-                ln.set_linestyle("--")
-        ax_img.set_ylabel(
-            "Trials (sorted)" if order_idx is not None else "Trials", fontproperties=fp_font, color=active.ink
-        )
-        ax_img.set_xlabel("")
-        ax_img.tick_params(axis="x", labelbottom=False)
-        ax_img.xaxis.set_major_formatter(FuncFormatter(lambda x, _p: f"{x * 1000:g}"))
-
-        for ln in ax_ev.lines:
-            xdata = np.asarray(ln.get_xdata(), dtype=float)
-            if xdata.size >= 3:
-                ln.set_color(active.colors[0])
-                ln.set_linewidth(active.linewidth)
-            elif xdata.size == 2 and np.allclose(xdata, 0.0):
-                ln.set_color(active.zero_v_color)
-                ln.set_linewidth(active.zero_v_lw)
-                ln.set_linestyle("--")
-        ax_ev.set_xlabel("Time (ms)", fontproperties=fp_font, color=active.ink)
-        ax_ev.set_ylabel("Amplitude (µV)", fontproperties=fp_font, color=active.ink)
-        ax_ev.xaxis.set_major_formatter(FuncFormatter(lambda x, _p: f"{x * 1000:g}"))
-
-        m.fig._brainplot_rt_order = order_idx
-        m.fig._brainplot_rt_overlay_s = (
-            ov_vals[order_idx] if (ov_vals is not None and order_idx is not None) else ov_vals
-        )
-        img_mappable = ax_img.images[0] if ax_img.images else None
-        m.apply_rules(
-            clear_titles=True,
-            merge_legends=False,
-            merge_colorbars=(img_mappable is not None),
-            cbar_axes=cax if img_mappable is not None else None,
-            cbar_mappable=img_mappable,
-            cbar_vlim=img_mappable.get_clim() if img_mappable is not None else None,
-            cbar_title="µV",
-            label_panels=True,
-            panel_keys=["image", "erp"],
-            style=style,
-        )
-        return m.to_display(kind="erp_rt_image")
 
 
 def plot_microstate_compare_grid(
@@ -1140,6 +1012,8 @@ def plot_microstate_subject_ribbons(
         for ev in ev_list
     ]
 
+    row_w = float(tok["ribbons"][0])
+    map_d = min(LAYOUT_TOKENS.topo_row_mm, max(float(tok["template"]), (row_w - (k - 1) * 6.0) / k))
     layout = [["topo"], ["ribbons"]]
     panel_specs = {
         "topo": templates_panel_spec(
@@ -1156,12 +1030,7 @@ def plot_microstate_subject_ribbons(
                 style=style,
             ),
             n_templates=k,
-            diameter_mm=float(tok["template"]),
-            # Spread the maps so the row starts and ends flush with the ribbons below.
-            gap_mm=max(
-                float(tok["template_gap"]),
-                (float(tok["ribbons"][0]) - k * float(tok["template"])) / max(1, k - 1),
-            ),
+            diameter_mm=map_d,
         ),
         "ribbons": panel_spec(
             partial(

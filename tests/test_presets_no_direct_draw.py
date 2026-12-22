@@ -17,7 +17,6 @@ REFACTORED_PRESETS = (
     "plot_erp_tfr",
     "plot_cluster_summary",
     "plot_source_wave",
-    "plot_erp_rt_image",
     "plot_microstate_compare_grid",
     "plot_microstate_subject_ribbons",
 )

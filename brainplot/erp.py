@@ -18,7 +18,7 @@ from typing import Any
 
 from ._display import Display
 from ._namespace import FIGURES, figure_getattr, validate_kind
-from ._parts import size_in
+from ._parts import size_in, tag
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
@@ -29,7 +29,7 @@ from ._pipeline import (
 )
 from ._signature import takes
 
-__all__ = ["plot", "butterfly_topomap", "joint"]
+__all__ = ["plot", "joint"]
 
 _ERP_KINDS = FIGURES["erp"]
 
@@ -144,10 +144,8 @@ def plot(
             disp = Display(root_figure(ax_bf), ax_bf, kind="microstate")
             return apply_post_plot_options(disp, post_opts, active=active)
 
-    if kind == "erpimage_waveform" and isinstance(kwargs.get("sort_by"), str):  # a metadata column, e.g. "RT"
-        post_opts = collect_post_plot_options(kwargs)
-        with scoped_style(extract_style_overrides(kwargs)) as active:
-            return apply_post_plot_options(_rt_image(data, **kwargs), post_opts, active=active)
+    if kind in ("erpimage", "erpimage_waveform") and isinstance(kwargs.get("sort_by"), str):
+        data = _sort_by_column(data, kwargs)
 
     if kind == "waveform_topomap":
         return _waveform_topomap(data, **kwargs)
@@ -155,7 +153,7 @@ def plot(
     if kind == "butterfly_topomap":
         post_opts = collect_post_plot_options(kwargs)
         joint_title = post_opts.pop("title", None)
-        style_ov = extract_style_overrides(kwargs, keep=frozenset({"polarity", "cmap"}))
+        style_ov = extract_style_overrides(kwargs, keep=frozenset({"polarity", "cmap"}), figure=kind, takes=takes(kind))
         with scoped_style(style_ov) as active:
             from ._render.joint import plot_erp_joint
 
@@ -167,7 +165,7 @@ def plot(
             return apply_post_plot_options(disp, post_opts, active=active)
 
     post_opts = collect_post_plot_options(kwargs)
-    figure = kind if kind in ("waveform", "erpimage") and by is None else None
+    figure = kind if by is None else None
     if kwargs.get("colorbar") is False:
         kwargs["show_colorbar"] = False  # the layout leaves no room for it
     style_ov = extract_style_overrides(
@@ -345,8 +343,11 @@ def plot(
                 is_legacy = active.name == "legacy"
                 apply_style(ax_erp, active, mode="erp")
                 if t_sec[0] <= 0.0 <= t_sec[-1]:
-                    ax_erp.axvline(0.0, color=active.zero_v_color, lw=active.zero_v_lw, ls="--", zorder=1)
-                ax_erp.axhline(0.0, color=active.zero_h_color, lw=active.zero_h_lw, zorder=1)
+                    tag(
+                        "event_line",
+                        ax_erp.axvline(0.0, color=active.zero_v_color, lw=active.zero_v_lw, ls="--", zorder=1),
+                    )
+                tag("zero_line", ax_erp.axhline(0.0, color=active.zero_h_color, lw=active.zero_h_lw, zorder=1))
 
                 n_tr = mat_trials.shape[0]
                 if erp_split == "extremes" and n_tr >= 5:
@@ -357,21 +358,23 @@ def plot(
                         ("Fast 20%", fast_mat, active.colors[0]),
                         ("Slow 20%", slow_mat, active.colors[1 % len(active.colors)]),
                     ]
-                    for g_lbl, g_mat, g_col in groups_erp:
+                    for i, (g_lbl, g_mat, g_col) in enumerate(groups_erp):
                         mu = np.mean(g_mat, axis=0)
-                        ax_erp.plot(t_sec, mu, color=g_col, lw=active.linewidth, label=g_lbl, zorder=3)
+                        curve = ax_erp.plot(t_sec, mu, color=g_col, lw=active.linewidth, label=g_lbl, zorder=3)
+                        tag("line", *curve, item=i)
                         if show_ci and g_mat.shape[0] >= 2:
                             se = np.std(g_mat, axis=0, ddof=1) / np.sqrt(g_mat.shape[0])
-                            ax_erp.fill_between(
+                            area = ax_erp.fill_between(
                                 t_sec, mu - se, mu + se, color=g_col, alpha=active.sem_alpha, lw=0, zorder=2
                             )
+                            tag("band", area, item=i)
                     ylo, yhi = ax_erp.get_ylim()
                     yspan = max(yhi - ylo, 1e-6)
                     if use_polarity == "negative_up":
                         ax_erp.set_ylim(ylo - 0.36 * yspan, yhi + 0.05 * yspan)
                     else:
                         ax_erp.set_ylim(ylo - 0.05 * yspan, yhi + 0.36 * yspan)
-                    ax_erp.legend(
+                    key = ax_erp.legend(
                         frameon=False,
                         prop=house_font(max(5.5, active.legend_size - 0.5)),
                         loc="upper right",
@@ -380,22 +383,24 @@ def plot(
                         columnspacing=0.9,
                         borderaxespad=0.25,
                     )
+                    tag("legend", key)
                 else:
                     mu = np.mean(mat_trials, axis=0)
                     col_erp = active.colors[0]
-                    ax_erp.plot(t_sec, mu, color=col_erp, lw=active.linewidth, zorder=3)
+                    tag("line", *ax_erp.plot(t_sec, mu, color=col_erp, lw=active.linewidth, zorder=3))
                     if show_ci and n_tr >= 2:
                         se = np.std(mat_trials, axis=0, ddof=1) / np.sqrt(n_tr)
-                        ax_erp.fill_between(
+                        area = ax_erp.fill_between(
                             t_sec, mu - se, mu + se, color=col_erp, alpha=active.sem_alpha, lw=0, zorder=2
                         )
+                        tag("band", area)
 
                 if use_polarity == "negative_up":
                     ax_erp.invert_yaxis()
                 time_axis(ax_erp, t_sec, time_unit_img, mode="erp", legacy=is_legacy, style=active)
                 erp_unit_lbl = "a.u." if kwargs.get("unit") in ("a.u.", "au") else "µV"
                 ax_erp.set_ylabel(
-                    erp_unit_lbl, fontproperties=house_font(active.tick_size, legacy=is_legacy), color=active.ink
+                    f"Amplitude ({erp_unit_lbl})", fontproperties=house_font(legacy=is_legacy), color=active.ink
                 )
                 axes_dict["erp"] = ax_erp
 
@@ -567,40 +572,9 @@ def plot(
         return apply_post_plot_options(disp, post_opts, active=active)
 
 
-def butterfly_topomap(
-    data: Any,
-    *,
-    times: Sequence[float] | float | str | None = None,
-    picks: str | Sequence[str] | None = None,
-    n_peaks: int = 3,
-    show_gfp: bool = True,
-    **kwargs: Any,
-) -> Display:
-    """Plot an ERP butterfly + GFP trace with peak scalp topomaps and callout leader lines.
-
-    Parameters
-    ----------
-    data : mne.Evoked | np.ndarray
-        Preprocessed ``mne.Evoked`` or 2-D ``(n_channels, n_times)`` array (with ``info``,
-        ``times``, and ``unit``).
-    times : sequence of float | float | 'peaks' | None, optional
-        Topomap latencies in seconds (auto-detects GFP peaks when ``None``).
-    picks : str | sequence of str | None, optional
-        Optional channel selection.
-    n_peaks : int, default 3
-        Number of GFP peaks to auto-detect when ``times`` is None.
-    show_gfp : bool, default True
-        Overlay the GFP envelope on the butterfly trace.
-    **kwargs
-        Additional options forwarded to :func:`brainplot._render.joint.plot_erp_joint`
-        and post-plot options (``title``, ``caption``, ``save``, ``style``, etc.).
-
-    Returns
-    -------
-    Display
-        :class:`brainplot.Display` handle wrapping the joint ERP figure.
-    """
-    return plot(data, kind="butterfly_topomap", times=times, picks=picks, n_peaks=n_peaks, show_gfp=show_gfp, **kwargs)
+def joint(data: Any, **kwargs: Any) -> Display:
+    """The name MNE users look for: :func:`butterfly_topomap`."""
+    return plot(data, kind="butterfly_topomap", **kwargs)
 
 
 def _waveform_topomap(
@@ -708,13 +682,28 @@ def _waveform_topomap(
         return apply_post_plot_options(disp, post_opts, active=active)
 
 
-joint = butterfly_topomap  # the name MNE users look for
+def _sort_by_column(epochs: Any, kwargs: dict[str, Any]) -> Any:
+    """Read ``sort_by="RT"`` from the metadata (ms or s) and leave out the trials that have no value."""
+    import numpy as np
+
+    column = kwargs["sort_by"]
+    metadata = getattr(epochs, "metadata", None)
+    if metadata is None or column not in metadata:
+        found = "no metadata" if metadata is None else f"columns: {', '.join(map(str, metadata.columns))}"
+        raise ValueError(f"sort_by={column!r} must name a column of epochs.metadata ({found}).")
+    values = np.asarray(metadata[column], dtype=float)
+    keep = np.isfinite(values)
+    if keep.any() and np.median(np.abs(values[keep])) > 10.0:  # no reaction time takes ten seconds
+        values = values / 1000.0
+    kwargs["sort_by"] = values[keep]
+    if kwargs.get("overlay_times") is not None:
+        kwargs["overlay_times"] = np.asarray(kwargs["overlay_times"], dtype=float)[keep]
+    kwargs.setdefault("sigma", 3.0)
+    return epochs[keep]
 
 
 def _rt_image(epochs: Any, **kwargs: Any) -> Display:
-    from ._render.presets import plot_erp_rt_image
-
-    return plot_erp_rt_image(epochs, **kwargs)
+    return plot(epochs, kind="erpimage_waveform", **{"sort_by": "RT", **kwargs})
 
 
 __getattr__ = figure_getattr(__name__)

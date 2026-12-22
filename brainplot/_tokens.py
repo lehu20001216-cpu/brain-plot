@@ -290,8 +290,7 @@ COMPOSE_CELL_MM: dict[str, dict[str, Any]] = {
         "shared_ylim_floor": -6.0,
     },
     "microstate_states": {
-        "template": 15.0,
-        "template_gap": 8.0,
+        "template": 18.0,
         "gfp": (46.0, 34.0),
         "ribbon": (46.0, 3.8),
         "ribbon_gap": 0.8,
@@ -312,7 +311,6 @@ COMPOSE_CELL_MM: dict[str, dict[str, Any]] = {
     },
     "microstate_subject_ribbons": {
         "template": 12.7,
-        "template_gap": 3.0,
         "ribbons": (110.8, 33.9),
     },
 }

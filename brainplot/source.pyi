@@ -329,11 +329,119 @@ def traces(
     """
 
 def envelope_waveform(
-    data: Any,
-    **kwargs: Any,
+    stc: Any,
+    evoked: Any,
+    *,
+    picks: Any = ...,
+    windows: Any = ...,
+    figsize: Any = ...,
+    style: Any = ...,
+    line: bool | None = ...,
+    line_color: Any = ...,
+    line_width: float | list[float] | None = ...,
+    line_style: str | list[str] | None = ...,
+    line_alpha: float | list[float] | None = ...,
+    band: bool | None = ...,
+    band_color: Any = ...,
+    band_alpha: float | list[float] | None = ...,
+    band_edge_width: float | list[float] | None = ...,
+    event_line: bool | None = ...,
+    event_line_color: Any = ...,
+    event_line_width: float | None = ...,
+    event_line_style: str | None = ...,
+    event_line_alpha: float | None = ...,
+    zero_line: bool | None = ...,
+    zero_line_color: Any = ...,
+    zero_line_width: float | None = ...,
+    zero_line_style: str | None = ...,
+    zero_line_alpha: float | None = ...,
+    window: bool | None = ...,
+    window_color: Any = ...,
+    window_alpha: float | list[float] | None = ...,
+    window_name: bool | None = ...,
+    window_name_color: Any = ...,
+    window_name_size: float | None = ...,
+    window_name_weight: str | None = ...,
+    significance: bool | None = ...,
+    significance_color: Any = ...,
+    significance_width: float | None = ...,
+    significance_y: float | None = ...,
+    significance_alpha: float | None = ...,
+    name: bool | None = ...,
+    name_color: Any = ...,
+    name_size: float | None = ...,
+    name_weight: str | None = ...,
+    name_loc: str | None = ...,
+    legend: bool | str | None = ...,
+    legend_loc: str | None = ...,
+    legend_ncol: int | None = ...,
+    legend_size: float | None = ...,
+    legend_color: Any = ...,
+    accessible: Any = ...,
+    axes_facecolor: Any = ...,
+    facecolor: Any = ...,
+    font_size: Any = ...,
+    grid: Any = ...,
+    linewidth: Any = ...,
+    mode: Any = ...,
+    palette: Any = ...,
+    panel_label_case: Any = ...,
+    polarity: Any = ...,
+    ppt_theme: Any = ...,
+    ppt_transparent: Any = ...,
+    size_mm: Any = ...,
+    spines: Any = ...,
+    text_color: Any = ...,
+    tone: Any = ...,
+    title: Any = ...,
+    xlabel: Any = ...,
+    ylabel: Any = ...,
+    xlim: Any = ...,
+    ylim: Any = ...,
+    caption: Any = ...,
+    save: Any = ...,
+    parts: Any = ...,
 ) -> Display:
     r"""
-    Plot source-space envelope (left) + sensor-space ERP waveform (right) via mosaic.
+    Source-space envelope (left) + sensor-space ROI ERP waveform (right) via mosaic.
+
+    Parts
+    -----
+    line : main curve
+        line_color, line_width, line_style, line_alpha
+    band : shaded interval around a curve
+        band_color, band_alpha, band_edge_width
+    event_line : vertical line at time zero
+        event_line_color, event_line_width, event_line_style, event_line_alpha
+    zero_line : line at value zero
+        zero_line_color, zero_line_width, zero_line_style, zero_line_alpha
+    window : marked stretch of time or frequency
+        window_color, window_alpha
+    window_name : name of a window, or of the moment a map shows
+        window_name_color, window_name_size, window_name_weight
+    significance : mark of significant times, cells or electrodes
+        significance_color, significance_width, significance_y, significance_alpha
+    name : name of an electrode, condition, state or region
+        name_color, name_size, name_weight, name_loc
+    legend : key
+        legend_loc, legend_ncol, legend_size, legend_color
+
+    Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
+    condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
+    figure (``parts={'topomap.2': {...}}``) or for a whole paper (``bp.theme(parts=...)``).
+
+    Settings
+    --------
+    color : colour
+    alpha : opacity, 0 to 1
+    width : line width in points
+    style : line style, such as '--'
+    size : diameter of a dot or size of the text, in points
+    weight : 'normal' or 'bold'
+    loc : place, such as 'upper right' or 'above'
+    edge_width : width of the outline in points
+    ncol : number of columns
+    y : height in the panel, 0 bottom to 1 top
     """
 
 def __getattr__(name: str) -> Any: ...

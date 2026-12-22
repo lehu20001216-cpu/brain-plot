@@ -28,6 +28,12 @@
   top and is as high as its rows need; `transitions` and `confusion` are square with the value in each cell; a key wider
   than its panel wraps. `ortho` and `glassbrain` use the house fonts, thin lines and colour bar, and a one-sided colour
   map for values of one sign. Results read `p = .012` and `r = .47`.
+- Combined figures take the same flat arguments as single ones and list them in `help()`. A row of maps spreads to the
+  width of the panels above or below it (`col_gap_mm`, `gap_mm` set it by hand); units stand above every colour bar;
+  `waveform_tfr` and `envelope_waveform` have a key and one time axis; `tfr_topomap` marks its points with a thin ring;
+  `topomap_erpimage_psd_variance` is a level 2 x 2; `templates_butterfly_ribbon` puts two conditions side by side.
+- `bp.erp.erpimage(..., sort_by="RT")` sorts by a metadata column and says which columns there are if it is missing.
+  `panel_label_case="upper"` now reaches combined figures.
 - `polarity="negative_up"` now also turns `difference` and `butterfly`; a paper style had left those positive up.
 - `size_mm=` sets the canvas in millimetres and `font_size=` the text size of any figure.
 - `Style.save(path)` and `bp.Style.load(path)` keep a look in a versioned JSON file with every value written out.

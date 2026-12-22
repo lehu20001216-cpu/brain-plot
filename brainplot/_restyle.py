@@ -115,7 +115,8 @@ def _set_colorbar(cax: Any, v: Mapping[str, Any]) -> None:
     from ._render._axes import house_font
 
     if v.get("label") is not None:
-        cax._colorbar.set_label(v["label"]) if hasattr(cax, "_colorbar") else cax.set_ylabel(v["label"])
+        lying = hasattr(cax, "_colorbar") and cax._colorbar.orientation == "horizontal"
+        (cax.xaxis if lying else cax.yaxis).label.set_text(v["label"])  # set_label would move it back to the side
     if v.get("size") is not None:
         cax.tick_params(labelsize=v["size"])
         for text in (*cax.get_yticklabels(), *cax.get_xticklabels()):

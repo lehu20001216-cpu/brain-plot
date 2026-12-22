@@ -11,7 +11,7 @@ Handles:
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from typing import Any
 
@@ -30,6 +30,7 @@ __all__ = [
     "STYLE_OVERRIDE_KEYS",
     "apply_post_plot_options",
     "collect_post_plot_options",
+    "draw_combined",
     "extract_style_overrides",
     "prepare_axes_and_cax",
     "root_figure",
@@ -203,6 +204,18 @@ def apply_post_plot_options(
         elif save_target:
             disp.save(save_target)
     return disp
+
+
+def draw_combined(figure: str, draw: Callable[..., Display], *data: Any, **kwargs: Any) -> Display:
+    """Draw a combined figure put together from single ones; its part arguments reach every panel that has the part."""
+    from ._signature import takes
+
+    known = takes(figure)
+    post_opts = collect_post_plot_options(kwargs)
+    own = STYLE_OVERRIDE_KEYS & set(known) - {"style"}  # means something else there, as grid= of the conditions
+    style_ov = extract_style_overrides(kwargs, keep=own, figure=figure, takes=known)
+    with scoped_style(style_ov) as active:
+        return apply_post_plot_options(draw(*data, **kwargs), post_opts, active=active)
 
 
 def prepare_axes_and_cax(

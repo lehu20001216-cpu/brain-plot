@@ -11,7 +11,7 @@ from importlib import import_module
 from typing import Any
 
 from ._display import Display
-from ._parts import _NO_EFFECT, LISTED, LOOKS, OLD_ARGS, PARTS, PROPS, flat_names
+from ._parts import LISTED, OLD_ARGS, PARTS, PROPS, flat_names, useless_style
 from ._pipeline import POST_PLOT_KEYS, STYLE_OVERRIDE_KEYS
 
 # figure, or domain.figure where a name means something else there:
@@ -66,6 +66,18 @@ _FIGURES |= {
     **dict.fromkeys(("envelope", "traces"), ("modalities", ("plot_source",), ())),
     "slice": ("modalities", ("plot_neuro_map",), ()),
 }
+_FIGURES |= {
+    "butterfly_topomap": ("joint", ("plot_erp_joint",), ()),
+    "erpimage_waveform": ("modalities", ("plot_erp_image",), ("bottom_erp", "erp_split", "show_ci", "polarity")),
+    "waveform_tfr": ("presets", ("plot_erp_tfr",), ()),
+    "tfr_topomap": ("spectral", ("plot_tfr_joint",), ("baseline", "baseline_mode", "force")),
+    "raster_topomap": ("presets", ("plot_cluster_summary",), ()),
+    "envelope_waveform": ("presets", ("plot_source_wave",), ()),
+    "templates_butterfly_ribbon": ("presets", ("plot_microstate_states",), ()),
+    "templates_gfp": ("presets", ("plot_microstate_compare_grid",), ()),
+    "templates_ribbon": ("presets", ("plot_microstate_subject_ribbons",), ()),
+    "topomap_erpimage_psd_variance": (".ica", ("_draw_topomap_erpimage_psd_variance",), ()),
+}
 _SAME = {"dwell": "points", "regions": "interaction"}  # drawn as these
 _NO_PARTS = {"stats.topomap", "ica.topomap"}  # share a name with bp.topo.topomap but take other arguments
 _INTERNAL = {"data", "kind", "compose", "legacy", "kwargs"}
@@ -95,9 +107,7 @@ def takes(figure: str) -> dict[str, Any]:
 
 def _whole_figure(figure: str) -> list[str]:
     """Style arguments that show in the figure, then the arguments applied to the finished axes."""
-    single = [n for n in LOOKS if n.split(" by ")[0] == figure or n in figure.split("_")]
-    useless = set.intersection(*(_NO_EFFECT.get(n, set()) for n in single))
-    style = sorted(STYLE_OVERRIDE_KEYS - useless - {"parts", "visual_tone"})
+    style = sorted(STYLE_OVERRIDE_KEYS - useless_style(figure) - {"parts", "visual_tone"})
     return [*style, *POST_PLOT_KEYS, "parts"]
 
 

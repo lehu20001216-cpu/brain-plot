@@ -136,6 +136,56 @@ DRAW = {
     "looks": lambda **k: bp.eye.looks(LOOKS, times=T, sig_mask=LATE, chance=0.4, **k),
     "slice": lambda **k: bp.source.slice(rng().normal(size=(12, 14)), **k),
 }
+
+
+def evoked(shift=0.0):
+    return mne.EvokedArray((CHANNELS + shift) * 1e-6, info(), tmin=T[0])
+
+
+def ica_sources():
+    epochs = mne.EpochsArray(rng().normal(size=(30, 13, T.size)) * 1e-6, info(), tmin=T[0], verbose="error")
+    return mne.preprocessing.ICA(3, max_iter=20, random_state=0, verbose="error").fit(epochs, verbose="error"), epochs
+
+
+TFR3 = rng().normal(size=(13, 6, T.size))
+CENTERS = CHANNELS[:, :3].T
+COMBINED = {
+    "butterfly_topomap": lambda **k: bp.erp.butterfly_topomap(evoked(), times=[0.1, 0.3], **k),
+    "tfr_topomap": lambda **k: bp.tfr.tfr_topomap(
+        TFR3, times=T, freqs=FREQS, info=info(), timefreqs=[(0.1, 5.0), (0.2, 0.4, 6.0, 8.0)], **k
+    ),
+    "erpimage_waveform": lambda **k: bp.erp.erpimage_waveform(
+        rng().normal(size=(20, T.size)),
+        times=T,
+        unit="uV",
+        sort_by=np.linspace(0.1, 0.5, 20),
+        erp_split="extremes",
+        **k,
+    ),
+    "waveform_tfr": lambda **k: bp.tfr.waveform_tfr(
+        {"A": evoked(), "B": evoked(1.0)},
+        mne.time_frequency.AverageTFRArray(info(), TFR3, T, FREQS, nave=1),
+        picks=["Cz"],
+        windows=[(0.1, 0.2, "P1")],
+        **k,
+    ),
+    "raster_topomap": lambda **k: bp.stats.raster_topomap(
+        CHANNELS, times=T, channels=NAMES, info=info(), sig_mask=np.abs(CHANNELS) > 1.0, **k
+    ),
+    "envelope_waveform": lambda **k: bp.source.envelope_waveform(
+        mne.SourceEstimate(np.abs(CHANNELS), [np.arange(7), np.arange(6)], T[0], T[1] - T[0]),
+        evoked(),
+        picks=["Cz"],
+        **k,
+    ),
+    "templates_butterfly_ribbon": lambda **k: bp.microstate.templates_butterfly_ribbon(
+        {"A": evoked(), "B": evoked(1.0)}, CENTERS, window_ms=(-200, 600), **k
+    ),
+    "templates_gfp": lambda **k: bp.microstate.templates_gfp(evoked(), {"Run 1": CENTERS, "Run 2": CENTERS[::-1]}, **k),
+    "templates_ribbon": lambda **k: bp.microstate.templates_ribbon([evoked(), evoked(1.0)], CENTERS, **k),
+    "topomap_erpimage_psd_variance": lambda **k: bp.ica.topomap_erpimage_psd_variance(*ica_sources(), **k),
+}
+DRAW |= COMBINED
 VARIANTS = {"psd fit": "psd", "ribbon rows": "ribbon"}
 # drawn by one layout of the figure only
 ABSENT = {
@@ -149,6 +199,16 @@ ABSENT = {
     "heatmap": {"colorbar"},  # the values are in the cells; with cax= there is one
     "confusion": {"colorbar"},
     "transitions": {"colorbar"},  # with more than eight states
+    "waveform_tfr": {"band", "significance", "legend_loc"},
+    "envelope_waveform": {"band_edge_width", "window", "window_name", "significance"},
+    "raster_topomap": {"sensor", "name_loc", "event_line"}
+    | {f"significance_{p}" for p in ("edge_color", "edge_width", "size", "marker")},
+    "templates_butterfly_ribbon": {"legend"},  # the named maps are the key
+    "templates_gfp": {"legend", "divider", "event_line"},
+    "templates_ribbon": {"legend", "divider"},
+    "topomap_erpimage_psd_variance": {
+        *("sensor", "significance", "name", "overlay", "band", "fit", "window", "window_name", "legend")
+    },
 }
 
 
@@ -164,12 +224,16 @@ def pixels(d):
 
 def settings(name):
     for arg, (part, prop) in flat_names(VARIANTS.get(name, name)).items():
-        if part not in ABSENT.get(name, ()):
+        if arg == "image" and "topomap" in name:  # a map without its surface is refused
+            continue
+        if not {part, arg} & ABSENT.get(name, set()):
             yield arg, (False,) if prop is None else (({**SAMPLE, "loc": "upper right"})[prop], *OTHER.get(prop, ()))
 
 
 def test_every_figure_is_covered():
-    assert set(DRAW) - {"psd fit", "ribbon rows"} == set(AS_DRAWN)
+    assert set(DRAW) - set(VARIANTS) >= set(AS_DRAWN)
+    combined = {entry(d, n) for d in FIGURES for n in FIGURES[d] if "_" in n}
+    assert combined == {*COMBINED, "waveform_topomap"}
 
 
 @pytest.mark.parametrize("name", DRAW)

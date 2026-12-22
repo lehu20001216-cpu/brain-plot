@@ -21,13 +21,14 @@ from ._parts import tag
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
+    draw_combined,
     extract_style_overrides,
     prepare_axes_and_cax,
     root_figure,
     scoped_style,
 )
 
-__all__ = ["plot", "waveform_tfr"]
+__all__ = ["plot"]
 
 _TFR_KINDS = ("tfr", "psd", "tfr_topomap")
 
@@ -114,7 +115,7 @@ def plot(
     quantity = kwargs.pop("quantity", None)  # keeps this colour scale apart from others with the same unit
     kwargs.pop("compose", None)  # with ax= no colorbar is drawn anyway; accepted so every panel is called alike
     post_opts = collect_post_plot_options(kwargs)
-    single = kind in ("tfr", "psd") and by is None
+    single = by is None
     style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}), figure=kind if single else None)
 
     with scoped_style(style_ov) as active:
@@ -245,11 +246,10 @@ def _draw_psd(data: Any, psd_values: Any = None, **kwargs: Any) -> Display:
     return plot(data, psd_values, kind="psd", **kwargs)
 
 
-def waveform_tfr(evoked: Any, tfr: Any, **kwargs: Any) -> Display:
-    """Plot stacked ERP waveform + TFR power spectrogram sharing time axis via mosaic."""
+def _draw_waveform_tfr(evoked: Any, tfr: Any, **kwargs: Any) -> Display:
     from ._render.presets import plot_erp_tfr
 
-    return plot_erp_tfr(evoked, tfr, **kwargs)
+    return draw_combined("waveform_tfr", plot_erp_tfr, evoked, tfr, **kwargs)
 
 
 __getattr__ = figure_getattr(__name__)

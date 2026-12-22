@@ -116,7 +116,7 @@ def scanpath(
     -----
     point : one dot per observation
         point_color, point_alpha, point_size, point_marker, point_edge_color, point_edge_width
-    link : line joining the values of one person, or fixations in order
+    link : line joining the values of one person, fixations in order, or a map and its moment
         link_color, link_width, link_style, link_alpha
     value : number in a cell or on a fixation
         value_color, value_size, value_weight

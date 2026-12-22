@@ -597,7 +597,7 @@ def paired(
 
     Parts
     -----
-    link : line joining the values of one person, or fixations in order
+    link : line joining the values of one person, fixations in order, or a map and its moment
         link_color, link_width, link_style, link_alpha
     point : one dot per observation
         point_color, point_alpha, point_size, point_marker, point_edge_color, point_edge_width

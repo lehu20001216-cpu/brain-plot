@@ -19,13 +19,14 @@ from ._parts import AS_DRAWN
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
+    draw_combined,
     extract_style_overrides,
     prepare_axes_and_cax,
     root_figure,
     scoped_style,
 )
 
-__all__ = ["plot", "envelope_waveform"]
+__all__ = ["plot"]
 
 _SOURCE_KINDS = ("envelope", "traces", "slice", "ortho", "glassbrain", "cortex")
 
@@ -144,11 +145,10 @@ def plot(
         return apply_post_plot_options(disp, post_opts, active=active)
 
 
-def envelope_waveform(stc: Any, evoked: Any, **kwargs: Any) -> Display:
-    """Plot source-space envelope (left) + sensor-space ERP waveform (right) via mosaic."""
+def _draw_envelope_waveform(stc: Any, evoked: Any, **kwargs: Any) -> Display:
     from ._render.presets import plot_source_wave
 
-    return plot_source_wave(stc, evoked, **kwargs)
+    return draw_combined("envelope_waveform", plot_source_wave, stc, evoked, **kwargs)
 
 
 __getattr__ = figure_getattr(__name__)

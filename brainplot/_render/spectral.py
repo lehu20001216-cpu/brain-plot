@@ -216,7 +216,7 @@ def _resolve_tfr_cmap(measure, cmap, active):
 
 
 def _tfr_colorbar_label(measure, unit):
-    return "ITC" if measure == "itc" else (f"Power ({unit})" if unit else "Power")
+    return "ITC" if measure == "itc" else (f"Power ({unit})" if unit and unit.lower() != "power" else "Power")
 
 
 def _configure_tfr_axes(ax, times, freqs, *, time_unit, active):
@@ -526,13 +526,13 @@ def plot_tfr_joint(
     timefreqs : sequence of (time, freq) or (tmin, tmax, fmin, fmax) | None
         Time-frequency points or windows (in seconds and Hz) for the scalp topomaps.
     """
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib.figure import Figure, SubFigure
-    from matplotlib.patches import ConnectionPatch, Rectangle
+    from matplotlib.figure import SubFigure
+    from matplotlib.patches import Rectangle
 
     from .._house import TOPO, common_sphere
     from ._scalp import _project_scalp_positions
-    from .topomap import _root_figure, _validate_topomap_min_channels, draw_topomap
+    from .joint import leader, maps_above_panel
+    from .topomap import _validate_topomap_min_channels, draw_topomap
 
     check_time_unit(time_unit)
     vals_3d, t_s, f_hz, picked_info = _tfr_multichannel_values(data, times=times, freqs=freqs, info=info, picks=picks)
@@ -552,7 +552,7 @@ def plot_tfr_joint(
             fi = int(np.argmin(np.abs(f_hz - f0)))
             vec = vals_3d[:, fi, ti]
             t_lbl = f"{int(round(t0 * 1000.0))} ms" if time_unit == "ms" else f"{t0:g} s"
-            map_titles.append(f"{t_lbl}, {f0:.3g} Hz")
+            map_titles.append(f"{t_lbl}\n{f0:.3g} Hz")
         else:
             t_mask = (t_s >= t0 - 1e-12) & (t_s <= t1 + 1e-12)
             f_mask = (f_hz >= f0 - 1e-12) & (f_hz <= f1 + 1e-12)
@@ -574,48 +574,8 @@ def plot_tfr_joint(
     use_cmap = _resolve_tfr_cmap(measure, cmap, active)
     cbar_label = _tfr_colorbar_label(measure, unit)
 
-    from .._house import MM
-    from .._tokens import LAYOUT_TOKENS, snap_width_mm
-
-    bf_h_mm = LAYOUT_TOKENS.ts_panel_h_mm
-    topo_d_mm = bf_h_mm * LAYOUT_TOKENS.topo_to_wave_ratio
-    if subfig is not None:
-        if not isinstance(subfig, SubFigure):
-            raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
-        container = subfig
-        root = _root_figure(subfig)
-    else:
-        content_w_mm = max(
-            LAYOUT_TOKENS.ts_panel_w_mm + 20.0,
-            n_maps * (topo_d_mm + 4.0) + 20.0,
-        )
-        default_w_mm = snap_width_mm(content_w_mm)
-        default_h_mm = topo_d_mm + bf_h_mm + 32.0
-        fig = Figure(
-            figsize=figsize or (default_w_mm * MM, default_h_mm * MM),
-            dpi=300,
-            facecolor=active.facecolor,
-        )
-        FigureCanvasAgg(fig)
-        container = fig
-        root = fig
-
-    gs_kw = {
-        "height_ratios": [topo_d_mm, bf_h_mm],
-        "width_ratios": [1.0] * n_maps + [0.06],
-        "hspace": 0.42,
-        "wspace": 0.22,
-    }
-    if not isinstance(container, SubFigure):
-        gs_kw.update(
-            {
-                "left": 0.11,
-                "right": 0.89,
-                "top": 0.86 if title else 0.91,
-                "bottom": 0.13,
-            }
-        )
-    gs = container.add_gridspec(2, n_maps + 1, **gs_kw)
+    slots = maps_above_panel(n_maps, subfig=subfig, figsize=figsize, title=title, facecolor=active.facecolor)
+    container, root = slots.container, slots.root
 
     sphere = common_sphere(picked_info)
     use_sensors = active.topomap_sensors if sensors is None else sensors
@@ -631,18 +591,19 @@ def plot_tfr_joint(
 
     topo_axes = []
     for i, (vec, m_title) in enumerate(zip(map_vecs, map_titles)):
-        ax_t = container.add_subplot(gs[0, i])
+        ax_t = slots.maps[i]()
         ax_t.patch.set_facecolor(active.facecolor)
         draw_topomap(vec, picked_info, axes=ax_t, show=False, legacy=is_legacy, **topo_kw)
-        ax_t.set_title(
+        when = ax_t.set_title(
             m_title,
-            fontproperties=house_font(max(6.0, active.tick_size), legacy=is_legacy),
+            fontproperties=house_font(active.title_size, legacy=is_legacy),
             color=active.ink,
             pad=3.0,
         )
+        tag("window_name", when)
         topo_axes.append(ax_t)
 
-    ax_tfr = container.add_subplot(gs[1, :n_maps])
+    ax_tfr = slots.panel()
     apply_style(ax_tfr, active, mode="tfr")
     mesh = draw_tfr_mesh(
         ax_tfr,
@@ -670,47 +631,16 @@ def plot_tfr_joint(
                 ls="--",
                 zorder=5,
             )
-            ax_tfr.add_patch(rect)
+            tag("mark", ax_tfr.add_patch(rect))
             t_anchor, f_anchor = 0.5 * (t0 + t1), f1
         else:
-            ax_tfr.plot(
-                t0,
-                f0,
-                marker="+",
-                ms=7.0,
-                mew=1.1,
-                color=active.ink,
-                zorder=5,
-            )
-            ax_tfr.plot(
-                t0,
-                f0,
-                marker="o",
-                ms=4.5,
-                mfc="none",
-                mec=active.ink,
-                mew=0.8,
-                zorder=5,
-            )
+            ring = ax_tfr.plot(t0, f0, "o", ms=5, mfc="none", mec=active.ink, mew=0.8, zorder=6)
+            tag("mark", *ring)
             t_anchor, f_anchor = t0, f0
 
-        con = ConnectionPatch(
-            xyA=(0.5, 0.0),
-            coordsA=ax_t.transAxes,
-            xyB=(t_anchor, f_anchor),
-            coordsB=ax_tfr.transData,
-            axesA=ax_t,
-            axesB=ax_tfr,
-            color=active.muted,
-            lw=0.8,
-            ls="--",
-            alpha=0.85,
-            zorder=6,
-        )
-        root.add_artist(con)
+        leader(root, ax_t, ax_tfr, (t_anchor, f_anchor), color=active.ink, stop=2.5 if kind_tf == "point" else 0.0)
 
-    # Shared colorbar on the right spanning both rows cleanly
-    cax = container.add_subplot(gs[:, n_maps])
+    cax = slots.panel_bar()
     cb = root.colorbar(mesh, cax=cax)
     style_colorbar(cb, vlim=None if is_legacy else (low, high), label=cbar_label)
 
