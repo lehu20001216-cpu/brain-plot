@@ -21,6 +21,7 @@ from .._house import (
     legend_room,
     row_major,
 )
+from .._parts import MPL_LINE, note, note_counts, part_looks, picked, tag, with_colors
 from .._tokens import MULTI_CONDITION_DASHES, TWO_FACTOR_DASHES
 from ._axes import (
     apply_style,
@@ -381,14 +382,16 @@ def plot_erp_waveform(
     time_unit="ms",
     roi_label=True,
     roi_loc=None,
-    legend=True,
+    legend=None,
+    colors=None,
     band_alpha=None,
+    band_label=None,
     window_color=None,
     window_alpha=None,
     significance_mask=None,
     significance_color=None,
-    significance_lw=2.4,
-    significance_y=0.04,
+    significance_lw=None,
+    significance_y=None,
     compose=False,
     ax=None,
     subfig=None,
@@ -455,8 +458,12 @@ def plot_erp_waveform(
         True shows the averaged channel names, a string shows that text, False hides it.
     roi_loc : {"upper left", "upper right", "lower left", "lower right", "above"}, optional
         Where the channel label goes; by default the first free place.
-    legend : bool, optional
-        False leaves the condition names out; ``legend_loc`` places the key.
+    legend : bool or str, optional
+        False leaves the condition names out; a place such as ``"upper right"`` puts the key there (as ``legend_loc``).
+    colors : sequence or mapping, optional
+        One color per condition, in order or as ``{name: color}``.
+    band_label : str, optional
+        What a precomputed ``band`` is, e.g. ``"95% CI, within subjects"``; written into the automatic caption.
     band_alpha : float, optional
         Opacity of the uncertainty band, 0 to 1.
     window_color, window_alpha : color or list of colors, float, optional
@@ -465,6 +472,9 @@ def plot_erp_waveform(
         Boolean mask over time, or ``(start, stop)`` intervals; drawn as a bar, not computed here.
     significance_color, significance_lw, significance_y : color, float, float, optional
         Colour, thickness in points and height (0 is the bottom of the panel, 1 the top) of that bar.
+
+    Every part can also be styled or left out with ``parts=`` of ``bp.erp.waveform``: line, band, event_line,
+    zero_line, window, window_label, significance, label (channel names) and legend.
     ax : matplotlib.axes.Axes, optional
         Draw on this axes without clearing it; otherwise create one.
     style : str or Style, optional
@@ -638,6 +648,10 @@ def plot_erp_waveform(
     for name, value in (("band_alpha", band_alpha), ("window_alpha", window_alpha), ("significance_y", significance_y)):
         if value is not None and not 0 <= value <= 1:
             raise ValueError(f"{name} must be between 0 and 1; got {value!r}.")
+    if band_label is not None and band is None:
+        raise ValueError("band_label names the band; pass band= as well.")
+    if isinstance(legend, str):
+        legend, legend_loc = None, legend
     if roi_loc is not None and roi_loc not in _ROI_SPOTS:
         raise ValueError(f"roi_loc must be one of {sorted(_ROI_SPOTS)}; got {roi_loc!r}.")
     one_color = window_color is None or is_color_like(window_color)
@@ -653,12 +667,15 @@ def plot_erp_waveform(
         ax = subfig.add_subplot(111)
     else:
         ax = new_ax(ax, mode="erp", style=style)
-    theme = apply_style(ax, style, n_series=len(y))
+    theme = with_colors(apply_style(ax, style, n_series=len(y)), colors, labels or range(len(y)))
     is_legacy = _is_legacy_style(theme, legacy=legacy)
+    look = part_looks("waveform", theme)
     font = {"fontfamily": house_families(legacy=is_legacy), "color": theme.ink}
     roi_text = roi_label if isinstance(roi_label, str) else (", ".join(roi_names) if roi_label and roi_names else "")
-    roi_artist = None
-    if roi_text:
+    roi_artist, roi_look = None, look("label", loc=roi_loc) if roi_text and not is_legacy else {}
+    if roi_look and roi_look["loc"] not in (None, *_ROI_SPOTS):
+        raise ValueError(f"label loc must be one of {sorted(_ROI_SPOTS)}; got {roi_look['loc']!r}.")
+    if roi_text and roi_look is not None:
         if is_legacy:
             if not ax.get_title():
                 ax.set_title(roi_text, pad=4 if compose else 11, fontsize=theme.tick_size, **font)
@@ -671,10 +688,11 @@ def plot_erp_waveform(
                 transform=ax.transAxes,
                 ha="left",
                 va="top",
-                fontsize=theme.tick_size,
-                fontweight="normal",
-                **font,
+                fontsize=roi_look["font_size"],
+                fontweight=roi_look["font_weight"],
+                **{**font, "color": roi_look["color"]},
             )
+            tag("label", roi_artist)
     if invert_y is not None:
         negative_up = bool(invert_y)
     elif polarity is not None:
@@ -682,26 +700,34 @@ def plot_erp_waveform(
     else:
         negative_up = theme.polarity == "negative_up"
 
-    for (start, end, label), own in zip(window_list, window_colors):
-        alpha = window_alpha if window_alpha is not None else (theme.window_alpha if own is None else 0.2)
-        ax.axvspan(start, end, color=theme.window_color if own is None else own, alpha=alpha, lw=0, zorder=0)
-        if label:
-            ax.text(
+    for i, ((start, end, label), own) in enumerate(zip(window_list, window_colors)):
+        shade = look("window", base={"alpha": None}, color=own, alpha=window_alpha)
+        if shade is not None:
+            shade = picked(shade, i, len(window_list), "window")
+            if shade["alpha"] is None:  # a colour of the caller's own at full strength would hide the curves
+                shade["alpha"] = theme.window_alpha if shade["color"] == theme.window_color else 0.2
+            tag("window", ax.axvspan(start, end, lw=0, zorder=0, **shade))
+        name = look("window_label") if label else None
+        if name is not None:
+            text = ax.text(
                 (start + end) / 2,
                 0.97,
                 label,
                 transform=ax.get_xaxis_transform(),
                 ha="center",
                 va="top",
-                fontsize=theme.title_size,
-                fontweight="bold",
-                **font,
+                fontsize=name["font_size"],
+                fontweight=name["font_weight"],
+                **{**font, "color": name["color"]},
             )
+            tag("window_label", text)
     low_env, high_env, series = [], [], []
-    lw_use = theme.linewidth
-    sem_alpha = theme.sem_alpha if band_alpha is None else band_alpha
+    stroke = look("line")
+    shade = look("band", alpha=band_alpha) if any(b is not None for b in limits) else None
     use_two_factor = (
-        bool(two_factor) if two_factor is not None else (linestyles is None and not theme.redundant and len(y) >= 4)
+        bool(two_factor)
+        if two_factor is not None
+        else (linestyles is None and colors is None and not theme.redundant and len(y) >= 4)
     )
     n_cond = (len(y) // 2 if len(y) % 2 == 0 else min(3, len(y))) if use_two_factor else len(theme.colors)
     auto_dash = dash_redundancy is True
@@ -711,7 +737,7 @@ def plot_erp_waveform(
         )
         line_kw = {
             "color": color,
-            "lw": lw_use,
+            "lw": theme.linewidth,
             "label": labels[i] if labels else None,
         }
         if not is_legacy:
@@ -733,9 +759,14 @@ def plot_erp_waveform(
             )
         elif auto_dash:
             line_kw["ls"] = TWO_FACTOR_DASHES[i % len(TWO_FACTOR_DASHES)]
-        draw_waveform_trace(
-            ax, ts, curve, line_kw=line_kw, band=limits[i], fill_kw={"color": color, "alpha": sem_alpha, "lw": 0}
-        )
+        own = {} if stroke is None else picked(stroke, i, len(y), "line")
+        line_kw.update({MPL_LINE[k]: v for k, v in own.items() if v is not None})
+        fill = None if shade is None else picked(shade, i, len(y), "band")
+        if fill is not None and limits[i] is not None:
+            fill = {"color": fill["color"] or line_kw["color"], "alpha": fill["alpha"], "lw": fill["linewidth"]}
+            tag("band", ax.fill_between(ts, *limits[i], **fill))
+        if stroke is not None:
+            tag("line", ax.plot(ts, curve, **line_kw)[0])
         low, high = limits[i] if limits[i] is not None else (curve, curve)
         low, high = np.minimum(low, curve), np.maximum(high, curve)
         low_env.append(low)
@@ -750,16 +781,19 @@ def plot_erp_waveform(
     else:
         ylim = data_ylim(dict(enumerate(series)), height_pt, negative_up)
     lo, hi = ts[0], ts[-1]
-    if legend and (not compose) and labels and len(labels) > 1:
-        use_top_strip = legend_loc == "top_strip" or (legend_loc is None and not is_legacy)
+    key = look("legend", show=legend, loc=legend_loc) if not compose and labels and len(labels) > 1 and stroke else None
+    if key is not None:
+        legend_loc = key["loc"]
+        key_font = house_font(key["font_size"], legacy=is_legacy)
+        use_top_strip = legend_loc in ("top_strip", "above") or (legend_loc is None and not is_legacy)
         if use_top_strip:
-            ncol = min(len(labels), 3)
+            ncol = key["ncol"] or min(len(labels), 3)
             legend = ax.legend(
                 handles=row_major(ax.get_legend_handles_labels()[0], ncol),
                 loc="lower left",
                 bbox_to_anchor=(0.0, 1.05 if is_legacy else 1.02),
                 ncol=ncol,
-                prop=house_font(theme.legend_size, legacy=is_legacy),
+                prop=key_font,
                 frameon=False,
                 borderaxespad=0.0,
                 handlelength=1.6,
@@ -770,7 +804,8 @@ def plot_erp_waveform(
         elif legend_loc is not None:
             legend = ax.legend(
                 loc=legend_loc,
-                prop=house_font(theme.legend_size if not is_legacy else STYLE["legend.fontsize"]),
+                ncol=key["ncol"] or 1,
+                prop=key_font if not is_legacy else house_font(STYLE["legend.fontsize"]),
                 frameon=False,
                 **LEGEND_KW,
             )
@@ -804,8 +839,9 @@ def plot_erp_waveform(
                         frameon=STYLE["legend.frameon"],
                         **LEGEND_KW,
                     )
+        tag("legend", legend)
         for text in legend.get_texts():
-            text.set_color(theme.ink)
+            text.set_color(key["color"])
 
     if is_legacy and lo <= 0 <= hi and hi > lo:
         cross_axes(
@@ -843,11 +879,12 @@ def plot_erp_waveform(
             axes_linewidth=theme.axes_linewidth,
             tick_length=theme.tick_length,
             font_size=theme.font_size,
-            zero_v_color=theme.zero_v_color,
-            zero_v_lw=theme.zero_v_lw,
-            zero_h_color=theme.zero_h_color,
-            zero_h_lw=theme.zero_h_lw,
+            zero_lines=False,
         )
+        for name, draw, there in (("zero_line", ax.axhline, True), ("event_line", ax.axvline, lo <= 0 <= hi)):
+            rule = look(name) if there else None
+            if rule is not None:
+                tag(name, draw(0.0, zorder=1, **{MPL_LINE[k]: v for k, v in rule.items()}))
         set_tick_fonts(ax)
     else:
         # Legacy windows that exclude the event cannot show a vertical axis at zero.
@@ -855,12 +892,18 @@ def plot_erp_waveform(
         time_axis(ax, ts, time_unit, mode="tfr", legacy=True)
         ax.set_ylabel("Amplitude (µV)", fontproperties=house_font(theme.tick_size, legacy=True), labelpad=2)
     if significance_mask is not None:
-        bar_color = significance_color or ("#1E293B" if is_legacy else theme.ink)
-        draw_significance_mask_bar(
-            ax, ts, significance_mask, color=bar_color, lw=significance_lw, y_frac=significance_y
-        )
-    if roi_artist is not None and roi_loc is not None:
-        x, y, ha, va = _ROI_SPOTS[roi_loc]
+        base = {"color": "#1E293B"} if is_legacy else None
+        bar = look("significance", base=base, color=significance_color, linewidth=significance_lw, y=significance_y)
+        if bar is not None:
+            bars = draw_significance_mask_bar(
+                ax, ts, significance_mask, color=bar["color"], lw=bar["linewidth"], y_frac=bar["y"]
+            )
+            tag("significance", *bars)
+            for ln in bars:
+                ln.set_alpha(bar["alpha"])
+            note("Bars along the time axis: time points marked as significant by the author's test.")
+    if roi_artist is not None and roi_look["loc"] is not None:
+        x, y, ha, va = _ROI_SPOTS[roi_look["loc"]]
         roi_artist.set(x=x, y=y, ha=ha, va=va)
     elif roi_artist is not None:
         _place_roi_label(ax, roi_artist, renderer)
@@ -880,7 +923,18 @@ def plot_erp_waveform(
             fontweight="bold",
             color=theme.ink,
         )
+    if shade is not None:
+        _note_band(data, band, band_label)
     return ax
+
+
+def _note_band(data, band, band_label):
+    """Say in the caption what the shading is and how many observations each curve averages."""
+    known = {"se": "standard error of the mean", "ci95": "95% confidence interval of the mean, pointwise"}
+    kind = known[band] if isinstance(band, str) else band_label
+    note(f"Shading: {kind or 'interval supplied by the author (name it with band_label=)'}.")
+    if isinstance(band, str) and isinstance(data, Mapping):
+        note_counts({k: len(v) for k, v in data.items() if isinstance(v, (list, np.ndarray)) and len(v) > 1})
 
 
 def _pick_topo_eeg_instance(inst, picks):

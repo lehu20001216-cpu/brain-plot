@@ -59,7 +59,9 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_systematic_breakpoints.py",
         "tests/test_tiered_qa_and_display.py",
         "tests/test_legacy_pixel_parity.py",
+        "tests/test_parts.py",
     ),
+    "brainplot/_parts.py": ("tests/test_parts.py",),
     "brainplot/_themes.py": ("tests/test_color_themes.py",),
     "brainplot/_namespace.py": ("tests/test_figure_names.py",),
     "brainplot/_compose.py": (
@@ -93,12 +95,16 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
     "brainplot/_render/joint.py": ("tests/test_erp_joint.py",),
     "brainplot/_render/source_3d.py": ("tests/test_p2_parity_source_3d.py",),
     "brainplot/_render/topomap.py": (
+        "tests/test_parts.py",
         "tests/test_p2_parity_cluster_topomap.py",
         "tests/test_wave5_plotting_parity.py",
         "tests/test_render_perf_mosaic_qa_topo_grid.py",
     ),
     "brainplot/_render/spectral.py": ("tests/test_wave5_plotting_parity.py", "tests/test_wave3_mne_api.py"),
     "brainplot/_render/modalities.py": (
+        "tests/test_parts.py",
+        "tests/test_single_figure_polish.py",
+        "tests/test_group_panels.py",
         "tests/test_wave5_plotting_parity.py",
         "tests/test_brainplot_api.py",
         "tests/test_render_perf_mosaic_qa_topo_grid.py",
@@ -113,6 +119,8 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_layered_api.py",
     ),
     "brainplot/_render/waveform.py": (
+        "tests/test_parts.py",
+        "tests/test_single_figure_polish.py",
         "tests/test_erp_topo_grid.py",
         "tests/test_legacy_pixel_parity.py",
         "tests/test_wave5_plotting_parity.py",

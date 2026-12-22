@@ -23,16 +23,17 @@ from .._adapters import (
     validate_times,
 )
 from .._house import ERP_CMAP, STYLE
+from .._parts import MPL_LINE, note, note_counts, part_looks, picked, tag, with_colors
 from .._slide_helpers import STATE_COLOURS
 from .._tokens import MAGNITUDE_CMAP
 from ._axes import (
     apply_style,
     check_time_unit,
     house_font,
-    legend_above,
     measure_on,
     new_ax,
     style_colorbar,
+    styled_legend,
     time_axis,
 )
 from .microstate import default_state_order
@@ -302,6 +303,69 @@ def _quartile_mark(ax, at: float, vals: np.ndarray, col: str) -> None:
     ax.scatter([at], [med], s=18, color="white", edgecolor=col, lw=1.0, zorder=5)
 
 
+def _dots(ax, xs, vals, look, i: int, n: int, col) -> None:
+    """One dot per observation of condition ``i``."""
+    p = picked(look, i, n, "point")
+    tag("point", ax.scatter(xs, vals, s=p["size"] ** 2, color=p["color"] or col, alpha=p["alpha"], lw=0, zorder=2))
+
+
+def _estimate(ax, xs, means, halves, mean, bar, i: int, n: int, col, *, z: float, line=None, label=None) -> list[Any]:
+    """Means with their intervals and, for ordered x levels, the line joining them. Returns what the key shows."""
+    if mean is not None:
+        mean = picked(mean, i, n, "estimate")
+    if bar is not None:
+        bar = picked(bar, i, n, "errorbar")
+        parts = ax.errorbar(
+            xs,
+            means,
+            yerr=halves,
+            fmt="none",
+            ecolor=bar["color"] or col,
+            elinewidth=bar["linewidth"],
+            capsize=bar["capsize"],
+            capthick=bar["capwidth"],
+            zorder=z,
+        )
+        tag("errorbar", *parts[1], *parts[2])
+    drawn = []
+    if line is not None:
+        line = picked(line, i, n, "line")
+        kw = {MPL_LINE[k]: v for k, v in line.items() if v is not None}
+        drawn += ax.plot(xs, means, **{"color": col, **kw}, zorder=z + 0.1)
+        tag("line", *drawn)
+    if mean is not None:
+        dots = ax.plot(
+            xs,
+            means,
+            color=mean["color"] or col,
+            ls="none",
+            marker=mean["marker"],
+            ms=mean["size"],
+            mec=mean["edgecolor"],
+            mew=mean["linewidth"],
+            zorder=z + 0.1,
+        )
+        tag("estimate", *dots)
+        drawn += dots
+    if drawn and label:
+        drawn[0].set_label(label)  # a combined figure reads its shared key from here
+    return [tuple(drawn)] if drawn else []
+
+
+def _note_points(dots, mean, bar, counts: Mapping[str, int]) -> None:
+    if dots is not None:
+        note("Small dots: single observations.")
+    if mean is not None or bar is not None:
+        what = {
+            (True, True): "Large dots and bars: mean and",
+            (False, True): "Bars:",
+            (True, False): "Large dots: mean",
+        }
+        text = what[mean is not None, bar is not None]
+        note(f"{text}{' 95% confidence interval of the mean' if bar is not None else ''}.")
+    note_counts(counts)
+
+
 def subject_column(df: Any, subject: str | None = None) -> str | None:
     """The column naming the subjects: ``subject`` if given, else the first usual name found."""
     if subject is not None:
@@ -323,6 +387,8 @@ def plot_behavior(
     hue_order: Sequence[str] | None = None,
     show_points: bool = True,
     ci: bool = True,
+    colors: Sequence[Any] | Mapping[str, Any] | None = None,
+    legend: bool | str | None = None,
     ax: Axes | None = None,
     style: str | Style | None = None,
 ) -> Axes:
@@ -336,7 +402,13 @@ def plot_behavior(
 
     Legacy / diagnostic geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
     ``'violin'``, ``'scatter'``) remain available for backwards compatibility.
+
+    ``colors`` gives one color per condition, in order or by name; ``legend`` is False or a place for the key.
+    With ``parts=`` of ``bp.behavior.points`` and ``interaction`` the parts point, estimate, errorbar and (with ``hue``)
+    legend can be styled or left out.
     """
+    if kind not in ("point_ci", "interaction") and (colors is not None or legend is not None):
+        raise ValueError(f"colors= and legend= are not available for kind={kind!r} yet; use palette=.")
     valid_kinds = (
         "paired_points",
         "point_ci",
@@ -379,13 +451,18 @@ def plot_behavior(
         )
         beh_h_mm = 56.0
         ax = new_ax(ax, figsize=(beh_w_mm * MM, beh_h_mm * MM), mode="behavior", style=style)
-        active = apply_style(ax, style, n_series=len(hues))
+        active = with_colors(apply_style(ax, style, n_series=len(hues)), colors, hues)
         is_legacy = active.name == "legacy"
+        look = part_looks("points by hue" if dodge else "interaction", active)
+        dots = look("point") if show_points else None
+        mean, bar = look("estimate"), look("errorbar")
+        joined = None if dodge else look("line")  # x levels without an order are not joined
         pos = np.arange(len(groups), dtype=float)
         rng = np.random.default_rng(0)
         half = 0.27 if dodge else 0.14
         offsets = np.linspace(-half, half, len(hues)) if len(hues) > 1 else np.array([0.0])
 
+        counts, keys = {}, []
         for h_i, h_val in enumerate(hues):
             col = active.colors[h_i % len(active.colors)]
             xs_h = pos + offsets[h_i]
@@ -396,47 +473,37 @@ def plot_behavior(
                     dtype=float,
                 )
                 vals = vals[np.isfinite(vals)]
-                if show_points and vals.size > 0:
+                counts[f"{g_val}, {h_val}"] = vals.size
+                if dots is not None and vals.size > 0:
                     jitter = (
                         rng.uniform(-0.075, 0.075, size=vals.size)
                         if dodge
                         else rng.uniform(-0.045, 0.045, size=vals.size)
                     )
-                    ax.scatter(
-                        np.full(vals.size, xs_h[g_i]) + jitter,
-                        vals,
-                        s=6,
-                        color=col,
-                        alpha=0.28,
-                        lw=0,
-                        zorder=2,
-                    )
+                    _dots(ax, xs_h[g_i] + jitter, vals, dots, h_i, len(hues), col)
                 m, ci = _mean_ci95(vals)
                 means_h.append(m)
                 cis_h.append(ci)
-            ax.errorbar(
-                xs_h,
-                means_h,
-                yerr=cis_h,
-                color=col,
-                marker="o",
-                markersize=4.5,
-                markeredgecolor="white",
-                markeredgewidth=0.5,
-                linewidth=0 if dodge else 1.35,  # x levels without an order are not joined
-                elinewidth=1.1,
-                capsize=2.0,
-                capthick=0.9,
-                label=str(h_val),
-                zorder=4,
+            keys += _estimate(
+                ax, xs_h, means_h, cis_h, mean, bar, h_i, len(hues), col, z=4, line=joined, label=str(h_val)
             )
 
         ax.set_xticks(pos, groups)
         ax.set_xlim(-0.45, len(groups) - 0.55)
         ax.set_xlabel(_axis_label(x), fontproperties=house_font(active.font_size, legacy=is_legacy))
         ax.set_ylabel(_axis_label(y), fontproperties=house_font(active.font_size, legacy=is_legacy))
-        bars = ax.get_legend_handles_labels()[0]
-        legend_above(ax, active, handles=[b[0] for b in bars], labels=[str(h) for h in hues], ncol=min(len(hues), 3))
+        key = (
+            look(
+                "legend",
+                show=legend if isinstance(legend, bool) else None,
+                loc=legend if isinstance(legend, str) else None,
+            )
+            if keys
+            else None
+        )
+        if key is not None:
+            styled_legend(ax, active, key, handles=keys, labels=[str(h) for h in hues], ncol=min(len(hues), 3))
+        _note_points(dots, mean, bar, counts)
         return ax
 
     if kind == "paired_points":
@@ -516,40 +583,23 @@ def plot_behavior(
         )
         beh_h_mm = 56.0
         ax = new_ax(ax, figsize=(beh_w_mm * MM, beh_h_mm * MM), mode="behavior", style=style)
-        active = apply_style(ax, style, n_series=len(groups))
+        if legend is not None:
+            raise ValueError("legend= has no effect: without hue the conditions are named on the axis.")
+        active = with_colors(apply_style(ax, style, n_series=len(groups)), colors, groups)
         is_legacy = active.name == "legacy"
+        look = part_looks("points", active)
+        dots, mean, bar = look("point") if show_points else None, look("estimate"), look("errorbar")
         pos = np.arange(len(groups), dtype=float)
         rng = np.random.default_rng(0)
 
         for i, vals in enumerate(arrays):
             col = active.colors[i % len(active.colors)]
-            if show_points and vals.size > 0:
+            if dots is not None and vals.size > 0:
                 jitter = rng.uniform(-0.14, 0.14, size=vals.size)
-                ax.scatter(
-                    np.full(vals.size, pos[i]) + jitter,
-                    vals,
-                    s=8,
-                    color=col,
-                    alpha=0.38,
-                    lw=0,
-                    zorder=2,
-                )
+                _dots(ax, pos[i] + jitter, vals, dots, i, len(groups), col)
             m, half = _mean_ci95(vals)
-            ax.errorbar(
-                [pos[i]],
-                [m],
-                yerr=[half],
-                color=active.ink,
-                marker="o",
-                markersize=4.8,
-                markerfacecolor=col,
-                markeredgecolor=active.ink,
-                markeredgewidth=0.6,
-                elinewidth=1.4,
-                capsize=2.2,
-                capthick=1.1,
-                zorder=5,
-            )
+            _estimate(ax, [pos[i]], [m], [half], mean, bar, i, len(groups), col, z=5)
+        _note_points(dots, mean, bar, {str(g): v.size for g, v in zip(groups, arrays)})
 
         ax.set_xticks(pos, groups)
         ax.set_xlim(-0.45, len(groups) - 0.55)

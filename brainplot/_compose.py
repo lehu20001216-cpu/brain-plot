@@ -23,6 +23,7 @@ import numpy as np
 
 from ._display import Display
 from ._house import MM, common_sphere, row_major
+from ._parts import trial
 from ._slide_helpers import shared_vmax
 from ._style import resolve_style
 from ._tokens import LAYOUT_TOKENS
@@ -509,7 +510,8 @@ def _measure_topo_outline_ratio(draw_fn: Callable[[Any], Any], style: Any, dpi: 
     fig = Figure(figsize=(40.0 * MM, 40.0 * MM), dpi=dpi, facecolor="#FFFFFF")
     FigureCanvasAgg(fig)
     ax = fig.add_axes([0.2, 0.2, 0.6, 0.6])
-    draw_fn(ax)
+    with trial():
+        draw_fn(ax)
     fig.canvas.draw()
     ren = fig.canvas.get_renderer()
     ab = ax.get_window_extent(ren)
@@ -626,7 +628,8 @@ def _measure_spec(key: Any, spec: PanelSpec, *, style: Any, dpi: int = 300) -> M
             tmp_f = Figure(figsize=(100.0 * MM, 70.0 * MM), dpi=dpi, facecolor="#FFFFFF")
             FigureCanvasAgg(tmp_f)
             tmp_ax = tmp_f.add_axes([0.15, 0.2, 0.7, 0.6])
-            res = spec.draw(tmp_ax)
+            with trial():
+                res = spec.draw(tmp_ax)
             nat = getattr(res, "natural_size_mm", None) or (LAYOUT_TOKENS.ts_panel_w_mm, LAYOUT_TOKENS.ts_panel_h_mm)
         dw, dh = float(nat[0]), float(nat[1])
         pad = 35.0
@@ -931,7 +934,8 @@ def compose_mosaic(
     specs = _outer_labels(specs, spans, outer_labels)
 
     # Step 1: Measure every panel at its natural size.
-    measured = {k: _measure_spec(k, spec, style=style, dpi=dpi) for k, spec in specs.items()}
+    with trial():
+        measured = {k: _measure_spec(k, spec, style=style, dpi=dpi) for k, spec in specs.items()}
 
     # Collect & deduplicate guides.
     leg_guides, col_guides = _deduplicate_guides(measured)

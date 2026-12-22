@@ -107,6 +107,8 @@ def plot_erp_combo(
     **kwargs: Any,
 ) -> Display:
     """Declarative ERP + topomap combo figure composed via ``compose_mosaic`` (v2 R1–R4)."""
+    if kwargs:
+        raise TypeError(f"waveform_topomap does not take {', '.join(sorted(kwargs))}.")
     from matplotlib.colors import Normalize
 
     from .. import erp as _erp

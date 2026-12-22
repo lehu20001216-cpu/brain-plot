@@ -499,6 +499,7 @@ def journal_l_axes(
     zero_v_lw=None,
     zero_h_color=None,
     zero_h_lw=None,
+    zero_lines=True,
 ):
     """Default journal L-shaped axes: left+bottom spines outward with tone-aware ink/spine/zero hierarchy."""
     from ._style import resolve_active_style
@@ -519,10 +520,9 @@ def journal_l_axes(
 
     ax.set_xlim(lo, hi)
     ax.set_ylim(*(ylim[::-1] if negative_up else ylim))
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    for side in ("left", "bottom"):
-        ax.spines[side].set_visible(True)
+    sides = ("left", "bottom") if active.spines is None else active.spines
+    for side in ("left", "bottom", "top", "right"):
+        ax.spines[side].set_visible(side in sides)
         ax.spines[side].set_position(("outward", 0))
         ax.spines[side].set_linewidth(use_lw)
         ax.spines[side].set_edgecolor(use_spine)
@@ -536,9 +536,10 @@ def journal_l_axes(
         labelcolor=use_muted,
         pad=2.5,
     )
-    ax.axhline(0.0, color=use_zh_col, lw=use_zh_lw, ls="-", zorder=1)
-    if lo <= 0 <= hi:
-        ax.axvline(0.0, color=use_zv_col, lw=use_zv_lw, ls="--", zorder=1)
+    if zero_lines:
+        ax.axhline(0.0, color=use_zh_col, lw=use_zh_lw, ls="-", zorder=1)
+        if lo <= 0 <= hi:
+            ax.axvline(0.0, color=use_zv_col, lw=use_zv_lw, ls="--", zorder=1)
     xt, labs, _ = x_ticks(
         ax, fig, lo, hi, zero=True, scale=scale, ms_labels=ms_labels, renderer=renderer, text_style=text_style
     )

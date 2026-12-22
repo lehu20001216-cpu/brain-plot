@@ -15,6 +15,7 @@ from contextlib import contextmanager
 from typing import Any
 
 from ._display import Display, _resolve_root_figure
+from ._parts import call_scope, check_call, notes
 from ._style import (
     Style,
     _build_context_rc,
@@ -54,6 +55,10 @@ STYLE_OVERRIDE_KEYS: frozenset[str] = frozenset(
         "spines",
         "ppt_theme",
         "ppt_transparent",
+        "font_size",
+        "parts",
+        "marker_size",
+        "size_mm",
     }
 )
 
@@ -100,16 +105,18 @@ def scoped_style(style_overrides: dict[str, Any] | None = None):
     import matplotlib as mpl
 
     overrides = {k: v for k, v in (style_overrides or {}).items() if v is not None}
-    if overrides:
-        with theme(**overrides) as active:
+    call = {k: overrides.pop(k, None) for k in ("parts", "marker_size", "size_mm")}
+    with call_scope(call.pop("parts"), overrides, **call):
+        if overrides:
+            with theme(**overrides) as active:
+                rc = _build_context_rc(active, include_house_base=(active.mode != "fidelity"))
+                with mpl.rc_context(rc):
+                    yield active
+        else:
+            active = resolve_style()
             rc = _build_context_rc(active, include_house_base=(active.mode != "fidelity"))
             with mpl.rc_context(rc):
                 yield active
-    else:
-        active = resolve_style()
-        rc = _build_context_rc(active, include_house_base=(active.mode != "fidelity"))
-        with mpl.rc_context(rc):
-            yield active
 
 
 def stamp_figure_style_metadata(fig: Any, active: Style | None = None) -> None:
@@ -150,6 +157,9 @@ def apply_post_plot_options(
     stamp_figure_style_metadata(disp.fig, st)
     if st.mode != "house" and "mode" not in disp.meta:
         disp.meta["mode"] = st.mode
+    check_call()  # before anything is saved
+    if disp.caption() is None and notes():
+        disp.caption(" ".join(notes()))
     if not opts:
         return disp
 

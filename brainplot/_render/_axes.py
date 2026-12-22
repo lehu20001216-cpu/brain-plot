@@ -19,6 +19,7 @@ from .._house import (
     register_bundled_fonts,
     x_ticks,
 )
+from .._parts import size_in, tag
 from .._style import resolve_active_style
 
 
@@ -34,7 +35,7 @@ def new_ax(ax=None, *, figsize=None, mode=None, style=None):
     if figsize is None and mode in PANEL_SIZE_MM:
         w_mm, h_mm = PANEL_SIZE_MM[mode]
         figsize = (w_mm * MM, h_mm * MM)
-    fig = Figure(figsize=figsize, dpi=300, facecolor=active.facecolor)
+    fig = Figure(figsize=None if figsize is None else size_in(figsize), dpi=300, facecolor=active.facecolor)
     FigureCanvasAgg(fig)
     if mode in {"erp", "gfp", "butterfly", "cluster", "waveform", "psd", "decoding", "behavior", "tfr"}:
         # Keep the requested physical canvas, reserving room for measured text.
@@ -370,7 +371,21 @@ def legend_above(ax, active, **kwargs):
     return ax.legend(**{**kw, **kwargs})
 
 
-def own_colorbar(ax, mappable, *, vlim, label=None, shrink=1.0):
+def styled_legend(ax, active, look, **kwargs):
+    """The key as its part look says: above the panel unless ``loc`` puts it inside."""
+    kw = {k: v for k, v in {"ncol": look["ncol"]}.items() if v is not None}
+    kw["prop"] = house_font(look["font_size"], legacy=active.name == "legacy")
+    if look["loc"] in (None, "above", "top_strip"):
+        leg = legend_above(ax, active, **{**kwargs, **kw})
+    else:
+        leg = ax.legend(**{"handlelength": 1.6, "frameon": False, **kwargs, "ncol": 1, **kw, "loc": look["loc"]})
+    for text in leg.get_texts():
+        text.set_color(look["color"])
+    tag("legend", leg)
+    return leg
+
+
+def own_colorbar(ax, mappable, *, vlim, label=None, shrink=1.0, size=6):
     """Colour bar beside a stand-alone panel, as wide as every other colour bar in the house."""
     from .._compose import measure_head_outline_bbox_px
     from .._house import MM
@@ -392,7 +407,7 @@ def own_colorbar(ax, mappable, *, vlim, label=None, shrink=1.0):
             return Bbox.from_extents(left, low, left + LAYOUT_TOKENS.cbar_width_mm / width_mm, high)
 
         bar.ax.set_axes_locator(beside_head)
-    style_colorbar(bar, vlim=vlim, label=label)
+    style_colorbar(bar, vlim=vlim, label=label, size=size)
     return bar
 
 

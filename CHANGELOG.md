@@ -15,6 +15,14 @@
 - Behaviour figures: every error bar is the 95 % CI (`bar` drew the standard error), `bar` shows the subjects, `box` shows
   values past the whiskers, `violin` shows the quartiles. `paired` is one drawing for any number of conditions, with mean
   and CI unless `ci=False`; `annotate_stats=True` now matches people by the subject column instead of by row.
+- Every visible part of `waveform`, `topomap` and the point figures can be styled or left out with
+  `parts={"band": {"alpha": 0.4}, "legend": False}`; a name or setting without effect raises and lists the choices.
+  Order: library default, `bp.theme(parts=...)`, arguments of the call, `parts=`. In a combined figure name the panel
+  (`parts={"topomap.2": {...}}`). `d.parts["band"]` gives the drawn objects. Other figures follow.
+- `size_mm=` sets the canvas in millimetres and `font_size=` the text size of any figure.
+- `Style.save(path)` and `bp.Style.load(path)` keep a look in a versioned JSON file with every value written out.
+- Automatic captions say what the error band is, how many subjects, and the range of the colour scale.
+- `waveform_topomap` raises on keywords it does not know instead of ignoring them.
 - `bp.look` reads the colours, colour bar, frame, strokes and panel layout of a published figure and draws your data in them.
 - `bp.erp.waveform_topomap(..., gif=...)` writes GIFs of scalp maps over time, above a butterfly plot, GFP curves or, with `picks`, the ERP.
 - Scalp maps next to waveforms are smaller: 40 % of the plot height instead of 55 %. Electrode markers are solid dots.

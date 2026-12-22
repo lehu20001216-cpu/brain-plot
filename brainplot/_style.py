@@ -11,9 +11,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
+import json
 import math
 from numbers import Integral
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
@@ -55,6 +57,7 @@ LineStyle = str | tuple[float, tuple[float, ...]]
 SERIES_DASHES: tuple[LineStyle, ...] = ("-", "--", "-.", ":", (0, (6, 2)), (0, (4, 2, 1, 2, 1, 2)), (0, (2, 2)))
 SERIES_MARKERS = ("o", "s", "^", "D", "P", "X", "v")
 
+STYLE_FILE_VERSION = 1
 _VALID_MODES: frozenset[str] = frozenset({"house", "fidelity"})
 _VALID_SPINES: tuple[str, ...] = ("top", "right", "bottom", "left")
 _VALID_PPT_THEMES: frozenset[str] = frozenset({"light", "dark"})
@@ -126,10 +129,52 @@ class Style:
     font: str | None = None
     topo_steps: int = 10
     topo_contours: str = "dotted"
+    font_scale: float = 1.0  # set with font_size=; carries over to the few sizes that have no field of their own
+    parts: Mapping[str, Any] = field(default_factory=dict, hash=False)  # looks of figure parts for a whole paper
+    looks: Mapping[str, Any] | None = field(
+        default=None, hash=False
+    )  # the library's own looks as a saved style had them
 
     @property
     def legacy(self) -> bool:
         return self.name == "legacy"
+
+    def save(self, path: Any) -> Path:
+        """Write every value of this style as JSON; :meth:`load` gives the same pictures even if defaults change later."""
+        from ._parts import LOOKS
+
+        cmap = self.cmap
+        if isinstance(cmap, str):
+            from matplotlib import colormaps
+
+            cmap = colormaps[cmap]
+        values = {f.name: getattr(self, f.name) for f in fields(self)}
+        values["looks"] = LOOKS if self.looks is None else self.looks
+        values["cmap"] = {"name": cmap.name, "rgba": cmap(range(cmap.N)).tolist()}
+        doc = {"brainplot_style": STYLE_FILE_VERSION, "values": values}
+        path = Path(path)
+        path.write_text(json.dumps(doc, indent=1, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    @classmethod
+    def load(cls, path: Any) -> Style:
+        """Read a style written by :meth:`save`; use it as ``style=`` or with ``bp.theme`` and ``bp.set_style``."""
+        from matplotlib.colors import ListedColormap
+
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+        version = doc.get("brainplot_style") if isinstance(doc, dict) else None
+        if version != STYLE_FILE_VERSION:
+            raise ValueError(
+                f"{path} is not a brainplot style file of version {STYLE_FILE_VERSION} (found {version!r})."
+            )
+        values = doc["values"]
+        names = {f.name for f in fields(cls)}
+        if set(values) != names:
+            raise ValueError(f"{path}: missing or unknown values {sorted(set(values) ^ names)}.")
+        values["cmap"] = ListedColormap(values["cmap"]["rgba"], name=values["cmap"]["name"])
+        values["colors"] = tuple(c if isinstance(c, str) else tuple(c) for c in values["colors"])
+        values["spines"] = None if values["spines"] is None else tuple(values["spines"])
+        return cls(**values)
 
 
 def _style_from_tokens(name: str, tok: DesignTokens) -> Style:
@@ -201,15 +246,15 @@ def _normalize_palette_state(palette: str | tuple[str, ...] | list[str] | None) 
     return tuple(c if isinstance(c, str) else to_hex(c) for c in palette)
 
 
-def _validate_linewidth(value: Any) -> float:
+def _validate_linewidth(value: Any, name: str = "linewidth") -> float:
     if isinstance(value, bool):
-        raise ValueError(f"linewidth must be a positive finite number; got {value!r}")
+        raise ValueError(f"{name} must be a positive finite number; got {value!r}")
     try:
         lw = float(value)
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"linewidth must be a positive finite number; got {value!r}") from exc
+        raise ValueError(f"{name} must be a positive finite number; got {value!r}") from exc
     if not math.isfinite(lw) or lw <= 0.0:
-        raise ValueError(f"linewidth must be a positive finite number; got {value!r}")
+        raise ValueError(f"{name} must be a positive finite number; got {value!r}")
     return lw
 
 
@@ -285,6 +330,10 @@ def active_style_context() -> dict[str, Any]:
         "accessible": st.accessible,
         "topomap_sensors": st.topomap_sensors,
     }
+    if st.parts:
+        ctx["parts"] = {k: dict(v) if isinstance(v, Mapping) else v for k, v in st.parts.items()}
+    if st.font_scale != 1.0:
+        ctx["font_size"] = st.font_size
     if st.mode != "house":
         ctx["mode"] = st.mode
     if st.ppt_theme is not None:
@@ -317,6 +366,8 @@ def _apply_overrides(
     linewidth: float | None = None,
     grid: bool | None = None,
     spines: tuple[str, ...] | list[str] | dict[str, bool] | None = None,
+    font_size: float | None = None,
+    parts: Mapping[str, Any] | None = None,
     ppt_theme: str | None = None,
     ppt_transparent: bool | None = None,
 ) -> Style:
@@ -474,6 +525,20 @@ def _apply_overrides(
     if spines is not None:
         out = replace(out, spines=_normalize_spines(spines))
 
+    if font_size is not None:  # the other sizes keep their proportion to it
+        k = _validate_linewidth(font_size, "font_size") / out.font_size
+        sizes = ("tick_size", "legend_size", "title_size", "panel_label_size", "font_scale")
+        out = replace(out, font_size=float(font_size), **{n: getattr(out, n) * k for n in sizes})
+
+    if parts is not None:
+        from ._parts import check_parts
+
+        merged = dict(out.parts)
+        for name, look in check_parts(parts, looks=out.looks).items():
+            old = merged.get(name)
+            merged[name] = {**(old if isinstance(old, Mapping) else {}), **look} if isinstance(look, Mapping) else look
+        out = replace(out, parts=merged)
+
     return out
 
 
@@ -495,6 +560,8 @@ def resolve_style(
     linewidth: float | None = None,
     grid: bool | None = None,
     spines: tuple[str, ...] | list[str] | dict[str, bool] | None = None,
+    font_size: float | None = None,
+    parts: Mapping[str, Any] | None = None,
     ppt_theme: str | None = None,
     ppt_transparent: bool | None = None,
 ) -> Style:
@@ -527,6 +594,8 @@ def resolve_style(
         linewidth=linewidth,
         grid=grid,
         spines=spines,
+        font_size=font_size,
+        parts=parts,
         ppt_theme=ppt_theme,
         ppt_transparent=ppt_transparent,
     )
@@ -550,6 +619,8 @@ def resolve_active_style(
     linewidth: float | None = None,
     grid: bool | None = None,
     spines: tuple[str, ...] | list[str] | dict[str, bool] | None = None,
+    font_size: float | None = None,
+    parts: Mapping[str, Any] | None = None,
     ppt_theme: str | None = None,
     ppt_transparent: bool | None = None,
 ) -> Style:
@@ -629,6 +700,8 @@ def resolve_active_style(
                     spines=inh_spines,
                     ppt_theme=inh_ppt_theme,
                     ppt_transparent=inh_ppt_transparent,
+                    parts=current.parts or None,
+                    font_size=base.font_size * current.font_scale if current.font_scale != 1.0 else None,
                 )
 
     return _apply_overrides(
@@ -648,6 +721,8 @@ def resolve_active_style(
         linewidth=linewidth,
         grid=grid,
         spines=spines,
+        font_size=font_size,
+        parts=parts,
         ppt_theme=ppt_theme,
         ppt_transparent=ppt_transparent,
     )
@@ -747,6 +822,8 @@ def set_style(
     linewidth: float | None = None,
     grid: bool | None = None,
     spines: tuple[str, ...] | list[str] | dict[str, bool] | None = None,
+    font_size: float | None = None,
+    parts: Mapping[str, Any] | None = None,
     ppt_theme: str | None = None,
     ppt_transparent: bool | None = None,
     theme: str | None = None,
@@ -819,6 +896,8 @@ def set_style(
         linewidth=linewidth,
         grid=grid,
         spines=spines,
+        font_size=font_size,
+        parts=parts,
         ppt_theme=ppt_theme,
         ppt_transparent=ppt_transparent,
     )
@@ -910,6 +989,8 @@ def theme(
     linewidth: float | None = None,
     grid: bool | None = None,
     spines: tuple[str, ...] | list[str] | dict[str, bool] | None = None,
+    font_size: float | None = None,
+    parts: Mapping[str, Any] | None = None,
     ppt_theme: str | None = None,
     ppt_transparent: bool | None = None,
     theme: str | None = None,
@@ -953,6 +1034,8 @@ def house_context(
     linewidth: float | None = None,
     grid: bool | None = None,
     spines: tuple[str, ...] | list[str] | dict[str, bool] | None = None,
+    font_size: float | None = None,
+    parts: Mapping[str, Any] | None = None,
 ):
     """Temporarily configure Matplotlib rcParams and brainplot style in a scoped ``rc_context``.
 
@@ -991,6 +1074,8 @@ def ppt_context(
     linewidth: float | None = None,
     grid: bool | None = None,
     spines: tuple[str, ...] | list[str] | dict[str, bool] | None = None,
+    font_size: float | None = None,
+    parts: Mapping[str, Any] | None = None,
 ):
     """Scoped, thread-safe PPT slide context (light or dark) using ``ContextVar`` + ``rc_context``.
 

@@ -8,6 +8,8 @@ import numpy as np
 
 from brainplot._house import ERP_CMAP, MM, TOPO, common_sphere
 from brainplot._inputs import require_voltage, scale_eeg, seconds
+from brainplot._parts import LOOKS, note, part_looks, size_in, tag
+from brainplot._style import resolve_active_style
 from brainplot._render._axes import apply_style, house_font, new_ax, own_colorbar, style_colorbar
 
 
@@ -55,15 +57,21 @@ def _style_topomap_contours(cn) -> None:
         pass
 
 
-def _style_head_outline(ax) -> None:
+def _style_head_outline(ax, look=None) -> None:
     from matplotlib.collections import PathCollection
+
+    head = LOOKS["topomap"]["head"] if look is None else look("head")
+    dot = LOOKS["topomap"]["sensor"]
 
     for ln in ax.lines:
         if ln.get_linestyle() != "None" and ln.get_linewidth() > 0:  # sensor and mask markers have no line
-            ln.set(color="#2B3038", linewidth=0.65)
+            ln.set(visible=False) if head is None else ln.set(**head)
+            tag("head", ln)
     for dots in ax.collections:
         if isinstance(dots, PathCollection):  # MNE draws every electrode as a hollow ring
-            dots.set(facecolor="#1A1D22", linewidth=0, sizes=[0.9])
+            use = dot if look is None else look("sensor", show=True)
+            dots.set(facecolor=use["color"], linewidth=0, sizes=[use["size"] ** 2], alpha=use["alpha"])
+            tag("sensor", dots)
 
 
 def _validate_topomap_min_channels(values, pos=None) -> None:
@@ -80,8 +88,8 @@ def _validate_topomap_min_channels(values, pos=None) -> None:
         )
 
 
-def draw_topomap(values, pos, *, axes, show=False, legacy=False, **kwargs):
-    """Draw a prepared map using MNE; callers supply the axis and render settings."""
+def draw_topomap(values, pos, *, axes, show=False, legacy=False, look=None, **kwargs):
+    """Draw a prepared map using MNE; callers supply the axis and render settings, ``look`` the looks of the parts."""
     from mne.viz import plot_topomap
 
     from .._style import resolve_active_style
@@ -96,11 +104,29 @@ def draw_topomap(values, pos, *, axes, show=False, legacy=False, **kwargs):
         elif np.size(kwargs.get("contours", 1)) > 1 or kwargs.get("contours", 1):
             n = kwargs["cmap"].N if kwargs["cmap"].N <= 32 else 8  # a smooth map needs only a few lines
             kwargs["contours"] = np.linspace(*map(float, vlim), min(n, 16) + 1)[1:-1]
+    if look is not None:
+        surface, lines = look("image"), look("contour")
+        if surface is None:
+            raise ValueError("the image of a topomap cannot be switched off; it is the figure.")
+        if lines is None:
+            kwargs["contours"] = 0
+    before = set(axes.lines)
     im, cn = plot_topomap(values, pos, axes=axes, show=show, **kwargs)
     axes._brainplot_is_topomap = True
+    tag("image", im)
+    if cn is not None:
+        tag("contour", cn)
+    tag("significance", *(ln for ln in axes.lines if ln not in before and ln.get_linestyle() == "None"))
+    tag("label", *axes.texts)
     if not legacy:
         _style_topomap_contours(cn)
-        _style_head_outline(axes)
+        if look is not None:
+            if surface["alpha"] is not None:
+                im.set_alpha(surface["alpha"])
+            for prop, value in (lines or {}).items():
+                if value is not None:
+                    cn.set(**{"edgecolor" if prop == "color" else prop: value})  # color would fill the rings
+        _style_head_outline(axes, look)
         # Align top edge of aspect='equal' topomaps with adjacent rectangular subplots so row titles align.
         axes.set_anchor("N")
     return im, cn
@@ -266,23 +292,39 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_ch
 
 
 # MNE joins masked sensors with a line unless told otherwise.
-_MASK_MARK = {
-    "marker": "o",
-    "markerfacecolor": "#1A1D22",
-    "markeredgecolor": "white",
-    "markeredgewidth": 0.25,
-    "markersize": 1.6,
-    "linewidth": 0,
-}
+
+
+def _mask_mark(look) -> dict:
+    return {
+        "marker": look["marker"],
+        "markerfacecolor": look["color"],
+        "markeredgecolor": look["edgecolor"],
+        "markeredgewidth": look["linewidth"],
+        "markersize": look["size"],
+        "linewidth": 0,
+    }
+
+
+_MASK_MARK = _mask_mark(LOOKS["topomap"]["significance"])
 _MASK_MARK_LEGACY = {**_MASK_MARK, "markerfacecolor": "#111111", "markeredgewidth": 0.3, "markersize": 2.2}
 
 
-def _resolve_sensor_kwargs(picked, idx, n_channels, *, sensors, names, mask_params, default_sensors, legacy=False):
+def _resolve_sensor_kwargs(
+    picked, idx, n_channels, *, sensors, names, mask_params, default_sensors, legacy=False, look=None, marked=False
+):
     use_sensors = default_sensors if sensors is None else sensors
     if not (isinstance(use_sensors, bool) or (isinstance(use_sensors, str) and bool(use_sensors.strip()))):
         raise ValueError(f"sensors must be a boolean or a non-empty marker string; got {use_sensors!r}")
 
     merged_mask_params = dict(_MASK_MARK_LEGACY if legacy else _MASK_MARK)
+    if look is not None and not legacy:
+        if look("sensor", show=bool(use_sensors)) is None:
+            use_sensors = False
+        elif not use_sensors:
+            use_sensors = True
+        mark = look("significance") if marked else None
+        if mark is not None:
+            merged_mask_params = _mask_mark(mark)
     if mask_params is not None:
         if not isinstance(mask_params, Mapping):
             raise ValueError("mask_params must be a dictionary of Matplotlib marker keyword arguments.")
@@ -390,7 +432,7 @@ def plot_topomap(
     mask_params=None,
     highlight_channels=None,
     label=None,
-    label_loc="below",
+    label_loc=None,
     label_size=None,
     label_weight=None,
     row_label=None,
@@ -398,6 +440,7 @@ def plot_topomap(
     ax=None,
     cax=None,
     subfig=None,
+    colorbar=None,
     style=None,
 ):
     """Draw one sensor topography on a Matplotlib Axes.
@@ -463,7 +506,10 @@ def plot_topomap(
     from .._style import resolve_style
 
     active_style = resolve_style(style)
+    look = part_looks("topomap", active_style) if active_style.name != "legacy" else None
     use_cmap = active_style.cmap if cmap is None else cmap
+    if look is not None:
+        use_cmap = (look("image", cmap=cmap) or {"cmap": use_cmap})["cmap"]
     house = _house_maps(vlim, values, picked, kind, use_cmap)
     house.update(
         _resolve_sensor_kwargs(
@@ -475,6 +521,8 @@ def plot_topomap(
             mask_params=mask_params,
             default_sensors=active_style.topomap_sensors,
             legacy=active_style.name == "legacy",
+            look=look,
+            marked=any(m is not None and np.any(m) for m in masks),
         )
     )
     if ax is not None and subfig is not None:
@@ -503,30 +551,58 @@ def plot_topomap(
             raise ValueError("cax must be a separate Matplotlib Axes in the same Figure as ax.")
 
     spec = apply_style(ax, style, mode="topomap")
-    im, _cn = draw_topomap(
-        values[0], picked, axes=ax, ch_type=kind, mask=masks[0], legacy=(spec.name == "legacy"), **house
-    )
     cbar_unit = (
         str(unit)
         if unit in _DIMENSIONLESS_UNITS
         else {"eeg": "µV", "ecog": "µV", "seeg": "µV", "dbs": "µV", "mag": "T", "grad": "T/m"}.get(kind, "")
     )
+    im, _cn = draw_topomap(
+        values[0],
+        picked,
+        axes=ax,
+        ch_type=kind,
+        mask=_shown_mask(look, masks[0]),
+        legacy=(spec.name == "legacy"),
+        look=look,
+        **house,
+    )
+    _note_range(values, house["vlim"], cbar_unit, masks)
     if cbar_unit:
         ax._brainplot_cbar_unit = cbar_unit
+    bar = None
+    if look is not None and not compose and (active_cax is not None or own_fig):
+        bar = look("colorbar", show=colorbar)
+        if bar is None and active_cax is not None:
+            active_cax.set_visible(False)
+            active_cax = None
+    elif colorbar is not None:
+        raise ValueError("colorbar= has no effect here: this map draws no colour bar of its own.")
     if active_cax is not None and not compose:
         cb = _root_figure(ax).colorbar(im, cax=active_cax)
-        style_colorbar(cb, vlim=None if spec.name == "legacy" else house["vlim"], label=cbar_unit)
+        style_colorbar(
+            cb,
+            vlim=None if spec.name == "legacy" else house["vlim"],
+            label=cbar_unit if bar is None else bar["label"] or cbar_unit,
+            size=6 if bar is None else bar["font_size"],
+        )
+        tag("colorbar", cb.ax)
     elif own_fig and not compose and spec.name != "legacy":
         from .._house import MM
         from .._tokens import LAYOUT_TOKENS
 
-        ax.figure.set_size_inches(
-            LAYOUT_TOKENS.topo_single_fig_w_mm * MM,
-            LAYOUT_TOKENS.topo_single_fig_h_mm * MM,
-            forward=True,
-        )
+        size = LAYOUT_TOKENS.topo_single_fig_w_mm * MM, LAYOUT_TOKENS.topo_single_fig_h_mm * MM
+        ax.figure.set_size_inches(*size_in(size), forward=True)
         ax.figure.set_layout_engine("constrained")
-        own_colorbar(ax, im, vlim=house["vlim"], label=cbar_unit, shrink=0.72)
+        if bar is not None:
+            cb = own_colorbar(
+                ax,
+                im,
+                vlim=house["vlim"],
+                label=bar["label"] or cbar_unit,
+                shrink=0.72 if bar["length"] is None else bar["length"],
+                size=bar["font_size"],
+            )
+            tag("colorbar", cb.ax)
     elif own_fig and spec.name == "legacy":
         from .._house import MM
         from .._tokens import LAYOUT_TOKENS
@@ -536,26 +612,43 @@ def plot_topomap(
             LAYOUT_TOKENS.topo_single_fig_h_mm * MM,
             forward=True,
         )
-    if label is not None and str(label) != "":
-        if label_loc not in ("below", "above", "left"):
-            raise ValueError(f"label_loc must be 'below', 'above', or 'left'; got {label_loc!r}.")
-        use_fs = spec.tick_size if label_size is None else float(label_size)
-        fp_lbl = house_font(use_fs, legacy=(spec.name == "legacy"))
-        lbl_kw = {"color": spec.ink, "fontproperties": fp_lbl}
-        if label_weight is not None:
-            lbl_kw["fontweight"] = label_weight
-        if label_loc == "below":
-            ax.text(0.5, -0.06, str(label), transform=ax.transAxes, ha="center", va="top", **lbl_kw)
-        elif label_loc == "above":
-            ax.text(0.5, 1.04, str(label), transform=ax.transAxes, ha="center", va="bottom", **lbl_kw)
-        else:
-            ax.text(-0.10, 0.5, str(label), transform=ax.transAxes, ha="right", va="center", **lbl_kw)
+    has_label = label is not None and str(label) != ""
+    named = {"color": spec.ink, "font_size": spec.tick_size, "font_weight": None, "loc": None}
+    if look is not None and (has_label or centers is not None):
+        time_only = None if has_label else {"font_size": max(6.5, spec.tick_size)}
+        named = look("label", base=time_only, font_size=label_size, font_weight=label_weight, loc=label_loc)
+    elif look is None:
+        named.update(font_size=label_size or spec.tick_size, font_weight=label_weight, loc=label_loc)
+    if named is None:
+        pass
+    elif has_label:
+        where = named["loc"] or "below"
+        if where not in _LABEL_SPOTS:
+            raise ValueError(f"label_loc must be 'below', 'above', or 'left'; got {where!r}.")
+        x, y, ha, va = _LABEL_SPOTS[where]
+        weight = {} if named["font_weight"] is None else {"fontweight": named["font_weight"]}
+        fp = house_font(float(named["font_size"]), legacy=(spec.name == "legacy"))
+        text = ax.text(
+            x, y, str(label), transform=ax.transAxes, ha=ha, va=va, color=named["color"], fontproperties=fp, **weight
+        )
+        tag("label", text)
     elif centers is not None:
         lbl = f"{centers[0] * 1000:g} ms"
         if spec.name == "legacy":
             ax.set_title(lbl, color=spec.ink, fontproperties=house_font(6.5))
         else:
-            ax.set_xlabel(lbl, color=spec.ink, fontproperties=house_font(max(6.5, spec.tick_size)), labelpad=2)
+            where = named["loc"] or "below"
+            if where not in _LABEL_SPOTS:
+                raise ValueError(f"label loc must be 'below', 'above', or 'left'; got {where!r}.")
+            kw = {"color": named["color"], "fontproperties": house_font(named["font_size"])}
+            if named["font_weight"] is not None:
+                kw["fontweight"] = named["font_weight"]
+            if where == "below":
+                text = ax.set_xlabel(lbl, labelpad=2, **kw)
+            else:
+                x, y, ha, va = _LABEL_SPOTS[where]
+                text = ax.text(x, y, lbl, transform=ax.transAxes, ha=ha, va=va, **kw)
+            tag("label", text)
     if row_label is not None and str(row_label) != "":
         use_fs = spec.tick_size if label_size is None else float(label_size)
         fp_row = house_font(use_fs, legacy=(spec.name == "legacy"))
@@ -572,7 +665,30 @@ def plot_topomap(
     return ax
 
 
-def level_with_head(row, cax):
+_LABEL_SPOTS = {
+    "below": (0.5, -0.06, "center", "top"),
+    "above": (0.5, 1.04, "center", "bottom"),
+    "left": (-0.10, 0.5, "right", "center"),
+}
+
+
+def _shown_mask(look, mask):
+    """The significance mask, unless that part is off."""
+    return mask if mask is None or look is None or look("significance") is not None else None
+
+
+def _note_range(values, vlim, unit, masks) -> None:
+    """Say in the caption what the colours span, whether maps share it, and what it cuts off."""
+    lo, hi = (f"{v:.3g}".replace("-", "−") for v in vlim)
+    shared = ", the same for all maps" if len(values) > 1 else ""
+    note(f"Colour scale: {lo} to {hi}{' ' + unit if unit else ''}{shared}.")
+    if np.min(values) < vlim[0] - 1e-9 or np.max(values) > vlim[1] + 1e-9:
+        note("Values beyond the scale take the end colours.")
+    if any(m is not None and np.any(m) for m in masks):
+        note("Marked electrodes: significant by the author's test.")
+
+
+def level_with_head(row, cax, length=None):
     """The automatic bar beside a row of maps, moved level with the head circles instead of the boxes with the nose."""
     from .._compose import head_center_frac
 
@@ -580,7 +696,8 @@ def level_with_head(row, cax):
     if mid is None:
         return cax
     cax.remove()
-    return row[-1].inset_axes([1.12, mid - 0.42, 0.12, 0.84])
+    length = 0.84 if length is None else length
+    return row[-1].inset_axes([1.12, mid - length / 2, 0.12, length])
 
 
 def _row_axes(axes, n_maps, cax, legacy=False, subfig=None):
@@ -622,7 +739,8 @@ def _row_axes(axes, n_maps, cax, legacy=False, subfig=None):
         topo_s = LAYOUT_TOKENS.topo_row_mm
         w_mm = snap_width_mm(topo_s * n_maps + 3.0 * max(0, n_maps - 1) + 18.0)
         h_mm = topo_s + 16.0
-        fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=300, facecolor="#FFFFFF")
+        w_mm, h_mm = (v / MM for v in size_in((w_mm * MM, h_mm * MM)))
+        fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=300, facecolor=resolve_active_style().facecolor)
         FigureCanvasAgg(fig)
         left_mm, right_mm, top_mm, bottom_mm = 3.0, 20.0, 9.0, 7.5
         gap_mm = 2.0
@@ -682,6 +800,7 @@ def plot_topomap_row(
     cax=None,
     subfig=None,
     group_title=None,
+    colorbar=None,
     style=None,
 ):
     """Draw a row of sensor topographies with a common color scale.
@@ -752,7 +871,10 @@ def plot_topomap_row(
     from .._style import resolve_style
 
     active_style = resolve_style(style)
+    look = part_looks("topomap", active_style) if active_style.name != "legacy" else None
     use_cmap = active_style.cmap if cmap is None else cmap
+    if look is not None:
+        use_cmap = (look("image", cmap=cmap) or {"cmap": use_cmap})["cmap"]
     if vlim is None and len(values) >= 4 and active_style.name != "legacy":
         from .._compose import shared_topo_scale
 
@@ -768,6 +890,8 @@ def plot_topomap_row(
             mask_params=mask_params,
             default_sensors=active_style.topomap_sensors,
             legacy=active_style.name == "legacy",
+            look=look,
+            marked=any(m is not None and np.any(m) for m in masks),
         )
     )
     is_legacy = active_style.name == "legacy"
@@ -781,27 +905,47 @@ def plot_topomap_row(
     fig, row, active_cax = _row_axes(axes, len(values), cax, legacy=is_legacy, subfig=subfig)
     for ax, val, name, marked in zip(row, values, labels, masks):
         spec = apply_style(ax, style, mode="topomap")
-        im, _ = draw_topomap(val, picked, axes=ax, ch_type=kind, mask=marked, legacy=is_legacy, **house)
+        im, _ = draw_topomap(
+            val, picked, axes=ax, ch_type=kind, mask=_shown_mask(look, marked), legacy=is_legacy, look=look, **house
+        )
         if unit_lbl is not None:
             ax._brainplot_cbar_unit = unit_lbl
-        if name is not None:
-            # Condition names always sit below the head model (house rule).
-            ax.text(
-                0.5,
-                -0.06,
+        named = {"color": spec.ink, "font_size": spec.tick_size, "font_weight": None, "loc": None}
+        if name is not None and look is not None:
+            named = look("label")
+        if name is not None and named is not None:
+            where = named["loc"] or "below"  # house rule: names sit below the head
+            if where not in ("below", "above"):
+                raise ValueError(f"label loc must be 'below' or 'above' in a row of maps; got {where!r}.")
+            x, y, ha, va = _LABEL_SPOTS[where]
+            text = ax.text(
+                x,
+                y,
                 name,
                 transform=ax.transAxes,
-                ha="center",
-                va="top",
-                color=spec.ink,
-                fontproperties=house_font(spec.tick_size, legacy=is_legacy),
+                ha=ha,
+                va=va,
+                color=named["color"],
+                fontproperties=house_font(named["font_size"], legacy=is_legacy),
             )
+            if named["font_weight"] is not None:
+                text.set_fontweight(named["font_weight"])
+            tag("label", text)
     if group_title and not is_legacy:
         title_target = subfig if subfig is not None else fig
         title_target.suptitle(
             group_title, color=active_style.ink, fontproperties=house_font(active_style.title_size), fontweight="bold"
         )
-    if active_cax is not None:
-        bar = fig.colorbar(im, cax=active_cax if is_legacy else level_with_head(row, active_cax))
-        style_colorbar(bar, vlim=house["vlim"], label=unit_lbl)
+    _note_range(values, house["vlim"], unit_lbl, masks)
+    own = {"font_size": 6, "length": None, "label": None}
+    if active_cax is not None and look is not None:
+        own = look("colorbar", show=colorbar)
+    elif colorbar is not None:
+        raise ValueError("colorbar= has no effect here: these maps draw no colour bar of their own.")
+    if active_cax is not None and own is None:
+        active_cax.set_visible(False)
+    elif active_cax is not None:
+        bar = fig.colorbar(im, cax=active_cax if is_legacy else level_with_head(row, active_cax, own["length"]))
+        style_colorbar(bar, vlim=house["vlim"], label=own["label"] or unit_lbl, size=own["font_size"])
+        tag("colorbar", bar.ax)
     return fig

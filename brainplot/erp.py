@@ -652,6 +652,9 @@ def waveform_topomap(
         Write an animation instead and return its path: the maps move through time above the waveform of ``picks``.
         ``data`` is then one Evoked or ``{name: Evoked}``; without ``picks`` the lower panel is the butterfly plot of
         the Evoked, or one GFP curve per name. Takes ``times``, ``average``, ``band``, ``vlim``, ``ms_per_frame``, ``dpi``.
+    parts : dict, optional
+        Looks of the panels by figure name, ``{"waveform": {"line": {"linewidth": 2}}, "topomap.2": {"head": ...}}``;
+        ``.2`` is the second map drawn. A part name alone goes to every panel that has it.
     """
     if gif is not None:
         still = {
@@ -673,29 +676,33 @@ def waveform_topomap(
         from ._render.topo_animate import animate
 
         return animate(data, gif, picks=picks, windows=windows, colors=colors, cmap=cmap, style=style, **kwargs)
+    from ._parts import call_scope
     from ._render.presets import plot_erp_combo
 
-    return plot_erp_combo(
-        data,
-        picks=picks,
-        window=window,
-        windows=windows,
-        component=component,
-        map_placement=map_placement,
-        overlay=overlay,
-        cond_labels=cond_labels,
-        group_labels=group_labels,
-        grid=grid,
-        colors=colors,
-        linestyles=linestyles,
-        xlim=xlim,
-        polarity=polarity,
-        cmap=cmap,
-        axes_style=axes_style,
-        figsize=figsize,
-        style=style,
-        **kwargs,
-    )
+    post_opts = collect_post_plot_options(kwargs)
+    with call_scope(kwargs.pop("parts", None)):
+        disp = plot_erp_combo(
+            data,
+            picks=picks,
+            window=window,
+            windows=windows,
+            component=component,
+            map_placement=map_placement,
+            overlay=overlay,
+            cond_labels=cond_labels,
+            group_labels=group_labels,
+            grid=grid,
+            colors=colors,
+            linestyles=linestyles,
+            xlim=xlim,
+            polarity=polarity,
+            cmap=cmap,
+            axes_style=axes_style,
+            figsize=figsize,
+            style=style,
+            **kwargs,
+        )
+        return apply_post_plot_options(disp, post_opts)
 
 
 joint = butterfly_topomap  # the name MNE users look for

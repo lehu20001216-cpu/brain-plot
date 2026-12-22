@@ -71,9 +71,10 @@ def test_point_ci_hue_draws_every_level_unjoined():
 
     df = pd.DataFrame({"s": ["a", "b"] * 6, "c": ["x"] * 6 + ["y"] * 6, "v": range(12)})
     ax = bp.behavior.plot(df, x="s", y="v", hue="c", kind="points").ax
-    assert [c.get_label() for c in ax.containers] == ["x", "y"]
-    assert ax.containers[0][0].get_linewidth() == 0
-    assert np.allclose(ax.containers[1][0].get_ydata(), [8, 9])
+    means = [ln for ln in ax.lines if ln.get_label() in ("x", "y")]
+    assert [ln.get_label() for ln in means] == ["x", "y"] and len(ax.containers) == 2
+    assert all(ln.get_linestyle() == "None" for ln in means)
+    assert np.allclose(means[1].get_ydata(), [8, 9])
     with pytest.raises(ValueError, match="no hue"):
         bp.behavior.plot(df, x="s", y="v", hue="c", kind="box")
 

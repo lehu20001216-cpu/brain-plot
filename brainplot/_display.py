@@ -75,6 +75,11 @@ def _load_export_utils():
     return _export
 
 
+class _Parts(dict):
+    def __missing__(self, key: str) -> Any:
+        raise KeyError(f"no part {key!r} in this figure; it has: {', '.join(self) or 'none that can be reached yet'}")
+
+
 class Display:
     """Lightweight handle returned by in-process ``brainplot`` plotting calls.
 
@@ -167,6 +172,15 @@ class Display:
         if isinstance(self.axes, (list, tuple)):
             return self.axes[0]
         return self.axes
+
+    @property
+    def parts(self) -> dict[str, list[Any]]:
+        """The Matplotlib objects behind each part, e.g. ``d.parts["band"][0].set_alpha(0.4)``."""
+        found = _Parts()
+        for artist in self.fig.findobj(lambda a: hasattr(a, "_brainplot_part")):
+            obj = getattr(artist, "_colorbar", artist)
+            found.setdefault(artist._brainplot_part, []).append(obj)
+        return found
 
     def add_window(
         self,
