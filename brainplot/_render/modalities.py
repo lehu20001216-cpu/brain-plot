@@ -30,11 +30,13 @@ from ._axes import (
     apply_style,
     check_time_unit,
     house_font,
+    legend_above,
     measure_on,
     new_ax,
     style_colorbar,
     styled_legend,
     time_axis,
+    zero_lines,
 )
 from .microstate import default_state_order
 
@@ -260,13 +262,15 @@ def plot_erp_image(
         vmax=hi,
         rasterized=True,
     )
+    tag("image", im)
     if t_sec[0] <= 0.0 <= t_sec[-1]:
-        ax.axvline(0.0, color="0.45", lw=0.6, ls="--", zorder=3)
+        tag("event_line", ax.axvline(0.0, color="0.45", lw=0.6, ls="--", zorder=3))
     if overlay_curve is not None:
         row_y = np.arange(1.0, n_trials + 1.0, dtype=float)
         # Draw a subtle light halo beneath the dark ink curve for crisp readability on any colormap
         ax.plot(overlay_curve, row_y, color="white", lw=1.5, alpha=0.65, zorder=4, clip_on=True)
-        ax.plot(overlay_curve, row_y, color=active.ink, lw=0.75, zorder=5, clip_on=True, label="_sort_curve")
+        curve = ax.plot(overlay_curve, row_y, color=active.ink, lw=0.75, zorder=5, clip_on=True, label="_sort_curve")
+        tag("overlay", *curve)
     time_axis(ax, t_sec, time_unit, mode="tfr", legacy=is_legacy, style=active)
     ax.set_ylabel("Trials" + (" (sorted)" if sort_by is not None else ""), fontproperties=house_font(legacy=is_legacy))
     if cax is not None:
@@ -296,11 +300,11 @@ def _mean_ci95(vals: np.ndarray) -> tuple[float, float]:
     return m, crit * se
 
 
-def _quartile_mark(ax, at: float, vals: np.ndarray, col: str) -> None:
+def _quartile_mark(ax, at: float, vals: np.ndarray, col: str, i: int) -> None:
     """Middle half of the values as a bar with the median as an open dot."""
     q25, med, q75 = np.percentile(vals, [25, 50, 75])
-    ax.plot([at, at], [q25, q75], color=col, lw=2.6, solid_capstyle="round", zorder=4)
-    ax.scatter([at], [med], s=18, color="white", edgecolor=col, lw=1.0, zorder=5)
+    tag("box", *ax.plot([at, at], [q25, q75], color=col, lw=2.6, solid_capstyle="round", zorder=4), item=i)
+    tag("median", ax.scatter([at], [med], s=18, color="white", edgecolor=col, lw=1.0, zorder=5), item=i)
 
 
 def _dots(ax, xs, vals, look, i: int, n: int, col) -> None:
@@ -521,25 +525,18 @@ def plot_behavior(
                         xs_s.append(pos[g_i])
                         ys_s.append(float(row_s[g_val]))
                 if len(xs_s) >= 2:
-                    ax.plot(xs_s, ys_s, **line_kw)
+                    tag("link", *ax.plot(xs_s, ys_s, **line_kw))
         elif len(arrays) > 1 and len({v.size for v in arrays}) == 1:
-            ax.plot(pos, np.stack(arrays), **line_kw)
+            tag("link", *ax.plot(pos, np.stack(arrays), **line_kw))
 
         for i, vals in enumerate(arrays):
             col = active.colors[i % len(active.colors)]
-            ax.scatter(
-                np.full(vals.size, pos[i]),
-                vals,
-                s=8,
-                color=col,
-                alpha=0.38,
-                lw=0,
-                zorder=3,
-            )
+            dots = ax.scatter(np.full(vals.size, pos[i]), vals, s=8, color=col, alpha=0.38, lw=0, zorder=3)
+            tag("point", dots, item=i)
             if not ci:
                 continue
             m, half = _mean_ci95(vals)
-            ax.errorbar(  # ink bars: in the group colour they would sink into the column of dots
+            mean = ax.errorbar(  # ink bars: in the group colour they would sink into the column of dots
                 [pos[i]],
                 [m],
                 yerr=[half],
@@ -555,6 +552,8 @@ def plot_behavior(
                 capthick=1.1,
                 zorder=5,
             )
+            tag("estimate", mean[0], item=i)
+            tag("errorbar", *mean[1], *mean[2], item=i)
 
         ax.set_xticks(pos, groups)
         ax.set_xlim(-0.42, len(groups) - 0.58)
@@ -624,33 +623,50 @@ def plot_behavior(
                     y_grid = np.linspace(float(np.min(vals)), float(np.max(vals)), 80)
                     dens = kde(y_grid)
                     dens = dens / max(float(np.max(dens)), 1e-12) * 0.34
-                    ax.fill_betweenx(y_grid, pos[i] + 0.04, pos[i] + 0.04 + dens, color=col, alpha=0.22, lw=0, zorder=2)
-                    ax.plot(pos[i] + 0.04 + dens, y_grid, color=col, lw=0.7, alpha=0.75, zorder=2)
+                    base = pos[i] + 0.04
+                    cloud = ax.fill_betweenx(y_grid, base, base + dens, color=col, alpha=0.22, lw=0, zorder=2)
+                    tag("density", cloud, item=i)
+                    tag("density", *ax.plot(base + dens, y_grid, color=col, lw=0.7, alpha=0.75, zorder=2), item=i)
                 except Exception:
                     pass
             # One jittered dot per subject on the left side
             jitter = rng.uniform(-0.10, 0.10, size=vals.size)
-            ax.scatter(np.full(vals.size, pos[i] - 0.14) + jitter, vals, s=8, color=col, alpha=0.52, lw=0, zorder=3)
+            dots = ax.scatter(
+                np.full(vals.size, pos[i] - 0.14) + jitter, vals, s=8, color=col, alpha=0.52, lw=0, zorder=3
+            )
+            tag("point", dots, item=i)
             # IQR bar + median dot
-            _quartile_mark(ax, pos[i] + 0.04, vals, col)
+            _quartile_mark(ax, pos[i] + 0.04, vals, col, i)
     elif kind == "box":
         bp_art = ax.boxplot(arrays, positions=pos, widths=0.45, patch_artist=True)  # fliers: points past the whiskers
         for i, patch in enumerate(bp_art["boxes"]):
             col = active.colors[i % len(active.colors)]
             patch.set(facecolor=to_rgba(col, 0.35), edgecolor=col, linewidth=0.9)
+            tag("box", patch, item=i)
             for part in (*bp_art["whiskers"][2 * i : 2 * i + 2], *bp_art["caps"][2 * i : 2 * i + 2]):
                 part.set(color=col, linewidth=0.9)
+                tag("whisker", part, item=i)
             bp_art["medians"][i].set(color=col, linewidth=1.8, solid_capstyle="butt")
             bp_art["fliers"][i].set(marker="o", ms=2.6, mfc=col, mec="none", alpha=0.6)
+            tag("median", bp_art["medians"][i], item=i)
+            tag("point", bp_art["fliers"][i], item=i)
     elif kind == "bar":
         means, halves = zip(*map(_mean_ci95, arrays))
         cols = [active.colors[i % len(active.colors)] for i in range(len(groups))]
-        ax.bar(pos, means, width=0.55, color=[to_rgba(c, 0.35) for c in cols], edgecolor=cols, lw=0.9, zorder=1)
+        faces = [to_rgba(c, 0.35) for c in cols]
+        for i, bar in enumerate(ax.bar(pos, means, width=0.55, color=faces, edgecolor=cols, lw=0.9, zorder=1)):
+            tag("bar", bar, item=i)
         for i, vals in enumerate(arrays):
             if show_points:
                 jitter = rng.uniform(-0.14, 0.14, size=vals.size)
-                ax.scatter(np.full(vals.size, pos[i]) + jitter, vals, s=6, color=cols[i], alpha=0.38, lw=0, zorder=2)
-        ax.errorbar(pos, means, yerr=halves, fmt="none", ecolor=active.ink, elinewidth=1.1, capsize=2.2, zorder=4)
+                dots = ax.scatter(
+                    np.full(vals.size, pos[i]) + jitter, vals, s=6, color=cols[i], alpha=0.38, lw=0, zorder=2
+                )
+                tag("point", dots, item=i)
+        bars = ax.errorbar(
+            pos, means, yerr=halves, fmt="none", ecolor=active.ink, elinewidth=1.1, capsize=2.2, zorder=4
+        )
+        tag("errorbar", *bars[1], *bars[2])
     elif kind == "line":
         means, halves = zip(*map(_mean_ci95, arrays))
         ax.errorbar(pos, means, yerr=halves, color=active.colors[0], marker="o", ms=4, lw=1.2, capsize=2.5)
@@ -659,7 +675,8 @@ def plot_behavior(
         for i, (body, vals) in enumerate(zip(parts["bodies"], arrays)):
             col = active.colors[i % len(active.colors)]
             body.set(facecolor=to_rgba(col, 0.30), edgecolor=col, linewidth=0.9, alpha=None)
-            _quartile_mark(ax, pos[i], vals, col)
+            tag("density", body, item=i)
+            _quartile_mark(ax, pos[i], vals, col, i)
     else:  # scatter
         for i, vals in enumerate(arrays):
             col = active.colors[i % len(active.colors)]
@@ -883,7 +900,7 @@ def _draw_conn_circle(
             linewidths=linewidths,
             zorder=2.5,
         )
-        ax.add_collection(coll, autolim=False)
+        tag("edge", ax.add_collection(coll, autolim=False))
 
     # Resolve node colors
     if node_colors is not None:
@@ -904,7 +921,8 @@ def _draw_conn_circle(
     else:
         resolved_colors = [active.colors[0]] * n
 
-    ax.scatter(xs, ys, s=30 if n <= 24 else 18, c=resolved_colors, edgecolor="white", lw=0.6, zorder=4)
+    nodes = ax.scatter(xs, ys, s=30 if n <= 24 else 18, c=resolved_colors, edgecolor="white", lw=0.6, zorder=4)
+    tag("node", nodes)
 
     # Radial upright node labels outside the circle
     lbl_size = 5.5 if n <= 20 else (4.6 if n <= 36 else 3.8)
@@ -917,7 +935,7 @@ def _draw_conn_circle(
         else:
             rot = deg
             ha = "left"
-        ax.text(
+        text = ax.text(
             r_lbl * x0,
             r_lbl * y0,
             lbl,
@@ -930,6 +948,7 @@ def _draw_conn_circle(
             fontproperties=house_font(lbl_size, legacy=is_legacy),
             zorder=5,
         )
+        tag("name", text)
 
     ax.set_xlim(-1.48, 1.48)
     ax.set_ylim(-1.48, 1.48)
@@ -1049,6 +1068,7 @@ def plot_conn(
     if kind == "matrix":
         shown = np.ma.masked_where(np.abs(mat) < float(threshold), mat) if threshold is not None else mat
         im = ax.imshow(shown, cmap=use_cmap, vmin=lo, vmax=hi, aspect="equal", interpolation="nearest")
+        tag("image", im)
         ax.set_xticks(np.arange(n), node_labels, rotation=45, ha="right", fontsize=active.tick_size)
         ax.set_yticks(np.arange(n), node_labels, fontsize=active.tick_size)
         if cax is not None:
@@ -1124,7 +1144,7 @@ def plot_distribution(
             s = np.sort(vals)
             p = np.arange(1, s.size + 1, dtype=float) / s.size
             col = active.colors[i % len(active.colors)]
-            ax.step(s, p, where="post", color=col, lw=1.2, label=g if len(groups) > 1 else None)
+            tag("line", *ax.step(s, p, where="post", color=col, lw=1.2, label=g if len(groups) > 1 else None), item=i)
         ax.set_xlabel(_axis_label(val_lbl), fontproperties=house_font(legacy=is_legacy))
         ax.set_ylabel("Cumulative probability", fontproperties=house_font(legacy=is_legacy))
         ax.set_ylim(0.0, 1.02)
@@ -1132,9 +1152,9 @@ def plot_distribution(
         edges = np.histogram_bin_edges(np.concatenate(arrays), bins="auto")  # one set of bins, or counts do not compare
         for i, (g, vals) in enumerate(zip(groups, arrays)):
             col = active.colors[i % len(active.colors)]
-            ax.hist(
-                vals, bins=edges, color=col, alpha=0.45, edgecolor=col, lw=0.7, label=g if len(groups) > 1 else None
-            )
+            name = g if len(groups) > 1 else None
+            _, _, bars = ax.hist(vals, bins=edges, color=col, alpha=0.45, edgecolor=col, lw=0.7, label=name)
+            tag("bar", *bars, item=i)
         ax.set_xlabel(_axis_label(val_lbl), fontproperties=house_font(legacy=is_legacy))
         ax.set_ylabel("Count", fontproperties=house_font(legacy=is_legacy))
     elif kind == "qq":
@@ -1143,14 +1163,14 @@ def plot_distribution(
         vals = np.sort(arrays[0])
         probs = (np.arange(1, vals.size + 1) - 0.5) / vals.size
         theo = norm.ppf(probs)
-        ax.scatter(theo, vals, s=12, color=active.colors[0], alpha=0.8, lw=0)
+        tag("point", ax.scatter(theo, vals, s=12, color=active.colors[0], alpha=0.8, lw=0))
         slope, intercept = np.polyfit(theo, vals, 1) if vals.size >= 2 else (1.0, 0.0)
-        ax.plot(theo, slope * theo + intercept, color=active.ink, lw=0.8, ls="--")
+        tag("fit", *ax.plot(theo, slope * theo + intercept, color=active.ink, lw=0.8, ls="--"))
         ax.set_xlabel("Theoretical quantiles", fontproperties=house_font(legacy=is_legacy))
         ax.set_ylabel(f"Sample quantiles ({_axis_label(val_lbl)})", fontproperties=house_font(legacy=is_legacy))
 
     if len(groups) > 1 and kind in ("ecdf", "hist"):
-        ax.legend(frameon=False, prop=house_font(active.legend_size, legacy=is_legacy), loc="best")
+        legend_above(ax, active)
     return ax
 
 
@@ -1247,6 +1267,8 @@ def plot_sequence(
         cols = [palette[i % len(palette)] for i in range(len(order))]
         pos = np.arange(len(order))
         bars = ax.bar(pos, fracs, color=cols, width=0.6, lw=0)
+        for i, bar in enumerate(bars):
+            tag("bar", bar, item=i)
         if use_hatch:
             for i, bar in enumerate(bars):
                 bar.set_hatch(MICROSTATE_HATCHES[i % len(MICROSTATE_HATCHES)])
@@ -1263,7 +1285,7 @@ def plot_sequence(
         row_sums = mat.sum(axis=1, keepdims=True)
         probs = np.divide(mat, row_sums, out=np.zeros_like(mat), where=row_sums > 0)
         vmax = max(float(probs.max()), 1e-6)
-        im = ax.imshow(probs, cmap=MAGNITUDE_CMAP, vmin=0.0, vmax=vmax, aspect="equal")
+        im = tag("image", ax.imshow(probs, cmap=MAGNITUDE_CMAP, vmin=0.0, vmax=vmax, aspect="equal"))
         ax.set_xticks(np.arange(k), [str(s) for s in order])
         ax.set_yticks(np.arange(k), [str(s) for s in order])
         ax.set_xlabel("To state", fontproperties=house_font(active.font_size, legacy=is_legacy))
@@ -1308,7 +1330,7 @@ def plot_sequence(
                     if use_hatch:
                         span_kw["hatch"] = MICROSTATE_HATCHES[idx % len(MICROSTATE_HATCHES)]
                         span_kw["edgecolor"] = "#FFFFFF"
-                    ax.add_patch(Rectangle((x0, y_base), x1 - x0, bh, **span_kw))
+                    tag("state", ax.add_patch(Rectangle((x0, y_base), x1 - x0, bh, **span_kw)), item=idx)
                     if show_state_labels and not is_2d_ribbon:
                         lab = ax.text(
                             0.5 * (x0 + x1),
@@ -1324,6 +1346,8 @@ def plot_sequence(
                         block_px = np.ptp(ax.transData.transform([(x0, 0.0), (x1, 0.0)])[:, 0])
                         if lab.get_window_extent(renderer).width > 0.85 * block_px:
                             lab.remove()
+                        else:
+                            tag("name", lab)
                 start = end
         ax.set_xlim(t_lo, t_hi)
         ax.set_ylim(0.0, float(n_rows))
@@ -1407,11 +1431,11 @@ def plot_stats(
         ok = np.isfinite(xv) & np.isfinite(yv)
         xv, yv = xv[ok], yv[ok]
         if hue is None:
-            ax.scatter(xv, yv, s=12, color=active.colors[0], alpha=0.65, lw=0)
+            tag("point", ax.scatter(xv, yv, s=12, color=active.colors[0], alpha=0.65, lw=0))
         else:
             hv = np.asarray(df[hue]).astype(str)[ok]
             for i, h in enumerate(dict.fromkeys(hv)):
-                ax.scatter(
+                dots = ax.scatter(
                     xv[hv == h],
                     yv[hv == h],
                     s=12,
@@ -1420,7 +1444,8 @@ def plot_stats(
                     lw=0,
                     label=h,
                 )
-            ax.legend(frameon=False, prop=house_font(active.legend_size, legacy=is_legacy), handletextpad=0.2)
+                tag("point", dots, item=i)
+            legend_above(ax, active, handletextpad=0.2)
         if xv.size >= 2:
             slope, intercept = np.polyfit(xv, yv, 1)
             xs = np.linspace(xv.min(), xv.max(), 50)
@@ -1431,8 +1456,8 @@ def plot_stats(
 
                 s = float(np.sqrt(((yv - slope * xv - intercept) ** 2).sum() / (xv.size - 2)))
                 half = student_t.ppf(0.975, xv.size - 2) * s * np.sqrt(1 / xv.size + (xs - xv.mean()) ** 2 / sxx)
-                ax.fill_between(xs, fit - half, fit + half, color=active.ink, alpha=0.10, lw=0, zorder=1)
-            ax.plot(xs, fit, color=active.ink, lw=1.0)
+                tag("band", ax.fill_between(xs, fit - half, fit + half, color=active.ink, alpha=0.10, lw=0, zorder=1))
+            tag("fit", *ax.plot(xs, fit, color=active.ink, lw=1.0))
         ax.set_xlabel(_axis_label(xc), fontproperties=house_font(legacy=is_legacy))
         ax.set_ylabel(_axis_label(yc), fontproperties=house_font(legacy=is_legacy))
         return ax
@@ -1477,8 +1502,10 @@ def plot_stats(
     if len(lbls) != eff.size:
         raise ValueError("labels must match effect size length.")
     y_pos = np.arange(eff.size, dtype=float)
-    ax.axvline(0.0, color="0.6", lw=0.7, ls="--", zorder=1)
-    ax.errorbar(eff, y_pos, xerr=err, fmt="o", color=active.colors[0], ms=4, lw=1.1, capsize=2.5, zorder=3)
+    tag("zero_line", ax.axvline(0.0, color="0.6", lw=0.7, ls="--", zorder=1))
+    dots = ax.errorbar(eff, y_pos, xerr=err, fmt="o", color=active.colors[0], ms=4, lw=1.1, capsize=2.5, zorder=3)
+    tag("estimate", dots[0])
+    tag("errorbar", *dots[1], *dots[2])
     ax.set_yticks(y_pos, [str(s) for s in lbls])
     ax.set_xlabel("Effect size", fontproperties=house_font(legacy=is_legacy))
     return ax
@@ -1681,29 +1708,30 @@ def plot_source(
         draw_butterfly(
             ax, t_sec, mat, use_collection=True, color=active.muted, alpha=0.35, lw=BUTTERFLY_TRACE["lw"], zorder=2
         )
-        ax.plot(t_sec, mat.mean(axis=0), color=active.colors[0], lw=active.linewidth, zorder=3, label="Mean")
+        mean = ax.plot(t_sec, mat.mean(axis=0), color=active.colors[0], lw=active.linewidth, zorder=3, label="Mean")
+        tag("line", *mean)
         lo, hi = float(mat.min()), float(mat.max())
         ax.set_ylim(lo - 0.04 * (hi - lo), hi + 0.04 * (hi - lo) if hi > lo else hi + 1)
-        ax.legend(frameon=False, prop=house_font(active.legend_size, legacy=is_legacy), loc="upper left")
+        legend_above(ax, active)
     elif kind == "envelope":
         mean = mat.mean(axis=0)
         lo, hi = mat.min(axis=0), mat.max(axis=0)
         col = active.colors[0]
-        ax.fill_between(t_sec, lo, hi, color=col, alpha=0.18, lw=0, label="Min–Max")
-        ax.plot(t_sec, mean, color=col, lw=1.2, label="Mean")
-        ax.legend(frameon=False, prop=house_font(active.legend_size, legacy=is_legacy), loc="upper right")
+        tag("band", ax.fill_between(t_sec, lo, hi, color=col, alpha=0.18, lw=0, label="Min–Max"))
+        tag("line", *ax.plot(t_sec, mean, color=col, lw=1.2, label="Mean"))
+        legend_above(ax, active)
     else:
         for i in range(mat.shape[0]):
             col = active.colors[i % len(active.colors)]
             lbl = (
                 labels[i] if labels is not None and i < len(labels) else (f"ROI {i + 1}" if mat.shape[0] > 1 else None)
             )
-            ax.plot(t_sec, mat[i], color=col, lw=1.1, label=lbl)
+            tag("line", *ax.plot(t_sec, mat[i], color=col, lw=1.1, label=lbl), item=i)
         if mat.shape[0] > 1 or labels is not None:
-            ax.legend(frameon=False, prop=house_font(active.legend_size, legacy=is_legacy), loc="upper right")
+            legend_above(ax, active)
 
     if t_sec[0] <= 0.0 <= t_sec[-1]:
-        ax.axvline(0.0, color="0.65", lw=0.6, ls="--", zorder=1)
+        zero_lines(ax, active, v=0)
     time_axis(ax, t_sec, time_unit, mode="waveform", legacy=is_legacy)
     ax.set_ylabel("Source amplitude", fontproperties=house_font(legacy=is_legacy))
     return ax
@@ -1785,6 +1813,7 @@ def plot_neuro_map(
     im = ax.imshow(
         shown.T, origin="lower", cmap=default_cmap if cmap is None else cmap, vmin=lo, vmax=hi, aspect="equal"
     )
+    tag("image", im)
     ax.set_xticks([])
     ax.set_yticks([])
     for side in ("left", "bottom", "top", "right"):

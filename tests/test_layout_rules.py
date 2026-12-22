@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from layout_rules import layout_faults
 from test_parts import DRAW, NAMES, info
+from test_parts_as_drawn import DRAW as AS_DRAWN
 
 import brainplot as bp
 
@@ -24,9 +25,9 @@ def evokeds(n, seed=0):
     return {f"c{i}": mne.EvokedArray(rng.normal(size=(13, 100)) * 1e-6, info(), tmin=-0.1) for i in range(n)}
 
 
-@pytest.mark.parametrize("name", DRAW)
+@pytest.mark.parametrize("name", [*DRAW, *AS_DRAWN])
 def test_single_figures_are_tidy(name):
-    assert layout_faults(DRAW[name]().fig) == []
+    assert layout_faults({**AS_DRAWN, **DRAW}[name]().fig) == []
 
 
 @pytest.mark.parametrize("groups", [1, 2])

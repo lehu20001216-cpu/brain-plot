@@ -350,9 +350,9 @@ def _colorbar_ticks_and_labels(lo: float, hi: float) -> tuple[list[float], list[
 def zero_lines(ax, active, *, v=None, h=None) -> None:
     """The house reference lines: dashed at the event ``v``, thin solid at the zero level ``h``."""
     if v is not None:
-        ax.axvline(v, color=active.zero_v_color, lw=active.zero_v_lw, ls="--", zorder=1)
+        tag("event_line", ax.axvline(v, color=active.zero_v_color, lw=active.zero_v_lw, ls="--", zorder=1))
     if h is not None:
-        ax.axhline(h, color=active.zero_h_color, lw=active.zero_h_lw, zorder=1)
+        tag("zero_line", ax.axhline(h, color=active.zero_h_color, lw=active.zero_h_lw, zorder=1))
 
 
 def legend_above(ax, active, **kwargs):
@@ -368,7 +368,7 @@ def legend_above(ax, active, **kwargs):
         borderaxespad=0.0,
         borderpad=0.0,
     )
-    return ax.legend(**{**kw, **kwargs})
+    return tag("legend", ax.legend(**{**kw, **kwargs}))
 
 
 def styled_legend(ax, active, look, **kwargs):
@@ -379,9 +379,9 @@ def styled_legend(ax, active, look, **kwargs):
         leg = legend_above(ax, active, **{**kwargs, **kw})
     else:
         leg = ax.legend(**{"handlelength": 1.6, "frameon": False, **kwargs, "ncol": 1, **kw, "loc": look["loc"]})
+        tag("legend", leg)
     for text in leg.get_texts():
         text.set_color(look["color"])
-    tag("legend", leg)
     return leg
 
 
@@ -425,3 +425,4 @@ def style_colorbar(bar, *, size=6, vlim=None, label=None):
     for axis in (bar.ax.xaxis, bar.ax.yaxis):
         axis.label.set_fontproperties(house_font(size))
     set_tick_fonts(bar.ax)
+    tag("colorbar", bar.ax)

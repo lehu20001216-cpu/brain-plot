@@ -1,0 +1,193 @@
+"""Figures that draw with their own defaults: every setting of every part shows, and nothing is accepted in vain."""
+
+import inspect
+
+import matplotlib
+import numpy as np
+import pandas as pd
+import pytest
+
+matplotlib.use("Agg")
+import mne
+from test_parts import SAMPLE, STYLE_SAMPLE, differs
+
+import brainplot as bp
+from brainplot._namespace import FIGURES
+from brainplot._parts import AS_DRAWN, OLD_ARGS, flat_names
+from brainplot._signature import entry
+
+T = np.linspace(-0.2, 0.6, 41)
+NAMES = ["Fp1", "Fp2", "F3", "Fz", "F4", "C3", "Cz", "C4", "P3", "Pz", "P4", "O1", "O2"]
+LATE = T > 0.3
+
+
+def rng():
+    return np.random.default_rng(0)
+
+
+def info():
+    out = mne.create_info(NAMES, 50.0, "eeg")
+    out.set_montage("biosemi64")
+    return out
+
+
+def curves(shift=0.0):
+    return {n: rng().normal(size=(8, T.size)) + i + shift for i, n in enumerate("AB")}
+
+
+def table():
+    r = rng()
+    return pd.DataFrame(
+        [{"sub": s, "cond": c, "y": 5 + i + r.normal(), "x": r.normal()} for s in range(12) for i, c in enumerate("AB")]
+    )
+
+
+def outliers():
+    df = table()
+    df.loc[[0, 1], "y"] = 20.0
+    return df
+
+
+def link_matrix():
+    m = rng().normal(size=(13, 13))
+    return m + m.T
+
+
+STATES = np.repeat(["S1", "S2", "S3", "S2"], [10, 11, 10, 10])
+SUBJECTS = np.stack([np.roll(STATES, k) for k in range(6)])
+CHANNELS = rng().normal(size=(13, T.size))
+MASK = np.zeros((4, 5), bool)
+MASK[1:3, 2:4] = True
+BY = dict(x="cond", y="y")
+IMAGE = rng().normal(size=(6, T.size))
+FREQS = np.arange(4.0, 10.0)
+IMAGE_MASK = np.zeros(IMAGE.shape, bool)
+IMAGE_MASK[1:3, 20:30] = True
+
+DRAW = {
+    "difference": lambda **k: bp.erp.difference(curves(), times=T, sig_mask=LATE, **k),
+    "gfp": lambda **k: bp.erp.gfp(curves(5.0), times=T, sig_mask=LATE, **k),
+    "timecourse": lambda **k: bp.stats.timecourse(curves(), times=T, sig_mask=LATE, **k),
+    "tanova": lambda **k: bp.microstate.tanova(curves(), times=T, sig_mask=LATE, baseline=0.0, **k),
+    "quantiles": lambda **k: bp.behavior.quantiles(curves(), times=np.arange(41), sig_mask=LATE, **k),
+    "butterfly": lambda **k: bp.erp.butterfly(CHANNELS, times=T, unit="uV", show_gfp=True, **k),
+    "microstate.gfp": lambda **k: bp.microstate.gfp(
+        CHANNELS, times=T, unit="uV", labels=STATES, show_dividers=True, **k
+    ),
+    "erpimage": lambda **k: bp.erp.erpimage(
+        rng().normal(size=(20, T.size)), times=T, unit="uV", sort_by=np.linspace(0.1, 0.5, 20), **k
+    ),
+    "tfr": lambda **k: bp.tfr.tfr(IMAGE, times=T, freqs=FREQS, sig_mask=IMAGE_MASK, **k),
+    "psd": lambda **k: bp.tfr.psd(
+        np.arange(2.0, 40), 1 + rng().random((2, 38)), sem=np.full((2, 38), 0.1), labels=["A", "B"], bands=True, **k
+    ),
+    "psd fit": lambda **k: bp.tfr.psd(
+        np.arange(2.0, 40),
+        {n: 10 / np.arange(2.0, 40) + rng().random(38) * (i + 1) for i, n in enumerate("AB")},
+        aperiodic=True,
+        **k,
+    ),
+    "raincloud": lambda **k: bp.behavior.raincloud(table(), **BY, **k),
+    "box": lambda **k: bp.behavior.box(outliers(), **BY, **k),
+    "violin": lambda **k: bp.behavior.violin(table(), **BY, **k),
+    "bar": lambda **k: bp.behavior.bar(table(), **BY, **k),
+    "paired": lambda **k: bp.behavior.paired(table(), annotate_stats=True, **BY, **k),
+    "histogram": lambda **k: bp.behavior.histogram(table(), value="y", group="cond", **k),
+    "ecdf": lambda **k: bp.behavior.ecdf(table(), value="y", group="cond", **k),
+    "qq": lambda **k: bp.behavior.qq(table(), value="y", **k),
+    "scatter": lambda **k: bp.stats.scatter(table(), x="x", y="y", hue="cond", annotate_stats=True, **k),
+    "forest": lambda **k: bp.stats.forest({"effect": [0.2, 0.5], "ci": [0.1, 0.2]}, **k),
+    "heatmap": lambda **k: bp.stats.heatmap(rng().normal(size=(4, 5)), sig_mask=MASK, **k),
+    "sweep": lambda **k: bp.stats.sweep(
+        {n: rng().random((6, 5)) for n in "AB"}, x=[2, 3, 4, 5, 6], threshold=0.5, **{"band": "sd", "mark": 4, **k}
+    ),
+    "null": lambda **k: bp.stats.null(rng().exponential(size=300), observed=4.0, **k),
+    "raster": lambda **k: bp.stats.raster(IMAGE, times=T, channels=NAMES[:6], sig_mask=IMAGE_MASK, **k),
+    "connectivity": lambda **k: bp.stats.connectivity(link_matrix(), **k),
+    "connectogram": lambda **k: bp.stats.connectogram(link_matrix(), top_k=12, **k),
+    "network": lambda **k: bp.stats.network(link_matrix(), info=info(), n_edges=8, **k),
+    "decoding": lambda **k: bp.decoding.decoding(
+        T,
+        0.5 + rng().random((2, 41)) / 5,
+        sem=np.full((2, 41), 0.02),
+        sig_mask=np.stack([LATE, LATE]),
+        labels=["A", "B"],
+        **k,
+    ),
+    "generalization": lambda **k: bp.decoding.generalization(T, 0.5 + rng().random((41, 41)) / 5, **k),
+    "confusion": lambda **k: bp.decoding.confusion([[0.8, 0.2], [0.3, 0.7]], labels=["A", "B"], **k),
+    "ribbon": lambda **k: bp.microstate.ribbon(STATES, times=T, **k),
+    "ribbon rows": lambda **k: bp.microstate.ribbon(SUBJECTS, times=T, by="subject", groups=list("aaabbb"), **k),
+    "share": lambda **k: bp.microstate.share(SUBJECTS, times=T, **k),
+    "coverage": lambda **k: bp.microstate.coverage(STATES, **k),
+    "transitions": lambda **k: bp.microstate.transitions(STATES, **k),
+    "templates": lambda **k: bp.microstate.templates(CHANNELS[:, :3].T, info(), **k),
+    "envelope": lambda **k: bp.source.envelope(CHANNELS, times=T, **k),
+    "traces": lambda **k: bp.source.traces(CHANNELS[:3], times=T, **k),
+    "slice": lambda **k: bp.source.slice(rng().normal(size=(12, 14)), **k),
+}
+VARIANTS = {"psd fit": "psd", "ribbon rows": "ribbon"}
+# drawn by one layout of the figure only
+ABSENT = {
+    "psd": {"fit"},
+    "psd fit": {"window", "window_name"},
+    "ribbon": {"divider", "legend"},
+    "ribbon rows": {"state", "name"},
+    "gfp": {"state", "divider"},
+    "microstate.gfp": {"band", "zero_line", "significance"},
+    "raster": {"event_line"},
+    "heatmap": {"colorbar"},  # the values are in the cells; with cax= there is one
+    "confusion": {"colorbar"},
+}
+
+
+# a second value, for figures whose own default is the first one
+OTHER = {"alpha": (0.2,), "style": ("-",), "weight": ("normal",), "loc": ("lower left",)}
+
+
+def pixels(d):
+    d.fig.set_dpi(100)
+    d.fig.canvas.draw()
+    return np.asarray(d.fig.canvas.buffer_rgba()).copy()
+
+
+def settings(name):
+    for arg, (part, prop) in flat_names(VARIANTS.get(name, name)).items():
+        if part not in ABSENT.get(name, ()):
+            yield arg, (False,) if prop is None else (({**SAMPLE, "loc": "upper right"})[prop], *OTHER.get(prop, ()))
+
+
+def test_every_figure_is_covered():
+    assert set(DRAW) - {"psd fit", "ribbon rows"} == set(AS_DRAWN)
+
+
+@pytest.mark.parametrize("name", DRAW)
+def test_every_setting_shows(name):
+    plain, unseen = pixels(DRAW[name]()), []
+    for arg, values in settings(name):
+        if not any(differs(plain, pixels(DRAW[name](**{arg: value}))) for value in values):
+            unseen.append(arg)
+    assert not unseen
+
+
+@pytest.mark.parametrize("name", DRAW)
+def test_every_style_argument_shows_or_is_refused(name):
+    plain, unseen = pixels(DRAW[name]()), []
+    for key, value in STYLE_SAMPLE.items():
+        try:
+            if not differs(plain, pixels(DRAW[name](**{key: value}))):
+                unseen.append(key)
+        except (TypeError, ValueError) as exc:
+            assert key in str(exc)
+    assert unseen == (["accessible"] if name == "ribbon rows" else [])  # hatching is for one wide row
+
+
+@pytest.mark.parametrize(
+    "draw,mine",
+    [(getattr(getattr(bp, d), n), entry(d, n)) for d in FIGURES for n in FIGURES[d] if entry(d, n)],
+    ids=lambda v: v if isinstance(v, str) else "",
+)
+def test_signature_and_help_list_every_argument(draw, mine):
+    known = inspect.signature(draw).parameters
+    assert set(flat_names(mine)) <= set(known) and not set(OLD_ARGS) & set(known)
+    assert all(name in draw.__doc__ for name in flat_names(mine))

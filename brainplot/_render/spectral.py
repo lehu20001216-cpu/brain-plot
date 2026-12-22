@@ -5,6 +5,7 @@ from matplotlib.axes import Axes
 
 from .._inputs import seconds, uniform_centers
 from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO_LEGACY
+from .._parts import tag
 from .._style import resolve_style
 from .._tokens import MAGNITUDE_CMAP, MULTI_CONDITION_DASHES
 from ._axes import (
@@ -84,9 +85,8 @@ def _draw_edges(ax, sig_mask, x_edges, y_edges, *, color="black", lw=0.6):
         segs_x.append([x_edges[ci], x_edges[ci], np.nan])
         segs_y.append([y_edges[ri], y_edges[ri + 1], np.nan])
     if segs_x:
-        ax.plot(
-            np.concatenate(segs_x), np.concatenate(segs_y), color=color, lw=lw, solid_capstyle="projecting", zorder=4
-        )
+        xs, ys = np.concatenate(segs_x), np.concatenate(segs_y)
+        tag("significance", *ax.plot(xs, ys, color=color, lw=lw, solid_capstyle="projecting", zorder=4))
 
 
 def draw_cluster_raster(ax, values, sig_mask, display, times, cmap, vmin, vmax, *, legacy=False):
@@ -245,7 +245,7 @@ def _configure_tfr_axes(ax, times, freqs, *, time_unit, active):
             if is_legacy
             else dict(color=active.tfr_zero_color, lw=active.tfr_zero_lw, ls="--", zorder=2)
         )
-        ax.axvline(0, **zero_kw)
+        tag("event_line", ax.axvline(0, **zero_kw))
 
 
 def _real_cube(values, name):
@@ -420,6 +420,7 @@ def plot_tfr(
         vmax=high,
         rasterized=True,
     )
+    tag("image", artist)
     _configure_tfr_axes(ax, times, freqs, time_unit=time_unit, active=active)
     if sig is not None and sig.any():
         draw_tfr_mask_outline(ax, sig, times, freqs, color="black", lw=0.8)
@@ -1041,6 +1042,7 @@ def plot_cluster_raster(
     palette = colormaps.get_cmap(default_cluster_cmap if cmap is None else cmap)
     palette = palette.with_extremes(bad="white")
     artist = draw_cluster_raster(ax, mat, sig, display, times, palette, low, high, legacy=is_legacy)
+    tag("image", artist)
     ytick_size = 5.0 if is_legacy else max(5.5, active.tick_size)
     n_ch = len(channels)
     if n_ch > 20:
@@ -1295,11 +1297,10 @@ def plot_psd(
             else (MULTI_CONDITION_DASHES[i % len(MULTI_CONDITION_DASHES)] if (not is_legacy and n_curves >= 4) else "-")
         )
         lw_curve = 0.85 if spatial_rgb is not None else (1.2 if is_legacy else active.linewidth)
-        ax.plot(f_plot, y_plot[i], color=color, lw=lw_curve, ls=ls, label=lbl, zorder=3)
+        tag("line", *ax.plot(f_plot, y_plot[i], color=color, lw=lw_curve, ls=ls, label=lbl, zorder=3), item=i)
         if y_lo is not None and y_hi is not None:
-            ax.fill_between(
-                f_plot, y_lo[i], y_hi[i], color=color, alpha=0.18 if is_legacy else active.sem_alpha, lw=0, zorder=2
-            )
+            alpha = 0.18 if is_legacy else active.sem_alpha
+            tag("band", ax.fill_between(f_plot, y_lo[i], y_hi[i], color=color, alpha=alpha, lw=0, zorder=2), item=i)
 
     if xscale == "log":
         from matplotlib.ticker import NullFormatter, NullLocator
@@ -1336,7 +1337,7 @@ def plot_psd(
         if is_legacy:
             ax.axvspan(x0, x1, color="#E2E8F0" if b_idx % 2 == 0 else "#CBD5E1", alpha=0.22, lw=0, zorder=0)
         else:  # a thin rule over the band, 1.5 pt short at each end so touching bands stay apart
-            ax.annotate(
+            rule = ax.annotate(
                 "",
                 (x0, 0.96),
                 (x1, 0.96),
@@ -1345,6 +1346,7 @@ def plot_psd(
                 arrowprops=dict(arrowstyle="-", color=active.zero_v_color, lw=0.6, shrinkA=1.5, shrinkB=1.5),
                 zorder=4,
             )
+            tag("window", rule)
         x_mid = float(np.sqrt(x0 * x1)) if xscale == "log" else 0.5 * (x0 + x1)
         u_mid = (
             (float(np.log10(max(x_mid, 1e-12))) - log_lo) / log_span
@@ -1372,7 +1374,7 @@ def plot_psd(
             placed_row = len(row_intervals)
             row_intervals.append([(iv_lo, iv_hi)])
         y_lbl = max(0.72, (0.98 if is_legacy else 0.94) - placed_row * 0.095)
-        ax.text(
+        name = ax.text(
             x_mid,
             y_lbl,
             b_name,
@@ -1383,6 +1385,7 @@ def plot_psd(
             color="#000000" if is_legacy else active.muted,
             zorder=4,
         )
+        tag("window_name", name)
 
     if row_intervals and not is_legacy:  # the curves stay below the band names
         y0, y1 = ax.get_ylim()

@@ -17,6 +17,7 @@ from typing import Any
 
 from ._display import Display
 from ._namespace import FIGURES, figure_getattr, validate_kind
+from ._parts import LOOKS
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
@@ -102,8 +103,8 @@ def plot(
         return stats.plot(data, kind="timecourse", **{**labels, **kwargs})
 
     post_opts = collect_post_plot_options(kwargs)
-    figure = kind if kind in ("points", "interaction") else None
-    style_ov = extract_style_overrides(kwargs, figure=figure, takes=takes(figure) if figure else ())
+    strict = takes(kind) if kind in ("points", "interaction") else ()
+    style_ov = extract_style_overrides(kwargs, figure=kind if kind in LOOKS else None, takes=strict)
 
     with scoped_style(style_ov) as active:
         prepare_axes_and_cax(kwargs, with_cax=False)

@@ -10,7 +10,8 @@ import numpy as np
 from .._house import ERP_CMAP
 from .._slide_helpers import STATE_COLOURS
 from .._tokens import MAGNITUDE_CMAP
-from ._axes import apply_style, house_font, new_ax, time_axis
+from .._parts import tag
+from ._axes import apply_style, house_font, legend_above, new_ax, time_axis
 
 __all__ = ["plot_state_raster", "plot_state_share", "plot_curve", "plot_heatmap"]
 
@@ -39,7 +40,7 @@ def state_key(ax, labels, state_order, state_colors, active) -> None:
     colors = (
         state_colors if state_colors is not None else [STATE_COLOURS[i % len(STATE_COLOURS)] for i in range(len(order))]
     )
-    ax.legend(
+    key = ax.legend(
         handles=[Patch(fc=c, lw=0, label=str(s)) for s, c in zip(order, colors)],
         loc="lower left",
         bbox_to_anchor=(0, 1.01),
@@ -53,6 +54,7 @@ def state_key(ax, labels, state_order, state_colors, active) -> None:
         borderaxespad=0.0,
         borderpad=0.2,
     )
+    tag("legend", key)
 
 
 def plot_state_raster(
@@ -108,7 +110,7 @@ def plot_state_raster(
     else:
         edges = np.r_[0, np.cumsum(sizes)]
         for e in edges[1:-1]:
-            ax.axhline(e, color="white", lw=1.6)
+            tag("divider", ax.axhline(e, color="white", lw=1.6))
         ax.set_yticks((edges[:-1] + edges[1:]) / 2, [f"{n}\nn = {k}" for n, k in zip(names, sizes)])
     return ax
 
@@ -134,7 +136,8 @@ def plot_state_share(
     ax = new_ax(ax, mode="erp", style=style)
     active = apply_style(ax, style)
     legacy = active.name == "legacy"
-    ax.stackplot(t, share, colors=colors[: len(order)], lw=0, labels=[str(s) for s in order])
+    for i, area in enumerate(ax.stackplot(t, share, colors=colors[: len(order)], lw=0, labels=[str(s) for s in order])):
+        tag("state", area, item=i)
     time_axis(ax, t, time_unit, mode="erp", legacy=legacy, style=active)
     ax.set_xlim(t[0], t[-1])
     ax.set_ylim(0, 100)
@@ -166,7 +169,7 @@ def plot_curve(
     active = apply_style(ax, style, n_series=len(series))
     legacy = active.name == "legacy"
     if threshold is not None:
-        ax.axhline(threshold, color="0.6", lw=0.6, ls="--", zorder=1)
+        tag("reference", ax.axhline(threshold, color="0.6", lw=0.6, ls="--", zorder=1))
     for i, (name, values) in enumerate(series.items()):
         v = np.asarray(values, dtype=float)
         if v.shape[-1] != xv.size or v.ndim > 2:
@@ -187,19 +190,22 @@ def plot_curve(
                 else (y - v.std(axis=0, ddof=1), y + v.std(axis=0, ddof=1))
             )
         if lim is not None:
-            ax.fill_between(xv, lim[0], lim[1], color=col, alpha=0.16, lw=0, zorder=2)
-        ax.plot(xv, y, color=col, lw=1.2, marker="o", ms=3.0, mew=0, label=name or None, zorder=3)
+            tag("band", ax.fill_between(xv, lim[0], lim[1], color=col, alpha=0.16, lw=0, zorder=2), item=i)
+        tag("line", *ax.plot(xv, y, color=col, lw=1.2, marker="o", ms=3.0, mew=0, label=name or None, zorder=3), item=i)
         m = mark.get(name) if isinstance(mark, Mapping) else mark
         if m is not None:
-            ax.plot(
-                [m], [y[int(np.flatnonzero(xv == m)[0])]], marker="o", ms=7.5, mfc="none", mec=col, mew=1.0, zorder=4
+            at = y[int(np.flatnonzero(xv == m)[0])]
+            tag(
+                "mark",
+                *ax.plot([m], [at], ls="none", marker="o", ms=7.5, mfc="none", mec=col, mew=1.0, zorder=4),
+                item=i,
             )
     if xv.size <= 12:
         ax.set_xticks(xv, [f"{v:g}" for v in xv])
     ax.set_xlabel(xlabel, fontproperties=house_font(active.font_size, legacy=legacy))
     ax.set_ylabel(ylabel, fontproperties=house_font(active.font_size, legacy=legacy))
     if len(series) > 1:
-        ax.legend(frameon=False, prop=house_font(active.legend_size, legacy=legacy), handlelength=1.4)
+        legend_above(ax, active)
     return ax
 
 
@@ -241,16 +247,17 @@ def plot_heatmap(
         aspect="auto",
         interpolation="nearest",
     )
+    tag("image", im)
     n_r, n_c = m.shape
     for e in range(1, n_c):
-        ax.axvline(e - 0.5, color="white", lw=1.0)
+        tag("divider", ax.axvline(e - 0.5, color="white", lw=1.0))
     for e in range(1, n_r):
-        ax.axhline(e - 0.5, color="white", lw=1.0)
+        tag("divider", ax.axhline(e - 0.5, color="white", lw=1.0))
     if annotate:
         for (r, c), v in np.ndenumerate(m):
             if np.isfinite(v):
                 lum = float(np.dot(im.to_rgba(v)[:3], (0.299, 0.587, 0.114)))
-                ax.text(
+                text = ax.text(
                     c,
                     r,
                     format(v, fmt).replace("-", "−"),
@@ -259,12 +266,14 @@ def plot_heatmap(
                     color="white" if lum < 0.55 else active.ink,
                     fontproperties=house_font(active.tick_size, legacy=legacy),
                 )
+                tag("value", text)
     if sig_mask is not None:
         sig = np.asarray(sig_mask, dtype=bool)
         if sig.shape != m.shape:
             raise ValueError(f"sig_mask shape {sig.shape} must match data shape {m.shape}.")
         for r, c in np.argwhere(sig):
-            ax.add_patch(Rectangle((c - 0.45, r - 0.45), 0.9, 0.9, fill=False, ec=active.ink, lw=1.1, zorder=4))
+            box = Rectangle((c - 0.45, r - 0.45), 0.9, 0.9, fill=False, ec=active.ink, lw=1.1, zorder=4)
+            tag("significance", ax.add_patch(box))
     ax.set_xticks(range(n_c), col_labels if col_labels is not None else [str(i + 1) for i in range(n_c)])
     ax.set_yticks(range(n_r), row_labels if row_labels is not None else [str(i + 1) for i in range(n_r)])
     ax.tick_params(length=0)

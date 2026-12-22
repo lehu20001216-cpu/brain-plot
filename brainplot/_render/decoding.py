@@ -4,7 +4,17 @@ import numpy as np
 from matplotlib.axes import Axes
 
 from .._inputs import seconds
-from ._axes import apply_style, check_time_unit, house_font, new_ax, style_colorbar, time_axis
+from .._parts import tag
+from ._axes import (
+    apply_style,
+    check_time_unit,
+    house_font,
+    legend_above,
+    new_ax,
+    style_colorbar,
+    time_axis,
+    zero_lines,
+)
 from .spectral import draw_tfr_mask_outline
 
 
@@ -107,9 +117,9 @@ def plot_mvpa_timecourse(
         chance_f = float(chance)
         if not np.isfinite(chance_f):
             raise ValueError("chance must be finite or None")
-        ax.axhline(chance_f, color="#64748B", lw=0.7, ls="--", zorder=1)
+        tag("reference", ax.axhline(chance_f, color="#64748B", lw=0.7, ls="--", zorder=1))
     if t_sec[0] <= 0.0 <= t_sec[-1]:
-        ax.axvline(0.0, color="#64748B", lw=0.6, ls=":", zorder=1)
+        zero_lines(ax, active, v=0)
 
     effective_labels = labels
     if effective_labels is None and n_curves >= 2:
@@ -118,9 +128,9 @@ def plot_mvpa_timecourse(
     for i in range(n_curves):
         color = palette[i % len(palette)]
         lbl = effective_labels[i] if effective_labels is not None else None
-        ax.plot(t_sec, scores_2d[i], color=color, lw=1.25, label=lbl, zorder=3)
+        tag("line", *ax.plot(t_sec, scores_2d[i], color=color, lw=active.linewidth, label=lbl, zorder=3), item=i)
         if sem_2d is not None:
-            ax.fill_between(
+            band = ax.fill_between(
                 t_sec,
                 scores_2d[i] - sem_2d[i],
                 scores_2d[i] + sem_2d[i],
@@ -129,6 +139,7 @@ def plot_mvpa_timecourse(
                 lw=0,
                 zorder=2,
             )
+            tag("band", band, item=i)
 
     if sig_2d is not None and sig_2d.any():
         ymin, ymax = ax.get_ylim()
@@ -149,14 +160,15 @@ def plot_mvpa_timecourse(
             for run in np.split(idx, splits):
                 x0 = t_sec[run[0]] - 0.5 * dt
                 x1 = t_sec[run[-1]] + 0.5 * dt
-                ax.plot([x0, x1], [y_bar, y_bar], color=color, lw=2.2, solid_capstyle="butt", zorder=4)
+                run_bar = ax.plot([x0, x1], [y_bar, y_bar], color=color, lw=1.8, solid_capstyle="butt", zorder=4)
+                tag("significance", *run_bar, item=i)
 
     time_axis(ax, t_sec, time_unit, mode="waveform", legacy=is_legacy)
     ax.set_ylabel(
         f"Decoding ({metric})" if metric else "Decoding", fontproperties=house_font(legacy=is_legacy), labelpad=2
     )
     if effective_labels is not None:
-        ax.legend(frameon=False, fontsize=active.legend_size, loc="upper right")
+        legend_above(ax, active)
     return ax
 
 
@@ -233,11 +245,13 @@ def plot_mvpa_generalization(
         vmax=high,
         rasterized=True,
     )
+    tag("image", artist)
     ax.set_aspect("equal", adjustable="box")
-    ax.plot([t_sec[0], t_sec[-1]], [t_sec[0], t_sec[-1]], color="#475569", lw=0.6, ls="--", zorder=3)
+    diagonal = ax.plot([t_sec[0], t_sec[-1]], [t_sec[0], t_sec[-1]], color="#475569", lw=0.6, ls="--", zorder=3)
+    tag("reference", *diagonal)
     if t_sec[0] <= 0.0 <= t_sec[-1]:
-        ax.axvline(0.0, color="#475569", lw=0.5, ls=":", zorder=3)
-        ax.axhline(0.0, color="#475569", lw=0.5, ls=":", zorder=3)
+        for draw in (ax.axvline, ax.axhline):
+            tag("event_line", draw(0.0, color="#475569", lw=0.5, ls=":", zorder=3))
     if sig is not None and sig.any():
         draw_tfr_mask_outline(ax, sig, t_sec, t_sec, color="black", lw=0.8)
 

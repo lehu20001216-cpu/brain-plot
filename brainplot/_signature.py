@@ -14,7 +14,8 @@ from ._display import Display
 from ._parts import _NO_EFFECT, LISTED, LOOKS, OLD_ARGS, PARTS, PROPS, flat_names
 from ._pipeline import POST_PLOT_KEYS, STYLE_OVERRIDE_KEYS
 
-# figure: (module, renderers, arguments the public function handles itself)
+# figure, or domain.figure where a name means something else there:
+# (module, renderers, arguments the public function handles itself)
 _FIGURES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
     "waveform": (
         "waveform",
@@ -29,36 +30,87 @@ _FIGURES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
     "points": ("modalities", ("plot_behavior",), ()),
     "waveform_topomap": ("presets", ("plot_erp_combo",), ("gif",)),
 }
-_FIGURES["interaction"] = _FIGURES["points"]
+_CONN = ("modalities", ("plot_conn",), ())
+_LINES = ("group_panels", ("plot_timecourse",), ())
+_SPREAD = ("modalities", ("plot_distribution",), ())
+_TWO = ("modalities", ("plot_stats",), ("annotate_stats", "nonparametric"))
+_FIGURES |= {
+    **dict.fromkeys(("interaction", "raincloud", "box", "violin", "bar"), _FIGURES["points"]),
+    "paired": ("modalities", ("plot_behavior",), ("annotate_stats", "nonparametric")),
+    **dict.fromkeys(("histogram", "ecdf", "qq"), _SPREAD),
+    **dict.fromkeys(("difference", "gfp", "timecourse", "tanova", "quantiles"), _LINES),
+    **dict.fromkeys(("scatter", "forest"), _TWO),
+    "butterfly": ("microstate", ("plot_butterfly",), ()),
+    "erpimage": ("modalities", ("plot_erp_image",), ()),
+    "tfr": ("spectral", ("plot_tfr",), ("by", "baseline", "baseline_mode", "force", "significance_mask", "quantity")),
+    "psd": ("spectral", ("plot_psd",), ("aperiodic", "fit_range", "fits", "average_channels", "picks")),
+    "microstate.gfp": (
+        "microstate",
+        ("plot_gfp",),
+        ("templates", "sfreq", "min_ms", "smooth_window", "smooth_lambda", "polarity_sensitive", "average_ref"),
+    ),
+    "templates": (".microstate", ("_templates",), ()),
+    "ribbon": ("modalities", ("plot_sequence",), ("by", "groups")),
+    **dict.fromkeys(("coverage", "transitions"), ("modalities", ("plot_sequence",), ())),
+    "share": ("summary", ("plot_state_share",), ()),
+    "decoding": ("decoding", ("plot_mvpa_timecourse",), ("stat_test", "alpha", "auto_sem")),
+    "generalization": ("decoding", ("plot_mvpa_generalization",), ()),
+    "confusion": ("summary", ("plot_heatmap",), ("labels", "metric")),
+    "raster": ("spectral", ("plot_cluster_raster",), ("stat_method", "alpha", "highlight_window", "quantity")),
+    "null": ("group_panels", ("plot_null",), ()),
+    "heatmap": ("summary", ("plot_heatmap",), ("quantity",)),
+    "sweep": ("summary", ("plot_curve",), ()),
+    "network": ("group_panels", ("plot_network",), ("quantity",)),
+    **dict.fromkeys(("connectivity", "connectogram"), _CONN),
+    **dict.fromkeys(("envelope", "traces"), ("modalities", ("plot_source",), ())),
+    "slice": ("modalities", ("plot_neuro_map",), ()),
+}
+_NO_PARTS = {"stats.topomap", "ica.topomap"}  # share a name with bp.topo.topomap but take other arguments
 _INTERNAL = {"data", "kind", "compose", "legacy", "kwargs"}
 _KEYWORD = inspect.Parameter.KEYWORD_ONLY
 
 
+def entry(domain: str, name: str) -> str | None:
+    """The key of ``bp.<domain>.<name>`` in the tables here and in ``_parts``; None if it has no parts to style."""
+    key = f"{domain}.{name}"
+    return key if key in _FIGURES else name if name in _FIGURES and key not in _NO_PARTS else None
+
+
+def _renderers(figure: str) -> list[Any]:
+    module, names, _ = _FIGURES[figure]
+    return [getattr(import_module(f".{module}", "brainplot._render"), name) for name in names]
+
+
 def takes(figure: str) -> dict[str, Any]:
     """The arguments of ``figure`` other than those of its parts, with their defaults."""
-    module, names, own = _FIGURES[figure]
     out: dict[str, Any] = {}
-    for name in names:
-        renderer = getattr(import_module(f"brainplot._render.{module}"), name)
+    for renderer in _renderers(figure):
         for p in inspect.signature(renderer).parameters.values():
             out.setdefault(p.name, None if p.default is p.empty else p.default)
-    return {**out, **dict.fromkeys(own)}
+    return {**out, **dict.fromkeys(_FIGURES[figure][2])}
 
 
 def _whole_figure(figure: str) -> list[str]:
     """Style arguments that show in the figure, then the arguments applied to the finished axes."""
     single = [n for n in LOOKS if n.split(" by ")[0] == figure or n in figure.split("_")]
-    useless = set.intersection(*(_NO_EFFECT[n] for n in single))
+    useless = set.intersection(*(_NO_EFFECT.get(n, set()) for n in single))
     style = sorted(STYLE_OVERRIDE_KEYS - useless - {"parts", "visual_tone"})
     return [*style, *POST_PLOT_KEYS, "parts"]
 
 
-def signature(figure: str) -> inspect.Signature:
-    """``(data, *, <data and layout>, <every part>, <whole figure>)``."""
-    params = {"data": inspect.Parameter("data", inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation="Any")}
-    known = {k: v for k, v in takes(figure).items() if k not in _INTERNAL and k not in OLD_ARGS}
+def signature(figure: str, first: list[inspect.Parameter]) -> inspect.Signature:
+    """``(<data>, *, <data and layout>, <every part>, <whole figure>)``; ``first`` are the arguments given by place."""
+    params = {p.name: p.replace(annotation="Any") for p in first}
+    by_place = {
+        p.name
+        for draw in _renderers(figure)
+        for p in inspect.signature(draw).parameters.values()
+        if p.kind is p.POSITIONAL_OR_KEYWORD
+    }
+    skip = {*_INTERNAL, *OLD_ARGS, *by_place}
+    known = {k: v for k, v in takes(figure).items() if k not in skip}
     for name, default in known.items():
-        params[name] = inspect.Parameter(name, _KEYWORD, default=default, annotation="Any")
+        params.setdefault(name, inspect.Parameter(name, _KEYWORD, default=default, annotation="Any"))
     for name, (part, prop) in flat_names(figure).items():
         kind = PROPS[prop][0] if prop else "bool | str" if part == "legend" else "bool"
         note = f"{kind} | list[{kind}] | None" if prop and part in LISTED else f"{kind} | None"
@@ -94,19 +146,19 @@ def parts_doc(figure: str) -> str:
     return "\n".join(lines)
 
 
-def describe(draw: Any, figure: str) -> None:
-    """Give a public plotting function its full signature and help text."""
-    module, names, _ = _FIGURES[figure]
+def describe(draw: Any, figure: str, plot: Any) -> None:
+    """Give a public plotting function its full signature and help text; ``plot`` is what it passes its data to."""
+    first = []
+    for p in inspect.signature(plot).parameters.values():
+        if p.kind is not p.POSITIONAL_OR_KEYWORD or p.name == "kind":
+            break
+        first.append(p)
     if figure == "waveform_topomap":
         from .erp import _waveform_topomap as source
     else:
-        source = getattr(import_module(f"brainplot._render.{module}"), names[0])
+        source = _renderers(figure)[0]
     doc = inspect.getdoc(source) or ""
     doc = doc.split("\nExamples\n")[0].split("\nReturns\n")[0].rstrip()
-    draw.__signature__ = signature(figure)
+    draw.__signature__ = signature(figure, first)
     draw.__annotations__ = {"return": Display}
     draw.__doc__ = f"{doc}\n\n{parts_doc(figure)}\n"
-
-
-def is_described(figure: str) -> bool:
-    return figure in _FIGURES

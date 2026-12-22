@@ -224,13 +224,18 @@ def figure_getattr(module_name: str) -> Callable[[str], Any]:
     sys.modules[module_name].__dir__ = lambda: sorted({*vars(sys.modules[module_name]), *FIGURES[domain]})
 
     def __getattr__(name: str) -> Any:
-        module = sys.modules[module_name]
+        module, own = sys.modules[module_name], None
         if name in OLD_FUNCTIONS.get(domain, {}):
             new, target = OLD_FUNCTIONS[domain][name]
 
             def draw(*args: Any, **kwargs: Any) -> Any:
                 warn_renamed(f"bp.{domain}.{name}()", new)
                 return getattr(module, target)(*args, **kwargs)
+
+        elif own := vars(module).get(f"_draw_{name}"):  # takes more than the data by place
+
+            def draw(*args: Any, **kwargs: Any) -> Any:
+                return own(*args, **kwargs)
 
         elif name in getattr(module, f"_{domain.upper()}_KINDS") or name in OLD_KINDS[domain]:
 
@@ -242,10 +247,10 @@ def figure_getattr(module_name: str) -> Callable[[str], Any]:
         draw.__name__ = draw.__qualname__ = name
         draw.__doc__ = f"Same as ``bp.{domain}.plot(..., kind={name!r})``."
         if name in FIGURES[domain]:
-            from ._signature import describe, is_described
+            from ._signature import describe, entry
 
-            if is_described(name):
-                describe(draw, name)
+            if figure := entry(domain, name):
+                describe(draw, figure, own or module.plot)
         return draw
 
     return __getattr__

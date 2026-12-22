@@ -10,6 +10,7 @@ import numpy as np
 
 from .._house import ERP_CMAP
 from .._tokens import MAGNITUDE_CMAP
+from .._parts import call_figure, tag
 from ._axes import apply_style, house_font, legend_above, new_ax, time_axis, zero_lines
 
 __all__ = ["plot_timecourse", "plot_null", "plot_network", "plot_aperiodic", "fit_aperiodic"]
@@ -65,7 +66,7 @@ def plot_timecourse(
     legacy = active.name == "legacy"
     palette = list(colors) if colors is not None else list(active.colors)
     col = {n: palette[i % len(palette)] for i, n in enumerate(series)}
-    for name, values in series.items():
+    for i, (name, values) in enumerate(series.items()):
         v = np.asarray(values, dtype=float)
         if v.ndim not in (1, 2) or v.shape[-1] != t.size:
             raise ValueError(f"series {name!r} must have {t.size} values along its last axis; got shape {v.shape}.")
@@ -74,8 +75,8 @@ def plot_timecourse(
             if len(v) < 2:
                 raise ValueError("A band needs at least two subjects.")
             h = _band(v, band)
-            ax.fill_between(t, y - h, y + h, color=col[name], alpha=0.18, lw=0, zorder=2)
-        ax.plot(t, y, color=col[name], lw=active.linewidth, label=name or "_curve", zorder=3)
+            tag("band", ax.fill_between(t, y - h, y + h, color=col[name], alpha=0.18, lw=0, zorder=2), item=i)
+        tag("line", *ax.plot(t, y, color=col[name], lw=active.linewidth, label=name or "_curve", zorder=3), item=i)
     if time_unit is not None:
         time_axis(ax, t, time_unit, mode="waveform", legacy=legacy, style=active)
         if t[0] < 0 < t[-1]:
@@ -87,12 +88,14 @@ def plot_timecourse(
         zero_lines(ax, active, h=baseline)
         if above:  # nothing below the reference (GFP): the axis starts on it
             ax.set_ylim(bottom=baseline)
+    if call_figure() == "difference" and active.polarity == "negative_up":
+        ax.invert_yaxis()
     drawn = [n for n in masks if np.asarray(masks[n], bool).any()]
     if drawn:  # room for one bar per series below the curves
         lo, hi = ax.get_ylim()
         ax.set_ylim(lo - 0.07 * len(drawn) * (hi - lo), hi)
         for i, n in enumerate(drawn):
-            draw_significance_mask_bar(
+            bars = draw_significance_mask_bar(
                 ax,
                 t,
                 np.asarray(masks[n], bool),
@@ -100,6 +103,7 @@ def plot_timecourse(
                 lw=1.8,
                 y_frac=0.025 + 0.045 * i,
             )
+            tag("significance", *bars, item=i)
     ax.set_ylabel(ylabel, fontproperties=house_font(active.font_size, legacy=legacy))
     if legend and len(series) > 1:
         legend_above(ax, active)
@@ -129,10 +133,11 @@ def plot_null(
     for b, left in zip(bars, edges):
         if left >= cut:
             b.set_facecolor(active.muted)
-    ax.axvline(cut, color=active.muted, lw=0.8, ls=(0, (4, 3)))
+    tag("bar", *bars)
+    tag("reference", ax.axvline(cut, color=active.muted, lw=0.8, ls=(0, (4, 3))))
     top = float(n.max())
     ax.set_ylim(0, top * 1.28)
-    ax.annotate(
+    limit = ax.annotate(
         f"{100 * (1 - alpha):g}%",
         (cut, top * 1.0),
         xytext=(3, 0),
@@ -142,13 +147,16 @@ def plot_null(
         color=active.muted,
         fontproperties=house_font(active.tick_size, legacy=legacy),
     )
-    for o in np.sort(obs)[::-1]:
+    tag("stat_text", limit)
+    for i, o in enumerate(np.sort(obs)[::-1]):
         p = float((x >= o - 1e-9).mean())
         p = max(p, 1 / x.size)
         txt = f"observed, p = {p:.3f}" if p >= 0.001 else "observed, p < .001"
-        ax.plot([o, o], [0, top * 0.72], color=active.ink, lw=1.6, solid_capstyle="butt", zorder=4)
+        tag(
+            "mark", *ax.plot([o, o], [0, top * 0.72], color=active.ink, lw=1.6, solid_capstyle="butt", zorder=4), item=i
+        )
         right = o > 0.6 * max(x.max(), obs.max())
-        ax.annotate(
+        text = ax.annotate(
             txt.replace("0.", "."),
             (o, top * 0.72),
             xytext=(0, 3),
@@ -158,6 +166,7 @@ def plot_null(
             color=active.ink,
             fontproperties=house_font(active.tick_size, legacy=legacy),
         )
+        tag("stat_text", text)
     ax.set_xlim(0, max(x.max(), obs.max()) * 1.05)
     ax.set_xlabel(xlabel, fontproperties=house_font(active.font_size, legacy=legacy))
     ax.set_ylabel("Permutations", fontproperties=house_font(active.font_size, legacy=legacy))
@@ -207,7 +216,9 @@ def plot_network(
         order = order[-int(n_edges) :] if n_edges > 0 else order[:0]
     ax = new_ax(ax, mode="topomap", style=style)
     active = apply_style(ax, style)
+    before = len(ax.lines), len(ax.patches)
     _draw_head_outline(ax, active)
+    tag("head", *ax.lines[before[0] :], *ax.patches[before[1] :])
     signed = bool((w[order] < 0).any()) if len(order) else False
     if vlim is None:
         peak = float(np.abs(w[order]).max()) if len(order) else 1.0
@@ -223,14 +234,15 @@ def plot_network(
         zorder=2,
         capstyle="round",
     )
-    ax.add_collection(lines, autolim=False)
+    tag("edge", ax.add_collection(lines, autolim=False))
     strength = np.zeros(len(m))
     np.add.at(strength, i[order], np.abs(w[order]))
     np.add.at(strength, j[order], np.abs(w[order]))
     on = strength > 0
-    ax.scatter(*pos[~on].T, s=2.0, color="#B9BDC4", lw=0, zorder=3)
+    tag("sensor", ax.scatter(*pos[~on].T, s=2.0, color="#B9BDC4", lw=0, zorder=3))
     if on.any():
-        ax.scatter(*pos[on].T, s=4 + 26 * strength[on] / strength.max(), color=active.ink, ec="white", lw=0.4, zorder=4)
+        size = 4 + 26 * strength[on] / strength.max()
+        tag("node", ax.scatter(*pos[on].T, s=size, color=active.ink, ec="white", lw=0.4, zorder=4))
     ax._brainplot_conn_mappable = ScalarMappable(norm=norm, cmap=cm)
     return ax
 
@@ -288,9 +300,9 @@ def plot_aperiodic(
         off, exp = fits[name] if fits is not None else fit_aperiodic(f[m], y[m])
         line = 10 ** (off - exp * np.log10(f[m]))
         c = active.colors[k % len(active.colors)]
-        ax.fill_between(f[m], line, np.maximum(y[m], line), color=c, alpha=0.15, lw=0, zorder=1)
-        ax.plot(f[m], y[m], color=c, lw=active.linewidth, label=name or "_spectrum", zorder=3)
-        ax.plot(f[m], line, color=c, lw=0.9, ls=(0, (4, 2.5)), label="_fit", zorder=2)
+        tag("band", ax.fill_between(f[m], line, np.maximum(y[m], line), color=c, alpha=0.15, lw=0, zorder=1), item=k)
+        tag("line", *ax.plot(f[m], y[m], color=c, lw=active.linewidth, label=name or "_spectrum", zorder=3), item=k)
+        tag("fit", *ax.plot(f[m], line, color=c, lw=0.9, ls=(0, (4, 2.5)), label="_fit", zorder=2), item=k)
         out[name] = {"offset": off, "exponent": exp}
     ax.set_xscale("log")
     ax.set_yscale("log")
@@ -302,6 +314,6 @@ def plot_aperiodic(
     ax.set_xlabel("Frequency (Hz)", fontproperties=house_font(active.font_size, legacy=legacy))
     ax.set_ylabel(f"Power ({unit})", fontproperties=house_font(active.font_size, legacy=legacy))
     if len(series) > 1:
-        ax.legend(frameon=False, prop=house_font(active.legend_size, legacy=legacy), handlelength=1.4)
+        legend_above(ax, active)
     ax._brainplot_stats = out
     return ax

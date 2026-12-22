@@ -18,6 +18,7 @@ from typing import Any
 
 from ._display import Display
 from ._namespace import FIGURES, figure_getattr, validate_kind
+from ._parts import size_in
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
@@ -135,9 +136,11 @@ def plot(
 
         kwargs.pop("compose", None)  # accepted so every panel is called alike
         post_opts = collect_post_plot_options(kwargs)
-        with scoped_style(extract_style_overrides(kwargs)) as active:
+        with scoped_style(extract_style_overrides(kwargs, figure="butterfly")) as active:
             prepare_axes_and_cax(kwargs, with_cax=False)
             ax_bf = plot_butterfly(data, **kwargs)
+            if active.polarity == "negative_up":
+                ax_bf.invert_yaxis()
             disp = Display(root_figure(ax_bf), ax_bf, kind="microstate")
             return apply_post_plot_options(disp, post_opts, active=active)
 
@@ -164,9 +167,14 @@ def plot(
             return apply_post_plot_options(disp, post_opts, active=active)
 
     post_opts = collect_post_plot_options(kwargs)
-    figure = "waveform" if kind == "waveform" and by is None else None
+    figure = kind if kind in ("waveform", "erpimage") and by is None else None
+    if kwargs.get("colorbar") is False:
+        kwargs["show_colorbar"] = False  # the layout leaves no room for it
     style_ov = extract_style_overrides(
-        kwargs, keep=frozenset({"polarity", "cmap"}), figure=figure, takes=takes(figure) if figure else ()
+        kwargs,
+        keep=frozenset({"polarity", "cmap"}),
+        figure=figure,
+        takes=takes(figure) if figure == "waveform" else (),
     )
 
     with scoped_style(style_ov) as active:
@@ -184,9 +192,11 @@ def plot(
             erp_split = str(kwargs.pop("erp_split", "all")).strip().lower()
             if erp_split not in ("all", "extremes"):
                 raise ValueError(f"erp_split must be 'all' or 'extremes'; got {erp_split!r}.")
-            colorbar = bool(kwargs.pop("colorbar", True))
+            colorbar = bool(kwargs.pop("colorbar", True)) and kwargs.pop("show_colorbar", True)
             show_ci = bool(kwargs.pop("show_ci", True))
             pol_override = kwargs.pop("polarity", None)
+            if pol_override is not None and kind == "erpimage":
+                raise ValueError("polarity cannot change an erpimage figure; leave it out.")
             if pol_override is not None and pol_override not in ("positive_up", "negative_up"):
                 raise ValueError(f"polarity must be 'positive_up' or 'negative_up'; got {pol_override!r}.")
             use_polarity = pol_override or active.polarity
@@ -219,7 +229,7 @@ def plot(
 
                 w_mm = LAYOUT_TOKENS.single_panel_fig_w_mm
                 h_mm = 84.0 if bottom_erp else 58.0
-                fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=300, facecolor=active.facecolor)
+                fig = Figure(figsize=size_in((w_mm * MM, h_mm * MM)), dpi=300, facecolor=active.facecolor)
                 FigureCanvasAgg(fig)
                 container = fig
                 rfig = fig

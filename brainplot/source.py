@@ -15,6 +15,7 @@ from typing import Any
 
 from ._display import Display
 from ._namespace import figure_getattr, validate_kind
+from ._parts import AS_DRAWN
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
@@ -75,7 +76,7 @@ def plot(
 
     kwargs.pop("compose", None)  # accepted so every panel is called alike
     post_opts = collect_post_plot_options(kwargs)
-    style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}))
+    style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}), figure=kind if kind in AS_DRAWN else None)
 
     with scoped_style(style_ov) as active:
         if kind in ("ortho", "glassbrain"):

@@ -17,6 +17,7 @@ from typing import Any
 
 from ._display import Display
 from ._namespace import figure_getattr, validate_kind
+from ._parts import size_in
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
@@ -35,8 +36,6 @@ from .compute import (
 
 __all__ = [
     "plot",
-    "gfp",
-    "templates",
     "templates_butterfly_ribbon",
     "templates_gfp",
     "templates_ribbon",
@@ -115,8 +114,12 @@ def plot(
 
         return stats.plot(data, kind="timecourse", **{"ylabel": "Map dissimilarity", "baseline": None, **kwargs})
 
+    if kind == "transitions" and "cmap" in kwargs:
+        kwargs.setdefault("image_cmap", kwargs.pop("cmap"))
     post_opts = collect_post_plot_options(kwargs)
-    style_ov = extract_style_overrides(kwargs)
+    single = kind != "templates_butterfly_ribbon"
+    figure = "microstate.gfp" if kind == "gfp" else kind if single else None
+    style_ov = extract_style_overrides(kwargs, figure=figure)
 
     with scoped_style(style_ov) as active:
         if kind not in ("templates", "templates_butterfly_ribbon"):
@@ -229,19 +232,19 @@ def plot(
             return apply_post_plot_options(disp, post_opts, active=active)
 
         if kind == "templates":
-            disp = templates(data, compose=compose, **kwargs)
+            disp = _templates(data, compose=compose, **kwargs)
             return apply_post_plot_options(disp, post_opts, active=active)
 
         disp = templates_butterfly_ribbon(data, **kwargs)
         return apply_post_plot_options(disp, post_opts, active=active)
 
 
-def gfp(data: Any, **kwargs: Any) -> Display:
-    """Convenience wrapper for ``bp.microstate.plot(data, kind='gfp', ...)``."""
-    return plot(data, kind="gfp", **kwargs)
+def _draw_templates(centers: Any, info: Any = None, **kwargs: Any) -> Display:
+    """Plot a row of microstate template maps; see ``bp.microstate.plot(..., kind="templates")``."""
+    return plot(centers, kind="templates", info=info, **kwargs)
 
 
-def templates(
+def _templates(
     centers: Any,
     info: Any = None,
     *,
@@ -353,9 +356,8 @@ def templates(
         w_mm = snap_width_mm(k * topo_s + max(0, k - 1) * gap_mm + 2 * side_mm)
         h_mm = 38.0 if has_sub else 34.0
         if figsize is None:
-            figsize = (w_mm * MM, h_mm * MM)
-        else:
-            w_mm, h_mm = figsize[0] / MM, figsize[1] / MM
+            figsize = size_in((w_mm * MM, h_mm * MM))
+        w_mm, h_mm = figsize[0] / MM, figsize[1] / MM
         fig = Figure(figsize=figsize, dpi=300, facecolor=active.facecolor)
         FigureCanvasAgg(fig)
         top_mm = 6.5
@@ -383,6 +385,7 @@ def templates(
             sub_pt=active.tick_size,
             frame_lw=frame_lw,
             legacy=is_legacy,
+            item=i,
         )
     nat_size = None
     if compose:

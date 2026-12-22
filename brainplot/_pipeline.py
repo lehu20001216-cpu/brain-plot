@@ -16,7 +16,8 @@ from contextlib import contextmanager
 from typing import Any
 
 from ._display import Display, _resolve_root_figure
-from ._parts import call_scope, check_call, notes, take_flat
+from ._parts import call_figure, call_scope, check_call, notes, take_flat
+from ._restyle import restyle
 from ._style import (
     Style,
     _build_context_rc,
@@ -84,9 +85,11 @@ def extract_style_overrides(
     keep: frozenset[str] = frozenset(),
     figure: str | None = None,
     takes: Iterable[str] = (),
+    variant: str | None = None,
 ) -> dict[str, Any]:
     """Pop recognized style-override keys from *kwargs* (except those in *keep*).
 
+    *variant* names the entry of the parts table when one figure has several.
     With *figure*, its flat part arguments (``line_width=2``) are read as well, and whatever is neither one of them nor
     in *takes* is refused.
     """
@@ -95,6 +98,7 @@ def extract_style_overrides(
         overrides["parts"] = take_flat(
             kwargs, figure, {*takes, *STYLE_OVERRIDE_KEYS, "subfig", "cax", "compose"} if takes else ()
         )
+        overrides["figure"] = variant or figure
     for key in STYLE_OVERRIDE_KEYS:
         if key in keep:
             continue
@@ -115,7 +119,7 @@ def scoped_style(style_overrides: dict[str, Any] | None = None):
     import matplotlib as mpl
 
     overrides = {k: v for k, v in (style_overrides or {}).items() if v is not None}
-    call = {k: overrides.pop(k, None) for k in ("parts", "size_mm")}
+    call = {k: overrides.pop(k, None) for k in ("parts", "size_mm", "figure")}
     with call_scope(call.pop("parts"), overrides, **call):
         if overrides:
             with theme(**overrides) as active:
@@ -167,6 +171,7 @@ def apply_post_plot_options(
     stamp_figure_style_metadata(disp.fig, st)
     if st.mode != "house" and "mode" not in disp.meta:
         disp.meta["mode"] = st.mode
+    restyle(call_figure(), st)
     check_call()  # before anything is saved
     if disp.caption() is None and notes():
         disp.caption(" ".join(notes()))

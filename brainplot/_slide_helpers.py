@@ -11,6 +11,7 @@ import re
 
 import numpy as np
 
+from ._parts import tag
 from ._tokens import HOUSE_COLORS
 
 TOPO = dict(contours=8, extrapolate="head", image_interp="cubic")  # recorded in every caption; sphere: common_sphere()
@@ -437,6 +438,7 @@ def topomap(
     cmap="brainplot_diverging",
     label_pt=None,
     sub_pt=None,
+    item=0,
     frame_lw=0.9,
     legacy=False,
     **kwargs,
@@ -551,6 +553,8 @@ def topomap(
     if not legacy:
         _style_topomap_contours(cn)
         _style_head_outline(ax)
+    tag("image", im)
+    tag("contour", cn)
     x0, x1, y0, y1 = *ax.get_xlim(), *ax.get_ylim()
     ax.set_xlim(x0 - 0.08 * (x1 - x0), x1 + 0.08 * (x1 - x0))
     ax.set_ylim(y0 - 0.08 * (y1 - y0), y1 + 0.08 * (y1 - y0))
@@ -561,7 +565,7 @@ def topomap(
     use_label_pt = tok.typography.title_size if label_pt is None else label_pt
     use_sub_pt = tok.typography.tick_size if sub_pt is None else sub_pt
     if legacy:  # the house style names each template by its coloured label alone
-        ax.add_patch(
+        frame = ax.add_patch(
             FancyBboxPatch(
                 (0, 0),
                 1,
@@ -574,8 +578,9 @@ def topomap(
                 clip_on=False,
             )
         )
+        tag("divider", frame)
     if label:
-        ax.text(
+        name = ax.text(
             0.5,
             1.04,
             label,
@@ -586,6 +591,7 @@ def topomap(
             fontweight="bold",
             color=colour,
         )
+        tag("name", name, item=item)
     if sub:
         ax.text(
             0.5,

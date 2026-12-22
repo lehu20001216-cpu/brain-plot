@@ -55,6 +55,7 @@ def plot(
 
 def topomap(
     data: Any,
+    second: Any = ...,
     *,
     info: Any = ...,
     time: Any = ...,

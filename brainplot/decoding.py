@@ -113,7 +113,6 @@ def plot(
     from .compute import compute_paired_or_onesample_stats
 
     post_opts = collect_post_plot_options(kwargs)
-    style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}))
     stat_test = kwargs.pop("stat_test", None)
     auto_sem = bool(kwargs.pop("auto_sem", False))
     alpha = float(kwargs.pop("alpha", 0.05))
@@ -126,6 +125,8 @@ def plot(
         kind == "auto" and (is_subj_gen or (arr.ndim == 2 and arr.shape == (t_arr.size, t_arr.size)))
     )
 
+    figure = "generalization" if is_gen else "decoding"
+    style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}), figure=figure)
     with scoped_style(style_ov) as active:
         if is_gen:
             from ._render._axes import style_colorbar

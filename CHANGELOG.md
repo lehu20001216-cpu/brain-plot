@@ -15,13 +15,14 @@
   and CI unless `ci=False`; `annotate_stats=True` now matches people by the subject column instead of by row.
 - Condition maps of `bp.erp.waveform_topomap` never leave an empty cell: 1, 2 (one above the other) or 4 stand beside the waveform, any other
   number below it in full rows with the same left and right edge (`map_placement="below"`). Heads keep their size.
-- Every visible part of `waveform`, `topomap` and the point figures can be styled or left out with
+- Every visible part of every single figure (all but `cortex`, `ortho`, `glassbrain` and the maps of `stats` and `ica`) can be styled or left out with
   flat arguments named `part_setting`, such as `band_alpha=0.4` or `line_width=[2, 1]`, and `legend=False`;
   a name without effect raises and suggests the nearest right one. `parts={"band": {"alpha": 0.4}}` says the same and is
   for one panel of a combined figure or a whole paper. One word means one thing (`width`, `size`, `name`); older names
   such as `label_size` keep working. `help()` and the editor list every argument.
   Order: library default, `bp.theme(parts=...)`, style arguments, flat arguments, `parts=`. In a combined figure name the panel
-  (`parts={"topomap.2": {...}}`). `d.parts["band"]` gives the drawn objects. Other figures follow.
+  (`parts={"topomap.2": {...}}`). `d.parts["band"]` gives the drawn objects.
+- `polarity="negative_up"` now also turns `difference` and `butterfly`; a paper style had left those positive up.
 - `size_mm=` sets the canvas in millimetres and `font_size=` the text size of any figure.
 - `Style.save(path)` and `bp.Style.load(path)` keep a look in a versioned JSON file with every value written out.
 - Automatic captions say what the error band is, how many subjects, and the range of the colour scale.

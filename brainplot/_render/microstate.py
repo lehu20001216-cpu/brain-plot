@@ -15,6 +15,7 @@ from .._house import (
     MICROSTATE_TRACE,
     resolve_butterfly_colors,
 )
+from .._parts import tag
 from ._axes import apply_style, check_time_unit, house_font, new_ax, time_axis, zero_lines
 from .waveform import _array_channels, _pick_instance
 from .._slide_helpers import STATE_COLOURS as STATE_COLOURS
@@ -55,10 +56,12 @@ def draw_butterfly(ax, x, amplitude, *, use_collection=None, **kwargs):
         segs[:, :, 0] = x_arr
         segs[:, :, 1] = arr
         lc = LineCollection(segs, **lc_kw)
-        ax.add_collection(lc, autolim=True)
+        tag("line", ax.add_collection(lc, autolim=True))
         ax.autoscale_view()
         return lc
-    return ax.plot(x_arr, arr.T, **kwargs)
+    lines = ax.plot(x_arr, arr.T, **kwargs)
+    tag("line", *lines)
+    return lines
 
 
 def default_state_order(labels):
@@ -195,7 +198,7 @@ def plot_butterfly(
         )
         if show_gfp:
             gfp = amplitude.std(axis=0)
-            draw_gfp(
+            trace = draw_gfp(
                 ax,
                 t,
                 gfp,
@@ -203,7 +206,8 @@ def plot_butterfly(
                 lw=BUTTERFLY_GFP["lw"] if house else active.linewidth,
                 zorder=BUTTERFLY_GFP["zorder"],
             )
-            ax.annotate(
+            tag("gfp", *trace)
+            name = ax.annotate(
                 "GFP",
                 (t[-1], gfp[-1]),
                 xytext=(3, 0),
@@ -215,6 +219,7 @@ def plot_butterfly(
                 color=gfp_col,
                 annotation_clip=False,
             )
+            tag("name", name)
         lo, hi = min(0.0, float(amplitude.min())), max(0.0, float(amplitude.max()))
         if hi > lo:
             ax.set_ylim(lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo))
@@ -358,7 +363,7 @@ def plot_gfp(
                 zorder=1.5 if show_butterfly else 2,
                 label=str(state),
             )
-        fill_state(ax, t, gfp, labels == state, **fill_kw)
+        tag("state", fill_state(ax, t, gfp, labels == state, **fill_kw), item=i)
     if show_butterfly and amplitude.ndim == 2:
         draw_butterfly(
             ax,
@@ -369,7 +374,7 @@ def plot_gfp(
             lw=butterfly_lw,
             zorder=2,
         )
-    draw_gfp(
+    trace = draw_gfp(
         ax,
         t,
         gfp,
@@ -377,11 +382,12 @@ def plot_gfp(
         lw=gfp_kw["lw"] if house else active.linewidth,
         zorder=3 if show_butterfly else gfp_kw["zorder"],
     )
+    tag("gfp" if show_butterfly else "line", *trace)
     if show_dividers and labels is not None and len(t) > 1:
         dt = float(t[1] - t[0])
         change_idx = np.flatnonzero(labels[1:] != labels[:-1]) + 1
         for ci in change_idx:
-            ax.axvline(float(t[ci] - 0.5 * dt), color="#5A626D", lw=0.45, ls=":", zorder=1)
+            tag("divider", ax.axvline(float(t[ci] - 0.5 * dt), color="#5A626D", lw=0.45, ls=":", zorder=1))
     if ylim is not None:
         ax.set_ylim(float(ylim[0]), float(ylim[1]))
     elif show_butterfly and amplitude.ndim == 2:
@@ -410,4 +416,4 @@ def fill_state(ax, t, gfp, mask, **kwargs):
     """Duplicate shared edges so even singleton states retain their time cell."""
     edges = np.r_[t[0], (t[:-1] + t[1:]) / 2, t[-1]]
     xx = np.column_stack((edges[:-1], t, edges[1:])).ravel()
-    ax.fill_between(xx, 0, np.interp(xx, t, gfp), where=np.repeat(mask, 3), **kwargs)
+    return ax.fill_between(xx, 0, np.interp(xx, t, gfp), where=np.repeat(mask, 3), **kwargs)

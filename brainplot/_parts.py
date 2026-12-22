@@ -18,6 +18,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from difflib import get_close_matches
 from numbers import Real
+import re
 from typing import Any
 
 
@@ -101,8 +102,77 @@ LOOKS: dict[str, dict[str, dict[str, Any]]] = {
     },
 }
 LOOKS["interaction"] = {"line": {**_CURVE, "width": "@linewidth*1.125"}, **LOOKS["points by hue"]}
-LISTED = {"line", "band", "window", "point", "estimate", "errorbar"}  # drawn once per condition or window
-_TEXT_PARTS = {"name", "window_name", "legend", "colorbar"}  # their size is a font size
+# Figures drawn with their own defaults; ``_restyle`` sets what was asked for on the finished parts
+_FILL = dict.fromkeys(("color", "alpha", "edge_color", "edge_width"))
+_STROKE = dict.fromkeys(("color", "width", "style", "alpha"))
+_DOT = dict.fromkeys(("color", "alpha", "size", "marker", "edge_color", "edge_width"))
+_BARS = dict.fromkeys(("color", "width", "cap_size", "cap_width"))
+_TEXT_LOOK = dict.fromkeys(("color", "size", "weight"))
+_AREA = dict.fromkeys(("color", "alpha"))
+_RULE = dict.fromkeys(("color", "width", "alpha"))
+_IMAGE = dict.fromkeys(("cmap", "alpha"))
+_SCALE = dict.fromkeys(("size", "length", "label"))
+_LEGEND = dict.fromkeys(("loc", "ncol", "size", "color"))
+_CURVES = {"line": _STROKE, "band": _AREA, "event_line": _STROKE, "zero_line": _STROKE}
+_CURVES |= {"significance": _RULE, "legend": _LEGEND}
+AS_DRAWN: dict[str, dict[str, dict[str, Any]]] = {
+    "difference": _CURVES,
+    "gfp": _CURVES,
+    "timecourse": _CURVES,
+    "tanova": _CURVES,
+    "quantiles": {k: v for k, v in _CURVES.items() if k != "event_line"},
+    "butterfly": {"line": _STROKE, "gfp": _STROKE, "name": _TEXT_LOOK, "event_line": _STROKE},
+    "microstate.gfp": {"line": _STROKE, "state": _AREA, "divider": _STROKE, "event_line": _STROKE, "legend": _LEGEND},
+    "erpimage": {"image": _IMAGE, "overlay": _STROKE, "event_line": _STROKE, "colorbar": _SCALE},
+    "tfr": {"image": _IMAGE, "significance": _RULE, "event_line": _STROKE, "colorbar": _SCALE},
+    "psd": {
+        "line": _STROKE,
+        "band": _AREA,
+        "fit": _STROKE,
+        "window": _RULE,
+        "window_name": _TEXT_LOOK,
+        "legend": _LEGEND,
+    },
+    "raincloud": {"density": _FILL, "point": _DOT, "box": _RULE, "median": _DOT},
+    "box": {"box": _FILL, "whisker": _STROKE, "median": _STROKE, "point": _DOT},
+    "violin": {"density": _FILL, "box": _RULE, "median": _DOT},
+    "bar": {"bar": _FILL, "point": _DOT, "errorbar": _BARS},
+    "paired": {"link": _STROKE, "point": _DOT, "estimate": _DOT, "errorbar": _BARS, "stat_text": _TEXT_LOOK},
+    "histogram": {"bar": _FILL, "legend": _LEGEND},
+    "ecdf": {"line": _STROKE, "legend": _LEGEND},
+    "qq": {"point": _DOT, "fit": _STROKE},
+    "scatter": {"point": _DOT, "band": _AREA, "fit": _STROKE, "stat_text": _TEXT_LOOK, "legend": _LEGEND},
+    "forest": {"estimate": _DOT, "errorbar": _BARS, "zero_line": _STROKE},
+    "heatmap": {
+        "image": _IMAGE,
+        "value": _TEXT_LOOK,
+        "divider": _RULE,
+        "significance": _RULE,
+        "colorbar": _SCALE,
+    },
+    "sweep": {"line": _STROKE, "band": _AREA, "mark": _DOT, "reference": _STROKE, "legend": _LEGEND},
+    "null": {"bar": _FILL, "reference": _STROKE, "mark": _STROKE, "stat_text": _TEXT_LOOK},
+    "raster": {"image": _IMAGE, "significance": _RULE, "event_line": _STROKE, "colorbar": _SCALE},
+    "connectivity": {"image": _IMAGE, "colorbar": _SCALE},
+    "connectogram": {"edge": _RULE, "node": _DOT, "name": _TEXT_LOOK, "colorbar": _SCALE},
+    "network": {"edge": _RULE, "node": _DOT, "sensor": _DOT, "head": _RULE, "colorbar": _SCALE},
+    "decoding": {**{k: v for k, v in _CURVES.items() if k != "zero_line"}, "reference": _STROKE},
+    "generalization": {"image": _IMAGE, "reference": _STROKE, "event_line": _STROKE, "colorbar": _SCALE},
+    "confusion": {"image": _IMAGE, "value": _TEXT_LOOK, "colorbar": _SCALE},
+    "ribbon": {"state": _AREA, "name": _TEXT_LOOK, "divider": _RULE, "legend": _LEGEND},
+    "share": {"state": _AREA, "legend": _LEGEND},
+    "coverage": {"bar": _FILL},
+    "transitions": {"image": _IMAGE, "colorbar": _SCALE},
+    "envelope": {k: _CURVES[k] for k in ("line", "band", "event_line", "legend")},
+    "traces": {k: _CURVES[k] for k in ("line", "event_line", "legend")},
+    "slice": {"image": _IMAGE, "colorbar": _SCALE},
+    "templates": {"image": _IMAGE, "contour": _RULE, "head": _RULE, "name": _TEXT_LOOK},
+}
+LOOKS.update(AS_DRAWN)
+# Parts drawn once per condition, window or state
+LISTED = {"line", "band", "window", "point", "estimate", "errorbar", "bar", "box", "median", "whisker", "density"}
+LISTED |= {"state", "fit", "mark"}
+_TEXT_PARTS = {"name", "window_name", "legend", "colorbar", "value", "stat_text"}  # their size is a font size
 
 # What each setting is, for signatures and help()
 PROPS: dict[str, tuple[str, str]] = {
@@ -136,23 +206,32 @@ OLD_ARGS = {
 }
 
 # Style arguments that cannot show in a figure; giving one to that figure's own call is an error
-_NO_EFFECT = {
-    "waveform": {"cmap", "topomap_sensors"},
-    "topomap": {
-        "palette",
-        "linewidth",
-        "grid",
-        "spines",
-        "polarity",
-        "accessible",
-        "axes_facecolor",
-        "panel_label_case",
-    },
-    "points": {"linewidth", "cmap", "polarity", "topomap_sensors", "accessible", "panel_label_case"},
+_NEVER = {"panel_label_case", "topomap_sensors"}
+_PLAIN = _NEVER | {"polarity", "accessible"}
+_CURVE = _PLAIN | {"cmap"}
+_DOTS = _CURVE | {"linewidth"}
+_CELLS = _PLAIN | {"palette", "axes_facecolor", "linewidth"}
+_NO_EFFECT: dict[str, set[str]] = {
+    "waveform": _NEVER | {"cmap"},
+    "topomap": _CELLS - {"topomap_sensors"} | {"grid", "spines"},
+    "interaction": _CURVE,
+    "difference": _CURVE - {"polarity"},
+    "butterfly": _DOTS - {"polarity"},
+    "microstate.gfp": _DOTS - {"accessible"},
+    **dict.fromkeys(("gfp", "timecourse", "tanova", "quantiles", "psd", "decoding"), _CURVE),
+    **dict.fromkeys(("points", "points by hue", "raincloud", "box", "violin", "bar", "paired"), _DOTS),
+    **dict.fromkeys(("histogram", "ecdf", "qq", "scatter", "forest", "sweep", "envelope", "traces"), _DOTS),
+    **dict.fromkeys(("null", "share"), _DOTS | {"palette"}),
+    "coverage": _DOTS - {"accessible"} | {"palette"},
+    **dict.fromkeys(("erpimage", "tfr", "generalization"), _CELLS | {"grid"}),
+    **dict.fromkeys(("heatmap", "confusion"), _CELLS | {"spines"}),
+    **dict.fromkeys(("raster", "connectivity"), _CELLS),
+    "transitions": _CELLS,
+    "ribbon": _CELLS - {"accessible"} | {"cmap", "grid"},
+    "connectogram": _CELLS - {"palette"} | {"grid", "spines", "font_size"},
+    **dict.fromkeys(("network", "slice"), _CELLS | {"grid", "spines", "font_size"}),
+    "templates": _CELLS | {"tone", "visual_tone", "text_color", "grid", "spines"},
 }
-_NO_EFFECT["waveform"].add("panel_label_case")
-_NO_EFFECT["points by hue"] = _NO_EFFECT["points"]
-_NO_EFFECT["interaction"] = _NO_EFFECT["points"] - {"linewidth"}
 
 # Style arguments of a call and the Style fields they set: these beat the paper's parts, but not parts= of the call
 _TEXT = ("font_size", "tick_size", "legend_size", "title_size")
@@ -171,9 +250,11 @@ class _Call:
     style_args: frozenset[str]
     size_mm: tuple[float, float] | None = None
     parent: _Call | None = None
+    figure: str | None = None
     asked: set[str] = field(default_factory=set)  # keys of ``parts`` that reached a part about to be drawn
     offered: dict[str, None] = field(default_factory=dict)  # names a caller may use here
     counts: dict[str, int] = field(default_factory=dict)
+    drawn: list[tuple[str, int, Any]] = field(default_factory=list)  # part, which one of its kind, object
     notes: list[str] = field(default_factory=list)
 
 
@@ -288,7 +369,7 @@ def check_parts(parts: Any, *, figure: str | None = None, looks: Mapping[str, An
 
 
 @contextmanager
-def call_scope(parts=None, style_args: Iterable[str] = (), *, size_mm=None):
+def call_scope(parts=None, style_args: Iterable[str] = (), *, size_mm=None, figure=None):
     """One public plotting call: remembers its ``parts`` and refuses, at the end, whatever had no effect."""
     if parts is not None and not isinstance(parts, Mapping):
         raise TypeError(f"parts must be a dict such as {{'line': {{'width': 2}}, 'legend': False}}; got {parts!r}.")
@@ -297,11 +378,17 @@ def call_scope(parts=None, style_args: Iterable[str] = (), *, size_mm=None):
         _check_value("size_mm", "size", [w, h])
         if min(w, h) < 15:
             raise ValueError(f"size_mm is width and height in millimetres; {size_mm!r} is too small to draw in.")
-    call = _Call(dict(parts or {}), frozenset(style_args), size_mm, _call.get())
+    call = _Call(dict(parts or {}), frozenset(style_args), size_mm, _call.get(), figure)
     token = _call.set(call)
     try:
         yield call
         check_call()
+    except TypeError as exc:  # an unknown argument of the renderer: name the nearest right one
+        wrong = re.search(r"unexpected keyword argument '(\w+)'", str(exc))
+        if not (wrong and figure):
+            raise
+        hint = _nearest(wrong[1], flat_names(figure.split(" by ")[0]))
+        raise TypeError(f"{figure} does not take {wrong[1]!r}{hint}.") from exc
     finally:
         _call.reset(token)
 
@@ -373,10 +460,28 @@ def notes() -> list[str]:
     return [] if call is None else list(call.notes)
 
 
-def tag(part: str, *artists: Any) -> None:
-    """Remember which part these Matplotlib objects are, for ``Display.parts``."""
+def tag(part: str, *artists: Any, item: int = 0) -> Any:
+    """Remember which part these Matplotlib objects are; ``item``: of which condition or window. Returns the first."""
+    call = _call.get()
     for a in artists:
         a._brainplot_part = part
+        if call is not None:
+            call.drawn.append((part, item, a))
+    return artists[0] if artists else None
+
+
+def call_figure() -> str | None:
+    """The entry of the parts table the running call draws."""
+    call = _call.get()
+    return None if call is None else call.figure
+
+
+def drawn_parts() -> dict[str, list[tuple[int, Any]]]:
+    """What the running call has tagged: ``{part: [(item, object), ...]}``."""
+    call, out = _call.get(), {}
+    for part, item, artist in () if call is None else call.drawn:
+        out.setdefault(part, []).append((item, artist))
+    return out
 
 
 class part_looks:  # noqa: N801  (used like a function)
@@ -385,7 +490,7 @@ class part_looks:  # noqa: N801  (used like a function)
     def __init__(self, figure: str, active: Any) -> None:
         self.figure, self.active = figure, active
         table = active.looks if active.looks is not None else LOOKS
-        self.table = table[figure]
+        self.table = table.get(figure) or LOOKS[figure]  # a style saved before this figure had parts
         self.call = _call.get()
         self.asks: list[tuple[_Call, str, Any]] = []  # (call, key in its parts, value for one part) weakest first
         self.by_part: dict[str, list[tuple[_Call, str, Any]]] = {}
@@ -435,7 +540,7 @@ class part_looks:  # noqa: N801  (used like a function)
             if prop in source:
                 name, *times = source[prop]
                 out[prop] = getattr(active, name) * float(times[0]) if times else getattr(active, name)
-            elif prop == "size" and part in _TEXT_PARTS:
+            elif prop == "size" and part in _TEXT_PARTS and value is not None:
                 out[prop] = value * active.font_scale
         out.update(base or {})
         settled = dict(out)

@@ -42,34 +42,379 @@ def plot(
 
 def raincloud(
     data: Any,
-    **kwargs: Any,
+    *,
+    x: Any = ...,
+    y: Any = ...,
+    hue: Any = ...,
+    subject: Any = ...,
+    order: Any = ...,
+    hue_order: Any = ...,
+    show_points: Any = ...,
+    ci: Any = ...,
+    colors: Any = ...,
+    ax: Any = ...,
+    style: Any = ...,
+    density: bool | None = ...,
+    density_color: Any = ...,
+    density_alpha: float | list[float] | None = ...,
+    density_edge_color: Any = ...,
+    density_edge_width: float | list[float] | None = ...,
+    point: bool | None = ...,
+    point_color: Any = ...,
+    point_alpha: float | list[float] | None = ...,
+    point_size: float | list[float] | None = ...,
+    point_marker: str | list[str] | None = ...,
+    point_edge_color: Any = ...,
+    point_edge_width: float | list[float] | None = ...,
+    box: bool | None = ...,
+    box_color: Any = ...,
+    box_width: float | list[float] | None = ...,
+    box_alpha: float | list[float] | None = ...,
+    median: bool | None = ...,
+    median_color: Any = ...,
+    median_alpha: float | list[float] | None = ...,
+    median_size: float | list[float] | None = ...,
+    median_marker: str | list[str] | None = ...,
+    median_edge_color: Any = ...,
+    median_edge_width: float | list[float] | None = ...,
+    axes_facecolor: Any = ...,
+    facecolor: Any = ...,
+    font_size: Any = ...,
+    grid: Any = ...,
+    mode: Any = ...,
+    palette: Any = ...,
+    ppt_theme: Any = ...,
+    ppt_transparent: Any = ...,
+    size_mm: Any = ...,
+    spines: Any = ...,
+    text_color: Any = ...,
+    tone: Any = ...,
+    title: Any = ...,
+    xlabel: Any = ...,
+    ylabel: Any = ...,
+    xlim: Any = ...,
+    ylim: Any = ...,
+    caption: Any = ...,
+    save: Any = ...,
+    parts: Any = ...,
 ) -> Display:
     r"""
-    Same as ``bp.behavior.plot(..., kind='raincloud')``.
+    Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
+
+    Recommended publication-ready geometries (Okabe-Ito, 95% CI, no heavy fills):
+    - ``'paired_points'``: within-subject dots linked by thin gray lines + mean & 95% CI (``ci=False`` leaves these out).
+      Without a subject column, groups of equal size are joined row by row.
+    - ``'point_ci'``: individual jittered dots + mean & 95% CI; with ``hue``, one dodged point per level.
+    - ``'interaction'``: group (``hue``) × condition (``x``) means with 95% CI and optional raw dots.
+
+    Legacy / diagnostic geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
+    ``'violin'``, ``'scatter'``) remain available for backwards compatibility.
+
+    ``colors`` gives one color per condition, in order or by name.
+
+    Parts
+    -----
+    density : outline of a violin or raincloud
+        density_color, density_alpha, density_edge_color, density_edge_width
+    point : one dot per observation
+        point_color, point_alpha, point_size, point_marker, point_edge_color, point_edge_width
+    box : middle half of the values
+        box_color, box_width, box_alpha
+    median : median line or dot
+        median_color, median_alpha, median_size, median_marker, median_edge_color, median_edge_width
+
+    Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
+    condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
+    figure (``parts={'topomap.2': {...}}``) or for a whole paper (``bp.theme(parts=...)``).
+
+    Settings
+    --------
+    color : colour
+    alpha : opacity, 0 to 1
+    width : line width in points
+    size : diameter of a dot or size of the text, in points
+    marker : marker shape, such as 'o'
+    edge_color : colour of the outline
+    edge_width : width of the outline in points
     """
 
 def box(
     data: Any,
-    **kwargs: Any,
+    *,
+    x: Any = ...,
+    y: Any = ...,
+    hue: Any = ...,
+    subject: Any = ...,
+    order: Any = ...,
+    hue_order: Any = ...,
+    show_points: Any = ...,
+    ci: Any = ...,
+    colors: Any = ...,
+    ax: Any = ...,
+    style: Any = ...,
+    box: bool | None = ...,
+    box_color: Any = ...,
+    box_alpha: float | list[float] | None = ...,
+    box_edge_color: Any = ...,
+    box_edge_width: float | list[float] | None = ...,
+    whisker: bool | None = ...,
+    whisker_color: Any = ...,
+    whisker_width: float | list[float] | None = ...,
+    whisker_style: str | list[str] | None = ...,
+    whisker_alpha: float | list[float] | None = ...,
+    median: bool | None = ...,
+    median_color: Any = ...,
+    median_width: float | list[float] | None = ...,
+    median_style: str | list[str] | None = ...,
+    median_alpha: float | list[float] | None = ...,
+    point: bool | None = ...,
+    point_color: Any = ...,
+    point_alpha: float | list[float] | None = ...,
+    point_size: float | list[float] | None = ...,
+    point_marker: str | list[str] | None = ...,
+    point_edge_color: Any = ...,
+    point_edge_width: float | list[float] | None = ...,
+    axes_facecolor: Any = ...,
+    facecolor: Any = ...,
+    font_size: Any = ...,
+    grid: Any = ...,
+    mode: Any = ...,
+    palette: Any = ...,
+    ppt_theme: Any = ...,
+    ppt_transparent: Any = ...,
+    size_mm: Any = ...,
+    spines: Any = ...,
+    text_color: Any = ...,
+    tone: Any = ...,
+    title: Any = ...,
+    xlabel: Any = ...,
+    ylabel: Any = ...,
+    xlim: Any = ...,
+    ylim: Any = ...,
+    caption: Any = ...,
+    save: Any = ...,
+    parts: Any = ...,
 ) -> Display:
     r"""
-    Same as ``bp.behavior.plot(..., kind='box')``.
+    Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
+
+    Recommended publication-ready geometries (Okabe-Ito, 95% CI, no heavy fills):
+    - ``'paired_points'``: within-subject dots linked by thin gray lines + mean & 95% CI (``ci=False`` leaves these out).
+      Without a subject column, groups of equal size are joined row by row.
+    - ``'point_ci'``: individual jittered dots + mean & 95% CI; with ``hue``, one dodged point per level.
+    - ``'interaction'``: group (``hue``) × condition (``x``) means with 95% CI and optional raw dots.
+
+    Legacy / diagnostic geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
+    ``'violin'``, ``'scatter'``) remain available for backwards compatibility.
+
+    ``colors`` gives one color per condition, in order or by name.
+
+    Parts
+    -----
+    box : middle half of the values
+        box_color, box_alpha, box_edge_color, box_edge_width
+    whisker : whiskers of a box plot
+        whisker_color, whisker_width, whisker_style, whisker_alpha
+    median : median line or dot
+        median_color, median_width, median_style, median_alpha
+    point : one dot per observation
+        point_color, point_alpha, point_size, point_marker, point_edge_color, point_edge_width
+
+    Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
+    condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
+    figure (``parts={'topomap.2': {...}}``) or for a whole paper (``bp.theme(parts=...)``).
+
+    Settings
+    --------
+    color : colour
+    alpha : opacity, 0 to 1
+    width : line width in points
+    style : line style, such as '--'
+    size : diameter of a dot or size of the text, in points
+    marker : marker shape, such as 'o'
+    edge_color : colour of the outline
+    edge_width : width of the outline in points
     """
 
 def violin(
     data: Any,
-    **kwargs: Any,
+    *,
+    x: Any = ...,
+    y: Any = ...,
+    hue: Any = ...,
+    subject: Any = ...,
+    order: Any = ...,
+    hue_order: Any = ...,
+    show_points: Any = ...,
+    ci: Any = ...,
+    colors: Any = ...,
+    ax: Any = ...,
+    style: Any = ...,
+    density: bool | None = ...,
+    density_color: Any = ...,
+    density_alpha: float | list[float] | None = ...,
+    density_edge_color: Any = ...,
+    density_edge_width: float | list[float] | None = ...,
+    box: bool | None = ...,
+    box_color: Any = ...,
+    box_width: float | list[float] | None = ...,
+    box_alpha: float | list[float] | None = ...,
+    median: bool | None = ...,
+    median_color: Any = ...,
+    median_alpha: float | list[float] | None = ...,
+    median_size: float | list[float] | None = ...,
+    median_marker: str | list[str] | None = ...,
+    median_edge_color: Any = ...,
+    median_edge_width: float | list[float] | None = ...,
+    axes_facecolor: Any = ...,
+    facecolor: Any = ...,
+    font_size: Any = ...,
+    grid: Any = ...,
+    mode: Any = ...,
+    palette: Any = ...,
+    ppt_theme: Any = ...,
+    ppt_transparent: Any = ...,
+    size_mm: Any = ...,
+    spines: Any = ...,
+    text_color: Any = ...,
+    tone: Any = ...,
+    title: Any = ...,
+    xlabel: Any = ...,
+    ylabel: Any = ...,
+    xlim: Any = ...,
+    ylim: Any = ...,
+    caption: Any = ...,
+    save: Any = ...,
+    parts: Any = ...,
 ) -> Display:
     r"""
-    Same as ``bp.behavior.plot(..., kind='violin')``.
+    Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
+
+    Recommended publication-ready geometries (Okabe-Ito, 95% CI, no heavy fills):
+    - ``'paired_points'``: within-subject dots linked by thin gray lines + mean & 95% CI (``ci=False`` leaves these out).
+      Without a subject column, groups of equal size are joined row by row.
+    - ``'point_ci'``: individual jittered dots + mean & 95% CI; with ``hue``, one dodged point per level.
+    - ``'interaction'``: group (``hue``) × condition (``x``) means with 95% CI and optional raw dots.
+
+    Legacy / diagnostic geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
+    ``'violin'``, ``'scatter'``) remain available for backwards compatibility.
+
+    ``colors`` gives one color per condition, in order or by name.
+
+    Parts
+    -----
+    density : outline of a violin or raincloud
+        density_color, density_alpha, density_edge_color, density_edge_width
+    box : middle half of the values
+        box_color, box_width, box_alpha
+    median : median line or dot
+        median_color, median_alpha, median_size, median_marker, median_edge_color, median_edge_width
+
+    Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
+    condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
+    figure (``parts={'topomap.2': {...}}``) or for a whole paper (``bp.theme(parts=...)``).
+
+    Settings
+    --------
+    color : colour
+    alpha : opacity, 0 to 1
+    width : line width in points
+    size : diameter of a dot or size of the text, in points
+    marker : marker shape, such as 'o'
+    edge_color : colour of the outline
+    edge_width : width of the outline in points
     """
 
 def bar(
     data: Any,
-    **kwargs: Any,
+    *,
+    x: Any = ...,
+    y: Any = ...,
+    hue: Any = ...,
+    subject: Any = ...,
+    order: Any = ...,
+    hue_order: Any = ...,
+    show_points: Any = ...,
+    ci: Any = ...,
+    colors: Any = ...,
+    ax: Any = ...,
+    style: Any = ...,
+    bar: bool | None = ...,
+    bar_color: Any = ...,
+    bar_alpha: float | list[float] | None = ...,
+    bar_edge_color: Any = ...,
+    bar_edge_width: float | list[float] | None = ...,
+    point: bool | None = ...,
+    point_color: Any = ...,
+    point_alpha: float | list[float] | None = ...,
+    point_size: float | list[float] | None = ...,
+    point_marker: str | list[str] | None = ...,
+    point_edge_color: Any = ...,
+    point_edge_width: float | list[float] | None = ...,
+    errorbar: bool | None = ...,
+    errorbar_color: Any = ...,
+    errorbar_width: float | list[float] | None = ...,
+    errorbar_cap_size: float | list[float] | None = ...,
+    errorbar_cap_width: float | list[float] | None = ...,
+    axes_facecolor: Any = ...,
+    facecolor: Any = ...,
+    font_size: Any = ...,
+    grid: Any = ...,
+    mode: Any = ...,
+    palette: Any = ...,
+    ppt_theme: Any = ...,
+    ppt_transparent: Any = ...,
+    size_mm: Any = ...,
+    spines: Any = ...,
+    text_color: Any = ...,
+    tone: Any = ...,
+    title: Any = ...,
+    xlabel: Any = ...,
+    ylabel: Any = ...,
+    xlim: Any = ...,
+    ylim: Any = ...,
+    caption: Any = ...,
+    save: Any = ...,
+    parts: Any = ...,
 ) -> Display:
     r"""
-    Same as ``bp.behavior.plot(..., kind='bar')``.
+    Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
+
+    Recommended publication-ready geometries (Okabe-Ito, 95% CI, no heavy fills):
+    - ``'paired_points'``: within-subject dots linked by thin gray lines + mean & 95% CI (``ci=False`` leaves these out).
+      Without a subject column, groups of equal size are joined row by row.
+    - ``'point_ci'``: individual jittered dots + mean & 95% CI; with ``hue``, one dodged point per level.
+    - ``'interaction'``: group (``hue``) × condition (``x``) means with 95% CI and optional raw dots.
+
+    Legacy / diagnostic geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
+    ``'violin'``, ``'scatter'``) remain available for backwards compatibility.
+
+    ``colors`` gives one color per condition, in order or by name.
+
+    Parts
+    -----
+    bar : bar of a bar chart, histogram or null distribution
+        bar_color, bar_alpha, bar_edge_color, bar_edge_width
+    point : one dot per observation
+        point_color, point_alpha, point_size, point_marker, point_edge_color, point_edge_width
+    errorbar : interval of an estimate
+        errorbar_color, errorbar_width, errorbar_cap_size, errorbar_cap_width
+
+    Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
+    condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
+    figure (``parts={'topomap.2': {...}}``) or for a whole paper (``bp.theme(parts=...)``).
+
+    Settings
+    --------
+    color : colour
+    alpha : opacity, 0 to 1
+    width : line width in points
+    size : diameter of a dot or size of the text, in points
+    marker : marker shape, such as 'o'
+    edge_color : colour of the outline
+    edge_width : width of the outline in points
+    cap_size : half length of the caps in points
+    cap_width : line width of the caps in points
     """
 
 def points(
@@ -173,10 +518,113 @@ def points(
 
 def paired(
     data: Any,
-    **kwargs: Any,
+    *,
+    x: Any = ...,
+    y: Any = ...,
+    hue: Any = ...,
+    subject: Any = ...,
+    order: Any = ...,
+    hue_order: Any = ...,
+    show_points: Any = ...,
+    ci: Any = ...,
+    colors: Any = ...,
+    ax: Any = ...,
+    style: Any = ...,
+    annotate_stats: Any = ...,
+    nonparametric: Any = ...,
+    link: bool | None = ...,
+    link_color: Any = ...,
+    link_width: float | None = ...,
+    link_style: str | None = ...,
+    link_alpha: float | None = ...,
+    point: bool | None = ...,
+    point_color: Any = ...,
+    point_alpha: float | list[float] | None = ...,
+    point_size: float | list[float] | None = ...,
+    point_marker: str | list[str] | None = ...,
+    point_edge_color: Any = ...,
+    point_edge_width: float | list[float] | None = ...,
+    estimate: bool | None = ...,
+    estimate_color: Any = ...,
+    estimate_alpha: float | list[float] | None = ...,
+    estimate_size: float | list[float] | None = ...,
+    estimate_marker: str | list[str] | None = ...,
+    estimate_edge_color: Any = ...,
+    estimate_edge_width: float | list[float] | None = ...,
+    errorbar: bool | None = ...,
+    errorbar_color: Any = ...,
+    errorbar_width: float | list[float] | None = ...,
+    errorbar_cap_size: float | list[float] | None = ...,
+    errorbar_cap_width: float | list[float] | None = ...,
+    stat_text: bool | None = ...,
+    stat_text_color: Any = ...,
+    stat_text_size: float | None = ...,
+    stat_text_weight: str | None = ...,
+    axes_facecolor: Any = ...,
+    facecolor: Any = ...,
+    font_size: Any = ...,
+    grid: Any = ...,
+    mode: Any = ...,
+    palette: Any = ...,
+    ppt_theme: Any = ...,
+    ppt_transparent: Any = ...,
+    size_mm: Any = ...,
+    spines: Any = ...,
+    text_color: Any = ...,
+    tone: Any = ...,
+    title: Any = ...,
+    xlabel: Any = ...,
+    ylabel: Any = ...,
+    xlim: Any = ...,
+    ylim: Any = ...,
+    caption: Any = ...,
+    save: Any = ...,
+    parts: Any = ...,
 ) -> Display:
     r"""
-    Same as ``bp.behavior.plot(..., kind='paired')``.
+    Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
+
+    Recommended publication-ready geometries (Okabe-Ito, 95% CI, no heavy fills):
+    - ``'paired_points'``: within-subject dots linked by thin gray lines + mean & 95% CI (``ci=False`` leaves these out).
+      Without a subject column, groups of equal size are joined row by row.
+    - ``'point_ci'``: individual jittered dots + mean & 95% CI; with ``hue``, one dodged point per level.
+    - ``'interaction'``: group (``hue``) × condition (``x``) means with 95% CI and optional raw dots.
+
+    Legacy / diagnostic geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
+    ``'violin'``, ``'scatter'``) remain available for backwards compatibility.
+
+    ``colors`` gives one color per condition, in order or by name.
+
+    Parts
+    -----
+    link : line joining the values of one person
+        link_color, link_width, link_style, link_alpha
+    point : one dot per observation
+        point_color, point_alpha, point_size, point_marker, point_edge_color, point_edge_width
+    estimate : mean or effect size
+        estimate_color, estimate_alpha, estimate_size, estimate_marker, estimate_edge_color, estimate_edge_width
+    errorbar : interval of an estimate
+        errorbar_color, errorbar_width, errorbar_cap_size, errorbar_cap_width
+    stat_text : p value, correlation or similar
+        stat_text_color, stat_text_size, stat_text_weight
+
+    Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
+    condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
+    figure (``parts={'topomap.2': {...}}``) or for a whole paper (``bp.theme(parts=...)``).
+
+    Settings
+    --------
+    color : colour
+    alpha : opacity, 0 to 1
+    width : line width in points
+    style : line style, such as '--'
+    size : diameter of a dot or size of the text, in points
+    weight : 'normal' or 'bold'
+    marker : marker shape, such as 'o'
+    edge_color : colour of the outline
+    edge_width : width of the outline in points
+    cap_size : half length of the caps in points
+    cap_width : line width of the caps in points
     """
 
 def interaction(
@@ -289,34 +737,329 @@ def interaction(
 
 def histogram(
     data: Any,
-    **kwargs: Any,
+    *,
+    value: Any = ...,
+    group: Any = ...,
+    ax: Any = ...,
+    style: Any = ...,
+    bar: bool | None = ...,
+    bar_color: Any = ...,
+    bar_alpha: float | list[float] | None = ...,
+    bar_edge_color: Any = ...,
+    bar_edge_width: float | list[float] | None = ...,
+    legend: bool | str | None = ...,
+    legend_loc: str | None = ...,
+    legend_ncol: int | None = ...,
+    legend_size: float | None = ...,
+    legend_color: Any = ...,
+    axes_facecolor: Any = ...,
+    facecolor: Any = ...,
+    font_size: Any = ...,
+    grid: Any = ...,
+    mode: Any = ...,
+    palette: Any = ...,
+    ppt_theme: Any = ...,
+    ppt_transparent: Any = ...,
+    size_mm: Any = ...,
+    spines: Any = ...,
+    text_color: Any = ...,
+    tone: Any = ...,
+    title: Any = ...,
+    xlabel: Any = ...,
+    ylabel: Any = ...,
+    xlim: Any = ...,
+    ylim: Any = ...,
+    caption: Any = ...,
+    save: Any = ...,
+    parts: Any = ...,
 ) -> Display:
     r"""
-    Same as ``bp.behavior.plot(..., kind='histogram')``.
+    Draw a distribution diagnostic plot (ECDF, histogram, QQ, or paired) on one Axes.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame | Mapping[str, array-like] | array-like
+        Observations as a DataFrame, mapping of group -> values, or 1-D/2-D numeric array.
+    value : str | None, optional
+        Numeric value column (for DataFrame input).
+    group : str | None, optional
+        Optional grouping column (for DataFrame input).
+    kind : {'ecdf', 'hist', 'qq', 'paired'}, default 'ecdf'
+        Distribution plot type.
+    ax : matplotlib.axes.Axes | None, optional
+        Target Axes; created automatically if None.
+    style : str | Style | None, optional
+        Per-call brainplot style override.
+
+    Parts
+    -----
+    bar : bar of a bar chart, histogram or null distribution
+        bar_color, bar_alpha, bar_edge_color, bar_edge_width
+    legend : key
+        legend_loc, legend_ncol, legend_size, legend_color
+
+    Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
+    condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
+    figure (``parts={'topomap.2': {...}}``) or for a whole paper (``bp.theme(parts=...)``).
+
+    Settings
+    --------
+    color : colour
+    alpha : opacity, 0 to 1
+    size : diameter of a dot or size of the text, in points
+    loc : place, such as 'upper right' or 'above'
+    edge_color : colour of the outline
+    edge_width : width of the outline in points
+    ncol : number of columns
     """
 
 def ecdf(
     data: Any,
-    **kwargs: Any,
+    *,
+    value: Any = ...,
+    group: Any = ...,
+    ax: Any = ...,
+    style: Any = ...,
+    line: bool | None = ...,
+    line_color: Any = ...,
+    line_width: float | list[float] | None = ...,
+    line_style: str | list[str] | None = ...,
+    line_alpha: float | list[float] | None = ...,
+    legend: bool | str | None = ...,
+    legend_loc: str | None = ...,
+    legend_ncol: int | None = ...,
+    legend_size: float | None = ...,
+    legend_color: Any = ...,
+    axes_facecolor: Any = ...,
+    facecolor: Any = ...,
+    font_size: Any = ...,
+    grid: Any = ...,
+    mode: Any = ...,
+    palette: Any = ...,
+    ppt_theme: Any = ...,
+    ppt_transparent: Any = ...,
+    size_mm: Any = ...,
+    spines: Any = ...,
+    text_color: Any = ...,
+    tone: Any = ...,
+    title: Any = ...,
+    xlabel: Any = ...,
+    ylabel: Any = ...,
+    xlim: Any = ...,
+    ylim: Any = ...,
+    caption: Any = ...,
+    save: Any = ...,
+    parts: Any = ...,
 ) -> Display:
     r"""
-    Same as ``bp.behavior.plot(..., kind='ecdf')``.
+    Draw a distribution diagnostic plot (ECDF, histogram, QQ, or paired) on one Axes.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame | Mapping[str, array-like] | array-like
+        Observations as a DataFrame, mapping of group -> values, or 1-D/2-D numeric array.
+    value : str | None, optional
+        Numeric value column (for DataFrame input).
+    group : str | None, optional
+        Optional grouping column (for DataFrame input).
+    kind : {'ecdf', 'hist', 'qq', 'paired'}, default 'ecdf'
+        Distribution plot type.
+    ax : matplotlib.axes.Axes | None, optional
+        Target Axes; created automatically if None.
+    style : str | Style | None, optional
+        Per-call brainplot style override.
+
+    Parts
+    -----
+    line : main curve
+        line_color, line_width, line_style, line_alpha
+    legend : key
+        legend_loc, legend_ncol, legend_size, legend_color
+
+    Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
+    condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
+    figure (``parts={'topomap.2': {...}}``) or for a whole paper (``bp.theme(parts=...)``).
+
+    Settings
+    --------
+    color : colour
+    alpha : opacity, 0 to 1
+    width : line width in points
+    style : line style, such as '--'
+    size : diameter of a dot or size of the text, in points
+    loc : place, such as 'upper right' or 'above'
+    ncol : number of columns
     """
 
 def qq(
     data: Any,
-    **kwargs: Any,
+    *,
+    value: Any = ...,
+    group: Any = ...,
+    ax: Any = ...,
+    style: Any = ...,
+    point: bool | None = ...,
+    point_color: Any = ...,
+    point_alpha: float | list[float] | None = ...,
+    point_size: float | list[float] | None = ...,
+    point_marker: str | list[str] | None = ...,
+    point_edge_color: Any = ...,
+    point_edge_width: float | list[float] | None = ...,
+    fit: bool | None = ...,
+    fit_color: Any = ...,
+    fit_width: float | list[float] | None = ...,
+    fit_style: str | list[str] | None = ...,
+    fit_alpha: float | list[float] | None = ...,
+    axes_facecolor: Any = ...,
+    facecolor: Any = ...,
+    font_size: Any = ...,
+    grid: Any = ...,
+    mode: Any = ...,
+    palette: Any = ...,
+    ppt_theme: Any = ...,
+    ppt_transparent: Any = ...,
+    size_mm: Any = ...,
+    spines: Any = ...,
+    text_color: Any = ...,
+    tone: Any = ...,
+    title: Any = ...,
+    xlabel: Any = ...,
+    ylabel: Any = ...,
+    xlim: Any = ...,
+    ylim: Any = ...,
+    caption: Any = ...,
+    save: Any = ...,
+    parts: Any = ...,
 ) -> Display:
     r"""
-    Same as ``bp.behavior.plot(..., kind='qq')``.
+    Draw a distribution diagnostic plot (ECDF, histogram, QQ, or paired) on one Axes.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame | Mapping[str, array-like] | array-like
+        Observations as a DataFrame, mapping of group -> values, or 1-D/2-D numeric array.
+    value : str | None, optional
+        Numeric value column (for DataFrame input).
+    group : str | None, optional
+        Optional grouping column (for DataFrame input).
+    kind : {'ecdf', 'hist', 'qq', 'paired'}, default 'ecdf'
+        Distribution plot type.
+    ax : matplotlib.axes.Axes | None, optional
+        Target Axes; created automatically if None.
+    style : str | Style | None, optional
+        Per-call brainplot style override.
+
+    Parts
+    -----
+    point : one dot per observation
+        point_color, point_alpha, point_size, point_marker, point_edge_color, point_edge_width
+    fit : fitted line
+        fit_color, fit_width, fit_style, fit_alpha
+
+    Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
+    condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
+    figure (``parts={'topomap.2': {...}}``) or for a whole paper (``bp.theme(parts=...)``).
+
+    Settings
+    --------
+    color : colour
+    alpha : opacity, 0 to 1
+    width : line width in points
+    style : line style, such as '--'
+    size : diameter of a dot or size of the text, in points
+    marker : marker shape, such as 'o'
+    edge_color : colour of the outline
+    edge_width : width of the outline in points
     """
 
 def quantiles(
     data: Any,
-    **kwargs: Any,
+    *,
+    times: Any = ...,
+    band: Any = ...,
+    baseline: Any = ...,
+    sig_mask: Any = ...,
+    colors: Any = ...,
+    ylabel: Any = ...,
+    time_unit: Any = ...,
+    legend: Any = ...,
+    ax: Any = ...,
+    style: Any = ...,
+    line: bool | None = ...,
+    line_color: Any = ...,
+    line_width: float | list[float] | None = ...,
+    line_style: str | list[str] | None = ...,
+    line_alpha: float | list[float] | None = ...,
+    band_color: Any = ...,
+    band_alpha: float | list[float] | None = ...,
+    zero_line: bool | None = ...,
+    zero_line_color: Any = ...,
+    zero_line_width: float | None = ...,
+    zero_line_style: str | None = ...,
+    zero_line_alpha: float | None = ...,
+    significance: bool | None = ...,
+    significance_color: Any = ...,
+    significance_width: float | None = ...,
+    significance_alpha: float | None = ...,
+    legend_loc: str | None = ...,
+    legend_ncol: int | None = ...,
+    legend_size: float | None = ...,
+    legend_color: Any = ...,
+    axes_facecolor: Any = ...,
+    facecolor: Any = ...,
+    font_size: Any = ...,
+    grid: Any = ...,
+    linewidth: Any = ...,
+    mode: Any = ...,
+    palette: Any = ...,
+    ppt_theme: Any = ...,
+    ppt_transparent: Any = ...,
+    size_mm: Any = ...,
+    spines: Any = ...,
+    text_color: Any = ...,
+    tone: Any = ...,
+    title: Any = ...,
+    xlabel: Any = ...,
+    xlim: Any = ...,
+    ylim: Any = ...,
+    caption: Any = ...,
+    save: Any = ...,
+    parts: Any = ...,
 ) -> Display:
     r"""
-    Same as ``bp.behavior.plot(..., kind='quantiles')``.
+    Draw one or more quantities over time (difference wave, band power, GFP, map dissimilarity ...).
+
+    ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``band`` = ``"ci95"`` or ``"sem"`` across
+    subjects) or to an ``(n_times,)`` curve without band. ``sig_mask`` is one mask, or ``{name: mask}``; each series
+    gets its own bar under the curves. ``time_unit=None`` draws ``times`` as given, for other ordered settings such as
+    percentiles or blocks; name that axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel.
+
+    Parts
+    -----
+    line : main curve
+        line_color, line_width, line_style, line_alpha
+    band : shaded interval around a curve
+        band_color, band_alpha
+    zero_line : line at value zero
+        zero_line_color, zero_line_width, zero_line_style, zero_line_alpha
+    significance : mark of significant times, cells or electrodes
+        significance_color, significance_width, significance_alpha
+    legend : key
+        legend_loc, legend_ncol, legend_size, legend_color
+
+    Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
+    condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
+    figure (``parts={'topomap.2': {...}}``) or for a whole paper (``bp.theme(parts=...)``).
+
+    Settings
+    --------
+    color : colour
+    alpha : opacity, 0 to 1
+    width : line width in points
+    style : line style, such as '--'
+    size : diameter of a dot or size of the text, in points
+    loc : place, such as 'upper right' or 'above'
+    ncol : number of columns
     """
 
 def __getattr__(name: str) -> Any: ...

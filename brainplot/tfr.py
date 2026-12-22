@@ -17,6 +17,7 @@ from typing import Any
 from ._adapters import extract_spectrum
 from ._display import Display
 from ._namespace import figure_getattr, validate_kind
+from ._parts import tag
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
@@ -26,7 +27,7 @@ from ._pipeline import (
     scoped_style,
 )
 
-__all__ = ["plot", "psd", "waveform_tfr"]
+__all__ = ["plot", "waveform_tfr"]
 
 _TFR_KINDS = ("tfr", "psd", "tfr_topomap")
 
@@ -113,7 +114,8 @@ def plot(
     quantity = kwargs.pop("quantity", None)  # keeps this colour scale apart from others with the same unit
     kwargs.pop("compose", None)  # with ax= no colorbar is drawn anyway; accepted so every panel is called alike
     post_opts = collect_post_plot_options(kwargs)
-    style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}))
+    single = kind in ("tfr", "psd") and by is None
+    style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}), figure=kind if single else None)
 
     with scoped_style(style_ov) as active:
         aperiodic = kind == "psd" and bool(kwargs.pop("aperiodic", False))
@@ -206,7 +208,7 @@ def plot(
             t_for_sig = kwargs.get("times")
             if t_for_sig is None and hasattr(plot_data, "times"):
                 t_for_sig = np.asarray(plot_data.times, dtype=float)
-            draw_significance_mask_bar(
+            bars = draw_significance_mask_bar(
                 ax_tfr,
                 t_for_sig,
                 significance_mask,
@@ -215,6 +217,7 @@ def plot(
                 y_frac=0.04,
                 zorder=6.0,
             )
+            tag("significance", *bars)
 
         label = _tfr_colorbar_label(kwargs["measure"], kwargs.get("unit"))
         if external_cax is not None and ax_tfr.collections:
@@ -237,7 +240,7 @@ def plot(
         return apply_post_plot_options(disp, post_opts, active=active)
 
 
-def psd(data: Any, psd_values: Any = None, **kwargs: Any) -> Display:
+def _draw_psd(data: Any, psd_values: Any = None, **kwargs: Any) -> Display:
     """Convenience wrapper for ``bp.tfr.plot(data, psd_values, kind='psd', ...)``."""
     return plot(data, psd_values, kind="psd", **kwargs)
 

@@ -16,6 +16,7 @@ from typing import Any
 
 from ._display import Display
 from ._namespace import figure_getattr, validate_kind
+from ._parts import AS_DRAWN, size_in, tag
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
@@ -25,7 +26,7 @@ from ._pipeline import (
     scoped_style,
 )
 
-__all__ = ["plot", "network", "raster_topomap"]
+__all__ = ["plot", "raster_topomap"]
 
 _STATS_KINDS = (
     "paired",
@@ -92,11 +93,11 @@ def plot(
         kwargs["style"] = style
 
     if kind == "network":
-        return network(data, kwargs.pop("info"), **kwargs)
+        return _draw_network(data, kwargs.pop("info"), **kwargs)
 
     kwargs.pop("compose", None)  # with ax= no colorbar is drawn anyway; accepted so every panel is called alike
     post_opts = collect_post_plot_options(kwargs)
-    style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}))
+    style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}), figure=kind if kind in AS_DRAWN else None)
 
     with scoped_style(style_ov) as active:
         if kind in ("raster", "topomap"):
@@ -328,7 +329,7 @@ def plot(
 
             if xv is not None and yv is not None and xv.size == yv.size and xv.size >= 2:
                 stat_res = compute_summary_stats(xv, yv, kind=kind, nonparametric=nonparametric)
-                ax_out.text(
+                text = ax_out.text(
                     0.04,
                     0.96,
                     stat_res["label"],
@@ -338,6 +339,7 @@ def plot(
                     fontproperties=house_font(6.5),
                     color=active.ink,
                 )
+                tag("stat_text", text)
                 ax_out._brainplot_stats = stat_res
                 root_figure(ax_out)._brainplot_provenance = {
                     "steps": [
@@ -721,7 +723,7 @@ def _plot_cluster_topomap_impl(
     return apply_post_plot_options(disp, post, active=active)
 
 
-def network(matrix: Any, info: Any, *, quantity: str = "Connectivity", **kwargs: Any) -> Display:
+def _draw_network(matrix: Any, info: Any, *, quantity: str = "Connectivity", **kwargs: Any) -> Display:
     """Draw the strongest links of a channel × channel matrix on the head."""
     from ._compose import ColorGuide
     from ._house import MM
@@ -730,7 +732,7 @@ def network(matrix: Any, info: Any, *, quantity: str = "Connectivity", **kwargs:
 
     kwargs.pop("compose", None)
     post_opts = collect_post_plot_options(kwargs)
-    with scoped_style(extract_style_overrides(kwargs, keep=frozenset({"cmap"}))) as active:
+    with scoped_style(extract_style_overrides(kwargs, keep=frozenset({"cmap"}), figure="network")) as active:
         external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
         ax = plot_network(matrix, info, **kwargs)
         m = ax._brainplot_conn_mappable
@@ -743,7 +745,7 @@ def network(matrix: Any, info: Any, *, quantity: str = "Connectivity", **kwargs:
             style_colorbar(root_figure(ax).colorbar(m, **where), vlim=m.get_clim(), label=quantity)
         if own_fig:
             fig = root_figure(ax)
-            fig.set_size_inches(58 * MM, 46 * MM)
+            fig.set_size_inches(*size_in((58 * MM, 46 * MM)))
             fig.subplots_adjust(left=0.01, right=0.86, bottom=0.02, top=0.98)
         guide = ColorGuide(cmap=m.get_cmap(), norm=m.norm, unit=quantity, quantity=quantity)
         return apply_post_plot_options(

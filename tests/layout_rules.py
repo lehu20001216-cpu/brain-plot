@@ -25,6 +25,10 @@ def _legends(fig):
     return [g for g in found if g.get_visible()]
 
 
+def _links(artist):
+    return getattr(artist, "_brainplot_part", None) == "edge"
+
+
 def layout_faults(fig, *, empty_corner=0.15):
     """Return one sentence per broken rule; an empty list means the figure is tidy."""
     fig.canvas.draw()
@@ -58,7 +62,9 @@ def layout_faults(fig, *, empty_corner=0.15):
     images = [
         f
         for ax, f in frames.items()
-        if ax not in heads and ax not in bars and (ax.images or any(isinstance(c, QuadMesh) for c in ax.collections))
+        if ax not in heads
+        and ax not in bars
+        and (ax.images or any(isinstance(c, QuadMesh) or _links(c) for c in ax.get_children()))
     ]
     for bar in bars:
         lo, hi = frames[bar][[1, 3]]

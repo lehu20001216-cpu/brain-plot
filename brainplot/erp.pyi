@@ -261,34 +261,417 @@ def waveform(
 
 def difference(
     data: Any,
-    **kwargs: Any,
+    *,
+    times: Any = ...,
+    band: Any = ...,
+    baseline: Any = ...,
+    sig_mask: Any = ...,
+    colors: Any = ...,
+    ylabel: Any = ...,
+    time_unit: Any = ...,
+    legend: Any = ...,
+    ax: Any = ...,
+    style: Any = ...,
+    line: bool | None = ...,
+    line_color: Any = ...,
+    line_width: float | list[float] | None = ...,
+    line_style: str | list[str] | None = ...,
+    line_alpha: float | list[float] | None = ...,
+    band_color: Any = ...,
+    band_alpha: float | list[float] | None = ...,
+    event_line: bool | None = ...,
+    event_line_color: Any = ...,
+    event_line_width: float | None = ...,
+    event_line_style: str | None = ...,
+    event_line_alpha: float | None = ...,
+    zero_line: bool | None = ...,
+    zero_line_color: Any = ...,
+    zero_line_width: float | None = ...,
+    zero_line_style: str | None = ...,
+    zero_line_alpha: float | None = ...,
+    significance: bool | None = ...,
+    significance_color: Any = ...,
+    significance_width: float | None = ...,
+    significance_alpha: float | None = ...,
+    legend_loc: str | None = ...,
+    legend_ncol: int | None = ...,
+    legend_size: float | None = ...,
+    legend_color: Any = ...,
+    axes_facecolor: Any = ...,
+    facecolor: Any = ...,
+    font_size: Any = ...,
+    grid: Any = ...,
+    linewidth: Any = ...,
+    mode: Any = ...,
+    palette: Any = ...,
+    polarity: Any = ...,
+    ppt_theme: Any = ...,
+    ppt_transparent: Any = ...,
+    size_mm: Any = ...,
+    spines: Any = ...,
+    text_color: Any = ...,
+    tone: Any = ...,
+    title: Any = ...,
+    xlabel: Any = ...,
+    xlim: Any = ...,
+    ylim: Any = ...,
+    caption: Any = ...,
+    save: Any = ...,
+    parts: Any = ...,
 ) -> Display:
     r"""
-    Same as ``bp.erp.plot(..., kind='difference')``.
+    Draw one or more quantities over time (difference wave, band power, GFP, map dissimilarity ...).
+
+    ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``band`` = ``"ci95"`` or ``"sem"`` across
+    subjects) or to an ``(n_times,)`` curve without band. ``sig_mask`` is one mask, or ``{name: mask}``; each series
+    gets its own bar under the curves. ``time_unit=None`` draws ``times`` as given, for other ordered settings such as
+    percentiles or blocks; name that axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel.
+
+    Parts
+    -----
+    line : main curve
+        line_color, line_width, line_style, line_alpha
+    band : shaded interval around a curve
+        band_color, band_alpha
+    event_line : vertical line at time zero
+        event_line_color, event_line_width, event_line_style, event_line_alpha
+    zero_line : line at value zero
+        zero_line_color, zero_line_width, zero_line_style, zero_line_alpha
+    significance : mark of significant times, cells or electrodes
+        significance_color, significance_width, significance_alpha
+    legend : key
+        legend_loc, legend_ncol, legend_size, legend_color
+
+    Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
+    condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
+    figure (``parts={'topomap.2': {...}}``) or for a whole paper (``bp.theme(parts=...)``).
+
+    Settings
+    --------
+    color : colour
+    alpha : opacity, 0 to 1
+    width : line width in points
+    style : line style, such as '--'
+    size : diameter of a dot or size of the text, in points
+    loc : place, such as 'upper right' or 'above'
+    ncol : number of columns
     """
 
 def butterfly(
     data: Any,
-    **kwargs: Any,
+    *,
+    times: Any = ...,
+    info: Any = ...,
+    picks: Any = ...,
+    unit: Any = ...,
+    reduce: Any = ...,
+    show_gfp: Any = ...,
+    time_unit: Any = ...,
+    ax: Any = ...,
+    style: Any = ...,
+    line: bool | None = ...,
+    line_color: Any = ...,
+    line_width: float | list[float] | None = ...,
+    line_style: str | list[str] | None = ...,
+    line_alpha: float | list[float] | None = ...,
+    gfp: bool | None = ...,
+    gfp_color: Any = ...,
+    gfp_width: float | None = ...,
+    gfp_style: str | None = ...,
+    gfp_alpha: float | None = ...,
+    name: bool | None = ...,
+    name_color: Any = ...,
+    name_size: float | None = ...,
+    name_weight: str | None = ...,
+    event_line: bool | None = ...,
+    event_line_color: Any = ...,
+    event_line_width: float | None = ...,
+    event_line_style: str | None = ...,
+    event_line_alpha: float | None = ...,
+    axes_facecolor: Any = ...,
+    facecolor: Any = ...,
+    font_size: Any = ...,
+    grid: Any = ...,
+    mode: Any = ...,
+    palette: Any = ...,
+    polarity: Any = ...,
+    ppt_theme: Any = ...,
+    ppt_transparent: Any = ...,
+    size_mm: Any = ...,
+    spines: Any = ...,
+    text_color: Any = ...,
+    tone: Any = ...,
+    title: Any = ...,
+    xlabel: Any = ...,
+    ylabel: Any = ...,
+    xlim: Any = ...,
+    ylim: Any = ...,
+    caption: Any = ...,
+    save: Any = ...,
+    parts: Any = ...,
 ) -> Display:
     r"""
-    Same as ``bp.erp.plot(..., kind='butterfly')``.
+    Draw individual EEG channel traces on one Axes.
+
+    Parameters
+    ----------
+    data : mne.Evoked, mne.BaseEpochs or array-like, shape (n_channels, n_times)
+        Channel amplitudes. Evoked/Epochs use their own times, info and volts.
+    times : array-like, optional
+        Strictly increasing array time axis. Times are in seconds (times 单位为秒).
+        Required for arrays.
+    info : mne.Info, optional
+        Metadata corresponding to array rows. Required when using picks.
+    picks : str, int or sequence, optional
+        EEG channels by name/index, or 'eeg'. Mixed-channel data need explicit picks.
+    unit : {'V', 'mV', 'µV'}, optional
+        Array amplitude units, required for arrays. Values are displayed in µV.
+    reduce : {"mean", None}, optional
+        Required for Epochs: average epochs equally before drawing channel traces.
+    show_gfp : bool, optional
+        If True, overlay the population standard deviation across selected
+        channels at each time point. The default is False.
+    time_unit : {"ms", "s"}, optional
+        Display milliseconds (default) or seconds; input and plotted
+        coordinates remain in seconds.
+    ax : matplotlib.axes.Axes, optional
+        Target axes. Other axes and the figure's canvas are unchanged.
+    style : str or Style, optional
+        brainplot style preset or resolved style.
+
+    Parts
+    -----
+    line : main curve
+        line_color, line_width, line_style, line_alpha
+    gfp : global field power on a butterfly plot
+        gfp_color, gfp_width, gfp_style, gfp_alpha
+    name : name of an electrode, condition, state or region
+        name_color, name_size, name_weight
+    event_line : vertical line at time zero
+        event_line_color, event_line_width, event_line_style, event_line_alpha
+
+    Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
+    condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
+    figure (``parts={'topomap.2': {...}}``) or for a whole paper (``bp.theme(parts=...)``).
+
+    Settings
+    --------
+    color : colour
+    alpha : opacity, 0 to 1
+    width : line width in points
+    style : line style, such as '--'
+    size : diameter of a dot or size of the text, in points
+    weight : 'normal' or 'bold'
     """
 
 def gfp(
     data: Any,
-    **kwargs: Any,
+    *,
+    times: Any = ...,
+    band: Any = ...,
+    baseline: Any = ...,
+    sig_mask: Any = ...,
+    colors: Any = ...,
+    ylabel: Any = ...,
+    time_unit: Any = ...,
+    legend: Any = ...,
+    ax: Any = ...,
+    style: Any = ...,
+    line: bool | None = ...,
+    line_color: Any = ...,
+    line_width: float | list[float] | None = ...,
+    line_style: str | list[str] | None = ...,
+    line_alpha: float | list[float] | None = ...,
+    band_color: Any = ...,
+    band_alpha: float | list[float] | None = ...,
+    event_line: bool | None = ...,
+    event_line_color: Any = ...,
+    event_line_width: float | None = ...,
+    event_line_style: str | None = ...,
+    event_line_alpha: float | None = ...,
+    zero_line: bool | None = ...,
+    zero_line_color: Any = ...,
+    zero_line_width: float | None = ...,
+    zero_line_style: str | None = ...,
+    zero_line_alpha: float | None = ...,
+    significance: bool | None = ...,
+    significance_color: Any = ...,
+    significance_width: float | None = ...,
+    significance_alpha: float | None = ...,
+    legend_loc: str | None = ...,
+    legend_ncol: int | None = ...,
+    legend_size: float | None = ...,
+    legend_color: Any = ...,
+    axes_facecolor: Any = ...,
+    facecolor: Any = ...,
+    font_size: Any = ...,
+    grid: Any = ...,
+    linewidth: Any = ...,
+    mode: Any = ...,
+    palette: Any = ...,
+    ppt_theme: Any = ...,
+    ppt_transparent: Any = ...,
+    size_mm: Any = ...,
+    spines: Any = ...,
+    text_color: Any = ...,
+    tone: Any = ...,
+    title: Any = ...,
+    xlabel: Any = ...,
+    xlim: Any = ...,
+    ylim: Any = ...,
+    caption: Any = ...,
+    save: Any = ...,
+    parts: Any = ...,
 ) -> Display:
     r"""
-    Same as ``bp.erp.plot(..., kind='gfp')``.
+    Draw one or more quantities over time (difference wave, band power, GFP, map dissimilarity ...).
+
+    ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``band`` = ``"ci95"`` or ``"sem"`` across
+    subjects) or to an ``(n_times,)`` curve without band. ``sig_mask`` is one mask, or ``{name: mask}``; each series
+    gets its own bar under the curves. ``time_unit=None`` draws ``times`` as given, for other ordered settings such as
+    percentiles or blocks; name that axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel.
+
+    Parts
+    -----
+    line : main curve
+        line_color, line_width, line_style, line_alpha
+    band : shaded interval around a curve
+        band_color, band_alpha
+    event_line : vertical line at time zero
+        event_line_color, event_line_width, event_line_style, event_line_alpha
+    zero_line : line at value zero
+        zero_line_color, zero_line_width, zero_line_style, zero_line_alpha
+    significance : mark of significant times, cells or electrodes
+        significance_color, significance_width, significance_alpha
+    legend : key
+        legend_loc, legend_ncol, legend_size, legend_color
+
+    Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
+    condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
+    figure (``parts={'topomap.2': {...}}``) or for a whole paper (``bp.theme(parts=...)``).
+
+    Settings
+    --------
+    color : colour
+    alpha : opacity, 0 to 1
+    width : line width in points
+    style : line style, such as '--'
+    size : diameter of a dot or size of the text, in points
+    loc : place, such as 'upper right' or 'above'
+    ncol : number of columns
     """
 
 def erpimage(
     data: Any,
-    **kwargs: Any,
+    *,
+    times: Any = ...,
+    picks: Any = ...,
+    unit: Any = ...,
+    sort_by: Any = ...,
+    overlay_times: Any = ...,
+    show_sort_curve: Any = ...,
+    sigma: Any = ...,
+    vlim: Any = ...,
+    cmap: Any = ...,
+    time_unit: Any = ...,
+    ax: Any = ...,
+    cax: Any = ...,
+    style: Any = ...,
+    image: bool | None = ...,
+    image_cmap: Any = ...,
+    image_alpha: float | None = ...,
+    overlay: bool | None = ...,
+    overlay_color: Any = ...,
+    overlay_width: float | None = ...,
+    overlay_style: str | None = ...,
+    overlay_alpha: float | None = ...,
+    event_line: bool | None = ...,
+    event_line_color: Any = ...,
+    event_line_width: float | None = ...,
+    event_line_style: str | None = ...,
+    event_line_alpha: float | None = ...,
+    colorbar: bool | None = ...,
+    colorbar_size: float | None = ...,
+    colorbar_length: float | None = ...,
+    colorbar_label: str | None = ...,
+    facecolor: Any = ...,
+    font_size: Any = ...,
+    mode: Any = ...,
+    ppt_theme: Any = ...,
+    ppt_transparent: Any = ...,
+    size_mm: Any = ...,
+    spines: Any = ...,
+    text_color: Any = ...,
+    tone: Any = ...,
+    title: Any = ...,
+    xlabel: Any = ...,
+    ylabel: Any = ...,
+    xlim: Any = ...,
+    ylim: Any = ...,
+    caption: Any = ...,
+    save: Any = ...,
+    parts: Any = ...,
 ) -> Display:
     r"""
-    Same as ``bp.erp.plot(..., kind='erpimage')``.
+    Draw a single-trial ERP image (trials × time) on one Axes.
+
+    Parameters
+    ----------
+    data : mne.BaseEpochs | array-like
+        Epoched MNE object or 2-D array of shape ``(n_trials, n_times)``.
+    times : array-like of float | None, optional
+        Strictly increasing sample times in seconds (required for arrays).
+    picks : str | sequence | None, optional
+        Channel selection for MNE ``Epochs`` (defaults to all EEG channels).
+    unit : {'V', 'mV', 'uV', 'µV'} | None, optional
+        Amplitude unit for array input; MNE ``Epochs`` default to volts.
+    sort_by : array-like of float | None, optional
+        Optional 1-D vector of length ``n_trials`` used to sort trials in ascending order.
+    overlay_times : array-like of float | None, optional
+        Optional 1-D vector of per-trial event/RT latencies (in seconds) to overlay across
+        trial rows. Reordered by ``sort_by`` when ``sort_by`` is provided.
+    show_sort_curve : bool | None, optional
+        Whether to draw the overlaid event/RT curve. Defaults to ``True`` when
+        ``overlay_times`` is supplied or when ``sort_by`` values fall within the epoch time
+        window (i.e. represent latencies in seconds).
+    sigma : float, default 0.0
+        Optional Gaussian smoothing kernel standard deviation along the trial axis.
+    vlim : tuple[float, float] | None, optional
+        Explicit symmetric or custom color limits ``(vmin, vmax)`` in µV.
+    cmap : str | Colormap | None, optional
+        Colormap override (defaults to ``'RdBu_r'``).
+    time_unit : {'ms', 's'}, default 'ms'
+        Display unit for time ticks (input ``times`` is always in seconds).
+    ax, cax : matplotlib.axes.Axes | None, optional
+        Target plotting Axes and optional colorbar Axes in the same Figure.
+    style : str | Style | None, optional
+        Per-call brainplot style preset override.
+
+    Parts
+    -----
+    image : surface that shows values as colour
+        image_cmap, image_alpha
+    overlay : curve over a single-trial image
+        overlay_color, overlay_width, overlay_style, overlay_alpha
+    event_line : vertical line at time zero
+        event_line_color, event_line_width, event_line_style, event_line_alpha
+    colorbar : colour bar
+        colorbar_size, colorbar_length, colorbar_label
+
+    Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
+    condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
+    figure (``parts={'topomap.2': {...}}``) or for a whole paper (``bp.theme(parts=...)``).
+
+    Settings
+    --------
+    color : colour
+    alpha : opacity, 0 to 1
+    width : line width in points
+    style : line style, such as '--'
+    size : diameter of a dot or size of the text, in points
+    length : length as a share of the panel height
+    label : text
+    cmap : colour map
     """
 
 def waveform_topomap(

@@ -1,4 +1,4 @@
-"""Write brainplot/{erp,topo,behavior}.pyi so that editors list every argument of the figures.
+"""Write brainplot/<domain>.pyi so that editors list every argument of the figures.
 
     python scripts/build_stubs.py
 
@@ -16,9 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from brainplot._namespace import FIGURES  # noqa: E402
-from brainplot._signature import is_described  # noqa: E402
+from brainplot._signature import entry  # noqa: E402
 
-DOMAINS = ("erp", "topo", "behavior")
+DOMAINS = tuple(FIGURES)
 
 
 def _arguments(sig: inspect.Signature) -> list[str]:
@@ -39,7 +39,7 @@ def stub(domain: str) -> str:
     out: list[str] = []
     for name in ["plot", *FIGURES[domain]]:
         draw = getattr(module, name)
-        listed = name == "plot" or is_described(name)
+        listed = name == "plot" or entry(domain, name)
         args = _arguments(inspect.signature(draw)) if listed else ["data: Any", "**kwargs: Any"]
         doc = [f"    {line}".rstrip() for line in (inspect.getdoc(draw) or "").splitlines()]
         out += [f"def {name}(", *(f"    {a}," for a in args), ") -> Display:", '    r"""', *doc, '    """', ""]

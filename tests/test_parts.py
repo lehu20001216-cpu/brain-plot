@@ -250,7 +250,7 @@ def test_styling_a_part_that_is_not_drawn_is_refused_before_saving(tmp_path):
 
 def test_figures_without_parts_say_so():
     with pytest.raises(ValueError, match="not available for this figure yet"):
-        bp.behavior.box(people(), x="Condition", y="RT", parts={"box": False})
+        bp.behavior.plot(people(), kind="grammar", x="Condition", y="RT", parts={"box": False})
 
 
 def test_colors_name_the_conditions():
