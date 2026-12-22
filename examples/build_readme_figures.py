@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import matplotlib
@@ -26,7 +27,7 @@ from brainplot.mosaic import (
     panel_spec,
     shared_rounded_vlim,
     shared_topo_scale,
-    topo_grid_panel_spec,
+    topo_maps_panel_spec,
 )
 from examples.build_real_eeg_fixture import _fit_microstates_kmeans
 
@@ -95,7 +96,7 @@ def wave_panel(comp: str, size: tuple[float, float], **kw):
         key(ax, NAMES[comp], [ln.get_color() for ln in ax.lines[:2]], loc="upper left", ncol=2, columnspacing=1.0)
         return d
 
-    return panel_spec(draw, natural_size_mm=size, **kw)
+    return panel_spec(draw, size, **kw)
 
 
 def key(ax, names, colors, **kw):
@@ -114,28 +115,6 @@ def key(ax, names, colors, **kw):
     )
 
 
-def head_row(maps, names, vlim, d, cmap=None, masks=None, quantity="µV", **kw):
-    def one(v, n, m):
-        return lambda ax: bp.topo.plot(
-            v,
-            info=INFO,
-            unit="uV",
-            vlim=vlim,
-            cmap=cmap,
-            mask=m,
-            label=n,
-            label_loc="below",
-            label_size=5.5,
-            diameter_mm=d,
-            quantity=quantity,
-            compose=True,
-            ax=ax,
-        )
-
-    draw = [one(v, n, m) for v, n, m in zip(maps, names, masks or [None] * len(maps))]
-    return topo_grid_panel_spec(draw, nrow=1, ncol=len(maps), diameter_mm=d, **kw)
-
-
 def example_erp():
     """Four components: the two conditions on top, the difference on the head below."""
     panels, top, low, diff = {}, [], [], {}
@@ -146,14 +125,14 @@ def example_erp():
     for comp in NAMES:
         w = [round(1000 * s) for s in WINDOW[comp]]
         panels[comp] = wave_panel(comp, (35, 32), title=f"{comp}, {SITE[comp]}")
-        panels[f"{comp}_map"] = head_row(
+        panels[f"{comp}_map"] = topo_maps_panel_spec(
             [diff[comp]],
-            [f"{NAMES[comp][0]} − {NAMES[comp][1].lower()}\n{w[0]}–{w[1]} ms"],
-            vlim,
-            15.0,
-            cmap=cmap,
-            quantity="Δ µV",
+            INFO,
+            labels=[f"{NAMES[comp][0]} − {NAMES[comp][1].lower()}\n{w[0]}–{w[1]} ms"],
             masks=[cluster_sites(comp)],
+            vlim=vlim,
+            cmap=cmap,
+            diameter_mm=15.0,
             label_panel=False,
         )
         top.append(comp)
@@ -206,38 +185,34 @@ def example_decoding():
         [["a", "cbar:dB", "b", "c", "cbar:AUC"]],
         {
             "a": panel_spec(
-                lambda ax: bp.tfr.plot(
-                    D["tfr"][0, ch][:, kt], kind="power", times=tt[kt], freqs=D["tfr_f"], unit="dB", ax=ax, compose=True
-                ),
-                natural_size_mm=(44, 36),
+                partial(bp.tfr.plot, D["tfr"][0, ch][:, kt], times=tt[kt], freqs=D["tfr_f"], unit="dB"),
+                (44, 36),
                 title="Faces, PO8",
             ),
             "b": panel_spec(
-                lambda ax: bp.decoding.timecourse(
+                partial(
+                    bp.decoding.timecourse,
                     t,
                     diag.mean(0),
                     sem=diag.std(0, ddof=1) / np.sqrt(len(diag)),
                     sig_mask=above_chance(diag),
                     chance=0.5,
                     metric="AUC",
-                    ax=ax,
-                    compose=True,
                 ),
-                natural_size_mm=(48, 36),
+                (48, 36),
                 title="Faces vs cars",
             ),
             "c": panel_spec(
-                lambda ax: bp.decoding.generalization(
+                partial(
+                    bp.decoding.generalization,
                     t,
                     g.mean(0),
                     sig_mask=above_chance(g),
                     vlim=(0.5 - v, 0.5 + v),
                     chance=0.5,
                     metric="AUC",
-                    ax=ax,
-                    compose=True,
                 ),
-                natural_size_mm=(36, 36),
+                (36, 36),
                 title="Generalization",
             ),
         },
@@ -297,7 +272,7 @@ def example_look():
             key(ax, NAMES[comp], pair.colors, loc="upper center", bbox_to_anchor=(0.5, -0.2), ncol=2)
             return d
 
-        return panel_spec(draw, natural_size_mm=look.panels["abc".index(letter)].box[2:], title=f"{comp}, {SITE[comp]}")
+        return panel_spec(draw, look.panels["abc".index(letter)].box[2:], title=f"{comp}, {SITE[comp]}")
 
     return look.mosaic({k: panel(c, k) for c, k in (("N170", "a"), ("N400", "b"), ("P3", "c"))})
 

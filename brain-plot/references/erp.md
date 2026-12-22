@@ -31,7 +31,7 @@ components and windows, exclusions, reference and stimulus timing.
 | Round | Decide |
 |---|---|
 | 1 | Figure type: `combo` (waveforms + maps, one figure per component), `topo` (maps only), or `erp` (waveforms by channel: `layout` `roi` mean, `single` one figure per channel incl. `channels: "all"`, or `grid`; channels asked here). For `combo`, the maps go beside each waveform panel (default `map_placement: "side"`); when the user wants the maps inside the waveforms, in one multi-panel figure, use `"inset"` with a `grid` for the design (e.g. a 2 × 3 design as 2 rows of 3; not asked by default). Paper or slides (canvas from the table below; `SKILL.md`, Canvas). What the reader must see first (one sentence → `claim`; always ask — it decides the figure type, components and channels). |
-| 2 | Key comparison → `key_comparison` (always ask), which decides `overlay` (the compared variable goes in the same panel) and how lines pair up in `colors`/`linestyles` (e.g. colour = task, line style = level); groups and order (first = reference, drawn in the first Lancet colour); exclusions; trial selection (all trials or e.g. correct only → `query`, epochs only). |
+| 2 | Key comparison → `key_comparison` (always ask), which decides `overlay` (the compared variable goes in the same panel) and how lines pair up in `colors`/`linestyles` (e.g. colour = task, line style = level); groups and order (first = reference, drawn in the first house colour); exclusions; trial selection (all trials or e.g. correct only → `query`, epochs only). |
 | 3 | Components (one figure each); channels per component (ROI); windows. `kind: "erp"`: gray component bands only if the user wants them once windows are confirmed — default none. |
 
 Never ask (settled by the user; leave out or use the default):
@@ -41,7 +41,7 @@ Never ask (settled by the user; leave out or use the default):
   copy it verbatim into `stats_note`, never derive one.
 - **`time_locked_to`, `reference`** — caption only: read them from the preprocessing scripts and files; if they are
   not there, leave them out. Never ask, never fill from memory.
-- **Style** — polarity (`positive_up` default; `negative_up` opt-in), colours (Lancet palette in order, any line count; ordered
+- **Style** — polarity (`positive_up` default; `negative_up` opt-in), colours (house palette in order, any line count; ordered
   levels viridis), line styles, fonts, colour map (RdBu_r), SEM band (none): house defaults; change only when the
   user asks (`polarity`, `colors`, `linestyles`, `cmap`, `error: "sem"`). Line pairing from round 2 is part of the
   key comparison, not a style question.

@@ -189,6 +189,21 @@ with bp.mosaic([["erp", "diff"], ["summary", "summary"]], figsize=(7.1, 4.2), su
 
 对于带色标的时频图与地形图（如 `bp.tfr.plot(..., ax=ax, cax=cax)` 或 `bp.topo.plot(..., kind="row", subfig=sf)`），传入 `cax=` 或 `subfig=` 可由调用方完全掌控排版，不侵占相邻子图。
 
+画论文组合图用 `compose_mosaic`：面板大小按毫米给，对齐、共用图例和色条由它完成（见 `brain-plot/references/compose.md`）：
+
+```python
+from functools import partial
+from brainplot.mosaic import compose_mosaic, panel_spec, topo_maps_panel_spec
+
+fig = compose_mosaic(
+    [["wave", "maps", "cbar"]],
+    {
+        "wave": panel_spec(partial(bp.erp.plot, conditions, picks=["Pz"]), (62, 40), title="Pz"),
+        "maps": topo_maps_panel_spec([map_a, map_b], info, labels=["Standard", "Target"]),
+    },
+)
+```
+
 ### 4. 双层 QA 门控（`house` vs. `fidelity`）与 `Display.save(..., validate_qa=True)`
 
 - **Tier 1（结构与科学真实性硬门控）**：文字/坐标轴重叠、画布裁切、非有限值、WCAG 对比度（< 3.0）等 — 在 `house` 与 `fidelity` 两种模式下**一律 `FAIL`**。

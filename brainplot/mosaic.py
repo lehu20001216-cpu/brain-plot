@@ -33,6 +33,7 @@ from ._compose import (
     stack_panel_spec,
     templates_panel_spec,
     topo_grid_panel_spec,
+    topo_maps_panel_spec,
     topo_panel_spec,
 )
 from ._display import Display
@@ -53,6 +54,7 @@ __all__ = [
     "panel_spec",
     "topo_panel_spec",
     "topo_grid_panel_spec",
+    "topo_maps_panel_spec",
     "templates_panel_spec",
     "stack_panel_spec",
     "shared_rounded_vlim",

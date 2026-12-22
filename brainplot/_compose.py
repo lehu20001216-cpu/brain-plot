@@ -14,7 +14,9 @@ Pipeline:
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import partial
+import inspect
 from typing import Any
 
 import numpy as np
@@ -154,9 +156,11 @@ def extract_legend_guide(ax: Any, *, scope: str | None = None) -> LegendGuide | 
     return LegendGuide(entries=tuple(entries), scope=scope)
 
 
-def mappable_guides(mappables: Sequence[Any], unit: str) -> list[ColorGuide]:
+def mappable_guides(mappables: Sequence[Any], unit: str, quantity: str | None = None) -> list[ColorGuide]:
     """ColorGuide for the first image/mesh on a panel, so any heat map can share the figure's colorbar logic."""
-    return [ColorGuide(cmap=m.get_cmap(), norm=m.norm, unit=unit, quantity=unit) for m in list(mappables)[:1]]
+    return [
+        ColorGuide(cmap=m.get_cmap(), norm=m.norm, unit=unit, quantity=quantity or unit) for m in list(mappables)[:1]
+    ]
 
 
 def measure_head_outline_bbox_px(ax: Any, renderer: Any) -> tuple[float, float, float, float] | None:
@@ -286,16 +290,29 @@ class PanelSpec:
     meta: dict[str, Any] = field(default_factory=dict)
 
 
+def _in_panel(draw: Callable[..., Any], target: str = "ax") -> Callable[[Any], Any]:
+    """``draw(ax)`` as it is; anything that takes ``compose``, as every ``bp.*.plot`` does, gets ``ax=`` and ``compose=True``."""
+    params = inspect.signature(draw).parameters.values()
+    if any(p.kind is p.VAR_KEYWORD or p.name == "compose" for p in params):
+        return lambda ax: draw(**{target: ax}, compose=True)
+    return draw
+
+
 def panel_spec(
-    draw: Callable[[Any], Any],
-    *,
+    draw: Callable[..., Any],
     natural_size_mm: tuple[float, float] | None = None,
+    *,
     group: str | None = None,
     label_panel: bool = True,
     panel_label: str | None = None,
     title: str | None = None,
 ) -> PanelSpec:
-    """Create a declarative single-axes :class:`PanelSpec`; ``title`` names the panel beside its letter."""
+    """Create a declarative single-axes :class:`PanelSpec`; ``title`` names the panel beside its letter.
+
+    ``draw`` is a function of one Axes, or a plot function with its data filled in:
+    ``panel_spec(partial(bp.erp.plot, conditions, picks=["Pz"]), (66, 40))``.
+    """
+    draw = _in_panel(draw)
 
     def draw_titled(ax):
         from ._render._axes import panel_name
@@ -327,7 +344,7 @@ def topo_panel_spec(
     """Create a declarative single-topomap :class:`PanelSpec` sized by head outline diameter."""
     d = float(LAYOUT_TOKENS.topo_row_mm if diameter_mm is None else diameter_mm)
     return PanelSpec(
-        draw=draw,
+        draw=_in_panel(draw),
         natural_size_mm=(d, d),
         group=group,
         label_panel=label_panel,
@@ -363,7 +380,7 @@ def topo_grid_panel_spec(
         panel_label=panel_label,
         kind="grid",
         meta={
-            "draw_fns": list(draw_fns),
+            "draw_fns": [_in_panel(f) for f in draw_fns],
             "nrow": int(nrow),
             "ncol": int(ncol),
             "diameter_mm": d,
@@ -372,6 +389,55 @@ def topo_grid_panel_spec(
             "group_header": group_header,
         },
     )
+
+
+def scale_for(
+    maps: Sequence[np.ndarray], info: Any, cmap: Any = None, style: Any = None
+) -> tuple[tuple[float, float], Any]:
+    """Limits and colormap for one group of maps; from four maps on, one strong map no longer sets the scale."""
+    if len(maps) < 4:
+        return shared_rounded_vlim(maps, info), cmap
+    return shared_topo_scale(maps, info, cmap or resolve_style(style).cmap)
+
+
+def topo_maps_panel_spec(
+    maps: Sequence[np.ndarray],
+    info: Any,
+    *,
+    labels: Sequence[str | None] | None = None,
+    masks: Sequence[Any] | None = None,
+    vlim: tuple[float, float] | None = None,
+    cmap: Any = None,
+    unit: str = "µV",
+    quantity: str | None = None,
+    nrow: int = 1,
+    diameter_mm: float | None = None,
+    style: Any = None,
+    **grid: Any,
+) -> PanelSpec:
+    """Scalp maps on one shared colour scale, each named below; ``masks`` mark significant electrodes.
+
+    Without ``vlim`` the maps set the scale themselves. To share it with other panels, take ``vlim, cmap`` from
+    :func:`shared_topo_scale`. ``quantity`` tells scales with the same unit apart (``cbar:<quantity>`` in the layout).
+    ``grid`` goes to :func:`topo_grid_panel_spec` (``group_header``, ``label_panel``, gaps).
+    """
+    from ._render.topomap import _factor, _picked_info
+    from .topo import plot
+
+    n = len(maps)
+    labels = [None] * n if labels is None else labels
+    masks = [None] * n if masks is None else masks
+    if not n or len(labels) != n or len(masks) != n:
+        raise ValueError(f"Need one label and one mask for each map; got {n}, {len(labels)} and {len(masks)}.")
+    if vlim is None:
+        shown = _factor(unit, _picked_info(info, None, None)[2], False)  # EEG arrays in V are drawn in µV
+        vlim, cmap = scale_for([shown * np.asarray(v, dtype=float) for v in maps], info, cmap, style)
+    common = dict(info=info, unit=unit, quantity=quantity, vlim=vlim, cmap=cmap, diameter_mm=diameter_mm, style=style)
+    draw = [
+        partial(plot, v, label=name, mask=m, label_loc="below", label_size=5.5, **common)
+        for v, name, m in zip(maps, labels, masks)
+    ]
+    return topo_grid_panel_spec(draw, nrow=nrow, ncol=-(-n // nrow), diameter_mm=diameter_mm, **grid)
 
 
 def templates_panel_spec(
@@ -387,7 +453,7 @@ def templates_panel_spec(
     """Create a declarative row of microstate template topomaps (24 mm including colored frame)."""
     d = float(LAYOUT_TOKENS.ms_template_mm if diameter_mm is None else diameter_mm)
     return PanelSpec(
-        draw=draw_fn,
+        draw=_in_panel(draw_fn, "axes"),
         natural_size_mm=(n_templates * d + max(0, n_templates - 1) * gap_mm, d),
         group=group,
         label_panel=label_panel,
@@ -413,6 +479,7 @@ def stack_panel_spec(
     ts = top_size_mm or (LAYOUT_TOKENS.ts_panel_w_mm, LAYOUT_TOKENS.ts_panel_h_mm)
     bs = bottom_size_mm or (ts[0], LAYOUT_TOKENS.ms_ribbon_h_mm)
     g = float(LAYOUT_TOKENS.ms_ribbon_gap_mm if gap_mm is None else gap_mm)
+    top_draw, bottom_draw = _in_panel(top_draw), _in_panel(bottom_draw)
     return PanelSpec(
         draw=top_draw,
         natural_size_mm=(max(ts[0], bs[0]), ts[1] + g + bs[1]),
@@ -729,6 +796,60 @@ def _deduplicate_guides(measured: Mapping[Any, MeasuredSlot]) -> tuple[list[Lege
     return list(leg_seen.values()), list(col_seen.values())
 
 
+def _outer_labels(
+    specs: Mapping[Any, PanelSpec], spans: Mapping[Any, tuple[slice, slice]], axes: str
+) -> dict[Any, PanelSpec]:
+    """Drop the x labels of panels with another panel below them, and the y labels of panels with one to their left."""
+
+    def inner(draw, x, y):
+        def f(ax):
+            out = draw(ax)
+            if x:
+                ax.set_xlabel("")
+                ax.tick_params(labelbottom=False)
+            if y:
+                ax.set_ylabel("")
+                ax.tick_params(labelleft=False)
+            return out
+
+        return f
+
+    out = dict(specs)
+    single = [k for k, s in specs.items() if s.kind == "single"]
+    for k in single:
+        rows, cols = spans[k]
+        x = "x" in axes and any(spans[j][1] == cols and spans[j][0].start >= rows.stop for j in single)
+        y = "y" in axes and any(spans[j][0] == rows and spans[j][1].stop <= cols.start for j in single)
+        if x or y:
+            out[k] = replace(specs[k], draw=inner(specs[k].draw, x, y))
+    return out
+
+
+def _assign_colorbars(
+    slots: Sequence[Any],
+    guides: Sequence[ColorGuide],
+    measured: Mapping[Any, MeasuredSlot],
+    spans: Mapping[Any, tuple[slice, slice]],
+) -> dict[Any, ColorGuide]:
+    """The scale each colorbar slot shows: the one it names, else that of the panels in its rows, else by order."""
+    out: dict[Any, ColorGuide] = {}
+    for i, slot in enumerate(slots):
+        _, _, name = slot.partition(":")
+        rows = spans[slot][0]
+        named = [g for g in guides if name and name in (g.quantity, g.unit)]
+        beside = (
+            g
+            for k, m in measured.items()
+            if spans[k][0].start < rows.stop and spans[k][0].stop > rows.start
+            for g in m.guides
+            if isinstance(g, ColorGuide)
+        )
+        guide = named[0] if named else next(beside, guides[i] if i < len(guides) else None)
+        if guide is not None:
+            out[slot] = guide
+    return out
+
+
 def compose_mosaic(
     layout: str | Sequence[Sequence[Any]],
     panels: Mapping[Any, PanelSpec | Callable[[Any], Any]],
@@ -748,6 +869,7 @@ def compose_mosaic(
     kind: str = "mosaic",
     label_panels: bool = True,
     clear_titles: bool = True,
+    outer_labels: str = "",
 ) -> Display:
     """Measure, place, draw guides, and apply house rules for a multi-panel mosaic figure.
 
@@ -759,6 +881,8 @@ def compose_mosaic(
       by ``s = max_width_mm / width`` without scaling fonts; raises ``ValueError`` if ``s < 0.8``.
     - Guides (legends and colorbars) are deduplicated, measured, and drawn into
       reserved slots after panels are placed.
+    - ``outer_labels`` (``"x"``, ``"y"`` or ``"xy"``) names the axes the panels share: only the lowest panel of a
+      column and the leftmost of a row then keep those labels.
     """
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.cm import ScalarMappable
@@ -800,12 +924,11 @@ def compose_mosaic(
         elif k in panels:
             panel_keys_in_order.append(k)
 
+    specs = {k: panels[k] if isinstance(panels[k], PanelSpec) else panel_spec(panels[k]) for k in panel_keys_in_order}
+    specs = _outer_labels(specs, spans, outer_labels)
+
     # Step 1: Measure every panel at its natural size.
-    measured: dict[Any, MeasuredSlot] = {}
-    for k in panel_keys_in_order:
-        raw = panels[k]
-        spec = raw if isinstance(raw, PanelSpec) else PanelSpec(draw=raw)
-        measured[k] = _measure_spec(k, spec, style=style, dpi=dpi)
+    measured = {k: _measure_spec(k, spec, style=style, dpi=dpi) for k, spec in specs.items()}
 
     # Collect & deduplicate guides.
     leg_guides, col_guides = _deduplicate_guides(measured)
@@ -821,33 +944,7 @@ def compose_mosaic(
                 seen_col.add(g.dedup_key)
 
     # Match color guides to cbar slots.
-    cbar_assign: dict[Any, ColorGuide] = {}
-    if cbar_slots and col_guides:
-        for idx, ck in enumerate(cbar_slots):
-            q_name = ck.split(":", 1)[1] if ":" in ck else None
-            matched = None
-            if q_name:
-                for cg in col_guides:
-                    if cg.quantity == q_name or cg.unit == q_name:
-                        matched = cg
-                        break
-            if matched is None:
-                # Slots split by row share one scale: take the guide of the panels in this slot's rows.
-                r_ck = spans[ck][0]
-                matched = next(
-                    (
-                        g
-                        for pk in panel_keys_in_order
-                        if spans[pk][0].start < r_ck.stop and spans[pk][0].stop > r_ck.start
-                        for g in measured[pk].guides
-                        if isinstance(g, ColorGuide)
-                    ),
-                    None,
-                )
-            if matched is None and idx < len(col_guides):
-                matched = col_guides[idx]
-            if matched is not None:
-                cbar_assign[ck] = matched
+    cbar_assign = _assign_colorbars(cbar_slots, col_guides, measured, spans)
 
     # Match legend guides to legend slots.
     leg_assign: dict[Any, LegendGuide] = {}
@@ -904,12 +1001,8 @@ def compose_mosaic(
 
     # Determine which panels receive a panel letter.
     labeled_keys: list[Any] = []
-    if label_panels and len(panel_keys_in_order) > 1:
-        for pk in panel_keys_in_order:
-            raw = panels[pk]
-            spec = raw if isinstance(raw, PanelSpec) else PanelSpec(draw=raw)
-            if spec.label_panel:
-                labeled_keys.append(pk)
+    if label_panels and len(specs) > 1:
+        labeled_keys = [k for k, spec in specs.items() if spec.label_panel]
 
     for k in panel_keys_in_order:
         r_sl, c_sl = spans[k]
@@ -1036,9 +1129,7 @@ def compose_mosaic(
     lead_axes: dict[Any, Any] = {}
 
     # Place panels at exact mm positions (aligned by data-box left edge & top edge).
-    for k in panel_keys_in_order:
-        raw = panels[k]
-        spec = raw if isinstance(raw, PanelSpec) else PanelSpec(draw=raw)
+    for k, spec in specs.items():
         m = measured[k]
         r_sl, c_sl = spans[k]
         r0, c0 = r_sl.start, c_sl.start
@@ -1246,9 +1337,7 @@ def compose_mosaic(
     if labeled_keys:
         fp_panel = house_font(active.panel_label_size, legacy=is_legacy)
         for idx, pk in enumerate(labeled_keys):
-            raw = panels[pk]
-            spec = raw if isinstance(raw, PanelSpec) else PanelSpec(draw=raw)
-            lbl = spec.panel_label or _index_to_panel_label(idx, upper=False)
+            lbl = specs[pk].panel_label or _index_to_panel_label(idx, upper=False)
             ax_lead = lead_axes[pk]
             # Fixed offset from the data box, so letters in one row or column line up whatever the panel size.
             ax_lead.annotate(

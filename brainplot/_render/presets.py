@@ -13,6 +13,7 @@ Follows ``docs/review/compose-layout-spec.md`` v2 (R1–R4):
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -20,7 +21,7 @@ import numpy as np
 from .._display import Display
 from .._slide_helpers import STATE_COLOURS, segment
 from .._style import resolve_style
-from .._compose import round_symmetric_limit, shared_topo_scale
+from .._compose import round_symmetric_limit, scale_for
 from .._tokens import COMPOSE_CELL_MM, LAYOUT_TOKENS
 
 
@@ -107,7 +108,6 @@ def plot_erp_combo(
     from matplotlib.colors import Normalize
 
     from .. import erp as _erp
-    from .. import topo as _topo
     from .._compose import ColorGuide
     from .topomap import banded_cmap
     from .._house import data_ylim
@@ -116,7 +116,7 @@ def plot_erp_combo(
         panel_spec,
         place_inset_topomaps,
         shared_rounded_vlim,
-        topo_grid_panel_spec,
+        topo_maps_panel_spec,
     )
 
     if map_placement not in ("side", "inset"):
@@ -214,37 +214,18 @@ def plot_erp_combo(
 
             panel_specs[f"wf_{r_i}"] = panel_spec(_make_wf(), natural_size_mm=wave_sz)
 
-            topo_fns = []
-            for l, lab in lines:
-                vec = topo[(p, l)]
-
-                def _make_t(v=vec, lb=lab):
-                    return lambda ax: _topo.plot(
-                        v,
-                        info=info,
-                        unit="µV",
-                        vlim=vlim_shared,
-                        cmap=use_cmap,
-                        label=lb,
-                        label_loc="below",
-                        label_size=5.5,
-                        diameter_mm=d_topo,
-                        quantity="µV",
-                        compose=True,
-                        ax=ax,
-                        style=style,
-                    )
-
-                topo_fns.append(_make_t())
-
-            panel_specs[f"topo_{r_i}"] = topo_grid_panel_spec(
-                topo_fns,
+            panel_specs[f"topo_{r_i}"] = topo_maps_panel_spec(
+                [topo[(p, l)] for l, _ in lines],
+                info,
+                labels=[lab for _, lab in lines],
+                vlim=vlim_shared,
+                cmap=use_cmap,
                 nrow=nrow_t,
-                ncol=ncol_t,
                 diameter_mm=d_topo,
                 col_gap_mm=float(tok["topo_col_gap"]),
                 row_gap_mm=float(tok["topo_row_gap"]),
                 group_header=win_hdr,
+                style=style,
             )
 
         return compose_mosaic(
@@ -285,8 +266,6 @@ def plot_erp_combo(
                 sd=series_dict,
                 lbl=names[key],
                 first=(r_i == c_i == 0),
-                inner_x=(r_i + 1 < len(rows) and c_i < len(rows[r_i + 1])),
-                inner_y=c_i > 0,
             ):
                 def _draw(ax):
                     # Omit full-height axvspan on inset panels (matches signed baseline; keeps bottom-right clear).
@@ -306,13 +285,6 @@ def plot_erp_combo(
                     ax.set_xlim(lo_ms / 1000.0, hi_ms / 1000.0)
                     # Enforce exact unified ylim after journal_l_axes / cross_axes
                     ax.set_ylim(ylim_shared[0], ylim_shared[1])
-                    if not is_legacy:  # all panels share both scales: label the outer edge only
-                        if inner_x:
-                            ax.set_xlabel("")
-                            ax.tick_params(labelbottom=False)
-                        if inner_y:
-                            ax.set_ylabel("")
-                            ax.tick_params(labelleft=False)
                     return disp
 
                 return _draw
@@ -355,6 +327,7 @@ def plot_erp_combo(
         legend_ncol=min(len(lines), 4),
         cbar_titles={"cbar": "µV"},
         cbar_height_by_group={"cbar": float(tok["cbar_h"])},
+        outer_labels="" if is_legacy else "xy",  # all panels share both scales
         style=style,
         kind="erp_combo",
     )
@@ -448,7 +421,8 @@ def plot_microstate_states(
     if has_topo:
         layout.append(["topo"] * c_cnt)
         panel_specs["topo"] = templates_panel_spec(
-            lambda t_axes: _ms.plot(
+            partial(
+                _ms.plot,
                 c_mat,
                 kind="templates",
                 info=use_info,
@@ -457,8 +431,6 @@ def plot_microstate_states(
                 vlim=vlim_map,
                 cmap=use_cmap,
                 frame_lw=0.9,
-                axes=t_axes,
-                compose=True,
                 style=style,
             ),
             n_templates=k,
@@ -567,7 +539,7 @@ def plot_topo_table(
 ) -> Display:
     """Declarative condition × component topomap table via ``compose_mosaic``."""
     from .. import topo as _topo
-    from ..mosaic import compose_mosaic, shared_rounded_vlim, topo_panel_spec
+    from ..mosaic import compose_mosaic, topo_panel_spec
 
     tok = COMPOSE_CELL_MM["topo_table"]
     if not isinstance(data, Mapping) or not data:
@@ -605,16 +577,11 @@ def plot_topo_table(
     nr, ncmp = len(rows_meta), len(norm_comps)
     vals = [[arr[:, _sample_mask(ms, lo, hi)].mean(axis=1) for _, lo, hi in norm_comps] for _, arr in rows_meta]
 
-    def _scale(maps):
-        return (
-            shared_topo_scale(maps, use_info, use_cmap)
-            if len(maps) >= 4
-            else (shared_rounded_vlim(maps, use_info), use_cmap)
-        )
-
-    vlim_main, cmap_main = _scale([vals[i][j] for i in range(n_main) for j in range(ncmp)])
+    vlim_main, cmap_main = scale_for([vals[i][j] for i in range(n_main) for j in range(ncmp)], use_info, use_cmap)
     vlim_diff, cmap_diff = (
-        _scale([vals[i][j] for i in range(n_main, nr) for j in range(ncmp)]) if diffs else (vlim_main, cmap_main)
+        scale_for([vals[i][j] for i in range(n_main, nr) for j in range(ncmp)], use_info, use_cmap)
+        if diffs
+        else (vlim_main, cmap_main)
     )
 
     layout = [[f"c_{i}_{j}" for j in range(ncmp)] + ["cbar:main"] for i in range(n_main)]
@@ -632,25 +599,22 @@ def plot_topo_table(
             hdr = (f"{c_name}\n{lo:g}–{hi:g} ms" if c_name else f"{lo:g}–{hi:g} ms") if i == 0 else None
             lbl_b = r_lbl if j == 0 else None
 
-            def _make_cell(vec=vals[i][j], v=vl, q=qty, h=hdr, rl=lbl_b, cm=cm):
-                return lambda ax: _topo.plot(
-                    vec,
-                    info=use_info,
-                    unit="µV",
-                    vlim=v,
-                    cmap=cm,
-                    label=h,
-                    label_loc="above",
-                    label_weight="bold" if h is not None else None,
-                    row_label=rl,
-                    diameter_mm=d_cell,
-                    quantity=q,
-                    compose=True,
-                    ax=ax,
-                    style=style,
-                )
-
-            panel_specs[slot_key] = topo_panel_spec(_make_cell(), diameter_mm=d_cell, quantity=qty)
+            cell = partial(
+                _topo.plot,
+                vals[i][j],
+                info=use_info,
+                unit="µV",
+                vlim=vl,
+                cmap=cm,
+                label=hdr,
+                label_loc="above",
+                label_weight="bold" if hdr is not None else None,
+                row_label=lbl_b,
+                diameter_mm=d_cell,
+                quantity=qty,
+                style=style,
+            )
+            panel_specs[slot_key] = topo_panel_spec(cell, diameter_mm=d_cell, quantity=qty)
 
     cbar_titles = {"cbar:main": "µV", "cbar:diff": "µV"}
     cbar_h = {"cbar:main": float(tok["cbar_h_main"]), "cbar:diff": float(tok["cbar_h_diff"])}
@@ -680,7 +644,7 @@ def plot_topo_timeseries(
 ) -> Display:
     """Declarative row of scalp topomaps with one shared colorbar via ``compose_mosaic``."""
     from .. import topo as _topo
-    from ..mosaic import compose_mosaic, shared_rounded_vlim, topo_panel_spec
+    from ..mosaic import compose_mosaic, topo_panel_spec
 
     tok = COMPOSE_CELL_MM["topo_timeseries"]
     t_list = [float(t) for t in times]
@@ -697,36 +661,28 @@ def plot_topo_timeseries(
                 vals.append(np.asarray(data.data[:, m_win].mean(axis=1), dtype=float) * 1e6)
             else:
                 vals.append(np.asarray(data.data[:, idx], dtype=float) * 1e6)
-        vlim, cmap = (
-            shared_topo_scale(vals, use_info, cmap or resolve_style(style).cmap)
-            if len(vals) >= 4
-            else (shared_rounded_vlim(vals, use_info), cmap)
-        )
+        vlim, cmap = scale_for(vals, use_info, cmap, style)
 
     use_labels = list(labels) if labels is not None else [f"{t * 1000:g} ms" for t in t_list]
     d_cell = float(tok["topo_head"])
     layout = [[f"t_{i}" for i in range(n)] + ["cbar"]]
     panel_specs = {}
     for i, (t, lab) in enumerate(zip(t_list, use_labels)):
-
-        def _make_t(tv=t, lb=lab):
-            return lambda ax: _topo.plot(
-                data,
-                info=info,
-                time=tv,
-                average=average,
-                vlim=vlim,
-                cmap=cmap,
-                label=lb,
-                label_loc="below",
-                diameter_mm=d_cell,
-                quantity="µV",
-                compose=True,
-                ax=ax,
-                style=style,
-            )
-
-        panel_specs[f"t_{i}"] = topo_panel_spec(_make_t(), diameter_mm=d_cell, quantity="µV")
+        draw = partial(
+            _topo.plot,
+            data,
+            info=info,
+            time=t,
+            average=average,
+            vlim=vlim,
+            cmap=cmap,
+            label=lab,
+            label_loc="below",
+            diameter_mm=d_cell,
+            quantity="µV",
+            style=style,
+        )
+        panel_specs[f"t_{i}"] = topo_panel_spec(draw, diameter_mm=d_cell, quantity="µV")
 
     return compose_mosaic(
         layout,
@@ -758,15 +714,9 @@ def plot_erp_tfr(
     return compose_mosaic(
         [["erp", "."], ["tfr", "cbar"]],
         {
-            "erp": panel_spec(
-                lambda ax: _erp.plot(evoked, picks=picks, windows=windows, compose=True, ax=ax, style=style),
-                natural_size_mm=size,
-            ),
+            "erp": panel_spec(partial(_erp.plot, evoked, picks=picks, windows=windows, style=style), size),
             "tfr": panel_spec(
-                lambda ax: _tfr.plot(
-                    tfr, kind="power", picks=picks, reduce="mean", unit=unit, compose=True, ax=ax, style=style
-                ),
-                natural_size_mm=size,
+                partial(_tfr.plot, tfr, kind="power", picks=picks, reduce="mean", unit=unit, style=style), size
             ),
         },
         style=style,
@@ -841,7 +791,8 @@ def plot_cluster_summary(
         {
             "raster": panel_spec(_raster, natural_size_mm=size),
             "topo": topo_panel_spec(
-                lambda ax: _topo.plot(
+                partial(
+                    _topo.plot,
                     topo_vec,
                     info=info,
                     unit="t",
@@ -851,8 +802,6 @@ def plot_cluster_summary(
                     label=f"{w_lo * 1000:g}–{w_hi * 1000:g} ms",
                     label_loc="below",
                     diameter_mm=d_topo,
-                    compose=True,
-                    ax=ax,
                     style=style,
                 ),
                 diameter_mm=d_topo,
@@ -882,13 +831,8 @@ def plot_source_wave(
     return compose_mosaic(
         [["source", "wave"]],
         {
-            "source": panel_spec(
-                lambda ax: _source.plot(stc, kind="envelope", ax=ax, style=style), natural_size_mm=size
-            ),
-            "wave": panel_spec(
-                lambda ax: _erp.plot(evoked, picks=picks, windows=windows, compose=True, ax=ax, style=style),
-                natural_size_mm=size,
-            ),
+            "source": panel_spec(partial(_source.plot, stc, kind="envelope", style=style), size),
+            "wave": panel_spec(partial(_erp.plot, evoked, picks=picks, windows=windows, style=style), size),
         },
         style=style,
         kind="source_wave",
@@ -1084,51 +1028,37 @@ def plot_microstate_compare_grid(
         vlim = shared_rounded_vlim(c_mat, info)
         idx_lab = segment(x_uv, c_mat, info["sfreq"], min_segment_ms, sens)
         lab_strs = [s_labs[int(v)] for v in idx_lab]
-        is_last = i == len(methods) - 1
 
         layout.append([f"tpl_{i}", f"gfp_{i}"])
 
-        def _make_tpl(cm=c_mat, sl=s_labs, col=colors, vl=vlim):
-            return lambda t_axes: _ms.plot(
-                cm,
-                kind="templates",
-                info=info,
-                labels=sl,
-                colors=col,
-                vlim=vl,
-                cmap=use_cmap,
-                frame_lw=0.9,
-                axes=t_axes,
-                compose=True,
-                style=style,
-            )
+        maps = partial(
+            _ms.plot,
+            c_mat,
+            kind="templates",
+            info=info,
+            labels=s_labs,
+            colors=colors,
+            vlim=vlim,
+            cmap=use_cmap,
+            frame_lw=0.9,
+            style=style,
+        )
+        gfp = partial(
+            _ms.plot,
+            x_uv,
+            kind="gfp",
+            times=t_s,
+            unit="uV",
+            labels=lab_strs,
+            state_order=s_labs,
+            state_colors=colors,
+            fill_alpha=0.55,
+            style=style,
+        )
+        panel_specs[f"tpl_{i}"] = templates_panel_spec(maps, n_templates=k, diameter_mm=tpl_d, gap_mm=tpl_gap)
+        panel_specs[f"gfp_{i}"] = panel_spec(gfp, gfp_sz, title=label.replace("K=", "K = "))
 
-        def _make_gfp(ls=lab_strs, sl=s_labs, col=colors, last=is_last):
-            def _draw(ax):
-                disp = _ms.plot(
-                    x_uv,
-                    kind="gfp",
-                    times=t_s,
-                    unit="uV",
-                    labels=ls,
-                    state_order=sl,
-                    state_colors=col,
-                    fill_alpha=0.55,
-                    compose=True,
-                    ax=ax,
-                    style=style,
-                )
-                if not last:
-                    ax.set_xlabel("")
-                    ax.set_xticklabels([])
-                return disp
-
-            return _draw
-
-        panel_specs[f"tpl_{i}"] = templates_panel_spec(_make_tpl(), n_templates=k, diameter_mm=tpl_d, gap_mm=tpl_gap)
-        panel_specs[f"gfp_{i}"] = panel_spec(_make_gfp(), natural_size_mm=gfp_sz, title=label.replace("K=", "K = "))
-
-    return compose_mosaic(layout, panel_specs, style=style, kind="microstate_compare_grid")
+    return compose_mosaic(layout, panel_specs, outer_labels="x", style=style, kind="microstate_compare_grid")
 
 
 def plot_microstate_subject_ribbons(
@@ -1181,7 +1111,8 @@ def plot_microstate_subject_ribbons(
     layout = [["topo"], ["ribbons"]]
     panel_specs = {
         "topo": templates_panel_spec(
-            lambda t_axes: _ms.plot(
+            partial(
+                _ms.plot,
                 c_mat,
                 kind="templates",
                 info=info,
@@ -1190,8 +1121,6 @@ def plot_microstate_subject_ribbons(
                 vlim=vlim,
                 cmap=use_cmap,
                 frame_lw=0.9,
-                axes=t_axes,
-                compose=True,
                 style=style,
             ),
             n_templates=k,
@@ -1203,15 +1132,14 @@ def plot_microstate_subject_ribbons(
             ),
         ),
         "ribbons": panel_spec(
-            lambda ax: _ms.plot(
+            partial(
+                _ms.plot,
                 ribbon_rows,
                 kind="ribbon",
                 times=t_s,
                 state_order=s_order,
                 state_colors=colors,
                 row_labels=s_labs,
-                compose=True,
-                ax=ax,
                 style=style,
             ),
             natural_size_mm=tuple(tok["ribbons"]),
