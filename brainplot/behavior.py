@@ -29,6 +29,9 @@ from ._pipeline import (
 __all__ = ["plot"]
 
 _BEHAVIOR_KINDS = (
+    "paired_points",
+    "point_ci",
+    "interaction",
     "raincloud",
     "box",
     "violin",
@@ -48,7 +51,7 @@ _BEHAVIOR_KINDS = (
 def plot(
     data: Any,
     *,
-    kind: str = "raincloud",
+    kind: str = "point_ci",
     ax: Any = None,
     subfig: Any = None,
     cax: Any = None,
@@ -87,6 +90,7 @@ def plot(
     if style is not None:
         kwargs["style"] = style
 
+    compose = bool(kwargs.pop("compose", False))
     if kind in ("scatter", "correlation", "forest"):
         from . import stats
 
@@ -117,5 +121,11 @@ def plot(
         from ._render.modalities import plot_behavior
 
         ax_out = plot_behavior(data, kind=kind, **kwargs)
-        disp = Display(root_figure(ax_out), ax_out, kind="behavior")
+        guides = []
+        if compose and ax_out.get_legend() is not None:  # the composed figure draws one shared legend
+            from ._compose import extract_legend_guide
+
+            guides = [extract_legend_guide(ax_out)]
+            ax_out.get_legend().remove()
+        disp = Display(root_figure(ax_out), ax_out, kind="behavior", guides=guides)
         return apply_post_plot_options(disp, post_opts, active=active)

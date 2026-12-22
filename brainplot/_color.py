@@ -66,3 +66,10 @@ def cielab_from_linear(lin) -> np.ndarray:
 def ink(color) -> str:
     """Choose 'black' or 'white' foreground ink based on relative luminance (0.3 cutoff)."""
     return "black" if float(_LUMINANCE_WEIGHTS @ linear_rgb(color)) > 0.3 else "white"
+
+
+def tint(color, amount: float = 0.5) -> str:
+    """Mix a color with white by ``amount`` (0 keeps it, 1 gives white)."""
+    from matplotlib.colors import to_hex
+
+    return to_hex(tuple(v + (1.0 - v) * amount for v in to_rgb(color)))

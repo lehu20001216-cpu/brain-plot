@@ -287,7 +287,7 @@ def test_theme_and_house_context_isolation():
     assert ctx_before == {
         "style": "brain-paper",
         "palette": None,
-        "tone": "cool",
+        "tone": "paper",
         "panel_label_case": "lower",
         "polarity": "positive_up",
         "cmap": "RdBu_r",
@@ -323,7 +323,7 @@ def test_theme_and_house_context_isolation():
             assert bp.active_style_context() == {
                 "style": "cell",
                 "palette": None,
-                "tone": "cool",
+                "tone": "paper",
                 "panel_label_case": "lower",
                 "polarity": "positive_up",
                 "cmap": "RdBu_r",

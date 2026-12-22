@@ -545,7 +545,12 @@ def test_besa_utf8_bom_preserves_first_electrode(tmp_path: Path) -> None:
 def _make_info_16() -> mne.Info:
     ch_names = ["Fp1", "Fp2", "F3", "Fz", "F4", "C3", "Cz", "C4", "P3", "Pz", "P4", "O1", "Oz", "O2", "T7", "T8"]
     info = mne.create_info(ch_names, sfreq=100.0, ch_types="eeg")
-    info.set_montage(mne.channels.make_standard_montage("standard_1020"), on_missing="ignore")
+    info.set_montage(
+        mne.channels.make_standard_montage(
+            "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"
+        ),
+        on_missing="ignore",
+    )
     return info
 
 

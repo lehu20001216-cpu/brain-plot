@@ -1,0 +1,1270 @@
+"""Measure-then-place composition engine for brainplot (compose-layout-spec v1).
+
+Pipeline:
+0. Unified parameters (shared rounded symmetric vlim before drawing any panel).
+1. Measure each panel at its natural data-box size on a temporary canvas to get
+   exact decoration margins (left, right, top, bottom in mm) and emitted guides.
+2. Place panels on a grid where each column aligns data-box left edges and each
+   row aligns data-box top edges; panels are never stretched or squashed.
+3. Measure and place deduplicated LegendGuide / ColorGuide objects in declared
+   or default guide areas using fig.legend(Line2D proxy) and fig.colorbar(ScalarMappable).
+4. Apply deterministic house rules (clear titles, bold lowercase 8 pt panel labels).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+
+from ._display import Display
+from ._house import MM, common_sphere, row_major
+from ._slide_helpers import shared_vmax
+from ._style import resolve_style
+from ._tokens import LAYOUT_TOKENS
+
+
+@dataclass(frozen=True)
+class LegendGuide:
+    """Declarative legend specification emitted by a single-plot function in compose mode."""
+
+    entries: tuple[tuple[str, str, str, float, str], ...]
+    scope: str | None = None
+
+
+@dataclass(frozen=True)
+class ColorGuide:
+    """Declarative colorbar specification emitted by a single-plot function in compose mode."""
+
+    cmap: Any
+    norm: Any
+    unit: str
+    quantity: str = ""
+    scope: str | None = None
+
+    @property
+    def dedup_key(self) -> tuple[str, str, float, float]:
+        cmap_name = self.cmap if isinstance(self.cmap, str) else getattr(self.cmap, "name", str(self.cmap))
+        vmin = float(self.norm.vmin) if self.norm is not None else 0.0
+        vmax = float(self.norm.vmax) if self.norm is not None else 1.0
+        return (self.quantity or self.unit, cmap_name, round(vmin, 6), round(vmax, 6))
+
+
+Guide = LegendGuide | ColorGuide
+
+
+def round_symmetric_limit(val: float) -> float:
+    """Round a positive scalar up to a clean 1–2 significant-digit limit for symmetric colorbars."""
+    v = float(val)
+    if not np.isfinite(v) or v <= 0:
+        return 1.0
+    exp = np.floor(np.log10(v))
+    base = 10.0**exp
+    mant = v / base
+    for nice in (1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.2, 2.5, 2.8, 3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0):
+        if mant <= nice + 1e-9:
+            return float(nice * base)
+    return float(10.0 * base)
+
+
+def shared_rounded_vlim(
+    values: Sequence[np.ndarray],
+    info: Any = None,
+    *,
+    sphere: Any = None,
+    round_limit: bool = True,
+) -> tuple[float, float]:
+    """Compute one symmetric (rounded) vlim across all maps of the same physical quantity."""
+    arrs = [np.asarray(v, dtype=float) for v in values]
+    raw = max(float(np.nanmax(np.abs(a))) for a in arrs) if arrs else 1.0
+    if info is not None:
+        use_sphere = common_sphere(info) if sphere is None else sphere
+        raw = max(raw, float(shared_vmax(arrs, info, use_sphere)))
+    raw = max(raw, 1e-6)
+    vmax = round_symmetric_limit(raw) if round_limit else raw
+    return (-vmax, vmax)
+
+
+def shared_topo_scale(
+    values: Sequence[np.ndarray],
+    info: Any,
+    cmap: Any = "RdBu_r",
+    *,
+    coverage: float = 0.98,
+    steps: int | None = None,
+    ch_type: str | None = None,
+) -> tuple[tuple[float, float], Any]:
+    """Symmetric limits and stepped colormap for many maps on one scale.
+
+    One strong patch would leave every other map in the two palest steps, so the limit covers ``coverage`` of the
+    displayed scalp area instead of the maximum. The colour bar then ends in points: colours there mean "or beyond".
+    """
+    from ._render.topomap import banded_cmap
+    from ._slide_helpers import TopomapGridInterpolator
+
+    interp = TopomapGridInterpolator(info, common_sphere(info), ch_type=ch_type)
+    shown = np.concatenate([np.abs(np.ma.compressed(interp.evaluate(np.asarray(v, dtype=float))[0])) for v in values])
+    vmax = round_symmetric_limit(max(float(np.quantile(shown, coverage)), 1e-6))
+    own = resolve_style(None).topo_steps
+    cm = banded_cmap(cmap, steps or (own if own > 32 else 16))
+    if vmax < shown.max():
+        cm = cm.copy()
+        cm.colorbar_extend = "both"
+    return (-vmax, vmax), cm
+
+
+def extract_legend_guide(ax: Any, *, scope: str | None = None) -> LegendGuide | None:
+    """Extract a LegendGuide from plotted Line2D / Patch artists without drawing a legend."""
+    from matplotlib import colors as mcolors
+
+    entries: list[tuple[str, str, str, float, str]] = []
+    for ln in getattr(ax, "lines", ()):
+        lbl = str(ln.get_label() or "")
+        if not lbl or lbl.startswith("_"):
+            continue
+        try:
+            col = mcolors.to_hex(ln.get_color()).lower()
+        except Exception:
+            col = str(ln.get_color())
+        ls = str(ln.get_linestyle())
+        lw = float(ln.get_linewidth())
+        mk = str(ln.get_marker() or "")
+        if mk in ("None", "none"):
+            mk = ""
+        entries.append((lbl, col, ls, lw, mk))
+    for box in getattr(ax, "containers", ()):  # errorbar series carry their label on the container
+        lbl, ln = str(box.get_label() or ""), box[0] if len(box) else None
+        if lbl and not lbl.startswith("_") and hasattr(ln, "get_linestyle") and hasattr(ln, "get_marker"):
+            bare = (
+                str(ln.get_linestyle()) in ("None", "none", "", " ") or not ln.get_linewidth()
+            )  # unjoined points: the marker is the key
+            entries.append(
+                (
+                    lbl,
+                    mcolors.to_hex(ln.get_color()).lower(),
+                    str(ln.get_linestyle()),
+                    float(ln.get_linewidth()),
+                    str(ln.get_marker()) if bare else "",
+                )
+            )
+    if not entries:
+        return None
+    return LegendGuide(entries=tuple(entries), scope=scope)
+
+
+def mappable_guides(mappables: Sequence[Any], unit: str) -> list[ColorGuide]:
+    """ColorGuide for the first image/mesh on a panel, so any heat map can share the figure's colorbar logic."""
+    return [ColorGuide(cmap=m.get_cmap(), norm=m.norm, unit=unit, quantity=unit) for m in list(mappables)[:1]]
+
+
+def measure_head_outline_bbox_px(ax: Any, renderer: Any) -> tuple[float, float, float, float] | None:
+    """Measure the head outline circle bbox (x0, y0, x1, y1) in display pixels."""
+    best = None
+    best_n = 0
+    for ln in getattr(ax, "lines", ()):
+        xd = np.asarray(ln.get_xdata(), dtype=float)
+        yd = np.asarray(ln.get_ydata(), dtype=float)
+        if xd.size < 40 or yd.size != xd.size:
+            continue
+        valid = np.isfinite(xd) & np.isfinite(yd)
+        if valid.sum() < 40:
+            continue
+        x_lo, x_hi = float(xd[valid].min()), float(xd[valid].max())
+        y_lo, y_hi = float(yd[valid].min()), float(yd[valid].max())
+        # Head circle is approximately square in data coordinates.
+        w_d, h_d = x_hi - x_lo, y_hi - y_lo
+        if w_d <= 0 or h_d <= 0:
+            continue
+        if abs(w_d - h_d) / max(w_d, h_d) > 0.15:
+            continue
+        if valid.sum() >= best_n:
+            best_n = int(valid.sum())
+            p0 = ax.transData.transform((x_lo, y_lo))
+            p1 = ax.transData.transform((x_hi, y_hi))
+            best = (
+                float(min(p0[0], p1[0])),
+                float(min(p0[1], p1[1])),
+                float(max(p0[0], p1[0])),
+                float(max(p0[1], p1[1])),
+            )
+    return best
+
+
+def measure_head_diameter_mm(ax: Any, renderer: Any) -> float | None:
+    """Return the head outline diameter (mm) on the root figure canvas."""
+    bb = measure_head_outline_bbox_px(ax, renderer)
+    if bb is None:
+        return None
+    dpi = float(ax.figure.dpi)
+    px_to_mm = 25.4 / max(dpi, 1e-6)
+    return 0.5 * ((bb[2] - bb[0]) + (bb[3] - bb[1])) * px_to_mm
+
+
+def _tight_deco_mm(
+    ax: Any, fig: Any, renderer: Any, data_rect_mm: tuple[float, float, float, float]
+) -> tuple[float, float, float, float]:
+    """Return (left, right, top, bottom) decoration margins in mm outside data_rect_mm."""
+    x0, y0, w, h = data_rect_mm
+    dpi = float(fig.dpi)
+    px_to_mm = 25.4 / max(dpi, 1e-6)
+    try:
+        tbb = ax.get_tightbbox(renderer)
+    except Exception:
+        return (0.0, 0.0, 0.0, 0.0)
+    if tbb is None:
+        return (0.0, 0.0, 0.0, 0.0)
+    tx0 = float(tbb.x0) * px_to_mm
+    ty0 = float(tbb.y0) * px_to_mm
+    tx1 = float(tbb.x1) * px_to_mm
+    ty1 = float(tbb.y1) * px_to_mm
+    return (
+        max(0.0, x0 - tx0),
+        max(0.0, tx1 - (x0 + w)),
+        max(0.0, ty1 - (y0 + h)),
+        max(0.0, y0 - ty0),
+    )
+
+
+def _group_tight_deco_mm(
+    axes_list: Sequence[Any],
+    fig: Any,
+    renderer: Any,
+    box_rect_mm: tuple[float, float, float, float],
+) -> tuple[float, float, float, float]:
+    """Return (left, right, top, bottom) decoration margins in mm outside a multi-axes group box."""
+    x0, y0, w, h = box_rect_mm
+    dpi = float(fig.dpi)
+    px_to_mm = 25.4 / max(dpi, 1e-6)
+    lx, rx, tx, bx = 0.0, 0.0, 0.0, 0.0
+    for ax in axes_list:
+        if not ax.get_visible():
+            continue
+        try:
+            tbb = ax.get_tightbbox(renderer)
+        except Exception:
+            continue
+        if tbb is None:
+            continue
+        tx0 = float(tbb.x0) * px_to_mm
+        ty0 = float(tbb.y0) * px_to_mm
+        tx1 = float(tbb.x1) * px_to_mm
+        ty1 = float(tbb.y1) * px_to_mm
+        lx = max(lx, x0 - tx0)
+        rx = max(rx, tx1 - (x0 + w))
+        tx = max(tx, ty1 - (y0 + h))
+        bx = max(bx, y0 - ty0)
+    return (lx, rx, tx, bx)
+
+
+@dataclass
+class MeasuredSlot:
+    """Measured natural geometry of one panel slot before final placement."""
+
+    key: Any
+    data_w_mm: float
+    data_h_mm: float
+    left_mm: float
+    right_mm: float
+    top_mm: float
+    bottom_mm: float
+    guides: list[Guide] = field(default_factory=list)
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class PanelSpec:
+    """Declarative specification for a panel inside :func:`compose_mosaic`."""
+
+    draw: Callable[[Any], Any]
+    natural_size_mm: tuple[float, float] | None = None
+    group: str | None = None
+    label_panel: bool = True
+    panel_label: str | None = None
+    kind: str = "single"  # 'single', 'grid', 'templates', 'stack', 'topo_single'
+    meta: dict[str, Any] = field(default_factory=dict)
+
+
+def panel_spec(
+    draw: Callable[[Any], Any],
+    *,
+    natural_size_mm: tuple[float, float] | None = None,
+    group: str | None = None,
+    label_panel: bool = True,
+    panel_label: str | None = None,
+    title: str | None = None,
+) -> PanelSpec:
+    """Create a declarative single-axes :class:`PanelSpec`; ``title`` names the panel beside its letter."""
+
+    def draw_titled(ax):
+        from ._render._axes import panel_name
+
+        out = draw(ax)
+        active = resolve_style(None)
+        panel_name(ax, title, size=active.title_size, color=active.ink)
+        return out
+
+    return PanelSpec(
+        draw=draw_titled if title else draw,
+        natural_size_mm=natural_size_mm,
+        group=group,
+        label_panel=label_panel,
+        panel_label=panel_label,
+        kind="single",
+    )
+
+
+def topo_panel_spec(
+    draw: Callable[[Any], Any],
+    *,
+    diameter_mm: float | None = None,
+    group: str | None = None,
+    label_panel: bool = False,
+    panel_label: str | None = None,
+    quantity: str = "",
+) -> PanelSpec:
+    """Create a declarative single-topomap :class:`PanelSpec` sized by head outline diameter."""
+    d = float(LAYOUT_TOKENS.topo_row_mm if diameter_mm is None else diameter_mm)
+    return PanelSpec(
+        draw=draw,
+        natural_size_mm=(d, d),
+        group=group,
+        label_panel=label_panel,
+        panel_label=panel_label,
+        kind="topo_single",
+        meta={"diameter_mm": d, "quantity": quantity},
+    )
+
+
+def topo_grid_panel_spec(
+    draw_fns: Sequence[Callable[[Any], Any]],
+    *,
+    nrow: int,
+    ncol: int,
+    diameter_mm: float | None = None,
+    col_gap_mm: float = 3.0,
+    row_gap_mm: float = 5.0,
+    group_header: str | None = None,
+    group: str | None = None,
+    label_panel: bool = True,
+    panel_label: str | None = None,
+) -> PanelSpec:
+    """Create a declarative grid of topomaps (e.g. 2x3 side maps in ERP combo)."""
+    d = float(LAYOUT_TOKENS.ts_panel_h_mm * LAYOUT_TOKENS.topo_to_wave_ratio if diameter_mm is None else diameter_mm)
+    return PanelSpec(
+        draw=lambda _ax: None,
+        natural_size_mm=(
+            ncol * d + max(0, ncol - 1) * col_gap_mm,
+            nrow * d + max(0, nrow - 1) * row_gap_mm,
+        ),
+        group=group,
+        label_panel=label_panel,
+        panel_label=panel_label,
+        kind="grid",
+        meta={
+            "draw_fns": list(draw_fns),
+            "nrow": int(nrow),
+            "ncol": int(ncol),
+            "diameter_mm": d,
+            "col_gap_mm": float(col_gap_mm),
+            "row_gap_mm": float(row_gap_mm),
+            "group_header": group_header,
+        },
+    )
+
+
+def templates_panel_spec(
+    draw_fn: Callable[[Sequence[Any]], Any],
+    *,
+    n_templates: int,
+    diameter_mm: float | None = None,
+    gap_mm: float = 3.5,
+    group: str | None = None,
+    label_panel: bool = True,
+    panel_label: str | None = None,
+) -> PanelSpec:
+    """Create a declarative row of microstate template topomaps (24 mm including colored frame)."""
+    d = float(LAYOUT_TOKENS.ms_template_mm if diameter_mm is None else diameter_mm)
+    return PanelSpec(
+        draw=draw_fn,
+        natural_size_mm=(n_templates * d + max(0, n_templates - 1) * gap_mm, d),
+        group=group,
+        label_panel=label_panel,
+        panel_label=panel_label,
+        kind="templates",
+        meta={"n_templates": int(n_templates), "diameter_mm": d, "gap_mm": float(gap_mm)},
+    )
+
+
+def stack_panel_spec(
+    top_draw: Callable[[Any], Any],
+    bottom_draw: Callable[[Any], Any],
+    *,
+    top_size_mm: tuple[float, float] | None = None,
+    bottom_size_mm: tuple[float, float] | None = None,
+    gap_mm: float | None = None,
+    title: str | None = None,
+    group: str | None = None,
+    label_panel: bool = True,
+    panel_label: str | None = None,
+) -> PanelSpec:
+    """Create a declarative stacked panel (e.g. butterfly/GFP + tight ribbon sharing 1 letter)."""
+    ts = top_size_mm or (LAYOUT_TOKENS.ts_panel_w_mm, LAYOUT_TOKENS.ts_panel_h_mm)
+    bs = bottom_size_mm or (ts[0], LAYOUT_TOKENS.ms_ribbon_h_mm)
+    g = float(LAYOUT_TOKENS.ms_ribbon_gap_mm if gap_mm is None else gap_mm)
+    return PanelSpec(
+        draw=top_draw,
+        natural_size_mm=(max(ts[0], bs[0]), ts[1] + g + bs[1]),
+        group=group,
+        label_panel=label_panel,
+        panel_label=panel_label,
+        kind="stack",
+        meta={
+            "top_draw": top_draw,
+            "bottom_draw": bottom_draw,
+            "top_size_mm": ts,
+            "bottom_size_mm": bs,
+            "gap_mm": g,
+            "title": title,
+        },
+    )
+
+
+def _measure_topo_outline_ratio(draw_fn: Callable[[Any], Any], style: Any, dpi: int = 300) -> tuple[float, float]:
+    """Return (outline_w / ax_w, outline_h / ax_h) for a topomap drawn on a temporary square axes."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    fig = Figure(figsize=(40.0 * MM, 40.0 * MM), dpi=dpi, facecolor="#FFFFFF")
+    FigureCanvasAgg(fig)
+    ax = fig.add_axes([0.2, 0.2, 0.6, 0.6])
+    draw_fn(ax)
+    fig.canvas.draw()
+    ren = fig.canvas.get_renderer()
+    ab = ax.get_window_extent(ren)
+    bb = measure_head_outline_bbox_px(ax, ren)
+    if bb is None or ab.width <= 0 or ab.height <= 0:
+        return (0.83, 0.88)
+    ratio = (bb[2] - bb[0]) / float(ab.width)
+    # Also compute center offset of outline relative to axes box (normalized).
+    return (max(0.5, min(1.0, ratio)), (bb[3] - bb[1]) / float(ab.height))
+
+
+def _measure_legend_guide_mm(
+    guide: LegendGuide,
+    *,
+    style: Any,
+    ncol: int | None = None,
+    dpi: int = 300,
+) -> tuple[float, float]:
+    """Measure a LegendGuide on a temporary canvas and return (width_mm, height_mm)."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+    from matplotlib.lines import Line2D
+
+    from ._render._axes import house_font
+
+    active = resolve_style(style)
+    is_legacy = active.name == "legacy"
+    use_ncol = int(ncol) if ncol is not None else min(len(guide.entries), 6)
+    handles = [
+        Line2D(
+            [],
+            [],
+            color=col,
+            linestyle=ls,
+            linewidth=lw,
+            marker=(mk if mk else None),
+            label=lbl,
+        )
+        for lbl, col, ls, lw, mk in guide.entries
+    ]
+    fig = Figure(figsize=(200.0 * MM, 40.0 * MM), dpi=dpi, facecolor="#FFFFFF")
+    FigureCanvasAgg(fig)
+    fp = house_font(active.legend_size, legacy=is_legacy)
+    leg = fig.legend(
+        handles=row_major(handles, use_ncol),
+        loc="center",
+        ncol=use_ncol,
+        frameon=False,
+        prop=fp,
+        columnspacing=1.2,
+        handlelength=1.6,
+        labelspacing=0.35,
+        borderaxespad=0.0,
+    )
+    fig.canvas.draw()
+    bb = leg.get_window_extent(fig.canvas.get_renderer())
+    px_to_mm = 25.4 / float(dpi)
+    return float(bb.width) * px_to_mm + 1.0, float(bb.height) * px_to_mm + 1.0
+
+
+def _measure_color_guide_mm(
+    guide: ColorGuide,
+    *,
+    bar_height_mm: float,
+    title: str | None = None,
+    style: Any = None,
+    dpi: int = 300,
+) -> tuple[float, float, float, float]:
+    """Measure a vertical ColorGuide colorbar and return (bar_w_mm, right_deco_mm, top_deco_mm, bot_deco_mm)."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.cm import ScalarMappable
+    from matplotlib.figure import Figure
+
+    from ._render._axes import house_font, style_colorbar
+
+    active = resolve_style(style)
+    is_legacy = active.name == "legacy"
+    bar_w_mm = float(LAYOUT_TOKENS.cbar_width_mm)
+    fig = Figure(figsize=(40.0 * MM, max(30.0, bar_height_mm + 20.0) * MM), dpi=dpi, facecolor="#FFFFFF")
+    FigureCanvasAgg(fig)
+    fw_mm, fh_mm = 40.0, max(30.0, bar_height_mm + 20.0)
+    x0, y0 = 10.0, 10.0
+    cax = fig.add_axes([x0 / fw_mm, y0 / fh_mm, bar_w_mm / fw_mm, bar_height_mm / fh_mm])
+    sm = ScalarMappable(norm=guide.norm, cmap=guide.cmap)
+    sm.set_array([])
+    cb = fig.colorbar(sm, cax=cax)
+    vlim = (float(guide.norm.vmin), float(guide.norm.vmax))
+    style_colorbar(cb, size=active.tick_size, vlim=vlim, label=None)
+    use_hdr = guide.unit if title is None else title
+    if use_hdr:
+        cb.ax.set_title(
+            use_hdr, fontproperties=house_font(active.tick_size, legacy=is_legacy), pad=2.5, color=active.ink
+        )
+    fig.canvas.draw()
+    _, right_mm, top_mm, bot_mm = _tight_deco_mm(cax, fig, fig.canvas.get_renderer(), (x0, y0, bar_w_mm, bar_height_mm))
+    return (bar_w_mm, right_mm, top_mm, bot_mm)
+
+
+def _measure_spec(key: Any, spec: PanelSpec, *, style: Any, dpi: int = 300) -> MeasuredSlot:
+    """Measure one PanelSpec on a temporary Figure canvas."""
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    from ._render._axes import panel_name
+
+    active = resolve_style(style)
+    is_legacy = active.name == "legacy"
+
+    if spec.kind == "single":
+        # Run once to obtain natural_size_mm if caller didn't supply it.
+        nat = spec.natural_size_mm
+        guides: list[Guide] = []
+        if nat is None:
+            tmp_f = Figure(figsize=(100.0 * MM, 70.0 * MM), dpi=dpi, facecolor="#FFFFFF")
+            FigureCanvasAgg(tmp_f)
+            tmp_ax = tmp_f.add_axes([0.15, 0.2, 0.7, 0.6])
+            res = spec.draw(tmp_ax)
+            nat = getattr(res, "natural_size_mm", None) or (LAYOUT_TOKENS.ts_panel_w_mm, LAYOUT_TOKENS.ts_panel_h_mm)
+        dw, dh = float(nat[0]), float(nat[1])
+        pad = 35.0
+        fw_mm, fh_mm = dw + 2 * pad, dh + 2 * pad
+        fig = Figure(figsize=(fw_mm * MM, fh_mm * MM), dpi=dpi, facecolor="#FFFFFF")
+        FigureCanvasAgg(fig)
+        ax = fig.add_axes([pad / fw_mm, pad / fh_mm, dw / fw_mm, dh / fh_mm])
+        res = spec.draw(ax)
+        if hasattr(res, "guides") and res.guides:
+            guides = list(res.guides)
+        fig.canvas.draw()
+        l_mm, r_mm, t_mm, b_mm = _tight_deco_mm(ax, fig, fig.canvas.get_renderer(), (pad, pad, dw, dh))
+        return MeasuredSlot(
+            key=key, data_w_mm=dw, data_h_mm=dh, left_mm=l_mm, right_mm=r_mm, top_mm=t_mm, bottom_mm=b_mm, guides=guides
+        )
+
+    if spec.kind == "topo_single":
+        d = float(spec.meta["diameter_mm"])
+        ow_ratio, oh_ratio = _measure_topo_outline_ratio(spec.draw, style, dpi=dpi)
+        ax_side = d / max(min(ow_ratio, oh_ratio), 0.5)
+        pad = 25.0
+        fw_mm, fh_mm = ax_side + 2 * pad, ax_side + 2 * pad
+        fig = Figure(figsize=(fw_mm * MM, fh_mm * MM), dpi=dpi, facecolor="#FFFFFF")
+        FigureCanvasAgg(fig)
+        ax = fig.add_axes([pad / fw_mm, pad / fh_mm, ax_side / fw_mm, ax_side / fh_mm])
+        res = spec.draw(ax)
+        guides = list(getattr(res, "guides", ()) or ())
+        fig.canvas.draw()
+        _rp = ax.get_position()
+        nat_aw = float(_rp.width) * fw_mm
+        nat_ah = float(_rp.height) * fh_mm
+        l_mm, r_mm, t_mm, b_mm = _tight_deco_mm(ax, fig, fig.canvas.get_renderer(), (pad, pad, ax_side, ax_side))
+        return MeasuredSlot(
+            key=key,
+            data_w_mm=ax_side,
+            data_h_mm=ax_side,
+            left_mm=l_mm,
+            right_mm=r_mm,
+            top_mm=t_mm,
+            bottom_mm=b_mm,
+            guides=guides,
+            extra={"head_diameter_mm": d, "ax_side_mm": ax_side, "ax_nat_mm": (nat_aw, nat_ah)},
+        )
+
+    if spec.kind == "grid":
+        draw_fns = spec.meta["draw_fns"]
+        nrow, ncol = int(spec.meta["nrow"]), int(spec.meta["ncol"])
+        d = float(spec.meta["diameter_mm"])
+        col_gap = float(spec.meta["col_gap_mm"])
+        row_gap = float(spec.meta["row_gap_mm"])
+        group_header = spec.meta.get("group_header")
+        ow_ratio, oh_ratio = _measure_topo_outline_ratio(draw_fns[0], style, dpi=dpi)
+        ax_side = d / max(min(ow_ratio, oh_ratio), 0.5)
+        # Compact cell pitch based on head outline diameter (not huge axes box).
+        step_x = ax_side + max(0.0, col_gap - (ax_side - d))
+        step_x = max(d + 1.5, step_x)
+        step_y = max(d + row_gap, ax_side + 2.5)
+        gw = (ncol - 1) * step_x + ax_side
+        gh = (nrow - 1) * step_y + ax_side
+        pad = 25.0
+        fw_mm, fh_mm = gw + 2 * pad, gh + 2 * pad
+        fig = Figure(figsize=(fw_mm * MM, fh_mm * MM), dpi=dpi, facecolor="#FFFFFF")
+        FigureCanvasAgg(fig)
+        guides = []
+        created = []
+        for j, fn in enumerate(draw_fns):
+            rr, cc = divmod(j, ncol)
+            mx = pad + cc * step_x
+            my = pad + (nrow - 1 - rr) * step_y
+            tax = fig.add_axes([mx / fw_mm, my / fh_mm, ax_side / fw_mm, ax_side / fh_mm])
+            res = fn(tax)
+            if hasattr(res, "guides") and res.guides:
+                guides.extend(res.guides)
+            if group_header and j == 0:
+                panel_name(tax, group_header, size=active.title_size, color=active.ink, legacy=is_legacy)
+            created.append(tax)
+        fig.canvas.draw()
+        _rp0 = created[0].get_position()
+        nat_g = (float(_rp0.width) * fw_mm, float(_rp0.height) * fh_mm)
+        l_mm, r_mm, t_mm, b_mm = _group_tight_deco_mm(created, fig, fig.canvas.get_renderer(), (pad, pad, gw, gh))
+        return MeasuredSlot(
+            key=key,
+            data_w_mm=gw,
+            data_h_mm=gh,
+            left_mm=l_mm,
+            right_mm=r_mm,
+            top_mm=t_mm,
+            bottom_mm=b_mm,
+            guides=guides,
+            extra={
+                "ax_side_mm": ax_side,
+                "step_x": step_x,
+                "step_y": step_y,
+                "head_diameter_mm": d,
+                "ax_nat_mm": nat_g,
+            },
+        )
+
+    if spec.kind == "templates":
+        n_t = int(spec.meta["n_templates"])
+        d = float(spec.meta["diameter_mm"])
+        gap = float(spec.meta["gap_mm"])
+        gw = n_t * d + max(0, n_t - 1) * gap
+        gh = d
+        pad = 20.0
+        fw_mm, fh_mm = gw + 2 * pad, gh + 2 * pad
+        fig = Figure(figsize=(fw_mm * MM, fh_mm * MM), dpi=dpi, facecolor="#FFFFFF")
+        FigureCanvasAgg(fig)
+        t_axes = [fig.add_axes([(pad + i * (d + gap)) / fw_mm, pad / fh_mm, d / fw_mm, d / fh_mm]) for i in range(n_t)]
+        res = spec.draw(t_axes)
+        guides = list(getattr(res, "guides", ()) or ())
+        fig.canvas.draw()
+        _rp0 = t_axes[0].get_position()
+        nat_t = (float(_rp0.width) * fw_mm, float(_rp0.height) * fh_mm)
+        l_mm, r_mm, t_mm, b_mm = _group_tight_deco_mm(t_axes, fig, fig.canvas.get_renderer(), (pad, pad, gw, gh))
+        return MeasuredSlot(
+            key=key,
+            data_w_mm=gw,
+            data_h_mm=gh,
+            left_mm=l_mm,
+            right_mm=r_mm,
+            top_mm=t_mm,
+            bottom_mm=b_mm,
+            guides=guides,
+            extra={"d_mm": d, "gap_mm": gap, "n_templates": n_t, "ax_nat_mm": nat_t},
+        )
+
+    if spec.kind == "stack":
+        tw, th = spec.meta["top_size_mm"]
+        bw, bh = spec.meta["bottom_size_mm"]
+        gap = float(spec.meta["gap_mm"])
+        title = spec.meta.get("title")
+        dw = max(float(tw), float(bw))
+        dh = float(th) + gap + float(bh)
+        pad = 28.0
+        fw_mm, fh_mm = dw + 2 * pad, dh + 2 * pad
+        fig = Figure(figsize=(fw_mm * MM, fh_mm * MM), dpi=dpi, facecolor="#FFFFFF")
+        FigureCanvasAgg(fig)
+        ax_top = fig.add_axes([pad / fw_mm, (pad + float(bh) + gap) / fh_mm, float(tw) / fw_mm, float(th) / fh_mm])
+        ax_bot = fig.add_axes([pad / fw_mm, pad / fh_mm, float(bw) / fw_mm, float(bh) / fh_mm])
+        res_t = spec.meta["top_draw"](ax_top)
+        res_b = spec.meta["bottom_draw"](ax_bot)
+        if title:
+            panel_name(ax_top, title, size=active.title_size, color=active.ink, legacy=is_legacy)
+        guides = list(getattr(res_t, "guides", ()) or ()) + list(getattr(res_b, "guides", ()) or ())
+        fig.canvas.draw()
+        l_mm, r_mm, t_mm, b_mm = _group_tight_deco_mm(
+            [ax_top, ax_bot], fig, fig.canvas.get_renderer(), (pad, pad, dw, dh)
+        )
+        return MeasuredSlot(
+            key=key, data_w_mm=dw, data_h_mm=dh, left_mm=l_mm, right_mm=r_mm, top_mm=t_mm, bottom_mm=b_mm, guides=guides
+        )
+
+    raise ValueError(f"Unknown PanelSpec kind: {spec.kind!r}")
+
+
+def _deduplicate_guides(measured: Mapping[Any, MeasuredSlot]) -> tuple[list[LegendGuide], list[ColorGuide]]:
+    """Deduplicate LegendGuide (by entries) and ColorGuide (by quantity, cmap, vmin, vmax)."""
+    leg_seen: dict[tuple, LegendGuide] = {}
+    col_seen: dict[tuple, ColorGuide] = {}
+    for m in measured.values():
+        for g in m.guides:
+            if isinstance(g, LegendGuide):
+                if g.entries not in leg_seen:
+                    leg_seen[g.entries] = g
+            elif isinstance(g, ColorGuide):
+                k = g.dedup_key
+                if k not in col_seen:
+                    col_seen[k] = g
+    return list(leg_seen.values()), list(col_seen.values())
+
+
+def compose_mosaic(
+    layout: str | Sequence[Sequence[Any]],
+    panels: Mapping[Any, PanelSpec | Callable[[Any], Any]],
+    *,
+    guide_areas: Mapping[str, Any] | None = None,
+    panel_gap_mm: float | None = None,
+    panel_label_extra_mm: float | None = None,
+    outer_margin_mm: float | None = None,
+    max_width_mm: float | None = None,
+    legend_ncol: int | None = None,
+    cbar_titles: Mapping[str, str] | None = None,
+    cbar_height_by_group: Mapping[str, float] | None = None,
+    inset_fn: Callable[[Any, dict[Any, Any]], None] | None = None,
+    extra_guides: Sequence[Guide] | None = None,
+    dpi: int = 300,
+    style: Any = None,
+    kind: str = "mosaic",
+    label_panels: bool = True,
+    clear_titles: bool = True,
+) -> Display:
+    """Measure, place, draw guides, and apply house rules for a multi-panel mosaic figure.
+
+    Follows ``docs/review/compose-layout-spec.md`` strictly:
+    - Panels are measured at their natural data-box sizes on temporary canvases.
+    - Columns align data-box left edges; rows align data-box top edges.
+    - Total figure width is driven by content (never padded to 88/120/180 mm).
+    - If total width exceeds ``max_width_mm`` (180 mm), all geometry scales uniformly
+      by ``s = max_width_mm / width`` without scaling fonts; raises ``ValueError`` if ``s < 0.8``.
+    - Guides (legends and colorbars) are deduplicated, measured, and drawn into
+      reserved slots after panels are placed.
+    """
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.cm import ScalarMappable
+    from matplotlib.figure import Figure
+    from matplotlib.lines import Line2D
+
+    from ._render._axes import house_font, panel_name, style_colorbar
+    from .mosaic import _extract_spans, _index_to_panel_label, _parse_layout
+
+    active = resolve_style(style)
+    is_legacy = active.name == "legacy"
+
+    gap = float(LAYOUT_TOKENS.combo_gap_mm if panel_gap_mm is None else panel_gap_mm)
+    lbl_extra = float(LAYOUT_TOKENS.panel_label_extra_mm if panel_label_extra_mm is None else panel_label_extra_mm)
+    margin = float(LAYOUT_TOKENS.outer_margin_mm if outer_margin_mm is None else outer_margin_mm)
+    max_w = float(LAYOUT_TOKENS.max_fig_width_mm if max_width_mm is None else max_width_mm)
+    min_s = float(LAYOUT_TOKENS.min_scale_factor)
+
+    grid = _parse_layout(layout)
+    nrows = len(grid)
+    ncols = len(grid[0])
+    spans = _extract_spans(grid)
+
+    # Identify guide slot keys vs panel slot keys.
+    def _is_legend_slot(k: Any) -> bool:
+        return isinstance(k, str) and (k == "legend" or k.startswith("legend:"))
+
+    def _is_cbar_slot(k: Any) -> bool:
+        return isinstance(k, str) and (k == "cbar" or k.startswith("cbar:"))
+
+    panel_keys_in_order: list[Any] = []
+    legend_slots: list[Any] = []
+    cbar_slots: list[Any] = []
+    for k in spans:
+        if _is_legend_slot(k):
+            legend_slots.append(k)
+        elif _is_cbar_slot(k):
+            cbar_slots.append(k)
+        elif k in panels:
+            panel_keys_in_order.append(k)
+
+    # Step 1: Measure every panel at its natural size.
+    measured: dict[Any, MeasuredSlot] = {}
+    for k in panel_keys_in_order:
+        raw = panels[k]
+        spec = raw if isinstance(raw, PanelSpec) else PanelSpec(draw=raw)
+        measured[k] = _measure_spec(k, spec, style=style, dpi=dpi)
+
+    # Collect & deduplicate guides.
+    leg_guides, col_guides = _deduplicate_guides(measured)
+    if extra_guides:
+        seen_leg = {g.entries for g in leg_guides}
+        seen_col = {g.dedup_key for g in col_guides}
+        for g in extra_guides:
+            if isinstance(g, LegendGuide) and g.entries not in seen_leg:
+                leg_guides.append(g)
+                seen_leg.add(g.entries)
+            elif isinstance(g, ColorGuide) and g.dedup_key not in seen_col:
+                col_guides.append(g)
+                seen_col.add(g.dedup_key)
+
+    # Match color guides to cbar slots.
+    cbar_assign: dict[Any, ColorGuide] = {}
+    if cbar_slots and col_guides:
+        for idx, ck in enumerate(cbar_slots):
+            q_name = ck.split(":", 1)[1] if ":" in ck else None
+            matched = None
+            if q_name:
+                for cg in col_guides:
+                    if cg.quantity == q_name or cg.unit == q_name:
+                        matched = cg
+                        break
+            if matched is None:
+                # Slots split by row share one scale: take the guide of the panels in this slot's rows.
+                r_ck = spans[ck][0]
+                matched = next(
+                    (
+                        g
+                        for pk in panel_keys_in_order
+                        if spans[pk][0].start < r_ck.stop and spans[pk][0].stop > r_ck.start
+                        for g in measured[pk].guides
+                        if isinstance(g, ColorGuide)
+                    ),
+                    None,
+                )
+            if matched is None and idx < len(col_guides):
+                matched = col_guides[idx]
+            if matched is not None:
+                cbar_assign[ck] = matched
+
+    # Match legend guides to legend slots.
+    leg_assign: dict[Any, LegendGuide] = {}
+    if legend_slots and leg_guides:
+        for idx, lk in enumerate(legend_slots):
+            if idx < len(leg_guides):
+                leg_assign[lk] = leg_guides[idx]
+
+    # Measure guide boxes.
+    measured_guides: dict[Any, tuple[float, float, float, float, float, float]] = {}
+    # (data_w, data_h, left_deco, right_deco, top_deco, bot_deco)
+    for lk, lg in leg_assign.items():
+        lw_mm, lh_mm = _measure_legend_guide_mm(lg, style=style, ncol=legend_ncol, dpi=dpi)
+        measured_guides[lk] = (lw_mm, lh_mm, 0.0, 0.0, 0.0, 0.0)
+
+    cbar_meta: dict[Any, dict[str, Any]] = {}
+    for ck, cg in cbar_assign.items():
+        # Determine bar height from the topomap group height it serves.
+        r_slice, _ = spans[ck]
+        if cbar_height_by_group and ck in cbar_height_by_group:
+            bh_mm = float(cbar_height_by_group[ck])
+        else:
+            # Find panels sharing rows with this cbar slot and matching this ColorGuide.
+            serving = [
+                measured[pk]
+                for pk in panel_keys_in_order
+                if spans[pk][0].start < r_slice.stop
+                and spans[pk][0].stop > r_slice.start
+                and any(isinstance(g, ColorGuide) and g.dedup_key == cg.dedup_key for g in measured[pk].guides)
+            ]
+            if serving:
+                bh_mm = max(m.extra.get("head_diameter_mm", m.data_h_mm) for m in serving) * 0.9
+                # If a single row has multiple stacked heads (e.g. grid 2x3), span that group's height.
+                if serving[0].data_h_mm > serving[0].extra.get("head_diameter_mm", serving[0].data_h_mm) * 1.2:
+                    bh_mm = serving[0].data_h_mm * 0.85
+                elif len(serving) > 1 and (r_slice.stop - r_slice.start) > 1:
+                    bh_mm = min(45.0, max(m.data_h_mm for m in serving) * 1.2)
+            else:
+                bh_mm = 20.0
+        title = cbar_titles.get(ck) if cbar_titles else None
+        bar_w, r_deco, t_deco, b_deco = _measure_color_guide_mm(
+            cg, bar_height_mm=bh_mm, title=title, style=style, dpi=dpi
+        )
+        measured_guides[ck] = (bar_w, bh_mm, 0.0, r_deco, t_deco, b_deco)
+        cbar_meta[ck] = {"title": title, "bar_h_mm": bh_mm}
+
+    # Step 2: Solve column widths and row heights from single-cell slots first.
+    col_left = [0.0] * ncols
+    col_data_w = [0.0] * ncols
+    col_right = [0.0] * ncols
+    row_top = [0.0] * nrows
+    row_data_h = [0.0] * nrows
+    row_bot = [0.0] * nrows
+
+    # Determine which panels receive a panel letter.
+    labeled_keys: list[Any] = []
+    if label_panels and len(panel_keys_in_order) > 1:
+        for pk in panel_keys_in_order:
+            raw = panels[pk]
+            spec = raw if isinstance(raw, PanelSpec) else PanelSpec(draw=raw)
+            if spec.label_panel:
+                labeled_keys.append(pk)
+
+    for k in panel_keys_in_order:
+        r_sl, c_sl = spans[k]
+        m = measured[k]
+        extra_top = lbl_extra if k in labeled_keys else 0.0
+        if c_sl.stop - c_sl.start == 1:
+            c = c_sl.start
+            col_left[c] = max(col_left[c], m.left_mm)
+            col_data_w[c] = max(col_data_w[c], m.data_w_mm)
+            col_right[c] = max(col_right[c], m.right_mm)
+        if r_sl.stop - r_sl.start == 1:
+            r = r_sl.start
+            row_top[r] = max(row_top[r], m.top_mm + extra_top)
+            row_data_h[r] = max(row_data_h[r], m.data_h_mm)
+            row_bot[r] = max(row_bot[r], m.bottom_mm)
+
+    for gk, (gw, gh, gl, gr, gt, gb) in measured_guides.items():
+        r_sl, c_sl = spans[gk]
+        if c_sl.stop - c_sl.start == 1:
+            c = c_sl.start
+            if _is_legend_slot(gk):
+                # A legend may use the whole column, axis labels included; widen only if it still does not fit.
+                col_right[c] += max(0.0, gw - (col_left[c] + col_data_w[c] + col_right[c]))
+            else:
+                col_left[c] = max(col_left[c], gl)
+                col_data_w[c] = max(col_data_w[c], gw)
+                col_right[c] = max(col_right[c], gr)
+        if r_sl.stop - r_sl.start == 1:
+            r = r_sl.start
+            row_top[r] = max(row_top[r], gt)
+            row_data_h[r] = max(row_data_h[r], gh)
+            row_bot[r] = max(row_bot[r], gb)
+
+    col_total = [col_left[c] + col_data_w[c] + col_right[c] for c in range(ncols)]
+    row_total = [row_top[r] + row_data_h[r] + row_bot[r] for r in range(nrows)]
+
+    # Gap between consecutive columns/rows: cbar sits at 2.5 mm from adjacent panel;
+    # keep legend column tightly glued (3.0 mm) to the panel group it serves (R4).
+    def _is_legend_col(c: int) -> bool:
+        cells = [grid[r][c] for r in range(nrows) if grid[r][c] != "."]
+        return bool(cells) and all(_is_legend_slot(x) for x in cells)
+
+    col_gaps: list[float] = []
+    for c in range(ncols - 1):
+        right_is_cbar = any(_is_cbar_slot(grid[r][c + 1]) for r in range(nrows) if grid[r][c + 1] != ".")
+        left_is_leg = _is_legend_col(c)
+        right_is_leg = _is_legend_col(c + 1)
+        if right_is_cbar:
+            col_gaps.append(float(LAYOUT_TOKENS.cbar_gap_mm))
+        elif left_is_leg or right_is_leg:
+            col_gaps.append(3.0)
+        else:
+            col_gaps.append(gap)
+    row_gaps: list[float] = []
+    for r in range(nrows - 1):
+        bot_is_leg = all(_is_legend_slot(x) or x == "." for x in grid[r + 1]) and any(
+            _is_legend_slot(x) for x in grid[r + 1]
+        )
+        row_gaps.append(3.0 if bot_is_leg else gap)
+
+    total_w = 2.0 * margin + sum(col_total) + sum(col_gaps)
+    total_h = 2.0 * margin + sum(row_total) + sum(row_gaps)
+
+    # Check multi-column spanning panels (e.g. templates row spanning 2 cols).
+    for k in panel_keys_in_order:
+        r_sl, c_sl = spans[k]
+        m = measured[k]
+        if c_sl.stop - c_sl.start > 1:
+            span_w = sum(col_total[c_sl]) + sum(col_gaps[c_sl.start : c_sl.stop - 1])
+            need_w = m.left_mm + m.data_w_mm + m.right_mm
+            if need_w > span_w:
+                deficit = need_w - span_w
+                # Distribute deficit to last spanned column.
+                col_data_w[c_sl.stop - 1] += deficit
+                col_total[c_sl.stop - 1] += deficit
+                total_w += deficit
+        if r_sl.stop - r_sl.start > 1:
+            span_h = sum(row_total[r_sl]) + sum(row_gaps[r_sl.start : r_sl.stop - 1])
+            extra_top = lbl_extra if k in labeled_keys else 0.0
+            need_h = m.top_mm + extra_top + m.data_h_mm + m.bottom_mm
+            if need_h > span_h:
+                deficit = need_h - span_h
+                row_data_h[r_sl.stop - 1] += deficit
+                row_total[r_sl.stop - 1] += deficit
+                total_h += deficit
+
+    # Scaling guard per compose-layout-spec §3.4.
+    scale = 1.0
+    if total_w > max_w + 1e-6:
+        scale = max_w / total_w
+        if scale < min_s:
+            raise ValueError(
+                f"Composed figure natural width ({total_w:.1f} mm) exceeds {max_w:.0f} mm "
+                f"(scale s={scale:.2f} < {min_s:.2f}). Wrap panels onto more rows or reduce panel count."
+            )
+
+    def sc(v: float) -> float:
+        return v * scale
+
+    fig_w_mm = sc(total_w)
+    fig_h_mm = sc(total_h)
+
+    # Column x0 starts (mm from left).
+    col_x0: list[float] = []
+    cur_x = margin
+    for c in range(ncols):
+        col_x0.append(cur_x)
+        cur_x += col_total[c] + (col_gaps[c] if c < ncols - 1 else 0.0)
+
+    # Row y1 tops (mm from bottom, top row has largest y1).
+    row_y1: list[float] = []
+    cur_y = total_h - margin
+    for r in range(nrows):
+        row_y1.append(cur_y)
+        cur_y -= row_total[r] + (row_gaps[r] if r < nrows - 1 else 0.0)
+
+    # Create root Figure with layout_engine="none".
+    fig = Figure(figsize=(fig_w_mm * MM, fig_h_mm * MM), dpi=dpi, facecolor=active.facecolor, layout="none")
+    FigureCanvasAgg(fig)
+    fig._brainplot_compose_scale = scale
+    fig._brainplot_natural_sizes_mm = {}
+
+    placed_axes: dict[Any, Any] = {}
+    lead_axes: dict[Any, Any] = {}
+
+    # Place panels at exact mm positions (aligned by data-box left edge & top edge).
+    for k in panel_keys_in_order:
+        raw = panels[k]
+        spec = raw if isinstance(raw, PanelSpec) else PanelSpec(draw=raw)
+        m = measured[k]
+        r_sl, c_sl = spans[k]
+        r0, c0 = r_sl.start, c_sl.start
+
+        if c_sl.stop - c_sl.start == 1:
+            dx0 = col_x0[c0] + col_left[c0]
+        else:
+            span_w = sum(col_total[c_sl]) + sum(col_gaps[c_sl.start : c_sl.stop - 1])
+            dx0 = col_x0[c0] + max(m.left_mm, 0.5 * (span_w - m.data_w_mm))
+
+        dy1 = row_y1[r0] - row_top[r0]
+        dy0 = dy1 - m.data_h_mm
+
+        if spec.kind == "single":
+            ax = fig.add_axes(
+                [sc(dx0) / fig_w_mm, sc(dy0) / fig_h_mm, sc(m.data_w_mm) / fig_w_mm, sc(m.data_h_mm) / fig_h_mm]
+            )
+            spec.draw(ax)
+            placed_axes[k] = ax
+            lead_axes[k] = ax
+            fig._brainplot_natural_sizes_mm[id(ax)] = (m.data_w_mm, m.data_h_mm)
+
+        elif spec.kind == "topo_single":
+            ax_side = m.extra["ax_side_mm"]
+            ax = fig.add_axes([sc(dx0) / fig_w_mm, sc(dy0) / fig_h_mm, sc(ax_side) / fig_w_mm, sc(ax_side) / fig_h_mm])
+            spec.draw(ax)
+            placed_axes[k] = ax
+            lead_axes[k] = ax
+            fig._brainplot_natural_sizes_mm[id(ax)] = m.extra.get("ax_nat_mm", (ax_side, ax_side))
+
+        elif spec.kind == "grid":
+            draw_fns = spec.meta["draw_fns"]
+            ncol_g = int(spec.meta["ncol"])
+            nrow_g = int(spec.meta["nrow"])
+            ax_side = m.extra["ax_side_mm"]
+            step_x = m.extra["step_x"]
+            step_y = m.extra["step_y"]
+            group_header = spec.meta.get("group_header")
+            g_axes = []
+            for j, fn in enumerate(draw_fns):
+                rr, cc = divmod(j, ncol_g)
+                mx = dx0 + cc * step_x
+                my = dy0 + (nrow_g - 1 - rr) * step_y
+                tax = fig.add_axes(
+                    [sc(mx) / fig_w_mm, sc(my) / fig_h_mm, sc(ax_side) / fig_w_mm, sc(ax_side) / fig_h_mm]
+                )
+                fn(tax)
+                if group_header and j == 0:
+                    panel_name(tax, group_header, size=active.title_size, color=active.ink, legacy=is_legacy)
+                g_axes.append(tax)
+                fig._brainplot_natural_sizes_mm[id(tax)] = m.extra.get("ax_nat_mm", (ax_side, ax_side))
+            placed_axes[k] = g_axes
+            lead_axes[k] = g_axes[0]
+
+        elif spec.kind == "templates":
+            n_t = int(m.extra["n_templates"])
+            d_t = float(m.extra["d_mm"])
+            gap_t = float(m.extra["gap_mm"])
+            t_axes = [
+                fig.add_axes(
+                    [sc(dx0 + i * (d_t + gap_t)) / fig_w_mm, sc(dy0) / fig_h_mm, sc(d_t) / fig_w_mm, sc(d_t) / fig_h_mm]
+                )
+                for i in range(n_t)
+            ]
+            spec.draw(t_axes)
+            for tax in t_axes:
+                fig._brainplot_natural_sizes_mm[id(tax)] = m.extra.get("ax_nat_mm", (d_t, d_t))
+            placed_axes[k] = t_axes
+            lead_axes[k] = t_axes[0]
+
+        elif spec.kind == "stack":
+            tw, th = spec.meta["top_size_mm"]
+            bw, bh = spec.meta["bottom_size_mm"]
+            sgap = float(spec.meta["gap_mm"])
+            title = spec.meta.get("title")
+            ax_top = fig.add_axes(
+                [
+                    sc(dx0) / fig_w_mm,
+                    sc(dy0 + float(bh) + sgap) / fig_h_mm,
+                    sc(float(tw)) / fig_w_mm,
+                    sc(float(th)) / fig_h_mm,
+                ]
+            )
+            ax_bot = fig.add_axes(
+                [sc(dx0) / fig_w_mm, sc(dy0) / fig_h_mm, sc(float(bw)) / fig_w_mm, sc(float(bh)) / fig_h_mm]
+            )
+            spec.meta["top_draw"](ax_top)
+            spec.meta["bottom_draw"](ax_bot)
+            if title:
+                panel_name(ax_top, title, size=active.title_size, color=active.ink, legacy=is_legacy)
+            fig._brainplot_natural_sizes_mm[id(ax_top)] = (float(tw), float(th))
+            fig._brainplot_natural_sizes_mm[id(ax_bot)] = (float(bw), float(bh))
+            placed_axes[k] = [ax_top, ax_bot]
+            lead_axes[k] = ax_top
+
+    # Optional inset topomap placement (needs placed parent waveform axes).
+    if inset_fn is not None:
+        inset_axes_or_guides = inset_fn(fig, lead_axes)
+        if inset_axes_or_guides:
+            for item in inset_axes_or_guides:
+                if isinstance(item, ColorGuide):
+                    if item.dedup_key not in {g.dedup_key for g in col_guides}:
+                        col_guides.append(item)
+                        # Assign to matching cbar slot if unassigned
+                        for ck in cbar_slots:
+                            if ck not in cbar_assign:
+                                cbar_assign[ck] = item
+                                break
+
+    # Step 3: Draw deduplicated guides into their reserved slots.
+    for lk, lg in leg_assign.items():
+        r_sl, c_sl = spans[lk]
+        span_x0 = col_x0[c_sl.start]
+        span_x1 = col_x0[c_sl.stop - 1] + col_total[c_sl.stop - 1]
+        span_y1 = row_y1[r_sl.start]
+        span_y0 = row_y1[r_sl.stop - 1] - row_total[r_sl.stop - 1]
+        cx = sc(0.5 * (span_x0 + span_x1)) / fig_w_mm
+        cy = sc(0.5 * (span_y0 + span_y1)) / fig_h_mm
+        use_ncol = int(legend_ncol) if legend_ncol is not None else min(len(lg.entries), 6)
+        handles = [
+            Line2D(
+                [],
+                [],
+                color=col,
+                linestyle=ls,
+                linewidth=lw,
+                marker=(mk if mk else None),
+                label=lbl,
+            )
+            for lbl, col, ls, lw, mk in lg.entries
+        ]
+        fig.legend(
+            handles=row_major(handles, use_ncol),
+            loc="center",
+            bbox_to_anchor=(cx, cy),
+            ncol=use_ncol,
+            frameon=False,
+            prop=house_font(active.legend_size, legacy=is_legacy),
+            columnspacing=1.2,
+            handlelength=1.6,
+            labelspacing=0.35,
+            borderaxespad=0.0,
+        )
+
+    for ck, cg in cbar_assign.items():
+        r_sl, c_sl = spans[ck]
+        meta = cbar_meta[ck]
+        bar_w_mm = float(LAYOUT_TOKENS.cbar_width_mm)
+        bar_h_mm = float(meta["bar_h_mm"])
+        cx0 = col_x0[c_sl.start]
+        span_y1 = row_y1[r_sl.start]
+        span_y0 = row_y1[r_sl.stop - 1] - row_total[r_sl.stop - 1]
+        cy0 = 0.5 * (span_y0 + span_y1 - bar_h_mm)
+        if not (cbar_height_by_group and ck in cbar_height_by_group):
+            fig.canvas.draw()  # equal-aspect boxes settle only after a draw
+            # Match the bar to the drawn head outlines (not the axes boxes) of the group beside it.
+            heads = [
+                measure_head_outline_bbox_px(ax, fig.canvas.get_renderer())
+                for pk in panel_keys_in_order
+                if spans[pk][0].start < r_sl.stop
+                and spans[pk][0].stop > r_sl.start
+                and any(isinstance(g, ColorGuide) and g.dedup_key == cg.dedup_key for g in measured[pk].guides)
+                for ax in (placed_axes[pk] if isinstance(placed_axes[pk], list) else [placed_axes[pk]])
+            ]
+            heads = [h for h in heads if h is not None]
+            if not heads:  # images (TFR, rasters): match the data box
+                boxes = [
+                    ax.get_window_extent()
+                    for pk in panel_keys_in_order
+                    if spans[pk][0].start < r_sl.stop
+                    and spans[pk][0].stop > r_sl.start
+                    and any(isinstance(g, ColorGuide) and g.dedup_key == cg.dedup_key for g in measured[pk].guides)
+                    for ax in (placed_axes[pk] if isinstance(placed_axes[pk], list) else [placed_axes[pk]])
+                ]
+                heads = [(b.x0, b.y0, b.x1, b.y1) for b in boxes]
+            if heads:
+                px_mm = 25.4 / float(fig.dpi) / scale
+                cy0 = min(h[1] for h in heads) * px_mm
+                bar_h_mm = max(h[3] for h in heads) * px_mm - cy0
+        cax = fig.add_axes([sc(cx0) / fig_w_mm, sc(cy0) / fig_h_mm, sc(bar_w_mm) / fig_w_mm, sc(bar_h_mm) / fig_h_mm])
+        sm = ScalarMappable(norm=cg.norm, cmap=cg.cmap)
+        sm.set_array([])
+        cb = fig.colorbar(sm, cax=cax)
+        vlim = (float(cg.norm.vmin), float(cg.norm.vmax))
+        style_colorbar(cb, size=active.tick_size, vlim=vlim, label=None)
+        use_hdr = cg.unit if meta["title"] is None else meta["title"]
+        if use_hdr:
+            cb.ax.set_title(
+                use_hdr, fontproperties=house_font(active.tick_size, legacy=is_legacy), pad=2.5, color=active.ink
+            )
+        cb.ax.tick_params(labelsize=active.tick_size, width=0.4, length=2.0, colors=active.ink)
+        cb.ax._brainplot_cbar_quantity = cg.quantity or cg.unit
+
+    # Step 4: Deterministic house rules (clear titles + bold lowercase 8 pt panel letters).
+    def _is_cbar(ax):
+        return bool(getattr(ax, "_colorbar", None)) or (ax.get_label() or "") == "<colorbar>"
+
+    if clear_titles:
+        for ax in fig.axes:
+            if _is_cbar(ax) or getattr(ax, "_brainplot_keep_title", False):
+                continue
+            if ax.get_title():
+                ax.set_title("")
+
+    if labeled_keys:
+        fp_panel = house_font(active.panel_label_size, legacy=is_legacy)
+        for idx, pk in enumerate(labeled_keys):
+            raw = panels[pk]
+            spec = raw if isinstance(raw, PanelSpec) else PanelSpec(draw=raw)
+            lbl = spec.panel_label or _index_to_panel_label(idx, upper=False)
+            ax_lead = lead_axes[pk]
+            # Fixed offset from the data box, so letters in one row or column line up whatever the panel size.
+            ax_lead.annotate(
+                lbl,
+                (0.0, 1.0),
+                xycoords="axes fraction",
+                xytext=(-4.0, 4.0),
+                textcoords="offset points",
+                annotation_clip=False,
+                ha="left",
+                va="bottom",
+                color=active.ink,
+                fontproperties=fp_panel,
+                fontweight="bold",
+            )
+
+    fig._brainplot_compose_guides = {"legends": leg_guides, "colorbars": col_guides}
+    fig._brainplot_compose_slots = {k: (v if isinstance(v, list) else [v]) for k, v in placed_axes.items()}
+    return Display(fig, list(fig.axes), kind=kind)

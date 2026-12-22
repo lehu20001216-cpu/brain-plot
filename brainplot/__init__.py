@@ -48,6 +48,7 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset(
         "erp",
         "ica",
         "ingest",
+        "look",
         "microstate",
         "mosaic",
         "plugins",
@@ -93,6 +94,8 @@ __all__ = [
     "source",
     "ica",
     "behavior",
+    # The look of a published figure
+    "look",
     # Universal ingestion & derived compute
     "ingest",
     "load",

@@ -1,20 +1,28 @@
 # brain-plot
 
-> **v5.0.0 单轨极简 Python 核心：** 收敛为纯进程内 Python API（`bp.plot`、`bp.erp.joint`、`bp.mosaic`、`bp.load`、`bp.inspect`、`bp.theme`、`bp.ppt_context`），零导入副作用，原生支持 MNE 多格式（`.vhdr`/`.edf`/`.bdf`/`.stc`/`*-psd.h5`）与零额外依赖的 BIDS-EEG 目录读取，并提供 4 命令轻量化检查 CLI（`version`、`check-env`、`list-types`、`inspect`）。如需复现 v3.1.0 外观，请传 `style="legacy"` 或使用 `bp.house_context("legacy")`。
+> **v5.0.0 单轨极简 Python 核心：** 收敛为纯进程内 Python API（`bp.plot`、`bp.erp.joint`、`bp.mosaic`、`bp.load`、`bp.inspect`、`bp.theme`、`bp.ppt_context`），零导入副作用，原生支持 MNE 多格式（`.vhdr`/`.edf`/`.bdf`/`.stc`/`*-psd.h5`）与零额外依赖的 BIDS-EEG 目录读取，并提供 4 命令轻量化检查 CLI（`version`、`check-env`、`list-types`、`inspect`）。`style="legacy"` 保留坐标轴在零点相交的旧 ERP 外观。
 
 从 BIDS-EEG、MNE、Cartool、FieldTrip、EEGLAB、BESA 与标准表格绘制可直接投稿的 **ERP（含 `bp.erp.joint` 蝴蝶图+峰值地形图联合面板）**、**EEG 微状态**、**时频**、**cluster permutation 结果**与**源定位**图。
 
 [English](README.md) · [EEG 绘图指南](docs/README.md) · [PDF 手册](docs/brain-plot-eeg-guide.pdf)
 
-| ERP 波形 + 地形图（`bp.erp` + `bp.topo`） | 微状态模板 + GFP 分段（`bp.microstate`） |
+![四个 ERP 成分：两个条件带 95% 区间，下面是差异地形图](docs/images/example-erp.png)
+
+![两个条件的微状态模板、蝴蝶图与分段](docs/images/example-microstate.png)
+
+![时频功率、逐时间点解码与时间泛化](docs/images/example-decoding.png)
+
+| ERP 与地形图随时间变化（`bp.topo.animate`） |
+|---|
+| ![动图](docs/images/example-animation.gif) |
+
+**照着论文里的图画。** `bp.look.read("figure.png")` 量出版型、配色、边框和地形图的位置，`look.mosaic({...})` 用你的数据画出来。
+
+| 论文原图 | 同样的样子，换了数据 |
 |---|---|
-| ![ERP](docs/images/example-erp.png) | ![microstate](docs/images/example-microstate.png) |
+| ![原图](docs/images/look-original.png) | ![重画](docs/images/example-look.png) |
 
-![微状态模板 + 64 通道蝴蝶图 + 分段色带](docs/images/example-microstate-butterfly.png)
-
-![静息态 Alpha PSD、运动想象 ERD 与时间泛化解码](docs/images/example-tfr-decoding.png)
-
-*以上示例图均基于公开的 [PhysioNet EEG Motor Movement/Imagery 数据集（EEGBCI v1.0.0）](https://physionet.org/content/eegmmidb/1.0.0/)（Schalk et al., 2004；ODC-By 1.0 许可）真实 64 通道人类脑电数据绘制，由离线数据夹具 `examples/data/eegbci_real_fixture.npz` 与 `python examples/build_readme_figures.py` 复现。*
+*所有图都用公开数据 [ERP CORE](https://doi.org/10.1016/j.neuroimage.2020.117465)（Kappenman et al., 2021；40 名被试；CC BY 4.0）绘制，运行 `python examples/build_readme_figures.py` 可重画。左侧原图是 [doi 10.1038/s42003-022-03091-8](https://www.nature.com/articles/s42003-022-03091-8) 的 Fig. 1（CC BY 4.0）。*
 
 ---
 
@@ -118,7 +126,21 @@ bp.erp.joint(evoked, times=[0.12, 0.30, 0.45]).save("erp_joint.png", dpi=600, va
 
 也可以直接调用 8 个领域命名空间：`bp.erp.plot`（含 `bp.erp.joint`、`bp.erp.waveform`、`bp.erp.image`、`bp.erp.topo_grid`）、`bp.topo.plot`、`bp.tfr.plot`、`bp.microstate.plot`、`bp.decoding.plot`、`bp.stats.plot`、`bp.source.plot`、`bp.behavior.plot`，以及多子图排版 `bp.mosaic(...)`。
 
-### 2. 局部非全局样式：House vs. Fidelity 与 PPT 上下文
+### 2. 照着论文里的图画：`bp.look`
+
+```python
+look = bp.look.read("paper_fig1.png", width_mm=180)   # 量出线条配色、色标、坐标框、线宽、版型
+print(look.describe())                                # 先和原图核对
+look = look.change(font="Arial", font_size=7)         # 像素看不出来的，手动改
+look.mosaic({"a": draw_waves, "b": draw_maps}).save("figure.png")   # 同样的版型，填自己的数据
+
+with look.apply():                                    # 单图也能套用
+    bp.erp.plot(evokeds, picks=["Pz"])
+```
+
+只取样式，不取原图里的数据。用法细节见 `brain-plot/references/customize.md`。
+
+### 3. 局部非全局样式：House vs. Fidelity 与 PPT 上下文
 
 所有样式覆写均基于线程安全的 `ContextVar` + `matplotlib.rc_context`，绝不永久污染全局 `mpl.rcParams`：
 
@@ -142,7 +164,7 @@ with bp.house_context(mode="fidelity", facecolor="#FAFAFA", spines=("bottom", "l
 with bp.ppt_context(dark=True):
     disp_slide = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
 
-# 通过 style="legacy" 复现 v3.1.0 外观（Style.legacy == True）
+# 旧外观：坐标轴在零点相交（Style.legacy == True）
 with bp.house_context("legacy") as legacy_style:
     assert legacy_style.legacy
     disp_v3 = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")

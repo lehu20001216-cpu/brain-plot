@@ -11,21 +11,11 @@ import re
 
 import numpy as np
 
+from ._tokens import HOUSE_COLORS
 
 TOPO = dict(contours=8, extrapolate="head", image_interp="cubic")  # recorded in every caption; sphere: common_sphere()
 
-STATE_COLOURS = [
-    "#00468B",
-    "#ED0000",
-    "#0099B4",
-    "#925E9F",
-    "#42B540",
-    "#FDAF91",
-    "#AD002A",
-    "#7A8A8A",
-    "#1B1919",
-    "#D4A017",
-]  # v4 microstate order: K<=4 avoids red+green adjacency
+STATE_COLOURS = [*HOUSE_COLORS, "#1B1919", "#C9A227", "#7A8A8A"]  # no red or blue: those mean voltage sign
 STATE_COLOURS_LEGACY = [
     "#00468B",
     "#ED0000",
@@ -374,6 +364,30 @@ def _merge_legacy(lab, sim, min_samples):
     return _reconstruct_labels(arr.size, head, next_run, starts, stops, states)
 
 
+def match_state_colours(template_sets, *, sensitive=True, min_corr=0.7):
+    """One colour list per template set, so the same map keeps its colour in every set.
+
+    The set with the most states takes ``STATE_COLOURS`` in order. In every other set a state borrows the colour of
+    its best one-to-one spatial match there; below ``min_corr`` it gets a colour that no state of the largest set uses.
+    """
+    from scipy.optimize import linear_sum_assignment
+
+    units = []
+    for c in template_sets:
+        c = np.asarray(c, dtype=float)
+        c = c - c.mean(axis=1, keepdims=True)
+        units.append(c / np.maximum(np.linalg.norm(c, axis=1, keepdims=True), 1e-12))
+    ref = max(units, key=len)
+    out = []
+    for c in units:
+        corr = c @ ref.T if sensitive else np.abs(c @ ref.T)
+        match = dict(zip(*linear_sum_assignment(-corr)))
+        spare = iter(range(len(ref), len(ref) + len(c)))
+        idx = [match[i] if corr[i, match[i]] >= min_corr else next(spare) for i in range(len(c))]
+        out.append([STATE_COLOURS[i % len(STATE_COLOURS)] for i in idx])
+    return out
+
+
 def segment(
     x,
     centers,
@@ -421,9 +435,9 @@ def topomap(
     label="",
     sub="",
     cmap="RdBu_r",
-    label_pt=7.0,
-    sub_pt=5.5,
-    frame_lw=0.6,
+    label_pt=None,
+    sub_pt=None,
+    frame_lw=0.9,
     legacy=False,
     **kwargs,
 ):
@@ -457,11 +471,11 @@ def topomap(
             unsupported.append("sphere")
         if label not in ("", None):
             unsupported.append("label")
-        if label_pt != 7.0:
+        if label_pt is not None:
             unsupported.append("label_pt")
-        if sub_pt != 5.5:
+        if sub_pt is not None:
             unsupported.append("sub_pt")
-        if frame_lw != 0.6:
+        if frame_lw != 0.9:
             unsupported.append("frame_lw")
         if unsupported:
             args_str = ", ".join(repr(name) for name in unsupported)
@@ -506,10 +520,15 @@ def topomap(
         return Display(target_ax.figure, target_ax, kind="topomap")
 
     ax = ax_or_data
-    from matplotlib.patches import FancyBboxPatch, Rectangle
+    from matplotlib.patches import FancyBboxPatch
     from mne.viz import plot_topomap
 
-    from ._render.topomap import _validate_topomap_min_channels
+    from ._render.topomap import (
+        _style_head_outline,
+        _style_topomap_contours,
+        _validate_topomap_min_channels,
+        banded_cmap,
+    )
 
     _validate_topomap_min_channels(vec, info)
     im, cn = plot_topomap(
@@ -517,9 +536,10 @@ def topomap(
         info,
         axes=ax,
         show=False,
-        cmap=cmap,
+        cmap=cmap if legacy else banded_cmap(cmap),
         vlim=(-vmax, vmax),
-        contours=4,
+        contours=4 if legacy else np.linspace(-vmax, vmax, 11)[1:-1],
+        res=64 if legacy else 256,
         sensors=False,
         extrapolate=TOPO["extrapolate"],
         image_interp=TOPO["image_interp"],
@@ -527,60 +547,43 @@ def topomap(
     )
     ax._brainplot_is_topomap = True
     ax._brainplot_colorbar_optional = True
-    if not legacy and cn is not None and hasattr(cn, "levels"):
-        try:
-            cn.set_edgecolor("black")
-            cn.set_linewidth(0.3)
-            if hasattr(cn, "set_linestyle"):
-                cn.set_linestyle(["dashed" if float(lv) < 0 else "solid" for lv in cn.levels])
-        except Exception:
-            pass
+    if not legacy:
+        _style_topomap_contours(cn)
+        _style_head_outline(ax)
     x0, x1, y0, y1 = *ax.get_xlim(), *ax.get_ylim()
     ax.set_xlim(x0 - 0.08 * (x1 - x0), x1 + 0.08 * (x1 - x0))
     ax.set_ylim(y0 - 0.08 * (y1 - y0), y1 + 0.08 * (y1 - y0))
-    if legacy:
-        ax.add_patch(
-            FancyBboxPatch(
-                (0, 0),
-                1,
-                1,
-                boxstyle="round,pad=0,rounding_size=0.08",
-                transform=ax.transAxes,
-                fill=False,
-                ec=colour,
-                lw=1.2,
-                clip_on=False,
-            )
+    from ._render._axes import house_font
+    from ._tokens import get_tokens
+
+    tok = get_tokens()
+    use_label_pt = tok.typography.title_size if label_pt is None else label_pt
+    use_sub_pt = tok.typography.tick_size if sub_pt is None else sub_pt
+    ax.add_patch(
+        FancyBboxPatch(
+            (0, 0),
+            1,
+            1,
+            boxstyle="round,pad=0,rounding_size=0.08",
+            transform=ax.transAxes,
+            fill=False,
+            ec=colour,
+            lw=frame_lw,
+            clip_on=False,
         )
-        if label:
-            ax.text(
-                0.5,
-                1.04,
-                label,
-                transform=ax.transAxes,
-                ha="center",
-                va="bottom",
-                fontsize=label_pt,
-                fontweight="bold",
-                color=colour,
-            )
-    else:
-        ax.add_patch(
-            Rectangle((0, 0), 1, 1, transform=ax.transAxes, fill=False, ec="#94a3b8", lw=frame_lw, clip_on=False)
+    )
+    if label:
+        ax.text(
+            0.5,
+            1.04,
+            label,
+            transform=ax.transAxes,
+            ha="center",
+            va="bottom",
+            fontproperties=house_font(use_label_pt, legacy=legacy),
+            fontweight="bold",
+            color=colour,
         )
-        ax.add_patch(Rectangle((0.25, 1.01), 0.50, 0.045, transform=ax.transAxes, fc=colour, ec="none", clip_on=False))
-        if label:
-            ax.text(
-                0.5,
-                1.07,
-                label,
-                transform=ax.transAxes,
-                ha="center",
-                va="bottom",
-                fontsize=label_pt,
-                fontweight="bold",
-                color="#171b21",
-            )
     if sub:
         ax.text(
             0.5,
@@ -589,8 +592,8 @@ def topomap(
             transform=ax.transAxes,
             ha="center",
             va="top",
-            fontsize=sub_pt,
-            color=SOFT,
+            fontproperties=house_font(use_sub_pt, legacy=legacy),
+            color=tok.colors.ink or "#000000",
             linespacing=1.15,
         )
     return ax

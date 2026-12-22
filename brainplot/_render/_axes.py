@@ -30,13 +30,12 @@ def new_ax(ax=None, *, figsize=None, mode=None, style=None):
     from matplotlib.figure import Figure
 
     active = resolve_active_style(style)
-    is_legacy = active.name == "legacy"
-    if figsize is None and not is_legacy and mode in PANEL_SIZE_MM:
+    if figsize is None and mode in PANEL_SIZE_MM:
         w_mm, h_mm = PANEL_SIZE_MM[mode]
         figsize = (w_mm * MM, h_mm * MM)
-    fig = Figure(figsize=figsize) if is_legacy else Figure(figsize=figsize, dpi=300, facecolor=active.facecolor)
+    fig = Figure(figsize=figsize, dpi=300, facecolor=active.facecolor)
     FigureCanvasAgg(fig)
-    if not is_legacy and mode in {"erp", "gfp", "butterfly", "cluster"}:
+    if mode in {"erp", "gfp", "butterfly", "cluster", "waveform", "psd", "decoding", "behavior", "tfr"}:
         # Keep the requested physical canvas, reserving room for measured text.
         fig.set_layout_engine("constrained")
     return fig.add_subplot(111)
@@ -47,6 +46,8 @@ def house_families(*, legacy: bool = False):
     if not legacy:
         register_bundled_fonts()
     families = ["Arial", "Helvetica", "DejaVu Sans"] if legacy else STYLE["font.sans-serif"]
+    own = None if legacy else resolve_active_style().font
+    families = [own, *families] if own else families
     available = []
     for family in families:
         try:
@@ -59,6 +60,23 @@ def house_families(*, legacy: bool = False):
 
 def house_font(size=None, *, legacy: bool = False):
     return FontProperties(family=house_families(legacy=legacy), size=size or resolve_active_style().font_size)
+
+
+def panel_name(ax, text, *, size, color, bold=True, legacy=False):
+    """Name of a composed panel, on the baseline of its panel letter and just right of it."""
+    return ax.annotate(
+        str(text),
+        (0.0, 1.0),
+        xycoords="axes fraction",
+        xytext=(5.0, 4.0),
+        textcoords="offset points",
+        annotation_clip=False,
+        ha="left",
+        va="bottom",
+        color=color,
+        fontproperties=house_font(size, legacy=legacy),
+        fontweight="bold" if bold else "normal",
+    )
 
 
 def measure_on(ax):
@@ -140,6 +158,48 @@ def apply_style(ax, style=None, *, n_series=1, mode=None):
     return active
 
 
+def avoid_corner_tick_overlap(ax, *, renderer=None, min_pad_px: float = 1.0):
+    """Ensure the leftmost visible x-tick label and bottommost visible y-tick label do not collide.
+
+    Operates only on tick labels strictly within the current axis view limits.
+    """
+    if not isinstance(ax, Axes) or ax.figure is None:
+        return
+    if renderer is None:
+        renderer = measure_on(ax)
+    xlo, xhi = sorted(ax.get_xlim())
+    ylo, yhi = sorted(ax.get_ylim())
+    eps_x = max(1e-12, 1e-9 * abs(xhi - xlo))
+    eps_y = max(1e-12, 1e-9 * abs(yhi - ylo))
+    x_items = [
+        (t.get_loc(), t.label1)
+        for t in ax.xaxis.get_major_ticks()
+        if t.label1.get_visible() and t.label1.get_text().strip() and xlo - eps_x <= t.get_loc() <= xhi + eps_x
+    ]
+    y_items = [
+        (t.get_loc(), t.label1)
+        for t in ax.yaxis.get_major_ticks()
+        if t.label1.get_visible() and t.label1.get_text().strip() and ylo - eps_y <= t.get_loc() <= yhi + eps_y
+    ]
+    if not x_items or not y_items:
+        return
+    # Check actual rendered bounding boxes
+    for _, xl in x_items:
+        xb = xl.get_window_extent(renderer=renderer)
+        if xb.width <= 0.5 or xb.height <= 0.5:
+            continue
+        for _, yl in y_items:
+            yb = yl.get_window_extent(renderer=renderer)
+            if yb.width <= 0.5 or yb.height <= 0.5:
+                continue
+            ix = min(xb.x1, yb.x1) - max(xb.x0, yb.x0)
+            iy = min(xb.y1, yb.y1) - max(xb.y0, yb.y0)
+            if ix > -min_pad_px and iy > -min_pad_px:
+                # Hide the colliding x-tick label so the y-axis origin limit stays readable
+                xl.set_visible(False)
+                break
+
+
 def set_tick_fonts(ax, *, legacy: bool = False):
     # Tick sizes/other attributes are set above or by the specialized renderer.
     fams = house_families(legacy=legacy)
@@ -187,12 +247,11 @@ def time_axis(ax, times, time_unit, *, mode=None, legacy: bool = False, style=No
         xt = [normalize_zero(lo)]
         labs = [format_tick_value(lo * (1000 if time_unit == "ms" else 1))]
     ax.set_xticks(xt, labs)
-    size = (6.0 if legacy else active.tick_size) if mode == "tfr" else (7.0 if legacy else active.font_size)
     ax.set_xlabel(
         f"Time ({time_unit})",
-        fontproperties=house_font(size, legacy=legacy),
+        fontproperties=house_font(active.font_size, legacy=legacy),
         color=active.ink,
-        labelpad={"microstate": 1, "tfr": 2}.get(mode, 4),
+        labelpad={"microstate": 1 if legacy else 3, "tfr": 2}.get(mode, 4),
     )
     set_tick_fonts(ax, legacy=legacy)
 
@@ -221,12 +280,21 @@ def _colorbar_ticks_and_labels(lo: float, hi: float) -> tuple[list[float], list[
     use_scientific = scale < 0.05 or scale >= 1e4
     if not use_scientific:
         if lo < 0.0 < hi and abs(lo + hi) < 1e-9:
-            v = float(np.floor(hi * 10.0) / 10.0) if hi >= 1.0 else float(np.floor(hi * 100.0) / 100.0)
+            if hi >= 100.0:
+                v = float(int(hi // 10) * 10)
+            elif hi >= 20.0:
+                v = float(int(hi // 5) * 5)
+            elif hi >= 1.0:
+                v = float(int(np.floor(hi)))
+            else:
+                v = float(np.floor(hi * 100.0) / 100.0)
             if v == 0.0:
                 v = hi
             ticks = [normalize_zero(-v), 0.0, normalize_zero(v)]
         elif lo < 0.0 < hi:
-            ticks = [normalize_zero(round(lo, 1)), 0.0, normalize_zero(round(hi, 1))]
+            t_lo = float(int(np.ceil(lo))) if abs(lo) >= 1.0 else round(lo, 1)
+            t_hi = float(int(np.floor(hi))) if abs(hi) >= 1.0 else round(hi, 1)
+            ticks = [normalize_zero(t_lo), 0.0, normalize_zero(t_hi)]
         else:
             mid = 0.5 * (lo + hi)
             ticks = [normalize_zero(round(lo, 2)), normalize_zero(round(mid, 2)), normalize_zero(round(hi, 2))]
@@ -252,7 +320,8 @@ def _colorbar_ticks_and_labels(lo: float, hi: float) -> tuple[list[float], list[
 
 def style_colorbar(bar, *, size=6, vlim=None, label=None):
     bar.ax.tick_params(labelsize=size, width=0.4, length=2, direction="out")
-    bar.outline.set_linewidth(0.4)
+    stepped = bar.cmap is not None and bar.cmap.N <= 20  # flat steps read as blocks; a hairline closes the pale ones
+    bar.outline.set(visible=stepped, linewidth=0.4, edgecolor="#111111")
     if vlim is not None:
         lo, hi = float(vlim[0]), float(vlim[1])
         ticks, labels = _colorbar_ticks_and_labels(lo, hi)

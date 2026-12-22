@@ -27,3 +27,15 @@ Derived from 64-channel (10–10 system, 160 Hz) recordings of subjects `S001`�
 ```bash
 python examples/build_real_eeg_fixture.py
 ```
+
+## ERP CORE
+
+`erpcore.npz` holds the averages of all 40 participants (28 channels, 256 Hz) for four ERP CORE components
+(N170, P3, N400, ERN), plus decoding, power and cluster permutation tests computed from the N170 recordings.
+
+- **Source**: https://osf.io/thsqg/
+- **Citation**: Kappenman, E. S., Farrens, J. L., Zhang, W., Stewart, A. X., & Luck, S. J. (2021).
+  *ERP CORE: An open resource for human event-related potential research.* NeuroImage, 225, 117465.
+- **License**: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changes: averages stored as 0.01 µV integers;
+  participant 3 has no published N170 average, so it was averaged from the published epochs with the same 20 Hz low-pass.
+- **Rebuild**: `python examples/build_erpcore_fixture.py DIR`, with the source files in `DIR`.

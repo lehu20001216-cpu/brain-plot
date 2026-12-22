@@ -19,18 +19,47 @@ def _root_figure(obj):
     return fig
 
 
+TOPO_BANDS = 10  # colour steps from one end of the scale to the other; even, so zero falls on an edge
+
+
+def banded_cmap(cmap, n: int | None = None):
+    """``cmap`` cut into ``n`` flat steps (the active style's number by default), the same in a map and its colour bar."""
+    from matplotlib import colormaps
+    from matplotlib.colors import ListedColormap
+
+    from .._style import resolve_active_style
+
+    n = resolve_active_style().topo_steps if n is None else n
+    cm = colormaps[cmap] if isinstance(cmap, str) else cmap
+    return cm if cm.N <= 32 else ListedColormap(cm(np.linspace(0, 1, n)), name=f"{cm.name}_{n}")
+
+
 def _style_topomap_contours(cn) -> None:
-    """Enforce 0.3 pt black contours with dashed negative levels."""
+    """Hairline dotted contours on the edges between colour steps; plain black lines when the style asks for them."""
+    from .._style import resolve_active_style
+
     if cn is None or not hasattr(cn, "levels"):
         return
+    if resolve_active_style().topo_contours == "solid":
+        cn.set(edgecolor="black", linewidth=0.45, linestyle="solid")
+        return
     try:
-        cn.set_edgecolor("black")
+        cn.set_edgecolor((0.12, 0.12, 0.12, 0.7))
         cn.set_linewidth(0.3)
-        if hasattr(cn, "set_linestyle"):
-            styles = ["dashed" if float(lv) < 0 else "solid" for lv in cn.levels]
-            cn.set_linestyle(styles)
+        cn.set_linestyle([(0, (1.0, 2.2))] * len(cn.levels))
     except Exception:
         pass
+
+
+def _style_head_outline(ax) -> None:
+    from matplotlib.collections import PathCollection
+
+    for ln in ax.lines:
+        if ln.get_linestyle() != "None" and ln.get_linewidth() > 0:  # sensor and mask markers have no line
+            ln.set(color="#111111", linewidth=0.9)
+    for dots in ax.collections:
+        if isinstance(dots, PathCollection):  # MNE draws every electrode as a hollow ring
+            dots.set(facecolor="#111111", linewidth=0, sizes=[1.6])
 
 
 def _validate_topomap_min_channels(values, pos=None) -> None:
@@ -51,11 +80,23 @@ def draw_topomap(values, pos, *, axes, show=False, legacy=False, **kwargs):
     """Draw a prepared map using MNE; callers supply the axis and render settings."""
     from mne.viz import plot_topomap
 
+    from .._style import resolve_active_style
+
     _validate_topomap_min_channels(values, pos)
+    vlim = kwargs.get("vlim")
+    if not legacy and vlim is not None and None not in vlim:
+        kwargs["cmap"] = banded_cmap(kwargs.get("cmap") or ERP_CMAP)
+        kwargs.setdefault("res", 256)  # 64 pixels leave stairs on the edges between steps
+        if resolve_active_style().topo_contours == "none":
+            kwargs["contours"] = 0
+        elif np.size(kwargs.get("contours", 1)) > 1 or kwargs.get("contours", 1):
+            n = kwargs["cmap"].N if kwargs["cmap"].N <= 32 else 8  # a smooth map needs only a few lines
+            kwargs["contours"] = np.linspace(*map(float, vlim), min(n, 16) + 1)[1:-1]
     im, cn = plot_topomap(values, pos, axes=axes, show=show, **kwargs)
     axes._brainplot_is_topomap = True
     if not legacy:
         _style_topomap_contours(cn)
+        _style_head_outline(axes)
         # Align top edge of aspect='equal' topomaps with adjacent rectangular subplots so row titles align.
         axes.set_anchor("N")
     return im, cn
@@ -96,7 +137,7 @@ def _picked_info(info, picks, ch_type):
     return mne.pick_info(info, idx, copy=True), idx, selected_types.pop()
 
 
-_DIMENSIONLESS_UNITS = frozenset({"t", "F", "a.u."})
+_DIMENSIONLESS_UNITS = frozenset({"t", "F", "a.u.", "dB"})
 
 
 def _factor(unit, kind, is_evoked):
@@ -220,12 +261,23 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_ch
     return values, picked, kind, masks, idx, n_channels
 
 
+# MNE joins masked sensors with a line unless told otherwise.
+_MASK_MARK = {
+    "marker": "o",
+    "markerfacecolor": "#111111",
+    "markeredgecolor": "white",
+    "markeredgewidth": 0.3,
+    "markersize": 2.2,
+    "linewidth": 0,
+}
+
+
 def _resolve_sensor_kwargs(picked, idx, n_channels, *, sensors, names, mask_params, default_sensors):
     use_sensors = default_sensors if sensors is None else sensors
     if not (isinstance(use_sensors, bool) or (isinstance(use_sensors, str) and bool(use_sensors.strip()))):
         raise ValueError(f"sensors must be a boolean or a non-empty marker string; got {use_sensors!r}")
 
-    merged_mask_params = {"markeredgewidth": 0.3}
+    merged_mask_params = dict(_MASK_MARK)
     if mask_params is not None:
         if not isinstance(mask_params, Mapping):
             raise ValueError("mask_params must be a dictionary of Matplotlib marker keyword arguments.")
@@ -299,7 +351,7 @@ def _house_maps(vlim, values, picked, kind, cmap):
         extrapolate=TOPO["extrapolate"],
         image_interp=TOPO["image_interp"],
         sensors=False,
-        mask_params={"markeredgewidth": 0.3},
+        mask_params=dict(_MASK_MARK),
     )
 
 
@@ -332,6 +384,12 @@ def plot_topomap(
     names=None,
     mask_params=None,
     highlight_channels=None,
+    label=None,
+    label_loc="below",
+    label_size=None,
+    label_weight=None,
+    row_label=None,
+    compose=False,
     ax=None,
     cax=None,
     subfig=None,
@@ -447,22 +505,65 @@ def plot_topomap(
         if unit in _DIMENSIONLESS_UNITS
         else {"eeg": "µV", "ecog": "µV", "seeg": "µV", "dbs": "µV", "mag": "T", "grad": "T/m"}.get(kind, "")
     )
-    if active_cax is not None:
+    if cbar_unit:
+        ax._brainplot_cbar_unit = cbar_unit
+    if active_cax is not None and not compose:
         cb = _root_figure(ax).colorbar(im, cax=active_cax)
         style_colorbar(cb, vlim=None if spec.name == "legacy" else house["vlim"], label=cbar_unit)
-    elif own_fig and spec.name != "legacy":
+    elif own_fig and not compose and spec.name != "legacy":
         from .._house import MM
+        from .._tokens import LAYOUT_TOKENS
 
-        ax.figure.set_size_inches(54.0 * MM, 40.0 * MM, forward=True)
+        ax.figure.set_size_inches(
+            LAYOUT_TOKENS.topo_single_fig_w_mm * MM,
+            LAYOUT_TOKENS.topo_single_fig_h_mm * MM,
+            forward=True,
+        )
         ax.figure.set_layout_engine("constrained")
         cb = ax.figure.colorbar(im, ax=ax, shrink=0.72, fraction=0.06, pad=0.04)
         style_colorbar(cb, vlim=house["vlim"], label=cbar_unit)
-    if centers is not None:
+    elif own_fig and spec.name == "legacy":
+        from .._house import MM
+        from .._tokens import LAYOUT_TOKENS
+
+        ax.figure.set_size_inches(
+            LAYOUT_TOKENS.topo_single_fig_h_mm * MM,
+            LAYOUT_TOKENS.topo_single_fig_h_mm * MM,
+            forward=True,
+        )
+    if label is not None and str(label) != "":
+        if label_loc not in ("below", "above", "left"):
+            raise ValueError(f"label_loc must be 'below', 'above', or 'left'; got {label_loc!r}.")
+        use_fs = spec.tick_size if label_size is None else float(label_size)
+        fp_lbl = house_font(use_fs, legacy=(spec.name == "legacy"))
+        lbl_kw = {"color": spec.ink, "fontproperties": fp_lbl}
+        if label_weight is not None:
+            lbl_kw["fontweight"] = label_weight
+        if label_loc == "below":
+            ax.text(0.5, -0.06, str(label), transform=ax.transAxes, ha="center", va="top", **lbl_kw)
+        elif label_loc == "above":
+            ax.text(0.5, 1.04, str(label), transform=ax.transAxes, ha="center", va="bottom", **lbl_kw)
+        else:
+            ax.text(-0.10, 0.5, str(label), transform=ax.transAxes, ha="right", va="center", **lbl_kw)
+    elif centers is not None:
         lbl = f"{centers[0] * 1000:g} ms"
         if spec.name == "legacy":
             ax.set_title(lbl, color=spec.ink, fontproperties=house_font(6.5))
         else:
             ax.set_xlabel(lbl, color=spec.ink, fontproperties=house_font(max(6.5, spec.tick_size)), labelpad=2)
+    if row_label is not None and str(row_label) != "":
+        use_fs = spec.tick_size if label_size is None else float(label_size)
+        fp_row = house_font(use_fs, legacy=(spec.name == "legacy"))
+        ax.text(
+            -0.10,
+            0.5,
+            str(row_label),
+            transform=ax.transAxes,
+            ha="right",
+            va="center",
+            color=spec.ink,
+            fontproperties=fp_row,
+        )
     return ax
 
 
@@ -478,7 +579,7 @@ def _row_axes(axes, n_maps, cax, legacy=False, subfig=None):
         if not isinstance(subfig, SubFigure):
             raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
         root_fig = _root_figure(subfig)
-        if cax is None and not legacy:
+        if cax is None:
             grid_axes = list(
                 subfig.subplots(
                     1,
@@ -500,16 +601,33 @@ def _row_axes(axes, n_maps, cax, legacy=False, subfig=None):
     if axes is None:
         if cax is not None:
             raise ValueError("Supply both axes and cax when using an existing colorbar Axes.")
-        if legacy:
-            fig = Figure(figsize=(max(2, 2 * n_maps), 2.2))
-            FigureCanvasAgg(fig)
-            return fig, list(fig.subplots(1, n_maps, squeeze=False)[0]), None
-        w_mm = min(183.0, max(72.0, 26.0 * n_maps + 18.0))
-        h_mm = 34.0
-        fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=300, layout="constrained")
+        from .._tokens import LAYOUT_TOKENS, snap_width_mm
+
+        topo_s = LAYOUT_TOKENS.topo_row_mm
+        w_mm = snap_width_mm(topo_s * n_maps + 3.0 * max(0, n_maps - 1) + 18.0)
+        h_mm = topo_s + 16.0
+        fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=300, facecolor="#FFFFFF")
         FigureCanvasAgg(fig)
-        row = list(fig.subplots(1, n_maps, squeeze=False)[0])
-        auto_cax = row[-1].inset_axes([1.10, 0.12, 0.08, 0.76])
+        left_mm, right_mm, top_mm, bottom_mm = 3.0, 20.0, 9.0, 7.5
+        gap_mm = 2.0
+        slot_w = (w_mm - left_mm - right_mm - (n_maps - 1) * gap_mm) / n_maps
+        slot_h = h_mm - top_mm - bottom_mm
+        size_mm = min(slot_w, slot_h)
+        y0_mm = bottom_mm + 0.5 * (slot_h - size_mm)
+        row = [
+            fig.add_axes(
+                [
+                    (left_mm + i * (slot_w + gap_mm) + 0.5 * (slot_w - size_mm)) / w_mm,
+                    y0_mm / h_mm,
+                    size_mm / w_mm,
+                    size_mm / h_mm,
+                ]
+            )
+            for i in range(n_maps)
+        ]
+        # Keep the shared colorbar as an inset child axis on the rightmost head
+        # so len(fig.axes) == n_maps and d.axes[-1].child_axes[0] stays valid.
+        auto_cax = row[-1].inset_axes([1.12, 0.08, 0.12, 0.84])
         return fig, row, auto_cax
     arr = np.asarray(axes, dtype=object)
     if arr.ndim == 0:
@@ -619,6 +737,10 @@ def plot_topomap_row(
 
     active_style = resolve_style(style)
     use_cmap = active_style.cmap if cmap is None else cmap
+    if vlim is None and len(values) >= 4 and active_style.name != "legacy":
+        from .._compose import shared_topo_scale
+
+        vlim, use_cmap = shared_topo_scale(values, picked, use_cmap, ch_type=kind)
     house = _house_maps(vlim, values, picked, kind, use_cmap)
     house.update(
         _resolve_sensor_kwargs(
@@ -632,26 +754,37 @@ def plot_topomap_row(
         )
     )
     is_legacy = active_style.name == "legacy"
+    unit_lbl = None
+    if unit in _DIMENSIONLESS_UNITS:
+        unit_lbl = str(unit)
+    elif kind in {"eeg", "ecog", "seeg", "dbs"}:
+        unit_lbl = "µV"
+    elif kind in {"mag", "grad"}:
+        unit_lbl = "T" if kind == "mag" else "T/m"
     fig, row, active_cax = _row_axes(axes, len(values), cax, legacy=is_legacy, subfig=subfig)
     for ax, val, name, marked in zip(row, values, labels, masks):
         spec = apply_style(ax, style, mode="topomap")
         im, _ = draw_topomap(val, picked, axes=ax, ch_type=kind, mask=marked, legacy=is_legacy, **house)
+        if unit_lbl is not None:
+            ax._brainplot_cbar_unit = unit_lbl
         if name is not None:
-            if is_legacy:
-                ax.set_title(name, color=spec.ink, fontproperties=house_font(6.5))
-            else:
-                ax.set_xlabel(name, color=spec.ink, fontproperties=house_font(max(6.5, spec.tick_size)), labelpad=2)
+            # Condition names always sit below the head model (house rule).
+            ax.text(
+                0.5,
+                -0.06,
+                name,
+                transform=ax.transAxes,
+                ha="center",
+                va="top",
+                color=spec.ink,
+                fontproperties=house_font(spec.tick_size, legacy=is_legacy),
+            )
     if group_title and not is_legacy:
         title_target = subfig if subfig is not None else fig
-        title_target.suptitle(group_title, color=active_style.ink, fontproperties=house_font(7.0), fontweight="bold")
+        title_target.suptitle(
+            group_title, color=active_style.ink, fontproperties=house_font(active_style.title_size), fontweight="bold"
+        )
     if active_cax is not None:
         bar = fig.colorbar(im, cax=active_cax)
-        unit_lbl = None
-        if unit in _DIMENSIONLESS_UNITS:
-            unit_lbl = str(unit)
-        elif kind in {"eeg", "ecog", "seeg", "dbs"}:
-            unit_lbl = "µV"
-        elif kind in {"mag", "grad"}:
-            unit_lbl = "T" if kind == "mag" else "T/m"
-        style_colorbar(bar, vlim=None if is_legacy else house["vlim"], label=unit_lbl)
+        style_colorbar(bar, vlim=house["vlim"], label=unit_lbl)
     return fig

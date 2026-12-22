@@ -31,7 +31,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _make_64ch_info(sfreq: float = 250.0) -> mne.Info:
-    montage = mne.channels.make_standard_montage("standard_1020")
+    montage = mne.channels.make_standard_montage(
+        "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"
+    )
     ch_names = montage.ch_names[:64]
     info = mne.create_info(ch_names=ch_names, sfreq=sfreq, ch_types="eeg")
     info.set_montage(montage)
@@ -39,7 +41,9 @@ def _make_64ch_info(sfreq: float = 250.0) -> mne.Info:
 
 
 def _make_small_info(n_ch: int = 8, sfreq: float = 250.0) -> mne.Info:
-    montage = mne.channels.make_standard_montage("standard_1020")
+    montage = mne.channels.make_standard_montage(
+        "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"
+    )
     picks = ["Fp1", "Fp2", "F3", "F4", "C3", "C4", "P3", "P4"][:n_ch]
     info = mne.create_info(ch_names=picks, sfreq=sfreq, ch_types="eeg")
     info.set_montage(montage)

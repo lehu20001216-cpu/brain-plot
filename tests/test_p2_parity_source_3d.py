@@ -135,6 +135,23 @@ def test_source_3d_mosaic_embedding_and_cli_list_types(capsys):
     assert "bp.ica.plot" in out
 
 
+def test_signed_source_map_shows_both_directions_and_unsigned_warns():
+    from brainplot._render.source_3d import signed_threshold_cmap
+
+    cm = signed_threshold_cmap("RdBu_r", 2.0, 6.0)
+    assert cm(0.5)[3] == 0.0 and cm(0.0)[3] == 1.0 and cm(1.0)[3] == 1.0
+    assert cm(0.0)[2] > cm(0.0)[0] and cm(1.0)[0] > cm(1.0)[2]  # blue below, red above
+    stc = _make_stc()
+    stc.data = -np.abs(stc.data) - 5.0
+    with pytest.warns(UserWarning, match="signed=True"):
+        bp.source.plot(stc, kind="3d", clim=(1, 6), renderer=_MockBrainRenderer()).close()
+    d = bp.source.plot(stc, kind="3d", clim=(1, 6), signed=True, cmap=None, renderer=_MockBrainRenderer())
+    try:
+        assert "−6" in " ".join(x.get_text() for a in d.fig.axes for x in a.get_xticklabels()).replace("-", "−")
+    finally:
+        d.close()
+
+
 def test_smooth_vertex_values_and_camera_vectors():
     from scipy import sparse
 

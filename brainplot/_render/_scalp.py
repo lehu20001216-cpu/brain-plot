@@ -52,7 +52,7 @@ def _project_scalp_positions(info):
     return pos_2d / radius, sphere
 
 
-def _compute_topo_inset_boxes(xy_norm, avail_mm, fig_w_mm, fig_h_mm, target_aspect=1.35):
+def _compute_topo_inset_boxes(xy_norm, avail_mm, fig_w_mm, fig_h_mm, target_aspect=1.35, min_box_mm=None):
     """Compute guaranteed non-overlapping inset axis boxes inside `avail_mm = (x0, y0, w, h)`."""
     avail_x0, avail_y0, avail_w, avail_h = map(float, avail_mm)
     n_ch = len(xy_norm)
@@ -63,31 +63,31 @@ def _compute_topo_inset_boxes(xy_norm, avail_mm, fig_w_mm, fig_h_mm, target_aspe
     pts = np.column_stack([cx0 + xy_norm[:, 0] * r_head, cy0 + xy_norm[:, 1] * r_head]).astype(float)
     gap_mm = max(0.6, min(1.6, 0.009 * min(avail_w, avail_h)))
 
+    min_bw = float(min_box_mm[0]) if min_box_mm is not None else 0.0
+    min_bh = float(min_box_mm[1]) if min_box_mm is not None else 0.0
+
     if n_ch == 1:
-        bh = min(0.24 * avail_h, 24.0)
-        bw = bh * target_aspect
+        bh = max(min_bh, min(0.24 * avail_h, 24.0))
+        bw = max(min_bw, bh * target_aspect)
     else:
-        # Estimate a balanced inset height from typical nearest-neighbor spacing, then gently
-        # separate any locally crowded pairs (e.g. peripheral P7/P9 on biosemi64) so dense
-        # montages stay legible without shrinking the whole scalp to one tight outlier pair.
         dx_mat = np.abs(pts[:, 0:1] - pts[:, 0:1].T)
         dy_mat = np.abs(pts[:, 1:2] - pts[:, 1:2].T)
         pair_lim_mat = np.maximum((dx_mat - gap_mm) / target_aspect, dy_mat - gap_mm)
         np.fill_diagonal(pair_lim_mat, np.inf)
         nn_lims = np.min(pair_lim_mat, axis=1)
-        target_bh = float(np.percentile(nn_lims, 25))
-        # Cap box height based on montage density so sparse/dense montages look well-proportioned.
+        target_bh = float(np.percentile(nn_lims, 65))  # the few closer pairs are pushed apart below
         density_cap = min(0.20 * avail_h, 22.0, 1.35 * np.sqrt((avail_w * avail_h * 0.42) / (n_ch * target_aspect)))
-        bh = float(np.clip(target_bh, 2.2, max(2.2, density_cap)))
-        bw = bh * target_aspect
+        bh = float(np.clip(target_bh, max(2.2, min_bh), max(2.2, min_bh, density_cap)))
+        bw = max(min_bw, bh * target_aspect)
 
         # Deterministic gentle repulsion pass to resolve local pairwise overlaps while preserving topology.
         from scipy.spatial import cKDTree
 
         need_x = bw + gap_mm
         need_y = bh + gap_mm
+        eff_asp = bw / max(bh, 1e-6)
         inv_need = np.array([1.0 / need_x, 1.0 / need_y], dtype=float)
-        for _ in range(80):
+        for _ in range(120):
             pairs = cKDTree(pts * inv_need).query_pairs(r=1.0, p=np.inf)
             if not pairs:
                 break
@@ -99,7 +99,7 @@ def _compute_topo_inset_boxes(xy_norm, avail_mm, fig_w_mm, fig_h_mm, target_aspe
                 oy = need_y - abs(dy)
                 if ox > 0.0 and oy > 0.0:
                     moved = True
-                    if ox / target_aspect < oy:
+                    if ox / eff_asp < oy:
                         sgn = 1.0 if dx >= 0 else -1.0
                         shift = 0.52 * ox * sgn
                         pts[i, 0] -= shift
@@ -116,10 +116,16 @@ def _compute_topo_inset_boxes(xy_norm, avail_mm, fig_w_mm, fig_h_mm, target_aspe
         dx_f = np.abs(pts[:, 0:1] - pts[:, 0:1].T)
         dy_f = np.abs(pts[:, 1:2] - pts[:, 1:2].T)
         tri = np.triu_indices(n_ch, k=1)
-        strict_lim = float(np.min(np.maximum((dx_f[tri] - 0.35) / target_aspect, dy_f[tri] - 0.35)))
+        strict_lim = float(np.min(np.maximum((dx_f[tri] - 0.35) / eff_asp, dy_f[tri] - 0.35)))
         if strict_lim < bh:
             bh = max(0.5, strict_lim)
-            bw = bh * target_aspect
+            bw = bh * eff_asp
+
+    # First center the electrode cloud itself on the head center (cx0, cy0) so anterior/posterior symmetry holds.
+    pts_cx = 0.5 * (float(np.min(pts[:, 0])) + float(np.max(pts[:, 0])))
+    pts_cy = 0.5 * (float(np.min(pts[:, 1])) + float(np.max(pts[:, 1])))
+    pts[:, 0] += cx0 - pts_cx
+    pts[:, 1] += cy0 - pts_cy
 
     # Ensure every inset box plus head outline (nose & ears) fits strictly inside avail_mm.
     min_x = min(float(np.min(pts[:, 0] - 0.5 * bw)), cx0 - 1.07 * r_head)
@@ -140,7 +146,7 @@ def _compute_topo_inset_boxes(xy_norm, avail_mm, fig_w_mm, fig_h_mm, target_aspe
         min_y = min(float(np.min(pts[:, 1] - 0.5 * bh)), cy0 - 1.03 * r_head)
         max_y = max(float(np.max(pts[:, 1] + 0.5 * bh)), cy0 + 1.11 * r_head)
 
-    # Center the bounding box inside avail_mm.
+    # Center the combined bounding box inside avail_mm (both head and electrode cloud shift together).
     shift_x = (avail_x0 + 0.5 * avail_w) - 0.5 * (min_x + max_x)
     shift_y = (avail_y0 + 0.5 * avail_h) - 0.5 * (min_y + max_y)
     cx_head = cx0 + shift_x

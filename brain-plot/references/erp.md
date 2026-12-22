@@ -9,7 +9,9 @@ Read after `SKILL.md` when the request is an ERP figure (waveforms, topomaps, co
 | Command | Use |
 |---|---|
 | `brainplot inspect <data_dir>` / `bp.inspect(data_dir)` | Facts about the data: subjects, groups, conditions, channels, epoch, baseline. Run first. |
-| `bp.erp.joint(evoked)` | Optional overview before windows are known (below). |
+| `bp.erp.joint(evoked)` | Optional butterfly + GFP + peak topomap overview (alias: `bp.erp.plot(evoked, kind="combo")` for single `Evoked`). |
+| `bp.erp.combo(data, picks=..., window=..., map_placement="side"\|"inset")` | Condition × group ERP + topomap combo (also via `bp.erp.plot(data, kind="combo", map_placement=...)` when given a `{group: {cond: Evoked}}` or `{cond: Evoked}` mapping). |
+| `bp.topo.table(data, components=...)` | Condition × component topomap table with optional `differences=` rows. |
 | `bp.compute.extract_gfp_peaks(...)` | Optional candidate windows (below). |
 | `bp.erp.plot(...)` | The figure(s). |
 
