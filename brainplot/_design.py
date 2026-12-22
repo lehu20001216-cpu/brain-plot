@@ -251,7 +251,7 @@ def _within(data, within, factors, figure, kwargs, places, table):
         return _table_within(data, kwargs, places)
     if figure not in _CURVES or not isinstance(data, Mapping):
         raise ValueError(f"within= needs several conditions of a figure with error bands; {figure} has none here.")
-    band = kwargs.get("band", None if figure == "waveform" else "ci95")
+    band = kwargs.setdefault("band", "ci95")  # asking for within-subject error is asking for its band
     if not isinstance(band, str):
         raise ValueError("within= changes the error band; ask for one with band='ci95'.")
     n = _n_factors(data)

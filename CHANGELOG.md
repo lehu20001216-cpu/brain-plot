@@ -46,6 +46,8 @@
   `two_factor=True`); four durations looked like two pairs. More curves than colours differ by dash instead of repeating.
 - **Fixed:** `qq` draws every group (it drew only the first); panels of `histogram` share their bins; keys have full rows.
 - `bp.tfr.psd` and `bp.decoding.decoding` take `{condition: (subjects, samples)}` with `freqs=` or `times=`.
+- **Changed:** curves have no error band unless asked for (`band="ci95"`, `band="sem"` or `within=True`), in every curve figure.
+  `gfp`, `difference`, `timecourse`, `tanova`, `quantiles`, `looks`, `pupil`, `decoding` and `psd` used to draw the 95 % CI.
 - Saved SVG files have named groups (`panel-a`, `letter-a`, `legend-1`, `colorbar-1`, `panel-a-line-Face-1`) and real text, so
   Illustrator, Inkscape and Figma can select each part.
 - `polarity="negative_up"` now also turns `difference` and `butterfly`; a paper style had left those positive up.

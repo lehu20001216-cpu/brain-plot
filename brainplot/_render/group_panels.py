@@ -25,7 +25,7 @@ def _band(v: np.ndarray, band: str) -> np.ndarray:
     return se * student.ppf(0.975, len(v) - 1) if band == "ci95" else se
 
 
-def named_curves(data: Mapping[str, Any], band: str | None = "ci95") -> dict[str, Any]:
+def named_curves(data: Mapping[str, Any], band: str | None = None) -> dict[str, Any]:
     """``{name: (n_subjects, n)}`` as the arguments of a figure that draws one row per curve."""
     if band not in ("ci95", "sem", "se", None):
         raise ValueError(f"band must be 'ci95', 'sem' or None; got {band!r}.")
@@ -35,8 +35,9 @@ def named_curves(data: Mapping[str, Any], band: str | None = "ci95") -> dict[str
     out: dict[str, Any] = {"means": np.stack([v if v.ndim == 1 else v.mean(axis=0) for v in rows.values()])}
     if list(rows) != [""]:
         out["labels"] = list(rows)
-    if band is not None and all(v.ndim == 2 and len(v) > 1 for v in rows.values()):
-        out["sem"] = np.stack([_band(v, band) for v in rows.values()])
+    if all(v.ndim == 2 and len(v) > 1 for v in rows.values()):
+        if band is not None:
+            out["sem"] = np.stack([_band(v, band) for v in rows.values()])
         out["counts"] = {k: len(v) for k, v in rows.items()}
     return out
 
@@ -45,7 +46,7 @@ def plot_timecourse(
     data: Mapping[str, Any] | Any,
     *,
     times: Any,
-    band: str | None = "ci95",
+    band: str | None = None,
     baseline: float | None = 0.0,
     sig_mask: Any = None,
     colors: Sequence[str] | None = None,
@@ -130,7 +131,7 @@ def plot_timecourse(
     ax.set_ylabel(ylabel, fontproperties=house_font(active.font_size, legacy=legacy))
     if legend and len(series) > 1:
         legend_above(ax, active)
-    if band is not None:
+    if any(np.ndim(v) == 2 for v in series.values()):
         note_band(band, band_label, {n or "all": len(v) for n, v in series.items() if np.ndim(v) == 2})
     return ax
 

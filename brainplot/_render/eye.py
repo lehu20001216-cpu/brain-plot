@@ -320,14 +320,14 @@ def plot_looks(
     *,
     times: Any,
     chance: float | None = None,
-    band: str | None = "ci95",
+    band: str | None = None,
     sig_mask: Any = None,
     colors: Sequence[str] | None = None,
     time_unit: str | None = "ms",
     ax: Any = None,
     style: Any = None,
 ) -> Any:
-    """Draw the proportion of looks to each area over time (visual world), mean and 95% CI across people.
+    """Draw the proportion of looks to each area over time (visual world), the mean across people.
 
     Parameters
     ----------
@@ -337,6 +337,8 @@ def plot_looks(
         Time in seconds.
     chance : float | None
         Level expected without a preference, drawn as a dashed line.
+    band : {'ci95', 'sem', None}, default None
+        Error band of the mean.
     """
     from .group_panels import plot_timecourse
 

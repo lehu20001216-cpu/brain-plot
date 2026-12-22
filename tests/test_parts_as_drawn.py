@@ -69,11 +69,13 @@ IMAGE_MASK = np.zeros(IMAGE.shape, bool)
 IMAGE_MASK[1:3, 20:30] = True
 
 DRAW = {
-    "difference": lambda **k: bp.erp.difference(curves(), times=T, sig_mask=LATE, **k),
-    "gfp": lambda **k: bp.erp.gfp(curves(5.0), times=T, sig_mask=LATE, **k),
-    "timecourse": lambda **k: bp.stats.timecourse(curves(), times=T, sig_mask=LATE, **k),
-    "tanova": lambda **k: bp.microstate.tanova(curves(), times=T, sig_mask=LATE, baseline=0.0, **k),
-    "quantiles": lambda **k: bp.behavior.quantiles(curves(), times=np.arange(41), sig_mask=LATE, **k),
+    "difference": lambda **k: bp.erp.difference(curves(), times=T, sig_mask=LATE, **{"band": "ci95", **k}),
+    "gfp": lambda **k: bp.erp.gfp(curves(5.0), times=T, sig_mask=LATE, **{"band": "ci95", **k}),
+    "timecourse": lambda **k: bp.stats.timecourse(curves(), times=T, sig_mask=LATE, **{"band": "ci95", **k}),
+    "tanova": lambda **k: bp.microstate.tanova(curves(), times=T, sig_mask=LATE, baseline=0.0, **{"band": "ci95", **k}),
+    "quantiles": lambda **k: bp.behavior.quantiles(
+        curves(), times=np.arange(41), sig_mask=LATE, **{"band": "ci95", **k}
+    ),
     "butterfly": lambda **k: bp.erp.butterfly(CHANNELS, times=T, unit="uV", show_gfp=True, **k),
     "microstate.gfp": lambda **k: bp.microstate.gfp(
         CHANNELS, times=T, unit="uV", labels=STATES, show_dividers=True, **k
@@ -132,8 +134,8 @@ DRAW = {
     "fixations": lambda **k: bp.eye.fixations(FIX, screen=(800, 600), areas={"Text": (50, 50, 300, 200)}, **k),
     "position": lambda **k: bp.eye.position(CHANNELS[:2], times=T, saccades=[(0.1, 0.2)], **k),
     "saccades": lambda **k: bp.eye.saccades(SACCADES, hue="cond", **k),
-    "pupil": lambda **k: bp.eye.pupil(curves(), times=T, sig_mask=LATE, **k),
-    "looks": lambda **k: bp.eye.looks(LOOKS, times=T, sig_mask=LATE, chance=0.4, **k),
+    "pupil": lambda **k: bp.eye.pupil(curves(), times=T, sig_mask=LATE, **{"band": "ci95", **k}),
+    "looks": lambda **k: bp.eye.looks(LOOKS, times=T, sig_mask=LATE, chance=0.4, **{"band": "ci95", **k}),
     "slice": lambda **k: bp.source.slice(rng().normal(size=(12, 14)), **k),
 }
 

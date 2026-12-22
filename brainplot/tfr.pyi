@@ -22,7 +22,7 @@ def plot(
     ----------
     data : AverageTFR | EpochsTFR | Spectrum | np.ndarray
         Precomputed MNE spectral/TFR object or NumPy array.
-        For ``'psd'`` also ``{condition: (n_subjects, n_freqs)}`` with ``freqs=``: mean and 95% CI (``band``).
+        For ``'psd'`` also ``{condition: (n_subjects, n_freqs)}`` with ``freqs=``: the mean (``band='ci95'`` adds its interval).
     values : array-like | mne.Info | None, optional
         PSD values when ``data`` is ``freqs``.
     kind : {'tfr', 'psd', 'tfr_topomap'}, default 'tfr'
@@ -289,7 +289,7 @@ def psd(
         color each channel curve by its 3-D scalp position and draw a compact sensor legend inset.
     unit : str | None
         Optional y-axis unit string (defaults to ``'dB'`` when ``db=True`` else ``'µV²/Hz'``).
-    band : {'ci95', 'sem', None}, default 'ci95' for ``{name: (n_subjects, n_freqs)}``
+    band : {'ci95', 'sem', None}, default None, for ``{name: (n_subjects, n_freqs)}``
         Spread across subjects; ``band_label`` says in the caption what it is, when it is not the plain one.
     ax : matplotlib.axes.Axes | None
         Target axes, or None to create one.

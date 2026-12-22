@@ -53,8 +53,7 @@ def _plot_psd_direct(data: Any, psd_values: Any = None, **kwargs: Any) -> Any:
         if isinstance(data, Mapping):  # one spectrum per condition
             from ._render.group_panels import named_curves
 
-            kwargs.setdefault("band", "ci95")
-            curves = named_curves(data, kwargs["band"])
+            curves = named_curves(data, kwargs.get("band"))
             data, kwargs = curves.pop("means"), {**curves, **kwargs}
         return plot_psd(freqs, data, **kwargs)
 
@@ -81,7 +80,7 @@ def plot(
     ----------
     data : AverageTFR | EpochsTFR | Spectrum | np.ndarray
         Precomputed MNE spectral/TFR object or NumPy array.
-        For ``'psd'`` also ``{condition: (n_subjects, n_freqs)}`` with ``freqs=``: mean and 95% CI (``band``).
+        For ``'psd'`` also ``{condition: (n_subjects, n_freqs)}`` with ``freqs=``: the mean (``band='ci95'`` adds its interval).
     values : array-like | mne.Info | None, optional
         PSD values when ``data`` is ``freqs``.
     kind : {'tfr', 'psd', 'tfr_topomap'}, default 'tfr'

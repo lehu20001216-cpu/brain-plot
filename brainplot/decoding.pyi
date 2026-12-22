@@ -22,7 +22,7 @@ def plot(
     ----------
     data : array-like
         - ``times`` array (in seconds) when ``scores`` is passed as the second positional argument.
-        - ``{condition: (n_subjects, n_times)}`` with ``times=...``: one curve each, mean and 95% CI (``band``).
+        - ``{condition: (n_subjects, n_times)}`` with ``times=...``: one curve each, the mean (``band='ci95'`` adds its interval).
         - ``scores`` array when ``times=...`` is passed as a keyword argument.
         - Class × class counts or shares for ``kind='confusion'``.
     scores : array-like | None, optional
@@ -133,7 +133,7 @@ def decoding(
         Metric label for the y-axis.
     labels : sequence of str | None
         Optional curve labels for the legend.
-    band : {'ci95', 'sem', None}, default 'ci95' for ``{name: (n_subjects, n_times)}``
+    band : {'ci95', 'sem', None}, default None, for ``{name: (n_subjects, n_times)}``
         Spread across subjects; ``band_label`` says in the caption what it is, when it is not the plain one.
     time_unit : {"ms", "s"}, default "ms"
         Display milliseconds or seconds (input ``times`` is always in seconds).

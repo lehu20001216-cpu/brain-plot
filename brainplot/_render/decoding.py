@@ -70,7 +70,7 @@ def plot_mvpa_timecourse(
         Metric label for the y-axis.
     labels : sequence of str | None
         Optional curve labels for the legend.
-    band : {'ci95', 'sem', None}, default 'ci95' for ``{name: (n_subjects, n_times)}``
+    band : {'ci95', 'sem', None}, default None, for ``{name: (n_subjects, n_times)}``
         Spread across subjects; ``band_label`` says in the caption what it is, when it is not the plain one.
     time_unit : {"ms", "s"}, default "ms"
         Display milliseconds or seconds (input ``times`` is always in seconds).

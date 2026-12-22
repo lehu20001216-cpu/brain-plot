@@ -119,7 +119,7 @@ def band_height(d):
 
 
 def test_within_narrows_the_band_and_the_caption_says_so():
-    a, b = bp.erp.gfp(curves(), times=T), bp.erp.gfp(curves(), times=T, within=True)
+    a, b = bp.erp.gfp(curves(), times=T, band="ci95"), bp.erp.gfp(curves(), times=T, within=True)
     assert band_height(b) < 0.3 * band_height(a)
     assert "within subjects (Cousineau–Morey)" in b.caption()
     assert "within subjects" not in a.caption()
@@ -161,6 +161,16 @@ def test_trials_are_averaged_per_subject_first():
     np.testing.assert_allclose(bars(a), bars(b))
     assert "values were averaged first" in b.caption()
     assert "averaged first" not in a.caption()
+
+
+def test_curves_have_no_band_unless_asked():
+    r = np.random.default_rng(0)
+    one = {"A": 0.5 + r.random((8, T.size)) / 10}
+    for draw in (bp.erp.gfp, bp.erp.difference, bp.stats.timecourse, bp.microstate.tanova, bp.decoding.decoding):
+        assert "band" not in draw(one, times=T).parts
+        assert draw(one, times=T, band="ci95").parts["band"]
+    d = bp.eye.looks(one, times=T)
+    assert "band" not in d.parts and "n = 8" in d.caption() and "Shading" not in d.caption()
 
 
 # ---- split

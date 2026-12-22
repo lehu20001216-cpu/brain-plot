@@ -48,7 +48,7 @@ def plot(
     ----------
     data : array-like
         - ``times`` array (in seconds) when ``scores`` is passed as the second positional argument.
-        - ``{condition: (n_subjects, n_times)}`` with ``times=...``: one curve each, mean and 95% CI (``band``).
+        - ``{condition: (n_subjects, n_times)}`` with ``times=...``: one curve each, the mean (``band='ci95'`` adds its interval).
         - ``scores`` array when ``times=...`` is passed as a keyword argument.
         - Class × class counts or shares for ``kind='confusion'``.
     scores : array-like | None, optional
@@ -107,8 +107,7 @@ def plot(
     if isinstance(data, Mapping):  # one curve per condition
         from ._render.group_panels import named_curves
 
-        kwargs.setdefault("band", "ci95")
-        curves = named_curves(data, kwargs["band"])
+        curves = named_curves(data, kwargs.get("band"))
         data, kind = curves.pop("means"), "decoding"
         kwargs = {**curves, **kwargs}
     if scores is not None and not isinstance(scores, bool):

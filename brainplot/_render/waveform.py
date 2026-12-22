@@ -904,10 +904,11 @@ def plot_erp_waveform(
 
 
 def note_band(band, band_label, counts):
-    """Say in the caption what the shading is and how many observations each curve averages."""
+    """Say in the caption what the shading is, if there is any, and how many observations each curve averages."""
     known = {"ci95": "95% confidence interval of the mean, pointwise"}
     kind = band_label or (known.get(band, "standard error of the mean") if isinstance(band, str) else None)
-    note(f"Shading: {kind or 'interval supplied by the author (name it with band_label=)'}.")
+    if band is not None:
+        note(f"Shading: {kind or 'interval supplied by the author (name it with band_label=)'}.")
     note_counts(counts)
 
 

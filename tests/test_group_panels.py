@@ -37,7 +37,7 @@ def _band_edges(ax):
 
 
 def test_timecourse_band_is_the_t_interval_over_subjects():
-    ax = bp.stats.plot({"d": X}, kind="timecourse", times=T).ax
+    ax = bp.stats.plot({"d": X}, kind="timecourse", times=T, band="ci95").ax
     lo, hi = _band_edges(ax)
     want = st.t.interval(0.95, 11, X.mean(0), st.sem(X))
     assert np.allclose([lo, hi], want)

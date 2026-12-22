@@ -635,7 +635,7 @@ def looks(
     parts: Any = ...,
 ) -> Display:
     r"""
-    Draw the proportion of looks to each area over time (visual world), mean and 95% CI across people.
+    Draw the proportion of looks to each area over time (visual world), the mean across people.
 
     Parameters
     ----------
@@ -645,6 +645,8 @@ def looks(
         Time in seconds.
     chance : float | None
         Level expected without a preference, drawn as a dashed line.
+    band : {'ci95', 'sem', None}, default None
+        Error band of the mean.
 
     Factorial designs
     -----------------
