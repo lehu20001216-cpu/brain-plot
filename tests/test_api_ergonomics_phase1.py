@@ -175,7 +175,7 @@ def test_subfig_and_cax_container_targeting_in_mosaic():
         gs = m["B"].add_gridspec(1, 2, width_ratios=[18, 1])
         ax_img = m["B"].add_subplot(gs[0, 0])
         cax_img = m["B"].add_subplot(gs[0, 1])
-        d_right = bp.erp.image(rng.normal(0, 1, (10, 41)), times=times, unit="uV", ax=ax_img, cax=cax_img)
+        d_right = bp.erp.erpimage(rng.normal(0, 1, (10, 41)), times=times, unit="uV", ax=ax_img, cax=cax_img)
         assert d_left.fig is m.fig
         assert d_right.fig is m.fig
         assert len(cax_img.collections) + len(cax_img.images) + len(cax_img.patches) > 0

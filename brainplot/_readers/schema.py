@@ -528,9 +528,9 @@ class AnalysisBundle:
         :meth:`to_slide15_payload`, and dispatches all other plugins cleanly by
         ``self.artifact_type`` while preserving lossless provenance.
         """
-        if plugin == "microstate_approach_gfp":
+        if plugin in ("templates_gfp", "microstate_approach_gfp"):
             payload = self.to_slide14_payload()
-        elif plugin == "microstate_approach_share":
+        elif plugin in ("templates_ribbon_share", "microstate_approach_share"):
             payload = self.to_slide15_payload()
         elif self.artifact_type in ("waveforms", "epochs"):
             payload = self.to_erp_payload()
@@ -564,7 +564,7 @@ class AnalysisBundle:
         return payload
 
     def to_slide14_payload(self) -> dict[str, Any]:
-        """Export payload for Slide 14 GFP / approach comparison plugin (``microstate_approach_gfp``)."""
+        """Export payload for Slide 14 GFP / approach comparison plugin (``templates_gfp``)."""
         ms = self.to_microstate_payload()
         gfp = ms.get("gfp")
         if gfp is None and self.aux.get("gfp") is not None:
@@ -623,7 +623,7 @@ class AnalysisBundle:
             state_names = list(state_names)
 
         payload: dict[str, Any] = {
-            "plugin": "microstate_approach_gfp",
+            "plugin": "templates_gfp",
             "times_ms": self.times_ms,
             "times": self.times_s,
             "gfp": gfp,
@@ -650,7 +650,7 @@ class AnalysisBundle:
         return payload
 
     def to_slide15_payload(self) -> dict[str, Any]:
-        """Export payload for Slide 15 microstate share/occupancy plugin (``microstate_approach_share``)."""
+        """Export payload for Slide 15 microstate share/occupancy plugin (``templates_ribbon_share``)."""
         ms = self.to_microstate_payload()
         labels = ms.get("labels")
         if labels is None:
@@ -729,7 +729,7 @@ class AnalysisBundle:
             state_names = list(state_names)
 
         payload: dict[str, Any] = {
-            "plugin": "microstate_approach_share",
+            "plugin": "templates_ribbon_share",
             "labels": labels,
             "state_names": state_names,
             "templates": templates,

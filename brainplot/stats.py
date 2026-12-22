@@ -5,9 +5,9 @@ distribution diagnostics, and connectivity matrices::
 
     import brainplot as bp
 
-    disp = bp.stats.plot(tvals, kind="cluster", times=times, channels=ch_names, sig_mask=mask)
-    disp = bp.stats.plot(df, x="rt", y="acc", kind="scatter")
-    disp = bp.stats.plot(corr_mat, labels=roi_names, kind="conn")
+    disp = bp.stats.raster(tvals, times=times, channels=ch_names, sig_mask=mask)
+    disp = bp.stats.scatter(df, x="rt", y="acc")
+    disp = bp.stats.connectivity(corr_mat, labels=roi_names)
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import Any
 
 from ._display import Display
-from ._namespace import validate_kind
+from ._namespace import figure_getattr, validate_kind
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
@@ -25,24 +25,23 @@ from ._pipeline import (
     scoped_style,
 )
 
-__all__ = ["plot", "cluster", "cluster_topomap", "cluster_summary"]
+__all__ = ["plot", "network", "raster_topomap"]
 
 _STATS_KINDS = (
     "paired",
     "scatter",
     "forest",
-    "curve",
+    "sweep",
     "timecourse",
     "null",
     "heatmap",
-    "cluster",
-    "cluster_topomap",
-    "conn",
-    "matrix",
-    "circle",
-    "distribution",
+    "raster",
+    "topomap",
+    "connectivity",
+    "network",
+    "connectogram",
     "ecdf",
-    "hist",
+    "histogram",
     "qq",
 )
 
@@ -63,8 +62,11 @@ def plot(
     ----------
     data : pandas.DataFrame | Mapping | array-like
         Input statistical table, statistic matrix, or connectivity matrix.
-    kind : {'paired', 'scatter', 'forest', 'curve', 'timecourse', 'null', 'heatmap', 'cluster', 'conn', 'matrix', 'circle', 'distribution', 'ecdf', 'hist', 'qq'}, default 'paired'
-        Plot type within the statistics domain.
+    kind : str, default 'paired'
+        ``'raster'`` (channel × time statistic), ``'topomap'`` (statistic maps over time with the significant channels),
+        ``'null'``, ``'timecourse'``, ``'heatmap'``, ``'forest'``, ``'scatter'``, ``'sweep'`` (result against a parameter),
+        ``'connectivity'`` (matrix), ``'network'`` (links on the head, needs ``info``), ``'connectogram'`` (circle), or the
+        distributions ``'paired'``, ``'histogram'``, ``'ecdf'``, ``'qq'``.
     ax, subfig, cax : matplotlib Axes / SubFigure, optional
         Optional target containers for composition inside ``bp.mosaic``.
     style : str | Style | None, optional
@@ -78,7 +80,7 @@ def plot(
     Display
         :class:`brainplot.Display` handle wrapping the rendered figure.
     """
-    validate_kind(kind, _STATS_KINDS, "stats")
+    kind = validate_kind(kind, _STATS_KINDS, "stats", kwargs)
 
     if ax is not None:
         kwargs["ax"] = ax
@@ -89,12 +91,15 @@ def plot(
     if style is not None:
         kwargs["style"] = style
 
+    if kind == "network":
+        return network(data, kwargs.pop("info"), **kwargs)
+
     kwargs.pop("compose", None)  # with ax= no colorbar is drawn anyway; accepted so every panel is called alike
     post_opts = collect_post_plot_options(kwargs)
     style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}))
 
     with scoped_style(style_ov) as active:
-        if kind in ("cluster", "cluster_topomap"):
+        if kind in ("raster", "topomap"):
             import numpy as np
 
             from .compute import compute_paired_or_onesample_stats
@@ -148,7 +153,7 @@ def plot(
                         kwargs["channels"] = ch_a
                     cond_traces = {"Grand mean": np.mean(arr_3d, axis=0)}
 
-            if kind == "cluster_topomap":
+            if kind == "topomap":
                 if extracted_info is not None and "info" not in kwargs:
                     kwargs["info"] = extracted_info
                 if cond_traces is not None and "conditions" not in kwargs:
@@ -205,7 +210,7 @@ def plot(
             disp = Display(root_figure(ax_out), ax_out, kind="cluster", guides=mappable_guides(ax_out.images, stat_lbl))
             return apply_post_plot_options(disp, post_opts, active=active)
 
-        if kind in ("curve", "heatmap"):
+        if kind in ("sweep", "heatmap"):
             from ._compose import mappable_guides
             from ._compose import mappable_guides
             from ._render import summary
@@ -213,7 +218,7 @@ def plot(
 
             unit = str(kwargs.pop("quantity", "Effect")) if kind == "heatmap" else ""
             external_cax, _own = prepare_axes_and_cax(kwargs, with_cax=kind == "heatmap")
-            ax_out = summary.plot_curve(data, **kwargs) if kind == "curve" else summary.plot_heatmap(data, **kwargs)
+            ax_out = summary.plot_curve(data, **kwargs) if kind == "sweep" else summary.plot_heatmap(data, **kwargs)
             if external_cax is not None:
                 bar = root_figure(ax_out).colorbar(ax_out.images[0], cax=external_cax)
                 style_colorbar(bar, vlim=ax_out.images[0].get_clim(), label=unit)
@@ -227,7 +232,7 @@ def plot(
             ax_out = (group_panels.plot_timecourse if kind == "timecourse" else group_panels.plot_null)(data, **kwargs)
             return apply_post_plot_options(Display(root_figure(ax_out), ax_out, kind="stats"), post_opts, active=active)
 
-        if kind in ("conn", "matrix", "circle"):
+        if kind in ("connectivity", "connectogram"):
             from ._render._axes import style_colorbar
             from ._render.modalities import plot_conn
 
@@ -236,7 +241,7 @@ def plot(
                     "brainplot does not estimate connectivity from raw time-series; "
                     "pass a precomputed (n_nodes, n_nodes) connectivity matrix."
                 )
-            conn_kind = "matrix" if kind == "conn" else kind
+            conn_kind = "matrix" if kind == "connectivity" else "circle"
             external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
             ax_out = plot_conn(data, kind=conn_kind, **kwargs)
             mappable = ax_out.images[0] if ax_out.images else getattr(ax_out, "_brainplot_conn_mappable", None)
@@ -255,11 +260,11 @@ def plot(
             disp = Display(root_figure(ax_out), ax_out, kind="conn")
             return apply_post_plot_options(disp, post_opts, active=active)
 
-        if kind in ("distribution", "ecdf", "hist", "qq"):
+        if kind in ("ecdf", "histogram", "qq"):
             from ._render.modalities import plot_distribution
 
             prepare_axes_and_cax(kwargs, with_cax=False)
-            dist_kind = "ecdf" if kind == "distribution" else kind
+            dist_kind = "hist" if kind == "histogram" else kind
             ax_out = plot_distribution(data, kind=dist_kind, **kwargs)
             disp = Display(root_figure(ax_out), ax_out, kind="distribution")
             return apply_post_plot_options(disp, post_opts, active=active)
@@ -711,18 +716,41 @@ def _plot_cluster_topomap_impl(
     return apply_post_plot_options(disp, post, active=active)
 
 
-def cluster(data: Any, **kwargs: Any) -> Display:
-    """Convenience alias for ``bp.stats.plot(data, kind='cluster', ...)``."""
-    return plot(data, kind="cluster", **kwargs)
+def network(matrix: Any, info: Any, *, quantity: str = "Connectivity", **kwargs: Any) -> Display:
+    """Draw the strongest links of a channel × channel matrix on the head."""
+    from ._compose import ColorGuide
+    from ._house import MM
+    from ._render._axes import style_colorbar
+    from ._render.group_panels import plot_network
+
+    kwargs.pop("compose", None)
+    post_opts = collect_post_plot_options(kwargs)
+    with scoped_style(extract_style_overrides(kwargs, keep=frozenset({"cmap"}))) as active:
+        external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
+        ax = plot_network(matrix, info, **kwargs)
+        m = ax._brainplot_conn_mappable
+        if external_cax is not None or own_fig:
+            where = (
+                {"cax": external_cax}
+                if external_cax is not None
+                else {"ax": ax, "shrink": 0.6, "fraction": 0.05, "pad": 0.03}
+            )
+            style_colorbar(root_figure(ax).colorbar(m, **where), vlim=m.get_clim(), label=quantity)
+        if own_fig:
+            fig = root_figure(ax)
+            fig.set_size_inches(58 * MM, 46 * MM)
+            fig.subplots_adjust(left=0.01, right=0.86, bottom=0.02, top=0.98)
+        guide = ColorGuide(cmap=m.get_cmap(), norm=m.norm, unit=quantity, quantity=quantity)
+        return apply_post_plot_options(
+            Display(root_figure(ax), ax, kind="conn", guides=[guide]), post_opts, active=active
+        )
 
 
-def cluster_topomap(data: Any, **kwargs: Any) -> Display:
-    """Convenience alias for ``bp.stats.plot(data, kind='cluster_topomap', ...)``."""
-    return plot(data, kind="cluster_topomap", **kwargs)
-
-
-def cluster_summary(stat_data: Any, **kwargs: Any) -> Display:
+def raster_topomap(stat_data: Any, **kwargs: Any) -> Display:
     """Plot cluster raster (left) + mean statistic topomap (right) via mosaic."""
     from ._render.presets import plot_cluster_summary
 
     return plot_cluster_summary(stat_data, **kwargs)
+
+
+__getattr__ = figure_getattr(__name__)

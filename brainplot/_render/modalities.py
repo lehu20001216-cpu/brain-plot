@@ -329,7 +329,7 @@ def plot_behavior(
     dodge = kind == "point_ci" and hue is not None and hue != x
     if hue is not None and hue != x and kind not in ("interaction", "point_ci", "scatter"):
         raise ValueError(
-            f"kind={kind!r} draws one group per x value and has no hue=; use kind='point_ci' or 'interaction'."
+            f"kind={kind!r} draws one group per x value and has no hue=; use kind='points' or 'interaction'."
         )
     if kind == "interaction" or dodge:
         if not is_df:
@@ -751,7 +751,7 @@ def _draw_conn_circle(
             mat = 0.5 * (mat + mat.T)
         else:
             raise ValueError(
-                "Connectivity matrix for kind='circle' must be symmetric (np.allclose(mat, mat.T)); "
+                "Connectivity matrix for a connectogram must be symmetric (np.allclose(mat, mat.T)); "
                 "pass symmetrize=True to average mat and mat.T."
             )
 

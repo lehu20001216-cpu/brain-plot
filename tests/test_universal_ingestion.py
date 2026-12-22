@@ -288,10 +288,10 @@ class TestCartoolReader:
         assert np.allclose(bundle.aux["gev"], gev, atol=1e-6)
 
         s14 = bundle.to_slide14_payload()
-        assert s14["plugin"] == "microstate_approach_gfp"
+        assert s14["plugin"] == "templates_gfp"
         assert np.allclose(s14["gfp"], gfp, atol=1e-6)
         s15 = bundle.to_slide15_payload()
-        assert s15["plugin"] == "microstate_approach_share"
+        assert s15["plugin"] == "templates_ribbon_share"
         assert np.isclose(sum(s15["occupancy"].values()), 1.0)
         assert np.isclose(s15["occupancy"]["S1"], 0.25)
 
@@ -798,8 +798,8 @@ class TestInspectPathTriage:
         assert rep.artifact_type == "templates"
         assert "brainplot.microstate" in rep.recommended_modules
         # Standalone template file lacks GFP/segmentation/approach data, so Slide 14/15 must not be recommended
-        assert "microstate_approach_gfp" not in rep.recommended_plugins
-        assert "microstate_approach_share" not in rep.recommended_plugins
+        assert "templates_gfp" not in rep.recommended_plugins
+        assert "templates_ribbon_share" not in rep.recommended_plugins
 
 
 # ===========================================================================
@@ -840,7 +840,7 @@ class TestEndToEndPlotting:
         ):
             assert disp.fig is not None
             plt.close(disp.fig)
-        for pname in ("microstate_approach_gfp", "microstate_approach_share"):
+        for pname in ("templates_gfp", "templates_ribbon_share"):
             with pytest.raises(IngestionValidationError, match="kind='gfp'"):
                 plot_loaded(b_seg, plugin=pname)
 
@@ -892,7 +892,7 @@ class TestEndToEndPlotting:
                 }
             },
         )
-        d_img = plot_loaded(load_analysis(p_set), kind="image")
+        d_img = plot_loaded(load_analysis(p_set), kind="erpimage_waveform")
         assert d_img.fig is not None
         plt.close(d_img.fig)
 
@@ -1211,8 +1211,8 @@ class TestRound1ReviewRegressions:
         bundle.ch_names = list(montage_bundle.ch_names)
         bundle.montage = montage_bundle.montage
         bundle.aux["templates"] = np.random.default_rng(7).normal(0.0, 1.0, (4, 4))
-        disp = plot_loaded(bundle, plugin="microstate_approach_gfp", ppt=True)
-        assert "render_plugin:microstate_approach_gfp" in calls
+        disp = plot_loaded(bundle, plugin="templates_gfp", ppt=True)
+        assert "render_plugin:templates_gfp" in calls
         assert "apply_ppt_figure" in calls
         plt.close(disp.fig)
 
@@ -1996,8 +1996,8 @@ class TestStrictPluginContractsAndAdapters:
             plot_loaded(bundle, plugin="nonexistent_plugin_xyz")
         msg = str(exc_info.value)
         assert "nonexistent_plugin_xyz" in msg
-        assert "microstate_approach_gfp" in msg
-        assert "microstate_approach_share" in msg
+        assert "templates_gfp" in msg
+        assert "templates_ribbon_share" in msg
 
     def test_custom_plugins_across_all_artifact_types_and_error_propagation(self, tmp_path: Path) -> None:
         from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -2145,16 +2145,16 @@ class TestStrictPluginContractsAndAdapters:
         bundle = self._build_complete_microstate_bundle(tmp_path, gev=0.78)
 
         with bp.theme("nature", palette="okabe_ito"):
-            fig14 = plot_loaded(bundle, plugin="microstate_approach_gfp", ppt=True, validate_qa=True)
-            assert getattr(fig14, "_brainplot_plugin", None) == "microstate_approach_gfp"
+            fig14 = plot_loaded(bundle, plugin="templates_gfp", ppt=True, validate_qa=True)
+            assert getattr(fig14, "_brainplot_plugin", None) == "templates_gfp"
             assert hasattr(fig14, "_brainplot_qa")
             assert fig14._brainplot_qa["fail_count"] == 0
             topo_axes_14 = [ax for ax in fig14.axes if getattr(ax, "_brainplot_is_topomap", False)]
             assert len(topo_axes_14) == 4
             plt.close(fig14)
 
-            fig15 = plot_loaded(bundle, plugin="microstate_approach_share", ppt=True, validate_qa=True)
-            assert getattr(fig15, "_brainplot_plugin", None) == "microstate_approach_share"
+            fig15 = plot_loaded(bundle, plugin="templates_ribbon_share", ppt=True, validate_qa=True)
+            assert getattr(fig15, "_brainplot_plugin", None) == "templates_ribbon_share"
             assert hasattr(fig15, "_brainplot_qa")
             assert fig15._brainplot_qa["fail_count"] == 0
             topo_axes_15 = [ax for ax in fig15.axes if getattr(ax, "_brainplot_is_topomap", False)]
@@ -2165,7 +2165,7 @@ class TestStrictPluginContractsAndAdapters:
         # Out-of-bounds GEV (1.5 > 1.0) triggers plugin_gfp_bounds FAIL in evaluate_figure()
         bad_bundle = self._build_complete_microstate_bundle(tmp_path, gev=1.5)
         with pytest.raises(ValueError, match="failed hard-gate QA"):
-            plot_loaded(bad_bundle, plugin="microstate_approach_gfp", ppt=True, validate_qa=True)
+            plot_loaded(bad_bundle, plugin="templates_gfp", ppt=True, validate_qa=True)
 
     def test_standalone_seg_raises_actionable_error_while_gfp_and_ribbon_work(self, tmp_path: Path) -> None:
         seg_path = _write_cartool_seg(
@@ -2177,7 +2177,7 @@ class TestStrictPluginContractsAndAdapters:
         )
         b_seg = load_analysis(seg_path, sfreq=200.0)
 
-        for pname in ("microstate_approach_gfp", "microstate_approach_share"):
+        for pname in ("templates_gfp", "templates_ribbon_share"):
             with pytest.raises(IngestionValidationError) as exc_info:
                 plot_loaded(b_seg, plugin=pname)
             msg = str(exc_info.value)
@@ -2204,13 +2204,13 @@ class TestStrictPluginContractsAndAdapters:
             np.full(20, 0.7),
         )
         rep_seg = inspect_path(seg_path)
-        assert "microstate_approach_gfp" not in rep_seg.recommended_plugins
-        assert "microstate_approach_share" not in rep_seg.recommended_plugins
+        assert "templates_gfp" not in rep_seg.recommended_plugins
+        assert "templates_ribbon_share" not in rep_seg.recommended_plugins
 
         eph_path = _write_cartool_eph(tmp_path / "only_tpl.eph", np.ones((4, 4)), sfreq=0.0)
         rep_eph = inspect_path(eph_path)
-        assert "microstate_approach_gfp" not in rep_eph.recommended_plugins
-        assert "microstate_approach_share" not in rep_eph.recommended_plugins
+        assert "templates_gfp" not in rep_eph.recommended_plugins
+        assert "templates_ribbon_share" not in rep_eph.recommended_plugins
 
         # A JSON artifact satisfying the plugin contract DOES recommend Slide 14/15 plugins
         import json
@@ -2236,8 +2236,8 @@ class TestStrictPluginContractsAndAdapters:
             encoding="utf-8",
         )
         rep_complete = inspect_path(complete_json)
-        assert "microstate_approach_gfp" in rep_complete.recommended_plugins
-        assert "microstate_approach_share" in rep_complete.recommended_plugins
+        assert "templates_gfp" in rep_complete.recommended_plugins
+        assert "templates_ribbon_share" in rep_complete.recommended_plugins
 
     def test_multi_approach_zero_based_bundle_preserves_state_names_and_qa(self) -> None:
         from brainplot._render.microstate_comparison import build_demo_approach_data_from_eegbci
@@ -2278,11 +2278,11 @@ class TestStrictPluginContractsAndAdapters:
         assert len(p15["state_names"]) == np.asarray(demo15["approaches"][0]["templates"]).shape[0]
         assert p15["recomputed"] is False
 
-        fig14 = plot_loaded(b14, plugin="microstate_approach_gfp", validate_qa=True)
+        fig14 = plot_loaded(b14, plugin="templates_gfp", validate_qa=True)
         assert fig14._brainplot_qa["fail_count"] == 0
         plt.close(fig14)
 
-        fig15 = plot_loaded(b15, plugin="microstate_approach_share", validate_qa=True)
+        fig15 = plot_loaded(b15, plugin="templates_ribbon_share", validate_qa=True)
         assert fig15._brainplot_qa["fail_count"] == 0
         plt.close(fig15)
 

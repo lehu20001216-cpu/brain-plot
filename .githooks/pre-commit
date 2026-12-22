@@ -61,6 +61,7 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_legacy_pixel_parity.py",
     ),
     "brainplot/_themes.py": ("tests/test_color_themes.py",),
+    "brainplot/_namespace.py": ("tests/test_figure_names.py",),
     "brainplot/_compose.py": (
         "tests/test_compose_panels.py",
         "tests/test_wave5_plotting_parity.py",

@@ -2,7 +2,7 @@
 Display real motor imagery time-frequency ERD/ERS
 =================================================
 
-Uses ``bp.tfr.plot(..., kind="power")`` on Morlet wavelet time-frequency power
+Uses ``bp.tfr.plot(..., kind="tfr")`` on Morlet wavelet time-frequency power
 from real PhysioNet EEGBCI Right Fist Motor Imagery at contralateral
 sensorimotor electrode C3 (dB change relative to -400..-50 ms baseline),
 showing mu (8--13 Hz) and beta (15--25 Hz) event-related desynchronization.
@@ -30,7 +30,7 @@ with bp.house_context():
     cax = ax.inset_axes([1.03, 0.20, 0.025, 0.60])
     bp.tfr.plot(
         tfr_c3,
-        kind="power",
+        kind="tfr",
         times=d["tfr_times"],
         freqs=d["tfr_freqs"],
         unit="dB",

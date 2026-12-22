@@ -49,4 +49,4 @@ The figure must fit 180 mm; past that it shrinks to 80 % at most and then asks f
 - Panels with the same axis limits: `outer_labels="xy"` (or `"x"`, `"y"`) keeps the labels only on the lowest and leftmost panels. Set the limits yourself; the figure does not check that they agree.
 - Series drawn by `bp.stats.plot(kind="timecourse")` name themselves inside the panel; `legend=False` leaves that to a neighbour.
 
-Ready-made: `bp.erp.combo`, `bp.topo.table`, `bp.topo.timeseries`, `bp.microstate.states`, `bp.microstate.compare_grid`, `bp.tfr.erp_tfr`, `bp.stats.cluster_summary`, `bp.source.wave`.
+Ready-made: `bp.erp.waveform_topomap`, `bp.topo.topomap(components=...)`, `bp.topo.topomap(times=...)`, `bp.microstate.templates_butterfly_ribbon`, `bp.microstate.templates_gfp`, `bp.tfr.waveform_tfr`, `bp.stats.raster_topomap`, `bp.source.envelope_waveform`.

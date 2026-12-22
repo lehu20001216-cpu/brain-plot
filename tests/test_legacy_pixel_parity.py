@@ -380,7 +380,7 @@ def test_legacy_primitives_pixel_parity() -> None:
             ),
             ("prim_topomap", bp.topo.plot(ev0, time=0.40, average=0.04, style="legacy")),
             ("prim_topomap_row", bp.topo.plot(ev0, times=[0.24, 0.40], average=0.04, style="legacy")),
-            ("prim_butterfly", bp.microstate.plot(ev0, kind="butterfly", show_gfp=True, style="legacy")),
+            ("prim_butterfly", bp.erp.plot(ev0, kind="butterfly", show_gfp=True, style="legacy")),
             ("prim_gfp", bp.microstate.plot(ev0, kind="gfp", style="legacy")),
             ("prim_tfr", bp.tfr.plot(d["tfr_p"], times=d["tfr_t"], freqs=d["tfr_f"], unit="dB", style="legacy")),
         ]
@@ -546,7 +546,7 @@ def test_butterfly_gfp_overlay_is_drawn_on_request() -> None:
     ev0 = _make_data()["evokeds"]["Odd"][0]
     gfp = ev0.data.std(axis=0) * 1e6
     for show in (True, False):
-        disp = bp.microstate.plot(ev0, kind="butterfly", show_gfp=show, style="legacy")
+        disp = bp.erp.plot(ev0, kind="butterfly", show_gfp=show, style="legacy")
         n = len(ev0.times)
         found = any(len(ln.get_ydata()) == n and np.allclose(ln.get_ydata(), gfp) for ln in disp.ax.lines)
         disp.close()

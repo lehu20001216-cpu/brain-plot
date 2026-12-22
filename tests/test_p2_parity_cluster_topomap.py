@@ -34,7 +34,7 @@ def test_cluster_topomap_t_and_f_dimensionless_scaling(tmp_path: Path):
 
     disp_t = bp.stats.plot(
         t_vals,
-        kind="cluster_topomap",
+        kind="topomap",
         times=times,
         info=info,
         sig_mask=sig_mask,
@@ -54,7 +54,7 @@ def test_cluster_topomap_t_and_f_dimensionless_scaling(tmp_path: Path):
         disp_t.close()
 
     f_vals = np.abs(t_vals) ** 2
-    disp_f = bp.stats.cluster_topomap(
+    disp_f = bp.stats.topomap(
         f_vals,
         times=times,
         info=info,
@@ -90,7 +90,7 @@ def test_cluster_topomap_evoked_lists_preserve_info_and_waveform(tmp_path: Path)
         cond_a.append(mne.EvokedArray(base + eff, info.copy(), tmin=-0.1, verbose="error"))
         cond_b.append(mne.EvokedArray(base, info.copy(), tmin=-0.1, verbose="error"))
 
-    disp = bp.stats.plot((cond_a, cond_b), kind="cluster_topomap", show_waveform=True, title="Paired Cluster ERP")
+    disp = bp.stats.plot((cond_a, cond_b), kind="topomap", show_waveform=True, title="Paired Cluster ERP")
     try:
         assert isinstance(disp, bp.Display)
         assert disp.kind == "cluster_topomap"
@@ -109,7 +109,7 @@ def test_cluster_topomap_no_significant_cells_graceful(tmp_path: Path):
     vals[6, :] = 0.5
     empty_mask = np.zeros_like(vals, dtype=bool)
 
-    disp = bp.stats.cluster_topomap(vals, times=times, info=info, sig_mask=empty_mask, statistic="t")
+    disp = bp.stats.topomap(vals, times=times, info=info, sig_mask=empty_mask, statistic="t")
     try:
         assert isinstance(disp, bp.Display)
         fig_texts = [t.get_text() for t in disp.fig.texts]
@@ -125,7 +125,7 @@ def test_cluster_topomap_requires_info():
     times = np.linspace(0.0, 0.4, 21)
     vals = np.zeros((5, 21))
     with pytest.raises(ValueError, match="info="):
-        bp.stats.cluster_topomap(vals, times=times)
+        bp.stats.topomap(vals, times=times)
 
 
 def test_plot_loaded_forwards_info_and_cluster_pvalues(tmp_path: Path):
@@ -157,7 +157,7 @@ def test_plot_loaded_forwards_info_and_cluster_pvalues(tmp_path: Path):
         },
     )
 
-    disp = bp.plot(bundle, kind="cluster_topomap")
+    disp = bp.plot(bundle, kind="topomap")
     try:
         assert isinstance(disp, bp.Display)
         assert disp.kind == "cluster_topomap"
@@ -181,7 +181,7 @@ def test_cluster_topomap_waveform_condition_validation_and_consistent_scaling():
 
     # Mismatched condition array shape must raise ValueError (never UnboundLocalError)
     with pytest.raises(ValueError, match="expected"):
-        bp.stats.cluster_topomap(
+        bp.stats.topomap(
             t_vals,
             times=times,
             info=info,
@@ -193,7 +193,7 @@ def test_cluster_topomap_waveform_condition_validation_and_consistent_scaling():
     # Mixed magnitudes straddling 1e-2 must share a single consistent scale factor
     cond_small = np.full((n_ch, times.size), 0.005, dtype=float)
     cond_large = np.full((n_ch, times.size), 0.05, dtype=float)
-    disp = bp.stats.cluster_topomap(
+    disp = bp.stats.topomap(
         t_vals,
         times=times,
         info=info,

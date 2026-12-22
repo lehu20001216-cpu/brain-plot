@@ -5,10 +5,10 @@ Microstate multi-approach comparison plugins (Slides 14 & 15)
 Demonstrates the built-in ``bp.plugins`` composite renderers on real
 PhysioNet EEGBCI 64-channel human EEG data:
 
-* ``microstate_approach_gfp`` (**Slide 14**): 2 × 4 comparison of template
+* ``templates_gfp`` (**Slide 14**): 2 × 4 comparison of template
   topographies, spatial correlations, back-fitted state-colored GFP curves,
   and GEV.
-* ``microstate_approach_share`` (**Slide 15**): 2 × 4 comparison of template
+* ``templates_ribbon_share`` (**Slide 15**): 2 × 4 comparison of template
   topographies, multi-subject sequence ribbons, and stacked state-share
   trajectories.
 """
@@ -29,7 +29,7 @@ if str(_REPO_ROOT) not in sys.path:
 # Slide 14: Templates and back-fitted GFP across approaches
 data_slide14 = plugins.build_demo_approach_data_from_eegbci(kind="gfp", n_approaches=4)
 fig_slide14 = plugins.render_plugin(
-    "microstate_approach_gfp",
+    "templates_gfp",
     data_slide14,
     fig=plt.figure(dpi=150),
     ppt={"size": "16:9", "transparent": False},
@@ -41,7 +41,7 @@ plt.show()
 # Slide 15: Templates, multi-subject sequence ribbons, and stacked state share
 data_slide15 = plugins.build_demo_approach_data_from_eegbci(kind="share", n_approaches=4)
 fig_slide15 = plugins.render_plugin(
-    "microstate_approach_share",
+    "templates_ribbon_share",
     data_slide15,
     fig=plt.figure(dpi=150),
     ppt={"size": "16:9", "transparent": False},

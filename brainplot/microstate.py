@@ -1,13 +1,13 @@
 """EEG microstate domain namespace (``brainplot.microstate`` / ``bp.microstate``).
 
-Covers GFP envelopes, multi-channel butterfly plots, microstate state sequences,
-occupancy/transition summaries, and back-fitting segmentation::
+Single figures: ``templates``, ``gfp`` (state-coloured), ``ribbon``, ``share``, ``coverage``, ``transitions``,
+``tanova``. Combined: ``templates_butterfly_ribbon``, ``templates_gfp``, ``templates_ribbon``::
 
     import brainplot as bp
 
-    disp = bp.microstate.plot(evoked, kind="gfp")
-    disp = bp.microstate.plot(evoked, kind="butterfly", show_gfp=True)
-    disp = bp.microstate.plot(state_labels, kind="occupancy")
+    disp = bp.microstate.gfp(evoked)
+    disp = bp.microstate.ribbon(state_labels, times=times)
+    disp = bp.microstate.coverage(state_labels)
     labels = bp.microstate.segment(data, templates, sfreq=160.0, min_ms=20.0, sensitive=False)
 """
 
@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from ._display import Display
-from ._namespace import validate_kind
+from ._namespace import figure_getattr, validate_kind
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
@@ -36,11 +36,10 @@ from .compute import (
 __all__ = [
     "plot",
     "gfp",
-    "butterfly",
     "templates",
-    "states",
-    "compare_grid",
-    "subject_ribbons",
+    "templates_butterfly_ribbon",
+    "templates_gfp",
+    "templates_ribbon",
     "match_state_colours",
     "segment",
     "state_colour",
@@ -52,15 +51,13 @@ __all__ = [
 
 _MICROSTATE_KINDS = (
     "gfp",
-    "butterfly",
-    "sequence",
-    "occupancy",
-    "transitions",
     "ribbon",
-    "raster",
+    "coverage",
+    "transitions",
     "share",
+    "tanova",
     "templates",
-    "states",
+    "templates_butterfly_ribbon",
 )
 
 
@@ -74,16 +71,17 @@ def plot(
     compose: bool = False,
     **kwargs: Any,
 ) -> Display:
-    """Plot microstate GFP, butterfly traces, or state sequences.
+    """Plot any microstate figure; ``kind`` is the figure's name.
 
     Parameters
     ----------
     data : mne.Evoked | mne.BaseEpochs | np.ndarray | Sequence[str]
         MNE object, multichannel array, or 1-D state label sequence.
-    kind : {'gfp', 'butterfly', 'sequence', 'occupancy', 'transitions', 'ribbon', 'raster', 'share'}, default 'gfp'
-        ``'raster'`` (one row per subject) and ``'share'`` (percent of subjects per state) take
-        an ``(n_subjects, n_times)`` label array.
-        Plot type within the microstate domain.
+    kind : str, default 'gfp'
+        ``'gfp'``, ``'ribbon'`` (states over time; ``by='subject'`` for one thin row per subject), ``'share'``
+        (percent of subjects per state over time), ``'coverage'`` (percent of time per state), ``'transitions'``,
+        ``'tanova'`` (map dissimilarity over time, ``{name: curve}`` with ``times``), ``'templates'`` or
+        ``'templates_butterfly_ribbon'``. ``'share'`` and ``by='subject'`` take ``(n_subjects, n_times)`` labels.
     ax, subfig : matplotlib Axes / SubFigure, optional
         Optional target containers for composition inside ``bp.mosaic``.
     style : str | Style | None, optional
@@ -96,7 +94,10 @@ def plot(
     Display
         :class:`brainplot.Display` handle wrapping the rendered figure.
     """
-    validate_kind(kind, _MICROSTATE_KINDS, "microstate")
+    kind = validate_kind(kind, _MICROSTATE_KINDS, "microstate", kwargs)
+    by = kwargs.pop("by", None)
+    if by not in (None, "subject") or (by and kind != "ribbon"):
+        raise ValueError(f"by={by!r} is not available for kind={kind!r}; use kind='ribbon' with by='subject'.")
 
     if ax is not None:
         kwargs["ax"] = ax
@@ -105,17 +106,26 @@ def plot(
     if style is not None:
         kwargs["style"] = style
 
+    if kind == "erp.butterfly":
+        from . import erp
+
+        return erp.plot(data, kind="butterfly", **kwargs)
+    if kind == "tanova":
+        from . import stats
+
+        return stats.plot(data, kind="timecourse", **{"ylabel": "Map dissimilarity", "baseline": None, **kwargs})
+
     post_opts = collect_post_plot_options(kwargs)
     style_ov = extract_style_overrides(kwargs)
 
     with scoped_style(style_ov) as active:
-        if kind not in ("templates", "states"):
+        if kind not in ("templates", "templates_butterfly_ribbon"):
             prepare_axes_and_cax(kwargs, with_cax=False)
 
-        if kind in ("raster", "share"):
+        if kind == "share" or by == "subject":
             from ._render import summary
 
-            draw = summary.plot_state_raster if kind == "raster" else summary.plot_state_share
+            draw = summary.plot_state_raster if by == "subject" else summary.plot_state_share
             own_fig = kwargs.get("ax") is None
             ax_out = draw(data, **kwargs)
             if own_fig:  # beside templates the coloured frames are the key; alone the panel needs its own
@@ -123,13 +133,12 @@ def plot(
             disp = Display(root_figure(ax_out), ax_out, kind="microstate")
             return apply_post_plot_options(disp, post_opts, active=active)
 
-        if kind in ("sequence", "occupancy", "transitions", "ribbon"):
+        if kind in ("coverage", "transitions", "ribbon"):
             from ._render.modalities import plot_sequence
 
-            seq_kind = "ribbon" if kind == "sequence" else kind
-            ax_seq = plot_sequence(data, kind=seq_kind, compose=compose, **kwargs)
+            ax_seq = plot_sequence(data, kind="occupancy" if kind == "coverage" else kind, compose=compose, **kwargs)
             nat_size = None
-            if compose and seq_kind == "ribbon":
+            if compose and kind == "ribbon":
                 import numpy as _np
                 from ._tokens import LAYOUT_TOKENS
 
@@ -218,26 +227,13 @@ def plot(
             disp = templates(data, compose=compose, **kwargs)
             return apply_post_plot_options(disp, post_opts, active=active)
 
-        if kind == "states":
-            disp = states(data, **kwargs)
-            return apply_post_plot_options(disp, post_opts, active=active)
-
-        # kind == "butterfly"
-        from ._render.microstate import plot_butterfly
-
-        ax_bf = plot_butterfly(data, **kwargs)
-        disp = Display(root_figure(ax_bf), ax_bf, kind="microstate")
+        disp = templates_butterfly_ribbon(data, **kwargs)
         return apply_post_plot_options(disp, post_opts, active=active)
 
 
 def gfp(data: Any, **kwargs: Any) -> Display:
     """Convenience wrapper for ``bp.microstate.plot(data, kind='gfp', ...)``."""
     return plot(data, kind="gfp", **kwargs)
-
-
-def butterfly(data: Any, **kwargs: Any) -> Display:
-    """Convenience wrapper for ``bp.microstate.plot(data, kind='butterfly', ...)``."""
-    return plot(data, kind="butterfly", **kwargs)
 
 
 def templates(
@@ -392,7 +388,7 @@ def templates(
     return Display(fig, row_axes, kind="microstate_templates", natural_size_mm=nat_size)
 
 
-def states(
+def templates_butterfly_ribbon(
     data: Any,
     centers: Any = None,
     *,
@@ -430,15 +426,18 @@ def states(
     )
 
 
-def compare_grid(evoked: Any, templates_by_method: Any, **kwargs: Any) -> Display:
+def templates_gfp(evoked: Any, templates_by_method: Any, **kwargs: Any) -> Display:
     """Plot multi-method / multi-K template row + state-colored GFP grid via mosaic."""
     from ._render.presets import plot_microstate_compare_grid
 
     return plot_microstate_compare_grid(evoked, templates_by_method, **kwargs)
 
 
-def subject_ribbons(subject_evokeds: Any, centers: Any, **kwargs: Any) -> Display:
+def templates_ribbon(subject_evokeds: Any, centers: Any, **kwargs: Any) -> Display:
     """Plot template maps row + per-subject segmentation ribbons via mosaic."""
     from ._render.presets import plot_microstate_subject_ribbons
 
     return plot_microstate_subject_ribbons(subject_evokeds, centers, **kwargs)
+
+
+__getattr__ = figure_getattr(__name__)

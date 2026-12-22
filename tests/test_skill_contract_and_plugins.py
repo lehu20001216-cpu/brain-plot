@@ -208,9 +208,9 @@ def test_plugin_match_double_scoring_bug_fixed():
         matched = [p.name for p in plugins.match_plugins(payload)]
         assert matched.index("_test_double_score_b") < matched.index("_test_double_score_a")
 
-        # Built-in microstate_approach_gfp alt_required_fields=('subjects_data', 'times_ms')
+        # Built-in templates_gfp alt_required_fields=('subjects_data', 'times_ms')
         # must NOT double-count 'subjects_data' from optional_fields.
-        gfp_plugin = plugins.get_plugin("microstate_approach_gfp")
+        gfp_plugin = plugins.get_plugin("templates_gfp")
         assert gfp_plugin.data_spec.score_match({"subjects_data", "times_ms"}, data_format="dict") == (2, 0)
     finally:
         for name in ("_test_double_score_a", "_test_double_score_b"):
@@ -223,8 +223,8 @@ def test_plugin_match_double_scoring_bug_fixed():
 def test_plugin_data_spec_alt_required_fields_and_generic_validation():
     from brainplot import plugins
 
-    gfp_spec = plugins.get_plugin("microstate_approach_gfp").data_spec
-    share_spec = plugins.get_plugin("microstate_approach_share").data_spec
+    gfp_spec = plugins.get_plugin("templates_gfp").data_spec
+    share_spec = plugins.get_plugin("templates_ribbon_share").data_spec
 
     # alt_required_fields is restored on PluginDataSpec
     assert gfp_spec.alt_required_fields == (("subjects_data", "times_ms"),)
@@ -232,24 +232,24 @@ def test_plugin_data_spec_alt_required_fields_and_generic_validation():
 
     # Primary required fields via nested record list pass generic validation
     plugins.validate_plugin_payload(
-        "microstate_approach_gfp",
+        "templates_gfp",
         {"times_ms": [0.0, 10.0], "approaches": [{"gfp": [0.5, 0.6], "templates": [[1.0]]}]},
     )
 
     # Alternative required fields pass generic validation
     plugins.validate_plugin_payload(
-        "microstate_approach_gfp",
+        "templates_gfp",
         {"subjects_data": [[0.1, 0.2]], "times_ms": [0.0, 10.0]},
     )
 
     # Missing or None required fields fail cleanly with ValueError
     with pytest.raises(ValueError, match="missing required field"):
-        plugins.validate_plugin_payload("microstate_approach_gfp", {"times_ms": [0.0, 10.0], "subjects_data": None})
+        plugins.validate_plugin_payload("templates_gfp", {"times_ms": [0.0, 10.0], "subjects_data": None})
 
     # Unsupported format fails cleanly
     with pytest.raises(ValueError, match="does not support format"):
         plugins.validate_plugin_payload(
-            "microstate_approach_gfp",
+            "templates_gfp",
             {"subjects_data": [[0.1]], "times_ms": [0.0, 10.0]},
             data_format=".csv",
         )
@@ -302,7 +302,7 @@ def test_broken_external_plugin_is_isolated_and_does_not_crash_inspect(tmp_path:
     sample_json = tmp_path / "sample_inspect.json"
     sample_json.write_text(json.dumps({"subjects_data": [[1.0, 2.0]], "times_ms": [0.0, 10.0]}), encoding="utf-8")
     report = inspect_path(sample_json)
-    assert "microstate_approach_gfp" in report["matched_plugins"]
+    assert "templates_gfp" in report["matched_plugins"]
 
     # Clean up discovery state so subsequent tests start cleanly
     monkeypatch.delenv("BRAINPLOT_PLUGIN_MODULES", raising=False)
@@ -421,7 +421,7 @@ def test_discover_external_plugins_force_rerun_is_idempotent_for_valid_entry_poi
 def test_plugin_data_spec_score_match_normalizes_mixed_case_fields():
     from brainplot import plugins
 
-    gfp_spec = plugins.get_plugin("microstate_approach_gfp").data_spec
+    gfp_spec = plugins.get_plugin("templates_gfp").data_spec
     assert gfp_spec.score_match({"Subjects_Data", "Times_MS"}, data_format="DICT") == (2, 0)
     assert gfp_spec.score_match({"Subjects_Data", "Times_MS", "K_States"}, data_format="dict") == (2, 1)
 
@@ -438,7 +438,7 @@ def test_extract_fields_mixed_case_nested_records_and_top_level_json_list_none(t
 
     # Nested records with mixed-case keys preserve lowercase intersection under ignore_none_values=True
     mixed_nested = {"times_ms": [0.0, 10.0], "approaches": [{"GFP": [1.0]}, {"gfp": [2.0]}]}
-    plugins.validate_plugin_payload("microstate_approach_gfp", mixed_nested)
+    plugins.validate_plugin_payload("templates_gfp", mixed_nested)
 
     # Top-level JSON list honors ignore_none_values=True during validate()
     json_list_spec = plugins.PluginDataSpec(

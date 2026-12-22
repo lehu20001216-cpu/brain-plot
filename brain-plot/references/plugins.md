@@ -10,12 +10,12 @@ Read after `SKILL.md` when inspecting registered plugins, authoring a custom dom
 |---|---|---|---|
 | `behavior` | `plugin-tier` (`frozen-extension`) | `brainplot.behavior` | `bp.behavior.plot(...)` |
 | `grammar` | `plugin-tier` (`frozen-extension`) | `brainplot.stats` | `bp.stats.plot(...)` |
-| `neuro_map` | `plugin-tier` (`frozen-extension`) | `brainplot.source` | `bp.source.plot(..., kind='neuro_map')` |
+| `neuro_map` | `plugin-tier` (`frozen-extension`) | `brainplot.source` | `bp.source.plot(..., kind='slice')` |
 | `decoding` | `plugin-tier` (`frozen-extension`) | `brainplot.decoding` | `bp.decoding.plot(...)` |
 | `source` | `plugin-tier` (`frozen-extension`) | `brainplot.source` | `bp.source.plot(...)` |
 | `sequence` | `plugin-tier` (`frozen-extension`) | `brainplot.microstate` | `bp.microstate.plot(..., kind='ribbon')` |
-| `topo_uncertainty` | `plugin-tier` (`frozen-extension`) | `brainplot.topo` | `bp.topo.plot(..., kind='uncertainty')` |
-| `besa` | `plugin-tier` (`frozen-extension`) | `brainplot._readers.besa_run` | `bp.stats.plot(..., kind='cluster')` |
+| `topo_uncertainty` | `plugin-tier` (`frozen-extension`) | `brainplot.topo` | `bp.topo.topomap(..., uncertainty=...)` |
+| `besa` | `plugin-tier` (`frozen-extension`) | `brainplot._readers.besa_run` | `bp.stats.plot(..., kind='raster')` |
 
 Inspect programmatically via `brainplot.plugins.get_module_tier(name)` and `brainplot.plugins.list_plugin_tier_modules()`.
 

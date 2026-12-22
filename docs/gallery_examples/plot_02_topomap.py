@@ -30,7 +30,6 @@ with bp.house_context():
         d["topo_diff_mean_uv"],
         info=d["info"],
         uncertainty=d["topo_diff_se_uv"],
-        kind="uncertainty",
         unit="uV",
         uncertainty_label="SE, N=4",
         axes=axes,

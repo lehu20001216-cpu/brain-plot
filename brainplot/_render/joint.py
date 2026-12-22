@@ -1,4 +1,4 @@
-"""ERP Joint Butterfly + Peak Topomaps renderer (``bp.erp.joint``).
+"""ERP Joint Butterfly + Peak Topomaps renderer (``bp.erp.butterfly_topomap``).
 
 Auto-detects GFP peaks (when ``times=None``) or renders explicit latency slices
 as a top row of scalp topomaps sharing one calibrated colorbar (``RdBu_r``, ``µV``),
@@ -82,7 +82,7 @@ def _extract_joint_inputs(
                 pass
         if len(ev.ch_names) < 2:
             raise ValueError(
-                f"bp.erp.joint() requires at least 2 channels with sensor positions; got {len(ev.ch_names)}."
+                f"bp.erp.butterfly_topomap() requires at least 2 channels with sensor positions; got {len(ev.ch_names)}."
             )
         require_voltage(ev.info)
         ch_data = np.asarray(ev.data, dtype=float) * scale_eeg("V")
@@ -90,21 +90,21 @@ def _extract_joint_inputs(
         return ch_data, t_s, ev.info
 
     if info is None or not isinstance(info, mne.Info):
-        raise ValueError("Array input to bp.erp.joint() requires info= (mne.Info with sensor positions).")
+        raise ValueError("Array input to bp.erp.butterfly_topomap() requires info= (mne.Info with sensor positions).")
     if times is None:
-        raise ValueError("Array input to bp.erp.joint() requires times= in seconds.")
+        raise ValueError("Array input to bp.erp.butterfly_topomap() requires times= in seconds.")
     if unit is None:
-        raise ValueError("Array input to bp.erp.joint() requires unit= ('V', 'mV', or 'uV').")
+        raise ValueError("Array input to bp.erp.butterfly_topomap() requires unit= ('V', 'mV', or 'uV').")
 
     arr = np.asarray(data, dtype=float)
     if arr.ndim != 2 or arr.shape[0] < 2:
         raise ValueError(
-            f"bp.erp.joint() requires a 2-D (n_channels, n_times) array with >=2 channels; got {arr.shape}."
+            f"bp.erp.butterfly_topomap() requires a 2-D (n_channels, n_times) array with >=2 channels; got {arr.shape}."
         )
     if arr.shape[0] != len(info["ch_names"]):
         raise ValueError(f"Channel count ({arr.shape[0]}) does not match info ({len(info['ch_names'])}).")
     if not np.isfinite(arr).all():
-        raise ValueError("Input array to bp.erp.joint() must contain only finite values.")
+        raise ValueError("Input array to bp.erp.butterfly_topomap() must contain only finite values.")
     t_s = seconds(times, size=arr.shape[1])
     ch_data = arr * scale_eeg(unit)
     if picks is not None:

@@ -39,7 +39,7 @@ run through the lightweight 4-command ``brainplot`` CLI:
    brainplot list-types
    brainplot inspect path/to/bids_or_mne_or_eeg_folder
 
-ERP Joint Butterfly + Peak Topomaps (``bp.erp.joint``)
+ERP Joint Butterfly + Peak Topomaps (``bp.erp.butterfly_topomap``)
 ------------------------------------------------------
 
 Render a publication-grade joint figure combining a GFP-highlighted butterfly
@@ -50,8 +50,8 @@ leader lines, and a shared calibrated colorbar:
 
    import brainplot as bp
 
-   disp = bp.erp.joint(evoked)                       # auto-detect top GFP peaks
-   disp = bp.plot(evoked, kind="joint", times=[0.12, 0.30, 0.45])
+   disp = bp.erp.butterfly_topomap(evoked)                       # auto-detect top GFP peaks
+   disp = bp.plot(evoked, kind="butterfly_topomap", times=[0.12, 0.30, 0.45])
    disp.save("erp_joint.png", dpi=600)
 
 PPT presentation mode & Slide 14 / 15 plugins
@@ -62,8 +62,8 @@ mode via :mod:`brainplot.ppt` (named presets ``"16:9"``, ``"4:3"``,
 ``"half_slide"``, ``"wide_banner"``, ``"square_card"``, or custom dimensions
 with automatic Strategy B typography/stroke scaling and transparent or
 dark-slide ink). Two built-in multi-approach microstate comparison plugins
-implement Slide 14 (``microstate_approach_gfp``) and Slide 15
-(``microstate_approach_share``) via :mod:`brainplot.plugins`:
+implement Slide 14 (``templates_gfp``) and Slide 15
+(``templates_ribbon_share``) via :mod:`brainplot.plugins`:
 
 .. code-block:: python
 
@@ -71,7 +71,7 @@ implement Slide 14 (``microstate_approach_gfp``) and Slide 15
 
    data = bp.plugins.build_demo_approach_data_from_eegbci()
    fig = bp.plugins.render_plugin(
-       "microstate_approach_gfp",  # Slide 14; or "microstate_approach_share" (Slide 15)
+       "templates_gfp",  # Slide 14; or "templates_ribbon_share" (Slide 15)
        data,
        ppt={"size": "16:9", "transparent": True},
    )
@@ -115,7 +115,7 @@ multi-panel Matplotlib layouts via ``ax=`` (without mutating global
 
    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.2, 2.7), layout="constrained")
    bp.erp.plot({"Rest": d["ev_rest"], "Left": d["ev_left"]}, kind="waveform", picks=["Pz"], ax=ax1)
-   bp.tfr.plot(d["tfr_right"], kind="power", picks=["C3"], unit="dB", ax=ax2)
+   bp.tfr.plot(d["tfr_right"], kind="tfr", picks=["C3"], unit="dB", ax=ax2)
 
 Units, style presets, and dataset provenance
 --------------------------------------------

@@ -1,13 +1,13 @@
 """Time-frequency & spectral domain namespace (``brainplot.tfr`` / ``bp.tfr``).
 
-Covers time-frequency power, inter-trial coherence (ITC), and power spectral
-density (PSD) curves. Cluster rasters route to :mod:`brainplot.stats` and
-band-power topomaps route to :mod:`brainplot.topo`::
+Single figures: ``tfr`` (power, or ITC with ``measure="itc"``) and ``psd``. Combined: ``tfr_topomap``,
+``waveform_tfr``. Band-power maps are :func:`brainplot.topo.topomap`::
 
     import brainplot as bp
 
-    disp = bp.tfr.plot(tfr_obj, kind="power", unit="dB")
-    disp = bp.tfr.plot(spectrum, kind="psd", bands=True)
+    disp = bp.tfr.tfr(tfr_obj, unit="dB")
+    disp = bp.tfr.tfr(tfr_obj, by="electrode")
+    disp = bp.tfr.psd(spectrum, bands=True)
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from typing import Any
 
 from ._adapters import extract_spectrum
 from ._display import Display
-from ._namespace import validate_kind
+from ._namespace import figure_getattr, validate_kind
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
@@ -26,9 +26,9 @@ from ._pipeline import (
     scoped_style,
 )
 
-__all__ = ["plot", "power", "itc", "psd", "joint", "topo_grid", "erp_tfr"]
+__all__ = ["plot", "psd", "waveform_tfr"]
 
-_TFR_KINDS = ("power", "itc", "psd", "psd_topomap", "cluster", "joint", "topo_grid", "aperiodic")
+_TFR_KINDS = ("tfr", "psd", "tfr_topomap")
 
 
 def _plot_psd_direct(data: Any, psd_values: Any = None, **kwargs: Any) -> Any:
@@ -59,26 +59,26 @@ def plot(
     data: Any,
     values: Any = None,
     *,
-    kind: str = "power",
+    kind: str = "tfr",
     ax: Any = None,
     subfig: Any = None,
     cax: Any = None,
     style: Any = None,
     **kwargs: Any,
 ) -> Display:
-    """Plot time-frequency power, ITC, joint TFR+topomaps, scalp TFR topo grid, or PSD spectra.
+    """Plot time-frequency maps, time-frequency maps with scalp maps, or power spectra.
 
     Parameters
     ----------
     data : AverageTFR | EpochsTFR | Spectrum | np.ndarray
         Precomputed MNE spectral/TFR object or NumPy array.
     values : array-like | mne.Info | None, optional
-        Optional second positional argument (PSD values when ``data`` is ``freqs``,
-        or ``mne.Info`` for ``kind='psd_topomap'``).
-    kind : {'power', 'itc', 'psd', 'psd_topomap', 'cluster', 'joint', 'topo_grid', 'aperiodic'}, default 'power'
-        Plot type within the spectral/time-frequency domain. ``'psd_topomap'``
-        delegates cleanly to :func:`brainplot.topo.plot`; ``'cluster'`` delegates
-        cleanly to :func:`brainplot.stats.plot`.
+        PSD values when ``data`` is ``freqs``.
+    kind : {'tfr', 'psd', 'tfr_topomap'}, default 'tfr'
+        - ``'tfr'``: time × frequency; ``measure='itc'`` for inter-trial coherence, ``by='electrode'`` places one
+          per scalp position.
+        - ``'psd'``: power spectrum; ``aperiodic=True`` draws the 1/f fit and the power above it.
+        - ``'tfr_topomap'``: time × frequency with scalp maps at chosen points.
     ax, subfig, cax : matplotlib Axes / SubFigure, optional
         Optional target containers for composition inside ``bp.mosaic``.
     style : str | Style | None, optional
@@ -91,7 +91,10 @@ def plot(
     Display
         :class:`brainplot.Display` handle wrapping the rendered figure.
     """
-    validate_kind(kind, _TFR_KINDS, "tfr")
+    kind = validate_kind(kind, _TFR_KINDS, "tfr", kwargs)
+    by = kwargs.pop("by", None)
+    if by not in (None, "electrode") or (by and kind != "tfr"):
+        raise ValueError(f"by={by!r} is not available for kind={kind!r}; use kind='tfr' with by='electrode'.")
 
     if ax is not None:
         kwargs["ax"] = ax
@@ -102,15 +105,10 @@ def plot(
     if style is not None:
         kwargs["style"] = style
 
-    # Route cross-domain kinds to their owning domain without duplication
-    if kind == "psd_topomap":
-        from . import topo
-
-        return topo.plot(data, values, kind="psd", **kwargs)
-    if kind == "cluster":
+    if kind == "stats.raster":
         from . import stats
 
-        return stats.plot(data, kind="cluster", **kwargs)
+        return stats.plot(data, kind="raster", **kwargs)
 
     quantity = kwargs.pop("quantity", None)  # keeps this colour scale apart from others with the same unit
     kwargs.pop("compose", None)  # with ax= no colorbar is drawn anyway; accepted so every panel is called alike
@@ -118,13 +116,14 @@ def plot(
     style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}))
 
     with scoped_style(style_ov) as active:
-        if kind == "psd":
+        aperiodic = kind == "psd" and bool(kwargs.pop("aperiodic", False))
+        if kind == "psd" and not aperiodic:
             prepare_axes_and_cax(kwargs, with_cax=False)
             ax_psd = _plot_psd_direct(data, values, **kwargs)
             disp = Display(root_figure(ax_psd), ax_psd, kind="psd")
             return apply_post_plot_options(disp, post_opts, active=active)
 
-        if kind == "aperiodic":
+        if aperiodic:
             from ._render.group_panels import plot_aperiodic
 
             prepare_axes_and_cax(kwargs, with_cax=False)
@@ -146,7 +145,7 @@ def plot(
                 "or a 2-D/3-D array with freqs= and times=). Compute TFR upstream in MNE/FieldTrip/EEGLAB/BESA."
             )
 
-        measure = kwargs.get("measure", "itc" if kind == "itc" else "power")
+        measure = kwargs.get("measure", "power")
         if baseline is not None and measure == "power":
             plot_data, bl_prov = apply_tfr_baseline(
                 plot_data,
@@ -158,7 +157,7 @@ def plot(
             )
             prov_steps.extend(bl_prov["steps"])
 
-        if kind == "joint":
+        if kind == "tfr_topomap":
             from ._render.spectral import plot_tfr_joint
 
             joint_title = post_opts.pop("title", None)
@@ -173,7 +172,7 @@ def plot(
             disp = Display(fig, axes_arg, kind="tfr_joint")
             return apply_post_plot_options(disp, post_opts, active=active)
 
-        if kind == "topo_grid":
+        if by == "electrode":
             from ._render.spectral import plot_tfr_topo_grid
 
             grid_title = post_opts.pop("title", None)
@@ -190,13 +189,12 @@ def plot(
             disp = Display(fig, axes_out, kind="tfr_topo_grid")
             return apply_post_plot_options(disp, post_opts, active=active)
 
-        # kind in ("power", "itc")
         from ._house import MM
         from ._render._axes import style_colorbar
         from ._render.spectral import _tfr_colorbar_label, plot_tfr
 
         significance_mask = kwargs.pop("significance_mask", None)
-        kwargs.setdefault("measure", kind)
+        kwargs.setdefault("measure", "power")
         external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=(active.name != "legacy"))
 
         ax_tfr = plot_tfr(plot_data, **kwargs)
@@ -218,7 +216,7 @@ def plot(
                 zorder=6.0,
             )
 
-        label = _tfr_colorbar_label(kwargs.get("measure", kind), kwargs.get("unit"))
+        label = _tfr_colorbar_label(kwargs["measure"], kwargs.get("unit"))
         if external_cax is not None and ax_tfr.collections:
             cb = root_figure(ax_tfr).colorbar(ax_tfr.collections[0], cax=external_cax)
             style_colorbar(cb, vlim=None if active.name == "legacy" else ax_tfr.collections[0].get_clim(), label=label)
@@ -240,33 +238,16 @@ def plot(
         return apply_post_plot_options(disp, post_opts, active=active)
 
 
-def power(data: Any, **kwargs: Any) -> Display:
-    """Convenience wrapper for ``bp.tfr.plot(data, kind='power', ...)``."""
-    return plot(data, kind="power", **kwargs)
-
-
-def itc(data: Any, **kwargs: Any) -> Display:
-    """Convenience wrapper for ``bp.tfr.plot(data, kind='itc', ...)``."""
-    return plot(data, kind="itc", **kwargs)
-
-
 def psd(data: Any, psd_values: Any = None, **kwargs: Any) -> Display:
     """Convenience wrapper for ``bp.tfr.plot(data, psd_values, kind='psd', ...)``."""
     return plot(data, psd_values, kind="psd", **kwargs)
 
 
-def joint(data: Any, **kwargs: Any) -> Display:
-    """Convenience wrapper for ``bp.tfr.plot(data, kind='joint', ...)``."""
-    return plot(data, kind="joint", **kwargs)
-
-
-def topo_grid(data: Any, **kwargs: Any) -> Display:
-    """Convenience wrapper for ``bp.tfr.plot(data, kind='topo_grid', ...)``."""
-    return plot(data, kind="topo_grid", **kwargs)
-
-
-def erp_tfr(evoked: Any, tfr: Any, **kwargs: Any) -> Display:
+def waveform_tfr(evoked: Any, tfr: Any, **kwargs: Any) -> Display:
     """Plot stacked ERP waveform + TFR power spectrogram sharing time axis via mosaic."""
     from ._render.presets import plot_erp_tfr
 
     return plot_erp_tfr(evoked, tfr, **kwargs)
+
+
+__getattr__ = figure_getattr(__name__)

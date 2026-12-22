@@ -86,7 +86,7 @@ PLUGIN_TIER_MODULES: dict[str, ModuleTierInfo] = {
         status="frozen-extension",
         module="brainplot.source",
         cli_command="",
-        notes="NIfTI slice and volumetric neuroimaging maps via brainplot.source (kind='neuro_map').",
+        notes="NIfTI slice and volumetric neuroimaging maps via bp.source.slice().",
     ),
     "decoding": ModuleTierInfo(
         name="decoding",
@@ -433,9 +433,17 @@ def unregister_plugin(name: str) -> None:
     del _REGISTRY[name]
 
 
+_OLD_PLUGINS = {"microstate_approach_gfp": "templates_gfp", "microstate_approach_share": "templates_ribbon_share"}
+
+
 def get_plugin(name: str) -> PlotPlugin:
     """Retrieve a registered :class:`PlotPlugin` by ``name``."""
     discover_external_plugins()
+    if name in _OLD_PLUGINS and name not in _REGISTRY:
+        from ._namespace import warn_renamed
+
+        warn_renamed(f"plugin {name!r}", f"{_OLD_PLUGINS[name]!r}")
+        name = _OLD_PLUGINS[name]
     try:
         return _REGISTRY[name]
     except KeyError as exc:
@@ -671,7 +679,7 @@ def run_plugin_qa_checks(
 def _register_builtin_plugins() -> None:
     register_plugin(
         PlotPlugin(
-            name="microstate_approach_gfp",
+            name="templates_gfp",
             title="Microstate Approach Comparison: Templates & GFP",
             description=(
                 "Multi-approach (default 2x4) microstate comparison grid with circular "
@@ -723,7 +731,7 @@ def _register_builtin_plugins() -> None:
 
     register_plugin(
         PlotPlugin(
-            name="microstate_approach_share",
+            name="templates_ribbon_share",
             title="Microstate Approach Comparison: Templates, Subject Ribbon & Share",
             description=(
                 "Multi-approach (default 2x4) microstate comparison grid with shared "

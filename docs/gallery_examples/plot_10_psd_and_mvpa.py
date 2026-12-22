@@ -2,8 +2,8 @@
 Real resting alpha PSD, band topomap, and motor imagery decoding
 ================================================================
 
-Demonstrates ``bp.tfr.plot(..., kind="psd")``, ``bp.topo.plot(..., kind="psd")``,
-``bp.decoding.plot(..., kind="timecourse")``, and
+Demonstrates ``bp.tfr.plot(..., kind="psd")``, ``bp.topo.topomap(..., bands=...)``,
+``bp.decoding.plot(..., kind="decoding")``, and
 ``bp.decoding.plot(..., kind="generalization")`` on real PhysioNet EEGBCI EEG.
 """
 
@@ -50,7 +50,7 @@ with bp.house_context():
     bp.topo.plot(
         d["alpha_diff_topo"] * 1e12,
         info=d["info"],
-        kind="psd",
+        by="band",
         band_label="B. Occipital Alpha (8-12 Hz, EC - EO)",
         ax=axes[0, 1],
     )
@@ -58,7 +58,7 @@ with bp.house_context():
     bp.decoding.plot(
         d["decoding_times"],
         scores_mean,
-        kind="timecourse",
+        kind="decoding",
         sem=scores_sem,
         chance=0.5,
         sig_mask=sig_mask,

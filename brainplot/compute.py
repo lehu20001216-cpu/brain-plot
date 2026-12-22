@@ -752,8 +752,8 @@ def compare_microstate_approaches(
     Returns
     -------
     dict[str, Any]
-        Structured dataset ready for ``microstate_approach_gfp`` or
-        ``microstate_approach_share``, including ``provenance``.
+        Structured dataset ready for ``templates_gfp`` or
+        ``templates_ribbon_share``, including ``provenance``.
     """
     order_key = str(subject_order).strip().lower()
     if order_key not in ("original", "dominant_state", "cluster"):

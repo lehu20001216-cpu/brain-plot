@@ -140,10 +140,10 @@ def test_four_builtin_renderers_pass_default_strict_save_qa(tmp_path: FsPath) ->
     states = ["S1", "S1", "S2", "S3", "S2", "S1", "S3", "S3", "S4", "S1", "S4", "S2"]
 
     cases = [
-        ("stats_conn", lambda: bp.stats.plot(mat, kind="conn", labels=[f"ROI_{i}" for i in range(6)])),
-        ("stats_matrix", lambda: bp.stats.plot(mat, kind="matrix", labels=[f"ROI_{i}" for i in range(6)])),
+        ("stats_conn", lambda: bp.stats.plot(mat, kind="connectivity", labels=[f"ROI_{i}" for i in range(6)])),
+        ("stats_matrix", lambda: bp.stats.plot(mat, kind="connectivity", labels=[f"ROI_{i}" for i in range(6)])),
         ("microstate_transitions", lambda: bp.microstate.plot(states, kind="transitions")),
-        ("microstate_sequence", lambda: bp.microstate.plot(states, kind="sequence")),
+        ("microstate_sequence", lambda: bp.microstate.plot(states, kind="ribbon")),
         ("microstate_ribbon", lambda: bp.microstate.plot(states, kind="ribbon")),
     ]
 
@@ -349,7 +349,7 @@ def test_conn_circle_o1_edge_artist_count_and_strict_qa(tmp_path: FsPath) -> Non
     np.fill_diagonal(mat, 0.0)
     labels = [f"C{i:02d}" for i in range(n)]
 
-    disp = bp.stats.plot(mat, kind="circle", labels=labels, threshold=0.2)
+    disp = bp.stats.plot(mat, kind="connectogram", labels=labels, threshold=0.2)
     try:
         ax = disp.ax
         assert len(ax.patches) == 0

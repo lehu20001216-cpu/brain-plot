@@ -37,7 +37,7 @@ def test_layout_tokens_and_snap():
 
 def test_topo_grid_click_popup_agg():
     conds = _make_sample_evokeds()
-    disp = bp.erp.plot(conds, kind="topo_grid", windows=[(0.3, 0.5, "N400")], interactive=True)
+    disp = bp.erp.plot(conds, kind="waveform", by="electrode", windows=[(0.3, 0.5, "N400")], interactive=True)
     fig = disp.fig
     fig.canvas.draw()
 
@@ -69,7 +69,7 @@ def test_topo_grid_click_popup_agg():
 
 def test_topo_grid_full_size():
     conds = _make_sample_evokeds()
-    disp = bp.erp.plot(conds, kind="topo_grid", size="full")
+    disp = bp.erp.plot(conds, kind="waveform", by="electrode", size="full")
     w_mm, h_mm = disp.fig.get_size_inches() * 25.4
     assert abs(w_mm - 180.0) < 0.5
     assert abs(h_mm - 240.0) < 0.5
@@ -90,7 +90,7 @@ def test_rt_image_uses_mne_with_overlay_and_sorted_order():
     ep = mne.EpochsArray(data, info, events=events, tmin=-0.2, verbose="ERROR")
     ep.metadata = pd.DataFrame({"RT": rt_s * 1000.0})
 
-    disp = bp.erp.rt_image(ep, picks=["Cz", "Pz"], sort_by="RT", overlay_times=rt_s, sigma=1.0)
+    disp = bp.erp.erpimage_waveform(ep, picks=["Cz", "Pz"], sort_by="RT", overlay_times=rt_s, sigma=1.0)
     fig = disp.fig
     # Trial order must equal ascending RT
     order = getattr(fig, "_brainplot_rt_order", None)
@@ -121,8 +121,8 @@ def test_behavior_recommended_kinds():
     df_single = df[df["grp"] == "High"]
 
     for kind, kw in [
-        ("paired_points", dict(x="cond", y="RT", subject="sub")),
-        ("point_ci", dict(x="cond", y="RT")),
+        ("paired", dict(x="cond", y="RT", subject="sub", ci=True)),
+        ("points", dict(x="cond", y="RT")),
         ("raincloud", dict(x="cond", y="RT")),
         ("interaction", dict(x="cond", y="RT", hue="grp")),
     ]:

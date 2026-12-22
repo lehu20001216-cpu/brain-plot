@@ -1,13 +1,12 @@
 """Decoding & MVPA domain namespace (``brainplot.decoding`` / ``bp.decoding``).
 
 Covers time-resolved classification/regression accuracy curves and temporal
-generalization matrices (train-time × test-time). Connectivity matrices route
-to :mod:`brainplot.stats`::
+generalization matrices (train-time × test-time), and confusion matrices::
 
     import brainplot as bp
 
-    disp = bp.decoding.plot(times, scores, kind="timecourse", chance=0.5)
-    disp = bp.decoding.plot(times, gen_matrix, kind="generalization", chance=0.5)
+    disp = bp.decoding.decoding(times, scores, chance=0.5)
+    disp = bp.decoding.generalization(times, gen_matrix, chance=0.5)
 """
 
 from __future__ import annotations
@@ -15,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from ._display import Display
-from ._namespace import validate_kind
+from ._namespace import FIGURES, figure_getattr, validate_kind
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
@@ -26,38 +25,9 @@ from ._pipeline import (
 )
 from ._tokens import MAGNITUDE_CMAP
 
-__all__ = ["plot", "timecourse", "generalization"]
+__all__ = ["plot"]
 
-_DECODING_KINDS = ("auto", "timecourse", "generalization", "conn", "connectivity", "circle", "network", "confusion")
-
-
-def _network(matrix: Any, info: Any, *, quantity: str = "Connectivity", **kwargs: Any) -> Display:
-    from ._compose import ColorGuide
-    from ._house import MM
-    from ._render._axes import style_colorbar
-    from ._render.group_panels import plot_network
-
-    kwargs.pop("compose", None)
-    post_opts = collect_post_plot_options(kwargs)
-    with scoped_style(extract_style_overrides(kwargs, keep=frozenset({"cmap"}))) as active:
-        external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
-        ax = plot_network(matrix, info, **kwargs)
-        m = ax._brainplot_conn_mappable
-        if external_cax is not None or own_fig:
-            where = (
-                {"cax": external_cax}
-                if external_cax is not None
-                else {"ax": ax, "shrink": 0.6, "fraction": 0.05, "pad": 0.03}
-            )
-            style_colorbar(root_figure(ax).colorbar(m, **where), vlim=m.get_clim(), label=quantity)
-        if own_fig:
-            fig = root_figure(ax)
-            fig.set_size_inches(58 * MM, 46 * MM)
-            fig.subplots_adjust(left=0.01, right=0.86, bottom=0.02, top=0.98)
-        guide = ColorGuide(cmap=m.get_cmap(), norm=m.norm, unit=quantity, quantity=quantity)
-        return apply_post_plot_options(
-            Display(root_figure(ax), ax, kind="conn", guides=[guide]), post_opts, active=active
-        )
+_DECODING_KINDS = ("auto", *FIGURES["decoding"])
 
 
 def plot(
@@ -71,19 +41,19 @@ def plot(
     style: Any = None,
     **kwargs: Any,
 ) -> Display:
-    """Plot time-resolved MVPA decoding, temporal generalization, or connectivity.
+    """Plot time-resolved decoding, temporal generalization, or a confusion matrix.
 
     Parameters
     ----------
     data : array-like
         - ``times`` array (in seconds) when ``scores`` is passed as the second positional argument.
         - ``scores`` array when ``times=...`` is passed as a keyword argument.
-        - Square connectivity matrix for ``kind='conn'`` / ``'connectivity'``.
+        - Class × class counts or shares for ``kind='confusion'``.
     scores : array-like | None, optional
         Decoding scores array when ``data`` is ``times``.
-    kind : {'auto', 'timecourse', 'generalization', 'conn', 'connectivity', 'circle', 'network', 'confusion'}, default 'auto'
+    kind : {'auto', 'decoding', 'generalization', 'confusion'}, default 'auto'
         Decoding plot variant. ``'auto'`` chooses ``'generalization'`` when ``scores`` is
-        a square 2-D ``(n_times, n_times)`` matrix (or 3-D subject stack), otherwise ``'timecourse'``.
+        a square 2-D ``(n_times, n_times)`` matrix (or 3-D subject stack), otherwise ``'decoding'``.
     ax, subfig, cax : matplotlib Axes / SubFigure, optional
         Optional target containers for composition inside ``bp.mosaic``.
     style : str | Style | None, optional
@@ -99,7 +69,7 @@ def plot(
     Display
         :class:`brainplot.Display` handle wrapping the rendered figure.
     """
-    validate_kind(kind, _DECODING_KINDS, "decoding")
+    kind = validate_kind(kind, _DECODING_KINDS, "decoding", kwargs)
 
     if ax is not None:
         kwargs["ax"] = ax
@@ -110,10 +80,12 @@ def plot(
     if style is not None:
         kwargs["style"] = style
 
-    if kind in ("conn", "connectivity", "circle"):
+    if kind.startswith("stats."):
         from . import stats
 
-        return stats.plot(data, kind="circle" if kind == "circle" else "conn", **kwargs)
+        if kind == "stats.network" and scores is not None:
+            kwargs["info"] = scores
+        return stats.plot(data, kind=kind.split(".")[1], **kwargs)
 
     if kind == "confusion":  # rows true class, columns predicted class, cells as shares of each row
         from . import stats
@@ -128,8 +100,6 @@ def plot(
         }
         labels = kwargs.pop("labels", None)
         return stats.plot(data, kind="heatmap", **{**cells, "row_labels": labels, "col_labels": labels, **kwargs})
-    if kind == "network":
-        return _network(data, scores if scores is not None else kwargs.pop("info"), **kwargs)
 
     if scores is not None and not isinstance(scores, bool):
         times_arg, scores_arg = data, scores
@@ -261,11 +231,4 @@ def plot(
         return apply_post_plot_options(disp, post_opts, active=active)
 
 
-def timecourse(times: Any, scores: Any = None, **kwargs: Any) -> Display:
-    """Convenience alias for ``bp.decoding.plot(..., kind='timecourse')``."""
-    return plot(times, scores, kind="timecourse", **kwargs)
-
-
-def generalization(times: Any, scores: Any = None, **kwargs: Any) -> Display:
-    """Convenience alias for ``bp.decoding.plot(..., kind='generalization')``."""
-    return plot(times, scores, kind="generalization", **kwargs)
+__getattr__ = figure_getattr(__name__)

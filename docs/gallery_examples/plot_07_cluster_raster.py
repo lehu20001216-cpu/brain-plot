@@ -2,7 +2,7 @@
 Mark significant sensor-space statistics on a cluster raster
 ============================================================
 
-Uses ``bp.stats.plot(..., kind="cluster")`` on paired t-statistics comparing
+Uses ``bp.stats.plot(..., kind="raster")`` on paired t-statistics comparing
 real PhysioNet EEGBCI Motor Imagery vs. Rest across 12 canonical EEG channels,
 outlining significant channel-by-time clusters (p < 0.05).
 """
@@ -29,7 +29,7 @@ with bp.house_context():
     cax = ax.inset_axes([1.03, 0.20, 0.025, 0.60])
     bp.stats.plot(
         d["cluster_tvals"],
-        kind="cluster",
+        kind="raster",
         times=d["erp_times"],
         channels=d["cluster_chs"],
         sig_mask=sig_mask,

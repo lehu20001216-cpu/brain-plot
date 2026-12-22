@@ -235,7 +235,6 @@ def test_mosaic_composes_erp_topo_row_and_tfr_without_rcparams_mutation() -> Non
         d_topo = bp.topo.plot(
             evoked,
             times=[0.10, 0.25, 0.40],
-            kind="row",
             subfig=m.subfig("topo"),
         )
         m.label_panels()
@@ -519,14 +518,16 @@ def test_subfigure_hosted_ax_display_wraps_root_figure_and_saves(tmp_path: Path)
 
     displays = [
         bp.erp.plot(evoked, picks=["Cz"], ax=subfigs[0, 0].add_subplot(111)),
-        bp.erp.plot(trials, kind="image", times=times, unit="uV", ax=subfigs[0, 1].add_subplot(111)),
-        bp.tfr.plot(tfr_mat, kind="power", times=times, freqs=freqs, unit="dB", ax=subfigs[0, 2].add_subplot(111)),
-        bp.tfr.plot(np.abs(tfr_mat), kind="itc", times=times, freqs=freqs, ax=subfigs[1, 0].add_subplot(111)),
+        bp.erp.plot(trials, kind="erpimage", times=times, unit="uV", ax=subfigs[0, 1].add_subplot(111)),
+        bp.tfr.plot(tfr_mat, kind="tfr", times=times, freqs=freqs, unit="dB", ax=subfigs[0, 2].add_subplot(111)),
+        bp.tfr.plot(
+            np.abs(tfr_mat), kind="tfr", measure="itc", times=times, freqs=freqs, ax=subfigs[1, 0].add_subplot(111)
+        ),
         bp.tfr.plot(freqs, psd_vals, kind="psd", ax=subfigs[1, 1].add_subplot(111)),
-        bp.tfr.plot(band_power, info, kind="psd_topomap", ax=subfigs[1, 2].add_subplot(111)),
-        bp.tfr.plot(tvals, kind="cluster", times=times, channels=_CHANNELS_7, ax=subfigs[2, 0].add_subplot(111)),
-        bp.topo.plot(evoked, time=0.25, kind="single", ax=subfigs[2, 1].add_subplot(111)),
-        bp.topo.plot(band_power, info, kind="psd", ax=subfigs[2, 2].add_subplot(111)),
+        bp.topo.plot(band_power, info, by="band", ax=subfigs[1, 2].add_subplot(111)),
+        bp.stats.plot(tvals, kind="raster", times=times, channels=_CHANNELS_7, ax=subfigs[2, 0].add_subplot(111)),
+        bp.topo.plot(evoked, time=0.25, ax=subfigs[2, 1].add_subplot(111)),
+        bp.topo.plot(band_power, info, by="band", ax=subfigs[2, 2].add_subplot(111)),
     ]
 
     for idx, disp in enumerate(displays):
@@ -572,7 +573,7 @@ def test_erp_image_cross_subfigure_cax() -> None:
     ext_cax1 = fig1.add_subplot(gs1[0, 1])
     before1 = _snapshot_fig_state(fig1)
 
-    disp1 = bp.erp.plot(trials, kind="image", times=times, unit="uV", subfig=sf1, cax=ext_cax1)
+    disp1 = bp.erp.plot(trials, kind="erpimage_waveform", times=times, unit="uV", subfig=sf1, cax=ext_cax1)
     assert disp1.fig is fig1
     assert len(ext_cax1.get_yticks()) >= 2
     _assert_fig_state_preserved(fig1, before1)
@@ -585,7 +586,7 @@ def test_erp_image_cross_subfigure_cax() -> None:
     cax_b = sf_b.add_subplot(111)
     before2 = _snapshot_fig_state(fig2)
 
-    disp2 = bp.erp.plot(trials, kind="image", times=times, unit="uV", ax=ax_a, cax=cax_b)
+    disp2 = bp.erp.plot(trials, kind="erpimage", times=times, unit="uV", ax=ax_a, cax=cax_b)
     assert disp2.fig is fig2
     assert len(cax_b.get_yticks()) >= 2
     _assert_fig_state_preserved(fig2, before2)
@@ -609,12 +610,12 @@ def test_topo_psd_subfig_and_root_provenance() -> None:
     sf1, sf2 = fig.subfigures(1, 2)
     before = _snapshot_fig_state(fig)
 
-    disp_arr = bp.topo.plot(band_power, info, kind="psd", subfig=sf1, band_label="Alpha")
+    disp_arr = bp.topo.plot(band_power, info, by="band", subfig=sf1, band_label="Alpha")
     assert disp_arr.fig is fig
     assert disp_arr.ax in sf1.axes
     _assert_fig_state_preserved(fig, before)
 
-    disp_spec = bp.topo.plot(_FakeSpectrum(info), kind="psd", fmin=8.0, fmax=12.0, subfig=sf2)
+    disp_spec = bp.topo.plot(_FakeSpectrum(info), by="band", fmin=8.0, fmax=12.0, subfig=sf2)
     assert disp_spec.fig is fig
     assert disp_spec.ax in sf2.axes
     assert hasattr(fig, "_brainplot_provenance")

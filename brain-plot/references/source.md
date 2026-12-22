@@ -6,9 +6,9 @@ Read after `SKILL.md` when the request is a cortical source reconstruction map (
 
 | Command | Use |
 |---|---|
-| `bp.source.plot(stc, kind='3d')` / `bp.source.cortical(stc)` | Render offscreen 3-D cortical source maps on `fsaverage` (requires `brainplot[source]`, `pyvista`, and `fsaverage`). |
+| `bp.source.cortex(stc)` | Render offscreen 3-D cortical source maps on `fsaverage` (requires `brainplot[source]`, `pyvista`, and `fsaverage`). |
 | `bp.source.plot(stc, kind='envelope')` | Plot 2-D source activation envelope or ROI traces (`kind='traces'`) without requiring `pyvista`. |
-| `bp.source.plot(img, kind='ortho')` / `bp.source.plot(img, kind='glass_brain')` | Plot affine-aware 3-plane orthogonal slices or glass-brain projections from NIfTI volumes (requires `brainplot[neuro]`). |
+| `bp.source.plot(img, kind='ortho')` / `bp.source.plot(img, kind='glassbrain')` | Plot affine-aware 3-plane orthogonal slices or glass-brain projections from NIfTI volumes (requires `brainplot[neuro]`). |
 
 ## Interview rounds
 
@@ -18,7 +18,7 @@ Read the study's own notes and preprocessing logs first (epoch bounds, reference
 |---|---|
 | 1 | Figure type (`figure`: `"windows"` for discrete component windows or `"timeline"` for timecourses), paper or slides (`SKILL.md`, Canvas; `width_mm` is the maximum width). The canvas fits its content and may be narrower. |
 | 2 | Conditions (`conditions`: `{key: label}` mapping), trial selection (`query`, e.g. `"acc == 1"`), exclusions (`exclude`). All subjects pooled without groups (`group_by` ignored). |
-| 3 | If `figure: "windows"`: windows (`windows`: list of `{name, tmin_ms, tmax_ms}`). If unknown, localize via `bp.erp.joint(evoked)` using `region` + `polarity` to obtain candidate FWHP windows.<br>If `figure: "timeline"`: time points (`times_ms`, default `[100, 200, ..., 800]`), window half width (`half_width_ms`, default 50 ms). |
+| 3 | If `figure: "windows"`: windows (`windows`: list of `{name, tmin_ms, tmax_ms}`). If unknown, localize via `bp.erp.butterfly_topomap(evoked)` using `region` + `polarity` to obtain candidate FWHP windows.<br>If `figure: "timeline"`: time points (`times_ms`, default `[100, 200, ..., 800]`), window half width (`half_width_ms`, default 50 ms). |
 
 Source computation parameters (`method`, `lambda2`, `loose`, `depth`, `noise_cov_ms`, `baseline_ms`, `threshold_pct`, `max_pct`): specify or ask only when deviating from defaults:
 - `method`: default `"dSPM"` (options: `"dSPM"`, `"sLORETA"`, `"eLORETA"`).

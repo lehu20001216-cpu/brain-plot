@@ -85,7 +85,7 @@ Required: `data` (folder of `*-epo.fif` files), `conditions` (`{key: label}`), `
 Outputs go to `TFR/` under the output root: `TFR-<measure>_<channels>_<group>[_<windows>]_vNN.png/.svg`, `_run.json`, `_caption.md`.
 
 
-## Cluster spec (`bp.stats.plot(..., kind='cluster')`)
+## Cluster spec (`bp.stats.plot(..., kind='raster')`)
 
 Reads a saved MNE spatio-temporal cluster run: a folder with `time_axis.csv`, `channel_order.csv`, `run_metadata.json`,
 `input_manifest.csv` and one sub-folder per test, each with `observed_statistic.npy`, `significant_cluster_union_mask.npy`,
@@ -163,7 +163,7 @@ Required: `data` (any loader layout, including `<condition>/<group>/<subject>*-a
 | `identity_threshold` | 0.9 | by-K: signed r at which two templates count as the same map. |
 | `groups`, `exclude`, `flat_channels`, `width_mm`/`height_mm` (180 × default by layout, rule MS10: 1 row 62 with maps / 80 without; 2 rows 110 / 140, with both panel types 70 / 90; grid 100), `cmap`, `reference`, `time_locked_to` | | As above; the last two only feed the caption facts. |
 
-## Explore spec (`bp.erp.joint(...)`)
+## Explore spec (`bp.erp.butterfly_topomap(...)`)
 
 Overview figures for choosing components and windows — not paper figures, no window bands, no interview needed.
 Required: `data`, `conditions`. Also accepted from above: `groups`, `group_by`, `exclude`, `query`, `colors`,

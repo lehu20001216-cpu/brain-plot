@@ -12,7 +12,7 @@ Verifies:
      ``stats``, ``source``, ``behavior``)
    - ``plot_loaded()`` on checked-in golden fixtures (Cartool, FieldTrip v5 & v7.3, EEGLAB, BESA)
    - ``bp.ppt`` free-canvas mode (light & dark transparent backgrounds)
-   - Slide 14 (``microstate_approach_gfp``) & Slide 15 (``microstate_approach_share``) plugins
+   - Slide 14 (``templates_gfp``) & Slide 15 (``templates_ribbon_share``) plugins
    - ``Display.qa(strict=True)`` and ``Display.save(validate_qa=True)``
 """
 
@@ -338,14 +338,14 @@ def test_hard_gate_qa_across_domain_and_polymorphic_entrypoints(tmp_path: Path) 
             bp.tfr.plot(d["psd_freqs"], d["psd_ec"].mean(axis=(0, 1)), kind="psd", bands=True),
         ),
         ("bp.microstate.plot(gfp)", bp.microstate.plot(ev_l, kind="gfp")),
-        ("bp.microstate.plot(butterfly)", bp.microstate.plot(ev_l, kind="butterfly")),
+        ("bp.erp.plot(butterfly)", bp.erp.plot(ev_l, kind="butterfly")),
         (
             "bp.decoding.plot",
             bp.decoding.plot(d["dec_times"], d["dec_scores"], chance=0.5),
         ),
         (
             "bp.stats.plot(cluster)",
-            bp.stats.plot(d["cl_t"], kind="cluster", times=times, channels=d["cl_chs"], sig_mask=d["cl_p"] < 0.05),
+            bp.stats.plot(d["cl_t"], kind="raster", times=times, channels=d["cl_chs"], sig_mask=d["cl_p"] < 0.05),
         ),
         ("bp.source.plot", bp.source.plot(d["src_tc"], times=times)),
         ("bp.behavior.plot", bp.behavior.plot(df_beh, x="condition", y="alpha_db")),
@@ -438,11 +438,11 @@ def test_hard_gate_qa_ppt_mode_light_and_dark(tmp_path: Path, dark_slide: bool) 
 
 def test_hard_gate_qa_slide14_and_slide15_plugins() -> None:
     data14 = plugins.build_demo_approach_data_from_eegbci(kind="gfp", n_approaches=4)
-    fig14 = plugins.render_plugin("microstate_approach_gfp", data14, ppt={"size": "16:9"}, validate_qa=True)
+    fig14 = plugins.render_plugin("templates_gfp", data14, ppt={"size": "16:9"}, validate_qa=True)
     assert fig14._brainplot_qa["fail_count"] == 0
     plt.close(fig14)
 
     data15 = plugins.build_demo_approach_data_from_eegbci(kind="share", n_approaches=4)
-    fig15 = plugins.render_plugin("microstate_approach_share", data15, ppt={"size": "16:9"}, validate_qa=True)
+    fig15 = plugins.render_plugin("templates_ribbon_share", data15, ppt={"size": "16:9"}, validate_qa=True)
     assert fig15._brainplot_qa["fail_count"] == 0
     plt.close(fig15)

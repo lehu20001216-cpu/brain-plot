@@ -2,8 +2,8 @@
 Single-trial ERP image, cortical ROI time-courses, and ITC
 ==========================================================
 
-Demonstrates ``bp.erp.plot(..., kind="image")``, ``bp.source.plot(..., kind="traces")``,
-and ``bp.tfr.plot(..., kind="itc")`` on real PhysioNet EEGBCI Motor Imagery EEG
+Demonstrates ``bp.erp.plot(..., kind="erpimage")``, ``bp.source.plot(..., kind="traces")``,
+and ``bp.tfr.plot(..., measure="itc")`` on real PhysioNet EEGBCI Motor Imagery EEG
 (zero ``pyvista`` dependency required for 2-D source-space visualization).
 """
 
@@ -34,7 +34,7 @@ with bp.house_context():
     cax_img = axes[0].inset_axes([1.02, 0.18, 0.035, 0.64])
     bp.erp.plot(
         trials,
-        kind="image",
+        kind="erpimage",
         times=d["erp_times"],
         unit="uV",
         sort_by=sort_key,
@@ -46,7 +46,7 @@ with bp.house_context():
 
     bp.source.plot(
         d["stc_rois"],
-        kind="timecourse",
+        kind="traces",
         labels=d["source_roi_names"],
         ax=axes[1],
     )
@@ -55,7 +55,8 @@ with bp.house_context():
     cax_itc = axes[2].inset_axes([1.02, 0.18, 0.035, 0.64])
     bp.tfr.plot(
         itc_c3,
-        kind="itc",
+        kind="tfr",
+        measure="itc",
         times=d["tfr_times"],
         freqs=d["tfr_freqs"],
         ax=axes[2],

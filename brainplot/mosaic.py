@@ -10,7 +10,7 @@ per-panel layout engines::
     with mosaic([["erp", "tfr"], ["topo", "topo"]], subfigure_keys={"topo", "tfr"}) as m:
         bp.erp.plot(evoked, ax=m["erp"])
         bp.tfr.plot(tfr_arr, times=t, freqs=f, subfig=m["tfr"])
-        bp.topo.plot(evoked, times=[0.1, 0.25, 0.4], kind="row", subfig=m["topo"])
+        bp.topo.plot(evoked, times=[0.1, 0.25, 0.4], subfig=m["topo"])
         m.label_panels()
         disp = m.to_display()
 """

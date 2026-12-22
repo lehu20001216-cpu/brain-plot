@@ -2,9 +2,9 @@
 Real alpha-band functional connectivity and microstate transitions
 ==================================================================
 
-Demonstrates ``bp.stats.plot(..., kind="conn")`` (matrix and circular
+Demonstrates ``bp.stats.plot(..., kind="connectivity")`` (matrix and circular
 connectogram) on real PhysioNet EEGBCI 8--13 Hz alpha-envelope correlations
-across 8 canonical electrodes, alongside ``bp.microstate.plot(..., kind="occupancy")``
+across 8 canonical electrodes, alongside ``bp.microstate.plot(..., kind="coverage")``
 and ``kind="transitions"`` on real Eyes-Closed microstate sequences.
 """
 
@@ -32,7 +32,7 @@ with bp.house_context():
     cax_mat = axes[0].inset_axes([1.02, 0.18, 0.035, 0.64])
     bp.stats.plot(
         d["conn_matrix"],
-        kind="matrix",
+        kind="connectivity",
         labels=d["conn_roi_names"],
         ax=axes[0],
         cax=cax_mat,
@@ -42,7 +42,7 @@ with bp.house_context():
     cax_circ = axes[1].inset_axes([1.02, 0.18, 0.035, 0.64])
     bp.stats.plot(
         d["conn_matrix"],
-        kind="circle",
+        kind="connectogram",
         labels=d["conn_roi_names"],
         top_k=16,
         bundling=0.72,

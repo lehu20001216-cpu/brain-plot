@@ -25,7 +25,7 @@ Shared ergonomic options across every domain ``plot()`` call:
    with bp.mosaic([["erp", "tfr"], ["joint", "joint"]], subfigure_keys={"tfr", "joint"}) as m:
        bp.erp.plot({"Standard": arr_std, "Target": arr_tgt}, times=times, unit="uV", ax=m["erp"])
        bp.tfr.plot(tfr_arr, times=times, freqs=freqs, unit="dB", subfig=m["tfr"])
-       bp.erp.joint(evoked, times=[0.12, 0.30, 0.45], subfig=m["joint"])
+       bp.erp.butterfly_topomap(evoked, times=[0.12, 0.30, 0.45], subfig=m["joint"])
        m.label_panels()
        disp = m.to_display()
    disp.save("figure1.png", dpi=600)

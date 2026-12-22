@@ -1,12 +1,12 @@
 """Source-space & neuroimaging domain namespace (``brainplot.source`` / ``bp.source``).
 
 Supports in-process 2-D source time-courses/envelopes (no ``pyvista`` required)
-and volumetric neuroimaging slices (``kind="neuro_map"``)::
+and volumetric neuroimaging slices::
 
     import brainplot as bp
 
-    disp = bp.source.plot(stc, kind="envelope")
-    disp = bp.source.plot(volume_3d, kind="neuro_map", axis=2, threshold=0.2)
+    disp = bp.source.envelope(stc)
+    disp = bp.source.slice(volume_3d, axis=2, threshold=0.2)
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from ._display import Display
-from ._namespace import validate_kind
+from ._namespace import figure_getattr, validate_kind
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
@@ -24,9 +24,9 @@ from ._pipeline import (
     scoped_style,
 )
 
-__all__ = ["plot", "cortical", "wave"]
+__all__ = ["plot", "envelope_waveform"]
 
-_SOURCE_KINDS = ("envelope", "timecourse", "traces", "neuro_map", "slice", "ortho", "glass_brain", "3d", "cortical")
+_SOURCE_KINDS = ("envelope", "traces", "slice", "ortho", "glassbrain", "cortex")
 
 
 def plot(
@@ -45,9 +45,9 @@ def plot(
     ----------
     data : mne.SourceEstimate | nibabel.Nifti1Image | array-like
         - ``SourceEstimate`` or 1-D/2-D array for in-process 2-D rendering (no ``pyvista`` needed).
-        - ``SourceEstimate`` for ``kind='3d'`` / ``'cortical'`` (requires ``brainplot[source]``).
-        - 2-D/3-D array or NIfTI image for ``kind='neuro_map'`` / ``'slice'`` / ``'ortho'`` / ``'glass_brain'``.
-    kind : {'envelope', 'timecourse', 'traces', 'neuro_map', 'slice', 'ortho', 'glass_brain', '3d', 'cortical'}, default 'envelope'
+        - ``SourceEstimate`` for ``kind='cortex'`` (requires ``brainplot[source]``).
+        - 2-D/3-D array or NIfTI image for ``kind='slice'``, ``'ortho'`` or ``'glassbrain'``.
+    kind : {'envelope', 'traces', 'slice', 'ortho', 'glassbrain', 'cortex'}, default 'envelope'
         Plot type within the source/neuroimaging domain.
     ax, subfig, cax : matplotlib Axes / SubFigure, optional
         Optional target containers for composition inside ``bp.mosaic``.
@@ -62,7 +62,7 @@ def plot(
     Display
         :class:`brainplot.Display` handle wrapping the rendered figure.
     """
-    validate_kind(kind, _SOURCE_KINDS, "source")
+    kind = validate_kind(kind, _SOURCE_KINDS, "source", kwargs)
 
     if ax is not None:
         kwargs["ax"] = ax
@@ -78,7 +78,7 @@ def plot(
     style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}))
 
     with scoped_style(style_ov) as active:
-        if kind in ("ortho", "glass_brain"):
+        if kind in ("ortho", "glassbrain"):
             from ._render.modalities import plot_glass_brain_map, plot_ortho_map
 
             kwargs.pop("cax", None)
@@ -87,10 +87,10 @@ def plot(
                 kwargs["title"] = str(title_opt)
             renderer_fn = plot_ortho_map if kind == "ortho" else plot_glass_brain_map
             ax_out = renderer_fn(data, style=style, **kwargs)
-            disp = Display(root_figure(ax_out), ax_out, kind=kind)
+            disp = Display(root_figure(ax_out), ax_out, kind="ortho" if kind == "ortho" else "glass_brain")
             return apply_post_plot_options(disp, post_opts, active=active)
 
-        if kind in ("3d", "cortical"):
+        if kind == "cortex":
             from ._render.source_3d import plot_source_3d
 
             title_opt = post_opts.pop("title", None)
@@ -118,7 +118,7 @@ def plot(
             )
             return apply_post_plot_options(disp, post_opts, active=active)
 
-        if kind in ("neuro_map", "slice"):
+        if kind == "slice":
             from ._render._axes import style_colorbar
             from ._render.modalities import plot_neuro_map
 
@@ -143,13 +143,11 @@ def plot(
         return apply_post_plot_options(disp, post_opts, active=active)
 
 
-def cortical(data: Any, **kwargs: Any) -> Display:
-    """Convenience alias for ``bp.source.plot(data, kind='3d', ...)``."""
-    return plot(data, kind="3d", **kwargs)
-
-
-def wave(stc: Any, evoked: Any, **kwargs: Any) -> Display:
+def envelope_waveform(stc: Any, evoked: Any, **kwargs: Any) -> Display:
     """Plot source-space envelope (left) + sensor-space ERP waveform (right) via mosaic."""
     from ._render.presets import plot_source_wave
 
     return plot_source_wave(stc, evoked, **kwargs)
+
+
+__getattr__ = figure_getattr(__name__)

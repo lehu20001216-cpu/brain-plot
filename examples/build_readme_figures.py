@@ -149,7 +149,7 @@ def example_microstate():
     k = (t >= 0) & (t <= 0.6)
     centers = _fit_microstates_kmeans(np.concatenate(list(x[..., k]), axis=1), k=4, seed=42)
     first = [np.flatnonzero(np.abs(x.mean(0)[:, k].T @ centers.T).argmax(1) == i).mean() for i in range(4)]
-    return bp.microstate.states(
+    return bp.microstate.templates_butterfly_ribbon(
         {n: evoked(g, t) for n, g in zip(NAMES["N170"], x)},
         centers[np.argsort(first)],
         grid=[list(NAMES["N170"])],
@@ -193,7 +193,7 @@ def example_decoding():
             ),
             "b": panel_spec(
                 partial(
-                    bp.decoding.timecourse,
+                    bp.decoding.decoding,
                     t,
                     diag.mean(0),
                     sem=diag.std(0, ddof=1) / np.sqrt(len(diag)),
@@ -224,9 +224,9 @@ def example_decoding():
 def example_animation() -> Path:
     x, t = data("N170")
     both = {n: evoked(g, t) for n, g in zip(NAMES["N170"], x.mean(0))}
-    return bp.topo.animate(
+    return bp.erp.waveform_topomap(
         both,
-        OUT_DIR / "example-animation.gif",
+        gif=OUT_DIR / "example-animation.gif",
         picks=["PO8"],
         band=within_ci(x[:, :, CH.index("PO8")]) * 1e-6,
         times=np.arange(0, 0.401, 0.01),

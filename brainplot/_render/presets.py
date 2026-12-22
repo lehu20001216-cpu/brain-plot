@@ -57,7 +57,9 @@ def _normalize_erp_combo_data(
 ) -> tuple[list[str], list[str], dict[tuple[str, str], Any], Any, np.ndarray]:
     """Normalize ``{group: {cond: Evoked}}`` or ``{cond: Evoked}`` into canonical structures."""
     if not isinstance(data, Mapping) or not data:
-        raise ValueError("bp.erp.combo() expects a non-empty dict of {group: {cond: Evoked}} or {cond: Evoked}.")
+        raise ValueError(
+            "bp.erp.waveform_topomap() expects a non-empty dict of {group: {cond: Evoked}} or {cond: Evoked}."
+        )
     first_val = next(iter(data.values()))
     if isinstance(first_val, Mapping):
         groups = list(data.keys())
@@ -543,7 +545,7 @@ def plot_topo_table(
 
     tok = COMPOSE_CELL_MM["topo_table"]
     if not isinstance(data, Mapping) or not data:
-        raise ValueError("bp.topo.table() expects a non-empty {cond_key: Evoked} mapping.")
+        raise ValueError("bp.topo.topomap(components=...) expects a non-empty {cond_key: Evoked} mapping.")
     conds = list(data.keys())
     c_lab = {c: (cond_labels[c] if cond_labels and c in cond_labels else c) for c in conds}
     ref_ev = data[conds[0]]
@@ -715,9 +717,7 @@ def plot_erp_tfr(
         [["erp", "."], ["tfr", "cbar"]],
         {
             "erp": panel_spec(partial(_erp.plot, evoked, picks=picks, windows=windows, style=style), size),
-            "tfr": panel_spec(
-                partial(_tfr.plot, tfr, kind="power", picks=picks, reduce="mean", unit=unit, style=style), size
-            ),
+            "tfr": panel_spec(partial(_tfr.plot, tfr, picks=picks, reduce="mean", unit=unit, style=style), size),
         },
         style=style,
         kind="erp_tfr",
@@ -767,7 +767,7 @@ def plot_cluster_summary(
     def _raster(ax):
         disp = _stats.plot(
             arr,
-            kind="cluster",
+            kind="raster",
             times=ts,
             channels=ch,
             sig_mask=sig_mask,

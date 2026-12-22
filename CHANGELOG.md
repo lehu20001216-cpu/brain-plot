@@ -2,8 +2,12 @@
 
 ## Unreleased
 
+- Figures are named by what they show: one word is a single figure, a combined figure joins the names of its single
+  figures (`bp.erp.combo` is now `bp.erp.waveform_topomap`). Old names still work with a `FutureWarning` that gives the
+  new one, except `kind="psd_topomap"`, which raises. Table in `docs/manual/migration.rst`.
+- New entries `bp.erp.difference`, `bp.erp.gfp`, `bp.microstate.tanova` and `bp.behavior.quantiles`; every figure is also a function.
 - `bp.look` reads the colours, colour bar, frame, strokes and panel layout of a published figure and draws your data in them.
-- `bp.topo.animate` writes GIFs of scalp maps over time, above a butterfly plot, GFP curves or, with `picks`, the ERP.
+- `bp.erp.waveform_topomap(..., gif=...)` writes GIFs of scalp maps over time, above a butterfly plot, GFP curves or, with `picks`, the ERP.
 - Scalp maps next to waveforms are smaller: 40 % of the plot height instead of 55 %. Electrode markers are solid dots.
 - Topomap uncertainty requires at least two subjects per cell. HOPs shows subject-resampled mean maps; omit metric. Only marker_size adds electrode rings.
 - Use explicit cross for ERP origin axes. Stacked v4 legends sit above the first panel.

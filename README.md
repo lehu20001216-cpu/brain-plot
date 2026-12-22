@@ -1,8 +1,8 @@
 # brain-plot
 
-> **v5.0.0 Single-Track Python Core:** Converged onto a clean in-process Python API (`bp.plot`, `bp.erp.joint`, `bp.mosaic`, `bp.load`, `bp.inspect`, `bp.theme`, `bp.ppt_context`) with zero import-time side effects, native MNE formats (`.vhdr`/`.edf`/`.bdf`/`.stc`/`*-psd.h5`), zero-dependency BIDS-EEG ingestion, and a 4-command inspection CLI (`version`, `check-env`, `list-types`, `inspect`). `style="legacy"` keeps the older ERP look with axes crossing at zero.
+> **v5.0.0 Single-Track Python Core:** Converged onto a clean in-process Python API (`bp.plot`, `bp.erp.butterfly_topomap`, `bp.mosaic`, `bp.load`, `bp.inspect`, `bp.theme`, `bp.ppt_context`) with zero import-time side effects, native MNE formats (`.vhdr`/`.edf`/`.bdf`/`.stc`/`*-psd.h5`), zero-dependency BIDS-EEG ingestion, and a 4-command inspection CLI (`version`, `check-env`, `list-types`, `inspect`). `style="legacy"` keeps the older ERP look with axes crossing at zero.
 
-Paper-ready **ERP** (including joint butterfly + peak topomaps via `bp.erp.joint`), **EEG microstate**, **time-frequency**, **cluster-permutation result**, and **source** figures
+Paper-ready **ERP** (including joint butterfly + peak topomaps via `bp.erp.butterfly_topomap`), **EEG microstate**, **time-frequency**, **cluster-permutation result**, and **source** figures
 from BIDS-EEG, MNE, Cartool, FieldTrip, EEGLAB, BESA, and tidy/wide tables — in one clean `brainplot` Python library, inspection CLI, and optional Agent Skill.
 
 [中文说明](README.zh-CN.md) · [EEG plotting guide](docs/README.md) · [PDF manual](docs/brain-plot-eeg-guide.pdf)
@@ -13,7 +13,7 @@ from BIDS-EEG, MNE, Cartool, FieldTrip, EEGLAB, BESA, and tidy/wide tables — i
 
 ![Time-frequency power, decoding over time and temporal generalization](docs/images/example-decoding.png)
 
-| ERP and scalp maps over time (`bp.topo.animate`) |
+| ERP and scalp maps over time (`bp.erp.waveform_topomap(..., gif=...)`) |
 |---|
 | ![Animation](docs/images/example-animation.gif) |
 
@@ -58,7 +58,7 @@ disp.add_window(0.30, 0.46, label="P3").caption("Offline synthetic P3 ERP").save
 ```bash
 brainplot version                                   # print installed version
 brainplot check-env                                 # stdlib-only environment & font check
-brainplot list-types                                # list supported v5.0 plot domains & kinds
+brainplot list-types                                # list every figure by domain
 python examples/make_demo_data.py                   # 2 groups x 12 subjects, standard/target
 brainplot inspect examples/demo_data                # structured summary of groups/conditions/channels
 ```
@@ -70,7 +70,7 @@ brainplot inspect examples/demo_data                # structured summary of grou
 `brain-plot` separates two strictly layered tracks verified by CI (`scripts/check_skill_library_contract.py` and `scripts/sync_skill_docs.py --check`):
 
 1. **Headless Python Library (`brainplot/` + `brainplot` CLI)**: Pure plotting, universal ingestion (`bp.load`, `bp.inspect`), scoped styling (`bp.house_context`, `bp.ppt_context`, `bp.theme`), composable canvas (`bp.mosaic`, `ax=` / `cax=` / `subfig=`), last-mile compute (`brainplot.compute`), and hard-gate QA (`Display.qa`). Zero dependency on `SKILL.md`, chat loops, or agent state — safe for scripts, notebooks, and CI.
-2. **Agent Skill Shell (`SKILL.md` + `brain-plot/references/`)**: Interactive [Claude Code](https://claude.com/claude-code) workflow wrapper that inspects data via `brainplot inspect`, interviews the researcher in rounds, generates and runs clean v5.0 Python plotting calls (`bp.erp.joint`, `bp.mosaic`, etc.), and performs visual PNG QA.
+2. **Agent Skill Shell (`SKILL.md` + `brain-plot/references/`)**: Interactive [Claude Code](https://claude.com/claude-code) workflow wrapper that inspects data via `brainplot inspect`, interviews the researcher in rounds, generates and runs clean v5.0 Python plotting calls (`bp.erp.butterfly_topomap`, `bp.mosaic`, etc.), and performs visual PNG QA.
 
 > **Visualization + Last-Mile Derived Compute (Assembly-Only).** Upstream continuous EEG preprocessing and from-scratch clustering/TFR/PSD estimation belong in MNE, FieldTrip, EEGLAB, Cartool, or BESA. `brainplot.compute` provides only deterministic, idempotent last-mile steps (ERP baseline/difference/window amplitude, reference/polarity alignment, TFR baseline normalization, GFP & peaks, Cartool full-time-point microstate backfitting, and pre-plot summary stats).
 
@@ -122,10 +122,10 @@ disp = bp.plot(bundle)                              # returns in-process Display
 disp.add_window(0.30, 0.46, label="P3").save("figure.png", dpi=600, validate_qa=True)
 
 # Joint butterfly + peak topomaps (auto GFP peaks or explicit times in seconds)
-bp.erp.joint(evoked, times=[0.12, 0.30, 0.45]).save("erp_joint.png", dpi=600, validate_qa=True)
+bp.erp.butterfly_topomap(evoked, times=[0.12, 0.30, 0.45]).save("erp_joint.png", dpi=600, validate_qa=True)
 ```
 
-Explicit domain namespaces with `kind=` consolidation are also available: `bp.erp.plot` (plus `bp.erp.joint`, `bp.erp.waveform`, `bp.erp.image`, `bp.erp.topo_grid`), `bp.topo.plot`, `bp.tfr.plot`, `bp.microstate.plot`, `bp.decoding.plot`, `bp.stats.plot`, `bp.source.plot`, `bp.behavior.plot`, and multi-panel composition via `bp.mosaic(...)`.
+One word is a single figure (`bp.erp.waveform`, `bp.topo.topomap`); a combined figure is named by the single figures it holds, main panel first (`bp.erp.waveform_topomap`, `bp.tfr.waveform_tfr`). `brainplot list-types` prints them all, and names from earlier versions still work with a warning. Every figure is also a `kind=` of its domain: `bp.erp.plot`, `bp.topo.plot`, `bp.tfr.plot`, `bp.microstate.plot`, `bp.decoding.plot`, `bp.stats.plot`, `bp.source.plot`, `bp.behavior.plot`, and multi-panel composition via `bp.mosaic(...)`.
 
 ### 2. Copy the look of a published figure: `bp.look`
 
@@ -189,7 +189,7 @@ with bp.mosaic([["erp", "diff"], ["summary", "summary"]], figsize=(7.1, 4.2), su
     disp.save("mosaic_figure.png", dpi=600)
 ```
 
-For heatmaps and topomaps that include colorbars (e.g., `bp.tfr.plot(..., ax=ax, cax=cax)` or `bp.topo.plot(..., kind="row", subfig=sf)`), supplying `cax=` or `subfig=` keeps layout geometry under the caller's control without stealing neighboring axes.
+For heatmaps and topomaps that include colorbars (e.g., `bp.tfr.plot(..., ax=ax, cax=cax)` or `bp.topo.topomap(..., times=[...], subfig=sf)`), supplying `cax=` or `subfig=` keeps layout geometry under the caller's control without stealing neighboring axes.
 
 For paper figures, `compose_mosaic` measures the panels itself: sizes in mm, one shared legend, one colour bar per scale (`brain-plot/references/compose.md`):
 
@@ -223,13 +223,13 @@ disp.save("checked.png", dpi=600, validate_qa=True) # raises ValueError if fail_
 | Domain / Entry Point | Primary Calls | What you get |
 |---|---|---|
 | Universal ingest & auto-dispatch | `bp.inspect(path)`, `bp.load(path)`, `bp.plot(data)` | Native MNE (`.fif`, `.vhdr`, `.edf`, `.bdf`, `.stc`, `*-psd.h5`), zero-dependency BIDS-EEG, Cartool, FieldTrip, EEGLAB, BESA, and tidy/wide CSV/TSV/Excel ingestion with automatic plotting |
-| ERP & joint butterfly + topomaps | `bp.erp.plot(...)`, `bp.erp.joint(evoked)` | Grand-average / multi-condition waveforms (`dict[str, np.ndarray]` or MNE), single-trial ERP images, 2-D scalp topo grids, and joint butterfly + peak topomaps with callout lines |
+| ERP & joint butterfly + topomaps | `bp.erp.waveform(...)`, `bp.erp.erpimage(...)`, `bp.erp.waveform_topomap(...)`, `bp.erp.butterfly_topomap(evoked)` | Grand-average / multi-condition waveforms (`dict[str, np.ndarray]` or MNE), single-trial ERP images, 2-D scalp topo grids, and joint butterfly + peak topomaps with callout lines |
 | Scalp topographies | `bp.topo.plot(...)` | Single scalp maps, time-series topomap rows, PSD band maps, and uncertainty encodings |
-| Time-frequency & PSD | `bp.tfr.plot(...)`, `bp.tfr.power(...)`, `bp.tfr.itc(...)`, `bp.tfr.psd(...)` | Time-frequency power (dB), ITC, and PSD curves with automatic calibrated colorbars |
+| Time-frequency & PSD | `bp.tfr.tfr(...)`, `bp.tfr.psd(...)`, `bp.tfr.tfr_topomap(...)`, `bp.tfr.waveform_tfr(...)` | Time-frequency power (dB), ITC, and PSD curves with automatic calibrated colorbars |
 | Microstate analysis | `bp.microstate.plot(...)` | Template maps, butterfly or GFP segmentation ribbons, transition matrices, and approach comparisons |
 | MVPA decoding | `bp.decoding.plot(...)` | Decoding time-courses and 2-D temporal generalization matrices with chance reference |
-| Statistics & connectivity | `bp.stats.plot(...)`, `bp.stats.cluster(...)`, `bp.stats.find_windows(...)` | Cluster-permutation channel × time rasters, connectivity matrices/circles, scatter, and forest plots |
-| Source & neuroimaging | `bp.source.plot(..., kind="envelope" \| "neuro_map")` | In-process source envelopes/time-courses (`.stc` / `mne.SourceEstimate`) and volumetric NIfTI slices |
+| Statistics & connectivity | `bp.stats.raster(...)`, `bp.stats.connectivity(...)`, `bp.stats.connectogram(...)` | Cluster-permutation channel × time rasters, connectivity matrices/circles, scatter, and forest plots |
+| Source & neuroimaging | `bp.source.envelope(...)`, `bp.source.slice(...)` | In-process source envelopes/time-courses (`.stc` / `mne.SourceEstimate`) and volumetric NIfTI slices |
 | Behavior & distributions | `bp.behavior.plot(...)` | Raincloud, box, bar, correlation, and heatmap figures for behavioral or subject-level metrics |
 | Multi-panel composition | `bp.mosaic(layout, subfigure_keys=...)` | Composable multi-panel Matplotlib figures with automatic `SubFigure` style inheritance and `label_panels()` |
 
@@ -245,7 +245,7 @@ In a Claude Code session, run `/brain-plot path/to/your/epochs` or ask *"draw th
 
 1. **inspects** the data (`brainplot inspect`) and reads study notes;
 2. **asks in rounds** with recommended defaults (paper vs. slide canvas, key comparison, groups, components, windows);
-3. confirms the **v5.0 Python plotting script** (`bp.erp.joint`, `bp.mosaic`, etc.);
+3. confirms the **v5.0 Python plotting script** (`bp.erp.butterfly_topomap`, `bp.mosaic`, etc.);
 4. **renders** with `validate_qa=True`, opens the PNG, verifies the visual QA checklist, and delivers the files and caption facts.
 
 ---

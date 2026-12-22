@@ -1,14 +1,14 @@
 """ERP domain namespace (``brainplot.erp`` / ``bp.erp``).
 
-Provides grand-average waveforms, single-trial ERP images, 2-D scalp topographic
-waveform grids, and joint butterfly + peak topomap figures under a single clean API::
+Single figures: ``waveform``, ``difference``, ``butterfly``, ``gfp``, ``erpimage``. Combined figures are named by the
+single figures they hold: ``waveform_topomap``, ``butterfly_topomap``, ``erpimage_waveform``::
 
     import brainplot as bp
 
-    disp = bp.erp.plot(evoked, picks=["Cz", "Pz"])
-    disp = bp.erp.joint(evoked)
-    disp = bp.erp.image(epochs, picks=["Pz"])
-    disp = bp.erp.topo_grid(evoked)
+    disp = bp.erp.waveform(evoked, picks=["Cz", "Pz"])
+    disp = bp.erp.waveform(evoked, by="electrode")
+    disp = bp.erp.butterfly_topomap(evoked)
+    disp = bp.erp.erpimage_waveform(epochs, picks=["Pz"])
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from ._display import Display
-from ._namespace import validate_kind
+from ._namespace import FIGURES, figure_getattr, validate_kind
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
@@ -27,9 +27,14 @@ from ._pipeline import (
     scoped_style,
 )
 
-__all__ = ["plot", "waveform", "image", "topo_grid", "joint", "combo", "rt_image"]
+__all__ = ["plot", "waveform", "waveform_topomap", "butterfly_topomap", "joint"]
 
-_ERP_KINDS = ("waveform", "image", "topo_grid", "joint", "combo")
+_ERP_KINDS = FIGURES["erp"]
+
+
+def image_kind(kwargs: Mapping[str, Any]) -> str:
+    """The heatmap alone when it is asked to fill one Axes or to leave the average out, else heatmap + waveform."""
+    return "erpimage" if kwargs.get("ax") is not None or not kwargs.get("bottom_erp", True) else "erpimage_waveform"
 
 
 def plot(
@@ -46,23 +51,26 @@ def plot(
     compose: bool = False,
     **kwargs: Any,
 ) -> Display:
-    """Plot ERP waveforms, single-trial ERP images, scalp topo grids, or joint butterfly + topomaps.
+    """Plot any ERP figure; ``kind`` is the figure's name.
 
     Parameters
     ----------
     data : mne.Evoked | mne.BaseEpochs | Mapping | np.ndarray
         Preprocessed MNE object, condition mapping, or NumPy array.
-    kind : {'waveform', 'image', 'topo_grid', 'joint', 'combo'}, default 'waveform'
-        Plot type within the ERP domain:
-
-        - ``'waveform'``: grand-average / condition ERP waveforms.
-        - ``'image'``: single-trial ERP image (trials × time heatmap).
-        - ``'topo_grid'``: 2-D scalp topographic layout of multi-channel ERP waveforms.
-        - ``'joint'`` / ``'combo'``: butterfly + GFP trace with peak scalp topomaps and callout lines.
+    kind : str, default 'waveform'
+        - ``'waveform'``: grand-average / condition ERP waveforms; ``by='electrode'`` places one per scalp position.
+        - ``'difference'``: difference waves, ``{name: (n_subjects, n_times)}`` with ``times``.
+        - ``'butterfly'``: every channel as one trace.
+        - ``'gfp'``: global field power of one Evoked (state colours optional), or one curve per name for
+          ``{name: (n_subjects, n_times)}``.
+        - ``'erpimage'``: single trials × time heatmap.
+        - ``'erpimage_waveform'``: that heatmap above the average waveform.
+        - ``'waveform_topomap'``: waveforms beside their scalp maps.
+        - ``'butterfly_topomap'``: butterfly + GFP with scalp maps at the peaks (``'joint'`` works too).
     picks : str | sequence of str | None, optional
         Channel selection forwarded to MNE objects.
     times : array-like | None, optional
-        Time vector in seconds (for arrays) or topomap latencies in seconds (for ``kind='joint'``).
+        Time vector in seconds (for arrays) or topomap latencies in seconds (for ``kind='butterfly_topomap'``).
     unit : str | None, optional
         Voltage unit for array inputs (``'V'``, ``'mV'``, ``'uV'``).
     ax, subfig, cax : matplotlib Axes / SubFigure, optional
@@ -79,7 +87,21 @@ def plot(
     Display
         :class:`brainplot.Display` handle wrapping the rendered figure.
     """
-    validate_kind(kind, _ERP_KINDS, "erp")
+    is_combo_mapping = isinstance(data, Mapping) and (
+        "map_placement" in kwargs
+        or "window" in kwargs
+        or "windows" in kwargs
+        or (bool(data) and isinstance(next(iter(data.values())), Mapping))
+    )
+    old_means = {"image": image_kind({"ax": ax, **kwargs})}
+    if not is_combo_mapping:
+        old_means["combo"] = "butterfly_topomap"
+    kind = validate_kind(kind, _ERP_KINDS, "erp", kwargs, old_means=old_means)
+    by = kwargs.pop("by", None)
+    if by not in (None, "electrode") or (by and kind != "waveform"):
+        raise ValueError(f"by={by!r} is not available for kind={kind!r}; use kind='waveform' with by='electrode'.")
+    if kind == "erpimage_waveform" and ax is not None:
+        raise ValueError("erpimage_waveform holds two panels and cannot use one ax; use erpimage, or pass subfig=.")
 
     if picks is not None:
         kwargs["picks"] = picks
@@ -96,23 +118,45 @@ def plot(
     if style is not None:
         kwargs["style"] = style
 
-    if kind == "combo":
-        is_combo_mapping = isinstance(data, Mapping) and (
-            "map_placement" in kwargs
-            or "window" in kwargs
-            or "windows" in kwargs
-            or (bool(data) and isinstance(next(iter(data.values())), Mapping))
-        )
-        if is_combo_mapping:
-            post_opts = collect_post_plot_options(kwargs)
-            style_ov = extract_style_overrides(kwargs, keep=frozenset({"polarity", "cmap"}))
-            with scoped_style(style_ov) as active:
-                from ._render.presets import plot_erp_combo
+    if kind == "difference" or (kind == "gfp" and isinstance(data, Mapping)):
+        from . import stats
 
-                disp = plot_erp_combo(data, **kwargs)
-                return apply_post_plot_options(disp, post_opts, active=active)
+        kwargs.setdefault("ylabel", "Difference (µV)" if kind == "difference" else "GFP (µV)")
+        if kind == "gfp":
+            kwargs.setdefault("baseline", None)
+        return stats.plot(data, kind="timecourse", **kwargs)
 
-    if kind in ("joint", "combo"):
+    if kind == "gfp":
+        from . import microstate
+
+        return microstate.plot(data, kind="gfp", **kwargs)
+
+    if kind == "butterfly":
+        from ._render.microstate import plot_butterfly
+
+        kwargs.pop("compose", None)  # accepted so every panel is called alike
+        post_opts = collect_post_plot_options(kwargs)
+        with scoped_style(extract_style_overrides(kwargs)) as active:
+            prepare_axes_and_cax(kwargs, with_cax=False)
+            ax_bf = plot_butterfly(data, **kwargs)
+            disp = Display(root_figure(ax_bf), ax_bf, kind="microstate")
+            return apply_post_plot_options(disp, post_opts, active=active)
+
+    if kind == "erpimage_waveform" and isinstance(kwargs.get("sort_by"), str):  # a metadata column, e.g. "RT"
+        post_opts = collect_post_plot_options(kwargs)
+        with scoped_style(extract_style_overrides(kwargs)) as active:
+            return apply_post_plot_options(_rt_image(data, **kwargs), post_opts, active=active)
+
+    if kind == "waveform_topomap":
+        post_opts = collect_post_plot_options(kwargs)
+        style_ov = extract_style_overrides(kwargs, keep=frozenset({"polarity", "cmap"}))
+        with scoped_style(style_ov) as active:
+            from ._render.presets import plot_erp_combo
+
+            disp = plot_erp_combo(data, **kwargs)
+            return apply_post_plot_options(disp, post_opts, active=active)
+
+    if kind == "butterfly_topomap":
         post_opts = collect_post_plot_options(kwargs)
         joint_title = post_opts.pop("title", None)
         style_ov = extract_style_overrides(kwargs, keep=frozenset({"polarity", "cmap"}))
@@ -130,7 +174,7 @@ def plot(
     style_ov = extract_style_overrides(kwargs, keep=frozenset({"polarity", "cmap"}))
 
     with scoped_style(style_ov) as active:
-        if kind == "image":
+        if kind in ("erpimage", "erpimage_waveform"):
             import numpy as np
             from matplotlib.backends.backend_agg import FigureCanvasAgg
             from matplotlib.figure import Figure, SubFigure
@@ -140,7 +184,7 @@ def plot(
             from ._render._axes import apply_style, house_font, style_colorbar, time_axis
             from ._render.modalities import plot_erp_image
 
-            bottom_erp = bool(kwargs.pop("bottom_erp", True))
+            bottom_erp = bool(kwargs.pop("bottom_erp", True)) and kind == "erpimage_waveform"
             erp_split = str(kwargs.pop("erp_split", "all")).strip().lower()
             if erp_split not in ("all", "extremes"):
                 raise ValueError(f"erp_split must be 'all' or 'extremes'; got {erp_split!r}.")
@@ -360,7 +404,7 @@ def plot(
                 ax_erp.set_xlabel(str(erp_xlabel))
             return disp
 
-        if kind == "topo_grid":
+        if by == "electrode":
             from ._render.waveform import plot_erp_topo_grid
             from .compute import ensure_average_ref
 
@@ -522,17 +566,7 @@ def waveform(data: Any, **kwargs: Any) -> Display:
     return plot(data, kind="waveform", **kwargs)
 
 
-def image(data: Any, **kwargs: Any) -> Display:
-    """Convenience wrapper for ``bp.erp.plot(data, kind='image', ...)``."""
-    return plot(data, kind="image", **kwargs)
-
-
-def topo_grid(data: Any, **kwargs: Any) -> Display:
-    """Convenience wrapper for ``bp.erp.plot(data, kind='topo_grid', ...)``."""
-    return plot(data, kind="topo_grid", **kwargs)
-
-
-def joint(
+def butterfly_topomap(
     data: Any,
     *,
     times: Sequence[float] | float | str | None = None,
@@ -565,10 +599,10 @@ def joint(
     Display
         :class:`brainplot.Display` handle wrapping the joint ERP figure.
     """
-    return plot(data, kind="joint", times=times, picks=picks, n_peaks=n_peaks, show_gfp=show_gfp, **kwargs)
+    return plot(data, kind="butterfly_topomap", times=times, picks=picks, n_peaks=n_peaks, show_gfp=show_gfp, **kwargs)
 
 
-def combo(
+def waveform_topomap(
     data: Any,
     *,
     picks: Sequence[str] | str | None = None,
@@ -587,10 +621,11 @@ def combo(
     cmap: str | None = None,
     axes_style: str | None = None,
     figsize: tuple[float, float] | None = None,
+    gif: Any = None,
     style: Any = None,
     **kwargs: Any,
 ) -> Display:
-    """Plot an ERP waveform + scalp topomap combo figure (condition × group).
+    """Plot ERP waveforms beside their scalp maps (condition × group).
 
     Parameters
     ----------
@@ -615,7 +650,31 @@ def combo(
         Panel key arrangement for ``map_placement='inset'``.
     axes_style : {'cross', 'box'} | None, optional
         Axis geometry override (``'cross'`` for legacy cross-axes, ``'box'`` for L-axes).
+    gif : path | None, optional
+        Write an animation instead and return its path: the maps move through time above the waveform of ``picks``.
+        ``data`` is then one Evoked or ``{name: Evoked}``; without ``picks`` the lower panel is the butterfly plot of
+        the Evoked, or one GFP curve per name. Takes ``times``, ``average``, ``band``, ``vlim``, ``ms_per_frame``, ``dpi``.
     """
+    if gif is not None:
+        still = {
+            "window": window,
+            "component": component,
+            "overlay": overlay,
+            "cond_labels": cond_labels,
+            "group_labels": group_labels,
+            "grid": grid,
+            "linestyles": linestyles,
+            "xlim": xlim,
+            "polarity": polarity,
+            "axes_style": axes_style,
+            "figsize": figsize,
+        }
+        unused = [name for name, value in still.items() if value is not None]
+        if unused:
+            raise TypeError(f"gif= does not take {', '.join(unused)}.")
+        from ._render.topo_animate import animate
+
+        return animate(data, gif, picks=picks, windows=windows, colors=colors, cmap=cmap, style=style, **kwargs)
     from ._render.presets import plot_erp_combo
 
     return plot_erp_combo(
@@ -641,8 +700,13 @@ def combo(
     )
 
 
-def rt_image(epochs: Any, **kwargs: Any) -> Display:
-    """Plot RT-sorted single-trial ERP image + grand-average ROI waveform via mosaic."""
+joint = butterfly_topomap  # the name MNE users look for
+
+
+def _rt_image(epochs: Any, **kwargs: Any) -> Display:
     from ._render.presets import plot_erp_rt_image
 
     return plot_erp_rt_image(epochs, **kwargs)
+
+
+__getattr__ = figure_getattr(__name__)

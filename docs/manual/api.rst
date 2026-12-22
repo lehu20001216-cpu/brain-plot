@@ -58,8 +58,8 @@ Domain namespaces
 
 .. autofunction:: brainplot.erp.plot
 .. autofunction:: brainplot.erp.waveform
-.. autofunction:: brainplot.erp.joint
-.. autofunction:: brainplot.erp.image
+.. autofunction:: brainplot.erp.butterfly_topomap
+.. autofunction:: brainplot.erp.waveform_topomap
 
 ``bp.topo`` — Scalp topographies & uncertainty encodings
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -85,8 +85,6 @@ Domain namespaces
    :align: center
 
 .. autofunction:: brainplot.tfr.plot
-.. autofunction:: brainplot.tfr.power
-.. autofunction:: brainplot.tfr.itc
 .. autofunction:: brainplot.tfr.psd
 
 ``bp.microstate`` — GFP, butterfly, templates & state sequences
@@ -115,8 +113,6 @@ Domain namespaces
    :align: center
 
 .. autofunction:: brainplot.decoding.plot
-.. autofunction:: brainplot.decoding.timecourse
-.. autofunction:: brainplot.decoding.generalization
 
 ``bp.stats`` — Cluster rasters, connectivity & statistical summaries
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -130,7 +126,6 @@ Domain namespaces
    :align: center
 
 .. autofunction:: brainplot.stats.plot
-.. autofunction:: brainplot.stats.cluster
 
 ``bp.look`` — The look of a published figure
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -175,11 +170,11 @@ Plugin registry & PPT presentation mode
 
 Built-in composite plugins registered automatically at import time:
 
-* ``microstate_approach_gfp`` (**Slide 14**): 2 × 4 multi-approach microstate
+* ``templates_gfp`` (**Slide 14**): 2 × 4 multi-approach microstate
   comparison grid with circular framed scalp topomaps, spatial correlation
   warnings, back-fitted state-colored GFP curves, GEV annotations, and shared
   legend.
-* ``microstate_approach_share`` (**Slide 15**): 2 × 4 multi-approach microstate
+* ``templates_ribbon_share`` (**Slide 15**): 2 × 4 multi-approach microstate
   comparison grid with shared top legend, circular scalp topomaps,
   multi-subject sequence ribbon matrices, and stacked state-share trajectories.
 

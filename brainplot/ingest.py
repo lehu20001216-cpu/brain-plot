@@ -869,12 +869,12 @@ def _validate_builtin_plugin_payload(plugin: str, payload: dict[str, Any]) -> No
             missing.append("approaches")
             if payload.get("templates") is None:
                 missing.append("templates")
-            if plugin == "microstate_approach_gfp":
+            if plugin == "templates_gfp":
                 if payload.get("gfp") is None:
                     missing.append("gfp")
                 if payload.get("labels") is None:
                     missing.append("segmentation")
-            elif plugin == "microstate_approach_share":
+            elif plugin == "templates_ribbon_share":
                 if payload.get("subject_sequences") is None:
                     missing.append("subject_sequences")
                 if payload.get("share") is None:
@@ -882,7 +882,7 @@ def _validate_builtin_plugin_payload(plugin: str, payload: dict[str, Any]) -> No
         else:
             req_keys = (
                 ("templates", "gfp", "segmentation")
-                if plugin == "microstate_approach_gfp"
+                if plugin == "templates_gfp"
                 else ("templates", "subject_sequences", "share")
             )
             for key in req_keys:
@@ -911,8 +911,9 @@ def _dispatch_erp_bundle(
 ) -> Display:
     """Dispatch waveforms/epochs bundle to ``bp.erp.plot`` with info forwarding and safe legend capping."""
     call_kw = dict(kwargs)
-    if chosen in ("joint", "combo", "topo_grid"):
-        if chosen in ("joint", "combo") and "times" in call_kw and bundle.montage is not None:
+    by_electrode = chosen == "waveform" and call_kw.get("by") == "electrode"
+    if by_electrode or chosen in ("butterfly_topomap", "joint", "combo", "topo_grid"):
+        if chosen in ("butterfly_topomap", "joint", "combo") and "times" in call_kw and bundle.montage is not None:
             evoked = bundle.to_mne_evoked()
             disp = bp.erp.plot(evoked, kind=chosen, **call_kw)
             return _apply_ppt_sizing(disp, ppt)
@@ -966,7 +967,7 @@ def plot_loaded(
 
         if hasattr(plugins_mod, "get_plugin"):
             try:
-                plugins_mod.get_plugin(plugin)
+                plugin = plugins_mod.get_plugin(plugin).name  # an old name becomes the current one
             except KeyError as exc:
                 registered = (
                     [p.name for p in plugins_mod.list_plugins()] if hasattr(plugins_mod, "list_plugins") else []
@@ -978,7 +979,7 @@ def plot_loaded(
             raise IngestionValidationError(f"Plugin renderer is unavailable for plugin {plugin!r}.")
 
         payload = bundle.to_plugin_payload(plugin)
-        if plugin in ("microstate_approach_gfp", "microstate_approach_share"):
+        if plugin in ("templates_gfp", "templates_ribbon_share"):
             _validate_builtin_plugin_payload(plugin, payload)
 
         result = plugin_fn(plugin, payload, ppt=ppt, **kwargs)
@@ -998,7 +999,7 @@ def plot_loaded(
             )
         chosen = kind or "waveform"
         if chosen in ("gfp", "butterfly"):
-            disp = bp.microstate.plot(
+            disp = bp.erp.plot(
                 payload["data"],
                 kind=chosen,
                 times=payload["times"],
@@ -1023,24 +1024,24 @@ def plot_loaded(
     if art == "epochs":
         payload = bundle.to_erp_payload()
         chosen = kind or "waveform"
-        if chosen == "image":
+        if chosen in ("image", "erpimage", "erpimage_waveform"):
             # ERP image expects (n_trials, n_times); average across channels if 3-D
             ch_idx = kwargs.pop("channel_index", 0)
             mat = bundle.data[:, ch_idx, :]
-            disp = bp.erp.plot(mat, kind="image", times=payload["times"], unit=payload["unit"], **kwargs)
+            disp = bp.erp.plot(mat, kind=chosen, times=payload["times"], unit=payload["unit"], **kwargs)
             return _apply_ppt_sizing(disp, ppt)
         return _dispatch_erp_bundle(bp, bundle, payload, chosen, ppt, kwargs)
 
     if art == "tfr":
         ch = kwargs.pop("channel", None)
         payload = bundle.to_tfr_payload(channel=ch)
-        chosen = kind or ("psd" if payload["measure"] == "psd" else "power")
+        chosen = kind or ("psd" if payload["measure"] == "psd" else "tfr")
         if chosen == "psd":
             psd_vals = bundle.aux.get("psd_2d")
             y = psd_vals.mean(axis=0) if psd_vals is not None else payload["data_2d"].mean(axis=-1)
             disp = bp.tfr.plot(payload["freqs"], y, kind="psd", **kwargs)
             return _apply_ppt_sizing(disp, ppt)
-        if chosen in ("joint", "topo_grid"):
+        if chosen in ("tfr_topomap", "joint", "topo_grid") or kwargs.get("by") == "electrode":
             tfr_arr = np.asarray(payload["data"], dtype=np.float64)
             if tfr_arr.ndim == 4:
                 tfr_arr = tfr_arr.mean(axis=0)
@@ -1068,9 +1069,9 @@ def plot_loaded(
 
     if art == "stats":
         payload = bundle.to_stats_payload()
-        chosen = kind or "cluster"
+        chosen = kind or "raster"
         stat_kw = dict(kwargs)
-        if chosen == "cluster_topomap":
+        if chosen in ("topomap", "cluster_topomap"):
             for meta_key in ("info", "prob", "cluster_ids", "posclusters", "negclusters", "clusters", "conditions"):
                 if payload.get(meta_key) is not None and meta_key not in stat_kw:
                     stat_kw[meta_key] = payload[meta_key]
@@ -1093,7 +1094,7 @@ def plot_loaded(
             img = bundle.data
             if "affine" not in kwargs and bundle.aux.get("affine") is not None:
                 kwargs["affine"] = bundle.aux["affine"]
-        chosen = kind or ("ortho" if find_spec("nilearn") is not None else "neuro_map")
+        chosen = kind or ("ortho" if find_spec("nilearn") is not None else "slice")
         disp = bp.source.plot(img, kind=chosen, **kwargs)
         return _apply_ppt_sizing(disp, ppt)
 
@@ -1148,7 +1149,7 @@ def plot_loaded(
             disp = bp.topo.plot(
                 centers,
                 info=info,
-                kind="row",
+                by="time",
                 **topo_kw,
             )
             return _apply_ppt_sizing(disp, ppt)
@@ -1180,7 +1181,6 @@ def plot_loaded(
                 disp = bp.topo.plot(
                     np.zeros(len(bundle.ch_names), dtype=float),
                     info=info,
-                    kind="single",
                     **topo_kw,
                 )
                 if title:

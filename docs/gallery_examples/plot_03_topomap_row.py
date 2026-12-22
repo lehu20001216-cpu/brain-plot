@@ -2,7 +2,7 @@
 Show real topography evolution across time
 ==========================================
 
-Uses ``bp.topo.plot(..., kind="row")`` on the grand-average Left Fist Motor
+Uses ``bp.topo.topomap(..., times=...)`` on the grand-average Left Fist Motor
 Imagery evoked response from PhysioNet EEGBCI to display four time windows
 (100, 220, 360, and 500 ms) on one shared symmetric voltage scale.
 """
@@ -28,7 +28,6 @@ with bp.house_context():
     cax = axes[-1].inset_axes([1.06, 0.16, 0.05, 0.68])
     bp.topo.plot(
         d["grand_left"],
-        kind="row",
         times=[0.10, 0.22, 0.36, 0.50],
         average=0.04,
         axes=axes,

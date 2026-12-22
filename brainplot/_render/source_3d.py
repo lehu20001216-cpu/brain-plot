@@ -1,4 +1,4 @@
-"""Offscreen 3-D cortical surface renderer for ``bp.source.plot(..., kind='3d')``.
+"""Offscreen 3-D cortical surface renderer for ``bp.source.cortex``.
 
 Implements an offscreen PyVista cortical surface rendering pipeline with:
 - Lazy ``pyvista`` import (never imported at ``brainplot`` package import time)

@@ -76,8 +76,8 @@ def test_plot_loaded_64ch_evoked_save_passes_strict_qa(tmp_path: Path) -> None:
         disp.close()
 
 
-@pytest.mark.parametrize("kind", ["joint", "topo_grid"])
-def test_plot_loaded_evoked_spatial_views_forward_info(tmp_path: Path, kind: str) -> None:
+@pytest.mark.parametrize(("kind", "options"), [("butterfly_topomap", {}), ("waveform", {"by": "electrode"})])
+def test_plot_loaded_evoked_spatial_views_forward_info(tmp_path: Path, kind: str, options: dict) -> None:
     info = _make_small_info(8)
     rng = np.random.default_rng(11)
     t = np.linspace(-0.2, 0.6, 200)
@@ -88,7 +88,7 @@ def test_plot_loaded_evoked_spatial_views_forward_info(tmp_path: Path, kind: str
 
     bundle = bp.load(fif_path)
     out_png = tmp_path / f"evoked_{kind}.png"
-    disp = bp.plot(bundle, kind=kind)
+    disp = bp.plot(bundle, kind=kind, **options)
     try:
         saved = disp.save(out_png, dpi=150)
         assert saved == out_png and out_png.is_file()
@@ -97,9 +97,11 @@ def test_plot_loaded_evoked_spatial_views_forward_info(tmp_path: Path, kind: str
         disp.close()
 
 
-@pytest.mark.parametrize("kind", ["joint", "topo_grid"])
+@pytest.mark.parametrize(("kind", "options"), [("tfr_topomap", {}), ("tfr", {"by": "electrode"})])
 @pytest.mark.parametrize("ndim", [3, 4])
-def test_plot_loaded_tfr_spatial_views_receive_3d_data_and_info(tmp_path: Path, kind: str, ndim: int) -> None:
+def test_plot_loaded_tfr_spatial_views_receive_3d_data_and_info(
+    tmp_path: Path, kind: str, options: dict, ndim: int
+) -> None:
     info = _make_small_info(8)
     ch_names = list(info["ch_names"])
     pos = np.array([ch["loc"][:3] for ch in info["chs"]], dtype=np.float64)
@@ -124,7 +126,7 @@ def test_plot_loaded_tfr_spatial_views_receive_3d_data_and_info(tmp_path: Path, 
         aux={"measure": "power", "label": "dB"},
     )
     out_png = tmp_path / f"tfr_{ndim}d_{kind}.png"
-    disp = bp.plot(bundle, kind=kind)
+    disp = bp.plot(bundle, kind=kind, **options)
     try:
         saved = disp.save(out_png, dpi=150)
         assert saved == out_png and out_png.is_file()
@@ -150,7 +152,7 @@ def test_plot_loaded_mne_tfr_h5_preserves_montage_for_joint(tmp_path: Path, monk
     bundle = bp.load(tfr_path)
     assert bundle.montage is not None
     out_png = tmp_path / "tfr_h5_joint.png"
-    disp = bp.plot(bundle, kind="joint")
+    disp = bp.plot(bundle, kind="tfr_topomap")
     try:
         saved = disp.save(out_png, dpi=150)
         assert saved == out_png and out_png.is_file()

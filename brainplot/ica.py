@@ -3,9 +3,9 @@
 Provides publication-ready static ICA diagnostics matching MNE-Python and EEGLAB
 workflows in the ``brainplot`` house style:
 
-- ``bp.ica.components(ica)`` — multi-component scalp topomap grid with distinct
+- ``bp.ica.topomap(ica)`` — multi-component scalp topomap grid with distinct
   styling for ``ica.exclude`` components.
-- ``bp.ica.properties(ica, inst, picks=[0])`` — four-panel diagnostic property sheet
+- ``bp.ica.topomap_erpimage_psd_variance(ica, inst, picks=[0])`` (or ``bp.ica.properties``) — four-panel diagnostic property sheet
   (scalp topomap, single-trial epoch image + average trace, PSD curve, epoch variance)
   composed via ``bp.mosaic``.
 - ``bp.ica.plot(ica, inst=None, kind="auto")`` — unified entry point.
@@ -23,7 +23,7 @@ import numpy as np
 
 from ._display import Display
 from ._house import MM
-from ._namespace import validate_kind
+from ._namespace import FIGURES, figure_getattr, validate_kind
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
@@ -32,9 +32,9 @@ from ._pipeline import (
     scoped_style,
 )
 
-__all__ = ["plot", "components", "properties"]
+__all__ = ["plot", "topomap", "topomap_erpimage_psd_variance", "properties"]
 
-_ICA_KINDS = ("auto", "components", "properties")
+_ICA_KINDS = ("auto", *FIGURES["ica"])
 
 
 def _validate_ica_object(ica: Any) -> None:
@@ -98,10 +98,10 @@ def plot(
     ica : mne.preprocessing.ICA
         Fitted MNE ICA instance.
     inst : mne.Epochs | mne.io.Raw | None, optional
-        Signal instance required for ``kind='properties'`` (and triggers
-        ``kind='properties'`` automatically when ``kind='auto'``).
-    kind : {'auto', 'components', 'properties'}, default 'auto'
-        ``'auto'`` chooses ``'properties'`` when *inst* is supplied, else ``'components'``.
+        Signal the four-panel sheet is computed from.
+    kind : {'auto', 'topomap', 'topomap_erpimage_psd_variance'}, default 'auto'
+        ``'auto'`` draws the four-panel sheet when *inst* is supplied, else one scalp map per component.
+        ``'properties'`` is another name for the sheet.
     picks : int | sequence of int | None, optional
         Component index or indices to plot.
     ax, subfig, cax : matplotlib Axes / SubFigure, optional
@@ -109,22 +109,21 @@ def plot(
     style : str | Style | None, optional
         Optional style preset override.
     **kwargs
-        Forwarded to :func:`components` or :func:`properties`, plus post-plot options.
+        Forwarded to :func:`topomap` or :func:`topomap_erpimage_psd_variance`, plus post-plot options.
 
     Returns
     -------
     Display
         :class:`brainplot.Display` handle wrapping the rendered figure.
     """
-    validate_kind(kind, _ICA_KINDS, "ica")
+    kind = validate_kind(kind, _ICA_KINDS, "ica", kwargs)
     kwargs.pop("compose", None)  # accepted so every panel is called alike
-    resolved = ("properties" if inst is not None else "components") if kind == "auto" else kind
-    if resolved == "properties":
-        return properties(ica, inst=inst, picks=picks, subfig=subfig, style=style, **kwargs)
-    return components(ica, picks=picks, ax=ax, subfig=subfig, cax=cax, style=style, **kwargs)
+    if kind == "topomap_erpimage_psd_variance" or (kind == "auto" and inst is not None):
+        return topomap_erpimage_psd_variance(ica, inst=inst, picks=picks, subfig=subfig, style=style, **kwargs)
+    return topomap(ica, picks=picks, ax=ax, subfig=subfig, cax=cax, style=style, **kwargs)
 
 
-def components(
+def topomap(
     ica: Any,
     *,
     picks: int | Sequence[int] | None = None,
@@ -223,7 +222,7 @@ def components(
         if ax is not None:
             if n_sel != 1:
                 raise ValueError(
-                    f"Passing ax= to bp.ica.components() requires exactly 1 component pick; got {n_sel}. "
+                    f"Passing ax= to bp.ica.topomap() requires exactly 1 component pick; got {n_sel}. "
                     "Use subfig= for multi-component grids."
                 )
             im = _draw_one(ax, values[0], pick_indices[0])
@@ -327,7 +326,7 @@ def _extract_component_epochs(ica: Any, inst: Any, comp_idx: int) -> tuple[np.nd
     raise ValueError(f"Unsupported ICA source data shape {src_data.shape} from inst={type(inst).__name__!r}.")
 
 
-def properties(
+def topomap_erpimage_psd_variance(
     ica: Any,
     inst: Any = None,
     *,
@@ -344,7 +343,7 @@ def properties(
 
     Panels:
     1. Top-left: component scalp topography (``bp.topo.plot``)
-    2. Top-right: single-trial epoch image with bottom average trace (``bp.erp.image``)
+    2. Top-right: single-trial epoch image with bottom average trace (``bp.erp.erpimage``)
     3. Bottom-left: component power spectral density (``bp.tfr.psd``)
     4. Bottom-right: per-epoch component variance
 
@@ -436,7 +435,6 @@ def properties(
             comp_map,
             info=info,
             unit="a.u.",
-            kind="single",
             subfig=topo_sub,
             cmap=cmap,
             sensors=sensors,
@@ -451,12 +449,11 @@ def properties(
         )
 
         # Panel 2: Single-trial ERP image
-        img_disp = erp.image(
+        img_disp = erp.erpimage(
             comp_epochs,
             times=times_s,
             unit="a.u.",
             subfig=img_sub,
-            bottom_erp=False,
             colorbar=True,
             vlim=(-img_lim, img_lim),
             show_ci=False,
@@ -507,3 +504,9 @@ def properties(
             )
         disp = Display(fig, topo_disp.ax, kind="ica_properties")
         return apply_post_plot_options(disp, post_opts, active=active)
+
+
+properties = topomap_erpimage_psd_variance  # the name MNE users look for
+
+
+__getattr__ = figure_getattr(__name__)
