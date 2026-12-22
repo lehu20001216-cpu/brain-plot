@@ -100,3 +100,35 @@ def test_topomap_bar_is_level_with_the_head_circle(kind):
     head = next(b for a in axes if (b := measure_head_outline_bbox_px(a, None)))
     bar = next(a for a in axes if getattr(a, "_colorbar", None)).get_window_extent()
     assert abs((bar.y0 + bar.y1) - (head[1] + head[3])) / 2 < 0.02 * (head[3] - head[1])
+
+
+def test_waveform_parts_can_be_restyled():
+    from matplotlib.colors import to_hex
+
+    y = np.vstack([np.sin(T * 9), np.cos(T * 9)])
+    kw = dict(times=T, unit="uV", labels=["A", "B"], windows=[(0.1, 0.2), (0.3, 0.4)])
+    ax = bp.erp.waveform(
+        y,
+        band=np.full_like(y, 0.2),
+        band_alpha=0.4,
+        window_color=["#ff0000", "#0000ff"],
+        window_alpha=0.3,
+        legend=False,
+        roi_label="Pz",
+        roi_loc="lower left",
+        significance_mask=T > 0.3,
+        significance_color="#00aa00",
+        significance_lw=4,
+        significance_y=0.9,
+        **kw,
+    ).ax
+    assert ax.get_legend() is None
+    assert [c.get_alpha() for c in ax.collections] == [0.4, 0.4]
+    assert [(to_hex(p.get_facecolor()), p.get_alpha()) for p in ax.patches] == [("#ff0000", 0.3), ("#0000ff", 0.3)]
+    label = next(t for t in ax.texts if t.get_text() == "Pz")
+    assert (label.get_position(), label.get_va()) == ((0.02, 0.04), "bottom")
+    bar = next(ln for ln in ax.lines if getattr(ln, "_brainplot_sig_bar", False))
+    assert (bar.get_color(), bar.get_linewidth(), bar.get_ydata()[0]) == ("#00aa00", 4, 0.9)
+    for bad in (dict(band_alpha=2), dict(roi_loc="middle"), dict(window_color=["red"])):
+        with pytest.raises(ValueError, match=next(iter(bad))):
+            bp.erp.waveform(y, **kw, **bad)

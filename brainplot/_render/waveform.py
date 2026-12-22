@@ -4,6 +4,7 @@ from collections.abc import Mapping
 import warnings
 
 import numpy as np
+from matplotlib.colors import is_color_like
 
 from .._color import tint
 from .._inputs import require_voltage, scale_eeg, seconds
@@ -32,6 +33,15 @@ from ._axes import (
     set_tick_fonts,
     time_axis,
 )
+
+
+_ROI_SPOTS = {
+    "upper left": (0.02, 0.96, "left", "top"),
+    "upper right": (0.98, 0.96, "right", "top"),
+    "lower left": (0.02, 0.04, "left", "bottom"),
+    "lower right": (0.98, 0.04, "right", "bottom"),
+    "above": (1.0, 1.02, "right", "bottom"),
+}
 
 
 def _place_roi_label(ax, text, renderer):
@@ -370,7 +380,15 @@ def plot_erp_waveform(
     legend_loc=None,
     time_unit="ms",
     roi_label=True,
+    roi_loc=None,
+    legend=True,
+    band_alpha=None,
+    window_color=None,
+    window_alpha=None,
     significance_mask=None,
+    significance_color=None,
+    significance_lw=2.4,
+    significance_y=0.04,
     compose=False,
     ax=None,
     subfig=None,
@@ -435,6 +453,18 @@ def plot_erp_waveform(
         time vector, windows, or plotted coordinates.
     roi_label : bool or str, optional
         True shows the averaged channel names, a string shows that text, False hides it.
+    roi_loc : {"upper left", "upper right", "lower left", "lower right", "above"}, optional
+        Where the channel label goes; by default the first free place.
+    legend : bool, optional
+        False leaves the condition names out; ``legend_loc`` places the key.
+    band_alpha : float, optional
+        Opacity of the uncertainty band, 0 to 1.
+    window_color, window_alpha : color or list of colors, float, optional
+        Colour of the time windows, one for all or one per window, and their opacity (0.2 for a colour of your own).
+    significance_mask : array-like, optional
+        Boolean mask over time, or ``(start, stop)`` intervals; drawn as a bar, not computed here.
+    significance_color, significance_lw, significance_y : color, float, float, optional
+        Colour, thickness in points and height (0 is the bottom of the panel, 1 the top) of that bar.
     ax : matplotlib.axes.Axes, optional
         Draw on this axes without clearing it; otherwise create one.
     style : str or Style, optional
@@ -605,6 +635,15 @@ def plot_erp_waveform(
     if labels is not None and (len(labels) != len(y) or any(not isinstance(s, str) for s in labels)):
         raise ValueError("labels must contain one string per plotted series.")
     window_list = _windows(windows, ts)
+    for name, value in (("band_alpha", band_alpha), ("window_alpha", window_alpha), ("significance_y", significance_y)):
+        if value is not None and not 0 <= value <= 1:
+            raise ValueError(f"{name} must be between 0 and 1; got {value!r}.")
+    if roi_loc is not None and roi_loc not in _ROI_SPOTS:
+        raise ValueError(f"roi_loc must be one of {sorted(_ROI_SPOTS)}; got {roi_loc!r}.")
+    one_color = window_color is None or is_color_like(window_color)
+    window_colors = [window_color] * len(window_list) if one_color else list(window_color)
+    if len(window_colors) != len(window_list):
+        raise ValueError(f"window_color needs one color per window ({len(window_list)}); got {len(window_colors)}.")
 
     if subfig is not None:
         from matplotlib.figure import SubFigure
@@ -643,9 +682,9 @@ def plot_erp_waveform(
     else:
         negative_up = theme.polarity == "negative_up"
 
-    win_style = dict(color=theme.window_color, alpha=theme.window_alpha, lw=0, zorder=0)
-    for start, end, label in window_list:
-        ax.axvspan(start, end, **win_style)
+    for (start, end, label), own in zip(window_list, window_colors):
+        alpha = window_alpha if window_alpha is not None else (theme.window_alpha if own is None else 0.2)
+        ax.axvspan(start, end, color=theme.window_color if own is None else own, alpha=alpha, lw=0, zorder=0)
         if label:
             ax.text(
                 (start + end) / 2,
@@ -660,7 +699,7 @@ def plot_erp_waveform(
             )
     low_env, high_env, series = [], [], []
     lw_use = theme.linewidth
-    sem_alpha = theme.sem_alpha
+    sem_alpha = theme.sem_alpha if band_alpha is None else band_alpha
     use_two_factor = (
         bool(two_factor) if two_factor is not None else (linestyles is None and not theme.redundant and len(y) >= 4)
     )
@@ -711,10 +750,8 @@ def plot_erp_waveform(
     else:
         ylim = data_ylim(dict(enumerate(series)), height_pt, negative_up)
     lo, hi = ts[0], ts[-1]
-    if (not compose) and labels and len(labels) > 1:
-        use_top_strip = legend_loc == "top_strip" or (
-            legend_loc is None and (not is_legacy) and (len(labels) >= 4 or bool(window_list))
-        )
+    if legend and (not compose) and labels and len(labels) > 1:
+        use_top_strip = legend_loc == "top_strip" or (legend_loc is None and not is_legacy)
         if use_top_strip:
             ncol = min(len(labels), 3)
             legend = ax.legend(
@@ -818,8 +855,14 @@ def plot_erp_waveform(
         time_axis(ax, ts, time_unit, mode="tfr", legacy=True)
         ax.set_ylabel("Amplitude (µV)", fontproperties=house_font(theme.tick_size, legacy=True), labelpad=2)
     if significance_mask is not None:
-        draw_significance_mask_bar(ax, ts, significance_mask, color=theme.ink if not is_legacy else "#1E293B")
-    if roi_artist is not None:
+        bar_color = significance_color or ("#1E293B" if is_legacy else theme.ink)
+        draw_significance_mask_bar(
+            ax, ts, significance_mask, color=bar_color, lw=significance_lw, y_frac=significance_y
+        )
+    if roi_artist is not None and roi_loc is not None:
+        x, y, ha, va = _ROI_SPOTS[roi_loc]
+        roi_artist.set(x=x, y=y, ha=ha, va=va)
+    elif roi_artist is not None:
         _place_roi_label(ax, roi_artist, renderer)
     if group_label and compose and not is_legacy:
         panel_name(ax, group_label, size=theme.title_size, color=theme.ink)

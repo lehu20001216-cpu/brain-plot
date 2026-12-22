@@ -10,6 +10,8 @@
   bars 2 mm wide with their real limits on the ends. Power-spectrum bands are thin named rules instead of grey blocks.
 - Rows of scalp maps on one scale cover every value on show (98 % of the scalp before, which cut the strongest patches).
 - `bp.erp.erpimage(..., sigma=...)` no longer repeats the first and last trial into a coloured band at each edge.
+- `bp.erp.waveform` takes `band_alpha`, `window_color`, `window_alpha`, `legend=False`, `roi_loc` and
+  `significance_color`, `significance_lw`, `significance_y`.
 - `bp.look` reads the colours, colour bar, frame, strokes and panel layout of a published figure and draws your data in them.
 - `bp.erp.waveform_topomap(..., gif=...)` writes GIFs of scalp maps over time, above a butterfly plot, GFP curves or, with `picks`, the ERP.
 - Scalp maps next to waveforms are smaller: 40 % of the plot height instead of 55 %. Electrode markers are solid dots.
