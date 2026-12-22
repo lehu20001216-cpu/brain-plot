@@ -728,6 +728,7 @@ def plot_erp_waveform(
                 handlelength=1.6,
                 columnspacing=0.9,
                 labelspacing=0.25,
+                borderpad=0.4 if is_legacy else 0.0,
             )
         elif legend_loc is not None:
             legend = ax.legend(

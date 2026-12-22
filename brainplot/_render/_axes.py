@@ -8,6 +8,7 @@ import numpy as np
 from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import RendererAgg
 from matplotlib.font_manager import FontProperties, findfont
+from matplotlib.transforms import ScaledTranslation
 
 from .._house import (
     MM,
@@ -62,8 +63,27 @@ def house_font(size=None, *, legacy: bool = False):
     return FontProperties(family=house_families(legacy=legacy), size=size or resolve_active_style().font_size)
 
 
+def key_height_pt(ax) -> float:
+    """How far a key sitting above the panel reaches up from its top edge, in points; 0 without one."""
+    leg = ax.get_legend()
+    if leg is None:
+        return 0.0
+    box, top = leg.get_window_extent(measure_on(ax)), ax.get_window_extent().y1
+    return (box.y1 - top) * 72 / ax.figure.dpi if box.y0 >= top - 1 else 0.0
+
+
+def shift_key(ax, *, right=0.0, up=0.0) -> None:
+    """Move a key that sits above the panel by points, out of the way of a panel letter or name."""
+    if key_height_pt(ax):
+        leg = ax.get_legend()
+        move = ScaledTranslation(right / 72, up / 72, ax.get_figure(root=True).dpi_scale_trans)
+        box = leg.get_bbox_to_anchor().transformed(ax.transAxes.inverted())
+        leg.set_bbox_to_anchor((box.x0, box.y0), transform=ax.transAxes + move)
+
+
 def panel_name(ax, text, *, size, color, bold=True, legacy=False):
     """Name of a composed panel, on the baseline of its panel letter and just right of it."""
+    shift_key(ax, up=1.3 * size)
     return ax.annotate(
         str(text),
         (0.0, 1.0),
@@ -286,7 +306,9 @@ def _colorbar_ticks_and_labels(lo: float, hi: float) -> tuple[list[float], list[
     use_scientific = scale < 0.05 or scale >= 1e4
     if not use_scientific:
         if lo < 0.0 < hi and abs(lo + hi) < 1e-9:
-            if hi >= 100.0:
+            if 1.0 <= hi < 100.0 and abs(2 * hi - round(2 * hi)) < 1e-9:  # a readable limit is its own end tick
+                v = hi
+            elif hi >= 100.0:
                 v = float(int(hi // 10) * 10)
             elif hi >= 20.0:
                 v = float(int(hi // 5) * 5)
@@ -322,6 +344,62 @@ def _colorbar_ticks_and_labels(lo: float, hi: float) -> tuple[list[float], list[
             break
         labels = [_fmt_sig(t, sig) for t in ticks]
     return ticks, labels
+
+
+def zero_lines(ax, active, *, v=None, h=None) -> None:
+    """The house reference lines: dashed at the event ``v``, thin solid at the zero level ``h``."""
+    if v is not None:
+        ax.axvline(v, color=active.zero_v_color, lw=active.zero_v_lw, ls="--", zorder=1)
+    if h is not None:
+        ax.axhline(h, color=active.zero_h_color, lw=active.zero_h_lw, zorder=1)
+
+
+def legend_above(ax, active, **kwargs):
+    """One row of names above the panel, starting at its left edge, so the key never covers data."""
+    kw = dict(
+        loc="lower left",
+        bbox_to_anchor=(0.0, 1.02),
+        ncol=max(1, len(ax.get_legend_handles_labels()[0])),
+        frameon=False,
+        prop=house_font(active.legend_size, legacy=active.name == "legacy"),
+        handlelength=1.6,
+        columnspacing=0.9,
+        borderaxespad=0.0,
+        borderpad=0.0,
+    )
+    return ax.legend(**{**kw, **kwargs})
+
+
+def colorbar_extend(mappables, vlim) -> str:
+    """Which ends of a colour bar need a point (``extend=``): its maps show values beyond the limits there."""
+    lo, hi = float(vlim[0]), float(vlim[1])
+    low = high = False
+    for m in mappables:
+        a = m.get_array()
+        if a is None or np.ndim(a) == 3:
+            continue
+        a = np.ma.masked_invalid(np.ma.asarray(a, float)).compressed()
+        if a.size:  # a stray interpolated pixel is not worth a point
+            tol = 1e-3 * (hi - lo)
+            low |= bool(np.mean(a < lo - tol) > 1e-3)
+            high |= bool(np.mean(a > hi + tol) > 1e-3)
+    if low and high or (lo < 0 < hi and (low or high)):
+        return "both"
+    return "min" if low else "max" if high else "neither"
+
+
+def own_colorbar(ax, mappable, *, vlim, label=None, shrink=1.0):
+    """Colour bar beside a stand-alone panel, as wide as every other colour bar in the house."""
+    from .._house import MM
+    from .._tokens import LAYOUT_TOKENS
+
+    width_mm, height_mm = (v / MM for v in ax.figure.get_size_inches())
+    aspect = max(4.0, shrink * (height_mm - 10.0) / LAYOUT_TOKENS.cbar_width_mm)  # labels or nose take about 10 mm
+    slot = max(0.06, 1.6 * LAYOUT_TOKENS.cbar_width_mm / width_mm)  # a narrower slot would squeeze the bar
+    ends = colorbar_extend([mappable], vlim)
+    bar = ax.figure.colorbar(mappable, ax=ax, shrink=shrink, aspect=aspect, fraction=slot, pad=0.04, extend=ends)
+    style_colorbar(bar, vlim=vlim, label=label)
+    return bar
 
 
 def style_colorbar(bar, *, size=6, vlim=None, label=None):

@@ -10,7 +10,7 @@ import numpy as np
 
 from .._house import ERP_CMAP
 from .._tokens import MAGNITUDE_CMAP
-from ._axes import apply_style, house_font, new_ax, time_axis
+from ._axes import apply_style, house_font, legend_above, new_ax, time_axis, zero_lines
 
 __all__ = ["plot_timecourse", "plot_null", "plot_network", "plot_aperiodic", "fit_aperiodic"]
 
@@ -79,11 +79,14 @@ def plot_timecourse(
     if time_unit is not None:
         time_axis(ax, t, time_unit, mode="waveform", legacy=legacy, style=active)
         if t[0] < 0 < t[-1]:
-            ax.axvline(0, color=active.muted, lw=0.6, zorder=1)
+            zero_lines(ax, active, v=0)
     else:
         ax.set_xlim(t[0], t[-1])
     if baseline is not None:
-        ax.axhline(baseline, color=active.muted, lw=0.6, ls=(0, (4, 3)), zorder=1)
+        above = ax.dataLim.y0 >= baseline
+        zero_lines(ax, active, h=baseline)
+        if above:  # nothing below the reference (GFP): the axis starts on it
+            ax.set_ylim(bottom=baseline)
     drawn = [n for n in masks if np.asarray(masks[n], bool).any()]
     if drawn:  # room for one bar per series below the curves
         lo, hi = ax.get_ylim()
@@ -99,7 +102,7 @@ def plot_timecourse(
             )
     ax.set_ylabel(ylabel, fontproperties=house_font(active.font_size, legacy=legacy))
     if legend and len(series) > 1:
-        ax.legend(frameon=False, prop=house_font(active.legend_size, legacy=legacy), handlelength=1.4)
+        legend_above(ax, active)
     return ax
 
 

@@ -122,8 +122,6 @@ def plot(
         from . import stats
 
         kwargs.setdefault("ylabel", "Difference (µV)" if kind == "difference" else "GFP (µV)")
-        if kind == "gfp":
-            kwargs.setdefault("baseline", None)
         return stats.plot(data, kind="timecourse", **kwargs)
 
     if kind == "gfp":
@@ -244,7 +242,7 @@ def plot(
                         2,
                         2,
                         height_ratios=[1.5, 1.0],
-                        width_ratios=[1.0, 0.048],
+                        width_ratios=[1.0, 0.031],
                         hspace=0.14,
                         wspace=0.06,
                         **(
@@ -286,7 +284,7 @@ def plot(
                     gs = container.add_gridspec(
                         1,
                         2,
-                        width_ratios=[1.0, 0.048],
+                        width_ratios=[1.0, 0.031],
                         wspace=0.05,
                         **({"left": 0.14, "right": 0.87, "top": 0.90, "bottom": 0.16} if own_fig else {}),
                     )

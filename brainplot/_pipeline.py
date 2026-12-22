@@ -155,7 +155,10 @@ def apply_post_plot_options(
 
     target_ax = disp.ax
     if "title" in opts:
-        target_ax.set_title(str(opts["title"]))
+        from ._render._axes import key_height_pt
+
+        key = key_height_pt(target_ax)
+        target_ax.set_title(str(opts["title"]), pad=key + 4 if key else None)
     if "xlabel" in opts:
         target_ax.set_xlabel(str(opts["xlabel"]))
     if "ylabel" in opts:

@@ -889,7 +889,7 @@ def compose_mosaic(
     from matplotlib.figure import Figure
     from matplotlib.lines import Line2D
 
-    from ._render._axes import house_font, panel_name, style_colorbar
+    from ._render._axes import colorbar_extend, house_font, panel_name, shift_key, style_colorbar
     from .mosaic import _extract_spans, _index_to_panel_label, _parse_layout
 
     active = resolve_style(style)
@@ -1312,8 +1312,16 @@ def compose_mosaic(
         cax = fig.add_axes([sc(cx0) / fig_w_mm, sc(cy0) / fig_h_mm, sc(bar_w_mm) / fig_w_mm, sc(bar_h_mm) / fig_h_mm])
         sm = ScalarMappable(norm=cg.norm, cmap=cg.cmap)
         sm.set_array([])
-        cb = fig.colorbar(sm, cax=cax)
         vlim = (float(cg.norm.vmin), float(cg.norm.vmax))
+        maps = [
+            m
+            for pk in panel_keys_in_order
+            if any(isinstance(g, ColorGuide) and g.dedup_key == cg.dedup_key for g in measured[pk].guides)
+            for ax in (placed_axes[pk] if isinstance(placed_axes[pk], list) else [placed_axes[pk]])
+            for m in (*ax.images, *ax.collections)
+            if m.get_array() is not None and tuple(m.get_clim()) == vlim
+        ]
+        cb = fig.colorbar(sm, cax=cax, extend="neither" if is_legacy else colorbar_extend(maps, vlim))
         style_colorbar(cb, size=active.tick_size, vlim=vlim, label=None)
         use_hdr = cg.unit if meta["title"] is None else meta["title"]
         if use_hdr:
@@ -1339,6 +1347,7 @@ def compose_mosaic(
         for idx, pk in enumerate(labeled_keys):
             lbl = specs[pk].panel_label or _index_to_panel_label(idx, upper=False)
             ax_lead = lead_axes[pk]
+            shift_key(ax_lead, right=0.8 * active.panel_label_size)
             # Fixed offset from the data box, so letters in one row or column line up whatever the panel size.
             ax_lead.annotate(
                 lbl,

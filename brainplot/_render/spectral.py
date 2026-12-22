@@ -7,7 +7,16 @@ from .._inputs import seconds, uniform_centers
 from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO_LEGACY
 from .._style import resolve_style
 from .._tokens import MAGNITUDE_CMAP, MULTI_CONDITION_DASHES
-from ._axes import apply_style, check_time_unit, house_font, new_ax, style_colorbar, time_axis
+from ._axes import (
+    apply_style,
+    check_time_unit,
+    house_font,
+    legend_above,
+    new_ax,
+    own_colorbar,
+    style_colorbar,
+    time_axis,
+)
 
 
 def draw_tfr_mesh(ax, times, freqs, values, **kwargs):
@@ -1319,12 +1328,14 @@ def plot_psd(
     log_span = max(float(np.log10(max(x_hi_disp, 1e-12))) - log_lo, 1e-9) if xscale == "log" else 1.0
     lin_span = max(float(x_hi_disp - x_lo_disp), 1e-9)
 
+    # Two greys only where neighbours touch and would otherwise merge into one block.
+    touching = any(b[1] <= a[2] for a, b in zip(band_items, band_items[1:]))
     for b_idx, (b_name, b_lo, b_hi) in enumerate(band_items):
         x0 = max(b_lo, x_lo_disp)
         x1 = min(b_hi, x_hi_disp)
         if x1 <= x0:
             continue
-        shade = "#E2E8F0" if b_idx % 2 == 0 else "#CBD5E1"
+        shade = "#E2E8F0" if touching and b_idx % 2 == 0 else "#CBD5E1"
         ax.axvspan(x0, x1, color=shade, alpha=0.22, lw=0, zorder=0)
         x_mid = float(np.sqrt(x0 * x1)) if xscale == "log" else 0.5 * (x0 + x1)
         u_mid = (
@@ -1422,7 +1433,7 @@ def plot_psd(
     ax.set_xlabel("Frequency (Hz)", fontproperties=house_font(legacy=is_legacy), labelpad=2)
     ax.set_ylabel(f"PSD ({y_unit})", fontproperties=house_font(legacy=is_legacy), labelpad=2)
     if labels is not None:
-        ax.legend(frameon=False, prop=house_font(active.legend_size, legacy=is_legacy), loc="upper right")
+        legend_above(ax, active)
     return ax
 
 
@@ -1678,8 +1689,7 @@ def plot_psd_topomap(
 
         ax.figure.set_size_inches(54.0 * MM, 40.0 * MM, forward=True)
         ax.figure.set_layout_engine("constrained")
-        bar = ax.figure.colorbar(ax.images[-1], ax=ax, shrink=0.72, fraction=0.06, pad=0.04)
-        style_colorbar(bar, vlim=vlim, label=cbar_lbl)
+        own_colorbar(ax, ax.images[-1], vlim=vlim, label=cbar_lbl, shrink=0.72)
     if band_label:
         ax.set_title(
             str(band_label),

@@ -15,7 +15,7 @@ from .._house import (
     MICROSTATE_TRACE,
     resolve_butterfly_colors,
 )
-from ._axes import apply_style, check_time_unit, house_font, new_ax, time_axis
+from ._axes import apply_style, check_time_unit, house_font, new_ax, time_axis, zero_lines
 from .waveform import _array_channels, _pick_instance
 from .._slide_helpers import STATE_COLOURS as STATE_COLOURS
 
@@ -220,6 +220,8 @@ def plot_butterfly(
             ax.set_ylim(lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo))
     time_axis(ax, t, time_unit, mode="microstate", legacy=is_legacy, style=active)
     if not is_legacy:
+        if t[0] < 0 < t[-1]:
+            zero_lines(ax, active, v=0)
         ax.tick_params(axis="both", which="major", pad=3.0)
     ax.set_ylabel(
         "Amplitude (µV)",
@@ -392,6 +394,8 @@ def plot_gfp(
             ax.set_ylim(0, gmax)
     time_axis(ax, t, time_unit, mode="microstate", legacy=is_legacy, style=active)
     if not is_legacy:
+        if t[0] < 0 < t[-1]:
+            zero_lines(ax, active, v=0)
         ax.tick_params(axis="both", which="major", pad=3.0)
     ax.set_ylabel(
         "GFP (µV)",

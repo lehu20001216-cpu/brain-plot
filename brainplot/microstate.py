@@ -209,7 +209,12 @@ def plot(
                 )
                 kwargs["labels"] = labels_arr
 
+            own_fig = kwargs.get("ax") is None and not compose
             ax_gfp = plot_gfp(plot_data, compose=compose, **kwargs)
+            if own_fig and active.name != "legacy" and ax_gfp.get_legend_handles_labels()[0]:
+                from ._render._axes import legend_above
+
+                legend_above(ax_gfp, active, handlelength=0.9, handleheight=0.9, handletextpad=0.4, columnspacing=1.2)
             if bf_res is not None:
                 ax_gfp._brainplot_backfit = bf_res
             rfig = root_figure(ax_gfp)

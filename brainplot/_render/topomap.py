@@ -8,7 +8,7 @@ import numpy as np
 
 from brainplot._house import ERP_CMAP, MM, TOPO, common_sphere
 from brainplot._inputs import require_voltage, scale_eeg, seconds
-from brainplot._render._axes import apply_style, house_font, new_ax, style_colorbar
+from brainplot._render._axes import apply_style, colorbar_extend, house_font, new_ax, own_colorbar, style_colorbar
 
 
 def _root_figure(obj):
@@ -526,8 +526,7 @@ def plot_topomap(
             forward=True,
         )
         ax.figure.set_layout_engine("constrained")
-        cb = ax.figure.colorbar(im, ax=ax, shrink=0.72, fraction=0.06, pad=0.04)
-        style_colorbar(cb, vlim=house["vlim"], label=cbar_unit)
+        own_colorbar(ax, im, vlim=house["vlim"], label=cbar_unit, shrink=0.72)
     elif own_fig and spec.name == "legacy":
         from .._house import MM
         from .._tokens import LAYOUT_TOKENS
@@ -792,6 +791,7 @@ def plot_topomap_row(
             group_title, color=active_style.ink, fontproperties=house_font(active_style.title_size), fontweight="bold"
         )
     if active_cax is not None:
-        bar = fig.colorbar(im, cax=active_cax)
+        ends = "neither" if is_legacy else colorbar_extend([i for ax in row for i in ax.images], house["vlim"])
+        bar = fig.colorbar(im, cax=active_cax, extend=ends)
         style_colorbar(bar, vlim=house["vlim"], label=unit_lbl)
     return fig

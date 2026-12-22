@@ -724,7 +724,7 @@ class Mosaic:
         """
         from matplotlib import colors as mcolors
 
-        from ._render._axes import house_font, style_colorbar
+        from ._render._axes import colorbar_extend, house_font, style_colorbar
 
         active = resolve_style(style if style is not None else self._style)
         is_legacy = active.name == "legacy"
@@ -891,7 +891,9 @@ class Mosaic:
                             if self.fig.get_layout_engine() is not None:
                                 self.fig.set_layout_engine("none")
                             target_cax.set_position([new_x0, new_y0, new_w, new_h])
-                        cb = self.fig.colorbar(topo_axes[-1].images[0], cax=target_cax)
+                        maps = [i for a in topo_axes for i in a.images]
+                        ends = "neither" if is_legacy else colorbar_extend(maps, (vmin, vmax))
+                        cb = self.fig.colorbar(topo_axes[-1].images[0], cax=target_cax, extend=ends)
                         style_colorbar(cb, size=active.tick_size, vlim=(vmin, vmax), label=None)
                         use_hdr = unit if cbar_title is None else cbar_title
                         if use_hdr:

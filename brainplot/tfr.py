@@ -190,7 +190,7 @@ def plot(
             return apply_post_plot_options(disp, post_opts, active=active)
 
         from ._house import MM
-        from ._render._axes import style_colorbar
+        from ._render._axes import own_colorbar, style_colorbar
         from ._render.spectral import _tfr_colorbar_label, plot_tfr
 
         significance_mask = kwargs.pop("significance_mask", None)
@@ -224,8 +224,7 @@ def plot(
             w_in, h_in = ax_tfr.figure.get_size_inches()
             ax_tfr.figure.set_size_inches(max(w_in, 82.0 * MM), max(h_in, 54.0 * MM), forward=True)
             ax_tfr.figure.set_layout_engine("constrained")
-            cb = ax_tfr.figure.colorbar(ax_tfr.collections[0], ax=ax_tfr, fraction=0.055, pad=0.04)
-            style_colorbar(cb, vlim=ax_tfr.collections[0].get_clim(), label=label)
+            own_colorbar(ax_tfr, ax_tfr.collections[0], vlim=ax_tfr.collections[0].get_clim(), label=label)
 
         rfig = root_figure(ax_tfr)
         if prov_steps:
