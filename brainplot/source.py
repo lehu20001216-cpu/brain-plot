@@ -73,6 +73,7 @@ def plot(
     if style is not None:
         kwargs["style"] = style
 
+    kwargs.pop("compose", None)  # accepted so every panel is called alike
     post_opts = collect_post_plot_options(kwargs)
     style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}))
 

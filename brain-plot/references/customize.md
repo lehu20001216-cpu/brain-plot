@@ -54,5 +54,5 @@ Always confirm which mode the user wants in Round 1 (default: **House-Style Mode
 ## House-Style Mode Protocol
 
 1. **Extract structure only**: Panel count, grid layout, comparison pairing (`overlay: "groups"` vs `"conditions"`), inset vs side topomaps, and shared colorbar/legend placement.
-2. **Apply house standards**: Use `brain-paper` defaults (180 mm double-column / 88 mm single-column, `positive_up` ERP polarity, Lancet/Okabe-Ito palette, left/bottom box axes).
+2. **Apply house standards**: Use `brain-paper` defaults (180 mm double-column / 88 mm single-column, `positive_up` ERP polarity, house palette, left/bottom box axes).
 3. **Run full QA**: Resolve both Tier-1 `FAIL` and actionable Tier-2 `WARN` findings.

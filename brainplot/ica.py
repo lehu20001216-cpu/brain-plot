@@ -117,6 +117,7 @@ def plot(
         :class:`brainplot.Display` handle wrapping the rendered figure.
     """
     validate_kind(kind, _ICA_KINDS, "ica")
+    kwargs.pop("compose", None)  # accepted so every panel is called alike
     resolved = ("properties" if inst is not None else "components") if kind == "auto" else kind
     if resolved == "properties":
         return properties(ica, inst=inst, picks=picks, subfig=subfig, style=style, **kwargs)

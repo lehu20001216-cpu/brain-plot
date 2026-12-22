@@ -32,6 +32,7 @@ def plot_timecourse(
     colors: Sequence[str] | None = None,
     ylabel: str = "Value",
     time_unit: str | None = "ms",
+    legend: bool = True,
     ax: Any = None,
     style: Any = None,
 ) -> Any:
@@ -40,7 +41,7 @@ def plot_timecourse(
     ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``band`` = ``"ci95"`` or ``"sem"`` across
     subjects) or to an ``(n_times,)`` curve without band. ``sig_mask`` is one mask, or ``{name: mask}``; each series
     gets its own bar under the curves. ``time_unit=None`` draws ``times`` as given, for other ordered settings such as
-    percentiles or blocks; name that axis with ``xlabel=``.
+    percentiles or blocks; name that axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel.
     """
     from .waveform import draw_significance_mask_bar
 
@@ -97,7 +98,7 @@ def plot_timecourse(
                 y_frac=0.025 + 0.045 * i,
             )
     ax.set_ylabel(ylabel, fontproperties=house_font(active.font_size, legacy=legacy))
-    if len(series) > 1:
+    if legend and len(series) > 1:
         ax.legend(frameon=False, prop=house_font(active.legend_size, legacy=legacy), handlelength=1.4)
     return ax
 

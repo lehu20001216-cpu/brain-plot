@@ -112,6 +112,7 @@ def plot(
 
         return stats.plot(data, kind="cluster", **kwargs)
 
+    quantity = kwargs.pop("quantity", None)  # keeps this colour scale apart from others with the same unit
     kwargs.pop("compose", None)  # with ax= no colorbar is drawn anyway; accepted so every panel is called alike
     post_opts = collect_post_plot_options(kwargs)
     style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}))
@@ -234,7 +235,8 @@ def plot(
         from ._compose import mappable_guides
 
         unit_lbl = "ITC" if kwargs.get("measure") == "itc" else str(kwargs.get("unit") or "Power")
-        disp = Display(rfig, ax_tfr, kind="tfr", guides=mappable_guides(ax_tfr.collections, unit_lbl))
+        guides = mappable_guides(ax_tfr.collections, unit_lbl, quantity)
+        disp = Display(rfig, ax_tfr, kind="tfr", guides=guides)
         return apply_post_plot_options(disp, post_opts, active=active)
 
 

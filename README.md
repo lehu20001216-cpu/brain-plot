@@ -191,6 +191,21 @@ with bp.mosaic([["erp", "diff"], ["summary", "summary"]], figsize=(7.1, 4.2), su
 
 For heatmaps and topomaps that include colorbars (e.g., `bp.tfr.plot(..., ax=ax, cax=cax)` or `bp.topo.plot(..., kind="row", subfig=sf)`), supplying `cax=` or `subfig=` keeps layout geometry under the caller's control without stealing neighboring axes.
 
+For paper figures, `compose_mosaic` measures the panels itself: sizes in mm, one shared legend, one colour bar per scale (`brain-plot/references/compose.md`):
+
+```python
+from functools import partial
+from brainplot.mosaic import compose_mosaic, panel_spec, topo_maps_panel_spec
+
+fig = compose_mosaic(
+    [["wave", "maps", "cbar"]],
+    {
+        "wave": panel_spec(partial(bp.erp.plot, conditions, picks=["Pz"]), (62, 40), title="Pz"),
+        "maps": topo_maps_panel_spec([map_a, map_b], info, labels=["Standard", "Target"]),
+    },
+)
+```
+
 ### 4. Two-tier QA gate (`house` vs. `fidelity`) & `Display.save(..., validate_qa=True)`
 
 - **Tier 1 (Hard structural & truthfulness checks)**: text/axis overlap, clipping, non-finite values, WCAG contrast (< 3.0), data-integrity checks — **always `FAIL`** in both `house` and `fidelity` modes.

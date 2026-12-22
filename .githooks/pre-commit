@@ -60,7 +60,13 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_tiered_qa_and_display.py",
         "tests/test_legacy_pixel_parity.py",
     ),
+    "brainplot/_compose.py": (
+        "tests/test_compose_panels.py",
+        "tests/test_wave5_plotting_parity.py",
+        "tests/test_look.py",
+    ),
     "brainplot/mosaic.py": (
+        "tests/test_compose_panels.py",
         "tests/test_canvas_blocks_and_mosaic.py",
         "tests/test_systematic_breakpoints.py",
         "tests/test_render_perf_mosaic_qa_topo_grid.py",
