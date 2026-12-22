@@ -221,6 +221,7 @@ def validate_kind(
 def figure_getattr(module_name: str) -> Callable[[str], Any]:
     """Module ``__getattr__`` that offers every figure of the domain as a function, old names included."""
     domain = module_name.rsplit(".", 1)[-1]
+    sys.modules[module_name].__dir__ = lambda: sorted({*vars(sys.modules[module_name]), *FIGURES[domain]})
 
     def __getattr__(name: str) -> Any:
         module = sys.modules[module_name]
@@ -240,6 +241,11 @@ def figure_getattr(module_name: str) -> Callable[[str], Any]:
             raise AttributeError(f"module {module_name!r} has no attribute {name!r}")
         draw.__name__ = draw.__qualname__ = name
         draw.__doc__ = f"Same as ``bp.{domain}.plot(..., kind={name!r})``."
+        if name in FIGURES[domain]:
+            from ._signature import describe, is_described
+
+            if is_described(name):
+                describe(draw, name)
         return draw
 
     return __getattr__

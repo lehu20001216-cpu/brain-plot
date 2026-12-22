@@ -110,11 +110,12 @@ def plot_erp_combo(
     axes_style: str | None = None,
     figsize: tuple[float, float] | None = None,
     style: Any = None,
-    **kwargs: Any,
 ) -> Display:
     """Declarative ERP + topomap combo figure composed via ``compose_mosaic`` (v2 R1–R4)."""
-    if kwargs:
-        raise TypeError(f"waveform_topomap does not take {', '.join(sorted(kwargs))}.")
+    if figsize is not None:
+        raise ValueError(
+            "figsize= has no effect on waveform_topomap: its panels set the size. Use max width in a mosaic."
+        )
     from matplotlib.colors import Normalize
 
     from .. import erp as _erp
@@ -186,11 +187,14 @@ def plot_erp_combo(
     if map_placement is None:  # a block as high as the waveform goes beside it, a wide one below
         map_placement = "side" if len(lines) in (1, 2, 4) else "below"
     if map_placement != "inset":
+        lost = [n for n, v in (("axes_style", axes_style), ("grid", grid)) if v is not None]
+        if lost:
+            raise ValueError(f"{', '.join(lost)} has no effect here; it belongs to map_placement='inset'.")
         below = map_placement == "below"
         tok = COMPOSE_CELL_MM["erp_combo_side"]
         wave_w, wave_h = tok["wave"]
         d_topo, col_gap = float(tok["topo_head"]), float(tok["topo_col_gap"])
-        nrow_t = full_rows(len(lines))
+        nrow_t = 2 if len(lines) == 2 and not below else full_rows(len(lines))  # two maps are as high as the waveform
         ncol_t = len(lines) // nrow_t
         if below:  # maps and waveform share both edges; the waveform widens before the heads shrink
             wave_w = max(wave_w, ncol_t * d_topo + (ncol_t - 1) * col_gap)
@@ -225,7 +229,8 @@ def plot_erp_combo(
                         sd,
                         picks=roi_names,
                         windows=win_arg,
-                        two_factor=use_two_factor if linestyles is None else None,
+                        two_factor=use_two_factor if linestyles is None and colors is None else None,
+                        colors=colors,
                         linestyles=linestyles,
                         polarity=use_polarity,
                         group_label=lbl,
@@ -253,13 +258,16 @@ def plot_erp_combo(
                 row_gap_mm=float(tok["topo_row_gap"]),
                 group_header=win_hdr,
                 flush=below,
+                middle=len(lines) == 1,
                 style=style,
             )
 
         return compose_mosaic(
             layout,
             panel_specs,
-            legend_ncol=ncol_t,  # the key reads like the maps: same rows, same order, no short row
+            legend_ncol=max(
+                ncol_t, min(len(lines), 2)
+            ),  # the key reads like the maps: same rows, same order, no short row
             style=style,
             kind="erp_combo",
         )
@@ -301,6 +309,7 @@ def plot_erp_combo(
                         sd,
                         picks=roi_names,
                         windows=None,
+                        colors=colors,
                         linestyles=linestyles,
                         polarity=use_polarity,
                         group_label=lbl,
@@ -635,8 +644,7 @@ def plot_topo_table(
                 vlim=vl,
                 cmap=cm,
                 label=hdr,
-                label_loc="above",
-                label_weight="bold" if hdr is not None else None,
+                **({} if hdr is None else {"name_loc": "above", "name_weight": "bold"}),
                 row_label=lbl_b,
                 diameter_mm=d_cell,
                 quantity=qty,
@@ -705,7 +713,6 @@ def plot_topo_timeseries(
             vlim=vlim,
             cmap=cmap,
             label=lab,
-            label_loc="below",
             diameter_mm=d_cell,
             quantity="µV",
             style=style,
@@ -826,7 +833,6 @@ def plot_cluster_summary(
                     vlim=vlim,
                     cmap=cmap or active.cmap,
                     label=f"{w_lo * 1000:g}–{w_hi * 1000:g} ms",
-                    label_loc="below",
                     diameter_mm=d_topo,
                     style=style,
                 ),

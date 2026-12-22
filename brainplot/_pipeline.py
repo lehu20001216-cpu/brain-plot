@@ -11,11 +11,12 @@ Handles:
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from contextlib import contextmanager
 from typing import Any
 
 from ._display import Display, _resolve_root_figure
-from ._parts import call_scope, check_call, notes
+from ._parts import call_scope, check_call, notes, take_flat
 from ._style import (
     Style,
     _build_context_rc,
@@ -57,7 +58,6 @@ STYLE_OVERRIDE_KEYS: frozenset[str] = frozenset(
         "ppt_transparent",
         "font_size",
         "parts",
-        "marker_size",
         "size_mm",
     }
 )
@@ -82,9 +82,19 @@ def extract_style_overrides(
     kwargs: dict[str, Any],
     *,
     keep: frozenset[str] = frozenset(),
+    figure: str | None = None,
+    takes: Iterable[str] = (),
 ) -> dict[str, Any]:
-    """Pop recognized style-override keys from *kwargs* (except those in *keep*)."""
+    """Pop recognized style-override keys from *kwargs* (except those in *keep*).
+
+    With *figure*, its flat part arguments (``line_width=2``) are read as well, and whatever is neither one of them nor
+    in *takes* is refused.
+    """
     overrides: dict[str, Any] = {}
+    if figure is not None:
+        overrides["parts"] = take_flat(
+            kwargs, figure, {*takes, *STYLE_OVERRIDE_KEYS, "subfig", "cax", "compose"} if takes else ()
+        )
     for key in STYLE_OVERRIDE_KEYS:
         if key in keep:
             continue
@@ -105,7 +115,7 @@ def scoped_style(style_overrides: dict[str, Any] | None = None):
     import matplotlib as mpl
 
     overrides = {k: v for k, v in (style_overrides or {}).items() if v is not None}
-    call = {k: overrides.pop(k, None) for k in ("parts", "marker_size", "size_mm")}
+    call = {k: overrides.pop(k, None) for k in ("parts", "size_mm")}
     with call_scope(call.pop("parts"), overrides, **call):
         if overrides:
             with theme(**overrides) as active:

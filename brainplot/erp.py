@@ -26,8 +26,9 @@ from ._pipeline import (
     root_figure,
     scoped_style,
 )
+from ._signature import takes
 
-__all__ = ["plot", "waveform", "waveform_topomap", "butterfly_topomap", "joint"]
+__all__ = ["plot", "butterfly_topomap", "joint"]
 
 _ERP_KINDS = FIGURES["erp"]
 
@@ -146,13 +147,7 @@ def plot(
             return apply_post_plot_options(_rt_image(data, **kwargs), post_opts, active=active)
 
     if kind == "waveform_topomap":
-        post_opts = collect_post_plot_options(kwargs)
-        style_ov = extract_style_overrides(kwargs, keep=frozenset({"polarity", "cmap"}))
-        with scoped_style(style_ov) as active:
-            from ._render.presets import plot_erp_combo
-
-            disp = plot_erp_combo(data, **kwargs)
-            return apply_post_plot_options(disp, post_opts, active=active)
+        return _waveform_topomap(data, **kwargs)
 
     if kind == "butterfly_topomap":
         post_opts = collect_post_plot_options(kwargs)
@@ -169,7 +164,10 @@ def plot(
             return apply_post_plot_options(disp, post_opts, active=active)
 
     post_opts = collect_post_plot_options(kwargs)
-    style_ov = extract_style_overrides(kwargs, keep=frozenset({"polarity", "cmap"}))
+    figure = "waveform" if kind == "waveform" and by is None else None
+    style_ov = extract_style_overrides(
+        kwargs, keep=frozenset({"polarity", "cmap"}), figure=figure, takes=takes(figure) if figure else ()
+    )
 
     with scoped_style(style_ov) as active:
         if kind in ("erpimage", "erpimage_waveform"):
@@ -559,11 +557,6 @@ def plot(
         return apply_post_plot_options(disp, post_opts, active=active)
 
 
-def waveform(data: Any, **kwargs: Any) -> Display:
-    """Convenience wrapper for ``bp.erp.plot(data, kind='waveform', ...)``."""
-    return plot(data, kind="waveform", **kwargs)
-
-
 def butterfly_topomap(
     data: Any,
     *,
@@ -600,7 +593,7 @@ def butterfly_topomap(
     return plot(data, kind="butterfly_topomap", times=times, picks=picks, n_peaks=n_peaks, show_gfp=show_gfp, **kwargs)
 
 
-def waveform_topomap(
+def _waveform_topomap(
     data: Any,
     *,
     picks: Sequence[str] | str | None = None,
@@ -654,8 +647,8 @@ def waveform_topomap(
         ``data`` is then one Evoked or ``{name: Evoked}``; without ``picks`` the lower panel is the butterfly plot of
         the Evoked, or one GFP curve per name. Takes ``times``, ``average``, ``band``, ``vlim``, ``ms_per_frame``, ``dpi``.
     parts : dict, optional
-        Looks of the panels by figure name, ``{"waveform": {"line": {"linewidth": 2}}, "topomap.2": {"head": ...}}``;
-        ``.2`` is the second map drawn. A part name alone goes to every panel that has it.
+        Looks of one panel by figure name, ``{"waveform": {"line": {"width": 2}}, "topomap.2": {"head": False}}``;
+        ``.2`` is the second map drawn. Arguments such as ``head_width=1`` go to every panel that has the part.
     """
     if gif is not None:
         still = {
@@ -677,11 +670,11 @@ def waveform_topomap(
         from ._render.topo_animate import animate
 
         return animate(data, gif, picks=picks, windows=windows, colors=colors, cmap=cmap, style=style, **kwargs)
-    from ._parts import call_scope
     from ._render.presets import plot_erp_combo
 
     post_opts = collect_post_plot_options(kwargs)
-    with call_scope(kwargs.pop("parts", None)):
+    style_ov = extract_style_overrides(kwargs, figure="waveform_topomap", takes=takes("waveform_topomap"))
+    with scoped_style(style_ov) as active:
         disp = plot_erp_combo(
             data,
             picks=picks,
@@ -701,9 +694,8 @@ def waveform_topomap(
             axes_style=axes_style,
             figsize=figsize,
             style=style,
-            **kwargs,
         )
-        return apply_post_plot_options(disp, post_opts)
+        return apply_post_plot_options(disp, post_opts, active=active)
 
 
 joint = butterfly_topomap  # the name MNE users look for

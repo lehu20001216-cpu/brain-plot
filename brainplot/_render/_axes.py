@@ -374,7 +374,7 @@ def legend_above(ax, active, **kwargs):
 def styled_legend(ax, active, look, **kwargs):
     """The key as its part look says: above the panel unless ``loc`` puts it inside."""
     kw = {k: v for k, v in {"ncol": look["ncol"]}.items() if v is not None}
-    kw["prop"] = house_font(look["font_size"], legacy=active.name == "legacy")
+    kw["prop"] = house_font(look["size"], legacy=active.name == "legacy")
     if look["loc"] in (None, "above", "top_strip"):
         leg = legend_above(ax, active, **{**kwargs, **kw})
     else:

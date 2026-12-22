@@ -115,10 +115,10 @@ def test_waveform_parts_can_be_restyled():
         window_alpha=0.3,
         legend=False,
         roi_label="Pz",
-        roi_loc="lower left",
+        name_loc="lower left",
         significance_mask=T > 0.3,
         significance_color="#00aa00",
-        significance_lw=4,
+        significance_width=4,
         significance_y=0.9,
         **kw,
     ).ax
@@ -129,8 +129,12 @@ def test_waveform_parts_can_be_restyled():
     assert (label.get_position(), label.get_va()) == ((0.02, 0.04), "bottom")
     bar = next(ln for ln in ax.lines if getattr(ln, "_brainplot_sig_bar", False))
     assert (bar.get_color(), bar.get_linewidth(), bar.get_ydata()[0]) == ("#00aa00", 4, 0.9)
-    for bad in (dict(band_alpha=2), dict(roi_loc="middle"), dict(window_color=["red"])):
-        with pytest.raises(ValueError, match=next(iter(bad))):
+    for bad, says in (
+        (dict(band_alpha=2), "band_alpha"),
+        (dict(roi_label="Pz", name_loc="middle"), "name_loc"),
+        (dict(window_color=["red"]), "window.*1 values for 2"),
+    ):
+        with pytest.raises(ValueError, match=says):
             bp.erp.waveform(y, **kw, **bad)
 
 

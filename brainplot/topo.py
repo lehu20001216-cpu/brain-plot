@@ -25,13 +25,13 @@ from ._pipeline import (
     root_figure,
     scoped_style,
 )
+from ._signature import takes
 from ._slide_helpers import TOPO, common_sphere, shared_vmax, to_info_order
 from ._slide_helpers import topomap as _template
 from ._tokens import MAGNITUDE_CMAP
 
 __all__ = [
     "plot",
-    "topomap",
     "TOPO",
     "common_sphere",
     "to_info_order",
@@ -219,7 +219,10 @@ def plot(
         resolved = "single"
 
     post_opts = collect_post_plot_options(kwargs)
-    style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}))
+    figure = "topomap" if resolved in ("single", "row") else None
+    style_ov = extract_style_overrides(
+        kwargs, keep=frozenset({"cmap"}), figure=figure, takes=takes(figure) if figure else ()
+    )
 
     with scoped_style(style_ov) as active:
         if resolved == "template":
@@ -513,11 +516,6 @@ def plot(
                 )
         disp = Display(root_figure(ax_single), ax_single, kind="topomap", natural_size_mm=nat_size, guides=guides)
         return apply_post_plot_options(disp, post_opts, active=active)
-
-
-def topomap(data: Any, second: Any = None, **kwargs: Any) -> Any:
-    """Scalp maps, one or many; same as :func:`plot`."""
-    return plot(data, second, **kwargs)
 
 
 def _hop_gif(data: Any, path: Any, info: Any = None, **kwargs: Any) -> Any:

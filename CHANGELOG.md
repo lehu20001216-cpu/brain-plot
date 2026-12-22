@@ -10,21 +10,23 @@
   bars 2 mm wide with their real limits on the ends. Power-spectrum bands are thin named rules instead of grey blocks.
 - Rows of scalp maps on one scale cover every value on show (98 % of the scalp before, which cut the strongest patches).
 - `bp.erp.erpimage(..., sigma=...)` no longer repeats the first and last trial into a coloured band at each edge.
-- `bp.erp.waveform` takes `band_alpha`, `window_color`, `window_alpha`, `legend=False`, `roi_loc` and
-  `significance_color`, `significance_lw`, `significance_y`.
 - Behaviour figures: every error bar is the 95 % CI (`bar` drew the standard error), `bar` shows the subjects, `box` shows
   values past the whiskers, `violin` shows the quartiles. `paired` is one drawing for any number of conditions, with mean
   and CI unless `ci=False`; `annotate_stats=True` now matches people by the subject column instead of by row.
-- Condition maps of `bp.erp.waveform_topomap` never leave an empty cell: 1, 2 or 4 stand beside the waveform, any other
+- Condition maps of `bp.erp.waveform_topomap` never leave an empty cell: 1, 2 (one above the other) or 4 stand beside the waveform, any other
   number below it in full rows with the same left and right edge (`map_placement="below"`). Heads keep their size.
 - Every visible part of `waveform`, `topomap` and the point figures can be styled or left out with
-  `parts={"band": {"alpha": 0.4}, "legend": False}`; a name or setting without effect raises and lists the choices.
-  Order: library default, `bp.theme(parts=...)`, arguments of the call, `parts=`. In a combined figure name the panel
+  flat arguments named `part_setting`, such as `band_alpha=0.4` or `line_width=[2, 1]`, and `legend=False`;
+  a name without effect raises and suggests the nearest right one. `parts={"band": {"alpha": 0.4}}` says the same and is
+  for one panel of a combined figure or a whole paper. One word means one thing (`width`, `size`, `name`); older names
+  such as `label_size` keep working. `help()` and the editor list every argument.
+  Order: library default, `bp.theme(parts=...)`, style arguments, flat arguments, `parts=`. In a combined figure name the panel
   (`parts={"topomap.2": {...}}`). `d.parts["band"]` gives the drawn objects. Other figures follow.
 - `size_mm=` sets the canvas in millimetres and `font_size=` the text size of any figure.
 - `Style.save(path)` and `bp.Style.load(path)` keep a look in a versioned JSON file with every value written out.
 - Automatic captions say what the error band is, how many subjects, and the range of the colour scale.
-- `waveform_topomap` raises on keywords it does not know instead of ignoring them.
+- `waveform_topomap` raises on keywords it does not know, and on `figsize`, `axes_style` and `grid` where they had no
+  effect; it now uses `colors`. Its electrode names always stand above the plot on the right.
 - `bp.look` reads the colours, colour bar, frame, strokes and panel layout of a published figure and draws your data in them.
 - `bp.erp.waveform_topomap(..., gif=...)` writes GIFs of scalp maps over time, above a butterfly plot, GFP curves or, with `picks`, the ERP.
 - Scalp maps next to waveforms are smaller: 40 % of the plot height instead of 55 %. Electrode markers are solid dots.

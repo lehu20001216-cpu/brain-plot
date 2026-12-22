@@ -5,7 +5,8 @@
     look = part_looks("points", active)
     dots = look("point")            # merged values, or None when the part is switched off
 
-and gets, weakest first: ``LOOKS`` < the paper's style (``bp.theme(parts=...)``) < arguments of this call < ``parts=``.
+and gets, weakest first: ``LOOKS`` < the paper's style (``bp.theme(parts=...)``) < style arguments of this call < flat
+arguments (``point_alpha=0.3``, ``legend=False``) < ``parts=``.
 A part that is styled but never drawn is an error, so nothing is accepted without an effect.
 """
 
@@ -15,6 +16,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from difflib import get_close_matches
 from numbers import Real
 from typing import Any
 
@@ -50,54 +52,88 @@ PARTS: dict[str, str] = {
     "sensor": "electrode",
     "brain": "brain outline or anatomy",
     "crosshair": "position lines of a slice view",
-    "label": "name of an electrode, condition, state or region",
+    "name": "name of an electrode, condition, state or region",
     "value": "number in a cell",
-    "window_label": "name of a window",
+    "window_name": "name of a window",
     "stat_text": "p value, correlation or similar",
     "legend": "key",
     "colorbar": "colour bar",
 }
 
-MPL_LINE = {"color": "color", "linewidth": "lw", "linestyle": "ls", "alpha": "alpha"}
+MPL_LINE = {"color": "color", "width": "lw", "style": "ls", "alpha": "alpha"}
 
-# None: decided by the data or the layout. "@name": the field of the active Style, "@name*2" twice it. Numbers are points unless they are
-# fractions (alpha, y, length). "show": False marks parts that wait until they are asked for.
-_KEY = {"loc": None, "ncol": None, "font_size": "@legend_size", "color": "@ink"}
-_CURVE = {"color": None, "linewidth": "@linewidth", "linestyle": None, "alpha": None}
+# None: decided by the data or the layout. "@name": the field of the active Style, "@name*2" twice it. Numbers are points
+# unless they are fractions (alpha, y, length). "show": False marks parts that wait until they are asked for.
+_KEY = {"loc": None, "ncol": None, "size": "@legend_size", "color": "@ink"}
+_CURVE = {"color": None, "width": "@linewidth", "style": None, "alpha": None}
+_NAME = {"color": "@ink", "size": "@tick_size", "weight": None, "loc": None}
 LOOKS: dict[str, dict[str, dict[str, Any]]] = {
     "waveform": {
         "line": _CURVE,
-        "band": {"color": None, "alpha": "@sem_alpha", "linewidth": 0},
-        "event_line": {"color": "@zero_v_color", "linewidth": "@zero_v_lw", "linestyle": "--", "alpha": None},
-        "zero_line": {"color": "@zero_h_color", "linewidth": "@zero_h_lw", "linestyle": "-", "alpha": None},
+        "band": {"color": None, "alpha": "@sem_alpha", "edge_width": 0},
+        "event_line": {"color": "@zero_v_color", "width": "@zero_v_lw", "style": "--", "alpha": None},
+        "zero_line": {"color": "@zero_h_color", "width": "@zero_h_lw", "style": "-", "alpha": None},
         "window": {"color": "@window_color", "alpha": "@window_alpha"},
-        "window_label": {"color": "@ink", "font_size": "@title_size", "font_weight": "bold"},
-        "significance": {"color": "@ink", "linewidth": 2.4, "y": 0.04, "alpha": None},
-        "label": {"color": "@ink", "font_size": "@tick_size", "font_weight": "normal", "loc": None},
+        "window_name": {"color": "@ink", "size": "@title_size", "weight": "bold"},
+        "significance": {"color": "@ink", "width": 2.4, "y": 0.04, "alpha": None},
+        "name": {**_NAME, "weight": "normal"},
         "legend": _KEY,
     },
     "topomap": {
         "image": {"cmap": "@cmap", "alpha": None},
-        "contour": {"color": None, "linewidth": None, "linestyle": None, "alpha": None},
-        "head": {"color": "#2B3038", "linewidth": 0.65},
+        "contour": {"color": None, "width": None, "style": None, "alpha": None},
+        "head": {"color": "#2B3038", "width": 0.65},
         "sensor": {"show": False, "color": "#1A1D22", "size": 0.9**0.5, "alpha": None},
-        "significance": {"color": "#1A1D22", "edgecolor": "white", "linewidth": 0.25, "size": 1.6, "marker": "o"},
-        "label": {"color": "@ink", "font_size": "@tick_size", "font_weight": None, "loc": None},
-        "colorbar": {"font_size": 6.0, "length": None, "label": None},
+        "significance": {"color": "#1A1D22", "edge_color": "white", "edge_width": 0.25, "size": 1.6, "marker": "o"},
+        "name": _NAME,
+        "colorbar": {"size": 6.0, "length": None, "label": None},
     },
     "points": {
         "point": {"color": None, "alpha": 0.38, "size": 8**0.5},
-        "estimate": {"color": None, "edgecolor": "@ink", "linewidth": 0.6, "size": 4.8, "marker": "o"},
-        "errorbar": {"color": "@ink", "linewidth": 1.4, "capsize": 2.2, "capwidth": 0.6},
+        "estimate": {"color": None, "edge_color": "@ink", "edge_width": 0.6, "size": 4.8, "marker": "o"},
+        "errorbar": {"color": "@ink", "width": 1.4, "cap_size": 2.2, "cap_width": 0.6},
     },
     "points by hue": {
         "point": {"color": None, "alpha": 0.28, "size": 6**0.5},
-        "estimate": {"color": None, "edgecolor": "white", "linewidth": 0.5, "size": 4.5, "marker": "o"},
-        "errorbar": {"color": None, "linewidth": 1.1, "capsize": 2.0, "capwidth": 0.5},
+        "estimate": {"color": None, "edge_color": "white", "edge_width": 0.5, "size": 4.5, "marker": "o"},
+        "errorbar": {"color": None, "width": 1.1, "cap_size": 2.0, "cap_width": 0.5},
         "legend": _KEY,
     },
 }
-LOOKS["interaction"] = {"line": {**_CURVE, "linewidth": "@linewidth*1.125"}, **LOOKS["points by hue"]}
+LOOKS["interaction"] = {"line": {**_CURVE, "width": "@linewidth*1.125"}, **LOOKS["points by hue"]}
+LISTED = {"line", "band", "window", "point", "estimate", "errorbar"}  # drawn once per condition or window
+_TEXT_PARTS = {"name", "window_name", "legend", "colorbar"}  # their size is a font size
+
+# What each setting is, for signatures and help()
+PROPS: dict[str, tuple[str, str]] = {
+    "color": ("Any", "colour"),
+    "alpha": ("float", "opacity, 0 to 1"),
+    "width": ("float", "line width in points"),
+    "style": ("str", "line style, such as '--'"),
+    "size": ("float", "diameter of a dot or size of the text, in points"),
+    "weight": ("str", "'normal' or 'bold'"),
+    "loc": ("str", "place, such as 'upper right' or 'above'"),
+    "marker": ("str", "marker shape, such as 'o'"),
+    "edge_color": ("Any", "colour of the outline"),
+    "edge_width": ("float", "width of the outline in points"),
+    "cap_size": ("float", "half length of the caps in points"),
+    "cap_width": ("float", "line width of the caps in points"),
+    "ncol": ("int", "number of columns"),
+    "y": ("float", "height in the panel, 0 bottom to 1 top"),
+    "length": ("float", "length as a share of the panel height"),
+    "label": ("str", "text"),
+    "cmap": ("Any", "colour map"),
+}
+
+# Arguments of earlier versions and what they are called now
+OLD_ARGS = {
+    "significance_lw": "significance_width",
+    "roi_loc": "name_loc",
+    "label_loc": "name_loc",
+    "label_size": "name_size",
+    "label_weight": "name_weight",
+    "marker_size": "point_size",
+}
 
 # Style arguments that cannot show in a figure; giving one to that figure's own call is an error
 _NO_EFFECT = {
@@ -133,7 +169,6 @@ class _Call:
 
     parts: Mapping[str, Any]
     style_args: frozenset[str]
-    marker_size: float | None = None
     size_mm: tuple[float, float] | None = None
     parent: _Call | None = None
     asked: set[str] = field(default_factory=set)  # keys of ``parts`` that reached a part about to be drawn
@@ -149,6 +184,58 @@ def _options(names: Iterable[str]) -> str:
     return ", ".join(names) or "none"
 
 
+def _nearest(word: str, options: Iterable[str]) -> str:
+    close = get_close_matches(word, list(options), 1, 0.6)
+    return f" (did you mean {close[0]!r}?)" if close else ""
+
+
+def flat_names(figure: str) -> dict[str, tuple[str, str | None]]:
+    """``{"line_width": ("line", "width"), "legend": ("legend", None), ...}`` for a single or a combined figure."""
+    out: dict[str, tuple[str, str | None]] = {}
+    for name, fig in LOOKS.items():
+        if name.split(" by ")[0] == figure or name in figure.split("_"):
+            for part, props in fig.items():
+                out[part] = (part, None)
+                out.update({f"{part}_{p}": (part, p) for p in props if p != "show"})
+    return out
+
+
+def take_flat(kwargs: dict[str, Any], figure: str, takes: Iterable[str] = ()) -> dict[str, Any]:
+    """Pop the flat arguments of ``figure`` from ``kwargs`` and return them as ``parts``; ``parts=`` itself wins.
+
+    ``takes`` are the other arguments of the figure. Anything that is neither is refused with the nearest right name.
+    """
+    flat, parts = flat_names(figure), {}
+    for key in list(kwargs):
+        name = OLD_ARGS.get(key, key)
+        if name not in flat:
+            continue
+        part, prop = flat[name]
+        value = kwargs[key]
+        if prop is None and part == "legend" and isinstance(value, str):
+            prop = "loc"
+        if prop is None and not isinstance(value, bool):
+            continue  # data under the same name, such as band= or window=
+        del kwargs[key]
+        if value is None:
+            continue
+        if prop is None:
+            parts[part] = value
+        else:
+            _check_value(key, prop, value)
+            parts[part] = {**(parts[part] if isinstance(parts.get(part), dict) else {}), prop: value}
+    for key in kwargs if takes else ():
+        if key not in takes:
+            raise TypeError(f"{figure} does not take {key!r}{_nearest(key, [*flat, *takes])}.")
+    given = kwargs.pop("parts", None) or {}
+    if not isinstance(given, Mapping):
+        return given  # call_scope explains
+    for part, value in given.items():
+        both = isinstance(value, Mapping) and isinstance(parts.get(part), dict)
+        parts[part] = {**parts[part], **value} if both else value
+    return parts
+
+
 def _check_value(where: str, name: str, value: Any) -> None:
     from matplotlib.colors import is_color_like
 
@@ -160,11 +247,11 @@ def _check_value(where: str, name: str, value: Any) -> None:
         for v in value:
             _check_value(where, name, v)
         return
-    if name in ("color", "edgecolor") and not (is_color_like(value) or value == "none"):
+    if name in ("color", "edge_color") and not (is_color_like(value) or value == "none"):
         raise ValueError(f"{where}: {value!r} is not a colour.")
     if name in ("alpha", "y") and not (isinstance(value, Real) and 0 <= float(value) <= 1):
         raise ValueError(f"{where}: {name} must be between 0 and 1; got {value!r}.")
-    if name in ("linewidth", "size", "font_size", "capsize", "capwidth", "length", "ncol") and (
+    if name in ("width", "size", "edge_width", "cap_size", "cap_width", "length", "ncol") and (
         isinstance(value, bool) or not isinstance(value, Real) or not 0 <= float(value) < float("inf")
     ):
         raise ValueError(f"{where}: {name} must be a number of at least 0; got {value!r}.")
@@ -173,7 +260,7 @@ def _check_value(where: str, name: str, value: Any) -> None:
 def check_parts(parts: Any, *, figure: str | None = None, looks: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Return ``parts`` as a dict after checking names and values, against one figure or the whole vocabulary."""
     if not isinstance(parts, Mapping):
-        raise TypeError(f"parts must be a dict such as {{'line': {{'linewidth': 2}}, 'legend': False}}; got {parts!r}.")
+        raise TypeError(f"parts must be a dict such as {{'line': {{'width': 2}}, 'legend': False}}; got {parts!r}.")
     table = LOOKS if looks is None else looks
     known: dict[str, set[str]] = {}
     for name, fig in table.items():
@@ -183,7 +270,7 @@ def check_parts(parts: Any, *, figure: str | None = None, looks: Mapping[str, An
     where = f"{figure} has" if figure else "parts of the figures that can be styled so far are"
     for part, value in parts.items():
         if part not in known:
-            raise ValueError(f"unknown part {part!r}; {where}: {_options(known)}.")
+            raise ValueError(f"unknown part {part!r}{_nearest(part, known)}; {where}: {_options(known)}.")
         if isinstance(value, bool):
             continue
         if not isinstance(value, Mapping):
@@ -192,24 +279,25 @@ def check_parts(parts: Any, *, figure: str | None = None, looks: Mapping[str, An
             )
         for prop, v in value.items():
             if prop not in known[part]:
-                raise ValueError(f"part {part!r} has no {prop!r}; it has: {_options(sorted(known[part]))}.")
+                hint = _nearest(prop, known[part])
+                raise ValueError(f"part {part!r} has no {prop!r}{hint}; it has: {_options(sorted(known[part]))}.")
+            if isinstance(v, list) and part not in LISTED:
+                raise ValueError(f"part {part!r} is drawn once; {prop} takes one value, not a list.")
             _check_value(f"part {part!r}", prop, v)
     return dict(parts)
 
 
 @contextmanager
-def call_scope(parts=None, style_args: Iterable[str] = (), *, marker_size=None, size_mm=None):
+def call_scope(parts=None, style_args: Iterable[str] = (), *, size_mm=None):
     """One public plotting call: remembers its ``parts`` and refuses, at the end, whatever had no effect."""
     if parts is not None and not isinstance(parts, Mapping):
-        raise TypeError(f"parts must be a dict such as {{'line': {{'linewidth': 2}}, 'legend': False}}; got {parts!r}.")
+        raise TypeError(f"parts must be a dict such as {{'line': {{'width': 2}}, 'legend': False}}; got {parts!r}.")
     if size_mm is not None:
         w, h = size_mm
         _check_value("size_mm", "size", [w, h])
         if min(w, h) < 15:
             raise ValueError(f"size_mm is width and height in millimetres; {size_mm!r} is too small to draw in.")
-    if marker_size is not None:
-        _check_value("marker_size", "size", marker_size)
-    call = _Call(dict(parts or {}), frozenset(style_args), marker_size, size_mm, _call.get())
+    call = _Call(dict(parts or {}), frozenset(style_args), size_mm, _call.get())
     token = _call.set(call)
     try:
         yield call
@@ -242,12 +330,11 @@ def check_call() -> None:
         if not call.offered:
             raise ValueError("parts= is not available for this figure yet.")
         raise ValueError(
-            f"parts {', '.join(map(repr, lost))} had no effect: this figure did not draw it with these data and options, "
+            f"{', '.join(map(repr, lost))} had no effect: this figure did not draw it with these data and options, "
             f"or the name is wrong. Names that work here: {_options(call.offered)}."
         )
-    for name, needs in (("marker_size", "dots"), ("size_mm", "a canvas of its own (no ax=, no combined figure)")):
-        if getattr(call, name) is not None and name not in call.asked:
-            raise ValueError(f"{name}= has no effect here: it needs a figure with {needs}.")
+    if call.size_mm is not None and "size_mm" not in call.asked:
+        raise ValueError("size_mm= has no effect here: it needs a canvas of its own (no ax=, no combined figure).")
 
 
 def size_in(default: tuple[float, float]) -> tuple[float, float]:
@@ -313,18 +400,26 @@ class part_looks:  # noqa: N801  (used like a function)
         while outer is not None:
             chain.append(outer)
             outer = outer.parent
-        for up in reversed(chain):
+        for key in self.table:
+            call.offered[key] = None
+        self._collect(call, check_parts(call.parts, figure=figure, looks=table), None)
+        for up in chain:
             up.counts[name] = n = up.counts.get(name, 0) + 1
             for key in (name, f"{name}.{n}", *self.table):
                 up.offered[key] = None
             if name not in ("bar", "box"):  # both a figure and a part: there the figure is meant
-                self._collect(up, {k: v for k, v in up.parts.items() if k in self.table}, None)
+                self._collect(up, self._shared(up.parts), None)
             for key in (name, f"{name}.{n}"):
                 if key in up.parts:
                     self._collect(up, check_parts(up.parts[key], figure=figure, looks=table), key)
-        for key in self.table:
-            call.offered[key] = None
-        self._collect(call, check_parts(call.parts, figure=figure, looks=table), None)
+
+    def _shared(self, parts: Mapping[str, Any]) -> dict[str, Any]:
+        """What a combined figure's bare part names mean for this panel; other panels may have more settings."""
+        mine = check_parts({k: v for k, v in parts.items() if k in self.table})
+        for part, value in mine.items():
+            if isinstance(value, Mapping):
+                mine[part] = {p: v for p, v in value.items() if p in self.table[part]}
+        return {k: v for k, v in mine.items() if v != {}}
 
     def _collect(self, call: _Call, parts: Mapping[str, Any], key: str | None) -> None:
         check_parts(parts, figure=self.figure, looks={self.figure: self.table})
@@ -340,7 +435,7 @@ class part_looks:  # noqa: N801  (used like a function)
             if prop in source:
                 name, *times = source[prop]
                 out[prop] = getattr(active, name) * float(times[0]) if times else getattr(active, name)
-            elif prop == "font_size":
+            elif prop == "size" and part in _TEXT_PARTS:
                 out[prop] = value * active.font_scale
         out.update(base or {})
         settled = dict(out)
@@ -355,9 +450,6 @@ class part_looks:  # noqa: N801  (used like a function)
         if call is not None:
             fresh = {f for a in call.style_args for f in _FIELDS.get(a, (a,))}
             out.update({p: settled[p] for p, (f, *_) in source.items() if f in fresh and p not in (base or {})})
-            if part == "point" and call.marker_size is not None:
-                out["size"] = call.marker_size
-                call.asked.add("marker_size")
         show = given.pop("show", None)
         shown = shown if show is None else show
         for prop, value in given.items():
@@ -374,6 +466,27 @@ class part_looks:  # noqa: N801  (used like a function)
         if part == "legend" and out["loc"] is not None and out["loc"] not in _LEGEND_SPOTS:
             raise ValueError(f"legend loc must be one of {sorted(_LEGEND_SPOTS)}; got {out['loc']!r}.")
         return out if shown else None
+
+
+def shared_legend(active: Any) -> dict[str, Any] | None:
+    """The look of the one key of a combined figure; None when it is off."""
+    call = _call.get()
+    given = [active.parts.get("legend")]
+    if call is not None:
+        call.offered["legend"] = None
+        if "legend" in call.parts:
+            call.asked.add("legend")
+            given.append(check_parts({"legend": call.parts["legend"]})["legend"])
+    out, shown = {"ncol": None, "size": active.legend_size, "color": None}, True
+    for value in given:
+        if isinstance(value, Mapping):
+            if "loc" in value:
+                raise ValueError("the key of a combined figure has its own place; legend_loc has no effect here.")
+            shown = True
+            out.update(value)
+        elif value is not None:
+            shown = value
+    return out if shown else None
 
 
 def picked(look: Mapping[str, Any], i: int, n: int, part: str) -> dict[str, Any]:

@@ -23,7 +23,7 @@ import numpy as np
 
 from ._display import Display
 from ._house import MM, common_sphere, row_major
-from ._parts import trial
+from ._parts import shared_legend, tag, trial
 from ._slide_helpers import shared_vmax
 from ._style import resolve_style
 from ._tokens import LAYOUT_TOKENS
@@ -369,12 +369,13 @@ def topo_grid_panel_spec(
     group_header: str | None = None,
     group: str | None = None,
     flush: bool = False,
+    middle: bool = False,
     label_panel: bool = True,
     panel_label: str | None = None,
 ) -> PanelSpec:
     """Create a declarative grid of topomaps (e.g. 2x3 side maps in ERP combo).
 
-    ``flush`` sets the outer heads, not their wider axes, on the panel edges.
+    ``flush`` sets the outer heads, not their wider axes, on the panel edges; ``middle`` centres the grid in its row.
     """
     d = float(LAYOUT_TOKENS.ts_panel_h_mm * LAYOUT_TOKENS.topo_to_wave_ratio if diameter_mm is None else diameter_mm)
     return PanelSpec(
@@ -395,6 +396,7 @@ def topo_grid_panel_spec(
             "col_gap_mm": float(col_gap_mm),
             "row_gap_mm": float(row_gap_mm),
             "flush": flush,
+            "middle": middle,
             "group_header": group_header,
         },
     )
@@ -443,7 +445,7 @@ def topo_maps_panel_spec(
         vlim, cmap = scale_for([shown * np.asarray(v, dtype=float) for v in maps], info, cmap, style)
     common = dict(info=info, unit=unit, quantity=quantity, vlim=vlim, cmap=cmap, diameter_mm=diameter_mm, style=style)
     draw = [
-        partial(plot, v, label=name, mask=m, label_loc="below", label_size=5.5, **common)
+        partial(plot, v, label=name, mask=m, **({} if name in (None, "") else {"name_size": 5.5}), **common)
         for v, name, m in zip(maps, labels, masks)
     ]
     return topo_grid_panel_spec(draw, nrow=nrow, ncol=-(-n // nrow), diameter_mm=diameter_mm, **grid)
@@ -533,6 +535,7 @@ def _measure_legend_guide_mm(
     *,
     style: Any,
     ncol: int | None = None,
+    size: float | None = None,
     dpi: int = 300,
 ) -> tuple[float, float]:
     """Measure a LegendGuide on a temporary canvas and return (width_mm, height_mm)."""
@@ -559,7 +562,7 @@ def _measure_legend_guide_mm(
     ]
     fig = Figure(figsize=(200.0 * MM, 40.0 * MM), dpi=dpi, facecolor="#FFFFFF")
     FigureCanvasAgg(fig)
-    fp = house_font(active.legend_size, legacy=is_legacy)
+    fp = house_font(active.legend_size if size is None else size, legacy=is_legacy)
     leg = fig.legend(
         handles=row_major(handles, use_ncol),
         loc="center",
@@ -962,7 +965,9 @@ def compose_mosaic(
 
     # Match legend guides to legend slots.
     leg_assign: dict[Any, LegendGuide] = {}
-    if legend_slots and leg_guides:
+    key_look = shared_legend(active) if legend_slots and leg_guides else None
+    if key_look is not None:
+        legend_ncol = key_look["ncol"] or legend_ncol
         for idx, lk in enumerate(legend_slots):
             if idx < len(leg_guides):
                 leg_assign[lk] = leg_guides[idx]
@@ -971,7 +976,7 @@ def compose_mosaic(
     measured_guides: dict[Any, tuple[float, float, float, float, float, float]] = {}
     # (data_w, data_h, left_deco, right_deco, top_deco, bot_deco)
     for lk, lg in leg_assign.items():
-        lw_mm, lh_mm = _measure_legend_guide_mm(lg, style=style, ncol=legend_ncol, dpi=dpi)
+        lw_mm, lh_mm = _measure_legend_guide_mm(lg, style=style, ncol=legend_ncol, size=key_look["size"], dpi=dpi)
         measured_guides[lk] = (lw_mm, lh_mm, 0.0, 0.0, 0.0, 0.0)
 
     cbar_meta: dict[Any, dict[str, Any]] = {}
@@ -1159,6 +1164,8 @@ def compose_mosaic(
             dx0 = col_x0[c0] + max(m.left_mm, 0.5 * (span_w - m.data_w_mm))
 
         dy1 = row_y1[r0] - row_top[r0]
+        if spec.meta.get("middle"):
+            dy1 -= 0.5 * (row_data_h[r0] - m.data_h_mm)
         dy0 = dy1 - m.data_h_mm
 
         if spec.kind == "single":
@@ -1282,18 +1289,20 @@ def compose_mosaic(
             )
             for lbl, col, ls, lw, mk in lg.entries
         ]
-        fig.legend(
+        key = fig.legend(
             handles=row_major(handles, use_ncol),
             loc="center",
             bbox_to_anchor=(cx, cy),
             ncol=use_ncol,
             frameon=False,
-            prop=house_font(active.legend_size, legacy=is_legacy),
+            prop=house_font(key_look["size"], legacy=is_legacy),
+            labelcolor=key_look["color"],
             columnspacing=1.2,
             handlelength=1.6,
             labelspacing=0.35,
             borderaxespad=0.0,
         )
+        tag("legend", key)
 
     for ck, cg in cbar_assign.items():
         r_sl, c_sl = spans[ck]

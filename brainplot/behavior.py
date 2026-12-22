@@ -25,6 +25,7 @@ from ._pipeline import (
     root_figure,
     scoped_style,
 )
+from ._signature import takes
 
 __all__ = ["plot"]
 
@@ -101,7 +102,8 @@ def plot(
         return stats.plot(data, kind="timecourse", **{**labels, **kwargs})
 
     post_opts = collect_post_plot_options(kwargs)
-    style_ov = extract_style_overrides(kwargs)
+    figure = kind if kind in ("points", "interaction") else None
+    style_ov = extract_style_overrides(kwargs, figure=figure, takes=takes(figure) if figure else ())
 
     with scoped_style(style_ov) as active:
         prepare_axes_and_cax(kwargs, with_cax=False)

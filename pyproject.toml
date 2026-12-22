@@ -51,4 +51,5 @@ ignore = ["E402", "E731", "E741"]
 packages = ["brainplot", "brainplot._readers", "brainplot._render", "brainplot.fonts"]
 
 [tool.setuptools.package-data]
+brainplot = ["*.pyi"]
 "brainplot.fonts" = ["*.ttf", "OFL.txt"]

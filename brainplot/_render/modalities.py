@@ -321,9 +321,9 @@ def _estimate(ax, xs, means, halves, mean, bar, i: int, n: int, col, *, z: float
             yerr=halves,
             fmt="none",
             ecolor=bar["color"] or col,
-            elinewidth=bar["linewidth"],
-            capsize=bar["capsize"],
-            capthick=bar["capwidth"],
+            elinewidth=bar["width"],
+            capsize=bar["cap_size"],
+            capthick=bar["cap_width"],
             zorder=z,
         )
         tag("errorbar", *parts[1], *parts[2])
@@ -341,8 +341,8 @@ def _estimate(ax, xs, means, halves, mean, bar, i: int, n: int, col, *, z: float
             ls="none",
             marker=mean["marker"],
             ms=mean["size"],
-            mec=mean["edgecolor"],
-            mew=mean["linewidth"],
+            mec=mean["edge_color"],
+            mew=mean["edge_width"],
             zorder=z + 0.1,
         )
         tag("estimate", *dots)
@@ -388,7 +388,6 @@ def plot_behavior(
     show_points: bool = True,
     ci: bool = True,
     colors: Sequence[Any] | Mapping[str, Any] | None = None,
-    legend: bool | str | None = None,
     ax: Axes | None = None,
     style: str | Style | None = None,
 ) -> Axes:
@@ -403,12 +402,10 @@ def plot_behavior(
     Legacy / diagnostic geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
     ``'violin'``, ``'scatter'``) remain available for backwards compatibility.
 
-    ``colors`` gives one color per condition, in order or by name; ``legend`` is False or a place for the key.
-    With ``parts=`` of ``bp.behavior.points`` and ``interaction`` the parts point, estimate, errorbar and (with ``hue``)
-    legend can be styled or left out.
+    ``colors`` gives one color per condition, in order or by name.
     """
-    if kind not in ("point_ci", "interaction") and (colors is not None or legend is not None):
-        raise ValueError(f"colors= and legend= are not available for kind={kind!r} yet; use palette=.")
+    if kind not in ("point_ci", "interaction") and colors is not None:
+        raise ValueError(f"colors= is not available for kind={kind!r} yet; use palette=.")
     valid_kinds = (
         "paired_points",
         "point_ci",
@@ -492,15 +489,7 @@ def plot_behavior(
         ax.set_xlim(-0.45, len(groups) - 0.55)
         ax.set_xlabel(_axis_label(x), fontproperties=house_font(active.font_size, legacy=is_legacy))
         ax.set_ylabel(_axis_label(y), fontproperties=house_font(active.font_size, legacy=is_legacy))
-        key = (
-            look(
-                "legend",
-                show=legend if isinstance(legend, bool) else None,
-                loc=legend if isinstance(legend, str) else None,
-            )
-            if keys
-            else None
-        )
+        key = look("legend") if keys else None
         if key is not None:
             styled_legend(ax, active, key, handles=keys, labels=[str(h) for h in hues], ncol=min(len(hues), 3))
         _note_points(dots, mean, bar, counts)
@@ -583,8 +572,6 @@ def plot_behavior(
         )
         beh_h_mm = 56.0
         ax = new_ax(ax, figsize=(beh_w_mm * MM, beh_h_mm * MM), mode="behavior", style=style)
-        if legend is not None:
-            raise ValueError("legend= has no effect: without hue the conditions are named on the axis.")
         active = with_colors(apply_style(ax, style, n_series=len(groups)), colors, groups)
         is_legacy = active.name == "legacy"
         look = part_looks("points", active)
