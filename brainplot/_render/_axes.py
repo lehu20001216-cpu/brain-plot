@@ -2,13 +2,20 @@
 
 from dataclasses import replace
 from functools import lru_cache
-from itertools import cycle, islice
+from itertools import cycle, islice, product
 
 import numpy as np
 from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import RendererAgg
+from matplotlib.collections import Collection, LineCollection
 from matplotlib.font_manager import FontProperties, findfont
-from matplotlib.transforms import Bbox, ScaledTranslation
+from matplotlib.image import AxesImage
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
+from matplotlib.path import Path
+from matplotlib.spines import Spine
+from matplotlib.text import Text
+from matplotlib.transforms import Bbox, BboxTransformTo, ScaledTranslation
 
 from .._design import key_columns, shown
 from .._house import (
@@ -22,7 +29,7 @@ from .._house import (
     row_major,
     x_ticks,
 )
-from .._parts import size_in, tag
+from .._parts import drawn_parts, composing, size_in, tag
 from .._style import resolve_active_style
 
 
@@ -361,8 +368,97 @@ def zero_lines(ax, active, *, v=None, h=None) -> None:
         tag("zero_line", ax.axhline(h, color=active.zero_h_color, lw=active.zero_h_lw, zorder=1))
 
 
+KEY_CORNERS = ("upper right", "upper left", "lower right", "lower left")  # as often as published ERP figures use them
+
+
+def _in_the_way(ax, renderer):
+    """``(is it a window, outline or points in pixels, is it filled)`` of all that a key in the panel could cover."""
+
+    def box(artist):
+        return Path.unit_rectangle().transformed(BboxTransformTo(artist.get_window_extent(renderer)))
+
+    out = [(False, box(o), True) for o in ax.figure.axes if o is not ax and o not in ax.child_axes]
+    for a in ax.get_children():
+        if not a.get_visible() or a is ax.patch or isinstance(a, Spine):
+            continue
+        shapes = []
+        if isinstance(a, (Axes, AxesImage)) or (isinstance(a, Text) and a.get_text()):
+            shapes = [box(a)]
+        elif isinstance(a, (Line2D, Patch)):
+            shapes = [a.get_transform().transform_path(a.get_path())]
+        elif isinstance(a, Collection) and a.get_offset_transform().contains_branch(ax.transData):  # one mark per point
+            shapes = [a.get_offset_transform().transform(np.ma.filled(a.get_offsets(), np.nan))]
+        elif isinstance(a, Collection):
+            shapes = [a.get_transform().transform_path(p) for p in a.get_paths()]
+        window = getattr(a, "_brainplot_part", None) == "window"
+        out += [(window, s, not isinstance(a, (Line2D, LineCollection))) for s in shapes]
+    return out
+
+
+def _touches(room, shape, filled):
+    return room.count_contains(shape) if isinstance(shape, np.ndarray) else shape.intersects_bbox(room, filled)
+
+
+def key_inside(ax, handles, labels, *, ncol=None, grow=0.3, corners=KEY_CORNERS, **look):
+    """Draw the key in a free corner of the panel; None when every corner holds data.
+
+    With no corner free, the vertical axis grows upwards by at most ``grow`` of its range. The shading of a window is
+    no obstacle, but a corner without it comes first.
+    """
+    renderer, labels, frame = measure_on(ax), shown(labels), ax.get_window_extent()
+    pad = 0.8 * MM * ax.figure.dpi
+    counts = [ncol] if ncol else [1, 2] if len(labels) > 4 and len(labels) % 2 == 0 else [1]
+    keys = []
+    for n in counts:
+        kw = {"handlelength": 1.6, "columnspacing": 0.9, "labelspacing": 0.3, "frameon": False, **look}
+        kw |= {"handles": row_major(handles, n), "labels": row_major(labels, n), "ncol": n}
+        kw |= {"borderpad": 0.0, "borderaxespad": 0.0}
+        size = ax.legend(**kw).get_window_extent(renderer)
+        ax.get_legend().remove()
+        if max(size.width / frame.width, size.height / frame.height) < 0.6:
+            keys.append((kw, size.width, size.height))
+    bottom, top = ax.get_ylim()
+    may_grow = keys and ax.get_yscale() == "linear" and ax.get_aspect() == "auto"
+    for step in np.arange(0.0, grow + 1e-9, 0.05) if may_grow else [0.0]:
+        ax.set_ylim(bottom, top + step * (top - bottom))
+        around = _in_the_way(ax, renderer)
+        for shading_counts, (kw, w, h), corner in product((True, False), keys, corners):
+            x = frame.x1 - pad - w if "right" in corner else frame.x0 + pad
+            y = frame.y1 - pad - h if "upper" in corner else frame.y0 + pad
+            room = Bbox.from_extents(x - pad, y - pad, x + w + pad, y + h + pad)
+            if any(_touches(room, s, filled) for window, s, filled in around if shading_counts or not window):
+                continue
+            at = ((x - frame.x0) / frame.width, (y - frame.y0) / frame.height)
+            return tag("legend", ax.legend(**kw, loc="lower left", bbox_to_anchor=at))
+    ax.set_ylim(bottom, top)
+    return None
+
+
+def settle_keys(*, grow=0.3):
+    """Move the key of a one-panel figure inside it, now that everything is drawn; it stays above if nothing fits."""
+    for _, key in drawn_parts().get("legend", ()):
+        ax, own = key.axes, getattr(key, "_brainplot_movable", None)
+        if None in (own, ax) or ax.get_legend() is not key or ax.figure.axes != [ax] or composing(ax.figure):
+            continue
+        marks = {t.get_text(): h for t, h in zip(key.get_texts(), key.legend_handles)}  # as restyled since
+        own |= {"handles": [marks[n] for n in shown(own["labels"])], "prop": key.get_texts()[0].get_fontproperties()}
+        ax.legend_ = None
+        if ax.figure.get_layout_engine() is not None:
+            ax.figure.draw_without_rendering()  # the panel takes the room the key had
+        inside = key_inside(ax, grow=grow, **own)
+        if inside is None:
+            ax.legend_ = key
+            continue
+        for text in inside.get_texts():
+            text.set_color(key.get_texts()[0].get_color())
+
+
 def legend_above(ax, active, **kwargs):
-    """The names above the panel, starting at its left edge, so the key never covers data; as few rows as fit."""
+    """The names above the panel, starting at its left edge, so the key never covers data; as few rows as fit.
+
+    ``settle_keys`` moves the key of a one-panel figure inside once the figure is complete.
+    """
+    asked = kwargs.get("ncol")
     handles, labels = kwargs.pop("handles", None), kwargs.pop("labels", None)
     if handles is None:
         handles, labels = ax.get_legend_handles_labels()
@@ -383,6 +479,9 @@ def legend_above(ax, active, **kwargs):
         key = ax.legend(row_major(handles, ncol), row_major(shown(labels), ncol), **{**kw, **kwargs, "ncol": ncol})
         if len(columns) > 1 and key.get_window_extent(measure_on(ax)).width <= room:
             break
+    look = {k: v for k, v in kwargs.items() if k not in ("loc", "bbox_to_anchor", "ncol")}
+    if active.name != "legacy":
+        key._brainplot_movable = {"handles": handles, "labels": labels, "ncol": asked, "prop": kw["prop"], **look}
     return tag("legend", key)
 
 
@@ -392,6 +491,8 @@ def styled_legend(ax, active, look, **kwargs):
     kw["prop"] = house_font(look["size"], legacy=active.name == "legacy")
     if look["loc"] in (None, "above", "top_strip"):
         leg = legend_above(ax, active, **{**kwargs, **kw})
+        if look["loc"] is not None:
+            leg._brainplot_movable = None
     else:
         leg = ax.legend(**{"handlelength": 1.6, "frameon": False, **kwargs, "ncol": 1, **kw, "loc": look["loc"]})
         tag("legend", leg)

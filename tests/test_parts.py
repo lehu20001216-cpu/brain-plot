@@ -138,6 +138,8 @@ def settings():
                 value = SAMPLE.get(prop, LOC.get(name.split()[0], "center left"))
                 if part == "legend" and prop == "loc":
                     value = "center left"
+                if (part, prop) == ("legend", "ncol"):
+                    value = 2
                 if (part, prop) == ("window_name", "weight"):
                     value = "normal"
                 yield name, part, {prop: value}
@@ -388,9 +390,10 @@ def test_shared_key_of_a_combined_figure_is_a_part():
     d = combined(legend_size=11.0, legend_color="#C81E6E")
     (key,) = d.parts["legend"]
     assert {(t.get_size(), to_hex(t.get_color())) for t in key.get_texts()} == {(11.0, "#c81e6e")}
-    assert not combined(legend=False).fig.legends
-    with pytest.raises(ValueError, match="its own place"):
-        combined(legend="upper right")
+    assert not combined(legend=False).parts.get("legend")
+    assert combined(legend="above").fig.legends  # in a row of its own
+    with pytest.raises(ValueError, match="can be one of"):
+        combined(legend="center left")
 
 
 @pytest.mark.parametrize("kw", [{"figsize": (5, 3)}, {"axes_style": "cross"}, {"grid": [["met"]]}], ids=str)

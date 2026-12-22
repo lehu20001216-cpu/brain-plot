@@ -202,7 +202,7 @@ def plot_curve(
             at = y[int(np.flatnonzero(xv == m)[0])]
             tag(
                 "mark",
-                *ax.plot([m], [at], ls="none", marker="o", ms=7.5, mfc="none", mec=col, mew=1.0, zorder=4),
+                *ax.plot([m], [at], ls="none", color=col, marker="o", ms=7.5, mfc="none", mec=col, mew=1.0, zorder=4),
                 item=i,
             )
     if xv.size <= 12:

@@ -215,7 +215,7 @@ ABSENT = {
 
 
 # a second value, for figures whose own default is the first one
-OTHER = {"alpha": (0.2,), "style": ("-",), "weight": ("normal",), "loc": ("lower left",)}
+OTHER = {"alpha": (0.2,), "style": ("-",), "weight": ("normal",), "loc": ("lower left",), "ncol": (2,)}
 
 
 def pixels(d):

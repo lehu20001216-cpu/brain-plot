@@ -32,7 +32,7 @@ def saved(d, path):
 def test_every_group_has_one_name(combo, tmp_path):
     ids = [e.get("id") for e in saved(combo, tmp_path / "f").iter() if e.get("id")]
     assert not [k for k, n in Counter(ids).items() if n > 1]
-    assert {"panel-a", "panel-b", "letter-a", "letter-b", "legend-1", "colorbar-1"} <= set(ids)
+    assert {"panel-a", "panel-b", "letter-a", "letter-b", "panel-a-legend-1", "colorbar-1"} <= set(ids)
     assert {"panel-a-line-Face-1", "panel-a-line-Car-w-o-wheels-1"} <= set(ids)
 
 

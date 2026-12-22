@@ -564,6 +564,15 @@ def _measure_topo_outline_ratio(draw_fn: Callable[[Any], Any], style: Any, dpi: 
     return (max(0.5, min(1.0, ratio)), (bb[3] - bb[1]) / float(ab.height))
 
 
+def _key_handles(guide: LegendGuide) -> list[Any]:
+    from matplotlib.lines import Line2D
+
+    return [
+        Line2D([], [], color=color, linestyle=dash, linewidth=width, marker=mark or None, markersize=4.5, label=name)
+        for name, color, dash, width, mark in guide.entries
+    ]
+
+
 def _measure_legend_guide_mm(
     guide: LegendGuide,
     *,
@@ -575,26 +584,13 @@ def _measure_legend_guide_mm(
     """Measure a LegendGuide on a temporary canvas and return (width_mm, height_mm)."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
-    from matplotlib.lines import Line2D
 
     from ._render._axes import house_font
 
     active = resolve_style(style)
     is_legacy = active.name == "legacy"
     use_ncol = int(ncol) if ncol is not None else min(len(guide.entries), 6)
-    handles = [
-        Line2D(
-            [],
-            [],
-            color=col,
-            linestyle=ls,
-            linewidth=lw,
-            marker=(mk if mk else None),
-            markersize=4.5,
-            label=lbl,
-        )
-        for lbl, col, ls, lw, mk in guide.entries
-    ]
+    handles = _key_handles(guide)
     fig = Figure(figsize=(200.0 * MM, 40.0 * MM), dpi=dpi, facecolor="#FFFFFF")
     FigureCanvasAgg(fig)
     fp = house_font(active.legend_size if size is None else size, legacy=is_legacy)
@@ -689,7 +685,15 @@ def _measure_spec(key: Any, spec: PanelSpec, *, style: Any, dpi: int = 300) -> M
         fig.canvas.draw()
         l_mm, r_mm, t_mm, b_mm = _tight_deco_mm(ax, fig, fig.canvas.get_renderer(), (pad, pad, dw, dh))
         return MeasuredSlot(
-            key=key, data_w_mm=dw, data_h_mm=dh, left_mm=l_mm, right_mm=r_mm, top_mm=t_mm, bottom_mm=b_mm, guides=guides
+            key=key,
+            data_w_mm=dw,
+            data_h_mm=dh,
+            left_mm=l_mm,
+            right_mm=r_mm,
+            top_mm=t_mm,
+            bottom_mm=b_mm,
+            guides=guides,
+            extra={"ax": ax},
         )
 
     if spec.kind == "topo_single":
@@ -924,6 +928,7 @@ def compose_mosaic(
     label_panels: bool = True,
     clear_titles: bool = True,
     outer_labels: str = "",
+    legend_inside: bool = False,
 ) -> Display:
     """Measure, place, draw guides, and apply house rules for a multi-panel mosaic figure.
 
@@ -937,13 +942,15 @@ def compose_mosaic(
       reserved slots after panels are placed.
     - ``outer_labels`` (``"x"``, ``"y"`` or ``"xy"``) names the axes the panels share: only the lowest panel of a
       column and the leftmost of a row then keep those labels.
+    - ``legend_inside``: if one panel alone needs the key, it goes into a free corner of that panel and its slot is
+      dropped; with no corner free it stays in its slot.
     """
+    asked = dict(locals())
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.cm import ScalarMappable
     from matplotlib.figure import Figure
-    from matplotlib.lines import Line2D
 
-    from ._render._axes import house_font, panel_name, shift_key
+    from ._render._axes import KEY_CORNERS, house_font, key_inside, panel_name, shift_key
     from .mosaic import _extract_spans, _index_to_panel_label, _parse_layout
 
     active = resolve_style(style)
@@ -963,6 +970,9 @@ def compose_mosaic(
     # Identify guide slot keys vs panel slot keys.
     def _is_legend_slot(k: Any) -> bool:
         return isinstance(k, str) and (k == "legend" or k.startswith("legend:"))
+
+    def _only_legend(row: Sequence[Any]) -> bool:
+        return any(map(_is_legend_slot, row)) and all(_is_legend_slot(k) or k in (".", None) for k in row)
 
     def _is_cbar_slot(k: Any) -> bool:
         return isinstance(k, str) and (k == "cbar" or k.startswith("cbar:"))
@@ -1006,6 +1016,28 @@ def compose_mosaic(
     leg_assign: dict[Any, LegendGuide] = {}
     key_ncol: dict[Any, int] = {}
     key_look = shared_legend(active) if legend_slots and leg_guides else None
+    key_loc = key_look.pop("loc") if key_look else None
+    holders = [k for k, m in measured.items() if any(isinstance(g, LegendGuide) for g in m.guides)]
+    alone = legend_inside and len(leg_guides) == len(holders) == 1 and "ax" in measured[holders[0]].extra
+    corners = [key_loc] if key_loc else KEY_CORNERS
+    if key_loc not in ((None, "above", *KEY_CORNERS) if alone else (None,)):
+        raise ValueError(
+            f"the key of this figure has its own place; legend_loc={key_loc!r} has no effect here."
+            + f" It can be one of {('above', *KEY_CORNERS)}." * alone
+        )
+    inside = None  # draws the key in its panel
+
+    def draw_inside(ax):
+        look = {"prop": house_font(key_look["size"], legacy=is_legacy), "labelcolor": key_look["color"]}
+        guide = leg_guides[0]
+        return key_inside(
+            ax, _key_handles(guide), [e[0] for e in guide.entries], ncol=key_look["ncol"], corners=corners, **look
+        )
+
+    if key_look and alone and key_loc != "above" and not is_legacy and draw_inside(measured[holders[0]].extra["ax"]):
+        inside, legend_slots = draw_inside, []
+        grid = [["." if _is_legend_slot(k) else k for k in row] for row in grid if not _only_legend(row)]
+        spans, nrows = _extract_spans(grid), len(grid)
     if key_look is not None:
         legend_ncol = key_look["ncol"] or legend_ncol
         for idx, lk in enumerate(legend_slots):
@@ -1130,10 +1162,7 @@ def compose_mosaic(
             col_gaps.append(gap)
     row_gaps: list[float] = []
     for r in range(nrows - 1):
-        bot_is_leg = all(_is_legend_slot(x) or x == "." for x in grid[r + 1]) and any(
-            _is_legend_slot(x) for x in grid[r + 1]
-        )
-        row_gaps.append(3.0 if bot_is_leg else gap)
+        row_gaps.append(3.0 if _only_legend(grid[r + 1]) else gap)
 
     total_w = 2.0 * margin + sum(col_total) + sum(col_gaps)
     total_h = 2.0 * margin + sum(row_total) + sum(row_gaps)
@@ -1357,6 +1386,8 @@ def compose_mosaic(
                                 break
 
     # Step 3: Draw deduplicated guides into their reserved slots.
+    if inside and inside(lead_axes[holders[0]]) is None:  # what the trial drawing did not show is in the way
+        return compose_mosaic(**{**asked, "legend_inside": False})
     for lk, lg in leg_assign.items():
         r_sl, c_sl = spans[lk]
         span_x0 = col_x0[c_sl.start]
@@ -1366,19 +1397,7 @@ def compose_mosaic(
         cx = sc(0.5 * (span_x0 + span_x1)) / fig_w_mm
         cy = sc(0.5 * (span_y0 + span_y1)) / fig_h_mm
         use_ncol = key_ncol[lk]
-        handles = [
-            Line2D(
-                [],
-                [],
-                color=col,
-                linestyle=ls,
-                linewidth=lw,
-                marker=(mk if mk else None),
-                markersize=4.5,
-                label=lbl,
-            )
-            for lbl, col, ls, lw, mk in lg.entries
-        ]
+        handles = _key_handles(lg)
         key = fig.legend(
             handles=row_major(handles, use_ncol),
             loc="center",

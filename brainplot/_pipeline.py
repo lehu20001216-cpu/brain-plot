@@ -176,25 +176,23 @@ def apply_post_plot_options(
     check_call()  # before anything is saved
     if disp.caption() is None and notes():
         disp.caption(" ".join(notes()))
-    if not opts:
-        return disp
+    from ._render._axes import key_height_pt, settle_keys
 
-    target_ax = disp.ax
-    if "title" in opts:
-        from ._render._axes import key_height_pt
-
-        key = key_height_pt(target_ax)
-        target_ax.set_title(str(opts["title"]), pad=key + 4 if key else None)
-    if "xlabel" in opts:
-        target_ax.set_xlabel(str(opts["xlabel"]))
-    if "ylabel" in opts:
-        target_ax.set_ylabel(str(opts["ylabel"]))
+    opts, target_ax = opts or {}, disp.ax
     if "xlim" in opts:
         lo, hi = opts["xlim"]
         target_ax.set_xlim(lo, hi)
     if "ylim" in opts:
         lo, hi = opts["ylim"]
         target_ax.set_ylim(lo, hi)
+    settle_keys(grow=0.0 if "ylim" in opts else 0.3)
+    if "title" in opts:
+        key = key_height_pt(target_ax)
+        target_ax.set_title(str(opts["title"]), pad=key + 4 if key else None)
+    if "xlabel" in opts:
+        target_ax.set_xlabel(str(opts["xlabel"]))
+    if "ylabel" in opts:
+        target_ax.set_ylabel(str(opts["ylabel"]))
     if "caption" in opts:
         disp.caption(str(opts["caption"]))
     if "save" in opts:

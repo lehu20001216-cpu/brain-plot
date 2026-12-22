@@ -141,11 +141,14 @@ def test_condition_maps_leave_no_empty_cell(n, n_groups, info):
     data = {f"g{g}": evs() for g in range(n_groups)} if n_groups > 1 else evs()
     d = bp.erp.waveform_topomap(data, picks=info["ch_names"][:1], window=(0.2, 0.4))
     d.fig.canvas.draw()
-    (key,) = d.fig.legends
+    slots, clims = _slots(d), set()
+    key = slots["wf_0"][0].get_legend()  # a lone waveform holds its key, unless there are too many names for it
+    assert key is None or n_groups == 1
+    assert key is not None or n_groups == 2 or n > 6
+    key = key or d.fig.legends[0]
     assert n % key._ncols == 0  # the key has no short row either
     looks = {(h.get_color(), h.get_linestyle()) for h in key.legend_handles}
     assert len(looks) == n  # no two conditions look the same
-    slots, clims = _slots(d), set()
     for g in range(n_groups):
         maps, wave = slots[f"topo_{g}"], slots[f"wf_{g}"][0].get_position()
         boxes = [m.get_window_extent() for m in maps]

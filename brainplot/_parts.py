@@ -310,6 +310,7 @@ class _Call:
 
 
 _call: ContextVar[_Call | None] = ContextVar("brainplot_call", default=None)
+_trial: ContextVar[bool] = ContextVar("brainplot_trial", default=False)
 
 
 def _options(names: Iterable[str]) -> str:
@@ -472,9 +473,11 @@ def trial():
     while call is not None:
         calls.append((call, dict(call.counts), list(call.notes)))
         call = call.parent
+    before = _trial.set(True)
     try:
         yield
     finally:
+        _trial.reset(before)
         for call, counts, texts in calls:
             call.counts, call.notes = counts, texts
 
@@ -537,6 +540,11 @@ def tag(part: str, *artists: Any, item: int = 0) -> Any:
         if call is not None:
             call.drawn.append((part, item, a))
     return artists[0] if artists else None
+
+
+def composing(fig: Any) -> bool:
+    """Whether ``fig`` is a combined figure, or a trial drawing for one: more panels may follow."""
+    return _trial.get() or hasattr(fig, "_brainplot_compose_scale")
 
 
 def call_figure() -> str | None:
@@ -649,11 +657,9 @@ def shared_legend(active: Any) -> dict[str, Any] | None:
         if "legend" in call.parts:
             call.asked.add("legend")
             given.append(check_parts({"legend": call.parts["legend"]})["legend"])
-    out, shown = {"ncol": None, "size": active.legend_size, "color": None}, True
+    out, shown = {"loc": None, "ncol": None, "size": active.legend_size, "color": None}, True
     for value in given:
         if isinstance(value, Mapping):
-            if "loc" in value:
-                raise ValueError("the key of a combined figure has its own place; legend_loc has no effect here.")
             shown = True
             out.update(value)
         elif value is not None:

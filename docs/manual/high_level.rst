@@ -53,7 +53,7 @@ Editing a figure as SVG
 -----------------------
 
 ``disp.save("figure1.svg")`` keeps text as text and names the groups, so Illustrator, Inkscape and Figma list them:
-``panel-a``, ``letter-a``, ``panel-a-line-Face-1``, ``legend-1``, ``colorbar-1``. A row of scalp maps is one group.
+``panel-a``, ``letter-a``, ``panel-a-line-Face-1``, ``legend-1`` (``panel-a-legend-1`` inside a panel), ``colorbar-1``. A row of scalp maps is one group.
 
 Lightweight ``brainplot`` CLI
 -----------------------------

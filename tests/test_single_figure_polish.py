@@ -1,6 +1,7 @@
-"""The house rules every single figure shares: reference lines, keys above the plot, one kind of colour bar."""
+"""The house rules every single figure shares: reference lines, where the key goes, one kind of colour bar."""
 
 import matplotlib
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
@@ -23,18 +24,54 @@ def test_gfp_starts_at_zero_and_difference_keeps_its_negative_side():
     assert bp.erp.difference(curves(0.0), times=T).ax.get_ylim()[0] < 0
 
 
-@pytest.mark.parametrize(
-    "draw",
-    [
-        lambda: bp.erp.difference(curves(0.0), times=T),
-        lambda: bp.tfr.psd(np.arange(2, 40), np.ones((3, 38)) + np.arange(3)[:, None], labels=["A", "B", "C"]),
-    ],
-    ids=["difference", "psd"],
-)
-def test_key_sits_above_the_plot(draw):
-    d = draw()
+def key_and_panel(d):
     d.fig.canvas.draw()
-    assert d.ax.get_legend().get_window_extent().y0 >= d.ax.get_window_extent().y1
+    return d.ax.get_legend().get_window_extent(), d.ax.get_window_extent()
+
+
+def through(*corners):
+    """Two curves that meet both edges in the middle and run through the named corners; the others stay free."""
+    x = np.linspace(0, 1, T.size)
+    side = {"left": x < 0.45, "right": x > 0.55, "middle": abs(x - 0.5) < 0.03}
+    reach = lambda edge: sum(side[c.split()[1]] for c in (*corners, f"{edge} middle") if edge in c) * 1.0
+    return {"Up": reach("upper"), "Down": -reach("lower")}
+
+
+@pytest.mark.parametrize(
+    "taken,free",
+    [
+        ((), "upper right"),
+        (("upper right",), "upper left"),
+        (("upper right", "upper left"), "lower right"),
+        (("upper right", "upper left", "lower right"), "lower left"),
+    ],
+)
+def test_key_of_one_panel_takes_the_first_free_corner(taken, free):
+    d = bp.erp.waveform(through(*taken), times=T - T[0] + 0.01, unit="uV")
+    key, panel = key_and_panel(d)
+    assert ("upper" in free) == (key.y0 > (panel.y0 + panel.y1) / 2)
+    assert ("right" in free) == (key.x0 > (panel.x0 + panel.x1) / 2)
+
+
+def test_key_with_no_free_corner_makes_the_axis_taller():
+    full = {"Up": np.ones(T.size), "Down": -np.ones(T.size)}
+    d = bp.erp.waveform(full, times=T, unit="uV")
+    plain = bp.erp.waveform(full, times=T, unit="uV", legend=False)
+    key, panel = key_and_panel(d)
+    assert panel.y0 < key.y0 < key.y1 < panel.y1 and d.ax.get_ylim()[1] > plain.ax.get_ylim()[1]
+    assert key.y0 > d.ax.transData.transform((0, 1.0))[1]
+
+
+def test_key_stays_above_when_the_axis_is_fixed_or_many_panels_share_a_figure():
+    full = {"Up": np.ones(T.size), "Down": -np.ones(T.size)}
+    key, panel = key_and_panel(bp.erp.waveform(full, times=T, unit="uV", ylim=(-1.05, 1.05)))
+    assert key.y0 >= panel.y1
+    key, panel = key_and_panel(bp.erp.waveform(full, times=T, unit="uV", legend="above"))
+    assert key.y0 >= panel.y1
+    fig, axes = plt.subplots(1, 2)
+    bp.erp.waveform(full, times=T, unit="uV", ax=axes[0])
+    fig.canvas.draw()
+    assert axes[0].get_legend().get_window_extent().y0 >= axes[0].get_window_extent().y1
 
 
 def test_event_line_is_dashed():
@@ -182,3 +219,24 @@ def test_paired_statistics_match_people_not_rows():
     t = stats.ttest_rel(wide["A"], wide["B"]).statistic
     ax = bp.behavior.paired(df, x="cond", y="rt", annotate_stats=True).ax
     assert any(f"= {t:.2f},".replace("-", "−") in txt.get_text() for txt in ax.texts)
+
+
+@pytest.mark.parametrize("polarity", ["positive_up", "negative_up"])
+def test_no_curve_runs_through_the_name_of_its_window(polarity):
+    sign = -1 if polarity == "negative_up" else 1
+    waves = {"A": sign * np.exp(-(((T - 0.2) / 0.05) ** 2)), "B": np.zeros(T.size)}
+    d = bp.erp.waveform(waves, times=T, unit="uV", windows=[(0.15, 0.25, "N170")], polarity=polarity)
+    d.fig.canvas.draw()
+    (name,), line = d.parts["window_name"], d.parts["line"][0]
+    assert (
+        not line.get_transform().transform_path(line.get_path()).intersects_bbox(name.get_window_extent(), filled=False)
+    )
+
+
+@pytest.mark.parametrize("kw", [{}, {"legend_ncol": 1}, {"legend_ncol": 2, "legend_size": 9.0}], ids=str)
+def test_key_keeps_the_order_and_the_look_asked_for(kw):
+    waves = {f"condition number {i}": np.full((3, T.size), float(i)) for i in range(1, 5)}
+    key = bp.erp.gfp(waves, times=T, **kw).ax.get_legend()
+    rows = np.array_split([t.get_text()[-1] for t in key.get_texts()], key._ncols)
+    assert "".join(np.ravel(rows, order="F")) == "1234"
+    assert key.get_texts()[0].get_size() == kw.get("legend_size", key.get_texts()[0].get_size())

@@ -6,7 +6,7 @@ import warnings
 import numpy as np
 
 from .._color import tint
-from .._design import design_dashes, key_columns, shown
+from .._design import design_dashes, shown
 from .._inputs import require_voltage, scale_eeg, seconds
 from .._house import (
     ERP_BAND,
@@ -16,6 +16,7 @@ from .._house import (
     STYLE,
     cross_axes,
     data_ylim,
+    room_for_names,
     format_tick_value,
     journal_l_axes,
     legend_room,
@@ -32,6 +33,7 @@ from ._axes import (
     new_ax,
     panel_name,
     set_tick_fonts,
+    styled_legend,
     time_axis,
 )
 
@@ -750,43 +752,44 @@ def plot_erp_waveform(
         ylim = [float(min(ylim)), float(max(ylim))]
     else:
         ylim = data_ylim(dict(enumerate(series)), height_pt, negative_up)
+        name = None if is_legacy or not any(w[2] for w in window_list) else look("window_name")
+        if name is not None:
+            panel = ax.get_window_extent(renderer).width * 72 / root_fig.dpi, height_pt
+            low, high = np.min(low_env, axis=0), np.max(high_env, axis=0)
+            ylim = room_for_names(ylim, ts, low, high, window_list, name["size"], panel, negative_up)
     lo, hi = ts[0], ts[-1]
     key = look("legend") if not compose and labels and len(labels) > 1 and stroke else None
-    if key is not None:
+    if key is not None and not is_legacy:
+        styled_legend(ax, theme, key, labelspacing=0.25)
+    elif key is not None:
         legend_loc = key["loc"]
-        key_font = house_font(key["size"], legacy=is_legacy)
-        use_top_strip = legend_loc in ("top_strip", "above") or (legend_loc is None and not is_legacy)
-        if use_top_strip:
-            handles = ax.get_legend_handles_labels()[0]
-            columns = [key["ncol"]] if key["ncol"] else [min(len(labels), 3)] if is_legacy else key_columns(labels)
-            for ncol in columns:
-                legend = ax.legend(
-                    handles=row_major(handles, ncol),
-                    loc="lower left",
-                    bbox_to_anchor=(0.0, 1.05 if is_legacy else 1.02),
-                    ncol=ncol,
-                    prop=key_font,
-                    frameon=False,
-                    borderaxespad=0.0,
-                    handlelength=1.6,
-                    columnspacing=0.9,
-                    labelspacing=0.25,
-                    borderpad=0.4 if is_legacy else 0.0,
-                )
-                if legend.get_window_extent(renderer).width <= ax.get_window_extent(renderer).width:
-                    break
+        if legend_loc in ("top_strip", "above"):
+            columns = key["ncol"] or min(len(labels), 3)
+            legend = ax.legend(
+                handles=row_major(ax.get_legend_handles_labels()[0], columns),
+                loc="lower left",
+                bbox_to_anchor=(0.0, 1.05),
+                ncol=columns,
+                prop=house_font(key["size"], legacy=True),
+                frameon=False,
+                borderaxespad=0.0,
+                handlelength=1.6,
+                columnspacing=0.9,
+                labelspacing=0.25,
+                borderpad=0.4,
+            )
         elif legend_loc is not None:
             legend = ax.legend(
                 loc=legend_loc,
                 ncol=key["ncol"] or 1,
-                prop=key_font if not is_legacy else house_font(STYLE["legend.fontsize"]),
+                prop=house_font(STYLE["legend.fontsize"]),
                 frameon=False,
                 **LEGEND_KW,
             )
         else:
             legend = ax.legend(
                 loc="upper right",
-                prop=house_font(theme.legend_size if not is_legacy else STYLE["legend.fontsize"]),
+                prop=house_font(STYLE["legend.fontsize"]),
                 frameon=STYLE["legend.frameon"],
                 **LEGEND_KW,
             )
@@ -809,7 +812,7 @@ def plot_erp_waveform(
                     legend.remove()
                     legend = ax.legend(
                         loc=("upper" if high != negative_up else "lower") + " right",
-                        prop=house_font(theme.legend_size if not is_legacy else STYLE["legend.fontsize"]),
+                        prop=house_font(STYLE["legend.fontsize"]),
                         frameon=STYLE["legend.frameon"],
                         **LEGEND_KW,
                     )

@@ -133,7 +133,7 @@ def plot_erp_combo(
     from .. import erp as _erp
     from .._compose import ColorGuide
     from .topomap import banded_cmap
-    from .._house import data_ylim
+    from .._house import data_ylim, room_for_names
     from ..mosaic import (
         compose_mosaic,
         panel_spec,
@@ -214,6 +214,11 @@ def plot_erp_combo(
             col_gap = (wave_w - ncol_t * d_topo) / max(1, ncol_t - 1)
         wave_sz = (wave_w, wave_h)
         ylim_shared = data_ylim(stats, wave_sz[1] * 72.0 / 25.4, negative_up)
+        if not is_legacy:
+            curves, panel_pt = np.array([m for m, _ in stats.values()]), [v * 72.0 / 25.4 for v in wave_sz]
+            ylim_shared = room_for_names(
+                ylim_shared, times_s, curves.min(0), curves.max(0), win_arg, active.title_size, panel_pt, negative_up
+            )
         n_panels = len(panels_meta)
         win_hdr = f"{comp_name}  {tmin_ms:g}–{tmax_ms:g} ms".strip()
 
@@ -281,6 +286,7 @@ def plot_erp_combo(
             ),  # the key reads like the maps: same rows, same order, no short row
             style=style,
             kind="erp_combo",
+            legend_inside=True,
         )
 
     # ---------- map_placement == "inset" (3 cols × 2 rows, matching signed baseline) ----------
@@ -378,6 +384,7 @@ def plot_erp_combo(
         outer_labels="" if is_legacy else "xy",  # all panels share both scales
         style=style,
         kind="erp_combo",
+        legend_inside=True,
     )
 
 
@@ -762,6 +769,7 @@ def plot_erp_tfr(
         },
         style=style,
         kind="erp_tfr",
+        legend_inside=True,
         outer_labels="x",
     )
     stacked = [ax for ax in disp.fig.axes if not hasattr(ax, "_colorbar")]
@@ -882,6 +890,7 @@ def plot_source_wave(
         },
         style=style,
         kind="source_wave",
+        legend_inside=True,
     )
 
 

@@ -6,10 +6,16 @@
   figures (`bp.erp.combo` is now `bp.erp.waveform_topomap`). Old names still work with a `FutureWarning` that gives the
   new one, except `kind="psd_topomap"`, which raises. Table in `docs/manual/migration.rst`.
 - New entries `bp.erp.difference`, `bp.erp.gfp`, `bp.microstate.tanova` and `bp.behavior.quantiles`; every figure is also a function.
-- Single figures share one set of rules: a dashed event line and thin zero line, the key above the plot, GFP from 0, colour
+- Single figures share one set of rules: a dashed event line and thin zero line, GFP from 0, colour
   bars 2 mm wide with their real limits on the ends. Power-spectrum bands are thin named rules instead of grey blocks.
 - Rows of scalp maps on one scale cover every value on show (98 % of the scalp before, which cut the strongest patches).
 - `bp.erp.erpimage(..., sigma=...)` no longer repeats the first and last trial into a coloured band at each edge.
+- The key of a figure with one panel sits in a free corner of that panel (upper right, upper left, lower right, lower
+  left, whichever holds no curve, band, name or mark). With no corner free the vertical axis grows by up to 30 %; if that
+  is not enough, or with a fixed `ylim`, the key stays outside. The same holds for the waveform of `waveform_topomap`,
+  `waveform_tfr` and `envelope_waveform` when it is the only one. `legend="above"` brings the old place back. Figures with
+  several panels keep one shared key outside. A waveform's axis also leaves room for the names of its windows, and
+  `legend_ncol=` no longer changes the order of the names.
 - Behaviour figures: every error bar is the 95 % CI (`bar` drew the standard error), `bar` shows the subjects, `box` shows
   values past the whiskers, `violin` shows the quartiles. `paired` is one drawing for any number of conditions, with mean
   and CI unless `ci=False`; `annotate_stats=True` now matches people by the subject column instead of by row.

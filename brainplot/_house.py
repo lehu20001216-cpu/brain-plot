@@ -452,6 +452,20 @@ def data_ylim(stats, height_pt=None, negative_up=False):
     return ylim
 
 
+def room_for_names(ylim, x, low, high, windows, size_pt, panel_pt, negative_up=False):
+    """``ylim`` with its top moved so far up that no curve reaches a window's name, which hangs from the top edge."""
+    (width, height), (bottom, top) = panel_pt, ylim[::-1] if negative_up else ylim
+    strip = 0.03 + (1.2 * size_pt + 1) / height
+    for start, end, *name in windows:
+        if name and name[0]:
+            reach = 0.35 * size_pt * len(name[0]) / width * (x[-1] - x[0])
+            under = np.abs(x - (start + end) / 2) <= reach
+            curve = low[under].min() if negative_up else high[under].max()
+            need = (curve - strip * bottom) / (1 - strip)
+            top = min(top, need) if negative_up else max(top, need)
+    return [float(v) for v in ((top, bottom) if negative_up else (bottom, top))]
+
+
 def row_major(items, ncol):
     """Reorder legend entries so Matplotlib's column-wise fill reads left to right, row by row."""
     items = list(items)

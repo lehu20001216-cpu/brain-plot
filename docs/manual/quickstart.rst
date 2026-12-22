@@ -142,7 +142,7 @@ Units, style presets, and dataset provenance
     sensor dots, and subtle gridlines on curve/statistical axes only.
 
 * Multi-condition ERP/PSD plots with ``k >= 4`` series automatically enable
-  color + dash redundancy and place an exterior top-strip legend; microstate
+  color + dash redundancy; microstate
   segmentation bars render as clean solid blocks by default and overlay hatches
   when ``accessible=True`` (or ``grayscale=True`` / ``hatch=True``) is set.
 * Offline examples load ``examples/data/eegbci_real_fixture.npz`` via

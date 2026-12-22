@@ -9,6 +9,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+import numpy as np
+
+from ._house import row_major
 from ._parts import AS_DRAWN, LOOKS, drawn_parts, part_looks, picked
 
 
@@ -252,8 +255,11 @@ def restyle(figure: str | None, active: Any) -> None:
         if any(v is not None for v in key.values()):
             from ._render._axes import styled_legend
 
-            texts = [t.get_text() for t in legend.get_texts()]
-            handles, ax = list(legend.legend_handles), legend.axes
+            order = np.argsort(
+                row_major(range(len(legend.get_texts())), legend._ncols)
+            )  # as read, not column by column
+            texts = [legend.get_texts()[i].get_text() for i in order]
+            handles, ax = [legend.legend_handles[i] for i in order], legend.axes
             full = {"loc": key["loc"], "ncol": key["ncol"], "size": key["size"], "color": key["color"]}
             full["size"] = full["size"] or legend.get_texts()[0].get_fontsize()
             full["color"] = full["color"] or legend.get_texts()[0].get_color()
