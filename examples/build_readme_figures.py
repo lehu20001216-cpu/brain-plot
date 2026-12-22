@@ -26,7 +26,6 @@ from brainplot.mosaic import (
     compose_mosaic,
     panel_spec,
     shared_rounded_vlim,
-    shared_topo_scale,
     topo_maps_panel_spec,
 )
 from examples.build_real_eeg_fixture import _fit_microstates_kmeans
@@ -117,13 +116,13 @@ def key(ax, names, colors, **kw):
 
 
 def example_erp():
-    """One row per component: the waves, each condition on the head, then their difference, all on one scale."""
+    """One row per component: the waves, each condition on the head, then their difference; every row has the same scale."""
     maps = {}
     for comp in NAMES:
         x, t = data(comp)
-        a, b = mean_in(x[:, :2], t, WINDOW[comp]).mean(0)
-        maps[comp] = [a, b, a - b]
-    vlim, cmap = shared_topo_scale([v for row in maps.values() for v in row], INFO)
+        first, second = mean_in(x[:, :2], t, WINDOW[comp]).mean(0)
+        maps[comp] = [first, second, first - second]
+    vlim = shared_rounded_vlim([v for row in maps.values() for v in row], INFO)
     panels, layout = {}, []
     for comp in NAMES:
         w = [round(1000 * s) for s in WINDOW[comp]]
@@ -136,12 +135,11 @@ def example_erp():
             labels=[a, b, f"{a} − {b.lower()}\n{w[0]}–{w[1]} ms"],
             masks=[None, None, cluster_sites(comp)],
             vlim=vlim,
-            cmap=cmap,
             diameter_mm=20.0,
             label_panel=False,
         )
-        layout.append([comp, f"{comp}_map", "." if layout else "cbar"])
-    return compose_mosaic(layout, panels, panel_gap_mm=2.5)
+        layout.append([comp, f"{comp}_map", f"cbar:{comp}"])
+    return compose_mosaic(layout, panels, panel_gap_mm=2.5, cbar_height_by_group={f"cbar:{c}": 11.0 for c in NAMES})
 
 
 def example_microstate():
