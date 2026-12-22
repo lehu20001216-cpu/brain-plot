@@ -308,7 +308,8 @@ def main() -> int:
                 fail = True
 
         scheduled_tests = route_tests(staged_all)
-        snap_env = os.environ.copy()
+        # In a linked worktree git exports GIT_DIR: tests that run git would then commit to this repository.
+        snap_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         existing_pythonpath = snap_env.get("PYTHONPATH", "")
         snap_env["PYTHONPATH"] = f"{snap.name}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else snap.name
 
