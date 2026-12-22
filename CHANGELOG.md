@@ -12,6 +12,9 @@
 - `bp.erp.erpimage(..., sigma=...)` no longer repeats the first and last trial into a coloured band at each edge.
 - `bp.erp.waveform` takes `band_alpha`, `window_color`, `window_alpha`, `legend=False`, `roi_loc` and
   `significance_color`, `significance_lw`, `significance_y`.
+- Behaviour figures: every error bar is the 95 % CI (`bar` drew the standard error), `bar` shows the subjects, `box` shows
+  values past the whiskers, `violin` shows the quartiles. `paired` is one drawing for any number of conditions, with mean
+  and CI unless `ci=False`; `annotate_stats=True` now matches people by the subject column instead of by row.
 - `bp.look` reads the colours, colour bar, frame, strokes and panel layout of a published figure and draws your data in them.
 - `bp.erp.waveform_topomap(..., gif=...)` writes GIFs of scalp maps over time, above a butterfly plot, GFP curves or, with `picks`, the ERP.
 - Scalp maps next to waveforms are smaller: 40 % of the plot height instead of 55 %. Electrode markers are solid dots.

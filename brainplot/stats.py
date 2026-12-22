@@ -269,11 +269,12 @@ def plot(
             disp = Display(root_figure(ax_out), ax_out, kind="distribution")
             return apply_post_plot_options(disp, post_opts, active=active)
 
-        from ._render.modalities import plot_stats
+        from ._render.modalities import plot_stats, subject_column
 
         prepare_axes_and_cax(kwargs, with_cax=False)
         annotate_stats = bool(kwargs.pop("annotate_stats", False))
         nonparametric = bool(kwargs.pop("nonparametric", False))
+        subject = kwargs.pop("subject", None) if kind == "paired" else None
         ax_out = plot_stats(data, kind=kind, **kwargs)
 
         if annotate_stats and kind in ("paired", "scatter"):
@@ -311,9 +312,13 @@ def plot(
                 elif hasattr(data, "columns"):
                     g_col = kwargs.get("x")
                     v_col = kwargs.get("y")
+                    sub_col = subject_column(data, subject)
                     if g_col and v_col:
                         groups = list(dict.fromkeys(data[g_col]))
-                        if len(groups) >= 2:
+                        if sub_col is not None and len(groups) >= 2:  # match people by name, not by row
+                            wide = data.pivot_table(index=sub_col, columns=g_col, values=v_col)[groups[:2]].dropna()
+                            xv, yv = wide.to_numpy(float).T
+                        elif len(groups) >= 2:
                             xv = np.asarray(data.loc[data[g_col] == groups[0], v_col], dtype=float)
                             yv = np.asarray(data.loc[data[g_col] == groups[1], v_col], dtype=float)
                 else:

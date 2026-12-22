@@ -53,8 +53,8 @@ def plot(
     data : pandas.DataFrame | Mapping | array-like
         Tabular behavioral dataset or array.
     kind : str, default 'points'
-        ``'points'`` (each value, mean and 95% CI), ``'paired'`` (each subject joined across conditions; ``ci=True``
-        adds mean and 95% CI and takes any number of conditions), ``'interaction'``, ``'raincloud'``, ``'box'``,
+        ``'points'`` (each value, mean and 95% CI), ``'paired'`` (each subject joined across any number of
+        conditions, with mean and 95% CI unless ``ci=False``), ``'interaction'``, ``'raincloud'``, ``'box'``,
         ``'violin'``, ``'bar'``, ``'histogram'``, ``'ecdf'``, ``'qq'``, ``'quantiles'`` (difference at each percentile,
         ``{name: (n_subjects, n_percentiles)}`` with ``times`` the percentiles), ``'scatter'``, ``'forest'`` or ``'grammar'``.
     ax, subfig, cax : matplotlib Axes / SubFigure, optional
@@ -71,8 +71,6 @@ def plot(
         :class:`brainplot.Display` handle wrapping the rendered figure.
     """
     kind = validate_kind(kind, _BEHAVIOR_KINDS, "behavior", kwargs)
-    paired_ci = kind == "paired" and bool(kwargs.pop("ci", False))
-
     if ax is not None:
         kwargs["ax"] = ax
     if subfig is not None:
@@ -87,13 +85,15 @@ def plot(
         from . import stats
 
         return stats.plot(data, kind=kind, **kwargs)
-    if kind == "paired" and not paired_ci:
-        from . import stats
-
+    if kind == "paired":
         for new, old in (("x", "group"), ("y", "value")):
             if old in kwargs:
                 kwargs[new] = kwargs.pop(old)
-        return stats.plot(data, kind="paired", **kwargs)
+        if kwargs.get("annotate_stats"):
+            from . import stats
+
+            return stats.plot(data, kind="paired", **kwargs)
+        kwargs = {k: v for k, v in kwargs.items() if k not in ("annotate_stats", "nonparametric")}
     if kind == "quantiles":
         from . import stats
 

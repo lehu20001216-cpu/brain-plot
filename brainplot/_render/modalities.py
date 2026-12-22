@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from matplotlib.axes import Axes
+from matplotlib.colors import to_rgba
 
 from .._adapters import (
     extract_epochs_matrix,
@@ -28,6 +29,7 @@ from ._axes import (
     apply_style,
     check_time_unit,
     house_font,
+    legend_above,
     measure_on,
     new_ax,
     style_colorbar,
@@ -293,6 +295,22 @@ def _mean_ci95(vals: np.ndarray) -> tuple[float, float]:
     return m, crit * se
 
 
+def _quartile_mark(ax, at: float, vals: np.ndarray, col: str) -> None:
+    """Middle half of the values as a bar with the median as an open dot."""
+    q25, med, q75 = np.percentile(vals, [25, 50, 75])
+    ax.plot([at, at], [q25, q75], color=col, lw=2.6, solid_capstyle="round", zorder=4)
+    ax.scatter([at], [med], s=18, color="white", edgecolor=col, lw=1.0, zorder=5)
+
+
+def subject_column(df: Any, subject: str | None = None) -> str | None:
+    """The column naming the subjects: ``subject`` if given, else the first usual name found."""
+    if subject is not None:
+        if subject not in df.columns:
+            raise ValueError(f"Column {subject!r} not found; available: {list(df.columns)}.")
+        return subject
+    return next((c for c in ("sub", "subject", "participant", "id") if c in df.columns), None)
+
+
 def plot_behavior(
     data: Any,
     *,
@@ -304,13 +322,15 @@ def plot_behavior(
     order: Sequence[str] | None = None,
     hue_order: Sequence[str] | None = None,
     show_points: bool = True,
+    ci: bool = True,
     ax: Axes | None = None,
     style: str | Style | None = None,
 ) -> Axes:
-    """Draw a behavioral summary plot on one Axes.
+    """Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
 
     Recommended publication-ready geometries (Okabe-Ito, 95% CI, no heavy fills):
-    - ``'paired_points'``: within-subject dots linked by thin gray lines + mean & 95% CI.
+    - ``'paired_points'``: within-subject dots linked by thin gray lines + mean & 95% CI (``ci=False`` leaves these out).
+      Without a subject column, groups of equal size are joined row by row.
     - ``'point_ci'``: individual jittered dots + mean & 95% CI; with ``hue``, one dodged point per level.
     - ``'interaction'``: group (``hue``) × condition (``x``) means with 95% CI and optional raw dots.
 
@@ -415,16 +435,8 @@ def plot_behavior(
         ax.set_xlim(-0.45, len(groups) - 0.55)
         ax.set_xlabel(_axis_label(x), fontproperties=house_font(active.font_size, legacy=is_legacy))
         ax.set_ylabel(_axis_label(y), fontproperties=house_font(active.font_size, legacy=is_legacy))
-        ax.legend(
-            loc="lower left",
-            bbox_to_anchor=(0.0, 1.02),
-            ncol=min(len(hues), 3),
-            frameon=False,
-            prop=house_font(active.legend_size, legacy=is_legacy),
-            handlelength=1.2,
-            columnspacing=1.0,
-            borderaxespad=0.0,
-        )
+        bars = ax.get_legend_handles_labels()[0]
+        legend_above(ax, active, handles=[b[0] for b in bars], labels=[str(h) for h in hues], ncol=min(len(hues), 3))
         return ax
 
     if kind == "paired_points":
@@ -441,14 +453,10 @@ def plot_behavior(
         is_legacy = active.name == "legacy"
         pos = np.arange(len(groups), dtype=float)
 
-        # Draw within-subject connecting lines when subject IDs are available
-        sub_col = subject
-        if is_df and sub_col is None:
-            for cand in ("sub", "subject", "participant", "id"):
-                if cand in data.columns:
-                    sub_col = cand
-                    break
-        if is_df and sub_col is not None and x is not None and y is not None and sub_col in data.columns:
+        # Draw within-subject connecting lines
+        line_kw = dict(color="#B0B0B0", lw=0.45, alpha=0.45, zorder=2)
+        sub_col = subject_column(data, subject) if is_df else None
+        if sub_col is not None and x is not None and y is not None:
             piv = data.pivot_table(index=sub_col, columns=x, values=y, aggfunc="mean")
             for _, row_s in piv.iterrows():
                 xs_s, ys_s = [], []
@@ -457,7 +465,9 @@ def plot_behavior(
                         xs_s.append(pos[g_i])
                         ys_s.append(float(row_s[g_val]))
                 if len(xs_s) >= 2:
-                    ax.plot(xs_s, ys_s, color="#B0B0B0", lw=0.45, alpha=0.55, zorder=2)
+                    ax.plot(xs_s, ys_s, **line_kw)
+        elif len(arrays) > 1 and len({v.size for v in arrays}) == 1:
+            ax.plot(pos, np.stack(arrays), **line_kw)
 
         for i, vals in enumerate(arrays):
             col = active.colors[i % len(active.colors)]
@@ -466,22 +476,24 @@ def plot_behavior(
                 vals,
                 s=8,
                 color=col,
-                alpha=0.42,
+                alpha=0.38,
                 lw=0,
                 zorder=3,
             )
-            m, ci = _mean_ci95(vals)
-            ax.errorbar(
+            if not ci:
+                continue
+            m, half = _mean_ci95(vals)
+            ax.errorbar(  # ink bars: in the group colour they would sink into the column of dots
                 [pos[i]],
                 [m],
-                yerr=[ci],
+                yerr=[half],
                 color=active.ink,
                 marker="o",
                 markersize=4.8,
                 markerfacecolor=col,
-                markeredgecolor="white",
+                markeredgecolor=active.ink,
                 markeredgewidth=0.6,
-                ecolor=col,
+                ecolor=active.ink,
                 elinewidth=1.4,
                 capsize=2.2,
                 capthick=1.1,
@@ -522,16 +534,16 @@ def plot_behavior(
                     lw=0,
                     zorder=2,
                 )
-            m, ci = _mean_ci95(vals)
+            m, half = _mean_ci95(vals)
             ax.errorbar(
                 [pos[i]],
                 [m],
-                yerr=[ci],
-                color=col,
+                yerr=[half],
+                color=active.ink,
                 marker="o",
                 markersize=4.8,
                 markerfacecolor=col,
-                markeredgecolor="white",
+                markeredgecolor=active.ink,
                 markeredgewidth=0.6,
                 elinewidth=1.4,
                 capsize=2.2,
@@ -574,7 +586,7 @@ def plot_behavior(
                     kde = gaussian_kde(vals)
                     y_grid = np.linspace(float(np.min(vals)), float(np.max(vals)), 80)
                     dens = kde(y_grid)
-                    dens = dens / max(float(np.max(dens)), 1e-12) * 0.24
+                    dens = dens / max(float(np.max(dens)), 1e-12) * 0.34
                     ax.fill_betweenx(y_grid, pos[i] + 0.04, pos[i] + 0.04 + dens, color=col, alpha=0.22, lw=0, zorder=2)
                     ax.plot(pos[i] + 0.04 + dens, y_grid, color=col, lw=0.7, alpha=0.75, zorder=2)
                 except Exception:
@@ -583,47 +595,34 @@ def plot_behavior(
             jitter = rng.uniform(-0.10, 0.10, size=vals.size)
             ax.scatter(np.full(vals.size, pos[i] - 0.14) + jitter, vals, s=8, color=col, alpha=0.52, lw=0, zorder=3)
             # IQR bar + median dot
-            q25, med, q75 = np.percentile(vals, [25, 50, 75])
-            ax.plot([pos[i] + 0.04, pos[i] + 0.04], [q25, q75], color=col, lw=2.6, solid_capstyle="round", zorder=4)
-            ax.scatter([pos[i] + 0.04], [med], s=18, color="white", edgecolor=col, lw=1.0, zorder=5)
+            _quartile_mark(ax, pos[i] + 0.04, vals, col)
     elif kind == "box":
-        bp_art = ax.boxplot(arrays, positions=pos, widths=0.45, patch_artist=True, showfliers=False)
+        bp_art = ax.boxplot(arrays, positions=pos, widths=0.45, patch_artist=True)  # fliers: points past the whiskers
         for i, patch in enumerate(bp_art["boxes"]):
             col = active.colors[i % len(active.colors)]
-            patch.set_facecolor(col)
-            patch.set_alpha(0.35)
-            patch.set_edgecolor(col)
-            patch.set_linewidth(0.9)
+            patch.set(facecolor=to_rgba(col, 0.35), edgecolor=col, linewidth=0.9)
             for part in (*bp_art["whiskers"][2 * i : 2 * i + 2], *bp_art["caps"][2 * i : 2 * i + 2]):
                 part.set(color=col, linewidth=0.9)
             bp_art["medians"][i].set(color=col, linewidth=1.8, solid_capstyle="butt")
+            bp_art["fliers"][i].set(marker="o", ms=2.6, mfc=col, mec="none", alpha=0.6)
     elif kind == "bar":
-        means = [float(np.mean(v)) for v in arrays]
-        sems = [float(np.std(v, ddof=1) / np.sqrt(len(v))) if len(v) > 1 else 0.0 for v in arrays]
+        means, halves = zip(*map(_mean_ci95, arrays))
         cols = [active.colors[i % len(active.colors)] for i in range(len(groups))]
-        ax.bar(
-            pos,
-            means,
-            yerr=sems,
-            width=0.55,
-            color=cols,
-            lw=0,
-            capsize=2.0,
-            error_kw=dict(ecolor=active.ink, elinewidth=0.8, capthick=0.8),
-        )
+        ax.bar(pos, means, width=0.55, color=[to_rgba(c, 0.35) for c in cols], edgecolor=cols, lw=0.9, zorder=1)
+        for i, vals in enumerate(arrays):
+            if show_points:
+                jitter = rng.uniform(-0.14, 0.14, size=vals.size)
+                ax.scatter(np.full(vals.size, pos[i]) + jitter, vals, s=6, color=cols[i], alpha=0.38, lw=0, zorder=2)
+        ax.errorbar(pos, means, yerr=halves, fmt="none", ecolor=active.ink, elinewidth=1.1, capsize=2.2, zorder=4)
     elif kind == "line":
-        means = [float(np.mean(v)) for v in arrays]
-        sems = [float(np.std(v, ddof=1) / np.sqrt(len(v))) if len(v) > 1 else 0.0 for v in arrays]
-        ax.errorbar(pos, means, yerr=sems, color=active.colors[0], marker="o", ms=4, lw=1.2, capsize=2.5)
+        means, halves = zip(*map(_mean_ci95, arrays))
+        ax.errorbar(pos, means, yerr=halves, color=active.colors[0], marker="o", ms=4, lw=1.2, capsize=2.5)
     elif kind == "violin":
-        parts = ax.violinplot(arrays, positions=pos, widths=0.55, showmedians=True, showextrema=False)
-        for i, body in enumerate(parts["bodies"]):
+        parts = ax.violinplot(arrays, positions=pos, widths=0.6, showextrema=False)
+        for i, (body, vals) in enumerate(zip(parts["bodies"], arrays)):
             col = active.colors[i % len(active.colors)]
-            body.set_facecolor(col)
-            body.set_alpha(0.45)
-            body.set_edgecolor(col)
-        parts["cmedians"].set_color([active.colors[i % len(active.colors)] for i in range(len(arrays))])
-        parts["cmedians"].set_linewidth(1.4)
+            body.set(facecolor=to_rgba(col, 0.30), edgecolor=col, linewidth=0.9, alpha=None)
+            _quartile_mark(ax, pos[i], vals, col)
     else:  # scatter
         for i, vals in enumerate(arrays):
             col = active.colors[i % len(active.colors)]
@@ -1075,6 +1074,8 @@ def plot_distribution(
     valid_kinds = ("ecdf", "hist", "qq", "paired")
     if kind not in valid_kinds:
         raise ValueError(f"kind must be one of {valid_kinds}; got {kind!r}.")
+    if kind == "paired":
+        return plot_behavior(data, x=group, y=value, kind="paired_points", ax=ax, style=style)
 
     groups, arrays, _, val_lbl = _grouped_arrays(data, x=group, y=value, name="distribution data")
     ax = new_ax(ax, mode="erp", style=style)
@@ -1110,17 +1111,6 @@ def plot_distribution(
         ax.plot(theo, slope * theo + intercept, color=active.ink, lw=0.8, ls="--")
         ax.set_xlabel("Theoretical quantiles", fontproperties=house_font(legacy=is_legacy))
         ax.set_ylabel(f"Sample quantiles ({_axis_label(val_lbl)})", fontproperties=house_font(legacy=is_legacy))
-    else:  # paired
-        if len(arrays) < 2 or arrays[0].size != arrays[1].size:
-            raise ValueError("kind='paired' requires two equal-length groups.")
-        a, b = arrays[0], arrays[1]
-        for x0, x1 in zip(a, b):
-            ax.plot([0, 1], [x0, x1], color="0.72", lw=0.7, zorder=1)
-        ax.scatter(np.zeros(a.size), a, s=16, color=active.colors[0], zorder=3)
-        ax.scatter(np.ones(b.size), b, s=16, color=active.colors[1 % len(active.colors)], zorder=3)
-        ax.set_xticks([0, 1], groups[:2])
-        ax.set_xlim(-0.35, 1.35)
-        ax.set_ylabel(_axis_label(val_lbl), fontproperties=house_font(legacy=is_legacy))
 
     if len(groups) > 1 and kind in ("ecdf", "hist"):
         ax.legend(frameon=False, prop=house_font(active.legend_size, legacy=is_legacy), loc="best")

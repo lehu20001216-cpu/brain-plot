@@ -132,3 +132,49 @@ def test_waveform_parts_can_be_restyled():
     for bad in (dict(band_alpha=2), dict(roi_loc="middle"), dict(window_color=["red"])):
         with pytest.raises(ValueError, match=next(iter(bad))):
             bp.erp.waveform(y, **kw, **bad)
+
+
+def people(n=20):
+    import pandas as pd
+
+    base = RNG.normal(500, 80, n)
+    a = pd.DataFrame({"sub": range(n), "cond": "A", "rt": base})
+    b = pd.DataFrame({"sub": range(n), "cond": "B", "rt": base + RNG.normal(30, 5, n)})
+    return pd.concat([a, b.sample(frac=1, random_state=1)], ignore_index=True)  # B in another row order
+
+
+def test_bar_shows_the_95_percent_interval_and_the_people():
+    from scipy import stats
+
+    df = people()
+    ax = bp.behavior.bar(df, x="cond", y="rt").ax
+    a = df.loc[df.cond == "A", "rt"]
+    low, high = stats.t.interval(0.95, len(a) - 1, loc=a.mean(), scale=stats.sem(a))
+    ends = [tuple(seg[:, 1]) for c in ax.collections if hasattr(c, "get_segments") for seg in c.get_segments()]
+    assert any(np.allclose(e, (low, high)) for e in ends)
+    assert sum(len(c.get_offsets()) for c in ax.collections if not hasattr(c, "get_segments")) == len(df)
+
+
+def test_box_keeps_values_past_the_whiskers():
+    ax = bp.behavior.box({"A": [*np.linspace(0, 1, 30), 9.0]}).ax
+    assert any(9.0 in np.asarray(ln.get_ydata()) and ln.get_marker() == "o" for ln in ax.lines)
+
+
+@pytest.mark.parametrize("ci", [True, False])
+def test_paired_joins_each_person_to_themselves(ci):
+    df = people()
+    ax = bp.behavior.paired(df, x="cond", y="rt", ci=ci).ax
+    joined = {tuple(np.round(ln.get_ydata(), 6)) for ln in ax.lines if len(ln.get_xdata()) == 2}
+    wide = df.pivot(index="sub", columns="cond", values="rt")
+    assert joined >= {tuple(np.round(r, 6)) for r in wide.to_numpy()}
+    assert bool(ax.containers) is ci
+
+
+def test_paired_statistics_match_people_not_rows():
+    from scipy import stats
+
+    df = people()
+    wide = df.pivot(index="sub", columns="cond", values="rt")
+    t = stats.ttest_rel(wide["A"], wide["B"]).statistic
+    ax = bp.behavior.paired(df, x="cond", y="rt", annotate_stats=True).ax
+    assert any(f"= {t:.2f}," in txt.get_text() for txt in ax.texts)
