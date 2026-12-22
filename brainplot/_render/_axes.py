@@ -8,7 +8,7 @@ import numpy as np
 from matplotlib.axes import Axes
 from matplotlib.backends.backend_agg import RendererAgg
 from matplotlib.font_manager import FontProperties, findfont
-from matplotlib.transforms import ScaledTranslation
+from matplotlib.transforms import Bbox, ScaledTranslation
 
 from .._house import (
     MM,
@@ -370,34 +370,28 @@ def legend_above(ax, active, **kwargs):
     return ax.legend(**{**kw, **kwargs})
 
 
-def colorbar_extend(mappables, vlim) -> str:
-    """Which ends of a colour bar need a point (``extend=``): its maps show values beyond the limits there."""
-    lo, hi = float(vlim[0]), float(vlim[1])
-    low = high = False
-    for m in mappables:
-        a = m.get_array()
-        if a is None or np.ndim(a) == 3:
-            continue
-        a = np.ma.masked_invalid(np.ma.asarray(a, float)).compressed()
-        if a.size:  # a stray interpolated pixel is not worth a point
-            tol = 1e-3 * (hi - lo)
-            low |= bool(np.mean(a < lo - tol) > 1e-3)
-            high |= bool(np.mean(a > hi + tol) > 1e-3)
-    if low and high or (lo < 0 < hi and (low or high)):
-        return "both"
-    return "min" if low else "max" if high else "neither"
-
-
 def own_colorbar(ax, mappable, *, vlim, label=None, shrink=1.0):
     """Colour bar beside a stand-alone panel, as wide as every other colour bar in the house."""
+    from .._compose import measure_head_outline_bbox_px
     from .._house import MM
     from .._tokens import LAYOUT_TOKENS
 
     width_mm, height_mm = (v / MM for v in ax.figure.get_size_inches())
     aspect = max(4.0, shrink * (height_mm - 10.0) / LAYOUT_TOKENS.cbar_width_mm)  # labels or nose take about 10 mm
     slot = max(0.06, 1.6 * LAYOUT_TOKENS.cbar_width_mm / width_mm)  # a narrower slot would squeeze the bar
-    ends = colorbar_extend([mappable], vlim)
-    bar = ax.figure.colorbar(mappable, ax=ax, shrink=shrink, aspect=aspect, fraction=slot, pad=0.04, extend=ends)
+    bar = ax.figure.colorbar(mappable, ax=ax, shrink=shrink, aspect=aspect, fraction=slot, pad=0.04)
+    if measure_head_outline_bbox_px(ax, None):  # a scalp map: level with the head circle, not with the box and its nose
+
+        def beside_head(cax, renderer):
+            ax.apply_aspect()
+            cax.set_box_aspect(None)  # the automatic layout sets it anew each time
+            x0, y0, x1, y1 = measure_head_outline_bbox_px(ax, renderer)
+            to_fig = ax.figure.transFigure.inverted()
+            low, high = (to_fig.transform((x1, 0.5 * (y0 + y1) + k * shrink * (y1 - y0)))[1] for k in (-0.5, 0.5))
+            left = cax.get_position(original=True).x0
+            return Bbox.from_extents(left, low, left + LAYOUT_TOKENS.cbar_width_mm / width_mm, high)
+
+        bar.ax.set_axes_locator(beside_head)
     style_colorbar(bar, vlim=vlim, label=label)
     return bar
 

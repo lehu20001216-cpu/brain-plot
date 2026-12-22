@@ -94,14 +94,14 @@ def shared_topo_scale(
     info: Any,
     cmap: Any = "brainplot_diverging",
     *,
-    coverage: float = 0.98,
+    coverage: float = 1.0,
     steps: int | None = None,
     ch_type: str | None = None,
 ) -> tuple[tuple[float, float], Any]:
     """Symmetric limits and stepped colormap for many maps on one scale.
 
-    One strong patch would leave every other map in the two palest steps, so the limit covers ``coverage`` of the
-    displayed scalp area instead of the maximum. The colour bar then ends in points: colours there mean "or beyond".
+    The limit covers every value on show. A lower ``coverage`` (share of the displayed scalp area) brings out weak maps
+    beside one strong patch; the patch then saturates, which the figure caption has to say.
     """
     from ._render.topomap import banded_cmap
     from ._slide_helpers import TopomapGridInterpolator
@@ -110,11 +110,7 @@ def shared_topo_scale(
     shown = np.concatenate([np.abs(np.ma.compressed(interp.evaluate(np.asarray(v, dtype=float))[0])) for v in values])
     vmax = round_symmetric_limit(max(float(np.quantile(shown, coverage)), 1e-6))
     own = resolve_style(None).topo_steps
-    cm = banded_cmap(cmap, steps or (own if own > 32 else 16))
-    if vmax < shown.max():
-        cm = cm.copy()
-        cm.colorbar_extend = "both"
-    return (-vmax, vmax), cm
+    return (-vmax, vmax), banded_cmap(cmap, steps or (own if own > 32 else 16))
 
 
 def extract_legend_guide(ax: Any, *, scope: str | None = None) -> LegendGuide | None:
@@ -194,6 +190,13 @@ def measure_head_outline_bbox_px(ax: Any, renderer: Any) -> tuple[float, float, 
                 float(max(p0[1], p1[1])),
             )
     return best
+
+
+def head_center_frac(ax: Any) -> float | None:
+    """Height of the head circle's centre as a fraction of the axes, which also hold the nose; None without a head."""
+    ax.apply_aspect()
+    bb = measure_head_outline_bbox_px(ax, None)
+    return None if bb is None else float(ax.transAxes.inverted().transform((bb[0], 0.5 * (bb[1] + bb[3])))[1])
 
 
 def measure_head_diameter_mm(ax: Any, renderer: Any) -> float | None:
@@ -889,7 +892,7 @@ def compose_mosaic(
     from matplotlib.figure import Figure
     from matplotlib.lines import Line2D
 
-    from ._render._axes import colorbar_extend, house_font, panel_name, shift_key, style_colorbar
+    from ._render._axes import house_font, panel_name, shift_key, style_colorbar
     from .mosaic import _extract_spans, _index_to_panel_label, _parse_layout
 
     active = resolve_style(style)
@@ -1283,18 +1286,22 @@ def compose_mosaic(
         span_y1 = row_y1[r_sl.start]
         span_y0 = row_y1[r_sl.stop - 1] - row_total[r_sl.stop - 1]
         cy0 = 0.5 * (span_y0 + span_y1 - bar_h_mm)
-        if not (cbar_height_by_group and ck in cbar_height_by_group):
-            fig.canvas.draw()  # equal-aspect boxes settle only after a draw
-            # Match the bar to the drawn head outlines (not the axes boxes) of the group beside it.
-            heads = [
-                measure_head_outline_bbox_px(ax, fig.canvas.get_renderer())
-                for pk in panel_keys_in_order
-                if spans[pk][0].start < r_sl.stop
-                and spans[pk][0].stop > r_sl.start
-                and any(isinstance(g, ColorGuide) and g.dedup_key == cg.dedup_key for g in measured[pk].guides)
-                for ax in (placed_axes[pk] if isinstance(placed_axes[pk], list) else [placed_axes[pk]])
-            ]
-            heads = [h for h in heads if h is not None]
+        fig.canvas.draw()  # equal-aspect boxes settle only after a draw
+        # Set the bar against the drawn head outlines (not the axes boxes, which hold the nose) of the group beside it.
+        heads = [
+            measure_head_outline_bbox_px(ax, fig.canvas.get_renderer())
+            for pk in panel_keys_in_order
+            if spans[pk][0].start < r_sl.stop
+            and spans[pk][0].stop > r_sl.start
+            and any(isinstance(g, ColorGuide) and g.dedup_key == cg.dedup_key for g in measured[pk].guides)
+            for ax in (placed_axes[pk] if isinstance(placed_axes[pk], list) else [placed_axes[pk]])
+        ]
+        heads = [h for h in heads if h is not None]
+        px_mm = 25.4 / float(fig.dpi) / scale
+        if cbar_height_by_group and ck in cbar_height_by_group:
+            if heads:
+                cy0 = 0.5 * (min(h[1] for h in heads) + max(h[3] for h in heads)) * px_mm - 0.5 * bar_h_mm
+        else:
             if not heads:  # images (TFR, rasters): match the data box
                 boxes = [
                     ax.get_window_extent()
@@ -1306,22 +1313,13 @@ def compose_mosaic(
                 ]
                 heads = [(b.x0, b.y0, b.x1, b.y1) for b in boxes]
             if heads:
-                px_mm = 25.4 / float(fig.dpi) / scale
                 cy0 = min(h[1] for h in heads) * px_mm
                 bar_h_mm = max(h[3] for h in heads) * px_mm - cy0
         cax = fig.add_axes([sc(cx0) / fig_w_mm, sc(cy0) / fig_h_mm, sc(bar_w_mm) / fig_w_mm, sc(bar_h_mm) / fig_h_mm])
         sm = ScalarMappable(norm=cg.norm, cmap=cg.cmap)
         sm.set_array([])
         vlim = (float(cg.norm.vmin), float(cg.norm.vmax))
-        maps = [
-            m
-            for pk in panel_keys_in_order
-            if any(isinstance(g, ColorGuide) and g.dedup_key == cg.dedup_key for g in measured[pk].guides)
-            for ax in (placed_axes[pk] if isinstance(placed_axes[pk], list) else [placed_axes[pk]])
-            for m in (*ax.images, *ax.collections)
-            if m.get_array() is not None and tuple(m.get_clim()) == vlim
-        ]
-        cb = fig.colorbar(sm, cax=cax, extend="neither" if is_legacy else colorbar_extend(maps, vlim))
+        cb = fig.colorbar(sm, cax=cax)
         style_colorbar(cb, size=active.tick_size, vlim=vlim, label=None)
         use_hdr = cg.unit if meta["title"] is None else meta["title"]
         if use_hdr:

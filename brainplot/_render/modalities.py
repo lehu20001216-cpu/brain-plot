@@ -27,7 +27,6 @@ from .._tokens import MAGNITUDE_CMAP
 from ._axes import (
     apply_style,
     check_time_unit,
-    colorbar_extend,
     house_font,
     measure_on,
     new_ax,
@@ -268,7 +267,7 @@ def plot_erp_image(
     time_axis(ax, t_sec, time_unit, mode="tfr", legacy=is_legacy, style=active)
     ax.set_ylabel("Trials" + (" (sorted)" if sort_by is not None else ""), fontproperties=house_font(legacy=is_legacy))
     if cax is not None:
-        bar = ax.figure.colorbar(im, cax=cax, extend="neither" if is_legacy else colorbar_extend([im], (lo, hi)))
+        bar = ax.figure.colorbar(im, cax=cax)
         cbar_label = "a.u." if unit in ("a.u.", "au") else "µV"
         style_colorbar(bar, vlim=(lo, hi), label=cbar_label)
     return ax

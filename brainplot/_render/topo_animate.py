@@ -141,7 +141,6 @@ def animate(
         bar = fig.colorbar(
             a.images[0],
             cax=at(left + body + 3, top + d / 2 - 7, 1.8, 14),
-            extend=getattr(cmap, "colorbar_extend", "neither"),
         )
         style_colorbar(bar, vlim=vlim, label="µV")
         return fig

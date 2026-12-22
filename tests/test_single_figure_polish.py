@@ -7,7 +7,7 @@ import pytest
 matplotlib.use("Agg")
 
 import brainplot as bp
-from brainplot._render._axes import _colorbar_ticks_and_labels, colorbar_extend
+from brainplot._render._axes import _colorbar_ticks_and_labels
 from brainplot._tokens import LAYOUT_TOKENS
 
 T = np.linspace(-0.1, 0.5, 121)
@@ -47,13 +47,6 @@ def test_readable_limits_are_their_own_end_ticks(limit, end):
     assert _colorbar_ticks_and_labels(-limit, limit)[0] == [-end, 0.0, end]
 
 
-def test_bar_ends_in_points_only_when_values_go_beyond():
-    im = bp.tfr.tfr(4 * np.ones((5, 20)), times=T[:20], freqs=np.arange(4, 9), vlim=(-2, 2)).ax.collections[0]
-    assert colorbar_extend([im], (-2, 2)) == "both"
-    assert colorbar_extend([im], (0, 2)) == "max"
-    assert colorbar_extend([im], (-5, 5)) == "neither"
-
-
 def test_colour_bars_share_one_width():
     data = RNG.standard_normal((6, 20))
     figs = [
@@ -72,3 +65,38 @@ def test_smoothing_does_not_repeat_the_first_trial():
     trials[0] = 100.0  # one bad trial at the edge
     shown = bp.erp.erpimage(trials, times=T[:20], unit="uV", sigma=10).ax.images[0].get_array()
     assert np.max(shown) < 10
+
+
+def test_psd_bands_are_rules_above_the_curves_not_grey_blocks():
+    f = np.arange(2, 40)
+    ax = bp.tfr.psd(f, 40.0 - f, bands=True, db=False).ax
+    assert not ax.patches
+    names = [t for t in ax.texts if t.get_text()]
+    ax.figure.canvas.draw()
+    lowest = min(t.get_window_extent().y0 for t in names)
+    assert ax.transData.transform((2, 38.0))[1] <= lowest
+
+
+@pytest.mark.parametrize("kind", ["single", "times", "row"])
+def test_topomap_bar_is_level_with_the_head_circle(kind):
+    import mne
+
+    from brainplot._compose import measure_head_outline_bbox_px
+    from brainplot._render.topomap import plot_topomap_row
+
+    names = ["Fz", "Cz", "Pz", "C3", "C4", "Oz", "F3", "F4"]
+    info = mne.create_info(names, 100.0, "eeg")
+    known = mne.channels.get_builtin_montages()
+    info.set_montage("spherical_1020" if "spherical_1020" in known else "standard_1020")
+    evoked = mne.EvokedArray(np.linspace(-2e-6, 2e-6, 8)[:, None] * np.ones(50), info, tmin=0)
+    if kind == "single":
+        fig = bp.topo.topomap(evoked.data[:, 0] * 1e6, info=info, unit="uV").fig
+    elif kind == "times":
+        fig = bp.topo.topomap(evoked, times=[0.1, 0.2, 0.3]).fig
+    else:
+        fig = plot_topomap_row(evoked, times=[0.1, 0.2, 0.3])
+    fig.canvas.draw()
+    axes = [a for ax in fig.axes for a in (ax, *ax.child_axes)]
+    head = next(b for a in axes if (b := measure_head_outline_bbox_px(a, None)))
+    bar = next(a for a in axes if getattr(a, "_colorbar", None)).get_window_extent()
+    assert abs((bar.y0 + bar.y1) - (head[1] + head[3])) / 2 < 0.02 * (head[3] - head[1])

@@ -7,7 +7,8 @@
   new one, except `kind="psd_topomap"`, which raises. Table in `docs/manual/migration.rst`.
 - New entries `bp.erp.difference`, `bp.erp.gfp`, `bp.microstate.tanova` and `bp.behavior.quantiles`; every figure is also a function.
 - Single figures share one set of rules: a dashed event line and thin zero line, the key above the plot, GFP from 0, colour
-  bars 2 mm wide with their real limits on the ends. A bar ends in points when its maps show values beyond the limits.
+  bars 2 mm wide with their real limits on the ends. Power-spectrum bands are thin named rules instead of grey blocks.
+- Rows of scalp maps on one scale cover every value on show (98 % of the scalp before, which cut the strongest patches).
 - `bp.erp.erpimage(..., sigma=...)` no longer repeats the first and last trial into a coloured band at each edge.
 - `bp.look` reads the colours, colour bar, frame, strokes and panel layout of a published figure and draws your data in them.
 - `bp.erp.waveform_topomap(..., gif=...)` writes GIFs of scalp maps over time, above a butterfly plot, GFP curves or, with `picks`, the ERP.

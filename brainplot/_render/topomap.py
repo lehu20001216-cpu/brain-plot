@@ -8,7 +8,7 @@ import numpy as np
 
 from brainplot._house import ERP_CMAP, MM, TOPO, common_sphere
 from brainplot._inputs import require_voltage, scale_eeg, seconds
-from brainplot._render._axes import apply_style, colorbar_extend, house_font, new_ax, own_colorbar, style_colorbar
+from brainplot._render._axes import apply_style, house_font, new_ax, own_colorbar, style_colorbar
 
 
 def _root_figure(obj):
@@ -572,6 +572,17 @@ def plot_topomap(
     return ax
 
 
+def level_with_head(row, cax):
+    """The automatic bar beside a row of maps, moved level with the head circles instead of the boxes with the nose."""
+    from .._compose import head_center_frac
+
+    mid = head_center_frac(row[-1]) if cax in row[-1].child_axes else None
+    if mid is None:
+        return cax
+    cax.remove()
+    return row[-1].inset_axes([1.12, mid - 0.42, 0.12, 0.84])
+
+
 def _row_axes(axes, n_maps, cax, legacy=False, subfig=None):
     from matplotlib.axes import Axes
     from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -791,7 +802,6 @@ def plot_topomap_row(
             group_title, color=active_style.ink, fontproperties=house_font(active_style.title_size), fontweight="bold"
         )
     if active_cax is not None:
-        ends = "neither" if is_legacy else colorbar_extend([i for ax in row for i in ax.images], house["vlim"])
-        bar = fig.colorbar(im, cax=active_cax, extend=ends)
+        bar = fig.colorbar(im, cax=active_cax if is_legacy else level_with_head(row, active_cax))
         style_colorbar(bar, vlim=house["vlim"], label=unit_lbl)
     return fig

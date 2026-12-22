@@ -210,7 +210,7 @@ def test_histogram_groups_share_their_bins():
         d.close()
 
 
-def test_shared_topo_scale_keeps_weak_maps_visible_next_to_one_strong_patch():
+def test_shared_topo_scale_covers_everything_unless_asked_not_to():
     import mne
 
     from brainplot._compose import shared_topo_scale
@@ -218,9 +218,10 @@ def test_shared_topo_scale_keeps_weak_maps_visible_next_to_one_strong_patch():
     info = mne.create_info(["Fz", "Cz", "Pz", "C3", "C4", "Oz", "F3", "F4"], 100.0, "eeg")
     info.set_montage("spherical_1020" if "spherical_1020" in mne.channels.get_builtin_montages() else "standard_1020")
     weak = [np.linspace(-1, 1, 8)] * 20
-    (lo, hi), cmap = shared_topo_scale([*weak, np.r_[20.0, np.zeros(7)]], info)
-    assert lo == -hi and hi < 20 and cmap.N == 256 and cmap.colorbar_extend == "both"  # smooth house maps
-    assert shared_topo_scale(weak, info, coverage=1.0)[1].colorbar_extend is False
+    maps = [*weak, np.r_[20.0, np.zeros(7)]]
+    (lo, hi), cmap = shared_topo_scale(maps, info)
+    assert lo == -hi and hi >= 20 and cmap.N == 256  # smooth house maps
+    assert shared_topo_scale(maps, info, coverage=0.98)[0][1] < 20
 
 
 def test_topo_grid_scale_ticks_are_round_times():

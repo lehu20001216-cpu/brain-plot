@@ -1328,15 +1328,23 @@ def plot_psd(
     log_span = max(float(np.log10(max(x_hi_disp, 1e-12))) - log_lo, 1e-9) if xscale == "log" else 1.0
     lin_span = max(float(x_hi_disp - x_lo_disp), 1e-9)
 
-    # Two greys only where neighbours touch and would otherwise merge into one block.
-    touching = any(b[1] <= a[2] for a, b in zip(band_items, band_items[1:]))
     for b_idx, (b_name, b_lo, b_hi) in enumerate(band_items):
         x0 = max(b_lo, x_lo_disp)
         x1 = min(b_hi, x_hi_disp)
         if x1 <= x0:
             continue
-        shade = "#E2E8F0" if touching and b_idx % 2 == 0 else "#CBD5E1"
-        ax.axvspan(x0, x1, color=shade, alpha=0.22, lw=0, zorder=0)
+        if is_legacy:
+            ax.axvspan(x0, x1, color="#E2E8F0" if b_idx % 2 == 0 else "#CBD5E1", alpha=0.22, lw=0, zorder=0)
+        else:  # a thin rule over the band, 1.5 pt short at each end so touching bands stay apart
+            ax.annotate(
+                "",
+                (x0, 0.96),
+                (x1, 0.96),
+                xycoords=ax.get_xaxis_transform(),
+                textcoords=ax.get_xaxis_transform(),
+                arrowprops=dict(arrowstyle="-", color=active.zero_v_color, lw=0.6, shrinkA=1.5, shrinkB=1.5),
+                zorder=4,
+            )
         x_mid = float(np.sqrt(x0 * x1)) if xscale == "log" else 0.5 * (x0 + x1)
         u_mid = (
             (float(np.log10(max(x_mid, 1e-12))) - log_lo) / log_span
@@ -1363,7 +1371,7 @@ def plot_psd(
         if placed_row is None:
             placed_row = len(row_intervals)
             row_intervals.append([(iv_lo, iv_hi)])
-        y_lbl = max(0.72, 0.98 - placed_row * 0.095)
+        y_lbl = max(0.72, (0.98 if is_legacy else 0.94) - placed_row * 0.095)
         ax.text(
             x_mid,
             y_lbl,
@@ -1372,9 +1380,14 @@ def plot_psd(
             ha="center",
             va="top",
             fontproperties=house_font(band_fontsize),
-            color="#000000",
+            color="#000000" if is_legacy else active.muted,
             zorder=4,
         )
+
+    if row_intervals and not is_legacy:  # the curves stay below the band names
+        y0, y1 = ax.get_ylim()
+        top = ax.dataLim.y1
+        ax.set_ylim(y0, max(y1, y0 + (top - y0) / (0.845 - 0.095 * (len(row_intervals) - 1))))
 
     if spatial_xy is not None and spatial_rgb is not None:
         from matplotlib.patches import Circle
@@ -1458,7 +1471,7 @@ def plot_psd_topomap_row(
 ):
     """Draw a multi-band row of PSD scalp topomaps with a shared colorbar."""
     from .._house import TOPO, common_sphere
-    from .topomap import _picked_info, _resolve_sensor_kwargs, _row_axes, draw_topomap
+    from .topomap import _picked_info, _resolve_sensor_kwargs, _row_axes, draw_topomap, level_with_head
 
     band_items = _normalize_psd_bands(bands)
     picked, idx, ch_kind = _picked_info(info, None, None)
@@ -1533,7 +1546,7 @@ def plot_psd_topomap_row(
 
     cbar_lbl = "Power (dB)" if db else ("Rel. Power" if normalize else "Power")
     if active_cax is not None and last_im is not None:
-        cb = fig.colorbar(last_im, cax=active_cax)
+        cb = fig.colorbar(last_im, cax=active_cax if is_legacy else level_with_head(row, active_cax))
         style_colorbar(cb, vlim=None if is_legacy else resolved_vlim, label=cbar_lbl)
 
     return fig, row
