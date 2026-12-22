@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import inspect
 from importlib import import_module
+from textwrap import fill
 from typing import Any
 
+from ._design import ARGS, design_args
 from ._display import Display
 from ._parts import LISTED, OLD_ARGS, PARTS, PROPS, flat_names, useless_style
 from ._pipeline import POST_PLOT_KEYS, STYLE_OVERRIDE_KEYS
@@ -80,7 +82,7 @@ _FIGURES |= {
 }
 _SAME = {"dwell": "points", "regions": "interaction"}  # drawn as these
 _NO_PARTS = {"stats.topomap", "ica.topomap"}  # share a name with bp.topo.topomap but take other arguments
-_INTERNAL = {"data", "kind", "compose", "legacy", "kwargs"}
+_INTERNAL = {"data", "counts", "kind", "compose", "legacy", "kwargs"}
 _KEYWORD = inspect.Parameter.KEYWORD_ONLY
 
 
@@ -124,6 +126,8 @@ def signature(figure: str, first: list[inspect.Parameter]) -> inspect.Signature:
     known = {k: v for k, v in takes(figure).items() if k not in skip}
     for name, default in known.items():
         params.setdefault(name, inspect.Parameter(name, _KEYWORD, default=default, annotation="Any"))
+    for name in design_args(figure):
+        params.setdefault(name, inspect.Parameter(name, _KEYWORD, default=None, annotation="Any"))
     for name, (part, prop) in flat_names(figure).items():
         kind = PROPS[prop][0] if prop else "bool | str" if part == "legend" else "bool"
         note = f"{kind} | list[{kind}] | None" if prop and part in LISTED else f"{kind} | None"
@@ -159,6 +163,15 @@ def parts_doc(figure: str) -> str:
     return "\n".join(lines)
 
 
+def design_doc(figure: str) -> str:
+    """What ``split``, ``factors`` and ``within`` do, for the figures that take them."""
+    args = design_args(figure)
+    if not args:
+        return ""
+    lines = [f"{a} :\n" + fill(ARGS[a], 112, initial_indent="    ", subsequent_indent="    ") for a in args]
+    return "\n".join(["Factorial designs", "-----------------", *lines, "", ""])
+
+
 def describe(draw: Any, figure: str, plot: Any) -> None:
     """Give a public plotting function its full signature and help text; ``plot`` is what it passes its data to."""
     first = []
@@ -174,4 +187,4 @@ def describe(draw: Any, figure: str, plot: Any) -> None:
     doc = doc.split("\nExamples\n")[0].split("\nReturns\n")[0].rstrip()
     draw.__signature__ = signature(figure, first)
     draw.__annotations__ = {"return": Display}
-    draw.__doc__ = f"{doc}\n\n{parts_doc(figure)}\n"
+    draw.__doc__ = f"{doc}\n\n{design_doc(figure)}{parts_doc(figure)}\n"

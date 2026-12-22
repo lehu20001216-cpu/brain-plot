@@ -58,6 +58,8 @@ def raster(
     alpha: Any = ...,
     highlight_window: Any = ...,
     quantity: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     image: bool | None = ...,
     image_cmap: Any = ...,
     image_alpha: float | None = ...,
@@ -130,6 +132,14 @@ def raster(
     style : brainplot.Style | str | None
         Per-call brainplot style or preset. Does not change Matplotlib globals.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     image : surface that shows values as colour
@@ -174,6 +184,8 @@ def null(
     xlabel: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     bar: bool | None = ...,
     bar_color: Any = ...,
     bar_alpha: float | list[float] | None = ...,
@@ -215,6 +227,14 @@ def null(
     r"""
     Histogram of the permutation statistic, its ``1 - alpha`` cut-off, and the observed value(s) with their p.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     bar : bar of a bar chart, histogram or null distribution
@@ -253,8 +273,12 @@ def timecourse(
     ylabel: Any = ...,
     time_unit: Any = ...,
     legend: Any = ...,
+    band_label: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
+    within: Any = ...,
     line: bool | None = ...,
     line_color: Any = ...,
     line_width: float | list[float] | None = ...,
@@ -308,6 +332,18 @@ def timecourse(
     subjects) or to an ``(n_times,)`` curve without band. ``sig_mask`` is one mask, or ``{name: mask}``; each series
     gets its own bar under the curves. ``time_unit=None`` draws ``times`` as given, for other ordered settings such as
     percentiles or blocks; name that axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel.
+    ``band_label`` says in the caption what the band is, when it is not the plain one across subjects.
+
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+    within :
+        Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
+        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough.
 
     Parts
     -----
@@ -353,6 +389,8 @@ def heatmap(
     ax: Any = ...,
     style: Any = ...,
     quantity: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     image: bool | None = ...,
     image_cmap: Any = ...,
     image_alpha: float | None = ...,
@@ -392,6 +430,14 @@ def heatmap(
 ) -> Display:
     r"""
     Draw a rectangular table of effects as coloured cells. Cells in ``sig_mask`` get a dark frame.
+
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
     Parts
     -----
@@ -434,6 +480,8 @@ def forest(
     style: Any = ...,
     annotate_stats: Any = ...,
     nonparametric: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     estimate: bool | None = ...,
     estimate_color: Any = ...,
     estimate_alpha: float | list[float] | None = ...,
@@ -494,6 +542,14 @@ def forest(
     style : str | Style | None, optional
         Per-call brainplot style override.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     estimate : mean or effect size
@@ -533,6 +589,8 @@ def scatter(
     style: Any = ...,
     annotate_stats: Any = ...,
     nonparametric: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     point: bool | None = ...,
     point_color: Any = ...,
     point_alpha: float | list[float] | None = ...,
@@ -600,6 +658,14 @@ def scatter(
     style : str | Style | None, optional
         Per-call brainplot style override.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     point : one dot per observation
@@ -643,6 +709,8 @@ def sweep(
     ylabel: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     line: bool | None = ...,
     line_color: Any = ...,
     line_width: float | list[float] | None = ...,
@@ -690,6 +758,14 @@ def sweep(
 
     ``data`` maps a series name to a 1-D curve or an ``(n_repeats, n_x)`` array (mean drawn). ``band="sd"`` or
     ``"iqr"`` shades the spread over repeats, or pass ``{name: (lower, upper)}``. ``mark`` rings the chosen x.
+
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
     Parts
     -----
@@ -739,6 +815,8 @@ def connectivity(
     ax: Any = ...,
     cax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     image: bool | None = ...,
     image_cmap: Any = ...,
     image_alpha: float | None = ...,
@@ -802,6 +880,14 @@ def connectivity(
     style : str | Style | None, optional
         Per-call brainplot style override.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     image : surface that shows values as colour
@@ -833,6 +919,8 @@ def network(
     ax: Any = ...,
     style: Any = ...,
     quantity: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     edge: bool | None = ...,
     edge_color: Any = ...,
     edge_width: float | None = ...,
@@ -881,6 +969,14 @@ def network(
     ``matrix`` is a symmetric channel x channel array in ``info`` order. Node area grows with the summed absolute
     weight of the drawn edges.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     edge : connection
@@ -928,6 +1024,8 @@ def connectogram(
     ax: Any = ...,
     cax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     edge: bool | None = ...,
     edge_color: Any = ...,
     edge_width: float | None = ...,
@@ -1000,6 +1098,14 @@ def connectogram(
         Target plotting Axes and optional colorbar Axes in the same Figure.
     style : str | Style | None, optional
         Per-call brainplot style override.
+
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
     Parts
     -----

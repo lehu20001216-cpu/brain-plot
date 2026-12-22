@@ -10,6 +10,7 @@ from matplotlib.backends.backend_agg import RendererAgg
 from matplotlib.font_manager import FontProperties, findfont
 from matplotlib.transforms import Bbox, ScaledTranslation
 
+from .._design import key_columns, shown
 from .._house import (
     MM,
     LEGACY_PANEL_HEIGHT_MM,
@@ -18,6 +19,7 @@ from .._house import (
     format_tick_value,
     normalize_zero,
     register_bundled_fonts,
+    row_major,
     x_ticks,
 )
 from .._parts import size_in, tag
@@ -360,11 +362,15 @@ def zero_lines(ax, active, *, v=None, h=None) -> None:
 
 
 def legend_above(ax, active, **kwargs):
-    """One row of names above the panel, starting at its left edge, so the key never covers data."""
+    """The names above the panel, starting at its left edge, so the key never covers data; as few rows as fit."""
+    handles, labels = kwargs.pop("handles", None), kwargs.pop("labels", None)
+    if handles is None:
+        handles, labels = ax.get_legend_handles_labels()
+    labels = [h.get_label() for h in handles] if labels is None else list(labels)
+    columns = [kwargs.pop("ncol")] if "ncol" in kwargs else key_columns(labels)
     kw = dict(
         loc="lower left",
         bbox_to_anchor=(0.0, 1.02),
-        ncol=max(1, len(ax.get_legend_handles_labels()[0])),
         frameon=False,
         prop=house_font(active.legend_size, legacy=active.name == "legacy"),
         handlelength=1.6,
@@ -372,12 +378,11 @@ def legend_above(ax, active, **kwargs):
         borderaxespad=0.0,
         borderpad=0.0,
     )
-    key = ax.legend(**{**kw, **kwargs})
-    n, ncol = len(key.get_texts()), key._ncols
     room = ax.get_window_extent().width
-    while ncol > 1 and key.get_window_extent(measure_on(ax)).width > room:  # too wide: fewer columns, rows still full
-        ncol = next(c for c in range(ncol - 1, 0, -1) if n % c == 0)
-        key = ax.legend(**{**kw, **kwargs, "ncol": ncol})
+    for ncol in columns:
+        key = ax.legend(row_major(handles, ncol), row_major(shown(labels), ncol), **{**kw, **kwargs, "ncol": ncol})
+        if len(columns) > 1 and key.get_window_extent(measure_on(ax)).width <= room:
+            break
     return tag("legend", key)
 
 

@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 
+from .._design import design_colors, design_dashes, shown
 from .._house import ERP_CMAP
 from .._slide_helpers import STATE_COLOURS
 from .._tokens import MAGNITUDE_CMAP
@@ -171,12 +172,14 @@ def plot_curve(
     legacy = active.name == "legacy"
     if threshold is not None:
         tag("reference", ax.axhline(threshold, color="0.6", lw=0.6, ls="--", zorder=1))
+    colors, dash = design_colors(series, active.colors), design_dashes(series, active.colors)
+    names = shown(series)
     for i, (name, values) in enumerate(series.items()):
         v = np.asarray(values, dtype=float)
         if v.shape[-1] != xv.size or v.ndim > 2:
             raise ValueError(f"series {name!r} must have {xv.size} values along its last axis; got shape {v.shape}.")
         y = v.mean(axis=0) if v.ndim == 2 else v
-        col = active.colors[i % len(active.colors)]
+        col = colors[i]
         lim = None
         if isinstance(band, Mapping):
             lim = band.get(name)
@@ -192,7 +195,8 @@ def plot_curve(
             )
         if lim is not None:
             tag("band", ax.fill_between(xv, lim[0], lim[1], color=col, alpha=0.16, lw=0, zorder=2), item=i)
-        tag("line", *ax.plot(xv, y, color=col, lw=1.2, marker="o", ms=3.0, mew=0, label=name or None, zorder=3), item=i)
+        look = {"color": col, "lw": 1.2, "ls": dash[i], "marker": "o", "ms": 3.0, "mew": 0}
+        tag("line", *ax.plot(xv, y, label=names[i] or None, zorder=3, **look), item=i)
         m = mark.get(name) if isinstance(mark, Mapping) else mark
         if m is not None:
             at = y[int(np.flatnonzero(xv == m)[0])]

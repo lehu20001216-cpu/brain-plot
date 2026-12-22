@@ -21,6 +21,7 @@ from typing import Any
 
 import numpy as np
 
+from ._design import key_columns
 from ._display import Display
 from ._house import MM, common_sphere, row_major
 from ._parts import shared_colorbar, shared_legend, tag, trial
@@ -149,6 +150,15 @@ def extract_legend_guide(ax: Any, *, scope: str | None = None) -> LegendGuide | 
                     str(ln.get_marker()) if bare else "",
                 )
             )
+    from matplotlib.collections import PathCollection
+
+    named = {e[0] for e in entries}
+    for mark, lbl in zip(*ax.get_legend_handles_labels()):  # bars and dots without a line
+        if lbl not in named and hasattr(mark, "get_facecolor"):
+            face = np.atleast_2d(mark.get_facecolor())[0]
+            entries.append(
+                (lbl, mcolors.to_hex(face).lower(), "None", 0.0, "o" if isinstance(mark, PathCollection) else "s")
+            )
     if not entries:
         return None
     return LegendGuide(entries=tuple(entries), scope=scope)
@@ -159,6 +169,15 @@ def mappable_guides(mappables: Sequence[Any], unit: str, quantity: str | None = 
     return [
         ColorGuide(cmap=m.get_cmap(), norm=m.norm, unit=unit, quantity=quantity or unit) for m in list(mappables)[:1]
     ]
+
+
+def name_width_mm(names: Sequence[str], size: float = 5.5) -> float:
+    """Width of the longest name under a map."""
+    from matplotlib.textpath import TextPath
+
+    from ._render._axes import house_font
+
+    return max(TextPath((0, 0), n or " ", prop=house_font(size), size=size).get_extents().width for n in names) * 0.3528
 
 
 def measure_head_outline_bbox_px(ax: Any, renderer: Any) -> tuple[float, float, float, float] | None:
@@ -571,6 +590,7 @@ def _measure_legend_guide_mm(
             linestyle=ls,
             linewidth=lw,
             marker=(mk if mk else None),
+            markersize=4.5,
             label=lbl,
         )
         for lbl, col, ls, lw, mk in guide.entries
@@ -984,6 +1004,7 @@ def compose_mosaic(
 
     # Match legend guides to legend slots.
     leg_assign: dict[Any, LegendGuide] = {}
+    key_ncol: dict[Any, int] = {}
     key_look = shared_legend(active) if legend_slots and leg_guides else None
     if key_look is not None:
         legend_ncol = key_look["ncol"] or legend_ncol
@@ -995,7 +1016,20 @@ def compose_mosaic(
     measured_guides: dict[Any, tuple[float, float, float, float, float, float]] = {}
     # (data_w, data_h, left_deco, right_deco, top_deco, bot_deco)
     for lk, lg in leg_assign.items():
-        lw_mm, lh_mm = _measure_legend_guide_mm(lg, style=style, ncol=legend_ncol, size=key_look["size"], dpi=dpi)
+        cols = spans[lk][1]
+        room = max(
+            sum(
+                m.data_w_mm
+                for k, m in measured.items()
+                if spans[k][0].start <= r < spans[k][0].stop and cols.start <= spans[k][1].start < cols.stop
+            )
+            for r in range(nrows)
+        )
+        for ncol in [legend_ncol] if legend_ncol else [c for c in key_columns(range(len(lg.entries))) if c <= 6]:
+            lw_mm, lh_mm = _measure_legend_guide_mm(lg, style=style, ncol=ncol, size=key_look["size"], dpi=dpi)
+            key_ncol[lk] = int(ncol)
+            if lw_mm <= room:  # no wider than its panels
+                break
         measured_guides[lk] = (lw_mm, lh_mm, 0.0, 0.0, 0.0, 0.0)
 
     cbar_meta: dict[Any, dict[str, Any]] = {}
@@ -1331,7 +1365,7 @@ def compose_mosaic(
         span_y0 = row_y1[r_sl.stop - 1] - row_total[r_sl.stop - 1]
         cx = sc(0.5 * (span_x0 + span_x1)) / fig_w_mm
         cy = sc(0.5 * (span_y0 + span_y1)) / fig_h_mm
-        use_ncol = int(legend_ncol) if legend_ncol is not None else min(len(lg.entries), 6)
+        use_ncol = key_ncol[lk]
         handles = [
             Line2D(
                 [],
@@ -1340,6 +1374,7 @@ def compose_mosaic(
                 linestyle=ls,
                 linewidth=lw,
                 marker=(mk if mk else None),
+                markersize=4.5,
                 label=lbl,
             )
             for lbl, col, ls, lw, mk in lg.entries
@@ -1426,7 +1461,7 @@ def compose_mosaic(
             ax_lead = lead_axes[pk]
             shift_key(ax_lead, right=0.8 * active.panel_label_size)
             # Fixed offset from the data box, so letters in one row or column line up whatever the panel size.
-            ax_lead.annotate(
+            letter = ax_lead.annotate(
                 lbl,
                 (0.0, 1.0),
                 xycoords="axes fraction",
@@ -1439,6 +1474,7 @@ def compose_mosaic(
                 fontproperties=fp_panel,
                 fontweight="bold",
             )
+            letter._brainplot_letter = True
 
     fig._brainplot_compose_guides = {"legends": leg_guides, "colorbars": col_guides}
     fig._brainplot_compose_slots = {k: (v if isinstance(v, list) else [v]) for k, v in placed_axes.items()}

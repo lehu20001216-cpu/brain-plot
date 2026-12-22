@@ -66,6 +66,8 @@ def slice(
     ax: Any = ...,
     cax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     image: bool | None = ...,
     image_cmap: Any = ...,
     image_alpha: float | None = ...,
@@ -111,6 +113,14 @@ def slice(
     style : str | Style | None, optional
         Per-call brainplot style override.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     image : surface that shows values as colour
@@ -147,6 +157,8 @@ def envelope(
     time_unit: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     line: bool | None = ...,
     line_color: Any = ...,
     line_width: float | list[float] | None = ...,
@@ -210,6 +222,14 @@ def envelope(
     style : str | Style | None, optional
         Per-call brainplot style override.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     line : main curve
@@ -244,6 +264,8 @@ def traces(
     time_unit: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     line: bool | None = ...,
     line_color: Any = ...,
     line_width: float | list[float] | None = ...,
@@ -303,6 +325,14 @@ def traces(
         Target Axes; created automatically if None.
     style : str | Style | None, optional
         Per-call brainplot style override.
+
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
     Parts
     -----

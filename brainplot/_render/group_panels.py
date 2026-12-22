@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 
+from .._design import design_colors, design_dashes, shown
 from .._house import ERP_CMAP
 from .._tokens import MAGNITUDE_CMAP
 from .._parts import call_figure, tag
@@ -24,6 +25,22 @@ def _band(v: np.ndarray, band: str) -> np.ndarray:
     return se * student.ppf(0.975, len(v) - 1) if band == "ci95" else se
 
 
+def named_curves(data: Mapping[str, Any], band: str | None = "ci95") -> dict[str, Any]:
+    """``{name: (n_subjects, n)}`` as the arguments of a figure that draws one row per curve."""
+    if band not in ("ci95", "sem", "se", None):
+        raise ValueError(f"band must be 'ci95', 'sem' or None; got {band!r}.")
+    rows = {str(k): np.asarray(v, dtype=float) for k, v in data.items()}
+    if len({v.shape[-1] for v in rows.values()}) != 1 or any(v.ndim not in (1, 2) for v in rows.values()):
+        raise ValueError(f"Every condition needs (n_subjects, n) values; got {[v.shape for v in rows.values()]}.")
+    out: dict[str, Any] = {"means": np.stack([v if v.ndim == 1 else v.mean(axis=0) for v in rows.values()])}
+    if list(rows) != [""]:
+        out["labels"] = list(rows)
+    if band is not None and all(v.ndim == 2 and len(v) > 1 for v in rows.values()):
+        out["sem"] = np.stack([_band(v, band) for v in rows.values()])
+        out["counts"] = {k: len(v) for k, v in rows.items()}
+    return out
+
+
 def plot_timecourse(
     data: Mapping[str, Any] | Any,
     *,
@@ -35,6 +52,7 @@ def plot_timecourse(
     ylabel: str = "Value",
     time_unit: str | None = "ms",
     legend: bool = True,
+    band_label: str | None = None,
     ax: Any = None,
     style: Any = None,
 ) -> Any:
@@ -44,8 +62,9 @@ def plot_timecourse(
     subjects) or to an ``(n_times,)`` curve without band. ``sig_mask`` is one mask, or ``{name: mask}``; each series
     gets its own bar under the curves. ``time_unit=None`` draws ``times`` as given, for other ordered settings such as
     percentiles or blocks; name that axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel.
+    ``band_label`` says in the caption what the band is, when it is not the plain one across subjects.
     """
-    from .waveform import draw_significance_mask_bar
+    from .waveform import draw_significance_mask_bar, note_band
 
     series = dict(data) if isinstance(data, Mapping) else {"": data}
     if band not in ("ci95", "sem", None):
@@ -65,8 +84,10 @@ def plot_timecourse(
     ax = new_ax(ax, mode="waveform", style=style)
     active = apply_style(ax, style, n_series=len(series))
     legacy = active.name == "legacy"
-    palette = list(colors) if colors is not None else list(active.colors)
+    palette = list(colors) if colors is not None else design_colors(series, active.colors)
+    dash = design_dashes(series, active.colors if colors is None else range(len(palette)))
     col = {n: palette[i % len(palette)] for i, n in enumerate(series)}
+    names = shown(series)
     for i, (name, values) in enumerate(series.items()):
         v = np.asarray(values, dtype=float)
         if v.ndim not in (1, 2) or v.shape[-1] != t.size:
@@ -77,7 +98,8 @@ def plot_timecourse(
                 raise ValueError("A band needs at least two subjects.")
             h = _band(v, band)
             tag("band", ax.fill_between(t, y - h, y + h, color=col[name], alpha=0.18, lw=0, zorder=2), item=i)
-        tag("line", *ax.plot(t, y, color=col[name], lw=active.linewidth, label=name or "_curve", zorder=3), item=i)
+        look = {"color": col[name], "lw": active.linewidth, "ls": dash[i]}
+        tag("line", *ax.plot(t, y, label=names[i] or "_curve", zorder=3, **look), item=i)
     if time_unit is not None:
         time_axis(ax, t, time_unit, mode="waveform", legacy=legacy, style=active)
         if t[0] < 0 < t[-1]:
@@ -108,6 +130,8 @@ def plot_timecourse(
     ax.set_ylabel(ylabel, fontproperties=house_font(active.font_size, legacy=legacy))
     if legend and len(series) > 1:
         legend_above(ax, active)
+    if band is not None:
+        note_band(band, band_label, {n or "all": len(v) for n, v in series.items() if np.ndim(v) == 2})
     return ax
 
 

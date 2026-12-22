@@ -616,7 +616,7 @@ class Mosaic:
                 use_y = y
                 if slot.get_title() and y < 1.08:
                     use_y = 1.09
-                slot.text(
+                letter = slot.text(
                     x,
                     use_y,
                     text,
@@ -627,6 +627,7 @@ class Mosaic:
                     fontproperties=fp,
                     fontweight="bold",
                 )
+                letter._brainplot_letter = True
             else:
                 child_axes = [a for a in getattr(slot, "axes", ()) if a.get_visible()]
                 if child_axes:
@@ -644,7 +645,7 @@ class Mosaic:
                     use_y = y
                     if top_left.get_title() and y < 1.08:
                         use_y = 1.09
-                    top_left.text(
+                    letter = top_left.text(
                         x,
                         use_y,
                         text,
@@ -655,8 +656,9 @@ class Mosaic:
                         fontproperties=fp,
                         fontweight="bold",
                     )
+                    letter._brainplot_letter = True
                 else:
-                    slot.text(
+                    letter = slot.text(
                         0.01,
                         0.99,
                         text,
@@ -666,6 +668,7 @@ class Mosaic:
                         fontproperties=fp,
                         fontweight="bold",
                     )
+                    letter._brainplot_letter = True
         return self
 
     def inset_topomaps(

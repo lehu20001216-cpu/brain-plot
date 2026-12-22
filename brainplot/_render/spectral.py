@@ -3,11 +3,12 @@
 import numpy as np
 from matplotlib.axes import Axes
 
+from .._design import design_colors, design_dashes, shown
 from .._inputs import seconds, uniform_centers
 from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO_LEGACY
 from .._parts import tag
 from .._style import resolve_style
-from .._tokens import MAGNITUDE_CMAP, MULTI_CONDITION_DASHES
+from .._tokens import MAGNITUDE_CMAP
 from ._axes import (
     apply_style,
     check_time_unit,
@@ -18,6 +19,7 @@ from ._axes import (
     style_colorbar,
     time_axis,
 )
+from .waveform import note_band
 
 
 def draw_tfr_mesh(ax, times, freqs, values, **kwargs):
@@ -1085,6 +1087,9 @@ def plot_psd(
     info=None,
     spatial_colors=False,
     unit=None,
+    band=None,
+    band_label=None,
+    counts=None,
     ax=None,
     style=None,
 ):
@@ -1119,11 +1124,15 @@ def plot_psd(
         color each channel curve by its 3-D scalp position and draw a compact sensor legend inset.
     unit : str | None
         Optional y-axis unit string (defaults to ``'dB'`` when ``db=True`` else ``'µV²/Hz'``).
+    band : {'ci95', 'sem', None}, default 'ci95' for ``{name: (n_subjects, n_freqs)}``
+        Spread across subjects; ``band_label`` says in the caption what it is, when it is not the plain one.
     ax : matplotlib.axes.Axes | None
         Target axes, or None to create one.
     style : brainplot.Style | str | None
         Per-call style or preset.
     """
+    if counts is not None:
+        note_band(band, band_label, counts)
     if xscale not in ("linear", "log"):
         raise ValueError(f"xscale must be 'linear' or 'log'; got {xscale!r}.")
 
@@ -1216,16 +1225,13 @@ def plot_psd(
     ax = new_ax(ax, mode="waveform", style=style)
     active = apply_style(ax, style)
     is_legacy = active.name == "legacy"
-    palette = active.colors
+    names = labels if labels is not None else list(map(str, range(n_curves)))
+    palette, dash = design_colors(names, active.colors), design_dashes(names, active.colors)
 
     for i in range(n_curves):
-        color = spatial_rgb[i] if spatial_rgb is not None else palette[i % len(palette)]
-        lbl = labels[i] if labels is not None else None
-        ls = (
-            "-"
-            if spatial_rgb is not None
-            else (MULTI_CONDITION_DASHES[i % len(MULTI_CONDITION_DASHES)] if (not is_legacy and n_curves >= 4) else "-")
-        )
+        color = spatial_rgb[i] if spatial_rgb is not None else palette[i]
+        lbl = shown(names)[i] if labels is not None else None
+        ls = "-" if spatial_rgb is not None else dash[i]
         lw_curve = 0.85 if spatial_rgb is not None else (1.2 if is_legacy else active.linewidth)
         tag("line", *ax.plot(f_plot, y_plot[i], color=color, lw=lw_curve, ls=ls, label=lbl, zorder=3), item=i)
         if y_lo is not None and y_hi is not None:

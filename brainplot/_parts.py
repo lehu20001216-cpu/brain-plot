@@ -21,6 +21,8 @@ from numbers import Real
 import re
 from typing import Any
 
+from ._design import design_colors, factors_of, shown
+
 
 PARTS: dict[str, str] = {
     "line": "main curve",
@@ -468,13 +470,13 @@ def trial():
     """Drawings made only to measure them look like the real ones but do not count as panels of the figure."""
     calls, call = [], _call.get()
     while call is not None:
-        calls.append((call, dict(call.counts)))
+        calls.append((call, dict(call.counts), list(call.notes)))
         call = call.parent
     try:
         yield
     finally:
-        for call, counts in calls:
-            call.counts = counts
+        for call, counts, texts in calls:
+            call.counts, call.notes = counts, texts
 
 
 def check_call() -> None:
@@ -515,13 +517,10 @@ def note(text: str) -> None:
 def note_counts(counts: Mapping[str, int]) -> None:
     """Say how many observations stand behind each condition."""
     if len(set(counts.values())) == 1:
-        note(
-            f"n = {next(iter(counts.values()))} per condition."
-            if len(counts) > 1
-            else f"n = {next(iter(counts.values()))}."
-        )
+        n = next(iter(counts.values()))
+        note(f"n = {n} per condition." if len(counts) > 1 else f"n = {n}.")
     elif counts:
-        note("n = " + "; ".join(f"{v} ({k})" for k, v in counts.items()) + ".")
+        note("n = " + "; ".join(f"{v} ({k})" for k, v in zip(shown(counts), counts.values())) + ".")
 
 
 def notes() -> list[str]:
@@ -691,16 +690,16 @@ def with_colors(active: Any, colors: Any, names: Sequence[str]) -> Any:
     """``active`` with the colours of this figure's conditions, given in order or by name."""
     from matplotlib.colors import is_color_like
 
-    if colors is None:
-        return active
     names = [str(n) for n in names]
-    full = [active.colors[i % len(active.colors)] for i in range(len(names))]
+    if colors is None and factors_of(names) is None:
+        return active
+    full = design_colors(names, active.colors)
     if isinstance(colors, Mapping):
         unknown = [k for k in colors if k not in names]
         if unknown:
             raise ValueError(f"colors names {unknown!r}, which this figure does not show; it shows: {_options(names)}.")
         full = [colors.get(n, c) for n, c in zip(names, full)]
-    else:
+    elif colors is not None:
         full = [colors] if is_color_like(colors) and not isinstance(colors, list) else list(colors)
         if len(full) < len(names):
             raise ValueError(f"colors has {len(full)} values for {len(names)} conditions: {_options(names)}.")

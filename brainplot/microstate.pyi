@@ -147,6 +147,7 @@ def ribbon(
     state_colors: Any = ...,
     show_state_labels: Any = ...,
     bar_height: Any = ...,
+    vlim: Any = ...,
     time_unit: Any = ...,
     accessible: Any = ...,
     grayscale: Any = ...,
@@ -155,6 +156,8 @@ def ribbon(
     style: Any = ...,
     by: Any = ...,
     groups: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     state: bool | None = ...,
     state_color: Any = ...,
     state_alpha: float | list[float] | None = ...,
@@ -202,6 +205,8 @@ def ribbon(
         Explicit ordered list of states.
     kind : {'occupancy', 'transitions', 'ribbon'}, default 'occupancy'
         Sequence visualization type.
+    vlim : (float, float) | None, optional
+        Colour range of the transition probabilities; from 0 to the largest one by default.
     accessible, grayscale, hatch : bool, optional
         Overlay hatch patterns on state blocks only when accessibility / grayscale /
         hatch mode is explicitly enabled (Option 8B; default is clean solid color blocks).
@@ -209,6 +214,14 @@ def ribbon(
         Target Axes; created automatically if None.
     style : str | Style | None, optional
         Per-call brainplot style override.
+
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
     Parts
     -----
@@ -245,6 +258,8 @@ def share(
     time_unit: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     state: bool | None = ...,
     state_color: Any = ...,
     state_alpha: float | list[float] | None = ...,
@@ -276,6 +291,14 @@ def share(
     r"""
     Draw the share of subjects in each microstate over time as stacked areas.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     state : block or area of a microstate
@@ -305,12 +328,15 @@ def coverage(
     state_colors: Any = ...,
     show_state_labels: Any = ...,
     bar_height: Any = ...,
+    vlim: Any = ...,
     time_unit: Any = ...,
     accessible: Any = ...,
     grayscale: Any = ...,
     hatch: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     bar: bool | None = ...,
     bar_color: Any = ...,
     bar_alpha: float | list[float] | None = ...,
@@ -349,6 +375,8 @@ def coverage(
         Explicit ordered list of states.
     kind : {'occupancy', 'transitions', 'ribbon'}, default 'occupancy'
         Sequence visualization type.
+    vlim : (float, float) | None, optional
+        Colour range of the transition probabilities; from 0 to the largest one by default.
     accessible, grayscale, hatch : bool, optional
         Overlay hatch patterns on state blocks only when accessibility / grayscale /
         hatch mode is explicitly enabled (Option 8B; default is clean solid color blocks).
@@ -356,6 +384,14 @@ def coverage(
         Target Axes; created automatically if None.
     style : str | Style | None, optional
         Per-call brainplot style override.
+
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
     Parts
     -----
@@ -383,12 +419,15 @@ def transitions(
     state_colors: Any = ...,
     show_state_labels: Any = ...,
     bar_height: Any = ...,
+    vlim: Any = ...,
     time_unit: Any = ...,
     accessible: Any = ...,
     grayscale: Any = ...,
     hatch: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     image: bool | None = ...,
     image_cmap: Any = ...,
     image_alpha: float | None = ...,
@@ -436,6 +475,8 @@ def transitions(
         Explicit ordered list of states.
     kind : {'occupancy', 'transitions', 'ribbon'}, default 'occupancy'
         Sequence visualization type.
+    vlim : (float, float) | None, optional
+        Colour range of the transition probabilities; from 0 to the largest one by default.
     accessible, grayscale, hatch : bool, optional
         Overlay hatch patterns on state blocks only when accessibility / grayscale /
         hatch mode is explicitly enabled (Option 8B; default is clean solid color blocks).
@@ -443,6 +484,14 @@ def transitions(
         Target Axes; created automatically if None.
     style : str | Style | None, optional
         Per-call brainplot style override.
+
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
     Parts
     -----
@@ -502,6 +551,8 @@ def gfp(
     smooth_lambda: Any = ...,
     polarity_sensitive: Any = ...,
     average_ref: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     line: bool | None = ...,
     line_color: Any = ...,
     line_width: float | list[float] | None = ...,
@@ -576,6 +627,14 @@ def gfp(
     style : str or Style, optional
         brainplot style preset or resolved style.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     line : main curve
@@ -615,8 +674,12 @@ def tanova(
     ylabel: Any = ...,
     time_unit: Any = ...,
     legend: Any = ...,
+    band_label: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
+    within: Any = ...,
     line: bool | None = ...,
     line_color: Any = ...,
     line_width: float | list[float] | None = ...,
@@ -670,6 +733,18 @@ def tanova(
     subjects) or to an ``(n_times,)`` curve without band. ``sig_mask`` is one mask, or ``{name: mask}``; each series
     gets its own bar under the curves. ``time_unit=None`` draws ``times`` as given, for other ordered settings such as
     percentiles or blocks; name that axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel.
+    ``band_label`` says in the caption what the band is, when it is not the plain one across subjects.
+
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+    within :
+        Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
+        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough.
 
     Parts
     -----

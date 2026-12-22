@@ -222,7 +222,10 @@ def validate_kind(
 
 def figure_getattr(module_name: str) -> Callable[[str], Any]:
     """Module ``__getattr__`` that offers every figure of the domain as a function, old names included."""
+    from ._design import designed
+
     domain = module_name.rsplit(".", 1)[-1]
+    sys.modules[module_name].plot = designed(sys.modules[module_name].plot, domain)
     sys.modules[module_name].__dir__ = lambda: sorted({*vars(sys.modules[module_name]), *FIGURES[domain]})
 
     def __getattr__(name: str) -> Any:
@@ -237,7 +240,7 @@ def figure_getattr(module_name: str) -> Callable[[str], Any]:
         elif own := vars(module).get(f"_draw_{name}"):  # takes more than the data by place
 
             def draw(*args: Any, **kwargs: Any) -> Any:
-                return own(*args, **kwargs)
+                return designed(own, domain, name)(*args, **kwargs)
 
         elif name in getattr(module, f"_{domain.upper()}_KINDS") or name in OLD_KINDS[domain]:
 

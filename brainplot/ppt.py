@@ -495,12 +495,14 @@ def save_ppt_figure(
         save_kw["pad_inches"] = float(pad_inches)
 
     from ._qa import evaluate_figure
+    from ._svg import named_groups
 
     suffix = out.suffix.lstrip(".").lower()
 
     if not validate_qa:
         out.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(out, **save_kw)
+        with named_groups(fig, out):
+            fig.savefig(out, **save_kw)
         art_kw = {f"{suffix}_path": out} if suffix in ("png", "svg", "pdf", "eps", "tiff") else {}
         qa = evaluate_figure(
             fig,
@@ -515,7 +517,8 @@ def save_ppt_figure(
     stage_parent = out.parent if out.parent.exists() else None
     with tempfile.TemporaryDirectory(dir=stage_parent, prefix=".brainplot_stage_") as tmp_dir:
         staged = Path(tmp_dir) / out.name
-        fig.savefig(staged, **save_kw)
+        with named_groups(fig, staged):
+            fig.savefig(staged, **save_kw)
         art_kw = {f"{suffix}_path": staged} if suffix in ("png", "svg", "pdf", "eps", "tiff") else {}
         qa = evaluate_figure(
             fig,

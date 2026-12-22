@@ -34,6 +34,20 @@
   `topomap_erpimage_psd_variance` is a level 2 x 2; `templates_butterfly_ribbon` puts two conditions side by side.
 - `bp.erp.erpimage(..., sort_by="RT")` sorts by a metadata column and says which columns there are if it is missing.
   `panel_label_case="upper"` now reaches combined figures.
+- Factorial designs. Name conditions `"Face/Intact"`: the first factor is the colour, the second its lighter tint, a third
+  the dash, in every curve figure. `split="Group"` draws a panel per level (`split=("Group", "Image")` rows and columns)
+  on one scale with one key, for every figure that fits one panel; `factors=("Object", "Image")` names the factors.
+  Figures of one data set (`butterfly`, `tfr`, `heatmap`, `scanpath`, ...) and `topomap` accept `{condition: data}`.
+- `within=True` draws within-subject error (Cousineau–Morey) for curves, `points`, `bar`, `interaction` and `paired`; in a
+  mixed design name the within factors (`within="Image"`). The caption says which error is shown.
+- **Changed:** `points`, `bar`, `interaction` and `paired` average several rows of one subject first. Trials used to count
+  as subjects, which made the error bars too short. The caption says when this happened.
+- **Changed:** four or more conditions are no longer paired by tint unless their names have crossed factors (or
+  `two_factor=True`); four durations looked like two pairs. More curves than colours differ by dash instead of repeating.
+- **Fixed:** `qq` draws every group (it drew only the first); panels of `histogram` share their bins; keys have full rows.
+- `bp.tfr.psd` and `bp.decoding.decoding` take `{condition: (subjects, samples)}` with `freqs=` or `times=`.
+- Saved SVG files have named groups (`panel-a`, `letter-a`, `legend-1`, `colorbar-1`, `panel-a-line-Face-1`) and real text, so
+  Illustrator, Inkscape and Figma can select each part.
 - `polarity="negative_up"` now also turns `difference` and `butterfly`; a paper style had left those positive up.
 - `size_mm=` sets the canvas in millimetres and `font_size=` the text size of any figure.
 - `Style.save(path)` and `bp.Style.load(path)` keep a look in a versioned JSON file with every value written out.

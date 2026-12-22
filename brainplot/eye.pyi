@@ -50,6 +50,8 @@ def scanpath(
     areas: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     point: bool | None = ...,
     point_color: Any = ...,
     point_alpha: float | list[float] | None = ...,
@@ -112,6 +114,14 @@ def scanpath(
     areas : dict | None
         Regions of interest, ``{name: (left, top, right, bottom)}``.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     point : one dot per observation
@@ -160,6 +170,8 @@ def fixations(
     cmap: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     image: bool | None = ...,
     image_cmap: Any = ...,
     image_alpha: float | None = ...,
@@ -212,6 +224,14 @@ def fixations(
     The value at a point is the viewing time around it in seconds, each fixation weighted by its distance from the
     point (weight 1 at the point itself).
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     image : surface that shows values as colour
@@ -248,6 +268,8 @@ def position(
     time_unit: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     line: bool | None = ...,
     line_color: Any = ...,
     line_width: float | list[float] | None = ...,
@@ -300,6 +322,14 @@ def position(
     saccades : sequence of (start, end) | None
         Times of saccades in seconds, shaded.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     line : main curve
@@ -334,6 +364,8 @@ def saccades(
     hue: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     point: bool | None = ...,
     point_color: Any = ...,
     point_alpha: float | list[float] | None = ...,
@@ -388,6 +420,14 @@ def saccades(
     -----
     ``ax._brainplot_stats`` holds the exponent and the velocity at 1° of each fit.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     point : one dot per observation
@@ -426,8 +466,12 @@ def pupil(
     ylabel: Any = ...,
     time_unit: Any = ...,
     legend: Any = ...,
+    band_label: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
+    within: Any = ...,
     line: bool | None = ...,
     line_color: Any = ...,
     line_width: float | list[float] | None = ...,
@@ -481,6 +525,18 @@ def pupil(
     subjects) or to an ``(n_times,)`` curve without band. ``sig_mask`` is one mask, or ``{name: mask}``; each series
     gets its own bar under the curves. ``time_unit=None`` draws ``times`` as given, for other ordered settings such as
     percentiles or blocks; name that axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel.
+    ``band_label`` says in the caption what the band is, when it is not the plain one across subjects.
+
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+    within :
+        Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
+        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough.
 
     Parts
     -----
@@ -523,6 +579,8 @@ def looks(
     time_unit: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     line: bool | None = ...,
     line_color: Any = ...,
     line_width: float | list[float] | None = ...,
@@ -588,6 +646,14 @@ def looks(
     chance : float | None
         Level expected without a preference, drawn as a dashed line.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     line : main curve
@@ -634,6 +700,9 @@ def dwell(
     colors: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
+    within: Any = ...,
     point: bool | None = ...,
     point_color: Any = ...,
     point_alpha: float | list[float] | None = ...,
@@ -689,6 +758,17 @@ def dwell(
 
     ``colors`` gives one color per condition, in order or by name.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+    within :
+        Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
+        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough.
+
     Parts
     -----
     point : one dot per observation
@@ -733,6 +813,9 @@ def regions(
     colors: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
+    within: Any = ...,
     line: bool | None = ...,
     line_color: Any = ...,
     line_width: float | list[float] | None = ...,
@@ -793,6 +876,17 @@ def regions(
     ``'violin'``, ``'scatter'``) remain available for backwards compatibility.
 
     ``colors`` gives one color per condition, in order or by name.
+
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+    within :
+        Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
+        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough.
 
     Parts
     -----

@@ -22,6 +22,7 @@ from .._adapters import (
     normalize_dataframe,
     validate_times,
 )
+from .._design import ERRORS, NOTE
 from .._house import ERP_CMAP, MM, PANEL_SIZE_MM, STYLE
 from .._parts import MPL_LINE, note, note_counts, part_looks, picked, tag, with_colors
 from .._slide_helpers import STATE_COLOURS
@@ -109,7 +110,7 @@ def _grouped_arrays(
                 raise ValueError(f"Column {y!r} not found in {name}; available: {list(data.columns)}.")
             if x is None:
                 non_num = [c for c in data.columns if c != y]
-                if non_num and not np.issubdtype(data[non_num[0]].dtype, np.number):
+                if non_num and not pd.api.types.is_numeric_dtype(data[non_num[0]]):
                     x = str(non_num[0])
             if x is not None:
                 if x not in data.columns:
@@ -358,7 +359,10 @@ def _estimate(ax, xs, means, halves, mean, bar, i: int, n: int, col, *, z: float
     return [tuple(drawn)] if drawn else []
 
 
-def _note_points(dots, mean, bar, counts: Mapping[str, int]) -> None:
+def _note_points(dots, mean, bar, counts: Mapping[str, int], data: Any = None) -> None:
+    attrs = getattr(data, "attrs", {})
+    if attrs.get(NOTE):
+        note(attrs[NOTE])
     if dots is not None:
         note("Small dots: single observations.")
     if mean is not None or bar is not None:
@@ -368,7 +372,8 @@ def _note_points(dots, mean, bar, counts: Mapping[str, int]) -> None:
             (True, False): "Large dots: mean",
         }
         text = what[mean is not None, bar is not None]
-        note(f"{text}{' 95% confidence interval of the mean' if bar is not None else ''}.")
+        inside = " within subjects (Cousineau–Morey)" if ERRORS in getattr(data, "columns", ()) else ""
+        note(f"{text}{' 95% confidence interval of the mean' + inside if bar is not None else ''}.")
     note_counts(counts)
 
 
@@ -379,6 +384,29 @@ def subject_column(df: Any, subject: str | None = None) -> str | None:
             raise ValueError(f"Column {subject!r} not found; available: {list(df.columns)}.")
         return subject
     return next((c for c in ("sub", "subject", "participant", "id") if c in df.columns), None)
+
+
+def _name_categories(ax: Axes, names: Sequence[str]) -> None:
+    """Names under the categories, in two lines where a neighbour would be touched."""
+    ax.set_xticks(range(len(names)), names)
+    room = ax.get_window_extent().width / len(names)
+    texts = ax.get_xticklabels()
+    if max(t.get_window_extent(measure_on(ax)).width for t in texts) < 0.9 * room:
+        return
+    two = []
+    for name in map(str, names):
+        gaps = [i for i, c in enumerate(name) if c == " "]
+        at = min(gaps, key=lambda i: abs(i - len(name) / 2), default=None)
+        two.append(name if at is None else name[:at] + "\n" + name[at + 1 :])
+    ax.set_xticks(range(len(names)), two)
+
+
+def _groups_with_ci(data: Any, x: Any, y: Any, order: Any):
+    """Groups, their values, half of each 95% interval (within subjects when asked for), and the axis names."""
+    groups, arrays, x_name, y_name = _grouped_arrays(data, x=x, y=y, order=order, name="behavior data")
+    own = ERRORS in getattr(data, "columns", ())
+    spread = _grouped_arrays(data, x=x, y=ERRORS, order=order, name="behavior data")[1] if own else arrays
+    return groups, arrays, [_mean_ci95(v)[1] for v in spread], x_name, y_name
 
 
 def plot_behavior(
@@ -463,16 +491,14 @@ def plot_behavior(
         half = 0.27 if dodge else 0.14
         offsets = np.linspace(-half, half, len(hues)) if len(hues) > 1 else np.array([0.0])
 
-        counts, keys = {}, []
+        counts, keys, spread = {}, [], ERRORS if ERRORS in df.columns else y
         for h_i, h_val in enumerate(hues):
             col = active.colors[h_i % len(active.colors)]
             xs_h = pos + offsets[h_i]
             means_h, cis_h = [], []
             for g_i, g_val in enumerate(groups):
-                vals = np.asarray(
-                    df.loc[(df[x].astype(str) == str(g_val)) & (df[hue].astype(str) == str(h_val)), y],
-                    dtype=float,
-                )
+                cell = df[(df[x].astype(str) == str(g_val)) & (df[hue].astype(str) == str(h_val))]
+                vals = np.asarray(cell[y], dtype=float)
                 vals = vals[np.isfinite(vals)]
                 counts[f"{g_val}, {h_val}"] = vals.size
                 if dots is not None and vals.size > 0:
@@ -482,25 +508,25 @@ def plot_behavior(
                         else rng.uniform(-0.045, 0.045, size=vals.size)
                     )
                     _dots(ax, xs_h[g_i] + jitter, vals, dots, h_i, len(hues), col)
-                m, ci = _mean_ci95(vals)
+                m, ci = np.mean(vals) if vals.size else np.nan, _mean_ci95(cell[spread])[1]
                 means_h.append(m)
                 cis_h.append(ci)
             keys += _estimate(
                 ax, xs_h, means_h, cis_h, mean, bar, h_i, len(hues), col, z=4, line=joined, label=str(h_val)
             )
 
-        ax.set_xticks(pos, groups)
         ax.set_xlim(-0.45, len(groups) - 0.55)
+        _name_categories(ax, groups)
         ax.set_xlabel(_axis_label(x), fontproperties=house_font(active.font_size, legacy=is_legacy))
         ax.set_ylabel(_axis_label(y), fontproperties=house_font(active.font_size, legacy=is_legacy))
         key = look("legend") if keys else None
         if key is not None:
-            styled_legend(ax, active, key, handles=keys, labels=[str(h) for h in hues], ncol=min(len(hues), 3))
-        _note_points(dots, mean, bar, counts)
+            styled_legend(ax, active, key, handles=keys, labels=[str(h) for h in hues])
+        _note_points(dots, mean, bar, counts, data)
         return ax
 
     if kind == "paired_points":
-        groups, arrays, x_lbl, y_lbl = _grouped_arrays(data, x=x, y=y, order=order, name="behavior data")
+        groups, arrays, halves, x_lbl, y_lbl = _groups_with_ci(data, x, y, order)
 
         beh_w_mm = min(
             88.0, max(45.0, len(groups) * LAYOUT_TOKENS.behavior_cond_step_mm + LAYOUT_TOKENS.behavior_margin_mm)
@@ -533,7 +559,7 @@ def plot_behavior(
             tag("point", dots, item=i)
             if not ci:
                 continue
-            m, half = _mean_ci95(vals)
+            m, half = float(np.mean(vals)), halves[i]
             mean = ax.errorbar(  # ink bars: in the group colour they would sink into the column of dots
                 [pos[i]],
                 [m],
@@ -552,15 +578,19 @@ def plot_behavior(
             )
             tag("estimate", mean[0], item=i)
             tag("errorbar", *mean[1], *mean[2], item=i)
+        note("Grey lines join the values of one subject.")
+        _note_points(
+            True, True if ci else None, True if ci else None, {g: v.size for g, v in zip(groups, arrays)}, data
+        )
 
-        ax.set_xticks(pos, groups)
         ax.set_xlim(-0.42, len(groups) - 0.58)
+        _name_categories(ax, groups)
         ax.set_xlabel(_axis_label(x_lbl), fontproperties=house_font(active.font_size, legacy=is_legacy))
         ax.set_ylabel(_axis_label(y_lbl), fontproperties=house_font(active.font_size, legacy=is_legacy))
         return ax
 
     if kind == "point_ci":
-        groups, arrays, x_lbl, y_lbl = _grouped_arrays(data, x=x, y=y, order=order, name="behavior data")
+        groups, arrays, halves, x_lbl, y_lbl = _groups_with_ci(data, x, y, order)
 
         beh_w_mm = min(
             88.0, max(45.0, len(groups) * LAYOUT_TOKENS.behavior_cond_step_mm + LAYOUT_TOKENS.behavior_margin_mm)
@@ -579,17 +609,17 @@ def plot_behavior(
             if dots is not None and vals.size > 0:
                 jitter = rng.uniform(-0.14, 0.14, size=vals.size)
                 _dots(ax, pos[i] + jitter, vals, dots, i, len(groups), col)
-            m, half = _mean_ci95(vals)
+            m, half = float(np.mean(vals)), halves[i]
             _estimate(ax, [pos[i]], [m], [half], mean, bar, i, len(groups), col, z=5)
-        _note_points(dots, mean, bar, {str(g): v.size for g, v in zip(groups, arrays)})
+        _note_points(dots, mean, bar, {str(g): v.size for g, v in zip(groups, arrays)}, data)
 
-        ax.set_xticks(pos, groups)
         ax.set_xlim(-0.45, len(groups) - 0.55)
+        _name_categories(ax, groups)
         ax.set_xlabel(_axis_label(x_lbl), fontproperties=house_font(active.font_size, legacy=is_legacy))
         ax.set_ylabel(_axis_label(y_lbl), fontproperties=house_font(active.font_size, legacy=is_legacy))
         return ax
 
-    groups, arrays, x_lbl, y_lbl = _grouped_arrays(data, x=x, y=y, order=order, name="behavior data")
+    groups, arrays, halves, x_lbl, y_lbl = _groups_with_ci(data, x, y, order)
 
     if kind == "raincloud":
         beh_w_mm = min(88.0, max(54.0, len(groups) * 13.0 + 22.0))
@@ -645,7 +675,7 @@ def plot_behavior(
             tag("median", bp_art["medians"][i], item=i)
             tag("point", bp_art["fliers"][i], item=i)
     elif kind == "bar":
-        means, halves = zip(*map(_mean_ci95, arrays))
+        means = [float(np.mean(v)) for v in arrays]
         cols = [active.colors[i % len(active.colors)] for i in range(len(groups))]
         faces = [to_rgba(c, 0.35) for c in cols]
         for i, bar in enumerate(ax.bar(pos, means, width=0.55, color=faces, edgecolor=cols, lw=0.9, zorder=1)):
@@ -661,6 +691,11 @@ def plot_behavior(
             pos, means, yerr=halves, fmt="none", ecolor=active.ink, elinewidth=1.1, capsize=2.2, zorder=4
         )
         tag("errorbar", *bars[1], *bars[2])
+        note(
+            "Bars: mean and 95% confidence interval of the mean"
+            + (" within subjects (Cousineau–Morey)." if ERRORS in getattr(data, "columns", ()) else ".")
+        )
+        note_counts({g: v.size for g, v in zip(groups, arrays)})
     elif kind == "line":
         means, halves = zip(*map(_mean_ci95, arrays))
         ax.errorbar(pos, means, yerr=halves, color=active.colors[0], marker="o", ms=4, lw=1.2, capsize=2.5)
@@ -677,7 +712,7 @@ def plot_behavior(
             jitter = rng.uniform(-0.15, 0.15, size=vals.size)
             ax.scatter(np.full(vals.size, pos[i]) + jitter, vals, s=14, color=col, alpha=0.75, lw=0, zorder=3)
 
-    ax.set_xticks(pos, groups)
+    _name_categories(ax, groups)
     if kind == "raincloud":
         ax.set_xlim(-0.48, len(groups) - 0.52)
     ax.set_xlabel(_axis_label(x_lbl), fontproperties=house_font(active.font_size, legacy=is_legacy))
@@ -1063,8 +1098,10 @@ def plot_conn(
         shown = np.ma.masked_where(np.abs(mat) < float(threshold), mat) if threshold is not None else mat
         im = ax.imshow(shown, cmap=use_cmap, vmin=lo, vmax=hi, aspect="equal", interpolation="nearest")
         tag("image", im)
-        ax.set_xticks(np.arange(n), node_labels, rotation=45, ha="right", fontsize=active.tick_size)
-        ax.set_yticks(np.arange(n), node_labels, fontsize=active.tick_size)
+        cell = ax.get_window_extent().height / ax.figure.dpi * 72.0 / n
+        named = np.arange(0, n, max(1, int(np.ceil(active.tick_size * 1.05 / cell))))  # as many as fit
+        ax.set_xticks(named, [node_labels[i] for i in named], rotation=45, ha="right", fontsize=active.tick_size)
+        ax.set_yticks(named, [node_labels[i] for i in named], fontsize=active.tick_size)
         if cax is not None:
             bar = ax.figure.colorbar(im, cax=cax)
             style_colorbar(bar, vlim=(lo, hi), label="Connectivity")
@@ -1097,6 +1134,7 @@ def plot_distribution(
     value: str | None = None,
     group: str | None = None,
     kind: str = "ecdf",
+    bins: Any = "auto",
     ax: Axes | None = None,
     style: str | Style | None = None,
 ) -> Axes:
@@ -1112,6 +1150,8 @@ def plot_distribution(
         Optional grouping column (for DataFrame input).
     kind : {'ecdf', 'hist', 'qq', 'paired'}, default 'ecdf'
         Distribution plot type.
+    bins : int | str | array-like, default 'auto'
+        Number or edges of the histogram bins, as NumPy takes them; all groups share them.
     ax : matplotlib.axes.Axes | None, optional
         Target Axes; created automatically if None.
     style : str | Style | None, optional
@@ -1128,7 +1168,11 @@ def plot_distribution(
     if kind == "paired":
         return plot_behavior(data, x=group, y=value, kind="paired_points", ax=ax, style=style)
 
-    groups, arrays, _, val_lbl = _grouped_arrays(data, x=group, y=value, name="distribution data")
+    if kind == "qq" and group is None and hasattr(data, "columns") and value in data.columns:
+        data = np.asarray(data[value], dtype=float)  # all of it, not one group per level of some other column
+        groups, arrays, val_lbl = [""], [data[np.isfinite(data)]], value
+    else:
+        groups, arrays, _, val_lbl = _grouped_arrays(data, x=group, y=value, name="distribution data")
     ax = new_ax(ax, mode="erp", style=style)
     active = apply_style(ax, style, n_series=len(groups))
     is_legacy = active.name == "legacy"
@@ -1143,7 +1187,7 @@ def plot_distribution(
         ax.set_ylabel("Cumulative probability", fontproperties=house_font(legacy=is_legacy))
         ax.set_ylim(0.0, 1.02)
     elif kind == "hist":
-        edges = np.histogram_bin_edges(np.concatenate(arrays), bins="auto")  # one set of bins, or counts do not compare
+        edges = np.histogram_bin_edges(np.concatenate(arrays), bins=bins)  # one set of bins, or counts do not compare
         for i, (g, vals) in enumerate(zip(groups, arrays)):
             col = active.colors[i % len(active.colors)]
             name = g if len(groups) > 1 else None
@@ -1154,16 +1198,18 @@ def plot_distribution(
     elif kind == "qq":
         from scipy.stats import norm
 
-        vals = np.sort(arrays[0])
-        probs = (np.arange(1, vals.size + 1) - 0.5) / vals.size
-        theo = norm.ppf(probs)
-        tag("point", ax.scatter(theo, vals, s=12, color=active.colors[0], alpha=0.8, lw=0))
-        slope, intercept = np.polyfit(theo, vals, 1) if vals.size >= 2 else (1.0, 0.0)
-        tag("fit", *ax.plot(theo, slope * theo + intercept, color=active.ink, lw=0.8, ls="--"))
+        for i, (g, values) in enumerate(zip(groups, arrays)):
+            vals, col = np.sort(values), active.colors[i % len(active.colors)]
+            theo = norm.ppf((np.arange(1, vals.size + 1) - 0.5) / vals.size)
+            name = g if len(groups) > 1 else None
+            tag("point", ax.scatter(theo, vals, s=12, color=col, alpha=0.8, lw=0, label=name), item=i)
+            slope, intercept = np.polyfit(theo, vals, 1) if vals.size >= 2 else (1.0, 0.0)
+            line = ax.plot(theo, slope * theo + intercept, color=active.ink if name is None else col, lw=0.8, ls="--")
+            tag("fit", *line, item=i)
         ax.set_xlabel("Theoretical quantiles", fontproperties=house_font(legacy=is_legacy))
         ax.set_ylabel(f"Sample quantiles ({_axis_label(val_lbl)})", fontproperties=house_font(legacy=is_legacy))
 
-    if len(groups) > 1 and kind in ("ecdf", "hist"):
+    if len(groups) > 1:
         legend_above(ax, active)
     return ax
 
@@ -1188,6 +1234,7 @@ def plot_sequence(
     show_state_labels: bool = True,
     bar_height: float = 0.76,
     kind: str = "occupancy",
+    vlim: tuple[float, float] | None = None,
     time_unit: str = "ms",
     accessible: bool | None = None,
     grayscale: bool = False,
@@ -1208,6 +1255,8 @@ def plot_sequence(
         Explicit ordered list of states.
     kind : {'occupancy', 'transitions', 'ribbon'}, default 'occupancy'
         Sequence visualization type.
+    vlim : (float, float) | None, optional
+        Colour range of the transition probabilities; from 0 to the largest one by default.
     accessible, grayscale, hatch : bool, optional
         Overlay hatch patterns on state blocks only when accessibility / grayscale /
         hatch mode is explicitly enabled (Option 8B; default is clean solid color blocks).
@@ -1279,16 +1328,16 @@ def plot_sequence(
                 mat[idx_map[a], idx_map[b]] += 1.0
         row_sums = mat.sum(axis=1, keepdims=True)
         probs = np.divide(mat, row_sums, out=np.zeros_like(mat), where=row_sums > 0)
-        vmax = max(float(probs.max()), 1e-6)
+        limits = (0.0, max(float(probs.max()), 1e-6)) if vlim is None else vlim
         few, names = k <= 8, [str(s) for s in order]  # few enough cells to print the value in each
-        look = {"cmap": MAGNITUDE_CMAP, "vlim": (0.0, vmax), "square": True, "ax": ax, "style": style}
+        look = {"cmap": MAGNITUDE_CMAP, "vlim": limits, "square": True, "ax": ax, "style": style}
         plot_heatmap(probs, row_labels=names, col_labels=names, annotate=few, **look)
         im = ax.images[-1]
         ax.set_xlabel("To state", fontproperties=house_font(active.font_size, legacy=is_legacy))
         ax.set_ylabel("From state", fontproperties=house_font(active.font_size, legacy=is_legacy))
         if not few:
             cb = ax.figure.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
-            style_colorbar(cb, vlim=(0.0, vmax), label="Probability")
+            style_colorbar(cb, vlim=limits, label="Probability")
     else:  # ribbon
         from matplotlib.patches import Rectangle
 

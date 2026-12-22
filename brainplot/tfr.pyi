@@ -22,6 +22,7 @@ def plot(
     ----------
     data : AverageTFR | EpochsTFR | Spectrum | np.ndarray
         Precomputed MNE spectral/TFR object or NumPy array.
+        For ``'psd'`` also ``{condition: (n_subjects, n_freqs)}`` with ``freqs=``: mean and 95% CI (``band``).
     values : array-like | mne.Info | None, optional
         PSD values when ``data`` is ``freqs``.
     kind : {'tfr', 'psd', 'tfr_topomap'}, default 'tfr'
@@ -65,6 +66,8 @@ def tfr(
     force: Any = ...,
     significance_mask: Any = ...,
     quantity: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     image: bool | None = ...,
     image_cmap: Any = ...,
     image_alpha: float | None = ...,
@@ -146,6 +149,14 @@ def tfr(
     style : brainplot.Style | str | None
         Per-call brainplot style or preset. Does not change Matplotlib globals.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     image : surface that shows values as colour
@@ -187,6 +198,8 @@ def psd(
     info: Any = ...,
     spatial_colors: Any = ...,
     unit: Any = ...,
+    band: Any = ...,
+    band_label: Any = ...,
     ax: Any = ...,
     style: Any = ...,
     aperiodic: Any = ...,
@@ -194,12 +207,14 @@ def psd(
     fits: Any = ...,
     average_channels: Any = ...,
     picks: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
+    within: Any = ...,
     line: bool | None = ...,
     line_color: Any = ...,
     line_width: float | list[float] | None = ...,
     line_style: str | list[str] | None = ...,
     line_alpha: float | list[float] | None = ...,
-    band: bool | None = ...,
     band_color: Any = ...,
     band_alpha: float | list[float] | None = ...,
     fit: bool | None = ...,
@@ -274,10 +289,23 @@ def psd(
         color each channel curve by its 3-D scalp position and draw a compact sensor legend inset.
     unit : str | None
         Optional y-axis unit string (defaults to ``'dB'`` when ``db=True`` else ``'µV²/Hz'``).
+    band : {'ci95', 'sem', None}, default 'ci95' for ``{name: (n_subjects, n_freqs)}``
+        Spread across subjects; ``band_label`` says in the caption what it is, when it is not the plain one.
     ax : matplotlib.axes.Axes | None
         Target axes, or None to create one.
     style : brainplot.Style | str | None
         Per-call style or preset.
+
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+    within :
+        Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
+        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough.
 
     Parts
     -----

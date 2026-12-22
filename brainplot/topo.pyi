@@ -89,6 +89,8 @@ def topomap(
     quantity: Any = ...,
     diameter_mm: Any = ...,
     vmax: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     image: bool | None = ...,
     image_cmap: Any = ...,
     image_alpha: float | None = ...,
@@ -176,6 +178,14 @@ def topomap(
         size, facecolor, or layout engine.
     style : str or brainplot.Style | None
         brain-plot style override. It does not configure Matplotlib globally.
+
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
     Parts
     -----

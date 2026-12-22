@@ -6,6 +6,7 @@ import warnings
 import numpy as np
 
 from .._color import tint
+from .._design import design_dashes, key_columns, shown
 from .._inputs import require_voltage, scale_eeg, seconds
 from .._house import (
     ERP_BAND,
@@ -693,8 +694,10 @@ def plot_erp_waveform(
     use_two_factor = (
         bool(two_factor)
         if two_factor is not None
-        else (linestyles is None and colors is None and not theme.redundant and len(y) >= 4)
+        else (is_legacy and linestyles is None and colors is None and not theme.redundant and len(y) >= 4)
     )
+    dash = design_dashes(labels or range(len(y)), theme.colors if colors is None else range(len(y)))
+    names = shown(labels) if labels else None
     n_cond = (len(y) // 2 if len(y) % 2 == 0 else min(3, len(y))) if use_two_factor else len(theme.colors)
     auto_dash = dash_redundancy is True
     for i, curve in enumerate(y):
@@ -704,7 +707,8 @@ def plot_erp_waveform(
         line_kw = {
             "color": color,
             "lw": theme.linewidth,
-            "label": labels[i] if labels else None,
+            "ls": dash[i],
+            "label": names[i] if names else None,
         }
         if not is_legacy:
             line_kw["solid_capstyle"] = "round"
@@ -753,20 +757,24 @@ def plot_erp_waveform(
         key_font = house_font(key["size"], legacy=is_legacy)
         use_top_strip = legend_loc in ("top_strip", "above") or (legend_loc is None and not is_legacy)
         if use_top_strip:
-            ncol = key["ncol"] or min(len(labels), 3)
-            legend = ax.legend(
-                handles=row_major(ax.get_legend_handles_labels()[0], ncol),
-                loc="lower left",
-                bbox_to_anchor=(0.0, 1.05 if is_legacy else 1.02),
-                ncol=ncol,
-                prop=key_font,
-                frameon=False,
-                borderaxespad=0.0,
-                handlelength=1.6,
-                columnspacing=0.9,
-                labelspacing=0.25,
-                borderpad=0.4 if is_legacy else 0.0,
-            )
+            handles = ax.get_legend_handles_labels()[0]
+            columns = [key["ncol"]] if key["ncol"] else [min(len(labels), 3)] if is_legacy else key_columns(labels)
+            for ncol in columns:
+                legend = ax.legend(
+                    handles=row_major(handles, ncol),
+                    loc="lower left",
+                    bbox_to_anchor=(0.0, 1.05 if is_legacy else 1.02),
+                    ncol=ncol,
+                    prop=key_font,
+                    frameon=False,
+                    borderaxespad=0.0,
+                    handlelength=1.6,
+                    columnspacing=0.9,
+                    labelspacing=0.25,
+                    borderpad=0.4 if is_legacy else 0.0,
+                )
+                if legend.get_window_extent(renderer).width <= ax.get_window_extent(renderer).width:
+                    break
         elif legend_loc is not None:
             legend = ax.legend(
                 loc=legend_loc,
@@ -890,17 +898,17 @@ def plot_erp_waveform(
             color=theme.ink,
         )
     if shade is not None:
-        _note_band(data, band, band_label)
+        counts = data.items() if isinstance(band, str) and isinstance(data, Mapping) else ()
+        note_band(band, band_label, {k: len(v) for k, v in counts if isinstance(v, (list, np.ndarray)) and len(v) > 1})
     return ax
 
 
-def _note_band(data, band, band_label):
+def note_band(band, band_label, counts):
     """Say in the caption what the shading is and how many observations each curve averages."""
-    known = {"se": "standard error of the mean", "ci95": "95% confidence interval of the mean, pointwise"}
-    kind = known[band] if isinstance(band, str) else band_label
+    known = {"ci95": "95% confidence interval of the mean, pointwise"}
+    kind = band_label or (known.get(band, "standard error of the mean") if isinstance(band, str) else None)
     note(f"Shading: {kind or 'interval supplied by the author (name it with band_label=)'}.")
-    if isinstance(band, str) and isinstance(data, Mapping):
-        note_counts({k: len(v) for k, v in data.items() if isinstance(v, (list, np.ndarray)) and len(v) > 1})
+    note_counts(counts)
 
 
 def _pick_topo_eeg_instance(inst, picks):

@@ -54,6 +54,8 @@ def raincloud(
     colors: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     density: bool | None = ...,
     density_color: Any = ...,
     density_alpha: float | list[float] | None = ...,
@@ -112,6 +114,14 @@ def raincloud(
 
     ``colors`` gives one color per condition, in order or by name.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     density : outline of a violin or raincloud
@@ -152,6 +162,8 @@ def box(
     colors: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     box: bool | None = ...,
     box_color: Any = ...,
     box_alpha: float | list[float] | None = ...,
@@ -209,6 +221,14 @@ def box(
 
     ``colors`` gives one color per condition, in order or by name.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     box : middle half of the values
@@ -250,6 +270,8 @@ def violin(
     colors: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     density: bool | None = ...,
     density_color: Any = ...,
     density_alpha: float | list[float] | None = ...,
@@ -301,6 +323,14 @@ def violin(
 
     ``colors`` gives one color per condition, in order or by name.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     density : outline of a violin or raincloud
@@ -339,6 +369,9 @@ def bar(
     colors: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
+    within: Any = ...,
     bar: bool | None = ...,
     bar_color: Any = ...,
     bar_alpha: float | list[float] | None = ...,
@@ -391,6 +424,17 @@ def bar(
 
     ``colors`` gives one color per condition, in order or by name.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+    within :
+        Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
+        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough.
+
     Parts
     -----
     bar : bar of a bar chart, histogram or null distribution
@@ -431,6 +475,9 @@ def points(
     colors: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
+    within: Any = ...,
     point: bool | None = ...,
     point_color: Any = ...,
     point_alpha: float | list[float] | None = ...,
@@ -486,6 +533,17 @@ def points(
 
     ``colors`` gives one color per condition, in order or by name.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+    within :
+        Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
+        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough.
+
     Parts
     -----
     point : one dot per observation
@@ -532,6 +590,9 @@ def paired(
     style: Any = ...,
     annotate_stats: Any = ...,
     nonparametric: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
+    within: Any = ...,
     link: bool | None = ...,
     link_color: Any = ...,
     link_width: float | None = ...,
@@ -595,6 +656,17 @@ def paired(
 
     ``colors`` gives one color per condition, in order or by name.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+    within :
+        Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
+        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough.
+
     Parts
     -----
     link : line joining the values of one person, fixations in order, or a map and its moment
@@ -641,6 +713,9 @@ def interaction(
     colors: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
+    within: Any = ...,
     line: bool | None = ...,
     line_color: Any = ...,
     line_width: float | list[float] | None = ...,
@@ -702,6 +777,17 @@ def interaction(
 
     ``colors`` gives one color per condition, in order or by name.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+    within :
+        Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
+        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough.
+
     Parts
     -----
     line : main curve
@@ -740,8 +826,11 @@ def histogram(
     *,
     value: Any = ...,
     group: Any = ...,
+    bins: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     bar: bool | None = ...,
     bar_color: Any = ...,
     bar_alpha: float | list[float] | None = ...,
@@ -786,10 +875,20 @@ def histogram(
         Optional grouping column (for DataFrame input).
     kind : {'ecdf', 'hist', 'qq', 'paired'}, default 'ecdf'
         Distribution plot type.
+    bins : int | str | array-like, default 'auto'
+        Number or edges of the histogram bins, as NumPy takes them; all groups share them.
     ax : matplotlib.axes.Axes | None, optional
         Target Axes; created automatically if None.
     style : str | Style | None, optional
         Per-call brainplot style override.
+
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
     Parts
     -----
@@ -818,8 +917,11 @@ def ecdf(
     *,
     value: Any = ...,
     group: Any = ...,
+    bins: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     line: bool | None = ...,
     line_color: Any = ...,
     line_width: float | list[float] | None = ...,
@@ -864,10 +966,20 @@ def ecdf(
         Optional grouping column (for DataFrame input).
     kind : {'ecdf', 'hist', 'qq', 'paired'}, default 'ecdf'
         Distribution plot type.
+    bins : int | str | array-like, default 'auto'
+        Number or edges of the histogram bins, as NumPy takes them; all groups share them.
     ax : matplotlib.axes.Axes | None, optional
         Target Axes; created automatically if None.
     style : str | Style | None, optional
         Per-call brainplot style override.
+
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
     Parts
     -----
@@ -896,8 +1008,11 @@ def qq(
     *,
     value: Any = ...,
     group: Any = ...,
+    bins: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     point: bool | None = ...,
     point_color: Any = ...,
     point_alpha: float | list[float] | None = ...,
@@ -944,10 +1059,20 @@ def qq(
         Optional grouping column (for DataFrame input).
     kind : {'ecdf', 'hist', 'qq', 'paired'}, default 'ecdf'
         Distribution plot type.
+    bins : int | str | array-like, default 'auto'
+        Number or edges of the histogram bins, as NumPy takes them; all groups share them.
     ax : matplotlib.axes.Axes | None, optional
         Target Axes; created automatically if None.
     style : str | Style | None, optional
         Per-call brainplot style override.
+
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
     Parts
     -----
@@ -983,8 +1108,12 @@ def quantiles(
     ylabel: Any = ...,
     time_unit: Any = ...,
     legend: Any = ...,
+    band_label: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
+    within: Any = ...,
     line: bool | None = ...,
     line_color: Any = ...,
     line_width: float | list[float] | None = ...,
@@ -1033,6 +1162,18 @@ def quantiles(
     subjects) or to an ``(n_times,)`` curve without band. ``sig_mask`` is one mask, or ``{name: mask}``; each series
     gets its own bar under the curves. ``time_unit=None`` draws ``times`` as given, for other ordered settings such as
     percentiles or blocks; name that axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel.
+    ``band_label`` says in the caption what the band is, when it is not the plain one across subjects.
+
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+    within :
+        Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
+        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough.
 
     Parts
     -----

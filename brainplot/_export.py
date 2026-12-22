@@ -101,7 +101,9 @@ def export_figure(
 
     import matplotlib as mpl
 
-    vector_rc = {"svg.fonttype": "none", "pdf.fonttype": 42, "ps.fonttype": 42}
+    from ._svg import named_groups
+
+    vector_rc = {"pdf.fonttype": 42, "ps.fonttype": 42}
 
     for fmt in fmt_list:
         dest = Path(f"{stem_path}.{fmt}")
@@ -114,7 +116,7 @@ def export_figure(
             fig.savefig(dest, dpi=dpi, **png_kw)
             outputs["png"] = dest
         elif fmt == "svg":
-            with mpl.rc_context(vector_rc):
+            with named_groups(fig, dest):
                 fig.savefig(dest, **extra_kw)
             outputs["svg"] = dest
         elif fmt == "pdf":

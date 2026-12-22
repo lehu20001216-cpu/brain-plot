@@ -1,6 +1,7 @@
 """Figure names: combined figures are spelled with single-figure words, and old names lead to the new ones."""
 
 import warnings
+from inspect import unwrap
 
 import numpy as np
 import pandas as pd
@@ -40,7 +41,7 @@ def test_every_name_is_a_function(domain):
 def test_old_kinds_lead_to_an_existing_figure(domain):
     for old, (new, _) in OLD_KINDS[domain].items():
         where, name = new.split(".") if "." in new else (domain, new)
-        assert name in getattr(bp, where).plot.__globals__[f"_{where.upper()}_KINDS"], old
+        assert name in unwrap(getattr(bp, where).plot).__globals__[f"_{where.upper()}_KINDS"], old
 
 
 def test_old_names_draw_and_name_the_new_one():

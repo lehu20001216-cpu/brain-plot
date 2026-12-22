@@ -19,10 +19,11 @@ from typing import Any
 
 import numpy as np
 
+from .._design import factors_of, shown
 from .._display import Display
 from .._slide_helpers import STATE_COLOURS, segment
 from .._style import resolve_style
-from .._compose import round_symmetric_limit, scale_for
+from .._compose import name_width_mm, round_symmetric_limit, scale_for
 from .._tokens import COMPOSE_CELL_MM, LAYOUT_TOKENS
 
 
@@ -42,19 +43,12 @@ def _needs_key(evoked: Any) -> bool:
 
 def _normalize_window(window: Any, windows: Any, component: str | None) -> tuple[float, float, str]:
     """Return ``(tmin_ms, tmax_ms, comp_name)`` from window/windows/component arguments."""
-    if windows is not None:
-        w0 = list(windows)[0]
-        if len(w0) == 3:
-            lo, hi, name = float(w0[0]), float(w0[1]), str(w0[2])
-        elif len(w0) == 2:
-            lo, hi, name = float(w0[0]), float(w0[1]), component or ""
-        else:
-            raise ValueError("Each entry in windows must be (tmin, tmax) or (tmin, tmax, name).")
-    elif window is not None:
-        lo, hi = float(window[0]), float(window[1])
-        name = component or ""
-    else:
+    first = window if windows is None else list(windows)[0]
+    if first is None:
         raise ValueError("plot_erp_combo requires window=(tmin_s, tmax_s) or windows=[(tmin_s, tmax_s, name)].")
+    if isinstance(first, str) or len(first) not in (2, 3):
+        raise ValueError("A window must be (tmin, tmax) or (tmin, tmax, name).")
+    lo, hi, name = float(first[0]), float(first[1]), str(first[2]) if len(first) == 3 else component or ""
     if abs(lo) <= 10.0 and abs(hi) <= 10.0:
         lo *= 1000.0
         hi *= 1000.0
@@ -85,9 +79,9 @@ def _normalize_erp_combo_data(
                     raise ValueError(f"Condition {c!r} missing from group {g!r}.")
                 ev_map[(g, c)] = g_dict[c]
     else:
-        groups = ["All"]
+        groups = [""]
         conds = list(data.keys())
-        ev_map = {("All", c): data[c] for c in conds}
+        ev_map = {("", c): data[c] for c in conds}
 
     ref_ev = ev_map[(groups[0], conds[0])]
     info = ref_ev.info
@@ -98,6 +92,14 @@ def _normalize_erp_combo_data(
 def full_rows(n: int) -> int:
     """Rows for ``n`` equal panels with no empty cell, never taller than wide: 4 is 2 by 2, 6 is 2 by 3, 5 one row."""
     return max(r for r in range(1, math.isqrt(n) + 1) if n % r == 0)
+
+
+def map_rows(names: Sequence[str]) -> int:
+    """Rows for one map per condition: with crossed factors one row per level of the first, if that is not too tall."""
+    parts = factors_of(names)
+    n_first = len({p[0] for p in parts}) if parts else 0
+    crossed = n_first and len(parts) % n_first == 0 and n_first <= len(parts) // n_first
+    return n_first if crossed else full_rows(len(names))
 
 
 def plot_erp_combo(
@@ -204,15 +206,15 @@ def plot_erp_combo(
         tok = COMPOSE_CELL_MM["erp_combo_side"]
         wave_w, wave_h = tok["wave"]
         d_topo, col_gap = float(tok["topo_head"]), float(tok["topo_col_gap"])
-        nrow_t = 2 if len(lines) == 2 and not below else full_rows(len(lines))  # two maps are as high as the waveform
+        nrow_t = 2 if len(lines) == 2 and not below else map_rows([n for _, n in lines])  # two: high as the waveform
         ncol_t = len(lines) // nrow_t
+        col_gap = max(col_gap, name_width_mm(shown(n for _, n in lines)) + 1.0 - d_topo)  # names must not touch
         if below:  # maps and waveform share both edges; the waveform widens before the heads shrink
             wave_w = max(wave_w, ncol_t * d_topo + (ncol_t - 1) * col_gap)
             col_gap = (wave_w - ncol_t * d_topo) / max(1, ncol_t - 1)
         wave_sz = (wave_w, wave_h)
         ylim_shared = data_ylim(stats, wave_sz[1] * 72.0 / 25.4, negative_up)
         n_panels = len(panels_meta)
-        use_two_factor = use_overlay == "conditions" and len(lines) >= 4 and len(lines) % 2 == 0
         win_hdr = f"{comp_name}  {tmin_ms:g}–{tmax_ms:g} ms".strip()
 
         # Legend row sits under the first waveform; each head group has its own colorbar.
@@ -239,7 +241,6 @@ def plot_erp_combo(
                         sd,
                         picks=roi_names,
                         windows=win_arg,
-                        two_factor=use_two_factor if linestyles is None and colors is None else None,
                         colors=colors,
                         linestyles=linestyles,
                         polarity=use_polarity,
@@ -259,7 +260,7 @@ def plot_erp_combo(
             panel_specs[f"topo_{r_i}"] = topo_maps_panel_spec(
                 [topo[(p, l)] for l, _ in lines],
                 info,
-                labels=[lab for _, lab in lines],
+                labels=shown(lab for _, lab in lines),
                 vlim=vlim_shared,
                 cmap=use_cmap,
                 nrow=nrow_t,
@@ -435,7 +436,7 @@ def plot_microstate_states(
     use_cmap = cmap if cmap is not None else active.cmap
     use_colors = list(colors) if colors is not None else [STATE_COLOURS[i % len(STATE_COLOURS)] for i in range(k)]
     use_slabels = list(state_labels) if state_labels is not None else [f"S{i + 1}" for i in range(k)]
-    c_lab = {c: (cond_labels[c] if cond_labels and c in cond_labels else c) for c in cond_keys}
+    c_lab = {c: (cond_labels or {}).get(c, s) for c, s in zip(cond_keys, shown(cond_keys))}
     sens = polarity == "sensitive"
 
     labels_by_cond = {}
@@ -449,7 +450,7 @@ def plot_microstate_states(
     if grid is not None:
         rows = _grid_rows(grid)
     else:
-        ncol = 3
+        ncol = min(3, max(1, len(cond_keys) // full_rows(len(cond_keys))))
         rows = [cond_keys[i : i + ncol] for i in range(0, len(cond_keys), ncol)]
     r_cnt, c_cnt = len(rows), max(len(r) for r in rows)
 

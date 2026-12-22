@@ -30,6 +30,31 @@ Shared ergonomic options across every domain ``plot()`` call:
        disp = m.to_display()
    disp.save("figure1.png", dpi=600)
 
+Factorial designs
+-----------------
+
+Name the conditions with ``/``. The first factor is the colour, the second its lighter tint, a third the dash.
+
+.. code-block:: python
+
+   data = {"Face/Intact": fi, "Face/Scrambled": fs, "Car/Intact": ci, "Car/Scrambled": cs}  # (subjects, times)
+
+   bp.erp.gfp(data, times=times)  # one panel, four curves
+   bp.erp.gfp(data, times=times, split="Object", factors=("Object", "Image"))  # a panel for Face, one for Car
+   bp.erp.gfp(data, times=times, within=True)  # within-subject error bands
+
+   bp.behavior.points(df, x="Object", y="rt", hue="Image", split="Group", within=True)  # columns of a DataFrame
+
+``split`` takes one factor, or two for rows and columns; all panels share the scale and the key. Group sizes may
+differ, and the caption gives the n of each panel. In a mixed design name the factors that vary within subjects:
+``within="Image"``.
+
+Editing a figure as SVG
+-----------------------
+
+``disp.save("figure1.svg")`` keeps text as text and names the groups, so Illustrator, Inkscape and Figma list them:
+``panel-a``, ``letter-a``, ``panel-a-line-Face-1``, ``legend-1``, ``colorbar-1``. A row of scalp maps is one group.
+
 Lightweight ``brainplot`` CLI
 -----------------------------
 

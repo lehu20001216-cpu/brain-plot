@@ -22,6 +22,7 @@ def plot(
     ----------
     data : array-like
         - ``times`` array (in seconds) when ``scores`` is passed as the second positional argument.
+        - ``{condition: (n_subjects, n_times)}`` with ``times=...``: one curve each, mean and 95% CI (``band``).
         - ``scores`` array when ``times=...`` is passed as a keyword argument.
         - Class × class counts or shares for ``kind='confusion'``.
     scores : array-like | None, optional
@@ -55,17 +56,21 @@ def decoding(
     metric: Any = ...,
     labels: Any = ...,
     time_unit: Any = ...,
+    band: Any = ...,
+    band_label: Any = ...,
     ax: Any = ...,
     style: Any = ...,
     stat_test: Any = ...,
     alpha: Any = ...,
     auto_sem: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
+    within: Any = ...,
     line: bool | None = ...,
     line_color: Any = ...,
     line_width: float | list[float] | None = ...,
     line_style: str | list[str] | None = ...,
     line_alpha: float | list[float] | None = ...,
-    band: bool | None = ...,
     band_color: Any = ...,
     band_alpha: float | list[float] | None = ...,
     event_line: bool | None = ...,
@@ -128,12 +133,25 @@ def decoding(
         Metric label for the y-axis.
     labels : sequence of str | None
         Optional curve labels for the legend.
+    band : {'ci95', 'sem', None}, default 'ci95' for ``{name: (n_subjects, n_times)}``
+        Spread across subjects; ``band_label`` says in the caption what it is, when it is not the plain one.
     time_unit : {"ms", "s"}, default "ms"
         Display milliseconds or seconds (input ``times`` is always in seconds).
     ax : matplotlib.axes.Axes | None
         Target axes, or None to create one.
     style : brainplot.Style | str | None
         Per-call style or preset.
+
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+    within :
+        Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
+        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough.
 
     Parts
     -----
@@ -178,6 +196,8 @@ def generalization(
     ax: Any = ...,
     cax: Any = ...,
     style: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     image: bool | None = ...,
     image_cmap: Any = ...,
     image_alpha: float | None = ...,
@@ -239,6 +259,14 @@ def generalization(
     style : brainplot.Style | str | None
         Per-call style or preset.
 
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+
     Parts
     -----
     image : surface that shows values as colour
@@ -282,6 +310,8 @@ def confusion(
     style: Any = ...,
     labels: Any = ...,
     metric: Any = ...,
+    split: Any = ...,
+    factors: Any = ...,
     image: bool | None = ...,
     image_cmap: Any = ...,
     image_alpha: float | None = ...,
@@ -313,6 +343,14 @@ def confusion(
 ) -> Display:
     r"""
     Draw a rectangular table of effects as coloured cells. Cells in ``sig_mask`` get a dark frame.
+
+    Factorial designs
+    -----------------
+    split :
+        The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
+        of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+    factors :
+        Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
     Parts
     -----

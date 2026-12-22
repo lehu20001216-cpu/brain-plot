@@ -3,6 +3,7 @@
 import numpy as np
 from matplotlib.axes import Axes
 
+from .._design import design_colors, design_dashes, shown
 from .._inputs import seconds
 from .._parts import tag
 from ._axes import (
@@ -16,6 +17,7 @@ from ._axes import (
     zero_lines,
 )
 from .spectral import draw_tfr_mask_outline
+from .waveform import note_band
 
 
 def _validate_sig_mask(sig_mask, expected_shape):
@@ -44,6 +46,9 @@ def plot_mvpa_timecourse(
     metric="AUC",
     labels=None,
     time_unit="ms",
+    band=None,
+    band_label=None,
+    counts=None,
     ax=None,
     style=None,
 ):
@@ -65,6 +70,8 @@ def plot_mvpa_timecourse(
         Metric label for the y-axis.
     labels : sequence of str | None
         Optional curve labels for the legend.
+    band : {'ci95', 'sem', None}, default 'ci95' for ``{name: (n_subjects, n_times)}``
+        Spread across subjects; ``band_label`` says in the caption what it is, when it is not the plain one.
     time_unit : {"ms", "s"}, default "ms"
         Display milliseconds or seconds (input ``times`` is always in seconds).
     ax : matplotlib.axes.Axes | None
@@ -111,7 +118,6 @@ def plot_mvpa_timecourse(
     ax = new_ax(ax, mode="waveform", style=style)
     active = apply_style(ax, style)
     is_legacy = active.name == "legacy"
-    palette = active.colors
 
     if chance is not None:
         chance_f = float(chance)
@@ -125,10 +131,13 @@ def plot_mvpa_timecourse(
     if effective_labels is None and n_curves >= 2:
         effective_labels = [f"Series {i + 1}" for i in range(n_curves)]
 
+    names = effective_labels or [""]
+    palette, dash = design_colors(names, active.colors), design_dashes(names, active.colors)
     for i in range(n_curves):
-        color = palette[i % len(palette)]
-        lbl = effective_labels[i] if effective_labels is not None else None
-        tag("line", *ax.plot(t_sec, scores_2d[i], color=color, lw=active.linewidth, label=lbl, zorder=3), item=i)
+        color = palette[i]
+        lbl = shown(names)[i] if effective_labels is not None else None
+        look = {"color": color, "lw": active.linewidth, "ls": dash[i]}
+        tag("line", *ax.plot(t_sec, scores_2d[i], label=lbl, zorder=3, **look), item=i)
         if sem_2d is not None:
             band = ax.fill_between(
                 t_sec,
@@ -169,6 +178,8 @@ def plot_mvpa_timecourse(
     )
     if effective_labels is not None:
         legend_above(ax, active)
+    if counts is not None:
+        note_band(band, band_label, counts)
     return ax
 
 

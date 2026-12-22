@@ -12,6 +12,7 @@ Single figures: ``tfr`` (power, or ITC with ``measure="itc"``) and ``psd``. Comb
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from ._adapters import extract_spectrum
@@ -47,8 +48,14 @@ def _plot_psd_direct(data: Any, psd_values: Any = None, **kwargs: Any) -> Any:
         return plot_psd(freqs, values, **kwargs)
     if psd_values is not None and not isinstance(psd_values, bool):
         return plot_psd(data, psd_values, **kwargs)
-    if "freqs" in kwargs and kwargs["freqs"] is not None:
+    if kwargs.get("freqs") is not None:
         freqs = kwargs.pop("freqs")
+        if isinstance(data, Mapping):  # one spectrum per condition
+            from ._render.group_panels import named_curves
+
+            kwargs.setdefault("band", "ci95")
+            curves = named_curves(data, kwargs["band"])
+            data, kwargs = curves.pop("means"), {**curves, **kwargs}
         return plot_psd(freqs, data, **kwargs)
 
     raise ValueError(
@@ -74,6 +81,7 @@ def plot(
     ----------
     data : AverageTFR | EpochsTFR | Spectrum | np.ndarray
         Precomputed MNE spectral/TFR object or NumPy array.
+        For ``'psd'`` also ``{condition: (n_subjects, n_freqs)}`` with ``freqs=``: mean and 95% CI (``band``).
     values : array-like | mne.Info | None, optional
         PSD values when ``data`` is ``freqs``.
     kind : {'tfr', 'psd', 'tfr_topomap'}, default 'tfr'
