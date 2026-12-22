@@ -154,6 +154,14 @@ Domain namespaces
 
 .. autofunction:: brainplot.behavior.plot
 
+``bp.eye`` — Eye movements
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Draws event tables of EyeLink, Tobii or SMI software; it does not detect fixations or saccades. For
+fixation-related potentials pass epochs locked to fixation onset to ``bp.erp.waveform``.
+
+.. autofunction:: brainplot.eye.plot
+
 Plugin registry & PPT presentation mode
 ---------------------------------------
 

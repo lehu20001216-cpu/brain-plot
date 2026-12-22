@@ -58,6 +58,10 @@ SUBJECTS = np.stack([np.roll(STATES, k) for k in range(6)])
 CHANNELS = rng().normal(size=(13, T.size))
 MASK = np.zeros((4, 5), bool)
 MASK[1:3, 2:4] = True
+FIX = pd.DataFrame({"x": [100, 400, 700], "y": [100, 300, 500], "duration": [200, 400, 800]})
+SACCADES = pd.DataFrame({"amplitude": np.r_[1:9], "velocity": 80.0 * np.r_[1:9] ** 0.6, "cond": list("AB") * 4})
+SACCADES.loc[SACCADES.cond == "B", "velocity"] *= 1.4
+LOOKS = {n: rng().uniform(0.2, 0.5 + 0.2 * i, (8, T.size)) for i, n in enumerate("AB")}
 BY = dict(x="cond", y="y")
 IMAGE = rng().normal(size=(6, T.size))
 FREQS = np.arange(4.0, 10.0)
@@ -124,6 +128,12 @@ DRAW = {
     "templates": lambda **k: bp.microstate.templates(CHANNELS[:, :3].T, info(), **k),
     "envelope": lambda **k: bp.source.envelope(CHANNELS, times=T, **k),
     "traces": lambda **k: bp.source.traces(CHANNELS[:3], times=T, **k),
+    "scanpath": lambda **k: bp.eye.scanpath(FIX, screen=(800, 600), areas={"Text": (50, 50, 300, 200)}, **k),
+    "fixations": lambda **k: bp.eye.fixations(FIX, screen=(800, 600), areas={"Text": (50, 50, 300, 200)}, **k),
+    "position": lambda **k: bp.eye.position(CHANNELS[:2], times=T, saccades=[(0.1, 0.2)], **k),
+    "saccades": lambda **k: bp.eye.saccades(SACCADES, hue="cond", **k),
+    "pupil": lambda **k: bp.eye.pupil(curves(), times=T, sig_mask=LATE, **k),
+    "looks": lambda **k: bp.eye.looks(LOOKS, times=T, sig_mask=LATE, chance=0.4, **k),
     "slice": lambda **k: bp.source.slice(rng().normal(size=(12, 14)), **k),
 }
 VARIANTS = {"psd fit": "psd", "ribbon rows": "ribbon"}
@@ -138,6 +148,7 @@ ABSENT = {
     "raster": {"event_line"},
     "heatmap": {"colorbar"},  # the values are in the cells; with cax= there is one
     "confusion": {"colorbar"},
+    "transitions": {"colorbar"},  # with more than eight states
 }
 
 

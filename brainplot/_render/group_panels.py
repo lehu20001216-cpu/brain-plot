@@ -11,6 +11,7 @@ import numpy as np
 from .._house import ERP_CMAP
 from .._tokens import MAGNITUDE_CMAP
 from .._parts import call_figure, tag
+from ..compute import p_text
 from ._axes import apply_style, house_font, legend_above, new_ax, time_axis, zero_lines
 
 __all__ = ["plot_timecourse", "plot_null", "plot_network", "plot_aperiodic", "fit_aperiodic"]
@@ -151,7 +152,7 @@ def plot_null(
     for i, o in enumerate(np.sort(obs)[::-1]):
         p = float((x >= o - 1e-9).mean())
         p = max(p, 1 / x.size)
-        txt = f"observed, p = {p:.3f}" if p >= 0.001 else "observed, p < .001"
+        txt = f"observed, {p_text(p)}"
         tag(
             "mark", *ax.plot([o, o], [0, top * 0.72], color=active.ink, lw=1.6, solid_capstyle="butt", zorder=4), item=i
         )
@@ -281,7 +282,7 @@ def plot_aperiodic(
 
     ``power`` is one spectrum or ``{name: spectrum}``. Fit values are kept on ``ax._brainplot_stats``.
     """
-    from matplotlib.ticker import NullFormatter, NullLocator
+    from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter, NullLocator
 
     f = np.asarray(freqs, dtype=float)
     series = dict(power) if isinstance(power, Mapping) else {"": power}
@@ -311,6 +312,10 @@ def plot_aperiodic(
     ax.xaxis.set_minor_locator(NullLocator())
     ax.set_xticks(ticks, [f"{v:g}" for v in ticks])
     ax.yaxis.set_minor_formatter(NullFormatter())
+    low, high = ax.get_ylim()
+    if high / low < 100:  # one or two powers of ten give too few labels
+        ax.yaxis.set_major_locator(LogLocator(subs=(1, 2, 5)))
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
     ax.set_xlabel("Frequency (Hz)", fontproperties=house_font(active.font_size, legacy=legacy))
     ax.set_ylabel(f"Power ({unit})", fontproperties=house_font(active.font_size, legacy=legacy))
     if len(series) > 1:

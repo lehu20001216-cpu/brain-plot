@@ -22,6 +22,12 @@
   such as `label_size` keep working. `help()` and the editor list every argument.
   Order: library default, `bp.theme(parts=...)`, style arguments, flat arguments, `parts=`. In a combined figure name the panel
   (`parts={"topomap.2": {...}}`). `d.parts["band"]` gives the drawn objects.
+- New `bp.eye`: `scanpath`, `fixations` (viewing-time map), `position`, `saccades` (main sequence), `pupil`, `looks`,
+  `dwell` and `regions` (reading measures). Column names of EyeLink, Tobii and SMI reports are recognised.
+- Single panels share one size (88 × 60 mm) and put the unit on top of the colour bar. `forest` lists the first effect on
+  top and is as high as its rows need; `transitions` and `confusion` are square with the value in each cell; a key wider
+  than its panel wraps. `ortho` and `glassbrain` use the house fonts, thin lines and colour bar, and a one-sided colour
+  map for values of one sign. Results read `p = .012` and `r = .47`.
 - `polarity="negative_up"` now also turns `difference` and `butterfly`; a paper style had left those positive up.
 - `size_mm=` sets the canvas in millimetres and `font_size=` the text size of any figure.
 - `Style.save(path)` and `bp.Style.load(path)` keep a look in a versioned JSON file with every value written out.

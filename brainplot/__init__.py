@@ -1,11 +1,11 @@
 """brainplot v5.0: single-track, publication-ready EEG/neuroscience plotting library.
 
-Organized into 8 clean domain namespaces plus a polymorphic top-level
+Organized into 9 clean domain namespaces plus a polymorphic top-level
 :func:`plot` dispatcher, universal :func:`load` / :func:`inspect` ingestion,
 and composable :func:`mosaic` layouts, all sharing one house style:
 
 * **Domain namespaces**: ``bp.erp``, ``bp.topo``, ``bp.tfr``, ``bp.microstate``,
-  ``bp.decoding``, ``bp.stats``, ``bp.source``, ``bp.behavior``
+  ``bp.decoding``, ``bp.stats``, ``bp.source``, ``bp.behavior``, ``bp.eye``
 * **Shared verbs**: ``bp.plot``, ``bp.load``, ``bp.inspect``, ``bp.mosaic``
 * **Display & styling**: ``bp.Display``, ``bp.Style``, ``bp.theme``,
   ``bp.house_context``, ``bp.ppt_context``, ``bp.active_style_context``,
@@ -46,6 +46,7 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset(
         "compute",
         "decoding",
         "erp",
+        "eye",
         "ica",
         "ingest",
         "look",
@@ -95,6 +96,7 @@ __all__ = [
     "source",
     "ica",
     "behavior",
+    "eye",
     # The look of a published figure
     "look",
     # Universal ingestion & derived compute
@@ -306,7 +308,7 @@ def _plot_dispatch_impl(data: Any, *args: Any, kind: str | None = None, **kwargs
             return _get_lazy("behavior").plot(data, kind=kind, **kwargs)
         if kind == "timecourse":  # bp.plot() has always drawn this one as decoding scores
             return _get_lazy("decoding").plot(data, kind=kind, **kwargs)
-        order = ("erp", "tfr", "topo", "microstate", "decoding", "stats", "source", "behavior")
+        order = ("erp", "tfr", "topo", "microstate", "decoding", "stats", "source", "behavior", "eye")
         if "freqs" in kwargs:  # "joint" and "topo_grid" were names in both erp and tfr
             order = ("tfr", *order)
         for names in (FIGURES, OLD_KINDS):

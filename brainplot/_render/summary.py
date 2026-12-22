@@ -102,6 +102,7 @@ def plot_state_raster(
     )
     time_axis(ax, t, time_unit, mode="erp", legacy=legacy, style=active)
     ax.set_xlim(t[0] - half, t[-1] + half)
+    ax._brainplot_colorbar_optional = True  # colours are states, named in the key
     ax.spines["left"].set_visible(False)
     ax.tick_params(axis="y", length=0)
     if names is None:
@@ -219,6 +220,7 @@ def plot_heatmap(
     fmt: str = ".2f",
     vlim: tuple[float, float] | None = None,
     cmap: Any = None,
+    square: bool = False,
     ax: Any = None,
     style: Any = None,
 ) -> Any:
@@ -244,7 +246,7 @@ def plot_heatmap(
         cmap=cmap or (ERP_CMAP if signed else MAGNITUDE_CMAP),
         vmin=vlim[0],
         vmax=vlim[1],
-        aspect="auto",
+        aspect="equal" if square else "auto",
         interpolation="nearest",
     )
     tag("image", im)
@@ -253,6 +255,7 @@ def plot_heatmap(
         tag("divider", ax.axvline(e - 0.5, color="white", lw=1.0))
     for e in range(1, n_r):
         tag("divider", ax.axhline(e - 0.5, color="white", lw=1.0))
+    ax._brainplot_colorbar_optional = annotate  # the numbers are the key
     if annotate:
         for (r, c), v in np.ndenumerate(m):
             if np.isfinite(v):

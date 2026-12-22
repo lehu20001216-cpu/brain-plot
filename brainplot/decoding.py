@@ -95,6 +95,7 @@ def plot(
             "fmt": ".0%",
             "vlim": (0.0, 1.0),
             "quantity": "Share",
+            "square": True,
             "xlabel": "Predicted",
             "ylabel": "True",
         }

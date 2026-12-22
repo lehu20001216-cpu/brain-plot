@@ -7,7 +7,7 @@ library built around a 3-line universal researcher workflow (``bp.load``,
 **FieldTrip**, **EEGLAB**, **BESA**, **MNE**, and tidy **tabular** exports),
 eight clean domain namespaces (``bp.erp``, ``bp.tfr``, ``bp.topo``,
 ``bp.microstate``, ``bp.decoding``, ``bp.stats``, ``bp.source``,
-``bp.behavior``), a trimmed last-mile derived compute layer (``bp.compute``),
+``bp.behavior``, ``bp.eye``), a trimmed last-mile derived compute layer (``bp.compute``),
 three publication style presets (``brain-paper``, ``seaborn-paper``,
 ``fieldtrip``), free-aspect PPT presentation mode (``bp.ppt``) with Slide 14 /
 Slide 15 microstate plugins (``bp.plugins``), and a unified ``brainplot`` CLI.

@@ -62,6 +62,8 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_parts.py",
     ),
     "brainplot/_parts.py": ("tests/test_parts.py", "tests/test_layout_rules.py"),
+    "brainplot/eye.py": ("tests/test_eye.py",),
+    "brainplot/_render/eye.py": ("tests/test_eye.py",),
     "brainplot/_restyle.py": ("tests/test_parts_as_drawn.py",),
     "brainplot/_signature.py": ("tests/test_parts.py",),
     "brainplot/_themes.py": ("tests/test_color_themes.py",),

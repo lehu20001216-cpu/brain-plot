@@ -38,7 +38,8 @@ _FIGURES |= {
     **dict.fromkeys(("interaction", "raincloud", "box", "violin", "bar"), _FIGURES["points"]),
     "paired": ("modalities", ("plot_behavior",), ("annotate_stats", "nonparametric")),
     **dict.fromkeys(("histogram", "ecdf", "qq"), _SPREAD),
-    **dict.fromkeys(("difference", "gfp", "timecourse", "tanova", "quantiles"), _LINES),
+    **dict.fromkeys(("difference", "gfp", "timecourse", "tanova", "quantiles", "pupil"), _LINES),
+    **{k: ("eye", (f"plot_{k}",), ()) for k in ("scanpath", "fixations", "position", "saccades", "looks")},
     **dict.fromkeys(("scatter", "forest"), _TWO),
     "butterfly": ("microstate", ("plot_butterfly",), ()),
     "erpimage": ("modalities", ("plot_erp_image",), ()),
@@ -65,6 +66,7 @@ _FIGURES |= {
     **dict.fromkeys(("envelope", "traces"), ("modalities", ("plot_source",), ())),
     "slice": ("modalities", ("plot_neuro_map",), ()),
 }
+_SAME = {"dwell": "points", "regions": "interaction"}  # drawn as these
 _NO_PARTS = {"stats.topomap", "ica.topomap"}  # share a name with bp.topo.topomap but take other arguments
 _INTERNAL = {"data", "kind", "compose", "legacy", "kwargs"}
 _KEYWORD = inspect.Parameter.KEYWORD_ONLY
@@ -72,6 +74,7 @@ _KEYWORD = inspect.Parameter.KEYWORD_ONLY
 
 def entry(domain: str, name: str) -> str | None:
     """The key of ``bp.<domain>.<name>`` in the tables here and in ``_parts``; None if it has no parts to style."""
+    name = _SAME.get(name, name)
     key = f"{domain}.{name}"
     return key if key in _FIGURES else name if name in _FIGURES and key not in _NO_PARTS else None
 

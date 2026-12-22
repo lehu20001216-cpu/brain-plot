@@ -78,18 +78,20 @@ CLUSTER_CMAP = {"signed": DIVERGING_CMAP, "F": MAGNITUDE_CMAP}
 # Canonical physical panel sizes (mm) derived from LAYOUT_TOKENS
 _W1 = LAYOUT_TOKENS.single_panel_fig_w_mm
 PANEL_SIZE_MM: dict[str, tuple[float, float]] = {
-    "erp": (_W1, 64.0),
+    "erp": (_W1, 60.0),
     "waveform": (_W1, 60.0),
-    "psd": (_W1, 56.0),
-    "decoding": (_W1, 56.0),
+    "psd": (_W1, 60.0),
+    "decoding": (_W1, 60.0),
     "behavior": (_W1, 60.0),
     "topomap": (LAYOUT_TOKENS.topo_single_fig_w_mm, LAYOUT_TOKENS.topo_single_fig_h_mm),
     "topomap_row": (120.0, 38.0),
-    "butterfly": (_W1, 54.0),
-    "gfp": (_W1, 52.0),
-    "tfr": (_W1, 58.0),
-    "cluster": (_W1, 62.0),
+    "butterfly": (_W1, 60.0),
+    "gfp": (_W1, 60.0),
+    "tfr": (_W1, 60.0),
+    "cluster": (_W1, 60.0),
 }
+LEGACY_PANEL_HEIGHT_MM = {"erp": 64.0, "psd": 56.0, "decoding": 56.0, "butterfly": 54.0, "gfp": 52.0}
+LEGACY_PANEL_HEIGHT_MM |= {"tfr": 58.0, "cluster": 62.0}
 
 
 def resolve_butterfly_colors(style=None) -> tuple[str, str]:

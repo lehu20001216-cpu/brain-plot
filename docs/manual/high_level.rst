@@ -4,7 +4,7 @@ High-level ergonomic API & mosaic composition
 ``brainplot`` v5.0 provides a single-track in-process Python API across all
 eight domain namespaces (``bp.erp``, ``bp.topo``, ``bp.tfr``,
 ``bp.microstate``, ``bp.decoding``, ``bp.stats``, ``bp.source``,
-``bp.behavior``) plus polymorphic ``bp.plot(...)``, universal ingestion
+``bp.behavior``, ``bp.eye``) plus polymorphic ``bp.plot(...)``, universal ingestion
 (``bp.load(...)`` / ``bp.inspect(...)``), and multi-panel composition
 (``bp.mosaic(...)``).
 

@@ -83,7 +83,8 @@ def _compute_topo_inset_boxes(xy_norm, avail_mm, fig_w_mm, fig_h_mm, target_aspe
         np.fill_diagonal(pair_lim_mat, np.inf)
         nn_lims = np.min(pair_lim_mat, axis=1)
         target_bh = float(np.percentile(nn_lims, 65))  # the few closer pairs are pushed apart below
-        density_cap = min(0.20 * avail_h, 22.0, 1.35 * np.sqrt((avail_w * avail_h * 0.42) / (n_ch * target_aspect)))
+        largest = min(0.20 * avail_h, 22.0) if n_ch > 9 or resolve_active_style().legacy else 34.0
+        density_cap = min(largest, 1.35 * np.sqrt((avail_w * avail_h * 0.42) / (n_ch * target_aspect)))
         bh = float(np.clip(target_bh, max(2.2, min_bh), max(2.2, min_bh, density_cap)))
         bw = max(min_bw, bh * target_aspect)
 

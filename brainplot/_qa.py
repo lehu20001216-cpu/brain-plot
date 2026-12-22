@@ -1159,7 +1159,10 @@ def _distinct_colored_data_curves(ax, bg_hex: str) -> int:
     data_lines = [
         line
         for line in ax.lines
-        if line.get_visible() and not _is_reference_transform(line, ax) and _artist_effective_alpha(line) > 0.01
+        if line.get_visible()
+        and not _is_reference_transform(line, ax)
+        and _artist_effective_alpha(line) > 0.01
+        and getattr(line, "_brainplot_part", None) != "density"  # half violins are named on the axis
     ]
     if len(data_lines) < 2:
         return 0

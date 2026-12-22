@@ -277,6 +277,7 @@ def confusion(
     fmt: Any = ...,
     vlim: Any = ...,
     cmap: Any = ...,
+    square: Any = ...,
     ax: Any = ...,
     style: Any = ...,
     labels: Any = ...,
@@ -317,7 +318,7 @@ def confusion(
     -----
     image : surface that shows values as colour
         image_cmap, image_alpha
-    value : number in a cell
+    value : number in a cell or on a fixation
         value_color, value_size, value_weight
     colorbar : colour bar
         colorbar_size, colorbar_length, colorbar_label

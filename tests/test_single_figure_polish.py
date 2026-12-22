@@ -181,4 +181,4 @@ def test_paired_statistics_match_people_not_rows():
     wide = df.pivot(index="sub", columns="cond", values="rt")
     t = stats.ttest_rel(wide["A"], wide["B"]).statistic
     ax = bp.behavior.paired(df, x="cond", y="rt", annotate_stats=True).ax
-    assert any(f"= {t:.2f}," in txt.get_text() for txt in ax.texts)
+    assert any(f"= {t:.2f},".replace("-", "−") in txt.get_text() for txt in ax.texts)

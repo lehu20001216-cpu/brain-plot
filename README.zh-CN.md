@@ -124,7 +124,7 @@ disp.add_window(0.30, 0.46, label="P3").save("figure.png", dpi=600, validate_qa=
 bp.erp.butterfly_topomap(evoked, times=[0.12, 0.30, 0.45]).save("erp_joint.png", dpi=600, validate_qa=True)
 ```
 
-一个词是单图（`bp.erp.waveform`、`bp.topo.topomap`）；组合图用所含单图的名字连起来，主图在前（`bp.erp.waveform_topomap`、`bp.tfr.waveform_tfr`）。`brainplot list-types` 列出全部名字，旧名仍可用，会提示新名。每种图也可以用领域的 `kind=` 调用：`bp.erp.plot`、`bp.topo.plot`、`bp.tfr.plot`、`bp.microstate.plot`、`bp.decoding.plot`、`bp.stats.plot`、`bp.source.plot`、`bp.behavior.plot`，以及多子图排版 `bp.mosaic(...)`。
+一个词是单图（`bp.erp.waveform`、`bp.topo.topomap`）；组合图用所含单图的名字连起来，主图在前（`bp.erp.waveform_topomap`、`bp.tfr.waveform_tfr`）。`brainplot list-types` 列出全部名字，旧名仍可用，会提示新名。每种图也可以用领域的 `kind=` 调用：`bp.erp.plot`、`bp.topo.plot`、`bp.tfr.plot`、`bp.microstate.plot`、`bp.decoding.plot`、`bp.stats.plot`、`bp.source.plot`、`bp.behavior.plot`、`bp.eye.plot`，以及多子图排版 `bp.mosaic(...)`。
 
 ### 2. 照着论文里的图画：`bp.look`
 
@@ -228,6 +228,7 @@ disp.save("checked.png", dpi=600, validate_qa=True) # 若 fail_count > 0 则抛 
 | MVPA 解码 | `bp.decoding.plot(...)` | 解码时间进程与 2-D 时间泛化矩阵（含随机水平参考线） |
 | 统计与连接 | `bp.stats.raster(...)`、`bp.stats.connectivity(...)`、`bp.stats.connectogram(...)` | cluster permutation 通道 × 时间栅格、功能连接矩阵/圆环、散点图与森林图 |
 | 源空间与脑成像 | `bp.source.envelope(...)`、`bp.source.slice(...)` | 进程内源空间包络/时间序列（`.stc` / `mne.SourceEstimate`）与体素 NIfTI 切片图 |
+| 眼动 | `bp.eye.scanpath(...)`、`bp.eye.fixations(...)`、`bp.eye.pupil(...)` | 由注视和眼跳表格画扫视路径、注视时间图、注视位置、主序列、瞳孔大小、注视比例、停留时间与阅读指标 |
 | 行为与分布统计 | `bp.behavior.plot(...)` | 雨云图、箱线图、柱状图、相关性图与热图 |
 | 多子图组合 | `bp.mosaic(layout, subfigure_keys=...)` | 可组合多面板画布，自动继承 `SubFigure` 样式并通过 `label_panels()` 锚定子图字母 |
 

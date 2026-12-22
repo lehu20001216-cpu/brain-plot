@@ -16,6 +16,7 @@ from typing import Any
 
 from ._display import Display
 from ._namespace import figure_getattr, validate_kind
+from .compute import p_text
 from ._parts import AS_DRAWN, size_in, tag
 from ._pipeline import (
     apply_post_plot_options,
@@ -253,7 +254,9 @@ def plot(
                 elif own_fig and active.name != "legacy":
                     if conn_kind == "circle":
                         ax_out.figure.subplots_adjust(left=0.04, right=0.80, top=0.90, bottom=0.05)
-                        cb = ax_out.figure.colorbar(mappable, ax=ax_out, shrink=0.72, fraction=0.042, pad=0.04)
+                        cb = ax_out.figure.colorbar(
+                            mappable, ax=ax_out, shrink=0.72, aspect=33, fraction=0.042, pad=0.04
+                        )
                     else:
                         ax_out.figure.set_layout_engine("constrained")
                         cb = ax_out.figure.colorbar(mappable, ax=ax_out, fraction=0.046, pad=0.04)
@@ -553,8 +556,7 @@ def _plot_cluster_topomap_impl(
             sig_mask=mask_arr,
         )
         if pval is not None and np.isfinite(pval):
-            p_str = "p < 0.001" if pval < 0.001 else f"p = {pval:.3f}"
-            lbl = f"{lbl}\n{p_str}"
+            lbl = f"{lbl}\n{p_text(pval)}"
         win_labels.append(lbl)
 
     if vlim is None:
@@ -745,8 +747,8 @@ def _draw_network(matrix: Any, info: Any, *, quantity: str = "Connectivity", **k
             style_colorbar(root_figure(ax).colorbar(m, **where), vlim=m.get_clim(), label=quantity)
         if own_fig:
             fig = root_figure(ax)
-            fig.set_size_inches(*size_in((58 * MM, 46 * MM)))
-            fig.subplots_adjust(left=0.01, right=0.86, bottom=0.02, top=0.98)
+            fig.set_size_inches(*size_in((62 * MM, 46 * MM)))
+            fig.subplots_adjust(left=0.01, right=0.80, bottom=0.02, top=0.98)
         guide = ColorGuide(cmap=m.get_cmap(), norm=m.norm, unit=quantity, quantity=quantity)
         return apply_post_plot_options(
             Display(root_figure(ax), ax, kind="conn", guides=[guide]), post_opts, active=active

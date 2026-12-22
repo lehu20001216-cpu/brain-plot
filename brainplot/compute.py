@@ -1140,6 +1140,16 @@ def apply_tfr_baseline(
     return (out_arr, prov) if return_provenance else out_arr
 
 
+def _no_zero(value: float, digits: int) -> str:
+    """A number that cannot pass 1 in size, without its leading zero: ``.47``, ``−.03``."""
+    return f"{value:.{digits}f}".replace("0.", ".", 1).replace("-", "−")
+
+
+def p_text(p: float) -> str:
+    """A p value as journals print it: ``p = .012`` or ``p < .001``."""
+    return "p < .001" if p < 0.001 else f"p = {_no_zero(p, 3)}"
+
+
 def compute_summary_stats(
     x: Any,
     y: Any = None,
@@ -1191,15 +1201,13 @@ def compute_summary_stats(
                 res = stats.wilcoxon(xv, yv)
                 stat, pval = float(res.statistic), float(res.pvalue)
             test_name = "wilcoxon"
-            p_str = "p < 0.001" if pval < 0.001 else f"p = {pval:.3f}"
-            label = f"W = {stat:.1f}, {p_str}"
+            label = f"W = {stat:.1f}, {p_text(pval)}"
         else:
             res = stats.ttest_rel(xv, yv)
             stat = float(np.nan_to_num(res.statistic, nan=0.0))
             pval = float(np.nan_to_num(res.pvalue, nan=1.0))
             test_name = "ttest_rel"
-            p_str = "p < 0.001" if pval < 0.001 else f"p = {pval:.3f}"
-            label = f"t({n - 1}) = {stat:.2f}, {p_str}"
+            label = f"t({n - 1}) = {stat:.2f}, {p_text(pval)}".replace("-", "−")
         return {"test": test_name, "stat": stat, "pvalue": pval, "n": n, "label": label}
 
     if kind_key in ("scatter", "correlation"):
@@ -1208,15 +1216,13 @@ def compute_summary_stats(
             r_val = float(np.nan_to_num(res.statistic, nan=0.0))
             pval = float(np.nan_to_num(res.pvalue, nan=1.0))
             test_name = "spearman"
-            p_str = "p < 0.001" if pval < 0.001 else f"p = {pval:.3f}"
-            label = f"ρ = {r_val:.2f}, {p_str}"
+            label = f"ρ = {_no_zero(r_val, 2)}, {p_text(pval)}"
         else:
             res = stats.pearsonr(xv, yv)
             r_val = float(np.nan_to_num(res.statistic, nan=0.0))
             pval = float(np.nan_to_num(res.pvalue, nan=1.0))
             test_name = "pearson"
-            p_str = "p < 0.001" if pval < 0.001 else f"p = {pval:.3f}"
-            label = f"r = {r_val:.2f}, {p_str}"
+            label = f"r = {_no_zero(r_val, 2)}, {p_text(pval)}"
         return {"test": test_name, "r": r_val, "stat": r_val, "pvalue": pval, "n": n, "label": label}
 
     raise ValueError(f"Unsupported summary stats kind {kind!r}; expected 'paired' or 'scatter'.")

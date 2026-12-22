@@ -12,6 +12,7 @@ from matplotlib.transforms import Bbox, ScaledTranslation
 
 from .._house import (
     MM,
+    LEGACY_PANEL_HEIGHT_MM,
     PANEL_SIZE_MM,
     STYLE,
     format_tick_value,
@@ -34,6 +35,8 @@ def new_ax(ax=None, *, figsize=None, mode=None, style=None):
     active = resolve_active_style(style)
     if figsize is None and mode in PANEL_SIZE_MM:
         w_mm, h_mm = PANEL_SIZE_MM[mode]
+        if active.legacy:  # every figure had its own height once
+            h_mm = LEGACY_PANEL_HEIGHT_MM.get(mode, h_mm)
         figsize = (w_mm * MM, h_mm * MM)
     fig = Figure(figsize=None if figsize is None else size_in(figsize), dpi=300, facecolor=active.facecolor)
     FigureCanvasAgg(fig)
@@ -326,7 +329,8 @@ def _colorbar_ticks_and_labels(lo: float, hi: float) -> tuple[list[float], list[
             ticks = [normalize_zero(t_lo), 0.0, normalize_zero(t_hi)]
         else:
             mid = 0.5 * (lo + hi)
-            ticks = [normalize_zero(round(lo, 2)), normalize_zero(round(mid, 2)), normalize_zero(round(hi, 2))]
+            digits = 2 if hi - lo < 10 else 1 if hi - lo < 100 else 0
+            ticks = [normalize_zero(round(v, digits)) for v in (lo, mid, hi)]
         labels = [format_tick_value(t) for t in ticks]
         if len(set(ticks)) == 3 and len(set(labels)) == 3:
             return ticks, labels
@@ -368,7 +372,13 @@ def legend_above(ax, active, **kwargs):
         borderaxespad=0.0,
         borderpad=0.0,
     )
-    return tag("legend", ax.legend(**{**kw, **kwargs}))
+    key = ax.legend(**{**kw, **kwargs})
+    n, ncol = len(key.get_texts()), key._ncols
+    room = ax.get_window_extent().width
+    while ncol > 1 and key.get_window_extent(measure_on(ax)).width > room:  # too wide: fewer columns, rows still full
+        ncol = next(c for c in range(ncol - 1, 0, -1) if n % c == 0)
+        key = ax.legend(**{**kw, **kwargs, "ncol": ncol})
+    return tag("legend", key)
 
 
 def styled_legend(ax, active, look, **kwargs):
@@ -407,6 +417,16 @@ def own_colorbar(ax, mappable, *, vlim, label=None, shrink=1.0, size=6):
             return Bbox.from_extents(left, low, left + LAYOUT_TOKENS.cbar_width_mm / width_mm, high)
 
         bar.ax.set_axes_locator(beside_head)
+    elif ax.get_aspect() != "auto":  # an image that keeps its proportions is lower than its box
+
+        def beside_image(cax, renderer):
+            ax.apply_aspect()
+            box = ax.get_position()
+            cax.set_box_aspect(None)
+            low, high = (0.5 * (box.y0 + box.y1) + k * shrink * box.height for k in (-0.5, 0.5))
+            return Bbox.from_extents(box.x1 + 0.03, low, box.x1 + 0.03 + LAYOUT_TOKENS.cbar_width_mm / width_mm, high)
+
+        bar.ax.set_axes_locator(beside_image)
     style_colorbar(bar, vlim=vlim, label=label, size=size)
     return bar
 
@@ -424,5 +444,9 @@ def style_colorbar(bar, *, size=6, vlim=None, label=None):
         bar.set_label(label)
     for axis in (bar.ax.xaxis, bar.ax.yaxis):
         axis.label.set_fontproperties(house_font(size))
+    if bar.orientation == "vertical" and resolve_active_style().name != "legacy":  # the unit stands on top, unrotated
+        on_top = bar.ax.transAxes + ScaledTranslation(0, 3 / 72, bar.ax.figure.dpi_scale_trans)
+        bar.ax.yaxis.set_label_coords(0.0, 1.0, transform=on_top)
+        bar.ax.yaxis.label.set(rotation=0, ha="left", va="bottom")
     set_tick_fonts(bar.ax)
     tag("colorbar", bar.ax)

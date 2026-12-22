@@ -22,10 +22,11 @@ from .._adapters import (
     normalize_dataframe,
     validate_times,
 )
-from .._house import ERP_CMAP, STYLE
+from .._house import ERP_CMAP, MM, PANEL_SIZE_MM, STYLE
 from .._parts import MPL_LINE, note, note_counts, part_looks, picked, tag, with_colors
 from .._slide_helpers import STATE_COLOURS
-from .._tokens import MAGNITUDE_CMAP
+from .._tokens import LAYOUT_TOKENS, MAGNITUDE_CMAP
+from .._style import resolve_active_style
 from ._axes import (
     apply_style,
     check_time_unit,
@@ -39,6 +40,7 @@ from ._axes import (
     zero_lines,
 )
 from .microstate import default_state_order
+from .summary import plot_heatmap
 
 if TYPE_CHECKING:
     from .._style import Style
@@ -444,8 +446,6 @@ def plot_behavior(
         df = data.dropna(subset=[x, y, hue]).copy()
         groups = list(order) if order is not None else list(dict.fromkeys(df[x].astype(str)))
         hues = list(hue_order) if hue_order is not None else list(dict.fromkeys(df[hue].astype(str)))
-        from .._house import MM
-        from .._tokens import LAYOUT_TOKENS
 
         beh_w_mm = min(
             88.0, max(66.0 if len(hues) > 2 else 54.0, len(groups) * 14.0 + LAYOUT_TOKENS.behavior_margin_mm)
@@ -501,8 +501,6 @@ def plot_behavior(
 
     if kind == "paired_points":
         groups, arrays, x_lbl, y_lbl = _grouped_arrays(data, x=x, y=y, order=order, name="behavior data")
-        from .._house import MM
-        from .._tokens import LAYOUT_TOKENS
 
         beh_w_mm = min(
             88.0, max(45.0, len(groups) * LAYOUT_TOKENS.behavior_cond_step_mm + LAYOUT_TOKENS.behavior_margin_mm)
@@ -563,8 +561,6 @@ def plot_behavior(
 
     if kind == "point_ci":
         groups, arrays, x_lbl, y_lbl = _grouped_arrays(data, x=x, y=y, order=order, name="behavior data")
-        from .._house import MM
-        from .._tokens import LAYOUT_TOKENS
 
         beh_w_mm = min(
             88.0, max(45.0, len(groups) * LAYOUT_TOKENS.behavior_cond_step_mm + LAYOUT_TOKENS.behavior_margin_mm)
@@ -594,8 +590,6 @@ def plot_behavior(
         return ax
 
     groups, arrays, x_lbl, y_lbl = _grouped_arrays(data, x=x, y=y, order=order, name="behavior data")
-    from .._house import MM
-    from .._tokens import LAYOUT_TOKENS
 
     if kind == "raincloud":
         beh_w_mm = min(88.0, max(54.0, len(groups) * 13.0 + 22.0))
@@ -1247,7 +1241,8 @@ def plot_sequence(
     if not order:
         raise ValueError("states sequence contains no non-null state labels.")
 
-    ax = new_ax(ax, mode="erp", style=style)
+    strip = (PANEL_SIZE_MM["erp"][0] * MM, 22.0 * MM) if kind == "ribbon" and not is_2d_ribbon else None
+    ax = new_ax(ax, figsize=strip, mode="erp", style=style)
     active = apply_style(ax, style, n_series=len(order))
     is_legacy = active.name == "legacy"
     palette = (
@@ -1285,12 +1280,13 @@ def plot_sequence(
         row_sums = mat.sum(axis=1, keepdims=True)
         probs = np.divide(mat, row_sums, out=np.zeros_like(mat), where=row_sums > 0)
         vmax = max(float(probs.max()), 1e-6)
-        im = tag("image", ax.imshow(probs, cmap=MAGNITUDE_CMAP, vmin=0.0, vmax=vmax, aspect="equal"))
-        ax.set_xticks(np.arange(k), [str(s) for s in order])
-        ax.set_yticks(np.arange(k), [str(s) for s in order])
+        few, names = k <= 8, [str(s) for s in order]  # few enough cells to print the value in each
+        look = {"cmap": MAGNITUDE_CMAP, "vlim": (0.0, vmax), "square": True, "ax": ax, "style": style}
+        plot_heatmap(probs, row_labels=names, col_labels=names, annotate=few, **look)
+        im = ax.images[-1]
         ax.set_xlabel("To state", fontproperties=house_font(active.font_size, legacy=is_legacy))
         ax.set_ylabel("From state", fontproperties=house_font(active.font_size, legacy=is_legacy))
-        if not is_legacy:
+        if not few:
             cb = ax.figure.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
             style_colorbar(cb, vlim=(0.0, vmax), label="Probability")
     else:  # ribbon
@@ -1415,7 +1411,11 @@ def plot_stats(
     if kind == "paired":
         return plot_distribution(data, value=y, group=x, kind="paired", ax=ax, style=style)
 
-    ax = new_ax(ax, mode="erp", style=style)
+    size = None
+    if kind == "forest":  # as high as its rows need
+        rows = np.size(data["effect"]) if isinstance(data, Mapping) and "effect" in data else len(data)
+        size = (PANEL_SIZE_MM["erp"][0] * MM, (14.0 + 6.0 * rows) * MM)
+    ax = new_ax(ax, figsize=size, mode="erp", style=style)
     active = apply_style(ax, style)
     is_legacy = active.name == "legacy"
 
@@ -1507,6 +1507,7 @@ def plot_stats(
     tag("estimate", dots[0])
     tag("errorbar", *dots[1], *dots[2])
     ax.set_yticks(y_pos, [str(s) for s in lbls])
+    ax.set_ylim(eff.size - 0.5, -0.5)  # the first effect on top, as in a table
     ax.set_xlabel("Effect size", fontproperties=house_font(legacy=is_legacy))
     return ax
 
@@ -1887,28 +1888,32 @@ def _pick_nilearn_primary_ax(slicer: Any, fig: Any) -> Any:
     raise RuntimeError("Nilearn renderer did not produce any Matplotlib Axes.")
 
 
-def _clean_nilearn_colorbar(slicer: Any) -> None:
-    """Prevent overlapping colorbar ticks (e.g. 0 and tiny auto-threshold) on Nilearn slicers."""
-    cbar = getattr(slicer, "_cbar", None)
-    if cbar is None:
+def _house_look(slicer: Any, fig: Any, active: Any, label: str | None) -> None:
+    """House fonts, thin outlines and the house colour bar on a figure Nilearn has drawn."""
+    from matplotlib.text import Text
+
+    views = [v.ax for v in slicer.axes.values() if hasattr(v, "ax")]
+    for ax in views:
+        for text in ax.findobj(Text):
+            text.set_fontproperties(house_font(active.font_size))
+            text.set_text(text.get_text().replace("-", "−"))
+        for outline in ax.patches:  # the drawn brain of glass-brain views
+            outline.set_linewidth(0.45 * outline.get_linewidth())
+    bar = getattr(slicer, "_cbar", None)
+    if bar is None:
         return
-    try:
-        ticks = np.asarray(cbar.get_ticks(), dtype=float)
-        if ticks.size <= 2:
-            return
-        span = float(ticks[-1] - ticks[0])
-        if span <= 0.0:
-            return
-        min_gap = 0.12 * span
-        kept: list[float] = [float(ticks[0])]
-        for val in ticks[1:-1]:
-            if abs(float(val) - kept[-1]) >= min_gap and abs(float(ticks[-1]) - float(val)) >= min_gap:
-                kept.append(float(val))
-        kept.append(float(ticks[-1]))
-        if len(kept) != ticks.size:
-            cbar.set_ticks(kept)
-    except Exception:
-        pass
+    low, high = (float(v) for v in (bar.norm.vmin, bar.norm.vmax))
+    shown = [t for t in bar.get_ticks() if t > 0]
+    if low >= 0 and slicer._brainplot_threshold and len(shown) > 1:  # the scale starts where the map starts
+        low = float(slicer._brainplot_threshold)
+        bar.ax.set_ylim(low, high)
+    bar.ax.tick_params(left=False, labelleft=False, right=True, labelright=True)
+    bar.ax.yaxis.set_label_position("right")
+    box, width = bar.ax.get_position(), LAYOUT_TOKENS.cbar_width_mm * MM / fig.get_size_inches()[0]
+    height = 0.6 * box.height
+    left = box.x1 - 4.5 * width  # Nilearn left this room for ticks on the left side
+    bar.ax.set_position([left, box.y0 + 0.5 * (box.height - height), width, height])
+    style_colorbar(bar, vlim=(low, high), label=label)
 
 
 def plot_ortho_map(
@@ -1923,6 +1928,7 @@ def plot_ortho_map(
     annotate: bool = True,
     draw_cross: bool = True,
     colorbar: bool = True,
+    colorbar_label: str | None = None,
     black_bg: bool = False,
     title: str | None = None,
     affine: Any = None,
@@ -1935,18 +1941,17 @@ def plot_ortho_map(
     nl_plotting = _import_nilearn_plotting()
     img = _ensure_nifti_image(data, affine=affine)
 
-    from .._house import MM
-
+    signed = bool(np.nanmin(np.asarray(img.dataobj)) < 0)
     fig, target_ax = _prepare_nilearn_target(ax, subfig, figsize=(150.0 * MM, 62.0 * MM), style=style)
     nl_kwargs: dict[str, Any] = {
         "cut_coords": cut_coords,
         "display_mode": display_mode,
         "threshold": threshold,
         "annotate": annotate,
-        "draw_cross": draw_cross,
+        "draw_cross": False,
         "colorbar": colorbar,
         "black_bg": black_bg,
-        "cmap": ERP_CMAP if cmap is None else cmap,
+        "cmap": cmap or (ERP_CMAP if signed else "hot"),
         "title": title,
     }
     if bg_img != "MNI152":
@@ -1963,8 +1968,13 @@ def plot_ortho_map(
         nl_kwargs["figure"] = fig
     nl_kwargs.update(kwargs)
 
+    if not signed:
+        nl_kwargs.setdefault("symmetric_cbar", False)
     slicer = nl_plotting.plot_stat_map(img, **nl_kwargs)
-    _clean_nilearn_colorbar(slicer)
+    if draw_cross and hasattr(slicer, "draw_cross"):
+        slicer.draw_cross(linewidth=0.6, color="0.35")
+    slicer._brainplot_threshold = None
+    _house_look(slicer, fig, resolve_active_style(style), colorbar_label)
     primary_ax = _pick_nilearn_primary_ax(slicer, fig)
     fig._brainplot_nilearn_slicer = slicer
     return primary_ax
@@ -1981,6 +1991,7 @@ def plot_glass_brain_map(
     plot_abs: bool = True,
     annotate: bool = True,
     colorbar: bool = True,
+    colorbar_label: str | None = None,
     black_bg: bool = False,
     title: str | None = None,
     affine: Any = None,
@@ -1992,14 +2003,16 @@ def plot_glass_brain_map(
     """Render a glass-brain projection via ``nilearn.plotting.plot_glass_brain``."""
     nl_plotting = _import_nilearn_plotting()
     img = _ensure_nifti_image(data, affine=affine)
-
-    from .._house import MM
+    if threshold == "auto":  # the strongest fifth of the voxels, as Nilearn does
+        values = np.abs(np.asarray(img.dataobj, dtype=float))
+        threshold = float(np.nanpercentile(values[values > 0], 80)) if (values > 0).any() else None
 
     w_mm = 170.0 if display_mode in ("lyrz", "lzry") else 145.0
     fig, target_ax = _prepare_nilearn_target(ax, subfig, figsize=(w_mm * MM, 60.0 * MM), style=style)
     nl_kwargs: dict[str, Any] = {
         "display_mode": display_mode,
         "cut_coords": cut_coords,
+        "cmap": cmap or ("YlOrRd" if plot_abs else ERP_CMAP),
         "threshold": threshold,
         "plot_abs": plot_abs,
         "annotate": annotate,
@@ -2007,8 +2020,6 @@ def plot_glass_brain_map(
         "black_bg": black_bg,
         "title": title,
     }
-    if cmap is not None:
-        nl_kwargs["cmap"] = cmap
     if vlim is not None:
         lo, hi = map(float, vlim)
         if not np.isfinite([lo, hi]).all() or lo >= hi:
@@ -2022,7 +2033,8 @@ def plot_glass_brain_map(
     nl_kwargs.update(kwargs)
 
     slicer = nl_plotting.plot_glass_brain(img, **nl_kwargs)
-    _clean_nilearn_colorbar(slicer)
+    slicer._brainplot_threshold = threshold if plot_abs else None
+    _house_look(slicer, fig, resolve_active_style(style), colorbar_label)
     primary_ax = _pick_nilearn_primary_ax(slicer, fig)
     fig._brainplot_nilearn_slicer = slicer
     return primary_ax

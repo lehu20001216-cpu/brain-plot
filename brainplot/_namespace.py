@@ -66,6 +66,7 @@ FIGURES: dict[str, tuple[str, ...]] = {
         "qq",
         "quantiles",
     ),
+    "eye": ("scanpath", "fixations", "position", "saccades", "pupil", "looks", "dwell", "regions"),
     "source": ("cortex", "ortho", "slice", "glassbrain", "envelope", "traces", "envelope_waveform"),
     "ica": ("topomap", "topomap_erpimage_psd_variance"),
 }
@@ -75,6 +76,7 @@ PANEL_ONLY = ("variance",)
 
 # old kind -> (figure, options that make it draw what the old kind drew); "domain.figure" when the figure moved
 OLD_KINDS: dict[str, dict[str, tuple[str, dict[str, Any]]]] = {
+    "eye": {},
     "erp": {
         "image": ("erpimage_waveform", {}),
         "topo_grid": ("waveform", {"by": "electrode"}),

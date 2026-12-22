@@ -257,7 +257,7 @@ def plot(
                             {
                                 "left": 0.14,
                                 "right": 0.87,
-                                "top": 0.91 if post_opts.get("title") else 0.97,
+                                "top": 0.88 if post_opts.get("title") else 0.95,
                                 "bottom": 0.115,
                             }
                             if own_fig
@@ -277,7 +277,7 @@ def plot(
                             {
                                 "left": 0.14,
                                 "right": 0.94,
-                                "top": 0.91 if post_opts.get("title") else 0.97,
+                                "top": 0.88 if post_opts.get("title") else 0.95,
                                 "bottom": 0.115,
                             }
                             if own_fig

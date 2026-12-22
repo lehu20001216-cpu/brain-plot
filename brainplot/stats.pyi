@@ -349,6 +349,7 @@ def heatmap(
     fmt: Any = ...,
     vlim: Any = ...,
     cmap: Any = ...,
+    square: Any = ...,
     ax: Any = ...,
     style: Any = ...,
     quantity: Any = ...,
@@ -396,7 +397,7 @@ def heatmap(
     -----
     image : surface that shows values as colour
         image_cmap, image_alpha
-    value : number in a cell
+    value : number in a cell or on a fixation
         value_color, value_size, value_weight
     divider : line between cells, groups or states
         divider_color, divider_width, divider_alpha

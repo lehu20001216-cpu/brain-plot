@@ -162,7 +162,7 @@ def test_plot_loaded_forwards_info_and_cluster_pvalues(tmp_path: Path):
         assert isinstance(disp, bp.Display)
         assert disp.kind == "cluster_topomap"
         shown = [t.get_text() for ax in disp.fig.axes for t in (ax.xaxis.label, *ax.texts)]
-        assert any("p = 0.012" in lbl for lbl in shown)
+        assert any("p = .012" in lbl for lbl in shown)
         out_png = tmp_path / "cluster_topo_bundle.png"
         disp.save(out_png, dpi=150, validate_qa=True)
         assert out_png.is_file()

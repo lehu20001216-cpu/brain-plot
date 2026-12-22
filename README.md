@@ -125,7 +125,7 @@ disp.add_window(0.30, 0.46, label="P3").save("figure.png", dpi=600, validate_qa=
 bp.erp.butterfly_topomap(evoked, times=[0.12, 0.30, 0.45]).save("erp_joint.png", dpi=600, validate_qa=True)
 ```
 
-One word is a single figure (`bp.erp.waveform`, `bp.topo.topomap`); a combined figure is named by the single figures it holds, main panel first (`bp.erp.waveform_topomap`, `bp.tfr.waveform_tfr`). `brainplot list-types` prints them all, and names from earlier versions still work with a warning. Every figure is also a `kind=` of its domain: `bp.erp.plot`, `bp.topo.plot`, `bp.tfr.plot`, `bp.microstate.plot`, `bp.decoding.plot`, `bp.stats.plot`, `bp.source.plot`, `bp.behavior.plot`, and multi-panel composition via `bp.mosaic(...)`.
+One word is a single figure (`bp.erp.waveform`, `bp.topo.topomap`); a combined figure is named by the single figures it holds, main panel first (`bp.erp.waveform_topomap`, `bp.tfr.waveform_tfr`). `brainplot list-types` prints them all, and names from earlier versions still work with a warning. Every figure is also a `kind=` of its domain: `bp.erp.plot`, `bp.topo.plot`, `bp.tfr.plot`, `bp.microstate.plot`, `bp.decoding.plot`, `bp.stats.plot`, `bp.source.plot`, `bp.behavior.plot`, `bp.eye.plot`, and multi-panel composition via `bp.mosaic(...)`.
 
 ### 2. Copy the look of a published figure: `bp.look`
 
@@ -230,6 +230,7 @@ disp.save("checked.png", dpi=600, validate_qa=True) # raises ValueError if fail_
 | MVPA decoding | `bp.decoding.plot(...)` | Decoding time-courses and 2-D temporal generalization matrices with chance reference |
 | Statistics & connectivity | `bp.stats.raster(...)`, `bp.stats.connectivity(...)`, `bp.stats.connectogram(...)` | Cluster-permutation channel × time rasters, connectivity matrices/circles, scatter, and forest plots |
 | Source & neuroimaging | `bp.source.envelope(...)`, `bp.source.slice(...)` | In-process source envelopes/time-courses (`.stc` / `mne.SourceEstimate`) and volumetric NIfTI slices |
+| Eye movements | `bp.eye.scanpath(...)`, `bp.eye.fixations(...)`, `bp.eye.pupil(...)` | Scanpath, viewing-time map, gaze position, main sequence, pupil size, proportion of looks, dwell time and reading measures from fixation and saccade tables |
 | Behavior & distributions | `bp.behavior.plot(...)` | Raincloud, box, bar, correlation, and heatmap figures for behavioral or subject-level metrics |
 | Multi-panel composition | `bp.mosaic(layout, subfigure_keys=...)` | Composable multi-panel Matplotlib figures with automatic `SubFigure` style inheritance and `label_panels()` |
 
