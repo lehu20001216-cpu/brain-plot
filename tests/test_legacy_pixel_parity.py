@@ -66,6 +66,12 @@ def _make_data() -> dict:
     }
 
 
+def _require_arial() -> None:
+    """The baselines are set in Arial; text of another width moves the plot. CI runs these tests on Windows."""
+    if not _configure_fallback_font()[0]:
+        pytest.skip("Arial is not installed")
+
+
 def _configure_fallback_font() -> tuple[bool, str | None]:
     """Detect Arial or configure a metric-compatible Linux fallback font."""
     try:
@@ -351,6 +357,7 @@ def _evaluate_parity(
 
 def test_legacy_primitives_pixel_parity() -> None:
     """All 6 v5.0 style='legacy' primitives must pass pixel & ink parity against baseline_legacy PNGs."""
+    _require_arial()
     has_arial, font_name = _configure_fallback_font()
     if font_name is None:
         pytest.skip("Neither Arial nor metric-compatible Liberation Sans / DejaVu Sans is installed")
@@ -412,6 +419,7 @@ def test_legacy_primitives_pixel_parity() -> None:
 
 def test_linux_fallback_parity_rejects_magenta_waveform_corruption() -> None:
     """Mutating a waveform line to #FF00FF, #000000, or #FFFFFF must fail Linux fallback parity even when diff < 5%."""
+    _require_arial()
     _configure_fallback_font()
     base_rgba = np.asarray(Image.open(BASE_DIR / "prim_erp_waveform.png").convert("RGBA"))
     d = _make_data()
@@ -451,6 +459,7 @@ def test_linux_fallback_parity_rejects_magenta_waveform_corruption() -> None:
 
 def test_linux_fallback_parity_rejects_condition_swap() -> None:
     """Swapping Go and Odd condition curves must deterministically fail under Linux fallback parity."""
+    _require_arial()
     _configure_fallback_font()
     base_rgba = np.asarray(Image.open(BASE_DIR / "prim_erp_waveform.png").convert("RGBA"))
     d = _make_data()
@@ -477,6 +486,7 @@ def test_linux_fallback_parity_rejects_condition_swap() -> None:
 
 def test_linux_fallback_parity_rejects_gfp_yaxis_inversion() -> None:
     """Inverting y-axis on achromatic prim_gfp must fail Linux fallback parity even when raw diff < 10%."""
+    _require_arial()
     _configure_fallback_font()
     base_rgba = np.asarray(Image.open(BASE_DIR / "prim_gfp.png").convert("RGBA"))
     ev0 = _make_data()["evokeds"]["Odd"][0]
@@ -502,6 +512,7 @@ def test_linux_fallback_parity_rejects_gfp_yaxis_inversion() -> None:
 
 def test_linux_fallback_parity_rejects_gfp_zeroed_curve() -> None:
     """Zeroing the GFP curve data must fail Linux fallback parity even when raw diff < 10%."""
+    _require_arial()
     _configure_fallback_font()
     base_rgba = np.asarray(Image.open(BASE_DIR / "prim_gfp.png").convert("RGBA"))
     ev0 = _make_data()["evokeds"]["Odd"][0]
@@ -544,6 +555,7 @@ def test_butterfly_gfp_overlay_is_drawn_on_request() -> None:
 
 def test_linux_fallback_parity_rejects_erp_legend_label_swap() -> None:
     """Swapping 'Go' and 'Odd' legend labels must fail both semantic legend binding and local legend parity."""
+    _require_arial()
     _configure_fallback_font()
     base_rgba = np.asarray(Image.open(BASE_DIR / "prim_erp_waveform.png").convert("RGBA"))
     d = _make_data()

@@ -893,7 +893,10 @@ def plot_tfr_topo_grid(
         color=active.muted,
         fontfamily=house_families(legacy=is_legacy),
     )
-    scale_ax.tick_params(length=1.8, width=0.45, pad=1.2)
+    scale_ax.tick_params(length=1.8, width=0.45, pad=2.8)
+    from ._axes import avoid_corner_tick_overlap
+
+    avoid_corner_tick_overlap(scale_ax, min_pad_px=0.5)
 
     # 4. Shared vertical colorbar on the right margin
     cbar_w_mm = 3.2
