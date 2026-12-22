@@ -368,10 +368,14 @@ def topo_grid_panel_spec(
     row_gap_mm: float = 5.0,
     group_header: str | None = None,
     group: str | None = None,
+    flush: bool = False,
     label_panel: bool = True,
     panel_label: str | None = None,
 ) -> PanelSpec:
-    """Create a declarative grid of topomaps (e.g. 2x3 side maps in ERP combo)."""
+    """Create a declarative grid of topomaps (e.g. 2x3 side maps in ERP combo).
+
+    ``flush`` sets the outer heads, not their wider axes, on the panel edges.
+    """
     d = float(LAYOUT_TOKENS.ts_panel_h_mm * LAYOUT_TOKENS.topo_to_wave_ratio if diameter_mm is None else diameter_mm)
     return PanelSpec(
         draw=lambda _ax: None,
@@ -390,6 +394,7 @@ def topo_grid_panel_spec(
             "diameter_mm": d,
             "col_gap_mm": float(col_gap_mm),
             "row_gap_mm": float(row_gap_mm),
+            "flush": flush,
             "group_header": group_header,
         },
     )
@@ -689,6 +694,7 @@ def _measure_spec(key: Any, spec: PanelSpec, *, style: Any, dpi: int = 300) -> M
         step_y = max(d + row_gap, ax_side + 2.5)
         gw = (ncol - 1) * step_x + ax_side
         gh = (nrow - 1) * step_y + ax_side
+        inset = 0.5 * (ax_side - d) if spec.meta["flush"] else 0.0  # from the axes edge to the head
         pad = 25.0
         fw_mm, fh_mm = gw + 2 * pad, gh + 2 * pad
         fig = Figure(figsize=(fw_mm * MM, fh_mm * MM), dpi=dpi, facecolor="#FFFFFF")
@@ -712,14 +718,15 @@ def _measure_spec(key: Any, spec: PanelSpec, *, style: Any, dpi: int = 300) -> M
         l_mm, r_mm, t_mm, b_mm = _group_tight_deco_mm(created, fig, fig.canvas.get_renderer(), (pad, pad, gw, gh))
         return MeasuredSlot(
             key=key,
-            data_w_mm=gw,
+            data_w_mm=gw - 2 * inset,
             data_h_mm=gh,
-            left_mm=l_mm,
-            right_mm=r_mm,
+            left_mm=l_mm + inset,
+            right_mm=r_mm + inset,
             top_mm=t_mm,
             bottom_mm=b_mm,
             guides=guides,
             extra={
+                "inset_mm": inset,
                 "ax_side_mm": ax_side,
                 "step_x": step_x,
                 "step_y": step_y,
@@ -1135,6 +1142,10 @@ def compose_mosaic(
     placed_axes: dict[Any, Any] = {}
     lead_axes: dict[Any, Any] = {}
 
+    def letter_shift(k: Any) -> float:
+        """Points from the axes edge to the panel edge, where letters and names line up."""
+        return sc(measured[k].extra.get("inset_mm", 0.0)) * 72 / 25.4
+
     # Place panels at exact mm positions (aligned by data-box left edge & top edge).
     for k, spec in specs.items():
         m = measured[k]
@@ -1178,14 +1189,17 @@ def compose_mosaic(
             g_axes = []
             for j, fn in enumerate(draw_fns):
                 rr, cc = divmod(j, ncol_g)
-                mx = dx0 + cc * step_x
+                mx = dx0 - m.extra["inset_mm"] + cc * step_x
                 my = dy0 + (nrow_g - 1 - rr) * step_y
                 tax = fig.add_axes(
                     [sc(mx) / fig_w_mm, sc(my) / fig_h_mm, sc(ax_side) / fig_w_mm, sc(ax_side) / fig_h_mm]
                 )
                 fn(tax)
                 if group_header and j == 0:
-                    panel_name(tax, group_header, size=active.title_size, color=active.ink, legacy=is_legacy)
+                    right = letter_shift(k)
+                    panel_name(
+                        tax, group_header, size=active.title_size, color=active.ink, legacy=is_legacy, right=right
+                    )
                 g_axes.append(tax)
                 fig._brainplot_natural_sizes_mm[id(tax)] = m.extra.get("ax_nat_mm", (ax_side, ax_side))
             placed_axes[k] = g_axes
@@ -1355,7 +1369,7 @@ def compose_mosaic(
                 lbl,
                 (0.0, 1.0),
                 xycoords="axes fraction",
-                xytext=(-4.0, 4.0),
+                xytext=(-4.0 + letter_shift(pk), 4.0),
                 textcoords="offset points",
                 annotation_clip=False,
                 ha="left",

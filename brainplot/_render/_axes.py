@@ -82,14 +82,14 @@ def shift_key(ax, *, right=0.0, up=0.0) -> None:
         leg.set_bbox_to_anchor((box.x0, box.y0), transform=ax.transAxes + move)
 
 
-def panel_name(ax, text, *, size, color, bold=True, legacy=False):
+def panel_name(ax, text, *, size, color, bold=True, legacy=False, right=0.0):
     """Name of a composed panel, on the baseline of its panel letter and just right of it."""
     shift_key(ax, up=1.3 * size)
     return ax.annotate(
         str(text),
         (0.0, 1.0),
         xycoords="axes fraction",
-        xytext=(5.0, 4.0),
+        xytext=(5.0 + right, 4.0),
         textcoords="offset points",
         annotation_clip=False,
         ha="left",

@@ -12,6 +12,7 @@ Follows ``docs/review/compose-layout-spec.md`` v2 (R1–R4):
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from functools import partial
 from typing import Any
@@ -84,6 +85,11 @@ def _normalize_erp_combo_data(
     return groups, conds, ev_map, info, ms
 
 
+def full_rows(n: int) -> int:
+    """Rows for ``n`` equal panels with no empty cell, never taller than wide: 4 is 2 by 2, 6 is 2 by 3, 5 one row."""
+    return max(r for r in range(1, math.isqrt(n) + 1) if n % r == 0)
+
+
 def plot_erp_combo(
     data: Any,
     *,
@@ -91,7 +97,7 @@ def plot_erp_combo(
     window: tuple[float, float] | None = None,
     windows: Sequence[tuple[Any, ...]] | None = None,
     component: str | None = None,
-    map_placement: str = "side",
+    map_placement: str | None = None,
     overlay: str | None = None,
     cond_labels: Mapping[str, str] | None = None,
     group_labels: Mapping[str, str] | None = None,
@@ -123,8 +129,8 @@ def plot_erp_combo(
         topo_maps_panel_spec,
     )
 
-    if map_placement not in ("side", "inset"):
-        raise ValueError(f"map_placement must be 'side' or 'inset'; got {map_placement!r}.")
+    if map_placement not in (None, "side", "below", "inset"):
+        raise ValueError(f"map_placement must be 'side', 'below' or 'inset'; got {map_placement!r}.")
     groups, conds, ev_map, info, ms = _normalize_erp_combo_data(data)
     tmin_ms, tmax_ms, comp_name = _normalize_window(window, windows, component)
     active = resolve_style(style)
@@ -153,7 +159,7 @@ def plot_erp_combo(
     c_lab = {c: (cond_labels[c] if cond_labels and c in cond_labels else c) for c in conds}
     g_lab = {g: (group_labels[g] if group_labels and g in group_labels else g) for g in groups}
 
-    use_overlay = overlay or ("conditions" if map_placement == "side" else "groups")
+    use_overlay = overlay or ("groups" if map_placement == "inset" else "conditions")
     if use_overlay == "conditions":
         panels_meta = [(g, g_lab[g]) for g in groups]
         lines = [(c, c_lab[c]) for c in conds]
@@ -177,20 +183,37 @@ def plot_erp_combo(
     win_arg = [(tmin_ms / 1000.0, tmax_ms / 1000.0, comp_name)] if comp_name else [(tmin_ms / 1000.0, tmax_ms / 1000.0)]
     times_s = ms[t_mask] / 1000.0
 
-    if map_placement == "side":
+    if map_placement is None:  # a block as high as the waveform goes beside it, a wide one below
+        map_placement = "side" if len(lines) in (1, 2, 4) else "below"
+    if map_placement != "inset":
+        below = map_placement == "below"
         tok = COMPOSE_CELL_MM["erp_combo_side"]
-        wave_sz = tuple(tok["wave"])
-        d_topo = float(tok["topo_head"])
+        wave_w, wave_h = tok["wave"]
+        d_topo, col_gap = float(tok["topo_head"]), float(tok["topo_col_gap"])
+        nrow_t = full_rows(len(lines))
+        ncol_t = len(lines) // nrow_t
+        if below:  # maps and waveform share both edges; the waveform widens before the heads shrink
+            wave_w = max(wave_w, ncol_t * d_topo + (ncol_t - 1) * col_gap)
+            col_gap = (wave_w - ncol_t * d_topo) / max(1, ncol_t - 1)
+        wave_sz = (wave_w, wave_h)
         ylim_shared = data_ylim(stats, wave_sz[1] * 72.0 / 25.4, negative_up)
         n_panels = len(panels_meta)
-        ncol_t = int(np.ceil(np.sqrt(len(lines))))
-        nrow_t = int(np.ceil(len(lines) / ncol_t))
-        use_two_factor = use_overlay == "conditions" and len(lines) >= 4
+        use_two_factor = use_overlay == "conditions" and len(lines) >= 4 and len(lines) % 2 == 0
         win_hdr = f"{comp_name}  {tmin_ms:g}–{tmax_ms:g} ms".strip()
 
         # Legend row sits under the first waveform; each head group has its own colorbar.
-        layout = [[f"wf_{r}", f"topo_{r}", f"cbar:{r}"] for r in range(n_panels)]
-        layout.insert(1, ["legend", ".", "."])
+        if not below:
+            layout = [[f"wf_{r}", f"topo_{r}", f"cbar:{r}"] for r in range(n_panels)]
+            layout.insert(1, ["legend", ".", "."])
+        elif n_panels * (wave_w + 14.0) <= LAYOUT_TOKENS.max_fig_width_mm:  # 14 mm: tick and axis labels
+            layout = [
+                [*(f"wf_{r}" for r in range(n_panels)), "."],
+                [*["legend"] * n_panels, "."],
+                [*(f"topo_{r}" for r in range(n_panels)), "cbar:0"],
+            ]
+        else:
+            layout = [row for r in range(n_panels) for row in ([f"wf_{r}", "."], [f"topo_{r}", f"cbar:{r}"])]
+            layout.insert(1, ["legend", "."])
 
         panel_specs: dict[Any, Any] = {}
         for r_i, (p, plabel) in enumerate(panels_meta):
@@ -226,16 +249,17 @@ def plot_erp_combo(
                 cmap=use_cmap,
                 nrow=nrow_t,
                 diameter_mm=d_topo,
-                col_gap_mm=float(tok["topo_col_gap"]),
+                col_gap_mm=col_gap,
                 row_gap_mm=float(tok["topo_row_gap"]),
                 group_header=win_hdr,
+                flush=below,
                 style=style,
             )
 
         return compose_mosaic(
             layout,
             panel_specs,
-            legend_ncol=min(len(lines), 3),
+            legend_ncol=ncol_t,  # the key reads like the maps: same rows, same order, no short row
             style=style,
             kind="erp_combo",
         )

@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 import brainplot as bp
+from brainplot._compose import measure_head_outline_bbox_px
 from brainplot.mosaic import compose_mosaic, panel_spec, shared_rounded_vlim, topo_maps_panel_spec
 
 T = np.linspace(-0.1, 0.5, 61)
@@ -129,3 +130,37 @@ def test_panels_with_different_conditions_get_a_legend_each(info):
     d.fig.canvas.draw()
     left, right = sorted(d.fig.legends, key=lambda g: g.get_window_extent().x0)
     assert [[t.get_text() for t in g.get_texts()] for g in (left, right)] == [["Go", "Nogo"], ["Hit", "Miss"]]
+
+
+@pytest.mark.parametrize("n_groups", [1, 2])
+@pytest.mark.parametrize("n", range(1, 9))
+def test_condition_maps_leave_no_empty_cell(n, n_groups, info):
+    """Any number of condition maps fills its rows with equal heads on one scale; maps below share the plot's edges."""
+    rng = np.random.default_rng(n)
+    evs = lambda: {f"c{i}": mne.EvokedArray(rng.normal(size=(32, 150)) * 1e-6, info, tmin=-0.1) for i in range(n)}
+    data = {f"g{g}": evs() for g in range(n_groups)} if n_groups > 1 else evs()
+    d = bp.erp.waveform_topomap(data, picks=info["ch_names"][:1], window=(0.2, 0.4))
+    d.fig.canvas.draw()
+    (key,) = d.fig.legends
+    assert n % key._ncols == 0  # the key has no short row either
+    looks = {(h.get_color(), h.get_linestyle()) for h in key.legend_handles}
+    assert len(looks) == n  # no two conditions look the same
+    slots, clims = _slots(d), set()
+    for g in range(n_groups):
+        maps, wave = slots[f"topo_{g}"], slots[f"wf_{g}"][0].get_position()
+        boxes = [m.get_window_extent() for m in maps]
+        rows = {}
+        for b in boxes:
+            rows.setdefault(round(b.y0), []).append(b.x0)
+        assert len(boxes) == n and len({len(r) for r in rows.values()}) == 1
+        assert np.ptp([b.width for b in boxes]) < 0.5
+        gaps = np.diff(sorted(next(iter(rows.values()))))
+        assert not len(gaps) or np.ptp(gaps) < 0.5
+        clims |= {m.images[0].get_clim() for m in maps}
+        below = maps[0].get_position().y1 < wave.y0
+        assert below == (n not in (1, 2, 4))
+        if below:
+            heads = [measure_head_outline_bbox_px(m, d.fig.canvas.get_renderer()) for m in maps]
+            edges = min(h[0] for h in heads), max(h[2] for h in heads)
+            assert np.allclose(edges, np.array([wave.x0, wave.x1]) * d.fig.bbox.width, atol=0.02 * d.fig.dpi)
+    assert len(clims) == 1

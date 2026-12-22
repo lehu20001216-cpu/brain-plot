@@ -607,7 +607,7 @@ def waveform_topomap(
     window: tuple[float, float] | None = None,
     windows: Sequence[tuple[Any, ...]] | None = None,
     component: str | None = None,
-    map_placement: str = "side",
+    map_placement: str | None = None,
     overlay: str | None = None,
     cond_labels: Mapping[str, str] | None = None,
     group_labels: Mapping[str, str] | None = None,
@@ -637,9 +637,10 @@ def waveform_topomap(
         Optional ``[(tmin, tmax, name)]`` list; uses the first window for topomaps.
     component : str | None, optional
         Component label (e.g. ``'N400'``) placed above the window band / panel.
-    map_placement : {'side', 'inset'}, default 'side'
-        ``'side'`` places topomaps beside each group waveform panel; ``'inset'``
-        places group topomaps inside each condition waveform panel avoiding curves.
+    map_placement : {'side', 'below', 'inset'} | None, optional
+        ``'side'`` places the maps beside each waveform, ``'below'`` in rows under it with the same left and right
+        edge. By default 1, 2 or 4 maps go beside and any other number below; no row is left short. ``'inset'`` places
+        group topomaps inside each condition waveform panel avoiding curves.
     overlay : {'conditions', 'groups'} | None, optional
         Which factor is overlaid as curves within each panel.
     cond_labels, group_labels : Mapping | None, optional

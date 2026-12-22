@@ -15,6 +15,8 @@
 - Behaviour figures: every error bar is the 95 % CI (`bar` drew the standard error), `bar` shows the subjects, `box` shows
   values past the whiskers, `violin` shows the quartiles. `paired` is one drawing for any number of conditions, with mean
   and CI unless `ci=False`; `annotate_stats=True` now matches people by the subject column instead of by row.
+- Condition maps of `bp.erp.waveform_topomap` never leave an empty cell: 1, 2 or 4 stand beside the waveform, any other
+  number below it in full rows with the same left and right edge (`map_placement="below"`). Heads keep their size.
 - Every visible part of `waveform`, `topomap` and the point figures can be styled or left out with
   `parts={"band": {"alpha": 0.4}, "legend": False}`; a name or setting without effect raises and lists the choices.
   Order: library default, `bp.theme(parts=...)`, arguments of the call, `parts=`. In a combined figure name the panel
