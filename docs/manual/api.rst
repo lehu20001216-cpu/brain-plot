@@ -38,6 +38,10 @@ Display handle, styling & export
 .. autofunction:: brainplot.set_style
 .. autofunction:: brainplot.panel_label
 .. autodata:: brainplot.SELECTABLE_STYLE_PRESETS
+.. autodata:: brainplot.COLOR_THEMES
+
+   Ten colour themes, each a condition palette, a signed map and a magnitude map switched together:
+   ``bp.set_style(theme="ocean")`` or ``with bp.theme(theme="ocean"): ...``. ``house`` is the default.
 .. autodata:: brainplot.VISUAL_TONES
 .. autofunction:: brainplot.export_figure
 .. autofunction:: brainplot.check_env

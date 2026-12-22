@@ -59,6 +59,13 @@ def _compute_topo_inset_boxes(xy_norm, avail_mm, fig_w_mm, fig_h_mm, target_aspe
     cx0 = avail_x0 + 0.5 * avail_w
     cy0 = avail_y0 + 0.5 * avail_h
     r_head = 0.44 * min(avail_w, avail_h)
+    from .._style import resolve_active_style
+
+    if n_ch > 1 and not resolve_active_style().legacy:  # spread the sensors over the head, not its middle
+        xy = np.asarray(xy_norm, dtype=float)
+        xy = xy - 0.5 * (xy.max(0) + xy.min(0))
+        rmax = float(np.max(np.hypot(xy[:, 0], xy[:, 1])))
+        xy_norm = xy * (0.86 / rmax) if rmax > 0 else xy
 
     pts = np.column_stack([cx0 + xy_norm[:, 0] * r_head, cy0 + xy_norm[:, 1] * r_head]).astype(float)
     gap_mm = max(0.6, min(1.6, 0.009 * min(avail_w, avail_h)))

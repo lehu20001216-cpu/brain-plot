@@ -72,6 +72,7 @@ _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "ppt_context": ("._style", "ppt_context"),
     "set_style": ("._style", "set_style"),
     "theme": ("._style", "theme"),
+    "COLOR_THEMES": ("._themes", "COLOR_THEMES"),
 }
 
 
@@ -112,6 +113,7 @@ __all__ = [
     "Style",
     "BrainPlotError",
     "theme",
+    "COLOR_THEMES",
     "house_context",
     "ppt_context",
     "active_style_context",

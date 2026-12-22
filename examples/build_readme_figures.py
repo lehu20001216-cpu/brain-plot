@@ -116,28 +116,41 @@ def key(ax, names, colors, **kw):
 
 
 def example_erp():
-    """Four components: the two conditions on top, the difference on the head below."""
-    panels, top, low, diff = {}, [], [], {}
+    """Four components: the conditions as waves, then on the head, then their difference."""
+    panels, rows = {}, ([], [], [])
+    cond, diff = {}, {}
     for comp in NAMES:
         x, t = data(comp)
-        diff[comp] = mean_in(x[:, 0] - x[:, 1], t, WINDOW[comp]).mean(0)
-    vlim, cmap = shared_topo_scale(list(diff.values()), INFO)
+        m = mean_in(x[:, :2], t, WINDOW[comp]).mean(0)
+        cond[comp], diff[comp] = list(m), m[0] - m[1]
+    cond_scale = shared_topo_scale([v for pair in cond.values() for v in pair], INFO)
+    diff_scale = shared_topo_scale(list(diff.values()), INFO)
     for comp in NAMES:
         w = [round(1000 * s) for s in WINDOW[comp]]
+        a, b = NAMES[comp]
         panels[comp] = wave_panel(comp, (35, 32), title=f"{comp}, {SITE[comp]}")
-        panels[f"{comp}_map"] = topo_maps_panel_spec(
-            [diff[comp]],
-            INFO,
-            labels=[f"{NAMES[comp][0]} − {NAMES[comp][1].lower()}\n{w[0]}–{w[1]} ms"],
-            masks=[cluster_sites(comp)],
-            vlim=vlim,
-            cmap=cmap,
-            diameter_mm=15.0,
-            label_panel=False,
-        )
-        top.append(comp)
-        low.append(f"{comp}_map")
-    return compose_mosaic([[*top, "."], [*low, "cbar"]], panels)
+        for part, maps, labels, masks, (vlim, cmap), size in (
+            ("cond", cond[comp], [a, b], None, cond_scale, 16.0),
+            ("diff", [diff[comp]], [f"{a} − {b.lower()}\n{w[0]}–{w[1]} ms"], [cluster_sites(comp)], diff_scale, 21.0),
+        ):
+            panels[f"{comp}_{part}"] = topo_maps_panel_spec(
+                maps,
+                INFO,
+                labels=labels,
+                masks=masks,
+                vlim=vlim,
+                cmap=cmap,
+                quantity="Δ µV" if part == "diff" else None,
+                diameter_mm=size,
+                label_panel=False,
+            )
+        for row, name in zip(rows, (comp, f"{comp}_cond", f"{comp}_diff")):
+            row.append(name)
+    return compose_mosaic(
+        [[*rows[0], "."], [*rows[1], "cbar:µV"], [*rows[2], "cbar:Δ µV"]],
+        panels,
+        cbar_titles={"cbar:Δ µV": "Δ µV"},
+    )
 
 
 def example_microstate():

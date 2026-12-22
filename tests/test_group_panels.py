@@ -181,16 +181,16 @@ def test_animation_has_one_frame_per_time_and_moves(tmp_path):
 def test_house_topomap_is_banded_and_marks_significant_electrodes_with_solid_dots():
     import mne
 
-    from brainplot._render.topomap import TOPO_BANDS
+    from brainplot._style import resolve_style
 
     info = mne.create_info(["Fz", "Cz", "Pz", "C3", "C4", "Oz", "F3", "F4"], 100.0, "eeg")
     info.set_montage("spherical_1020" if "spherical_1020" in mne.channels.get_builtin_montages() else "standard_1020")
     d = bp.topo.plot(np.linspace(-3, 3, 8), info=info, unit="uV", vlim=(-3, 3), mask=np.arange(8) < 3)
     try:
         im = d.ax.images[0]
-        assert im.get_cmap().N == TOPO_BANDS and im.get_clim() == (-3, 3)
+        assert im.get_cmap().N == resolve_style("brain-paper").topo_steps and im.get_clim() == (-3, 3)
         dots = [ln for ln in d.ax.lines if ln.get_marker() == "o"]
-        assert len(dots) == 1 and len(dots[0].get_xdata()) == 3 and dots[0].get_markerfacecolor() == "#111111"
+        assert len(dots) == 1 and len(dots[0].get_xdata()) == 3 and dots[0].get_markerfacecolor() == "#1A1D22"
     finally:
         d.close()
 
@@ -217,7 +217,7 @@ def test_shared_topo_scale_keeps_weak_maps_visible_next_to_one_strong_patch():
     info.set_montage("spherical_1020" if "spherical_1020" in mne.channels.get_builtin_montages() else "standard_1020")
     weak = [np.linspace(-1, 1, 8)] * 20
     (lo, hi), cmap = shared_topo_scale([*weak, np.r_[20.0, np.zeros(7)]], info)
-    assert lo == -hi and hi < 20 and cmap.N == 16 and cmap.colorbar_extend == "both"
+    assert lo == -hi and hi < 20 and cmap.N == 256 and cmap.colorbar_extend == "both"  # smooth house maps
     assert shared_topo_scale(weak, info, coverage=1.0)[1].colorbar_extend is False
 
 

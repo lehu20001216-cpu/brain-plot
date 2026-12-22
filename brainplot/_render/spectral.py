@@ -57,6 +57,10 @@ def draw_tfr_mask_outline(ax, sig_mask, times, freqs, *, color="black", lw=0.8):
 
 
 def _draw_edges(ax, sig_mask, x_edges, y_edges, *, color="black", lw=0.6):
+    from .._style import resolve_active_style
+
+    if not resolve_active_style().legacy:  # a hairline outline: the colour inside carries the effect
+        color, lw = ("#1A1D22" if color == "black" else color), 0.7 * lw
     segs_x, segs_y = [], []
     # Horizontal edges (between rows)
     pad_r = np.pad(sig_mask, ((1, 1), (0, 0)), mode="constant", constant_values=False)
@@ -1464,11 +1468,11 @@ def plot_psd_topomap_row(
         else:
             peak = float(np.max(np.abs(all_vals))) or 1.0
             resolved_vlim = (-peak, peak)
-            default_cmap = "RdBu_r"
+            default_cmap = "brainplot_diverging"
     else:
         low, high = _limits(vlim)
         resolved_vlim = (low, high)
-        default_cmap = "RdBu_r" if low < 0 < high else MAGNITUDE_CMAP
+        default_cmap = "brainplot_diverging" if low < 0 < high else MAGNITUDE_CMAP
 
     active = resolve_style(style)
     is_legacy = active.name == "legacy"
@@ -1616,11 +1620,11 @@ def plot_psd_topomap(
         else:
             peak = float(np.max(np.abs(vals))) or 1.0
             vlim = (-peak, peak)
-            default_cmap = "RdBu_r"
+            default_cmap = "brainplot_diverging"
     else:
         low, high = _limits(vlim)
         vlim = (low, high)
-        default_cmap = "RdBu_r" if low < 0 < high else MAGNITUDE_CMAP
+        default_cmap = "brainplot_diverging" if low < 0 < high else MAGNITUDE_CMAP
 
     active = resolve_style(style)
     if ax is not None and subfig is not None:

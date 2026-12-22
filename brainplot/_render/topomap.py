@@ -40,8 +40,12 @@ def _style_topomap_contours(cn) -> None:
 
     if cn is None or not hasattr(cn, "levels"):
         return
-    if resolve_active_style().topo_contours == "solid":
+    mode = resolve_active_style().topo_contours
+    if mode == "solid":
         cn.set(edgecolor="black", linewidth=0.45, linestyle="solid")
+        return
+    if mode == "hairline":
+        cn.set(edgecolor=(0.10, 0.12, 0.15, 0.30), linewidth=0.3, linestyle="solid")
         return
     try:
         cn.set_edgecolor((0.12, 0.12, 0.12, 0.7))
@@ -56,10 +60,10 @@ def _style_head_outline(ax) -> None:
 
     for ln in ax.lines:
         if ln.get_linestyle() != "None" and ln.get_linewidth() > 0:  # sensor and mask markers have no line
-            ln.set(color="#111111", linewidth=0.9)
+            ln.set(color="#2B3038", linewidth=0.65)
     for dots in ax.collections:
         if isinstance(dots, PathCollection):  # MNE draws every electrode as a hollow ring
-            dots.set(facecolor="#111111", linewidth=0, sizes=[1.6])
+            dots.set(facecolor="#1A1D22", linewidth=0, sizes=[0.9])
 
 
 def _validate_topomap_min_channels(values, pos=None) -> None:
@@ -264,20 +268,21 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_ch
 # MNE joins masked sensors with a line unless told otherwise.
 _MASK_MARK = {
     "marker": "o",
-    "markerfacecolor": "#111111",
+    "markerfacecolor": "#1A1D22",
     "markeredgecolor": "white",
-    "markeredgewidth": 0.3,
-    "markersize": 2.2,
+    "markeredgewidth": 0.25,
+    "markersize": 1.6,
     "linewidth": 0,
 }
+_MASK_MARK_LEGACY = {**_MASK_MARK, "markerfacecolor": "#111111", "markeredgewidth": 0.3, "markersize": 2.2}
 
 
-def _resolve_sensor_kwargs(picked, idx, n_channels, *, sensors, names, mask_params, default_sensors):
+def _resolve_sensor_kwargs(picked, idx, n_channels, *, sensors, names, mask_params, default_sensors, legacy=False):
     use_sensors = default_sensors if sensors is None else sensors
     if not (isinstance(use_sensors, bool) or (isinstance(use_sensors, str) and bool(use_sensors.strip()))):
         raise ValueError(f"sensors must be a boolean or a non-empty marker string; got {use_sensors!r}")
 
-    merged_mask_params = dict(_MASK_MARK)
+    merged_mask_params = dict(_MASK_MARK_LEGACY if legacy else _MASK_MARK)
     if mask_params is not None:
         if not isinstance(mask_params, Mapping):
             raise ValueError("mask_params must be a dictionary of Matplotlib marker keyword arguments.")
@@ -469,6 +474,7 @@ def plot_topomap(
             names=names,
             mask_params=mask_params,
             default_sensors=active_style.topomap_sensors,
+            legacy=active_style.name == "legacy",
         )
     )
     if ax is not None and subfig is not None:
@@ -751,6 +757,7 @@ def plot_topomap_row(
             names=names,
             mask_params=mask_params,
             default_sensors=active_style.topomap_sensors,
+            legacy=active_style.name == "legacy",
         )
     )
     is_legacy = active_style.name == "legacy"

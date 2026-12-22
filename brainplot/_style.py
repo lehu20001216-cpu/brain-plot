@@ -17,6 +17,7 @@ from numbers import Integral
 from types import MappingProxyType
 from typing import Any
 
+from ._themes import COLOR_THEMES, register_theme_cmaps
 from ._tokens import (
     FONT_ORDER,
     LANCET,
@@ -111,7 +112,7 @@ class Style:
     panel_label_size: float = 8.0
     panel_label_case: str = "lower"
     polarity: str = "positive_up"
-    cmap: str = "RdBu_r"
+    cmap: str = "brainplot_diverging"
     tfr_zero_color: str = "#8C99A6"
     tfr_zero_lw: float = 0.6
     accessible: bool = False
@@ -171,10 +172,23 @@ def _style_from_tokens(name: str, tok: DesignTokens) -> Style:
 
 
 _PRESETS = {name: _style_from_tokens(name, tok) for name, tok in TOKEN_PRESETS.items()}
+# ADR 0002: the house preset draws smooth maps with hairline contours and light butterfly traces
+_PRESETS["brain-paper"] = replace(
+    _PRESETS["brain-paper"], topo_steps=256, topo_contours="hairline", butterfly_color="#8A95A1"
+)
 _EMPTY_OVERRIDES: Mapping[str, Any] = MappingProxyType({})
 _current: ContextVar[Style] = ContextVar("brainplot_style", default=_PRESETS["brain-paper"])
 _current_palette_name: ContextVar[str | tuple[str, ...] | None] = ContextVar("brainplot_palette_name", default=None)
 _current_overrides: ContextVar[Mapping[str, Any]] = ContextVar("brainplot_style_overrides", default=_EMPTY_OVERRIDES)
+_current_theme: ContextVar[str] = ContextVar("brainplot_color_theme", default="house")
+
+
+def _theme_palette(theme: str | None, palette):
+    """Register ``theme``'s maps; its palette applies unless ``palette`` is given."""
+    if theme is None:
+        return palette
+    register_theme_cmaps(theme)
+    return COLOR_THEMES[theme][0] if palette is None else palette
 
 
 def _normalize_palette_state(palette: str | tuple[str, ...] | list[str] | None) -> str | tuple[str, ...] | None:
@@ -735,6 +749,7 @@ def set_style(
     spines: tuple[str, ...] | list[str] | dict[str, bool] | None = None,
     ppt_theme: str | None = None,
     ppt_transparent: bool | None = None,
+    theme: str | None = None,
 ) -> None:
     """Set the default brainplot style for both in-memory primitives and declarative spec functions.
 
@@ -772,7 +787,13 @@ def set_style(
         PPT slide theme override.
     ppt_transparent : bool, optional
         Whether PPT canvas exports with transparent background.
+    theme : str, optional
+        Colour theme from ``brainplot.COLOR_THEMES`` (``'house'`` by default): condition palette, signed map and
+        magnitude map switched together. ``palette`` and ``cmap`` still override its parts.
     """
+    palette = _theme_palette(theme, palette)
+    if theme is not None:
+        _current_theme.set(theme)
     overrides = _collect_local_overrides(
         facecolor=facecolor,
         axes_facecolor=axes_facecolor,
@@ -891,15 +912,26 @@ def theme(
     spines: tuple[str, ...] | list[str] | dict[str, bool] | None = None,
     ppt_theme: str | None = None,
     ppt_transparent: bool | None = None,
+    theme: str | None = None,
 ):
     """Temporarily override the brainplot style in a thread-safe ``ContextVar`` scope.
 
     Never mutates global ``matplotlib.rcParams`` and cleanly restores the active
     style preset, palette name, and local token overrides on exit.
     """
-    style_kwargs = {k: v for k, v in locals().items() if k != "style"}
-    with _scoped_style_context(style, strip_color_overrides=(ppt_theme is not None), **style_kwargs) as active:
-        yield active
+    style_kwargs = {k: v for k, v in locals().items() if k not in ("style", "theme")}
+    if theme is None:
+        with _scoped_style_context(style, strip_color_overrides=(ppt_theme is not None), **style_kwargs) as active:
+            yield active
+        return
+    style_kwargs["palette"] = _theme_palette(theme, palette)
+    token = _current_theme.set(theme)
+    try:
+        with _scoped_style_context(style, strip_color_overrides=(ppt_theme is not None), **style_kwargs) as active:
+            yield active
+    finally:
+        _current_theme.reset(token)
+        register_theme_cmaps(_current_theme.get())
 
 
 @contextmanager
@@ -1432,7 +1464,7 @@ class IdentityRegistry:
         return col
 
     def register_scale_values(
-        self, group: str, vmin: float, vmax: float, cmap: str = "RdBu_r", symmetric: bool = True
+        self, group: str, vmin: float, vmax: float, cmap: str = "brainplot_diverging", symmetric: bool = True
     ) -> dict:
         if group not in self.scale_groups:
             self.scale_groups[group] = {

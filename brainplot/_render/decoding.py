@@ -228,7 +228,7 @@ def plot_mvpa_generalization(
         t_sec,
         mat,
         shading="auto",
-        cmap="RdBu_r" if cmap is None else cmap,
+        cmap="brainplot_diverging" if cmap is None else cmap,
         vmin=low,
         vmax=high,
         rasterized=True,

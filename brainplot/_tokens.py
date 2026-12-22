@@ -19,7 +19,9 @@ OKABE_ITO_PRINT: tuple[str, ...] = ("#D55E00", "#0072B2", "#009E73", "#B86092", 
 HOUSE_COLORS: tuple[str, ...] = ("#12A594", "#D08400", "#4B2E83", "#7A3B1A", "#A78FE6", "#6B7785", "#6A8F2F")
 
 # Unsigned magnitudes (ITC, probability, standard error) use one hue that is neither red nor blue.
-MAGNITUDE_CMAP = "Purples"
+# The colour theme (brainplot._themes) decides what these two registered maps hold.
+DIVERGING_CMAP = "brainplot_diverging"
+MAGNITUDE_CMAP = "brainplot_magnitude"
 
 # Two-factor second-factor dash redundancy (group 1 solid, group 2 dashed).
 TWO_FACTOR_DASHES: tuple[str, ...] = ("-", "--")
@@ -45,7 +47,7 @@ MULTI_CONDITION_DASHES: tuple[str | tuple[float, tuple[float, ...]], ...] = (
 MICROSTATE_HATCHES: tuple[str, ...] = ("///", "...", "xxx", "---", "+++")
 
 # Supported diverging colormaps (RdBu_r default; coolwarm and PuOr_r cleanly selectable).
-DIVERGING_CMAPS: tuple[str, ...] = ("RdBu_r", "coolwarm", "PuOr_r")
+DIVERGING_CMAPS: tuple[str, ...] = (DIVERGING_CMAP, "RdBu_r", "coolwarm", "PuOr_r")
 
 _MICROSTATE_TAIL: tuple[str, ...] = (
     "#7A8A8A",
@@ -358,7 +360,7 @@ class ColorRoleTokens:
     window_color: str = "#EEF2F6"
     window_alpha: float = 0.85
     sem_alpha: float = 0.13
-    cmap: str = "RdBu_r"
+    cmap: str = DIVERGING_CMAP
     tfr_zero_color: str = "#8C99A6"
     grid: bool = False
     polarity: str = "positive_up"
@@ -527,7 +529,7 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
             window_color=_PAPER.window_color,
             window_alpha=_PAPER.window_alpha,
             sem_alpha=0.13,
-            cmap="RdBu_r",
+            cmap=DIVERGING_CMAP,
             tfr_zero_color=_PAPER.zero_v_color,
             grid=False,
             polarity="positive_up",
@@ -656,7 +658,7 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
             window_color=_PAPER.window_color,
             window_alpha=_PAPER.window_alpha,
             sem_alpha=0.13,
-            cmap="RdBu_r",
+            cmap=DIVERGING_CMAP,
         ),
     ),
     "cell": DesignTokens(
@@ -720,6 +722,7 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
         spacing=SpacingTokens(min_topo_mm=14.0),
         canvas=CanvasTokens(width_mm=180.0, single_col_mm=88.0, mid_col_mm=None, max_height_mm=230.0, dpi=600),
         colors=ColorRoleTokens(
+            cmap="RdBu_r",  # the frozen legacy look ignores colour themes
             palette="okabe_ito_print",
             ink=_BLACK.ink,
             muted=_BLACK.muted,

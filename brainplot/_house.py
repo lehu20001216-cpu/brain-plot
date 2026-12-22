@@ -11,7 +11,9 @@ from matplotlib import font_manager
 from matplotlib.ticker import MaxNLocator
 
 from ._slide_helpers import TOPO as TOPO, common_sphere as common_sphere
+from ._themes import register_theme_cmaps
 from ._tokens import (
+    DIVERGING_CMAP,
     CanvasTokens as CanvasTokens,
     ColorRoleTokens as ColorRoleTokens,
     DesignTokens as DesignTokens,
@@ -50,12 +52,14 @@ def register_bundled_fonts() -> tuple[str, ...]:
     return tuple(loaded)
 
 
+register_theme_cmaps("house")  # every renderer imports this module before drawing
+
 ERP_LINEWIDTH = 1.15
 ERP_LINEWIDTH_LEGACY = 0.9
 ERP_BAND = dict(alpha=0.13, lw=0)
 ERP_WINDOW = dict(color="0.88", lw=0, zorder=0)  # legacy opaque band
 ERP_WINDOW_V4 = dict(color="#EEF2F6", alpha=0.85, lw=0, zorder=0)  # cool soft window shading
-ERP_CMAP = "RdBu_r"
+ERP_CMAP = DIVERGING_CMAP
 ERP_POLARITY = "positive_up"
 MICROSTATE_TRACE = "#000000"
 BUTTERFLY_COLOR = "#3a4350"
@@ -68,8 +72,8 @@ TFR_SHADING = "gouraud"
 TFR_HZ_TICKS = (4, 8, 13, 30)
 TFR_ZERO = dict(color="#8C99A6", lw=0.6, ls="--", zorder=2)
 TFR_ZERO_LEGACY = dict(color="0.3", lw=0.4, ls=":", zorder=2)
-TFR_CMAP = {"power": "RdBu_r", "itc": MAGNITUDE_CMAP}
-CLUSTER_CMAP = {"signed": "RdBu_r", "F": MAGNITUDE_CMAP}
+TFR_CMAP = {"power": DIVERGING_CMAP, "itc": MAGNITUDE_CMAP}
+CLUSTER_CMAP = {"signed": DIVERGING_CMAP, "F": MAGNITUDE_CMAP}
 
 # Canonical physical panel sizes (mm) derived from LAYOUT_TOKENS
 _W1 = LAYOUT_TOKENS.single_panel_fig_w_mm

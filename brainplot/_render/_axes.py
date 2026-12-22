@@ -140,6 +140,12 @@ def apply_style(ax, style=None, *, n_series=1, mode=None):
         labeltop=False,
         labelright=False,
     )
+    if not is_legacy and mode != "topomap":
+        from matplotlib.ticker import AutoLocator, MaxNLocator
+
+        for a in (ax.xaxis, ax.yaxis):  # 1-2-5 steps: no 2.5 or 7.5 ticks
+            if type(a.get_major_locator()) is AutoLocator:
+                a.set_major_locator(MaxNLocator(nbins="auto", steps=[1, 2, 5, 10]))
     for label in (ax.xaxis.label, ax.yaxis.label):
         label.set_color(active.ink)
         label.set_fontproperties(house_font(active.font_size, legacy=is_legacy))

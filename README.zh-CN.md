@@ -6,7 +6,7 @@
 
 [English](README.md) · [EEG 绘图指南](docs/README.md) · [PDF 手册](docs/brain-plot-eeg-guide.pdf)
 
-![四个 ERP 成分：两个条件带 95% 区间，下面是差异地形图](docs/images/example-erp.png)
+![四个 ERP 成分：两个条件带 95% 区间，下面是各条件的地形图和差异地形图](docs/images/example-erp.png)
 
 ![两个条件的微状态模板、蝴蝶图与分段](docs/images/example-microstate.png)
 

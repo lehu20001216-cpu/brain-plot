@@ -92,7 +92,7 @@ def shared_rounded_vlim(
 def shared_topo_scale(
     values: Sequence[np.ndarray],
     info: Any,
-    cmap: Any = "RdBu_r",
+    cmap: Any = "brainplot_diverging",
     *,
     coverage: float = 0.98,
     steps: int | None = None,

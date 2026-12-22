@@ -290,7 +290,7 @@ def test_theme_and_house_context_isolation():
         "tone": "paper",
         "panel_label_case": "lower",
         "polarity": "positive_up",
-        "cmap": "RdBu_r",
+        "cmap": "brainplot_diverging",
         "accessible": False,
         "topomap_sensors": False,
     }
@@ -326,7 +326,7 @@ def test_theme_and_house_context_isolation():
                 "tone": "paper",
                 "panel_label_case": "lower",
                 "polarity": "positive_up",
-                "cmap": "RdBu_r",
+                "cmap": "brainplot_diverging",
                 "accessible": False,
                 "topomap_sensors": False,
             }

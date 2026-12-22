@@ -288,8 +288,8 @@ def _mappable_scale_sig(m) -> tuple[str, float, float] | None:
     try:
         cmap = m.get_cmap()
         cmap_name = re.sub(
-            r"_\d{1,2}$", "", str(getattr(cmap, "name", cmap))
-        )  # "RdBu_r_10": the same map in flat steps
+            r"_\d{1,3}$", "", str(getattr(cmap, "name", cmap))
+        )  # "RdBu_r_10", "brainplot_diverging_256": the same map in steps
         vmin, vmax = m.get_clim()
         if vmin is None or vmax is None:
             return None

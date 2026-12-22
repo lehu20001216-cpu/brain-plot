@@ -241,7 +241,7 @@ def plot_gfp(
     labels=None,
     state_order=None,
     state_colors=None,
-    fill_alpha=0.55,
+    fill_alpha=0.4,
     show_butterfly=False,
     butterfly_color=None,
     butterfly_alpha=0.42,

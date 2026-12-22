@@ -7,7 +7,7 @@ from BIDS-EEG, MNE, Cartool, FieldTrip, EEGLAB, BESA, and tidy/wide tables — i
 
 [中文说明](README.zh-CN.md) · [EEG plotting guide](docs/README.md) · [PDF manual](docs/brain-plot-eeg-guide.pdf)
 
-![Four ERP components: conditions with 95 % intervals, and the difference on the head](docs/images/example-erp.png)
+![Four ERP components: conditions with 95 % intervals, each condition on the head, and their difference](docs/images/example-erp.png)
 
 ![Microstate templates, butterfly plot and segmentation for two conditions](docs/images/example-microstate.png)
 

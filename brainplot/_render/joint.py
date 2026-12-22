@@ -385,7 +385,7 @@ def plot_erp_joint(
     ax_bf.axhline(0.0, color=active.zero_h_color, lw=active.zero_h_lw, zorder=1)
 
     for tv in peak_times:
-        ax_bf.axvline(tv, color=active.muted, lw=0.85, ls=":", zorder=3)
+        ax_bf.axvline(tv, color="#9AA4AF", lw=0.5, zorder=3)
 
     use_pol = polarity or active.polarity
     y_min = float(np.min(ch_data))
@@ -425,10 +425,8 @@ def plot_erp_joint(
             coordsB=ax_bf.transData,
             axesA=ax_t,
             axesB=ax_bf,
-            color=active.muted,
-            lw=0.75,
-            ls="--",
-            alpha=0.8,
+            color="#9AA4AF",
+            lw=0.5,
             zorder=5,
         )
         root.add_artist(con)

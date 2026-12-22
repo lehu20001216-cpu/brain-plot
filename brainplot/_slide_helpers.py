@@ -434,7 +434,7 @@ def topomap(
     colour=None,
     label="",
     sub="",
-    cmap="RdBu_r",
+    cmap="brainplot_diverging",
     label_pt=None,
     sub_pt=None,
     frame_lw=0.9,
@@ -508,7 +508,7 @@ def topomap(
                 raise TypeError("vmax must be a real number.")
             v = float(vmax)
             kwargs["vlim"] = (-v, v)
-        if cmap != "RdBu_r" and "cmap" not in kwargs:
+        if cmap != "brainplot_diverging" and "cmap" not in kwargs:
             kwargs["cmap"] = cmap
         if "times" in kwargs and kwargs["times"] is not None:
             if "time" in kwargs and kwargs["time"] is not None:
@@ -523,6 +523,7 @@ def topomap(
     from matplotlib.patches import FancyBboxPatch
     from mne.viz import plot_topomap
 
+    from ._style import resolve_active_style as _active_style
     from ._render.topomap import (
         _style_head_outline,
         _style_topomap_contours,
@@ -538,7 +539,7 @@ def topomap(
         show=False,
         cmap=cmap if legacy else banded_cmap(cmap),
         vlim=(-vmax, vmax),
-        contours=4 if legacy else np.linspace(-vmax, vmax, 11)[1:-1],
+        contours=4 if legacy else np.linspace(-vmax, vmax, 11 if _active_style().topo_steps <= 32 else 9)[1:-1],
         res=64 if legacy else 256,
         sensors=False,
         extrapolate=TOPO["extrapolate"],
@@ -559,19 +560,20 @@ def topomap(
     tok = get_tokens()
     use_label_pt = tok.typography.title_size if label_pt is None else label_pt
     use_sub_pt = tok.typography.tick_size if sub_pt is None else sub_pt
-    ax.add_patch(
-        FancyBboxPatch(
-            (0, 0),
-            1,
-            1,
-            boxstyle="round,pad=0,rounding_size=0.08",
-            transform=ax.transAxes,
-            fill=False,
-            ec=colour,
-            lw=frame_lw,
-            clip_on=False,
+    if legacy:  # the house style names each template by its coloured label alone
+        ax.add_patch(
+            FancyBboxPatch(
+                (0, 0),
+                1,
+                1,
+                boxstyle="round,pad=0,rounding_size=0.08",
+                transform=ax.transAxes,
+                fill=False,
+                ec=colour,
+                lw=frame_lw,
+                clip_on=False,
+            )
         )
-    )
     if label:
         ax.text(
             0.5,
