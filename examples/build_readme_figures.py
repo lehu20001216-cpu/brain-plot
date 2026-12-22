@@ -77,7 +77,7 @@ def cluster_sites(comp: str) -> np.ndarray:
     return mean_in(D[f"{comp}_sig"].astype(float), D[f"{comp}_tw"], WINDOW[comp]) > 0.5
 
 
-def wave_panel(comp: str, size: tuple[float, float], **kw):
+def wave_panel(comp: str, size: tuple[float, float], *, xlabel: bool = True, **kw):
     x, t = data(comp)
     y = x[:, :, CH.index(SITE[comp])]
 
@@ -91,9 +91,10 @@ def wave_panel(comp: str, size: tuple[float, float], **kw):
             ax=ax,
             compose=True,
         )
-        lo, hi = ax.get_ylim()
-        ax.set_ylim(lo, hi + 0.22 * (hi - lo))
-        key(ax, NAMES[comp], [ln.get_color() for ln in ax.lines[:2]], loc="upper left", ncol=2, columnspacing=1.0)
+        colors = [ln.get_color() for ln in ax.lines[:2]]
+        key(ax, NAMES[comp], colors, loc="lower right", bbox_to_anchor=(1.01, 1.045), ncol=2, columnspacing=1.0)
+        if not xlabel:
+            ax.set_xlabel("")
         return d
 
     return panel_spec(draw, size, **kw)
@@ -116,41 +117,31 @@ def key(ax, names, colors, **kw):
 
 
 def example_erp():
-    """Four components: the conditions as waves, then on the head, then their difference."""
-    panels, rows = {}, ([], [], [])
-    cond, diff = {}, {}
+    """One row per component: the waves, each condition on the head, then their difference, all on one scale."""
+    maps = {}
     for comp in NAMES:
         x, t = data(comp)
-        m = mean_in(x[:, :2], t, WINDOW[comp]).mean(0)
-        cond[comp], diff[comp] = list(m), m[0] - m[1]
-    cond_scale = shared_topo_scale([v for pair in cond.values() for v in pair], INFO)
-    diff_scale = shared_topo_scale(list(diff.values()), INFO)
+        a, b = mean_in(x[:, :2], t, WINDOW[comp]).mean(0)
+        maps[comp] = [a, b, a - b]
+    vlim, cmap = shared_topo_scale([v for row in maps.values() for v in row], INFO)
+    panels, layout = {}, []
     for comp in NAMES:
         w = [round(1000 * s) for s in WINDOW[comp]]
         a, b = NAMES[comp]
-        panels[comp] = wave_panel(comp, (35, 32), title=f"{comp}, {SITE[comp]}")
-        for part, maps, labels, masks, (vlim, cmap), size in (
-            ("cond", cond[comp], [a, b], None, cond_scale, 16.0),
-            ("diff", [diff[comp]], [f"{a} − {b.lower()}\n{w[0]}–{w[1]} ms"], [cluster_sites(comp)], diff_scale, 21.0),
-        ):
-            panels[f"{comp}_{part}"] = topo_maps_panel_spec(
-                maps,
-                INFO,
-                labels=labels,
-                masks=masks,
-                vlim=vlim,
-                cmap=cmap,
-                quantity="Δ µV" if part == "diff" else None,
-                diameter_mm=size,
-                label_panel=False,
-            )
-        for row, name in zip(rows, (comp, f"{comp}_cond", f"{comp}_diff")):
-            row.append(name)
-    return compose_mosaic(
-        [[*rows[0], "."], [*rows[1], "cbar:µV"], [*rows[2], "cbar:Δ µV"]],
-        panels,
-        cbar_titles={"cbar:Δ µV": "Δ µV"},
-    )
+        last = comp == list(NAMES)[-1]
+        panels[comp] = wave_panel(comp, (56, 21), xlabel=last, title=f"{comp}, {SITE[comp]}")
+        panels[f"{comp}_map"] = topo_maps_panel_spec(
+            maps[comp],
+            INFO,
+            labels=[a, b, f"{a} − {b.lower()}\n{w[0]}–{w[1]} ms"],
+            masks=[None, None, cluster_sites(comp)],
+            vlim=vlim,
+            cmap=cmap,
+            diameter_mm=20.0,
+            label_panel=False,
+        )
+        layout.append([comp, f"{comp}_map", "." if layout else "cbar"])
+    return compose_mosaic(layout, panels, panel_gap_mm=2.5)
 
 
 def example_microstate():

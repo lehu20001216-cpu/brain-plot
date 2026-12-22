@@ -13,7 +13,11 @@ from ._tokens import DIVERGING_CMAP, HOUSE_COLORS, MAGNITUDE_CMAP
 # Diverging maps are white at zero; magnitude maps start at white, except viridis in classic.
 COLOR_THEMES: dict[str, tuple[tuple[str, ...], str | tuple[str, ...], str | tuple[str, ...]]] = {
     "house": (HOUSE_COLORS, "RdBu_r", "Purples"),
-    "ink": (("#1F2328", "#C2551F", "#3E6E8E", "#8A9099", "#6B4E3D", "#B9BEC5"), "RdGy_r", "Greys"),
+    "ink": (
+        ("#1F2328", "#C2551F", "#3E6E8E", "#8A9099", "#6B4E3D", "#B9BEC5"),
+        ("#1E3242", "#3E6E8E", "#A9BFCD", "#F7F7F5", "#EDB595", "#C2551F", "#6E2A0C"),
+        "Greys",
+    ),
     "ocean": (
         ("#1F5F8B", "#E07A5F", "#3D9A8B", "#F2B134", "#6C5B7B", "#8FB8DE"),
         ("#08395A", "#2B7A9B", "#9CCAD6", "#F7F5F0", "#F2C48D", "#D9822B", "#8C4A12"),
