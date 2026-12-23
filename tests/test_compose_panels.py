@@ -142,15 +142,16 @@ def test_condition_maps_leave_no_empty_cell(n, n_groups, info):
     d = bp.erp.waveform_topomap(data, picks=info["ch_names"][:1], window=(0.2, 0.4))
     d.fig.canvas.draw()
     slots, clims = _slots(d), set()
-    key = slots["wf_0"][0].get_legend()  # a lone waveform holds its key, unless there are too many names for it
-    assert key is None or n_groups == 1
-    assert key is not None or n_groups == 2 or n > 6
-    key = key or d.fig.legends[0]
-    assert n % key._ncols == 0  # the key has no short row either
-    looks = {(h.get_color(), h.get_linestyle()) for h in key.legend_handles}
-    assert len(looks) == n  # no two conditions look the same
+    key = slots["0.0"][0].get_legend()  # a lone waveform holds its key, several share one outside
+    assert key is None or (n_groups == 1 and n > 1)  # these noisy curves leave some keys no free corner
+    if n > 1:
+        key = key or d.fig.legends[0]
+        assert n % key._ncols == 0  # the key has no short row either
+        looks = {(h.get_color(), h.get_linestyle()) for h in key.legend_handles}
+        assert len(looks) == n  # no two conditions look the same
     for g in range(n_groups):
-        maps, wave = slots[f"topo_{g}"], slots[f"wf_{g}"][0].get_position()
+        waveform, topo = (f"{g}.0", f"{g}.1") if n <= 4 else (f"{2 * g}.0", f"{2 * g + 1}.0")
+        maps, wave = slots[topo], slots[waveform][0].get_position()
         boxes = [m.get_window_extent() for m in maps]
         rows = {}
         for b in boxes:
@@ -161,7 +162,7 @@ def test_condition_maps_leave_no_empty_cell(n, n_groups, info):
         assert not len(gaps) or np.ptp(gaps) < 0.5
         clims |= {m.images[0].get_clim() for m in maps}
         below = maps[0].get_position().y1 < wave.y0
-        assert below == (n not in (1, 2, 4))
+        assert below == (n > 4)
         if below:
             heads = [measure_head_outline_bbox_px(m, d.fig.canvas.get_renderer()) for m in maps]
             edges = min(h[0] for h in heads), max(h[2] for h in heads)
@@ -229,6 +230,28 @@ def test_compose_shades_the_windows_of_the_maps_unless_told_otherwise(two, info)
     assert shaded == [1, 1, 0]
 
 
+def test_rows_end_at_one_edge_with_the_bars_outside(two, info):
+    """A waveform above maps or an image is as wide as they are; the bar stands to the right of both."""
+    wave, maps = bp.erp.waveform.panel(two, picks=info.ch_names[0]), bp.topo.topomap.panel(two, window=(0.1, 0.2))
+    power = bp.tfr.tfr.panel(np.outer(np.ones(8), T), times=T, freqs=np.arange(4, 12), unit="dB")
+    for below in (maps, power):
+        d = bp.compose([wave], [below])
+        d.fig.canvas.draw()
+        s, r = _slots(d), d.fig.canvas.get_renderer()
+        last = s["1.0"][-1]
+        edge = measure_head_outline_bbox_px(last, r)[2] if below is maps else last.get_window_extent().x1
+        assert abs(s["0.0"][0].get_window_extent().x1 - edge) < 0.02 * d.fig.dpi
+        assert _bars(d)[0].get_window_extent().x0 > edge
+
+
+def test_named_windows_of_all_rows_of_maps_are_shaded(two, info):
+    maps = [[bp.topo.topomap.panel(two, window=(a, a + 0.05, f"P{i}"))] for i, a in enumerate((0.1, 0.2, 0.3))]
+    d = bp.compose([bp.erp.waveform.panel(two, picks=info.ch_names[0])], *maps)
+    ax = _slots(d)["0.0"][0]
+    assert len(ax.patches) == 3 and {"P0", "P1", "P2"} <= {t.get_text() for t in ax.texts}
+    assert "P1  200–250 ms" in {t.get_text() for a in d.fig.axes for t in a.findobj(matplotlib.text.Text)}
+
+
 def test_compose_makes_heads_smaller_until_a_row_fits(two):
     maps = [bp.topo.topomap.panel(two, window=(a, a + 0.05)) for a in (0.1, 0.2, 0.3)]
     d = bp.compose(maps)
@@ -243,6 +266,16 @@ def test_the_bars_of_images_stand_level_with_the_images():
     d.fig.canvas.draw()
     middle = [np.mean(ax.get_position().intervaly) for ax in (*_slots(d)["0.0"], *_slots(d)["0.1"], *_bars(d))]
     assert len(middle) == 4 and np.ptp(middle) < 1e-3
+
+
+def test_keys_of_different_conditions_go_into_their_panels_and_follow_the_settings(two, info):
+    """Each key that one panel alone needs stands inside it, shaped by the same arguments as any other key."""
+    wave = partial(bp.erp.waveform.panel, picks=info.ch_names[0])
+    rows = [wave(two)], [wave({"C": two["A"], "D": two["B"]})]
+    d = bp.compose(*rows)
+    assert not d.fig.legends and all(s[0].get_legend() for s in _slots(d).values())
+    with bp.theme(parts={"legend": {"size": 9.5}}):
+        assert {t.get_size() for t in _slots(bp.compose(*rows))["0.0"][0].get_legend().get_texts()} == {9.5}
 
 
 def test_compose_names_a_wrong_panel(two):

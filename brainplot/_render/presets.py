@@ -19,11 +19,12 @@ from typing import Any
 
 import numpy as np
 
-from .._design import factors_of, shown
+from .._assemble import full_rows
+from .._design import shown
 from .._display import Display
 from .._slide_helpers import STATE_COLOURS, segment
 from .._style import resolve_style
-from .._compose import name_width_mm, round_symmetric_limit, scale_for
+from .._compose import round_symmetric_limit, scale_for
 from .._tokens import COMPOSE_CELL_MM, LAYOUT_TOKENS
 
 
@@ -35,10 +36,6 @@ def _grid_rows(grid: Any) -> list[list[str]]:
     if not isinstance(grid, (list, tuple)) or not all(isinstance(r, (list, tuple)) for r in grid):
         raise ValueError(f"grid= takes rows of names, such as [['A', 'B'], ['C', 'D']]; got {grid!r}.")
     return [list(r) for r in grid]
-
-
-def _needs_key(evoked: Any) -> bool:
-    return isinstance(evoked, Mapping) and len(evoked) > 1
 
 
 def _normalize_window(first: Any, component: str | None) -> tuple[float, float, str]:
@@ -88,19 +85,6 @@ def _normalize_erp_combo_data(
     return groups, conds, ev_map, info, ms
 
 
-def full_rows(n: int) -> int:
-    """Rows for ``n`` equal panels with no empty cell, never taller than wide: 4 is 2 by 2, 6 is 2 by 3, 5 one row."""
-    return max(r for r in range(1, math.isqrt(n) + 1) if n % r == 0)
-
-
-def map_rows(names: Sequence[str]) -> int:
-    """Rows for one map per condition: with crossed factors one row per level of the first, if that is not too tall."""
-    parts = factors_of(names)
-    n_first = len({p[0] for p in parts}) if parts else 0
-    crossed = n_first and len(parts) % n_first == 0 and n_first <= len(parts) // n_first
-    return n_first if crossed else full_rows(len(names))
-
-
 def plot_erp_combo(
     data: Any,
     *,
@@ -122,27 +106,14 @@ def plot_erp_combo(
     figsize: tuple[float, float] | None = None,
     style: Any = None,
 ) -> Display:
-    """Declarative ERP + topomap combo figure composed via ``compose_mosaic`` (v2 R1–R4)."""
+    """Waveforms and their scalp maps: ``bp.compose`` panels, or maps inside the waveforms (``inset``)."""
     if figsize is not None:
         raise ValueError(
             "figsize= has no effect on waveform_topomap: its panels set the size. Use max width in a mosaic."
         )
-    from matplotlib.colors import Normalize
-
     from .. import erp as _erp
     from .. import topo as _topo
-    from .._compose import ColorGuide
-    from .topomap import banded_cmap
-    from .._house import data_ylim, room_for_names
-    from .._parts import part_looks
-    from ..mosaic import (
-        compose_mosaic,
-        panel_spec,
-        place_inset_topomaps,
-        shared_rounded_vlim,
-        topo_grid_panel_spec,
-        topo_maps_panel_spec,
-    )
+    from .._assemble import compose
 
     if map_placement not in (None, "side", "below", "inset"):
         raise ValueError(f"map_placement must be 'side', 'below' or 'inset'; got {map_placement!r}.")
@@ -174,8 +145,8 @@ def plot_erp_combo(
     lo_ms = float(ms[0]) if xlim is None else (float(xlim[0]) * (1000.0 if abs(xlim[1]) <= 10.0 else 1.0))
     hi_ms = float(ms[-1]) if xlim is None else (float(xlim[1]) * (1000.0 if abs(xlim[1]) <= 10.0 else 1.0))
     t_mask = _sample_mask(ms, lo_ms, hi_ms)
-    w_masks = [_sample_mask(ms, lo, hi) for lo, hi, _ in wins]
-    for (lo, hi, _), w_mask in zip(wins, w_masks):
+    for lo, hi, _ in wins:
+        w_mask = _sample_mask(ms, lo, hi)
         if not w_mask.any():
             raise ValueError(f"Window [{lo}, {hi}] ms contains no samples.")
 
@@ -192,157 +163,54 @@ def plot_erp_combo(
         lines = [(g, g_lab[g]) for g in groups]
         get_ev = lambda p, l: ev_map[(l, p)]
 
-    stats: dict[tuple[str, str], tuple[np.ndarray, np.ndarray | None]] = {}
-    topo: dict[tuple[str, str], list[np.ndarray]] = {}  # one map per window
-    for p, _ in panels_meta:
-        for l, _ in lines:
-            ev = get_ev(p, l)
-            arr_uv = np.asarray(ev.data, dtype=float) * 1e6
-            stats[(p, l)] = (arr_uv[roi_idx][:, t_mask].mean(axis=0), None)
-            topo[(p, l)] = [arr_uv[:, w_mask].mean(axis=1) for w_mask in w_masks]
-
-    # Step 0: unified symmetric rounded vlim before drawing any panel
-    vlim_shared = shared_rounded_vlim([m for maps in topo.values() for m in maps], info)
-    win_arg = [(lo / 1000.0, hi / 1000.0, *([name] if name else [])) for lo, hi, name in wins]
-    times_s = ms[t_mask] / 1000.0
-
-    names_c = shown(n for _, n in lines)
-    heads = [f"{name}\n{lo:g}–{hi:g} ms".strip() for lo, hi, name in wins]
-    tok = COMPOSE_CELL_MM["erp_combo_side"]
-    if map_placement is None:  # a block as high as the waveform goes beside it, a wide one below
-        fits = (
-            tok["wave"][0] + len(wins) * (tok["topo_head"] + tok["topo_col_gap"]) < 135.0
-        )  # leaves room for the names
-        map_placement = "side" if len(lines) in ((1, 2, 4) if len(wins) == 1 else (2,)) and fits else "below"
     if map_placement != "inset":
         lost = [n for n, v in (("axes_style", axes_style), ("grid", grid)) if v is not None]
         if lost:
             raise ValueError(f"{', '.join(lost)} has no effect here; it belongs to map_placement='inset'.")
-        below = map_placement == "below"
-        wave_w, wave_h = tok["wave"]
-        d_topo, col_gap = float(tok["topo_head"]), float(tok["topo_col_gap"])
-        nrow_t = 2 if len(lines) == 2 and not below else map_rows([n for _, n in lines])  # two: high as the waveform
-        ncol_t = len(lines) // nrow_t
-        table = len(wins) > 1  # a row per condition and a column per window, in the order of the time axis
-        if table:
-            nrow_t, ncol_t = len(lines), len(wins)
-        above = [part for h in heads for part in h.split("\n")]
-        widest = name_width_mm(above, active.title_size) if table else name_width_mm(names_c)
-        col_gap = max(col_gap, widest + 1.0 - d_topo)  # names must not touch
-        if below:  # maps and waveform share both edges; the waveform widens before the heads shrink
-            wave_w = max(wave_w, ncol_t * d_topo + (ncol_t - 1) * col_gap)
-            col_gap = (wave_w - ncol_t * d_topo) / max(1, ncol_t - 1)
-        wave_sz = (wave_w, wave_h)
-        ylim_shared = data_ylim(stats, wave_sz[1] * 72.0 / 25.4, negative_up)
-        if not is_legacy:
-            curves, panel_pt = np.array([m for m, _ in stats.values()]), [v * 72.0 / 25.4 for v in wave_sz]
-            ylim_shared = room_for_names(
-                ylim_shared, times_s, curves.min(0), curves.max(0), win_arg, active.title_size, panel_pt, negative_up
-            )
-        n_panels = len(panels_meta)
-        win_hdr = heads[0].replace("\n", "  ")
-
-        # Legend row sits under the first waveform; each head group has its own colorbar.
-        if not below:
-            layout = [[f"wf_{r}", f"topo_{r}", f"cbar:{r}"] for r in range(n_panels)]
-            layout.insert(1, ["legend", ".", "."])
-        elif n_panels * (wave_w + 14.0) <= LAYOUT_TOKENS.max_fig_width_mm:  # 14 mm: tick and axis labels
-            layout = [
-                [*(f"wf_{r}" for r in range(n_panels)), "."],
-                [*["legend"] * n_panels, "."],
-                [*(f"topo_{r}" for r in range(n_panels)), "cbar:0"],
-            ]
+        sets = [{lab: get_ev(p, l) for l, lab in lines} for p, _ in panels_meta]
+        look = dict(colors=colors, linestyles=linestyles, polarity=use_polarity, xlim=(lo_ms / 1000.0, hi_ms / 1000.0))
+        waves = [
+            _erp.waveform.panel(s, title=label or None, picks=roi_names, **look)
+            for s, (_, label) in zip(sets, panels_meta)
+        ]
+        spans = [(lo / 1000.0, hi / 1000.0, *([name] if name else [])) for lo, hi, name in wins]
+        maps = [[_topo.topomap.panel(s, window=w, cmap=use_cmap) for w in spans] for s in sets]
+        fit = max(1, 6 // len(lines))  # windows whose maps stand in one row
+        if map_placement is None:
+            map_placement = "side" if len(wins) == 1 and len(lines) <= 4 else "below"
+        if map_placement == "side":
+            rows = [[wave, *m] for wave, m in zip(waves, maps)]
+        elif len(wins) == 1 and len(sets) <= fit:
+            rows = [waves, [m for (m,) in maps]]
         else:
-            layout = [row for r in range(n_panels) for row in ([f"wf_{r}", "."], [f"topo_{r}", f"cbar:{r}"])]
-            layout.insert(1, ["legend", "."])
+            beside = 1 if len(wins) % math.ceil(len(wins) / fit) else 0  # one beside the waveform if a row were short
+            left = range(beside, len(wins))
+            parts = np.array_split(left, math.ceil(len(left) / fit))
+            rows = [
+                row
+                for wave, m in zip(waves, maps)
+                for row in ([wave, *m[:beside]], *([m[i] for i in part] for part in parts))
+            ]
+        return compose(*rows, style=style)
 
-        panel_specs: dict[Any, Any] = {}
-        for r_i, (p, plabel) in enumerate(panels_meta):
-            series_dict = {lab: get_ev(p, l) for l, lab in lines}
+    from matplotlib.colors import Normalize
 
-            def _make_wf(sd=series_dict, lbl=plabel):
-                def _draw(ax):
-                    disp = _erp.plot(
-                        sd,
-                        picks=roi_names,
-                        windows=win_arg,
-                        colors=colors,
-                        linestyles=linestyles,
-                        polarity=use_polarity,
-                        group_label=lbl,
-                        ylim=ylim_shared,
-                        compose=True,
-                        ax=ax,
-                        style=style,
-                    )
-                    ax.set_xlim(lo_ms / 1000.0, hi_ms / 1000.0)
-                    return disp
+    from .._compose import ColorGuide
+    from .._house import data_ylim
+    from .._parts import part_looks
+    from ..mosaic import compose_mosaic, panel_spec, place_inset_topomaps, shared_rounded_vlim
+    from .topomap import banded_cmap
 
-                return _draw
+    stats: dict[tuple[str, str], tuple[np.ndarray, np.ndarray | None]] = {}
+    topo: dict[tuple[str, str], np.ndarray] = {}
+    for p, _ in panels_meta:
+        for l, _ in lines:
+            arr_uv = np.asarray(get_ev(p, l).data, dtype=float) * 1e6
+            stats[(p, l)] = (arr_uv[roi_idx][:, t_mask].mean(axis=0), None)
+            topo[(p, l)] = arr_uv[:, w_mask].mean(axis=1)
+    vlim_shared = shared_rounded_vlim(list(topo.values()), info)
+    times_s = ms[t_mask] / 1000.0
 
-            panel_specs[f"wf_{r_i}"] = panel_spec(_make_wf(), natural_size_mm=wave_sz)
-
-            if table:
-                panel_specs[f"topo_{r_i}"] = topo_grid_panel_spec(
-                    [
-                        partial(
-                            _topo.plot,
-                            m,
-                            info=info,
-                            unit="µV",
-                            vlim=vlim_shared,
-                            cmap=use_cmap,
-                            label=heads[j] if i == 0 else None,
-                            row_label=names_c[i] if j == 0 else None,
-                            **({"name_size": active.title_size, "name_weight": "bold"} if i == 0 or j == 0 else {}),
-                            **({"name_loc": "above"} if i == 0 else {}),
-                            style=style,
-                        )
-                        for i, (l, _) in enumerate(lines)
-                        for j, m in enumerate(topo[(p, l)])
-                    ],
-                    nrow=nrow_t,
-                    ncol=ncol_t,
-                    diameter_mm=d_topo,
-                    col_gap_mm=col_gap,
-                    row_gap_mm=float(tok["topo_row_gap"]),
-                    flush=below,
-                )
-                if below:  # the name of the first column starts left of the panel edge, where the letter is
-                    lines_up = max(h.count("\n") + 1 for h in heads)
-                    panel_specs[f"topo_{r_i}"].meta["letter_up"] = 1.25 * lines_up * active.title_size
-                continue
-            panel_specs[f"topo_{r_i}"] = topo_maps_panel_spec(
-                [topo[(p, l)][0] for l, _ in lines],
-                info,
-                labels=names_c,
-                vlim=vlim_shared,
-                cmap=use_cmap,
-                nrow=nrow_t,
-                diameter_mm=d_topo,
-                col_gap_mm=col_gap,
-                row_gap_mm=float(tok["topo_row_gap"]),
-                group_header=win_hdr,
-                flush=below,
-                middle=len(lines) == 1,
-                style=style,
-            )
-
-        two_rows = 2 * d_topo + float(tok["topo_row_gap"])
-        return compose_mosaic(
-            layout,
-            panel_specs,
-            # a bar never grows past the two rows it has beside a waveform
-            cbar_height_by_group={f"cbar:{r}": 0.85 * two_rows for r in range(n_panels)} if nrow_t > 2 else None,
-            legend_ncol=max(
-                ncol_t, min(len(lines), 2)
-            ),  # the key reads like the maps: same rows, same order, no short row
-            style=style,
-            kind="erp_combo",
-            legend_inside=True,
-        )
-
-    # ---------- map_placement == "inset" (3 cols × 2 rows, matching signed baseline) ----------
     tok = COMPOSE_CELL_MM["erp_combo_inset"]
     wave_sz = tuple(tok["wave"])
     # R2: Unified symmetric ylim across all panels, with bottom cleared for inset heads.
@@ -405,7 +273,7 @@ def plot_erp_combo(
                 ax_wf = lead_axes[f"wf_{key}"]
                 place_inset_topomaps(
                     ax_wf,
-                    [topo[(key, l)][0] for l, _ in lines],
+                    [topo[(key, l)] for l, _ in lines],
                     info,
                     labels=[lab for _, lab in lines],
                     unit="µV",
@@ -813,19 +681,12 @@ def plot_erp_tfr(
     """Stacked ERP waveform + TFR power spectrogram sharing the time axis."""
     from .. import erp as _erp
     from .. import tfr as _tfr
-    from ..mosaic import compose_mosaic, panel_spec
+    from .._assemble import compose
 
-    size = (LAYOUT_TOKENS.ts_panel_w_mm, 36.0)
-    disp = compose_mosaic(
-        [["erp", "."], ["tfr", "cbar"]] + [["legend", "."]] * _needs_key(evoked),
-        {
-            "erp": panel_spec(partial(_erp.plot, evoked, picks=picks, windows=windows, style=style), size),
-            "tfr": panel_spec(partial(_tfr.plot, tfr, picks=picks, reduce="mean", unit=unit, style=style), size),
-        },
+    disp = compose(
+        [_erp.waveform.panel(evoked, picks=picks, windows=windows)],
+        [_tfr.tfr.panel(tfr, picks=picks, reduce="mean", unit=unit)],
         style=style,
-        kind="erp_tfr",
-        legend_inside=True,
-        outer_labels="x",
     )
     stacked = [ax for ax in disp.fig.axes if not hasattr(ax, "_colorbar")]
     start, stop = zip(*(ax.get_xlim() for ax in stacked))
@@ -850,7 +711,7 @@ def plot_cluster_summary(
     """Cluster-permutation raster (left) + mean statistic topomap (right) via mosaic."""
     from .. import stats as _stats
     from .. import topo as _topo
-    from ..mosaic import compose_mosaic, panel_spec, topo_panel_spec
+    from .._assemble import compose, panel_maker
     from ._axes import house_font
 
     active = resolve_style(style)
@@ -894,31 +755,13 @@ def plot_cluster_summary(
         )
         return disp
 
-    size = (66.0, 44.0)
-    d_topo = size[1] * LAYOUT_TOKENS.cluster_topo_to_raster_ratio
-    return compose_mosaic(
-        [["raster", "topo", "cbar"]],
-        {
-            "raster": panel_spec(_raster, natural_size_mm=size),
-            "topo": topo_panel_spec(
-                partial(
-                    _topo.plot,
-                    topo_vec,
-                    info=info,
-                    unit="t",
-                    quantity="t",
-                    vlim=vlim,
-                    cmap=cmap or active.cmap,
-                    label=f"{w_lo * 1000:.0f}–{w_hi * 1000:.0f} ms".replace("-", "−"),
-                    diameter_mm=d_topo,
-                    style=style,
-                ),
-                diameter_mm=d_topo,
-                label_panel=True,
-            ),
-        },
+    span = f"{w_lo * 1000:.0f}–{w_hi * 1000:.0f} ms".replace("-", "−")
+    return compose(
+        [
+            panel_maker("raster", _raster)(size=(66.0, 44.0)),
+            _topo.topomap.panel(topo_vec, info=info, unit="t", vlim=vlim, cmap=cmap or active.cmap, title=span),
+        ],
         style=style,
-        kind="cluster_summary",
     )
 
 
@@ -934,18 +777,10 @@ def plot_source_wave(
     """Source-space envelope (left) + sensor-space ROI ERP waveform (right) via mosaic."""
     from .. import erp as _erp
     from .. import source as _source
-    from ..mosaic import compose_mosaic, panel_spec
+    from .._assemble import compose
 
-    size = (52.0, 38.0)
-    return compose_mosaic(
-        [["source", "wave"]] + [[".", "legend"]] * _needs_key(evoked),
-        {
-            "source": panel_spec(partial(_source.plot, stc, kind="envelope", style=style), size),
-            "wave": panel_spec(partial(_erp.plot, evoked, picks=picks, windows=windows, style=style), size),
-        },
-        style=style,
-        kind="source_wave",
-        legend_inside=True,
+    return compose(
+        [_source.envelope.panel(stc), _erp.waveform.panel(evoked, picks=picks, windows=windows)], style=style
     )
 
 

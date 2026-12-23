@@ -203,7 +203,8 @@ ABSENT = {
     "transitions": {"colorbar"},  # with more than eight states
     "waveform_tfr": {"band", "significance", "legend_loc"},
     "envelope_waveform": {"band_edge_width", "window", "window_name", "significance"},
-    "raster_topomap": {"sensor", "name_loc", "event_line"}
+    "raster_topomap": {"sensor", "event_line"}  # the window of its one map stands beside the letter
+    | {f"name{p}" for p in ("", "_size", "_color", "_weight", "_italic", "_loc")}
     | {f"significance_{p}" for p in ("edge_color", "edge_width", "size", "marker")},
     "templates_butterfly_ribbon": {"legend"},  # the named maps are the key
     "templates_gfp": {"legend", "divider", "event_line"},

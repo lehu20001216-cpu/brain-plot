@@ -90,7 +90,7 @@ def example_erp():
         both = {name: evoked(v, t) for name, v in zip(NAMES[comp], x.mean(0))}
         rows.append(
             [
-                bp.erp.waveform.panel(both, picks=SITE[comp], title=f"{comp}, {SITE[comp]}"),
+                bp.erp.waveform.panel(both, picks=SITE[comp], title=comp),
                 bp.topo.topomap.panel(both, window=window, difference=True, mask=cluster_sites(comp)),
             ]
         )

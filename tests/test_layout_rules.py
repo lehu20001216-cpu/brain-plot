@@ -89,9 +89,9 @@ def test_untidy_key_and_bars_are_found():
         assert says in faults
 
 
-@pytest.mark.parametrize("n,windows", [(1, 3), (2, 2), (2, 4), (2, 6), (3, 3), (5, 2)])
-def test_several_windows_make_a_table_of_maps(n, windows, tmp_path):
-    """A column per window and a row per condition, all on one scale; neighbouring window names do not touch."""
+@pytest.mark.parametrize("n,windows", [(1, 3), (2, 2), (2, 4), (2, 5), (2, 6), (3, 3), (5, 2)])
+def test_several_windows_fill_their_rows(n, windows, tmp_path):
+    """Maps of one window stay together, all on one scale and in full rows; every window is named above its maps."""
     data = evokeds(n, 3)
     spans = [(0.1 * i, 0.1 * i + 0.04, f"P{i}00") for i in range(windows)]
     d = bp.erp.waveform_topomap(data, picks=NAMES[:3], windows=spans)
@@ -99,10 +99,13 @@ def test_several_windows_make_a_table_of_maps(n, windows, tmp_path):
     maps = [ax for ax in d.fig.axes if getattr(ax, "_brainplot_is_topomap", False)]
     assert len(maps) == n * windows
     assert len({m.images[0].get_clim() for m in maps}) == 1
-    assert [m.texts[0].get_text().split("\n")[0] for m in maps[:windows]] == [s[2] for s in spans]
+    slots = [v for v in d.fig._brainplot_compose_slots.values() if getattr(v[0], "_brainplot_is_topomap", False)]
+    assert [len(v) for v in slots] == [n] * windows
+    titles = {t.get_text() for ax in d.fig.axes for t in ax.findobj(matplotlib.text.Text)}
+    assert {f"{name}  {1000 * lo:g}–{1000 * hi:g} ms" for lo, hi, name in spans} <= titles
     one = bp.erp.waveform_topomap(data, picks=NAMES[:3], window=spans[1][:2])
     alone = [ax for ax in one.fig.axes if getattr(ax, "_brainplot_is_topomap", False)][-1]
-    last_condition_second_window = maps[1 - windows]
+    last_condition_second_window = slots[1][-1]
     np.testing.assert_allclose(last_condition_second_window.images[0].get_array(), alone.images[0].get_array())
     d.save(tmp_path / "a.png", dpi=80)
 

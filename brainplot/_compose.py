@@ -775,6 +775,7 @@ def _measure_spec(key: Any, spec: PanelSpec, *, style: Any, dpi: int = 300) -> M
             extra={
                 "inset_mm": inset,
                 "ax_side_mm": ax_side,
+                "ncol": ncol,
                 "step_x": step_x,
                 "step_y": step_y,
                 "head_diameter_mm": d,
@@ -890,15 +891,21 @@ def _justify_rows(
     measured: dict[Any, MeasuredSlot],
     guides: Mapping[Any, tuple[float, ...]],
     flexible: Collection[Any],
+    beside_bar: Mapping[Any, Any],
     margin: float,
     gap: float,
     max_w: float,
 ) -> tuple[float, dict[Any, float]]:
     """Give all rows the same left and right edge by widening the ``flexible`` panels; places go into ``measured``.
 
-    Returns the width of the figure and the left edge of each colour bar. Rows with equally many cells line up too.
+    A row of nothing but scalp maps gets larger gaps between its heads instead.
+
+    Returns the width of the figure and the left edge of each colour bar. Rows with equally many cells line up too;
+    a panel in ``beside_bar`` leaves as much room as that bar takes in another row.
     """
     rows = [[k for k in row if k in measured or k in guides and str(k).startswith("cbar")] for row in grid]
+    rows = [[c for k in row for c in ([k, (beside_bar[k],)] if beside_bar.get(k) in guides else [k])] for row in rows]
+    guides = {**guides, **{(bar,): guides[bar] for bar in beside_bar.values() if bar in guides}}
     rows = [r for r in rows if r]
 
     def sides(k: Any) -> tuple[float, float, float]:
@@ -927,6 +934,14 @@ def _justify_rows(
     for r, row in enumerate(rows):
         spare, flex = width - natural[r], [k for k in row if k in flexible]
         room = sum(sides(k)[1] for k in flex)
+        between = (
+            {} if flex else {k: n for k in row if k in measured and (n := measured[k].extra.get("ncol", 1) - 1) > 0}
+        )
+        for k, n in between.items():
+            m = measured[k]
+            step, d = m.extra["step_x"], m.extra["head_diameter_mm"]
+            wider = max(0.0, min(spare / sum(between.values()), (1 + _MAX_SPREAD) * d - step))
+            measured[k] = replace(m, data_w_mm=m.data_w_mm + n * wider, extra={**m.extra, "step_x": step + wider})
         x = margin
         for i, k in enumerate(row):
             x += before(row, i) + left[r, i]
@@ -989,6 +1004,7 @@ def compose_mosaic(
     outer_labels: str = "",
     legend_inside: bool = False,
     justify: Collection[Any] | None = None,
+    beside_bar: Mapping[Any, Any] | None = None,
 ) -> Display:
     """Measure, place, draw guides, and apply house rules for a multi-panel mosaic figure.
 
@@ -1002,7 +1018,7 @@ def compose_mosaic(
       reserved slots after panels are placed.
     - ``outer_labels`` (``"x"``, ``"y"`` or ``"xy"``) names the axes the panels share: only the lowest panel of a
       column and the leftmost of a row then keep those labels.
-    - ``legend_inside``: if one panel alone needs the key, it goes into a free corner of that panel and its slot is
+    - ``legend_inside``: a key that one panel alone needs goes into a free corner of that panel and its slot is
       dropped; with no corner free it stays in its slot.
     - ``justify`` names the panels that may become wider or narrower so that all rows end at the same edges; rows then
       no longer share columns, and a bar ``cbar:<panel>`` belongs to the panel of that name (used by ``bp.compose``).
@@ -1070,6 +1086,9 @@ def compose_mosaic(
                 col_guides.append(g)
                 seen_col.add(g.dedup_key)
 
+    if justify is not None:  # one curve needs no key
+        leg_guides = [g for g in leg_guides if len(g.entries) > 1]
+
     # Match color guides to cbar slots.
     bar_look = shared_colorbar() if cbar_slots else {}
     cbar_assign = _assign_colorbars(cbar_slots, col_guides, measured, spans) if bar_look is not None else {}
@@ -1082,26 +1101,34 @@ def compose_mosaic(
     key_ncol: dict[Any, int] = {}
     key_look = shared_legend(active) if legend_slots and leg_guides else None
     key_loc = key_look.pop("loc") if key_look else None
-    holders = [k for k, m in measured.items() if any(isinstance(g, LegendGuide) for g in m.guides)]
-    alone = legend_inside and len(leg_guides) == len(holders) == 1 and "ax" in measured[holders[0]].extra
+    alone = {}  # panels that hold the only curves of a key
+    for guide in leg_guides if legend_inside else ():
+        holders = [k for k, m in measured.items() if guide.entries in [getattr(g, "entries", None) for g in m.guides]]
+        if len(holders) == 1 and "ax" in measured[holders[0]].extra:
+            alone[holders[0]] = guide
     corners = [key_loc] if key_loc else KEY_CORNERS
     if key_loc not in ((None, "above", *KEY_CORNERS) if alone else (None,)):
         raise ValueError(
             f"the key of this figure has its own place; legend_loc={key_loc!r} has no effect here."
-            + f" It can be one of {('above', *KEY_CORNERS)}." * alone
+            + f" It can be one of {('above', *KEY_CORNERS)}." * bool(alone)
         )
-    inside = None  # draws the key in its panel
 
-    def draw_inside(ax):
+    def draw_inside(ax, guide):
         look = {"prop": house_font(key_look["size"], legacy=is_legacy), "labelcolor": key_look["color"]}
-        guide = leg_guides[0]
         return key_inside(
             ax, _key_handles(guide), [e[0] for e in guide.entries], ncol=key_look["ncol"], corners=corners, **look
         )
 
-    if key_look and alone and key_loc != "above" and not is_legacy and draw_inside(measured[holders[0]].extra["ax"]):
-        inside, legend_slots = draw_inside, []
-        grid = [["." if _is_legend_slot(k) else k for k in row] for row in grid if not _only_legend(row)]
+    wanted = key_look and key_loc != "above" and not is_legacy
+    inside = {k: g for k, g in alone.items() if wanted and draw_inside(measured[k].extra["ax"], g)}
+    if inside:
+        leg_guides = [g for g in leg_guides if g not in inside.values()]
+        dropped, legend_slots = legend_slots[len(leg_guides) :], legend_slots[: len(leg_guides)]
+        grid = [
+            ["." if k in dropped else k for k in row]
+            for row in grid
+            if not (_only_legend(row) and all(k in (*dropped, ".", None) for k in row))
+        ]
         spans, nrows = _extract_spans(grid), len(grid)
     if key_look is not None:
         legend_ncol = key_look["ncol"] or legend_ncol
@@ -1122,7 +1149,7 @@ def compose_mosaic(
             )
             for r in range(nrows)
         )
-        for ncol in [legend_ncol] if legend_ncol else [c for c in key_columns(range(len(lg.entries))) if c <= 6]:
+        for ncol in [legend_ncol] if legend_ncol else [c for c in key_columns(range(len(lg.entries))) if c <= 8]:
             lw_mm, lh_mm = _measure_legend_guide_mm(lg, style=style, ncol=ncol, size=key_look["size"], dpi=dpi)
             key_ncol[lk] = int(ncol)
             if lw_mm <= room:  # no wider than its panels
@@ -1257,7 +1284,7 @@ def compose_mosaic(
 
     bar_x: dict[Any, float] = {}
     if justify is not None:
-        total_w, bar_x = _justify_rows(grid, measured, measured_guides, justify, margin, gap, max_w)
+        total_w, bar_x = _justify_rows(grid, measured, measured_guides, justify, beside_bar or {}, margin, gap, max_w)
 
     # Scaling guard per compose-layout-spec §3.4.
     scale = 1.0
@@ -1458,7 +1485,9 @@ def compose_mosaic(
                                 break
 
     # Step 3: Draw deduplicated guides into their reserved slots.
-    if inside and inside(lead_axes[holders[0]]) is None:  # what the trial drawing did not show is in the way
+    if any(
+        draw_inside(lead_axes[k], g) is None for k, g in inside.items()
+    ):  # the trial did not show what is in the way
         return compose_mosaic(**{**asked, "legend_inside": False})
     for lk, lg in leg_assign.items():
         r_sl, c_sl = spans[lk]

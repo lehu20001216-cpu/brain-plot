@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
+from itertools import takewhile
 from typing import Any
 
 import numpy as np
 
+from ._design import factors_of, shown
 from ._tokens import LAYOUT_TOKENS
 
 # mm; data boxes have one height, and "square" figures are as wide as high
@@ -16,7 +19,6 @@ _HEIGHT = 34.0
 _WIDTH = {"waveform": 62.0, "tfr": 46.0, "points": 40.0, "generalization": _HEIGHT, "confusion": _HEIGHT}
 _SQUARE = {"generalization", "confusion", "transitions", "connectivity"}
 _HEAD, _SMALLEST_HEAD = 26.0, 14.0
-_BAR = 12.0  # a colour bar with its numbers and the gap before it
 
 
 @dataclass(frozen=True)
@@ -66,31 +68,27 @@ def _maps(p: Panel) -> tuple[list[np.ndarray], Any, list[str]]:
         if len(maps) != 2:
             raise ValueError(f"difference=True needs two conditions; got {len(maps)}.")
         maps, names = [*maps, maps[0] - maps[1]], [*names, f"{names[0]} − {names[1]}"]
-    return maps, info, names
+    return maps, info, shown(names)
+
+
+def full_rows(n: int) -> int:
+    """Rows for ``n`` equal panels with no empty cell, never taller than wide: 4 is 2 by 2, 6 is 2 by 3, 5 one row."""
+    return max(r for r in range(1, math.isqrt(n) + 1) if n % r == 0)
+
+
+def map_rows(names: Sequence[str]) -> int:
+    """Rows for one map per condition: with crossed factors one row per level of the first, if that is not too tall."""
+    parts = factors_of(names)
+    n_first = len({p[0] for p in parts}) if parts else 0
+    crossed = n_first and len(parts) % n_first == 0 and n_first <= len(parts) // n_first
+    return n_first if crossed else full_rows(len(names))
 
 
 def _title(p: Panel) -> str | None:
-    if p.title is not None:
+    if p.title is not None or "window" not in p.extra:
         return p.title
-    if p.figure == "topomap":
-        return "{:g}–{:g} ms".format(*(1000 * s for s in p.extra["window"])) if "window" in p.extra else None
-    picks = p.options.get("picks")
-    return None if picks is None else picks if isinstance(picks, str) else ", ".join(map(str, picks))
-
-
-def _with_key_inside(draw: Any, grow: float):
-    """``draw`` with its own key in a free corner, for a panel whose conditions no other panel shows."""
-
-    def f(ax):
-        from ._render._axes import house_font, key_inside
-        from ._style import resolve_style
-
-        out = draw(ax)
-        handles, names = ax.get_legend_handles_labels()
-        key_inside(ax, handles, names, grow=grow, prop=house_font(resolve_style(None).legend_size))
-        return out
-
-    return f
+    start, stop, *name = p.extra["window"]
+    return "  ".join([*name, f"{1000 * start:g}–{1000 * stop:g} ms"])
 
 
 def _without_name(draw: Any, axis: str):
@@ -120,6 +118,7 @@ def compose(*rows: Sequence[Panel], style: Any = None, max_width_mm: float = 180
     """
     from ._compose import (
         ColorGuide,
+        _measure_color_guide_mm,
         _measure_spec,
         compose_mosaic,
         extract_legend_guide,
@@ -149,18 +148,29 @@ def compose(*rows: Sequence[Panel], style: Any = None, max_width_mm: float = 180
         vlim = shared_rounded_vlim([m for k in same for m in maps[k][0]], maps[same[0]][1])
         found |= {k: {"vlim": vlim} for k in same}
     for r, keys in enumerate(grid):
-        under = grid[r + 1] if r + 1 < len(grid) and not any(k in maps for k in keys) else []
-        beside = under if under and all(k in maps for k in under) else keys
-        windows = list(dict.fromkeys(panels[k].extra["window"] for k in beside if "window" in panels[k].extra))
+        rows_of_maps = takewhile(lambda row: all(k in maps for k in row), grid[r + 1 :])
+        near = [*keys, *(k for row in rows_of_maps for k in row)]
+        windows = list(dict.fromkeys(panels[k].extra["window"] for k in near if "window" in panels[k].extra))
         for k in keys:
             if panels[k].figure == "waveform":
-                found[k] = {"roi_label": False} | ({"windows": windows} if windows else {})
+                found[k] = {"windows": windows} if windows else {}
+
+    def rows_of(k: str) -> int:
+        """One row up to six maps, then as many full ones as the conditions call for."""
+        names = maps[k][2]
+        return panels[k].options.get("nrow", 1 if len(names) <= 6 else map_rows(names))
 
     def spec_of(k: str, head: float = _HEAD):
         p = panels[k]
         if k in maps:
             ms, info, names = maps[k]
-            look = {"col_gap_mm": 5.0, "flush": True, "middle": True, "name_size": resolve_style(style).tick_size}
+            look = {
+                "nrow": rows_of(k),
+                "col_gap_mm": 5.0,
+                "flush": True,
+                "middle": True,
+                "name_size": resolve_style(style).tick_size,
+            }
             look |= {"diameter_mm": head, **found[k], **p.options}
             look["masks"] = [None] * (len(ms) - 1) + [look.pop("mask", None)]
             look.pop("info", None)
@@ -196,22 +206,25 @@ def compose(*rows: Sequence[Panel], style: Any = None, max_width_mm: float = 180
             found[k]["vlim"] = (min(n.vmin for n in norms), max(n.vmax for n in norms))
 
     # Heads as large as the fullest row allows with its other panels at three quarters of their width
-    head = _HEAD
-    for keys in grid:
-        if heads := sum(len(maps[k][0]) for k in keys if k in maps):
-            widths = (
-                m.left_mm + m.right_mm + m.data_w_mm * (0.75 if k in flexible else 1.0)
-                for k, m in ((k, measured[k]) for k in keys)
-            )
-            full = sum(widths) + 2 * LAYOUT_TOKENS.outer_margin_mm + LAYOUT_TOKENS.combo_gap_mm * (len(keys) - 1) + _BAR
-            head = min(head, max(_SMALLEST_HEAD, _HEAD - (full - max_width_mm) / heads))
+    bars_mm = [_measure_color_guide_mm(g, bar_height_mm=0.6 * _HEAD, style=style) for g in colours.values()]
+    bar = max((LAYOUT_TOKENS.cbar_gap_mm + w + right for w, right, *_ in bars_mm), default=0.0)
+    first, last = (
+        max(getattr(measured[keys[i]], side) for keys in grid) for i, side in ((0, "left_mm"), (-1, "right_mm"))
+    )
+    columns = {k: -(-len(maps[k][0]) // rows_of(k)) for k in maps}
+    heads = [sum(columns.get(k, 0) for k in keys) for keys in grid]
+
+    room = [0.0]
+    for keys, n in zip(grid, heads):
+        row = [measured[k] for k in keys]
+        beside = sum(a.right_mm + LAYOUT_TOKENS.combo_gap_mm + b.left_mm for a, b in zip(row, row[1:]))
+        boxes = sum(measured[k].data_w_mm * (0.75 if k in flexible else 1.0) for k in keys)
+        if n:
+            full = 2 * LAYOUT_TOKENS.outer_margin_mm + first + boxes + beside + last + bar
+            room.append((max_width_mm - full) / n)
+    head = min(_HEAD, max(_SMALLEST_HEAD, _HEAD + min(room)))
 
     specs = {k: spec_of(k, head) for k in panels}
-    for members in groups.values():
-        if len(members) == 1:
-            (k,) = members
-            grow = 0.0 if "ylim" in panels[k].options else 0.3
-            specs[k] = replace(specs[k], draw=_with_key_inside(specs[k].draw, grow))
 
     def scale_y(k: str) -> Any:
         return panels[k].figure, axes[k].get_ylabel(), found[k].get("ylim", axes[k].get_ylim())
@@ -227,21 +240,28 @@ def compose(*rows: Sequence[Panel], style: Any = None, max_width_mm: float = 180
 
     # Neighbours on one colour scale have one bar, after the last of them
     def scale(k: str | None) -> Any:
-        return (colours[k].unit, panels[k].options.get("vlim", found[k].get("vlim", k))) if k in colours else None
+        if k not in colours:
+            return None
+        norm = colours[k].norm
+        return colours[k].unit, panels[k].options.get("vlim", found[k].get("vlim", (norm.vmin, norm.vmax)))
 
     bars = [
         k for keys in grid for k, after in zip(keys, [*keys[1:], None]) if k in colours and scale(k) != scale(after)
     ]
+    ends = [keys[-1] for keys in grid]
+    outer = next((f"cbar:{k}" for k in ends if k in bars), None)  # the bars at the right end stand outside all rows
     layout = [[c for k in keys for c in ([k, f"cbar:{k}"] if k in bars else [k])] for keys in grid]
-    layout += [[f"legend:{i}"] for i in range(sum(len(m) > 1 for m in groups.values()))]
-    columns = max(map(len, layout))
+    layout += [[f"legend:{i}"] for i in range(len(groups))]
+    cells = max(map(len, layout))
     out = compose_mosaic(
-        [r * columns if r[0].startswith("legend") else r + ["."] * (columns - len(r)) for r in layout],
+        [r * cells if r[0].startswith("legend") else r + ["."] * (cells - len(r)) for r in layout],
         specs,
         style=resolve_style(style),
         max_width_mm=max_width_mm,
-        cbar_height_by_group={f"cbar:{k}": 0.6 * head if k in maps else 0.7 * _HEIGHT for k in bars},
+        cbar_height_by_group={f"cbar:{k}": 0.6 * head * rows_of(k) if k in maps else 0.7 * _HEIGHT for k in bars},
         justify=flexible,
+        legend_inside=True,
+        beside_bar={k: outer for k in ends if outer and k not in bars},
     )
     placed = out.fig._brainplot_compose_slots
     _level_names(out.fig, [placed[keys[0]][0] for keys in grid if keys[0] in axes], "y")

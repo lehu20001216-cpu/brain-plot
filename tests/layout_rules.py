@@ -35,14 +35,14 @@ def layout_faults(fig, *, empty_corner=0.15):
     renderer, mm = fig.canvas.get_renderer(), MM / fig.dpi
     faults = []
 
-    # Full rows: maps and keys never end in a short row.
+    # Full rows: rows of maps end at one edge, and keys never end in a short row.
     axes = [ax for ax in fig.axes if ax.get_visible()]
     heads = {ax: np.array(b) * mm for ax in axes if (b := measure_head_outline_bbox_px(ax, renderer)) is not None}
     boxes = np.array(list(heads.values())).reshape(-1, 4)
     if len(boxes):
         middle = (boxes[:, 1] + boxes[:, 3]) / 2
         rows = [boxes[(middle >= r[0]) & (middle <= r[-1])] for r in _groups(middle, 1.0)]
-        if len({len(r) for r in rows}) > 1:
+        if len({len(r) for r in rows}) > 1 and np.ptp([r[:, 2].max() for r in rows]) > 1.0:
             faults.append(f"rows of maps hold {[len(r) for r in rows]} heads")
         if np.ptp([len(_groups(r[:, 0], 0.3)) for r in rows]) == 0 and len(_groups(boxes[:, 0], 0.3)) != len(rows[0]):
             faults.append("maps of different rows are not in one column")

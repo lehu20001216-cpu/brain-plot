@@ -244,7 +244,6 @@ class LayoutTokens:
     topo_to_wave_ratio: float = 0.40
 
     # Composite constraints
-    cluster_topo_to_raster_ratio: float = 0.60
     combo_gap_v_mm: float = 4.0
     combo_gap_h_mm: float = 5.0
     combo_gap_mm: float = 4.0
@@ -276,12 +275,6 @@ LAYOUT_TOKENS = LayoutTokens()
 
 # Per-preset natural data-box sizes (mm) measured directly from signed HEAD d1882be (compose-layout-spec v2 R1).
 COMPOSE_CELL_MM: dict[str, dict[str, Any]] = {
-    "erp_combo_side": {
-        "wave": (61.5, 37.0),
-        "topo_head": 14.4,
-        "topo_col_gap": 3.0,
-        "topo_row_gap": 5.0,
-    },
     "erp_combo_inset": {
         "wave": (38.3, 38.3),
         "inset_head": 8.3,
