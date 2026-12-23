@@ -30,6 +30,10 @@ Example data
    n170_average
    n170_speeds
    n170_trials
+   n170_microstates
+   n170_ica
+   n170_decoding
+   n170_source
 
 ERP
 ---
@@ -160,6 +164,8 @@ Behaviour
 
 Eye movements
 -------------
+
+ERP CORE has no eye-tracking recordings, so these pages show parameter references without example figures.
 
 .. currentmodule:: brainplot.eye
 

@@ -1,32 +1,30 @@
 """
 TANOVA
 ======
-"""
 
-import numpy as np
-from demo import average, cars, faces, times
+Paired within-subject single-sample sign-flip permutation test of global map dissimilarity across 39 participants (2000 permutations; uncorrected p < 0.05). Plots start at 0 ms because baseline amplitude is small and dissimilarity is unstable before stimulus onset.
+"""
 
 import brainplot as bp
 
-
-def dissimilarity(a, b):
-    a, b = (x.data - x.data.mean(axis=0) for x in (a, b))
-    return np.sqrt(((a / a.std(axis=0) - b / b.std(axis=0)) ** 2).mean(axis=0))
-
-
+ms = bp.datasets.n170_microstates()
+tn = ms["tanova"]
+times = tn["times"]
 late = times > 0
+
 bp.microstate.tanova(
-    {"Face − Car": dissimilarity(faces, cars)[late]}, times=times[late]
+    {"Face − Car": tn["face_car"][late]},
+    times=times[late],
 )
 
 # %%
-# Significant times
-# -------------------
+# Significant times (p < 0.05, uncorrected)
+# -------------------------------------------
 
 bp.microstate.tanova(
-    {"Face − Car": dissimilarity(faces, cars)[late]},
+    {"Face − Car": tn["face_car"][late]},
     times=times[late],
-    mask=(times[late] > 0.1) & (times[late] < 0.2),
+    mask=tn["face_car_p"][late] < 0.05,
 )
 
 # %%
@@ -35,10 +33,8 @@ bp.microstate.tanova(
 
 bp.microstate.tanova(
     {
-        "Intact": dissimilarity(faces, cars)[late],
-        "Scrambled": dissimilarity(
-            average["Scrambled face"], average["Scrambled car"]
-        )[late],
+        "Intact": tn["face_car"][late],
+        "Scrambled": tn["scrambled"][late],
     },
     times=times[late],
 )

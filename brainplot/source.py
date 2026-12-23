@@ -125,16 +125,17 @@ def plot(
             from ._render.modalities import plot_neuro_map
             from ._guides import mappable_guides
 
+            label = str(kwargs.pop("colorbar_label", None) or "Intensity")
             external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
             ax_out = plot_neuro_map(data, **kwargs)
             if ax_out.images:
                 if external_cax is not None:
                     cb = root_figure(ax_out).colorbar(ax_out.images[0], cax=external_cax)
-                    style_colorbar(cb, vlim=ax_out.images[0].get_clim(), label="Intensity")
+                    style_colorbar(cb, vlim=ax_out.images[0].get_clim(), label=label)
                 elif own_fig:
                     cb = ax_out.figure.colorbar(ax_out.images[0], ax=ax_out, fraction=0.055, pad=0.04)
-                    style_colorbar(cb, vlim=ax_out.images[0].get_clim(), label="Intensity")
-            guides = mappable_guides(ax_out.images, "Intensity")
+                    style_colorbar(cb, vlim=ax_out.images[0].get_clim(), label=label)
+            guides = mappable_guides(ax_out.images, label)
             disp = Display(root_figure(ax_out), ax_out, kind="neuro_map", guides=guides)
             return apply_post_plot_options(disp, post_opts, active=active)
 

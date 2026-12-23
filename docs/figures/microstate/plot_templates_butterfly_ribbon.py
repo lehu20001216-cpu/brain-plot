@@ -3,9 +3,12 @@ Templates, butterfly and sequence
 =================================
 """
 
-from demo import cluster, faces, speeds, templates, trials, two
-
 import brainplot as bp
+
+ms = bp.datasets.n170_microstates()
+templates = ms["face"][4]
+evokeds = bp.datasets.n170_average()
+two = {"Face": evokeds["Face"], "Car": evokeds["Car"]}
 
 bp.microstate.templates_butterfly_ribbon(two, templates, windows=(0.0, 0.6))
 
@@ -13,10 +16,12 @@ bp.microstate.templates_butterfly_ribbon(two, templates, windows=(0.0, 0.6))
 # One person, averages of more and more trials, each with its own templates
 # ----------------------------------------------------------------------------
 
+trials, _ = bp.datasets.n170_trials()
 averages = {f"{n} trials": trials[:n].average() for n in (10, 30, 73)}
+trial_templates = {f"{n} trials": ms["trials"][n] for n in (10, 30, 73)}
 bp.microstate.templates_butterfly_ribbon(
     averages,
-    {name: cluster(ev, 4) for name, ev in averages.items()},
+    trial_templates,
     reference=templates,
     windows=(0.0, 0.6),
 )
@@ -27,7 +32,7 @@ bp.microstate.templates_butterfly_ribbon(
 
 bp.microstate.templates_butterfly_ribbon(
     averages,
-    {name: cluster(ev, 4) for name, ev in averages.items()},
+    trial_templates,
     reference=templates,
     windows=(0.0, 0.6),
     layout="stacked",
@@ -38,11 +43,13 @@ bp.microstate.templates_butterfly_ribbon(
 # ---------------
 
 bp.microstate.templates_butterfly_ribbon(
-    {"Face": faces}, templates, windows=(0.0, 0.6)
+    {"Face": evokeds["Face"]}, templates, windows=(0.0, 0.6)
 )
 
 # %%
 # Six steps of response time
 # ----------------------------
 
-bp.microstate.templates_butterfly_ribbon(speeds, templates, windows=(0.0, 0.6))
+bp.microstate.templates_butterfly_ribbon(
+    bp.datasets.n170_speeds(), templates, windows=(0.0, 0.6)
+)

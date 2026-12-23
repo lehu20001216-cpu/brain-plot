@@ -15,8 +15,9 @@ bp.erp.waveform(two, picks=roi)
 
 # %%
 # Times are in seconds. A window is ``(start, end)`` or ``(start, end, name)``.
+# The N170 window (110–150 ms) follows Kappenman et al. (2021), Table 2.
 
-bp.erp.waveform(two, picks=roi, windows=[(0.13, 0.20, "N170")])
+bp.erp.waveform(two, picks=roi, windows=[(0.11, 0.15, "N170")])
 
 # %%
 # ``.save("n170.png", dpi=600)`` after any figure writes it at its printed size, as PNG, PDF or SVG.
@@ -24,7 +25,7 @@ bp.erp.waveform(two, picks=roi, windows=[(0.13, 0.20, "N170")])
 # Scalp maps
 # ----------
 
-bp.topo.topomap(two, windows=(0.13, 0.20))
+bp.topo.topomap(two, windows=(0.11, 0.15))
 
 # %%
 
@@ -40,7 +41,7 @@ bp.compose(
     [
         bp.erp.waveform.panel(two, picks=roi),
         bp.topo.topomap.panel(
-            two, windows=(0.13, 0.20, "N170"), difference=True
+            two, windows=(0.11, 0.15, "N170"), difference=True
         ),
     ]
 )
@@ -48,7 +49,7 @@ bp.compose(
 # %%
 # ``inset=`` puts the maps inside the frame of the waveform.
 
-bp.compose([bp.erp.waveform.panel(two, picks=roi, inset=(0.13, 0.20, "N170"))])
+bp.compose([bp.erp.waveform.panel(two, picks=roi, inset=(0.11, 0.15, "N170"))])
 
 # %%
 # Groups of people
@@ -137,7 +138,7 @@ bp.set_style(theme="lagoon")
 bp.compose(
     [
         bp.erp.waveform.panel(two, picks=roi),
-        bp.topo.topomap.panel(two, windows=(0.13, 0.20)),
+        bp.topo.topomap.panel(two, windows=(0.11, 0.15)),
     ]
 )
 

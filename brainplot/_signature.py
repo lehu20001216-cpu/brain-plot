@@ -79,7 +79,7 @@ _FIGURES |= {
     "network": ("group_panels", ("plot_network",), ("quantity",)),
     **dict.fromkeys(("connectivity", "connectogram"), _CONN),
     **dict.fromkeys(("envelope", "traces"), ("modalities", ("plot_source",), ())),
-    "slice": ("modalities", ("plot_neuro_map",), ()),
+    "slice": ("modalities", ("plot_neuro_map",), ("colorbar_label",)),
 }
 _FIGURES |= {
     "butterfly_topomap": ("joint", ("plot_erp_joint",), ()),

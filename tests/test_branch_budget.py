@@ -16,7 +16,7 @@ TODAY = {
     "_readers/fieldtrip.py::read_fieldtrip": 97,
     "_render/modalities.py::plot_behavior": 93,
     "ingest.py::plot_loaded": 91,
-    "stats.py::plot": 90,
+    "stats.py::plot": 89,
     "_inspect.py::_inspect_directory": 88,
     "erp.py::plot": 86,
     "mosaic.py::Mosaic.apply_rules": 87,

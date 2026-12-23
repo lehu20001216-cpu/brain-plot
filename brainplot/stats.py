@@ -49,6 +49,18 @@ _STATS_KINDS = (
 )
 
 
+def _unpack_paired_input(data: Any) -> tuple[str, Any, str, Any] | None:
+    """Return ``(name_a, raw_a, name_b, raw_b)`` for a 2-key mapping or 2-tuple."""
+    from collections.abc import Mapping
+
+    if isinstance(data, Mapping) and len(data) == 2:
+        (na, a), (nb, b) = list(data.items())
+        return str(na), a, str(nb), b
+    if isinstance(data, tuple) and len(data) == 2:
+        return "Condition A", data[0], "Condition B", data[1]
+    return None
+
+
 def plot(
     data: Any,
     *,
@@ -125,9 +137,11 @@ def plot(
             stat_res = None
             cond_traces: dict[str, np.ndarray] | None = None
             extracted_info: Any = None
-            if isinstance(data, tuple) and len(data) == 2:
-                a_arr, t_a, ch_a, info_a = _as_3d_subject_tensor(data[0])
-                b_arr, _, _, info_b = _as_3d_subject_tensor(data[1])
+            paired = _unpack_paired_input(data)
+            if paired is not None:
+                name_a, raw_a, name_b, raw_b = paired
+                a_arr, t_a, ch_a, info_a = _as_3d_subject_tensor(raw_a)
+                b_arr, _, _, info_b = _as_3d_subject_tensor(raw_b)
                 extracted_info = info_a if info_a is not None else info_b
                 if a_arr.ndim == 3 and b_arr.ndim == 3:
                     stat_res = compute_paired_or_onesample_stats(a_arr, b_arr, method=stat_method, alpha=alpha)
@@ -137,10 +151,7 @@ def plot(
                         kwargs["times"] = t_a
                     if ch_a is not None and "ch_names" not in kwargs:
                         kwargs["ch_names"] = ch_a
-                    cond_traces = {
-                        "Condition A": np.mean(a_arr, axis=0),
-                        "Condition B": np.mean(b_arr, axis=0),
-                    }
+                    cond_traces = {name_a: np.mean(a_arr, axis=0), name_b: np.mean(b_arr, axis=0)}
             else:
                 arr_3d, t_a, ch_a, info_a = _as_3d_subject_tensor(data)
                 extracted_info = info_a

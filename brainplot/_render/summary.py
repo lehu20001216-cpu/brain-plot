@@ -287,8 +287,25 @@ def plot_heatmap(
             tag("significance", ax.add_patch(box))
         if mask_note is not None:
             note(mask_note)
-    ax.set_xticks(range(n_c), col_labels if col_labels is not None else [str(i + 1) for i in range(n_c)])
-    ax.set_yticks(range(n_r), row_labels if row_labels is not None else [str(i + 1) for i in range(n_r)])
+    c_labs = list(col_labels) if col_labels is not None else [str(i + 1) for i in range(n_c)]
+    r_labs = list(row_labels) if row_labels is not None else [str(i + 1) for i in range(n_r)]
+    ax.set_xticks(range(n_c), c_labs)
+    from ._axes import measure_on
+
+    ax.apply_aspect()
+    renderer = measure_on(ax)
+    cell_w = ax.get_window_extent(renderer).width / max(n_c, 1)
+    if any(t.get_window_extent(renderer).width > 0.92 * cell_w for t in ax.get_xticklabels()):
+        wrapped = []
+        for s in c_labs:
+            if " " in s and "\n" not in s:
+                gaps = [i for i, ch in enumerate(s) if ch == " "]
+                at = min(gaps, key=lambda i: abs(i - len(s) / 2))
+                wrapped.append(s[:at] + "\n" + s[at + 1 :])
+            else:
+                wrapped.append(s)
+        ax.set_xticks(range(n_c), wrapped)
+    ax.set_yticks(range(n_r), r_labs)
     ax.tick_params(length=0)
     for s in ax.spines.values():
         s.set_visible(False)

@@ -993,7 +993,7 @@ def _draw_conn_circle(
     tag("node", nodes)
 
     # Radial upright node labels outside the circle
-    lbl_size = 5.5 if n <= 20 else (4.6 if n <= 36 else 3.8)
+    lbl_size = float(active.tick_size)
     r_lbl = 1.09 if n <= 20 else 1.11
     for ang, x0, y0, lbl in zip(angles, xs, ys, node_labels):
         deg = float(np.degrees(ang) % 360.0)

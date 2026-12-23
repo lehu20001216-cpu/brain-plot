@@ -37,28 +37,35 @@ _VALID_SURFACES = ("inflated", "pial")
 
 @lru_cache(maxsize=8)
 def _threshold_cmap(cmap_name: str):
+    """Match MNE ``_linearize_map``: alpha ramps 0 -> 1 from fmin (0) to fmid (0.5), then stays 1."""
     import matplotlib
     import matplotlib.colors
 
-    lut = matplotlib.colormaps[cmap_name](np.linspace(0.0, 1.0, 256))
-    lut[0, 3] = 0.0
+    interp_to = np.linspace(0.0, 1.0, 256)
+    ctrl_norm = (0.0, 0.5, 1.0)
+    lut = np.array(matplotlib.colormaps[cmap_name](interp_to))
+    lut[:, 3] = np.interp(interp_to, ctrl_norm, (0.0, 1.0, 1.0))
     return matplotlib.colors.ListedColormap(lut)
 
 
 def threshold_cmap(cmap_name: str = "hot"):
-    """Return a colormap whose lowest LUT entry is transparent (values <= fmin reveal grey cortex)."""
+    """Return a colormap whose alpha ramps from 0 at ``fmin`` to 1 at ``fmid`` (matching MNE)."""
     return _threshold_cmap(str(cmap_name))
 
 
 def signed_threshold_cmap(cmap_name: str, fmin: float, fmax: float):
-    """Diverging colormap over ``[-fmax, fmax]`` that is transparent where ``|value| <= fmin``."""
+    """Diverging colormap over ``[-fmax, fmax]`` matching MNE ``_linearize_map`` transparency."""
     import matplotlib
     import matplotlib.colors
 
-    x = np.linspace(-1.0, 1.0, 256) * float(fmax)
-    depth = np.clip((np.abs(x) - fmin) / max(fmax - fmin, 1e-12), 0.0, 1.0)
-    lut = matplotlib.colormaps[cmap_name](0.5 + 0.5 * np.sign(x) * (0.3 + 0.7 * depth))  # start at a visible tint
-    lut[np.abs(x) <= fmin, 3] = 0.0
+    fmid = 0.5 * (float(fmin) + float(fmax))
+    scale_pts = np.array([float(fmin), fmid, float(fmax)], dtype=float)
+    ctrl_norm = np.concatenate([-scale_pts[::-1] / scale_pts[2], [0.0], scale_pts / scale_pts[2]]) / 2.0 + 0.5
+    linear_norm = [0.0, 0.25, 0.5, 0.5, 0.5, 0.75, 1.0]
+    trans_norm = [1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0]
+    interp_to = np.linspace(0.0, 1.0, 256)
+    lut = np.array(matplotlib.colormaps[cmap_name](np.interp(interp_to, ctrl_norm, linear_norm)))
+    lut[:, 3] = np.interp(interp_to, ctrl_norm, trans_norm)
     return matplotlib.colors.ListedColormap(lut)
 
 
@@ -321,8 +328,7 @@ class BrainRenderer:
             t = np.zeros(n_verts, dtype=np.float64)
             above = active_mask & np.isfinite(smoothed) & (smoothed > float(fmin))
             if np.any(above):
-                norm_vals = np.clip((smoothed[above] - float(fmin)) / denom, 0.0, 1.0)
-                t[above] = (1.0 / 255.0) + norm_vals * (254.0 / 255.0)
+                t[above] = np.clip((smoothed[above] - float(fmin)) / denom, 0.0, 1.0)
 
         rgba = cmap(t)
         alpha = rgba[:, 3:4]

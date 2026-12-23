@@ -1182,3 +1182,89 @@ def test_pyright_sees_real_types_and_catches_bad_calls(tmp_path):
     assert res_bad.returncode != 0
     for line_no in (":3:", ":4:", ":5:"):
         assert line_no in res_bad.stdout, f"Expected pyright error on line {line_no}:\n{res_bad.stdout}"
+
+
+def test_itc_rejects_baseline_and_mode():
+    data = np.full((6, 12), 0.3)
+    freqs = np.linspace(4.0, 20.0, 6)
+    times = np.linspace(-0.2, 0.6, 12)
+    # baseline=None and mode=None are allowed
+    assert isinstance(bp.tfr.tfr(data, freqs=freqs, times=times, measure="itc", baseline=None), bp.Display)
+    assert isinstance(bp.tfr.tfr(data, freqs=freqs, times=times, measure="itc", mode=None), bp.Display)
+    for fn in (bp.tfr.tfr, bp.tfr.tfr_topomap):
+        extra = (
+            {"timefreqs": [(0.2, 10.0)], "info": bp.datasets.n170_average()["Face"].info}
+            if fn is bp.tfr.tfr_topomap
+            else {}
+        )
+        arr = np.full((28, 6, 12), 0.3) if fn is bp.tfr.tfr_topomap else data
+        with pytest.raises(ValueError, match="ITC"):
+            fn(arr, freqs=freqs, times=times, measure="itc", baseline=(-0.2, 0.0), **extra)
+        with pytest.raises(ValueError, match="ITC"):
+            fn(arr, freqs=freqs, times=times, measure="itc", mode="logratio", **extra)
+        with pytest.raises(ValueError, match="ITC"):
+            fn(arr, freqs=freqs, times=times, measure="itc", baseline=(-0.2, 0.0), mode="zscore", **extra)
+
+
+def test_waveform_tfr_unit_and_baseline_labels():
+    trials, _ = bp.datasets.n170_trials()
+    ev = trials.average().pick(["PO8"])
+    freqs = np.linspace(6.0, 20.0, 6)
+    power = (
+        trials.copy()
+        .pick(["PO8"])
+        .compute_tfr("morlet", freqs=freqs, n_cycles=freqs / 3.0, average=True, verbose=False)
+    )
+
+    # Without baseline or unit, colorbar says Power (not hardcoded dB)
+    d_plain = bp.tfr.waveform_tfr(ev, power, picks="PO8")
+    cb_plain = [ax for ax in d_plain.fig.axes if hasattr(ax, "_colorbar")][0]
+    assert cb_plain.get_ylabel() == "Power"
+
+    # Explicit unit wins
+    d_unit = bp.tfr.waveform_tfr(ev, power, picks="PO8", unit="dB")
+    cb_unit = [ax for ax in d_unit.fig.axes if hasattr(ax, "_colorbar")][0]
+    assert "dB" in cb_unit.get_ylabel()
+
+    # Baseline-corrected labels on bp.tfr.tfr and bp.tfr.waveform_tfr
+    expected = {
+        "logratio": "log10 ratio",
+        "percent": "Change (fraction)",
+        "zscore": "z",
+        "zlogratio": "z",
+        "ratio": "Ratio",
+        "mean": "Power change",
+    }
+    for mode, label in expected.items():
+        d_t = bp.tfr.tfr(power, picks="PO8", baseline=(-0.2, 0.0), mode=mode)
+        cb_t = [ax for ax in d_t.fig.axes if hasattr(ax, "_colorbar")][0]
+        assert cb_t.get_ylabel() == label, f"tfr mode={mode}: got {cb_t.get_ylabel()!r}"
+        plt.close(d_t.fig)
+
+    d_wt = bp.tfr.waveform_tfr(ev, power, picks="PO8", baseline=(-0.2, 0.0), mode="logratio")
+    cb_wt = [ax for ax in d_wt.fig.axes if hasattr(ax, "_colorbar")][0]
+    assert cb_wt.get_ylabel() == "log10 ratio"
+
+    # Explicit unit overrides baseline label
+    d_ov = bp.tfr.tfr(power, picks="PO8", baseline=(-0.2, 0.0), mode="logratio", unit="custom")
+    cb_ov = [ax for ax in d_ov.fig.axes if hasattr(ax, "_colorbar")][0]
+    assert "custom" in cb_ov.get_ylabel()
+
+
+def test_tfr_topo_grid_rounds_ms_ticks():
+    trials, _ = bp.datasets.n170_trials()
+    freqs = np.linspace(6.0, 20.0, 6)
+    power = trials.compute_tfr("morlet", freqs=freqs, n_cycles=freqs / 3.0, average=True, verbose=False)
+    d = bp.tfr.tfr(power, by="electrode", baseline=(-0.2, 0.0), mode="logratio")
+    scale_ax = [ax for ax in d.fig.axes if getattr(ax, "_brainplot_topo_scale", False)][0]
+    labels = [t.get_text() for t in scale_ax.get_xticklabels()]
+    assert labels == ["−199", "797 ms"], labels
+
+
+def test_tfr_psd_aperiodic_accepts_mne_spectrum():
+    trials, _ = bp.datasets.n170_trials()
+    spec = trials.compute_psd(fmin=1, fmax=20, verbose=False)
+    d_ep = bp.tfr.psd(spec, aperiodic=True)
+    assert "µV²/Hz" in d_ep.ax.get_ylabel()
+    d_avg = bp.tfr.psd(spec.average(), aperiodic=True)
+    assert "µV²/Hz" in d_avg.ax.get_ylabel()

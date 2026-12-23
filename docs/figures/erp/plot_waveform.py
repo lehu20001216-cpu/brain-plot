@@ -17,7 +17,7 @@ bp.erp.waveform(two, picks=roi)
 # One component marked
 # ----------------------
 
-bp.erp.waveform(two, picks=roi, windows=[(0.13, 0.20, "N170")])
+bp.erp.waveform(two, picks=roi, windows=[(0.11, 0.15, "N170")])
 
 # %%
 # Every electrode at its place on the head

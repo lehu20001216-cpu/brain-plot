@@ -426,6 +426,11 @@ def test_tfr_baseline_zlogratio_and_mode_kw():
     d = bp.tfr.tfr(power, picks="PO8", baseline=(-0.2, 0.0), mode="logratio")
     plt.close(d.fig)
 
+    d_wt = bp.tfr.waveform_tfr(sub.average(), power, picks="PO8", baseline=(-0.2, 0.0), mode="zlogratio")
+    cb_wt = [ax for ax in d_wt.fig.axes if hasattr(ax, "_colorbar")][0]
+    assert cb_wt.get_ylabel() == "z"
+    plt.close(d_wt.fig)
+
 
 def test_psd_linear_parity():
     trials, _ = bp.datasets.n170_trials()

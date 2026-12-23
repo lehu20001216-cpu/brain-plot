@@ -32,7 +32,7 @@ __all__ = [
 
 STYLE_MODES: tuple[str, ...] = ("house", "fidelity", "ppt")
 TFR_BASELINE_MODES: tuple[str, ...] = ("mean", "ratio", "logratio", "percent", "zscore", "zlogratio")
-_TFR_BASELINE_FIGURES: frozenset[str] = frozenset({"tfr.tfr", "tfr.tfr_topomap"})
+_TFR_BASELINE_FIGURES: frozenset[str] = frozenset({"tfr.tfr", "tfr.tfr_topomap", "tfr.waveform_tfr"})
 
 
 @dataclass(frozen=True)

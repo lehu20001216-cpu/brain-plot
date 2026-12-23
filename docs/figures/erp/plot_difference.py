@@ -27,13 +27,29 @@ bp.erp.difference({"Face − Car": rows(gap.evoked).mean(axis=0)}, times=times)
 # %%
 # One row per person, with a 95 % interval and significant times
 # ----------------------------------------------------------------
+#
+# Paired cluster permutation test across 39 people (1000 permutations,
+# two-sided cluster-forming threshold at p < 0.05).
 
-significant = (times > 0.13) & (times < 0.2)
+from mne.stats import permutation_cluster_1samp_test
+from scipy.stats import t as student_t
+
+diff = rows(gap.evoked)
+threshold = float(student_t.ppf(1 - 0.05 / 2, df=len(diff) - 1))
+clusters = permutation_cluster_1samp_test(
+    diff,
+    n_permutations=1000,
+    threshold=threshold,
+    seed=0,
+    out_type="mask",
+    verbose=False,
+)
 bp.erp.difference(
-    {"Face − Car": rows(gap.evoked)},
+    {"Face − Car": diff},
     times=times,
     ci=0.95,
-    mask=significant,
+    mask=clusters,
+    alpha=0.05,
 )
 
 # %%

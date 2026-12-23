@@ -219,8 +219,24 @@ def _resolve_tfr_cmap(measure, cmap, active):
     return TFR_CMAP["itc"] if measure == "itc" else (active.cmap)
 
 
-def _tfr_colorbar_label(measure, unit):
-    return "ITC" if measure == "itc" else (f"Power ({unit})" if unit and unit.lower() != "power" else "Power")
+_TFR_BASELINE_LABELS = {
+    "logratio": "log10 ratio",
+    "percent": "Change (fraction)",
+    "zscore": "z",
+    "zlogratio": "z",
+    "ratio": "Ratio",
+    "mean": "Power change",
+}
+
+
+def _tfr_colorbar_label(measure, unit, baseline_mode=None):
+    if measure == "itc":
+        return "ITC"
+    if unit and unit.lower() != "power":
+        return f"Power ({unit})"
+    if baseline_mode and baseline_mode in _TFR_BASELINE_LABELS:
+        return _TFR_BASELINE_LABELS[baseline_mode]
+    return "Power"
 
 
 def _configure_tfr_axes(ax, times, freqs, *, time_unit, active):
@@ -787,9 +803,13 @@ def plot_tfr_topo_grid(
         scale_ax.spines[side].set_linewidth(0.55)
         scale_ax.spines[side].set_edgecolor(active.spine)
     scale_x = 1000.0 if time_unit == "ms" else 1.0
+    if time_unit == "ms":
+        t_lbls = [format_tick_value(round(t_s[0] * scale_x)), f"{int(round(t_s[-1] * scale_x))} {time_unit}"]
+    else:
+        t_lbls = [format_tick_value(t_s[0] * scale_x), f"{t_s[-1] * scale_x:g} {time_unit}"]
     scale_ax.set_xticks([float(t_s[0]), float(t_s[-1])])
     scale_ax.set_xticklabels(
-        [format_tick_value(t_s[0] * scale_x), f"{t_s[-1] * scale_x:g} {time_unit}"],
+        t_lbls,
         fontsize=active.tick_size,
         color=active.muted,
         fontfamily=house_families(),

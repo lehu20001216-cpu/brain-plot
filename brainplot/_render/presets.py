@@ -676,7 +676,10 @@ def plot_erp_tfr(
     *,
     picks: Sequence[str] | str | None = None,
     windows: Sequence[tuple[Any, ...]] | None = None,
-    unit: str = "dB",
+    baseline: tuple[float | None, float | None] | None = None,
+    mode: str | None = None,
+    force: bool = False,
+    unit: str | None = None,
     style: Any = None,
 ) -> Display:
     """Stacked ERP waveform + TFR power spectrogram sharing the time axis."""
@@ -684,9 +687,16 @@ def plot_erp_tfr(
     from .. import tfr as _tfr
     from .._assemble import compose
 
+    tfr_kw: dict[str, Any] = {"picks": picks, "combine": "mean", "unit": unit}
+    if baseline is not None:
+        tfr_kw["baseline"] = baseline
+    if mode is not None:
+        tfr_kw["mode"] = mode
+    if force:
+        tfr_kw["force"] = force
     disp = compose(
         [_erp.waveform.panel(evoked, picks=picks, windows=windows)],
-        [_tfr.tfr.panel(tfr, picks=picks, combine="mean", unit=unit)],
+        [_tfr.tfr.panel(tfr, **tfr_kw)],
         style=style,
     )
     stacked = [ax for ax in disp.fig.axes if not hasattr(ax, "_colorbar")]

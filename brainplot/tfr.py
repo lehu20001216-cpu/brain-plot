@@ -106,6 +106,11 @@ def _pop_tfr_baseline_mode(kind: str, kwargs: dict[str, Any], baseline: Any, mea
 
     mode_given = "mode" in kwargs and kwargs["mode"] is not None
     bl_mode = kwargs.pop("mode", None)
+    if measure == "itc" and (baseline is not None or mode_given):
+        raise ValueError(
+            f"{kind}: ITC is drawn as raw values from 0 to 1 without baseline correction; "
+            "leave out baseline= and mode=, or baseline-correct it in MNE first and plot it as a power map."
+        )
     if bl_mode is None:
         return "logratio"
     bl_mode_key = str(bl_mode).strip().lower()
@@ -119,6 +124,43 @@ def _pop_tfr_baseline_mode(kind: str, kwargs: dict[str, Any], baseline: Any, mea
             f"{kind}: mode={bl_mode_key!r} requires baseline=(start, end) in seconds (for example, baseline=(-0.2, 0))."
         )
     return bl_mode_key
+
+
+def _plot_aperiodic_direct(data: Any, values: Any, **kwargs: Any) -> Any:
+    """Draw a 1/f PSD fit from an MNE Spectrum/EpochsSpectrum or raw (freqs, power) inputs."""
+    from ._render.group_panels import plot_aperiodic
+
+    if hasattr(data, "freqs") and hasattr(data, "get_data"):
+        picks = kwargs.pop("picks", None)
+        freqs, vals, _sem, spec_info = extract_spectrum(data, picks=picks, average_channels=True)
+        if "unit" not in kwargs and spec_info is not None:
+            kwargs["unit"] = spectrum_unit(spec_info, db=False)
+        return plot_aperiodic(freqs, vals, **kwargs)
+    return plot_aperiodic(data, values, **kwargs)
+
+
+def _apply_tfr_cbar_label(container: Any, measure: str, bl_mode: str | None, lbl_unit: str | None) -> None:
+    """Override the colorbar label on a TFR joint/grid figure when baseline mode supplies it."""
+    if not (bl_mode and lbl_unit is None):
+        return
+    cax = getattr(container, "_brainplot_cbar_ax", None)
+    if cax is not None:
+        from ._render.spectral import _tfr_colorbar_label
+
+        # set_ylabel would move the label back to the middle of the bar
+        cax.yaxis.label.set_text(_tfr_colorbar_label(measure, None, baseline_mode=bl_mode))
+
+
+def _tfr_display_unit(unit: Any, quantity: Any) -> str | None:
+    return unit or (quantity if isinstance(quantity, str) and quantity.lower() != "power" else None)
+
+
+def _tfr_baseline_label_mode(bl_mode: str, baseline: Any, measure: str) -> str | None:
+    return bl_mode if (baseline is not None and measure == "power") else None
+
+
+def _tfr_guide_unit(measure: str, lbl_unit: str | None, label: str) -> str:
+    return "ITC" if measure == "itc" else (str(lbl_unit) if lbl_unit else label)
 
 
 def _draw_tfr_time_bar(ax_tfr: Any, plot_data: Any, mask: Any, active: Any, kwargs: Mapping[str, Any]) -> None:
@@ -213,10 +255,8 @@ def plot(
             return apply_post_plot_options(disp, post_opts, active=active)
 
         if aperiodic:
-            from ._render.group_panels import plot_aperiodic
-
             prepare_axes_and_cax(kwargs, with_cax=False)
-            ax_ap = plot_aperiodic(data, values, **kwargs)
+            ax_ap = _plot_aperiodic_direct(data, values, **kwargs)
             return apply_post_plot_options(Display(root_figure(ax_ap), ax_ap, kind="psd"), post_opts, active=active)
 
         from .compute import apply_tfr_baseline
@@ -246,12 +286,16 @@ def plot(
             )
             prov_steps.extend(bl_prov["steps"])
 
+        bl_lbl_mode = _tfr_baseline_label_mode(bl_mode, baseline, measure)
+        lbl_unit = _tfr_display_unit(kwargs.get("unit"), quantity)
+
         if kind == "tfr_topomap":
             from ._render.spectral import plot_tfr_joint
 
             joint_title = post_opts.pop("title", None)
             subfig_arg = kwargs.get("subfig")
             fig = plot_tfr_joint(plot_data, title=joint_title, **kwargs)
+            _apply_tfr_cbar_label(subfig_arg or fig, measure, bl_lbl_mode, lbl_unit)
             meta_host = subfig_arg if subfig_arg is not None else fig
             tfr_ax = getattr(meta_host, "_brainplot_tfr_ax", None)
             all_axes = list(subfig_arg.axes) if subfig_arg is not None else list(fig.axes)
@@ -268,6 +312,7 @@ def plot(
             subfig_arg = kwargs.get("subfig")
             ax_arg = kwargs.get("ax")
             fig = plot_tfr_topo_grid(plot_data, title=grid_title, **kwargs)
+            _apply_tfr_cbar_label(subfig_arg or ax_arg or fig, measure, bl_lbl_mode, lbl_unit)
             if prov_steps:
                 fig._brainplot_provenance = {"steps": prov_steps}
             axes_out = (
@@ -290,7 +335,7 @@ def plot(
         if time_bar_mask is not None:
             _draw_tfr_time_bar(ax_tfr, plot_data, time_bar_mask, active, kwargs)
 
-        label = _tfr_colorbar_label(kwargs["measure"], kwargs.get("unit"))
+        label = _tfr_colorbar_label(kwargs["measure"], lbl_unit, baseline_mode=bl_lbl_mode)
         if external_cax is not None and ax_tfr.collections:
             cb = root_figure(ax_tfr).colorbar(ax_tfr.collections[0], cax=external_cax)
             style_colorbar(cb, vlim=ax_tfr.collections[0].get_clim(), label=label)
@@ -305,7 +350,7 @@ def plot(
             rfig._brainplot_provenance = {"steps": prov_steps}
         from ._guides import mappable_guides
 
-        unit_lbl = "ITC" if kwargs.get("measure") == "itc" else str(kwargs.get("unit") or "Power")
+        unit_lbl = _tfr_guide_unit(kwargs.get("measure", "power"), lbl_unit, label)
         guides = mappable_guides(ax_tfr.collections, unit_lbl, quantity)
         disp = Display(rfig, ax_tfr, kind="tfr", guides=guides)
         return apply_post_plot_options(disp, post_opts, active=active)

@@ -3,9 +3,11 @@ Microstate templates
 ====================
 """
 
-from demo import cars, cluster, faces, info, templates
-
 import brainplot as bp
+
+ms = bp.datasets.n170_microstates()
+templates = ms["face"][4]
+info = ms["info"]
 
 bp.microstate.templates(templates, info)
 
@@ -13,15 +15,14 @@ bp.microstate.templates(templates, info)
 # Three to six states
 # ---------------------
 
-solutions = {k: cluster(faces, k) for k in (3, 4, 5, 6)}
-bp.microstate.templates(solutions, info)
+bp.microstate.templates(ms["face"], info)
 
 # %%
 # Correlation with a reference
 # ------------------------------
 
 bp.microstate.templates(
-    {"Face": templates, "Car": cluster(cars, 4)},
+    {"Face": templates, "Car": ms["car"]},
     info,
     reference=templates,
     correlation=True,
@@ -31,4 +32,6 @@ bp.microstate.templates(
 # Named states
 # --------------
 
-bp.microstate.templates(templates, info, labels=["P1", "N170", "P2", "Late"])
+bp.microstate.templates(
+    templates, info, labels=["P1 and P2", "300–450 ms", "N170", "Late"]
+)

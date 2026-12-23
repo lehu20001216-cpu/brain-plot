@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+- **Fixed:** `bp.tfr.waveform_tfr` no longer hardcodes the colorbar label to `dB` (defaults to `Power` unless `unit=` or
+  baseline correction is given), and now accepts `baseline=` and `mode=` reusing `bp.tfr.tfr`.
+- **Changed:** When `bp.tfr.tfr` (or `waveform_tfr`) applies baseline correction itself and neither `unit=` nor
+  `quantity=` is supplied, the colorbar label reflects the mode (`log10 ratio`, `Change (fraction)`, `z`, `Ratio`,
+  or `Power change`) instead of generic `Power`.
+- **Fixed:** `bp.tfr.tfr(..., by="electrode")` rounds millisecond tick labels in its corner scale axis to integers
+  (e.g. `−199` / `797 ms` instead of `−199.219` / `796.875 ms`).
+- **Fixed:** `bp.tfr.psd(spectrum, aperiodic=True)` now accepts MNE `Spectrum` and `EpochsSpectrum` objects directly,
+  averaging across epochs and channels and inferring the linear unit via `extract_spectrum`.
+
+- **Changed:** `bp.tfr.tfr` and `bp.tfr.tfr_topomap` now raise `ValueError` when `baseline=` or `mode=` is passed with
+  `measure="itc"` (unless `None`), instead of ignoring it silently. ITC is drawn as raw 0 to 1 values without baseline
+  correction; to baseline-correct it, compute it in MNE first and plot it as a power map.
+- **Fixed:** `bp.source.cortex` now ramps alpha from 0 at `fmin` to 1 at `fmid` (and symmetrically for `signed=True`)
+  matching MNE's `_linearize_map(..., transparent=True)` so low-threshold edges blend smoothly into grey cortex instead
+  of drawing dark opaque borders. Colorbars share the same colormap.
+- **Fixed:** `bp.stats.topomap(..., show_waveform=True)` now takes a 2-key dict
+  `{"Face": list_a, "Car": list_b}` and puts those names in the legend; a bare tuple keeps `Condition A` / `Condition B`.
+- **Fixed:** `bp.stats.heatmap` (and `bp.decoding.confusion`) automatically wraps overflowing space-separated column
+  labels onto two lines to avoid horizontal tick overlap.
+- **Added:** `bp.source.slice(..., colorbar_label=)`, as the other source maps have it; the default stays `Intensity`.
+- **Fixed:** `bp.stats.connectogram` now renders radial node labels at `active.tick_size` (6 pt by default) instead of
+  shrinking to 4.6 pt or 3.8 pt on larger graphs.
+- **Changed:** Example pages for `decoding`, `stats`, `source`, `erp` and `quickstart` use the ERP CORE N170 window
+  (110–150 ms, Kappenman et al. 2021, Table 2) and P2 window (200–280 ms). `bp.datasets.n170_decoding` provides
+  200-permutation max-statistic significance masks, and `bp.datasets.n170_source` provides a 7 mm volumetric grid
+  interpolated to 2 mm on load along with stored `fsaverage` `aparc` ROI vertex indices.
+
 - **Changed:** Figure signatures and `help()` list the data, statistics, axis and layout arguments only
   (`bp.erp.waveform`: 93 to about 40). Part styling is documented as `parts={"line": {"width": 1.2}}`; flat names such
   as `line_width=` and the other style overrides still work, without a warning, through `**style_kwargs`.

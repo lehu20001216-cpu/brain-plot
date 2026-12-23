@@ -1,24 +1,22 @@
 """
 TANOVA with field power and maps
 ================================
-"""
 
-import numpy as np
-from demo import average, cars, faces, times, two
+Paired within-subject permutation test of global map dissimilarity across 39 participants (2000 sign-flip permutations; mask shows p < 0.05, uncorrected).
+"""
 
 import brainplot as bp
 
-
-def dissimilarity(a, b):
-    a, b = (x.data - x.data.mean(axis=0) for x in (a, b))
-    return np.sqrt(((a / a.std(axis=0) - b / b.std(axis=0)) ** 2).mean(axis=0))
-
+ms = bp.datasets.n170_microstates()
+tn = ms["tanova"]
+evokeds = bp.datasets.n170_average()
+two = {"Face": evokeds["Face"], "Car": evokeds["Car"]}
 
 bp.microstate.tanova_gfp_topomap(
     two,
-    {"Face − Car": dissimilarity(faces, cars)},
-    windows=[(0.08, 0.12, "P1"), (0.13, 0.20, "N170"), (0.25, 0.35, "P2")],
-    mask=(times > 0.1) & (times < 0.2),
+    {"Face − Car": tn["face_car"]},
+    windows=[(0.08, 0.12, "P1"), (0.11, 0.15, "N170"), (0.20, 0.28, "P2")],
+    mask=tn["face_car_p"] < 0.05,
 )
 
 # %%
@@ -26,7 +24,7 @@ bp.microstate.tanova_gfp_topomap(
 # -----------------
 
 bp.microstate.tanova_gfp_topomap(
-    average,
-    {"Face − Car": dissimilarity(faces, cars)},
-    windows=[(0.08, 0.12, "P1"), (0.13, 0.20, "N170")],
+    evokeds,
+    {"Face − Car": tn["face_car"]},
+    windows=[(0.08, 0.12, "P1"), (0.11, 0.15, "N170")],
 )

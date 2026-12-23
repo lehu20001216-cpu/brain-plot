@@ -3,13 +3,15 @@ Templates with the field power they explain
 ===========================================
 """
 
-from demo import cars, cluster, faces, speeds, templates
-
 import brainplot as bp
+
+ms = bp.datasets.n170_microstates()
+templates = ms["face"][4]
+faces = bp.datasets.n170_average()["Face"]
 
 bp.microstate.templates_gfp(
     faces,
-    {"From faces": templates, "From cars": cluster(cars, 4)},
+    {"From faces": templates, "From cars": ms["car"]},
     windows=(0.0, 0.6),
 )
 
@@ -19,7 +21,7 @@ bp.microstate.templates_gfp(
 
 bp.microstate.templates_gfp(
     faces,
-    {f"K = {k}": cluster(faces, k) for k in (3, 4, 5, 6)},
+    {f"K = {k}": maps for k, maps in ms["face"].items()},
     windows=(0.0, 0.6),
 )
 
@@ -27,7 +29,10 @@ bp.microstate.templates_gfp(
 # Six steps of response time, matched to a reference
 # ----------------------------------------------------
 
-solutions = {name: cluster(evoked, 4) for name, evoked in speeds.items()}
 bp.microstate.templates_gfp(
-    faces, solutions, reference=templates, correlation=True, windows=(0.0, 0.6)
+    faces,
+    ms["speeds"],
+    reference=templates,
+    correlation=True,
+    windows=(0.0, 0.6),
 )
