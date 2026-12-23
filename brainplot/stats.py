@@ -252,7 +252,7 @@ def plot(
                 if external_cax is not None:
                     cb = root_figure(ax_out).colorbar(mappable, cax=external_cax)
                     style_colorbar(cb, vlim=mappable.get_clim(), label="Connectivity")
-                elif own_fig and active.name != "legacy":
+                elif own_fig:
                     if conn_kind == "circle":
                         ax_out.figure.subplots_adjust(left=0.04, right=0.80, top=0.90, bottom=0.05)
                         cb = ax_out.figure.colorbar(
@@ -578,7 +578,6 @@ def _plot_cluster_topomap_impl(
     if mask_params:
         use_mask_params.update(mask_params)
 
-    is_legacy = active.name == "legacy"
     post = dict(post_opts or {})
     title_opt = post.pop("title", None)
 
@@ -664,9 +663,9 @@ def _plot_cluster_topomap_impl(
                 wf_ax.axvspan(times_s[i0], times_s[i1], color=active.colors[0], alpha=0.14, lw=0)
         if times_s[0] <= 0.0 <= times_s[-1]:
             wf_ax.axvline(0.0, color="0.65", lw=0.6, ls="--", zorder=1)
-        time_axis(wf_ax, times_s, "ms", mode="waveform", legacy=is_legacy)
-        wf_ax.set_ylabel(wf_ylabel, fontproperties=house_font(legacy=is_legacy))
-        set_tick_fonts(wf_ax, legacy=is_legacy)
+        time_axis(wf_ax, times_s, "ms", mode="waveform")
+        wf_ax.set_ylabel(wf_ylabel, fontproperties=house_font())
+        set_tick_fonts(wf_ax)
         primary_ax = wf_ax
     else:
         fig = plot_topomap_row(
@@ -692,7 +691,7 @@ def _plot_cluster_topomap_impl(
             ha="center",
             va="bottom",
             color="#666666",
-            fontproperties=house_font(6.5, legacy=is_legacy),
+            fontproperties=house_font(6.5),
             fontstyle="italic",
         )
 
@@ -700,7 +699,7 @@ def _plot_cluster_topomap_impl(
         fig.suptitle(
             str(title_opt),
             color=active.ink,
-            fontproperties=house_font(8.5, legacy=is_legacy),
+            fontproperties=house_font(8.5),
             fontweight="bold",
         )
 

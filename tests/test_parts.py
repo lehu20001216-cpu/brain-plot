@@ -397,7 +397,7 @@ def test_shared_key_of_a_combined_figure_is_a_part():
         combined(legend="center left")
 
 
-@pytest.mark.parametrize("kw", [{"figsize": (5, 3)}, {"axes_style": "cross"}, {"grid": [["met"]]}], ids=str)
+@pytest.mark.parametrize("kw", [{"figsize": (5, 3)}, {"grid": [["met"]]}], ids=str)
 def test_combined_figure_refuses_what_it_cannot_use(kw):
     with pytest.raises(ValueError, match=f"{next(iter(kw))}.*no effect"):
         combined(**kw)

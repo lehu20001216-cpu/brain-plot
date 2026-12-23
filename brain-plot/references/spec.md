@@ -34,8 +34,7 @@ Outputs go to `brain_plot_<data folder name>/` next to the data folder (rules O1
 | `linestyles` | all solid | One of `-`, `--`, `:`, `-.` per line, for a second factor in the same panel (rule T3). |
 | `colors` | rule T3 | List of colours, one per overlaid line, in order (at most 7 lines). |
 | `xlim_ms` | whole epoch | Display range; must include 0 and lie inside the data. |
-| `polarity` | `"positive_up"` | or `"negative_up"` opt-in (legacy preset defaults to `"negative_up"`; every waveform panel, both axis styles). |
-| `axes` | `"box"` | v4 including grids; legacy defaults to cross. `"cross"`: spines through origin (0 µV, 0 ms), labels next to lines (rule T1). `"box"`: left + bottom axes with outside ticks, "Time (ms)" / "Amplitude (µV)" titles, thin 0-µV and dotted 0-ms lines; every ERP waveform figure (combo side/inset, erp roi/single/grid, explore) supports it. In a grid of channel panels the axis titles sit on the outer panels only. Also an explore key. |
+| `polarity` | `"positive_up"` | or `"negative_up"` opt-in (every waveform panel). |
 | `claim` | none | Caption only: what the figure is meant to show (one sentence). Omitted → no caption line. |
 | `key_comparison` | none | Caption only: the comparison the layout serves (e.g. "groups within each condition"). |
 | `time_locked_to` | none | Event at 0 ms, as it should read in the caption; also appended to every output name as `_lock-<event>` (rule O3), so datasets locked to different events never share a name. ERP, explore and TFR specs. |
@@ -48,7 +47,7 @@ Outputs go to `brain_plot_<data folder name>/` next to the data folder (rules O1
 | `differences` | none | Example: `[["A","B"]]`. Supported for `combo`, `topo`, and `erp`: subtract within subject before averaging. No group inference. See explore separately. |
 | `ylim_uv` / `vlim_uv` | auto | Explicit amplitude y-limits (`[lo, hi]`, `lo < hi`) or symmetric topomap scale (`> 0` or `[lo, hi]`). Invalid/inverted limits fail closed. |
 | `formats` | preset default (`["png", "svg"]`) | Output export formats: any non-empty subset of `"png"`, `"svg"`, `"pdf"`, `"eps"`, `"tiff"` (600 dpi LZW). |
-| `style` | `"brain-paper"` | Style preset validated against `TOKEN_PRESETS` (including `"legacy"`). |
+| `style` | `"brain-paper"` | Style preset validated against `TOKEN_PRESETS`. |
 | `uncertainty` | none | Example: `{"encoding":"hops"}`. HOPs shows subject-resampled mean maps and rejects any metric. All encodings require ≥2 subjects per cell; values are in µV. Static metrics: sample SD, SEM = SD/√n or pointwise Student-t 95% half-width, not tests of significance. `kind: "topo"` only: orthogonal uncertainty encoding object `{encoding, ...}`. `encoding`: `"adjacent"`, `"bivariate_corners"`, `"bivariate_range"`, `"marker_size"`, `"bounds"`, or `"hops"`; except for HOPs, `metric`: `"sem"` (default), `"ci95"`, or `"sd"`. Optional encoding-specific keys: `bins` (2–9, bivariate), `max_marker_pt` (`marker_size`, Rule L11 exception), `k` (`bounds` with `metric: "sem"`), `n_boot`/`n_thumb`/`fps`/`seed`/`formats` (`hops`). |
 
 ## Not supported in v1 (stop, don't approximate)

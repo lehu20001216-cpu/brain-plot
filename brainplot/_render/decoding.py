@@ -117,7 +117,6 @@ def plot_mvpa_timecourse(
 
     ax = new_ax(ax, mode="waveform", style=style)
     active = apply_style(ax, style)
-    is_legacy = active.name == "legacy"
 
     if chance is not None:
         chance_f = float(chance)
@@ -172,10 +171,8 @@ def plot_mvpa_timecourse(
                 run_bar = ax.plot([x0, x1], [y_bar, y_bar], color=color, lw=1.8, solid_capstyle="butt", zorder=4)
                 tag("significance", *run_bar, item=i)
 
-    time_axis(ax, t_sec, time_unit, mode="waveform", legacy=is_legacy)
-    ax.set_ylabel(
-        f"Decoding ({metric})" if metric else "Decoding", fontproperties=house_font(legacy=is_legacy), labelpad=2
-    )
+    time_axis(ax, t_sec, time_unit, mode="waveform")
+    ax.set_ylabel(f"Decoding ({metric})" if metric else "Decoding", fontproperties=house_font(), labelpad=2)
     if effective_labels is not None:
         legend_above(ax, active)
     if counts is not None:
@@ -243,8 +240,7 @@ def plot_mvpa_generalization(
 
     ax = new_ax(ax, mode="tfr", style=style)
     _validate_colorbar(ax, cax)
-    active = apply_style(ax, style, mode="tfr")
-    is_legacy = active.name == "legacy"
+    apply_style(ax, style, mode="tfr")
 
     artist = ax.pcolormesh(
         t_sec,
@@ -266,7 +262,7 @@ def plot_mvpa_generalization(
     if sig is not None and sig.any():
         draw_tfr_mask_outline(ax, sig, t_sec, t_sec, color="black", lw=0.8)
 
-    time_axis(ax, t_sec, time_unit, mode="tfr", legacy=is_legacy)
+    time_axis(ax, t_sec, time_unit, mode="tfr")
     ax.set_ylim(t_sec[0], t_sec[-1])
     xticks = ax.get_xticks()
     in_range = [v for v in xticks if t_sec[0] - 1e-9 <= v <= t_sec[-1] + 1e-9]
@@ -275,8 +271,8 @@ def plot_mvpa_generalization(
         scale = 1000.0 if time_unit == "ms" else 1.0
         ax.set_yticklabels([f"{v * scale:g}" for v in in_range])
     unit_suffix = "ms" if time_unit == "ms" else "s"
-    ax.set_xlabel(f"Test time ({unit_suffix})", fontproperties=house_font(legacy=is_legacy), labelpad=2)
-    ax.set_ylabel(f"Train time ({unit_suffix})", fontproperties=house_font(legacy=is_legacy), labelpad=2)
+    ax.set_xlabel(f"Test time ({unit_suffix})", fontproperties=house_font(), labelpad=2)
+    ax.set_ylabel(f"Train time ({unit_suffix})", fontproperties=house_font(), labelpad=2)
 
     if cax is not None:
         bar = ax.figure.colorbar(artist, cax=cax)

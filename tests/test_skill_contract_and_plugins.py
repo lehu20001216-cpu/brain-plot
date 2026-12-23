@@ -129,7 +129,6 @@ def test_skill_library_contract_fails_on_synthetic_reverse_references(tmp_path: 
         'FIXTURE = "tests/data/eeglab/sample.set"\n',
         "# see tests/data/eeglab/sub01.set\n",
         'ABS_FIXTURE = "/abs/path/tests/data/eeglab/sub01.set"\n',
-        'LEGACY_BASELINE = "tests/baseline_legacy/foo.png"\n',
     ):
         bad_fixture_ref.write_text(snippet, encoding="utf-8")
         errors = guard.check_contract(repo)
@@ -601,7 +600,6 @@ def test_contract_guard_dynamic_imports_constant_folding_and_windows_delimiters(
     # 3. Escaped double-backslash Windows fixture path and backtick/`=` delimiters
     regex_cases = [
         'WIN_FIXTURE = "tests\\\\data\\\\foo.set"\n',
-        'WIN_LEGACY = "tests\\\\baseline_legacy\\\\bar.png"\n',
         "# see `tests/data/foo`\n",
         "# path=tests/data/foo\n",
     ]

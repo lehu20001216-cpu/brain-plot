@@ -243,7 +243,7 @@ def plot(
                 if not isinstance(caller_cax, Axes) or root_figure(caller_cax) is not rfig:
                     raise ValueError("cax must be a separate Matplotlib Axes in the same Figure.")
 
-            need_auto_cax = bool(colorbar and caller_cax is None and active.name != "legacy")
+            need_auto_cax = bool(colorbar and caller_cax is None)
             if bottom_erp:
                 if need_auto_cax:
                     gs = container.add_gridspec(
@@ -342,7 +342,6 @@ def plot(
                     mat_trials = mat_trials[np.argsort(np.asarray(sort_vals, dtype=float).ravel())]
 
                 time_unit_img = kwargs.get("time_unit", "ms")
-                is_legacy = active.name == "legacy"
                 apply_style(ax_erp, active, mode="erp")
                 if t_sec[0] <= 0.0 <= t_sec[-1]:
                     tag(
@@ -399,11 +398,9 @@ def plot(
 
                 if use_polarity == "negative_up":
                     ax_erp.invert_yaxis()
-                time_axis(ax_erp, t_sec, time_unit_img, mode="erp", legacy=is_legacy, style=active)
+                time_axis(ax_erp, t_sec, time_unit_img, mode="erp", style=active)
                 erp_unit_lbl = "a.u." if kwargs.get("unit") in ("a.u.", "au") else "µV"
-                ax_erp.set_ylabel(
-                    f"Amplitude ({erp_unit_lbl})", fontproperties=house_font(legacy=is_legacy), color=active.ink
-                )
+                ax_erp.set_ylabel(f"Amplitude ({erp_unit_lbl})", fontproperties=house_font(), color=active.ink)
                 axes_dict["erp"] = ax_erp
 
             if cax_slot is not None:
@@ -617,7 +614,6 @@ def _waveform_topomap(
     xlim: tuple[float, float] | None = None,
     polarity: str | None = None,
     cmap: str | None = None,
-    axes_style: str | None = None,
     figsize: tuple[float, float] | None = None,
     gif: Any = None,
     style: Any = None,
@@ -648,8 +644,6 @@ def _waveform_topomap(
         Display names for condition keys and group keys.
     grid : sequence of sequence of str | None, optional
         Panel key arrangement for ``map_placement='inset'``.
-    axes_style : {'cross', 'box'} | None, optional
-        Axis geometry override (``'cross'`` for legacy cross-axes, ``'box'`` for L-axes).
     gif : path | None, optional
         Write an animation instead and return its path: the maps move through time above the waveform of ``picks``.
         ``data`` is then one Evoked or ``{name: Evoked}``; without ``picks`` the lower panel is the butterfly plot of
@@ -669,7 +663,6 @@ def _waveform_topomap(
             "linestyles": linestyles,
             "xlim": xlim,
             "polarity": polarity,
-            "axes_style": axes_style,
             "figsize": figsize,
         }
         unused = [name for name, value in still.items() if value is not None]
@@ -699,7 +692,6 @@ def _waveform_topomap(
             xlim=xlim,
             polarity=polarity,
             cmap=cmap,
-            axes_style=axes_style,
             figsize=figsize,
             style=style,
         )

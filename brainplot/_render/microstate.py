@@ -1,4 +1,4 @@
-"""In-memory butterfly and GFP plots, shared with the legacy time panels."""
+"""In-memory butterfly and GFP plots, also used by the combined figures."""
 
 import re
 
@@ -8,9 +8,7 @@ from .._inputs import scale_eeg, seconds
 from .._house import (
     BUTTERFLY_GFP,
     BUTTERFLY_TRACE,
-    BUTTERFLY_TRACE_LEGACY,
     GFP_TRACE,
-    GFP_TRACE_LEGACY,
     LANCET,
     MICROSTATE_TRACE,
     resolve_butterfly_colors,
@@ -175,64 +173,54 @@ def plot_butterfly(
     t, amplitude = _amplitudes(data, times, info, picks, unit, reduce, allow_trace=False)
     ax = new_ax(ax, mode="butterfly", style=style)
     active = apply_style(ax, style, mode="microstate")
-    is_legacy = active.name == "legacy"
-    house = active.name in ("brain-paper", "nature", "cell", "legacy")
+    house = active.name in ("brain-paper", "nature", "cell")
     trace_col, gfp_col = resolve_butterfly_colors(active)
-    if is_legacy:
-        draw_butterfly(ax, t, amplitude, color=trace_col, **BUTTERFLY_TRACE_LEGACY)
-        if show_gfp:
-            draw_gfp(ax, t, amplitude.std(axis=0), color=gfp_col, **BUTTERFLY_GFP)
-        amp = float(np.abs(amplitude).max()) * 1.08
-        if amp:
-            ax.set_ylim(-amp, amp)
-    else:
-        draw_butterfly(
+    draw_butterfly(
+        ax,
+        t,
+        amplitude,
+        use_collection=(amplitude.shape[0] >= 16),
+        color=trace_col,
+        alpha=BUTTERFLY_TRACE["alpha"],
+        lw=BUTTERFLY_TRACE["lw"] if house else active.linewidth * 0.5,
+        zorder=BUTTERFLY_TRACE["zorder"],
+    )
+    if show_gfp:
+        gfp = amplitude.std(axis=0)
+        trace = draw_gfp(
             ax,
             t,
-            amplitude,
-            use_collection=(amplitude.shape[0] >= 16),
-            color=trace_col,
-            alpha=BUTTERFLY_TRACE["alpha"],
-            lw=BUTTERFLY_TRACE["lw"] if house else active.linewidth * 0.5,
-            zorder=BUTTERFLY_TRACE["zorder"],
+            gfp,
+            color=gfp_col,
+            lw=BUTTERFLY_GFP["lw"] if house else active.linewidth,
+            zorder=BUTTERFLY_GFP["zorder"],
         )
-        if show_gfp:
-            gfp = amplitude.std(axis=0)
-            trace = draw_gfp(
-                ax,
-                t,
-                gfp,
-                color=gfp_col,
-                lw=BUTTERFLY_GFP["lw"] if house else active.linewidth,
-                zorder=BUTTERFLY_GFP["zorder"],
-            )
-            tag("gfp", *trace)
-            name = ax.annotate(
-                "GFP",
-                (t[-1], gfp[-1]),
-                xytext=(3, 0),
-                textcoords="offset points",
-                va="center",
-                ha="left",
-                fontproperties=house_font(active.tick_size, legacy=is_legacy),
-                fontweight="bold",
-                color=gfp_col,
-                annotation_clip=False,
-            )
-            tag("name", name)
-        lo, hi = min(0.0, float(amplitude.min())), max(0.0, float(amplitude.max()))
-        if hi > lo:
-            ax.set_ylim(lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo))
-    time_axis(ax, t, time_unit, mode="microstate", legacy=is_legacy, style=active)
-    if not is_legacy:
-        if t[0] < 0 < t[-1]:
-            zero_lines(ax, active, v=0)
-        ax.tick_params(axis="both", which="major", pad=3.0)
+        tag("gfp", *trace)
+        name = ax.annotate(
+            "GFP",
+            (t[-1], gfp[-1]),
+            xytext=(3, 0),
+            textcoords="offset points",
+            va="center",
+            ha="left",
+            fontproperties=house_font(active.tick_size),
+            fontweight="bold",
+            color=gfp_col,
+            annotation_clip=False,
+        )
+        tag("name", name)
+    lo, hi = min(0.0, float(amplitude.min())), max(0.0, float(amplitude.max()))
+    if hi > lo:
+        ax.set_ylim(lo - 0.05 * (hi - lo), hi + 0.05 * (hi - lo))
+    time_axis(ax, t, time_unit, mode="microstate", style=active)
+    if t[0] < 0 < t[-1]:
+        zero_lines(ax, active, v=0)
+    ax.tick_params(axis="both", which="major", pad=3.0)
     ax.set_ylabel(
         "Amplitude (µV)",
-        fontproperties=house_font(active.font_size, legacy=is_legacy),
+        fontproperties=house_font(active.font_size),
         color=active.ink,
-        labelpad=1 if is_legacy else 3,
+        labelpad=3,
     )
     return ax
 
@@ -330,18 +318,17 @@ def plot_gfp(
     ax = new_ax(ax, mode="gfp", style=style)
     active = apply_style(ax, style, mode="microstate")
     preset = _PRESETS.get(active.name)
-    is_legacy = active.name == "legacy"
     default_ms = tuple(STATE_COLOURS)  # both styles: one state, one colour, as in templates and ribbons
     palette = (
         tuple(state_colors)
         if state_colors is not None
         else (default_ms if active.colors in (tuple(LANCET), OKABE_ITO_PRINT, HOUSE_COLORS) else active.colors)
     )
-    house = active.name in ("brain-paper", "nature", "cell", "legacy")
+    house = active.name in ("brain-paper", "nature", "cell")
     has_text_override = "text_color" in _current_overrides.get() or (preset is not None and active.ink != preset.ink)
     use_active_ink = active.ppt_theme == "dark" or active.mode == "fidelity" or has_text_override
     gfp_color = active.ink if (use_active_ink or not house) else MICROSTATE_TRACE
-    gfp_kw = GFP_TRACE_LEGACY if is_legacy else GFP_TRACE
+    gfp_kw = GFP_TRACE
     use_hatch = (
         bool(hatch)
         if hatch is not None
@@ -398,22 +385,21 @@ def plot_gfp(
         if amp:
             ax.set_ylim(-amp, amp)
     else:
-        gmax = float(gfp.max()) * (1.10 if is_legacy else 1.05)
+        gmax = float(gfp.max()) * (1.05)
         if gmax:
             ax.set_ylim(0, gmax)
-    time_axis(ax, t, time_unit, mode="microstate", legacy=is_legacy, style=active)
-    if not is_legacy:
-        if t[0] < 0 < t[-1]:
-            zero_lines(ax, active, v=0)
-        ax.tick_params(axis="both", which="major", pad=3.0)
+    time_axis(ax, t, time_unit, mode="microstate", style=active)
+    if t[0] < 0 < t[-1]:
+        zero_lines(ax, active, v=0)
+    ax.tick_params(axis="both", which="major", pad=3.0)
     ax.set_ylabel(
         "GFP (µV)",
-        fontproperties=house_font(active.font_size, legacy=is_legacy),
+        fontproperties=house_font(active.font_size),
         color=active.ink,
-        labelpad=1 if is_legacy else 3,
+        labelpad=3,
     )
     if gev is not None:
-        look = {"fontproperties": house_font(active.tick_size, legacy=is_legacy), "color": active.ink}
+        look = {"fontproperties": house_font(active.tick_size), "color": active.ink}
         tag("stat_text", ax.text(1.0, 0.99, f"GEV {gev:.2f}", transform=ax.transAxes, ha="right", va="top", **look))
     return ax
 

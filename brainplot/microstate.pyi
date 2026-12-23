@@ -815,7 +815,6 @@ def templates_butterfly_ribbon(
     correlation: Any = ...,
     layout: Any = ...,
     colors: Any = ...,
-    axes_style: Any = ...,
     figsize: Any = ...,
     cmap: Any = ...,
     style: Any = ...,

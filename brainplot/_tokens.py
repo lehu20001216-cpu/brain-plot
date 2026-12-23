@@ -76,7 +76,6 @@ PALETTE_DEFINITIONS: dict[str, tuple[str, ...]] = {
     "tol_muted": ("#332288", "#88CCEE", "#44AA99", "#117733", "#999933", "#DDCC77", "#CC6677", "#882255"),
     "microstate": HOUSE_COLORS + _MICROSTATE_TAIL,
     "microstate_lancet": MS_LANCET + _MICROSTATE_TAIL,
-    "microstate_legacy": LANCET + _MICROSTATE_TAIL,
 }
 
 
@@ -497,7 +496,6 @@ class DesignTokens:
         return out
 
 
-_BLACK = VISUAL_TONES["black"]
 _PAPER = VISUAL_TONES["paper"]
 
 TOKEN_PRESETS: dict[str, DesignTokens] = {
@@ -713,37 +711,6 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
             default_formats=("png", "svg", "pdf"),
         ),
         colors=ColorRoleTokens(palette="brain", ink=_PAPER.ink, muted=_PAPER.muted, spine=_PAPER.spine, tone="paper"),
-    ),
-    "legacy": DesignTokens(
-        name="legacy",
-        typography=TypographyTokens(
-            font_sans_serif=("Arial", "Helvetica", "DejaVu Sans"),
-            title_size=7.0,
-            panel_label_case="lower",
-        ),
-        strokes=StrokeTokens(
-            axes_linewidth=0.65,
-            line_linewidth=1.0,
-            zero_v_linewidth=_BLACK.zero_v_lw,
-            zero_h_linewidth=_BLACK.zero_h_lw,
-        ),
-        spacing=SpacingTokens(min_topo_mm=14.0),
-        canvas=CanvasTokens(width_mm=180.0, single_col_mm=88.0, mid_col_mm=None, max_height_mm=230.0, dpi=600),
-        colors=ColorRoleTokens(
-            cmap="RdBu_r",  # the frozen legacy look ignores colour themes
-            palette="okabe_ito_print",
-            ink=_BLACK.ink,
-            muted=_BLACK.muted,
-            spine=_BLACK.spine,
-            guide=_BLACK.guide,
-            tone="black",
-            zero_v_color=_BLACK.zero_v_color,
-            zero_h_color=_BLACK.zero_h_color,
-            polarity="positive_up",
-            sem_alpha=0.13,
-            window_color=_BLACK.window_color,
-            window_alpha=_BLACK.window_alpha,
-        ),
     ),
     "brain-editorial": DesignTokens(
         name="brain-editorial",

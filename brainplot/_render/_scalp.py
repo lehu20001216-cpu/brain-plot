@@ -182,12 +182,11 @@ def _fit_electrodes(grid, spans, *, scale_mm, key_mm, top_mm, size_mm=None):
     return canvas, head, boxes + (head[0], head[1], 0.0, 0.0)
 
 
-def _draw_head_outline(ax, style, *, legacy: bool | None = None):
+def _draw_head_outline(ax, style):
     """Draw a clean 2D scalp head circle with nose and ear markers in normalized coordinates."""
     from matplotlib.patches import Circle
 
-    is_legacy = bool(legacy) if legacy is not None else (getattr(style, "name", None) == "legacy")
-    edge = "#444444" if is_legacy else style.spine
+    edge = style.spine
     lw = max(0.6, style.axes_linewidth)
     head = Circle((0.0, 0.0), 1.0, fill=False, edgecolor=edge, linewidth=lw, alpha=0.5, zorder=1)
     ax.add_patch(head)
@@ -267,7 +266,6 @@ def _draw_topo_grid_head_background(
     w_mm: float,
     h_mm: float,
     style,
-    legacy: bool | None = None,
 ):
     """Create the background head outline Axes for a 2D topo grid and mark it for QA."""
     head_half_x = 1.12 * r_head
@@ -282,11 +280,11 @@ def _draw_topo_grid_head_background(
     head_ax = add_slot_axes(head_rect, zorder=0)
     head_ax.set_facecolor("none")
     head_ax._brainplot_is_background = True
-    _draw_head_outline(head_ax, style, legacy=legacy)
+    _draw_head_outline(head_ax, style)
     return head_ax
 
 
-def _name_electrode(ax, name, style, *, legacy=False):
+def _name_electrode(ax, name, style):
     from ._axes import house_font
 
     ax.annotate(
@@ -298,5 +296,5 @@ def _name_electrode(ax, name, style, *, legacy=False):
         ha="center",
         va="bottom",
         color=style.ink,
-        fontproperties=house_font(style.tick_size, legacy=legacy),
+        fontproperties=house_font(style.tick_size),
     )

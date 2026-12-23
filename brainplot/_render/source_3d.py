@@ -594,7 +594,6 @@ def plot_source_3d(
     from .._style import resolve_style
 
     active = resolve_style(style)
-    is_legacy = active.name == "legacy"
     lo = -fmax if signed else fmin
     norm = mcolors.Normalize(vmin=lo, vmax=fmax)
     bar_cmap = signed_threshold_cmap(cmap, fmin, fmax) if signed else threshold_cmap(cmap)
@@ -652,7 +651,7 @@ def plot_source_3d(
         hdr = "L" if h == "lh" else "R"
         if len(view_list) > 1:
             hdr = f"{hdr} ({view})"
-        ax_i.set_title(hdr, fontproperties=house_font(7.5, legacy=is_legacy), color=active.ink, pad=3)
+        ax_i.set_title(hdr, fontproperties=house_font(7.5), color=active.ink, pad=3)
         img_axes.append(ax_i)
 
     cbar_ax = cax if cax is not None else container.add_subplot(gs[1, :])
@@ -667,8 +666,8 @@ def plot_source_3d(
     cb.outline.set_edgecolor(active.ink)
     cb.ax.tick_params(labelsize=6.5, length=2.0, width=0.5, colors=active.ink)
     for lbl in cb.ax.get_xticklabels():
-        lbl.set_fontproperties(house_font(6.5, legacy=is_legacy))
-    cb.set_label(colorbar_label, fontproperties=house_font(7.0, legacy=is_legacy), color=active.ink, labelpad=2)
+        lbl.set_fontproperties(house_font(6.5))
+    cb.set_label(colorbar_label, fontproperties=house_font(7.0), color=active.ink, labelpad=2)
 
     root_fig._brainplot_provenance = {
         "steps": [

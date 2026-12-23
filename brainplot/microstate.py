@@ -216,7 +216,7 @@ def plot(
 
             own_fig = kwargs.get("ax") is None and not compose
             ax_gfp = plot_gfp(plot_data, compose=compose, **kwargs)
-            if own_fig and active.name != "legacy" and ax_gfp.get_legend_handles_labels()[0]:
+            if own_fig and ax_gfp.get_legend_handles_labels()[0]:
                 from ._render._axes import legend_above
 
                 legend_above(ax_gfp, active, handlelength=0.9, handleheight=0.9, handletextpad=0.4, columnspacing=1.2)
@@ -333,7 +333,6 @@ def _templates(
         )
     k = mat.shape[0]
     active = resolve_style(style)
-    is_legacy = active.name == "legacy"
     use_cmap = cmap if cmap is not None else active.cmap
     use_labels = list(labels) if labels is not None else [f"S{i + 1}" for i in range(k)]
     if len(use_labels) != k:
@@ -403,7 +402,6 @@ def _templates(
             label_pt=active.title_size,
             sub_pt=active.tick_size,
             frame_lw=frame_lw,
-            legacy=is_legacy,
             item=i,
         )
     nat_size = None
@@ -446,7 +444,7 @@ def _template_rows(
             axes=axes,
             **look,
         )
-        font = {"fontproperties": house_font(active.title_size, legacy=active.name == "legacy"), "color": active.ink}
+        font = {"fontproperties": house_font(active.title_size), "color": active.ink}
         text = f"K = {name}" if isinstance(name, int) else str(name)
         at = {"xycoords": "axes fraction", "xytext": (-7, 0), "textcoords": "offset points", "annotation_clip": False}
         tag("name", axes[0].annotate(text, (0, 0.5), ha="right", va="center", **at, **font), item=len(maps))

@@ -1,6 +1,6 @@
 """Regression tests for two-level canvas building blocks, in-memory mosaic,
 significance_mask bars, schema physical units, ingest domain delegation,
-and lazy optional dependencies / explicit legacy mode in waveform.py.
+and lazy optional dependencies / no eager imports in waveform.py.
 """
 
 from __future__ import annotations
@@ -8,7 +8,6 @@ from __future__ import annotations
 import io
 import subprocess
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 
 import matplotlib
@@ -24,7 +23,6 @@ import brainplot as bp
 from brainplot._readers.schema import AnalysisBundle, ElectrodeMontage, PhysicalUnits, Provenance
 from brainplot._render.topomap import plot_topomap, plot_topomap_row
 from brainplot._render.waveform import (
-    _is_legacy_style,
     plot_erp_topo_grid,
     plot_erp_waveform,
     render_erp_topo_grid,
@@ -469,34 +467,8 @@ def test_waveform_array_path_does_not_import_mne_or_scipy() -> None:
     assert proc.returncode == 0, f"Subprocess failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
 
 
-def test_waveform_explicit_legacy_style_attribute_and_parameter() -> None:
-    @dataclass(frozen=True)
-    class _ExplicitStyle:
-        name: str
-        legacy: bool | None = None
-        mode: str | None = None
-
-    # Explicit attribute overrides name string
-    assert _is_legacy_style(_ExplicitStyle(name="custom", legacy=True)) is True
-    assert _is_legacy_style(_ExplicitStyle(name="legacy", legacy=False)) is False
-    assert _is_legacy_style(_ExplicitStyle(name="custom", mode="legacy")) is True
-    assert _is_legacy_style(_ExplicitStyle(name="legacy", mode="modern")) is False
-    # Explicit parameter overrides attribute
-    assert _is_legacy_style(_ExplicitStyle(name="custom", legacy=False), legacy=True) is True
-    assert _is_legacy_style(_ExplicitStyle(name="legacy", legacy=True), legacy=False) is False
-    # Backwards-compatible fallback when attribute is absent
-    assert _is_legacy_style(_ExplicitStyle(name="legacy")) is True
-    assert _is_legacy_style(_ExplicitStyle(name="brain-paper")) is False
-
-    # End-to-end call with explicit legacy=True on non-legacy style
-    times = np.linspace(-0.2, 0.6, 41)
-    ax = plot_erp_waveform(np.sin(2.0 * np.pi * times), times=times, unit="uV", legacy=True)
-    assert ax is not None
-    plt.close(ax.figure)
-
-
 # ===========================================================================
-# 6. Round-1 blind review regression tests (SubFigure Display, legacy SubFigure,
+# 6. Round-1 blind review regression tests (SubFigure Display, waveform on a SubFigure,
 #    cross-SubFigure ERP image cax, topo kind="psd" subfig, and minor cleanups)
 # ===========================================================================
 
@@ -540,7 +512,7 @@ def test_subfigure_hosted_ax_display_wraps_root_figure_and_saves(tmp_path: Path)
     assert out_png.exists() and out_png.stat().st_size > 0
 
 
-def test_erp_waveform_legacy_on_subfigure_and_subfig_ax() -> None:
+def test_erp_waveform_on_subfigure_and_subfig_ax() -> None:
     times = np.linspace(-0.2, 0.6, 41)
     wave = np.sin(2.0 * np.pi * 2.5 * times) * 3.0
 
@@ -549,12 +521,12 @@ def test_erp_waveform_legacy_on_subfigure_and_subfig_ax() -> None:
     sf1, sf2 = fig.subfigures(1, 2)
     before = _snapshot_fig_state(fig)
 
-    ax1 = plot_erp_waveform(wave, times=times, unit="uV", subfig=sf1, legacy=True)
+    ax1 = plot_erp_waveform(wave, times=times, unit="uV", subfig=sf1)
     assert ax1 in sf1.axes
     _assert_fig_state_preserved(fig, before)
 
     ax_hosted = sf2.add_subplot(111)
-    disp2 = bp.erp.plot(wave, times=times, unit="uV", ax=ax_hosted, style="legacy")
+    disp2 = bp.erp.plot(wave, times=times, unit="uV", ax=ax_hosted)
     assert disp2.fig is fig
     assert disp2.ax is ax_hosted
     _assert_fig_state_preserved(fig, before)

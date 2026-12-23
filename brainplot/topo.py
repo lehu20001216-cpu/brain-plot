@@ -123,7 +123,7 @@ def _plot_uncertainty_direct(
         f"Uncertainty ({uncertainty_label})", fontproperties=house_font(active.title_size), color=active.ink, pad=4
     )
 
-    if (own_fig or subfig is not None) and active.name != "legacy":
+    if own_fig or subfig is not None:
         if ax_mean.images:
             cb_m = fig.colorbar(ax_mean.images[0], ax=ax_mean, shrink=0.72, fraction=0.06, pad=0.04)
             style_colorbar(cb_m, vlim=ax_mean.images[0].get_clim(), label="µV" if unit in (None, "uV") else unit)
@@ -369,7 +369,7 @@ def plot(
                     target_container = kwargs.get("subfig") or fig
                     target_container.suptitle(
                         str(row_title),
-                        fontproperties=house_font(active.title_size + 0.5, legacy=(active.name == "legacy")),
+                        fontproperties=house_font(active.title_size + 0.5),
                         color=active.ink,
                     )
                 fig._brainplot_provenance = {
@@ -388,7 +388,7 @@ def plot(
                 disp = Display(fig, list(row_axes), kind="psd_topomap")
                 return apply_post_plot_options(disp, post_opts, active=active)
 
-            external_cax, _own_fig = prepare_axes_and_cax(kwargs, with_cax=(active.name != "legacy"))
+            external_cax, _own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
 
             if is_spectrum:
                 freqs_arr, psd_vals, _sem, spec_info = extract_spectrum(data, picks=picks, average_channels=False)

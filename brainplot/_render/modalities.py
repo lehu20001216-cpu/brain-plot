@@ -250,7 +250,6 @@ def plot_erp_image(
     ax = new_ax(ax, mode="tfr", style=style)
     _validate_cax(ax, cax)
     active = apply_style(ax, style, mode="tfr")
-    is_legacy = active.name == "legacy"
 
     dt = float(t_sec[1] - t_sec[0]) if len(t_sec) > 1 else 0.01
     extent = [t_sec[0] - dt / 2, t_sec[-1] + dt / 2, 0.5, n_trials + 0.5]
@@ -274,8 +273,8 @@ def plot_erp_image(
         ax.plot(overlay_curve, row_y, color="white", lw=1.5, alpha=0.65, zorder=4, clip_on=True)
         curve = ax.plot(overlay_curve, row_y, color=active.ink, lw=0.75, zorder=5, clip_on=True, label="_sort_curve")
         tag("overlay", *curve)
-    time_axis(ax, t_sec, time_unit, mode="tfr", legacy=is_legacy, style=active)
-    ax.set_ylabel("Trials" + (" (sorted)" if sort_by is not None else ""), fontproperties=house_font(legacy=is_legacy))
+    time_axis(ax, t_sec, time_unit, mode="tfr", style=active)
+    ax.set_ylabel("Trials" + (" (sorted)" if sort_by is not None else ""), fontproperties=house_font())
     if cax is not None:
         bar = ax.figure.colorbar(im, cax=cax)
         cbar_label = "a.u." if unit in ("a.u.", "au") else "µV"
@@ -434,7 +433,7 @@ def plot_behavior(
     - ``'point_ci'``: individual jittered dots + mean & 95% CI; with ``hue``, one dodged point per level.
     - ``'interaction'``: group (``hue``) × condition (``x``) means with 95% CI and optional raw dots.
 
-    Legacy / diagnostic geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
+    Other geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
     ``'violin'``, ``'scatter'``) remain available for backwards compatibility.
 
     ``colors`` gives one color per condition, in order or by name.
@@ -482,7 +481,6 @@ def plot_behavior(
         beh_h_mm = 56.0
         ax = new_ax(ax, figsize=(beh_w_mm * MM, beh_h_mm * MM), mode="behavior", style=style)
         active = with_colors(apply_style(ax, style, n_series=len(hues)), colors, hues)
-        is_legacy = active.name == "legacy"
         look = part_looks("points by hue" if dodge else "interaction", active)
         dots = look("point") if show_points else None
         mean, bar = look("estimate"), look("errorbar")
@@ -518,8 +516,8 @@ def plot_behavior(
 
         ax.set_xlim(-0.45, len(groups) - 0.55)
         _name_categories(ax, groups)
-        ax.set_xlabel(_axis_label(x), fontproperties=house_font(active.font_size, legacy=is_legacy))
-        ax.set_ylabel(_axis_label(y), fontproperties=house_font(active.font_size, legacy=is_legacy))
+        ax.set_xlabel(_axis_label(x), fontproperties=house_font(active.font_size))
+        ax.set_ylabel(_axis_label(y), fontproperties=house_font(active.font_size))
         key = look("legend") if keys else None
         if key is not None:
             styled_legend(ax, active, key, handles=keys, labels=[str(h) for h in hues])
@@ -541,7 +539,6 @@ def plot_behavior(
         beh_h_mm = 56.0
         ax = new_ax(ax, figsize=(beh_w_mm * MM, beh_h_mm * MM), mode="behavior", style=style)
         active = apply_style(ax, style, n_series=len(groups))
-        is_legacy = active.name == "legacy"
         pos = np.arange(len(groups), dtype=float)
 
         # Draw within-subject connecting lines
@@ -592,8 +589,8 @@ def plot_behavior(
 
         ax.set_xlim(-0.42, len(groups) - 0.58)
         _name_categories(ax, groups)
-        ax.set_xlabel(_axis_label(x_lbl), fontproperties=house_font(active.font_size, legacy=is_legacy))
-        ax.set_ylabel(_axis_label(y_lbl), fontproperties=house_font(active.font_size, legacy=is_legacy))
+        ax.set_xlabel(_axis_label(x_lbl), fontproperties=house_font(active.font_size))
+        ax.set_ylabel(_axis_label(y_lbl), fontproperties=house_font(active.font_size))
         return ax
 
     if kind == "point_ci":
@@ -611,7 +608,6 @@ def plot_behavior(
         beh_h_mm = 56.0
         ax = new_ax(ax, figsize=(beh_w_mm * MM, beh_h_mm * MM), mode="behavior", style=style)
         active = with_colors(apply_style(ax, style, n_series=len(groups)), colors, groups)
-        is_legacy = active.name == "legacy"
         look = part_looks("points", active)
         dots, mean, bar = look("point") if show_points else None, look("estimate"), look("errorbar")
         pos = np.arange(len(groups), dtype=float)
@@ -628,8 +624,8 @@ def plot_behavior(
 
         ax.set_xlim(-0.45, len(groups) - 0.55)
         _name_categories(ax, groups)
-        ax.set_xlabel(_axis_label(x_lbl), fontproperties=house_font(active.font_size, legacy=is_legacy))
-        ax.set_ylabel(_axis_label(y_lbl), fontproperties=house_font(active.font_size, legacy=is_legacy))
+        ax.set_xlabel(_axis_label(x_lbl), fontproperties=house_font(active.font_size))
+        ax.set_ylabel(_axis_label(y_lbl), fontproperties=house_font(active.font_size))
         return ax
 
     groups, arrays, halves, x_lbl, y_lbl = _groups_with_ci(data, x, y, order)
@@ -650,7 +646,6 @@ def plot_behavior(
         beh_h_mm = 56.0
     ax = new_ax(ax, figsize=(beh_w_mm * MM, beh_h_mm * MM), mode="behavior", style=style)
     active = apply_style(ax, style, n_series=len(groups))
-    is_legacy = active.name == "legacy"
     pos = np.arange(len(groups), dtype=float)
     rng = np.random.default_rng(0)
 
@@ -734,8 +729,8 @@ def plot_behavior(
     _name_categories(ax, groups)
     if kind == "raincloud":
         ax.set_xlim(-0.48, len(groups) - 0.52)
-    ax.set_xlabel(_axis_label(x_lbl), fontproperties=house_font(active.font_size, legacy=is_legacy))
-    ax.set_ylabel(_axis_label(y_lbl), fontproperties=house_font(active.font_size, legacy=is_legacy))
+    ax.set_xlabel(_axis_label(x_lbl), fontproperties=house_font(active.font_size))
+    ax.set_ylabel(_axis_label(y_lbl), fontproperties=house_font(active.font_size))
     return ax
 
 
@@ -846,7 +841,6 @@ def _draw_conn_circle(
     symmetrize: bool,
     cax: Axes | None,
     active: Any,
-    is_legacy: bool,
 ) -> Axes:
     """Shared circular connectogram renderer with quadratic Bezier bundling, grouping, radial labels, and colorbar."""
     from matplotlib import colormaps
@@ -993,7 +987,7 @@ def _draw_conn_circle(
             rotation_mode="anchor",
             fontsize=lbl_size,
             color=active.ink,
-            fontproperties=house_font(lbl_size, legacy=is_legacy),
+            fontproperties=house_font(lbl_size),
             zorder=5,
         )
         tag("name", text)
@@ -1111,7 +1105,6 @@ def plot_conn(
         ax = new_ax(ax, mode="tfr", style=style)
     _validate_cax(ax, cax)
     active = apply_style(ax, style)
-    is_legacy = active.name == "legacy"
 
     if kind == "matrix":
         shown = np.ma.masked_where(np.abs(mat) < float(threshold), mat) if threshold is not None else mat
@@ -1145,7 +1138,6 @@ def plot_conn(
         symmetrize=symmetrize,
         cax=cax,
         active=active,
-        is_legacy=is_legacy,
     )
 
 
@@ -1198,7 +1190,6 @@ def plot_distribution(
     active = apply_style(ax, style, n_series=len(groups))
     dash = design_dashes(groups, active.colors)
     active = with_colors(active, None, groups)
-    is_legacy = active.name == "legacy"
 
     if kind == "ecdf":
         ax._brainplot_fixed_y = True  # no room for the key above a probability of 1
@@ -1208,8 +1199,8 @@ def plot_distribution(
             col = active.colors[i % len(active.colors)]
             name = g if len(groups) > 1 else None
             tag("line", *ax.step(s, p, where="post", color=col, lw=1.2, ls=dash[i], label=name), item=i)
-        ax.set_xlabel(_axis_label(val_lbl), fontproperties=house_font(legacy=is_legacy))
-        ax.set_ylabel("Cumulative probability", fontproperties=house_font(legacy=is_legacy))
+        ax.set_xlabel(_axis_label(val_lbl), fontproperties=house_font())
+        ax.set_ylabel("Cumulative probability", fontproperties=house_font())
         ax.set_ylim(0.0, 1.02)
     elif kind == "hist":
         edges = np.histogram_bin_edges(np.concatenate(arrays), bins=bins)  # one set of bins, or counts do not compare
@@ -1218,8 +1209,8 @@ def plot_distribution(
             name = g if len(groups) > 1 else None
             _, _, bars = ax.hist(vals, bins=edges, color=col, alpha=0.45, edgecolor=col, lw=0.7, label=name)
             tag("bar", *bars, item=i)
-        ax.set_xlabel(_axis_label(val_lbl), fontproperties=house_font(legacy=is_legacy))
-        ax.set_ylabel("Count", fontproperties=house_font(legacy=is_legacy))
+        ax.set_xlabel(_axis_label(val_lbl), fontproperties=house_font())
+        ax.set_ylabel("Count", fontproperties=house_font())
     elif kind == "qq":
         from scipy.stats import norm
 
@@ -1231,8 +1222,8 @@ def plot_distribution(
             slope, intercept = np.polyfit(theo, vals, 1) if vals.size >= 2 else (1.0, 0.0)
             line = ax.plot(theo, slope * theo + intercept, color=active.ink if name is None else col, lw=0.8, ls="--")
             tag("fit", *line, item=i)
-        ax.set_xlabel("Theoretical quantiles", fontproperties=house_font(legacy=is_legacy))
-        ax.set_ylabel(f"Sample quantiles ({_axis_label(val_lbl)})", fontproperties=house_font(legacy=is_legacy))
+        ax.set_xlabel("Theoretical quantiles", fontproperties=house_font())
+        ax.set_ylabel(f"Sample quantiles ({_axis_label(val_lbl)})", fontproperties=house_font())
 
     if len(groups) > 1:
         legend_above(ax, active)
@@ -1318,11 +1309,10 @@ def plot_sequence(
     strip = (PANEL_SIZE_MM["erp"][0] * MM, 22.0 * MM) if kind == "ribbon" and not is_2d_ribbon else None
     ax = new_ax(ax, figsize=strip, mode="erp", style=style)
     active = apply_style(ax, style, n_series=len(order))
-    is_legacy = active.name == "legacy"
     palette = (
         list(state_colors)
         if state_colors is not None
-        else (STATE_COLOURS if active.name in ("brain-paper", "nature", "cell", "legacy") else active.colors)
+        else (STATE_COLOURS if active.name in ("brain-paper", "nature", "cell") else active.colors)
     )
     use_hatch = (
         bool(hatch)
@@ -1342,8 +1332,8 @@ def plot_sequence(
             for i, bar in enumerate(bars):
                 bar.set_hatch(MICROSTATE_HATCHES[i % len(MICROSTATE_HATCHES)])
         ax.set_xticks(pos, [str(s) for s in order])
-        ax.set_ylabel("Occupancy (%)", fontproperties=house_font(active.font_size, legacy=is_legacy))
-        ax.set_xlabel("State", fontproperties=house_font(active.font_size, legacy=is_legacy))
+        ax.set_ylabel("Occupancy (%)", fontproperties=house_font(active.font_size))
+        ax.set_xlabel("State", fontproperties=house_font(active.font_size))
     elif kind == "transitions":
         idx_map = {s: i for i, s in enumerate(order)}
         k = len(order)
@@ -1358,8 +1348,8 @@ def plot_sequence(
         look = {"cmap": MAGNITUDE_CMAP, "vlim": limits, "square": True, "ax": ax, "style": style}
         plot_heatmap(probs, row_labels=names, col_labels=names, annotate=few, **look)
         im = ax.images[-1]
-        ax.set_xlabel("To state", fontproperties=house_font(active.font_size, legacy=is_legacy))
-        ax.set_ylabel("From state", fontproperties=house_font(active.font_size, legacy=is_legacy))
+        ax.set_xlabel("To state", fontproperties=house_font(active.font_size))
+        ax.set_ylabel("From state", fontproperties=house_font(active.font_size))
         if not few:
             cb = ax.figure.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
             style_colorbar(cb, vlim=limits, label="Probability")
@@ -1408,7 +1398,7 @@ def plot_sequence(
                             str(s),
                             ha="center",
                             va="center",
-                            fontproperties=house_font(active.tick_size, legacy=is_legacy),
+                            fontproperties=house_font(active.tick_size),
                             color=_contrast_ink(col),
                             fontweight="bold",
                             zorder=5,
@@ -1424,18 +1414,18 @@ def plot_sequence(
         if is_2d_ribbon:
             ax.set_yticks([n_rows - 0.5 - i for i in range(n_rows)])
             y_labs = list(row_labels) if row_labels is not None else [f"S{i + 1:02d}" for i in range(n_rows)]
-            ax.set_yticklabels(y_labs, fontproperties=house_font(active.tick_size, legacy=is_legacy), color=active.ink)
+            ax.set_yticklabels(y_labs, fontproperties=house_font(active.tick_size), color=active.ink)
             ax.spines["left"].set_visible(False)
             ax.tick_params(axis="y", length=0, pad=2.0)
         else:
             ax.set_yticks([])
         if times is not None:
-            time_axis(ax, t, time_unit, mode="microstate", legacy=is_legacy, style=active)
+            time_axis(ax, t, time_unit, mode="microstate", style=active)
             ax.set_xlim(t_lo, t_hi)
         else:
             ax.set_xlabel(
                 "Sample",
-                fontproperties=house_font(active.font_size, legacy=is_legacy),
+                fontproperties=house_font(active.font_size),
             )
     return ax
 
@@ -1491,7 +1481,6 @@ def plot_stats(
         size = (PANEL_SIZE_MM["erp"][0] * MM, (14.0 + 6.0 * rows) * MM)
     ax = new_ax(ax, figsize=size, mode="erp", style=style)
     active = apply_style(ax, style)
-    is_legacy = active.name == "legacy"
 
     if kind == "scatter":
         df = normalize_dataframe(data, required_cols=[x, y] if (x and y) else None, name="stats data")
@@ -1532,8 +1521,8 @@ def plot_stats(
                 half = student_t.ppf(0.975, xv.size - 2) * s * np.sqrt(1 / xv.size + (xs - xv.mean()) ** 2 / sxx)
                 tag("band", ax.fill_between(xs, fit - half, fit + half, color=active.ink, alpha=0.10, lw=0, zorder=1))
             tag("fit", *ax.plot(xs, fit, color=active.ink, lw=1.0))
-        ax.set_xlabel(_axis_label(xc), fontproperties=house_font(legacy=is_legacy))
-        ax.set_ylabel(_axis_label(yc), fontproperties=house_font(legacy=is_legacy))
+        ax.set_xlabel(_axis_label(xc), fontproperties=house_font())
+        ax.set_ylabel(_axis_label(yc), fontproperties=house_font())
         return ax
 
     # forest
@@ -1582,7 +1571,7 @@ def plot_stats(
     tag("errorbar", *dots[1], *dots[2])
     ax.set_yticks(y_pos, [str(s) for s in lbls])
     ax.set_ylim(eff.size - 0.5, -0.5)  # the first effect on top, as in a table
-    ax.set_xlabel("Effect size", fontproperties=house_font(legacy=is_legacy))
+    ax.set_xlabel("Effect size", fontproperties=house_font())
     return ax
 
 
@@ -1635,7 +1624,6 @@ def plot_grammar(
     ax = new_ax(ax, mode="erp", style=style)
     groups = list(dict.fromkeys(df[hue])) if hue else [None]
     active = apply_style(ax, style, n_series=len(groups))
-    is_legacy = active.name == "legacy"
 
     legend_handles = None
     if geom in ("bar", "box"):
@@ -1714,8 +1702,8 @@ def plot_grammar(
             else:  # line
                 ax.plot(sub[xc], sub[yc], color=col, lw=1.2, marker="o", ms=3, label=lbl)
 
-    ax.set_xlabel(_axis_label(xc), fontproperties=house_font(legacy=is_legacy))
-    ax.set_ylabel(_axis_label(yc), fontproperties=house_font(legacy=is_legacy))
+    ax.set_xlabel(_axis_label(xc), fontproperties=house_font())
+    ax.set_ylabel(_axis_label(yc), fontproperties=house_font())
     if hue is not None:
         if legend_handles is not None:
             ax.legend(handles=legend_handles, frameon=False, fontsize=STYLE["legend.fontsize"], loc="best")
@@ -1774,7 +1762,6 @@ def plot_source(
     ax = new_ax(ax, mode="erp", style=style)
     n_series = min(mat.shape[0], 6) if kind == "timecourse" and mat.shape[0] <= 6 else 1
     active = apply_style(ax, style, n_series=n_series)
-    is_legacy = active.name == "legacy"
 
     if kind == "timecourse" and mat.shape[0] > 6:
         from .._house import BUTTERFLY_TRACE
@@ -1807,8 +1794,8 @@ def plot_source(
 
     if t_sec[0] <= 0.0 <= t_sec[-1]:
         zero_lines(ax, active, v=0)
-    time_axis(ax, t_sec, time_unit, mode="waveform", legacy=is_legacy)
-    ax.set_ylabel("Source amplitude", fontproperties=house_font(legacy=is_legacy))
+    time_axis(ax, t_sec, time_unit, mode="waveform")
+    ax.set_ylabel("Source amplitude", fontproperties=house_font())
     return ax
 
 

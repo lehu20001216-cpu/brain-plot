@@ -5,7 +5,7 @@ from matplotlib.axes import Axes
 
 from .._design import design_colors, design_dashes, shown
 from .._inputs import seconds, uniform_centers
-from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO_LEGACY, format_tick_value
+from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, format_tick_value
 from .._parts import tag
 from .._style import resolve_style
 from .._tokens import MAGNITUDE_CMAP
@@ -69,10 +69,8 @@ def draw_tfr_mask_outline(ax, sig_mask, times, freqs, *, color="black", lw=0.8):
 
 
 def _draw_edges(ax, sig_mask, x_edges, y_edges, *, color="black", lw=0.6):
-    from .._style import resolve_active_style
 
-    if not resolve_active_style().legacy:  # a hairline outline: the colour inside carries the effect
-        color, lw = ("#1A1D22" if color == "black" else color), 0.7 * lw
+    color, lw = ("#1A1D22" if color == "black" else color), 0.7 * lw
     segs_x, segs_y = [], []
     # Horizontal edges (between rows)
     pad_r = np.pad(sig_mask, ((1, 1), (0, 0)), mode="constant", constant_values=False)
@@ -91,7 +89,7 @@ def _draw_edges(ax, sig_mask, x_edges, y_edges, *, color="black", lw=0.6):
         tag("significance", *ax.plot(xs, ys, color=color, lw=lw, solid_capstyle="projecting", zorder=4))
 
 
-def draw_cluster_raster(ax, values, sig_mask, display, times, cmap, vmin, vmax, *, legacy=False):
+def draw_cluster_raster(ax, values, sig_mask, display, times, cmap, vmin, vmax):
     """Render the prepared raster; axis units and decoration belong to the caller."""
     n_rows = values.shape[0]
     dt = float(times[1] - times[0]) if len(times) > 1 else 1.0
@@ -109,13 +107,7 @@ def draw_cluster_raster(ax, values, sig_mask, display, times, cmap, vmin, vmax, 
         rasterized=True,
     )
     if sig_mask.any() and not sig_mask.all():
-        if legacy:
-            if n_rows > 1 and len(times) > 1:
-                ax.contour(
-                    times, np.arange(n_rows), sig_mask.astype(float), levels=[0.5], colors="black", linewidths=0.4
-                )
-        else:
-            draw_stepped_mask_outline(ax, sig_mask, times, color="black", lw=0.6)
+        draw_stepped_mask_outline(ax, sig_mask, times, color="black", lw=0.6)
     return im
 
 
@@ -213,8 +205,7 @@ def _resolve_tfr_vlim(values, measure, vlim):
 def _resolve_tfr_cmap(measure, cmap, active):
     if cmap is not None:
         return cmap
-    is_legacy = active.name == "legacy"
-    return TFR_CMAP["itc"] if measure == "itc" else (TFR_CMAP["power"] if is_legacy else active.cmap)
+    return TFR_CMAP["itc"] if measure == "itc" else (active.cmap)
 
 
 def _tfr_colorbar_label(measure, unit):
@@ -224,7 +215,6 @@ def _tfr_colorbar_label(measure, unit):
 def _configure_tfr_axes(ax, times, freqs, *, time_unit, active):
     from matplotlib.ticker import NullFormatter, NullLocator
 
-    is_legacy = active.name == "legacy"
     ax.set_yscale("log")
     if len(freqs) > 1:
         ax.set_ylim(freqs[0], freqs[-1])
@@ -234,19 +224,15 @@ def _configure_tfr_axes(ax, times, freqs, *, time_unit, active):
     ax.yaxis.set_minor_locator(NullLocator())
     ax.yaxis.set_minor_formatter(NullFormatter())
     ax.set_yticks(y_ticks, [f"{f:g}" for f in y_ticks])
-    time_axis(ax, times, time_unit, mode="tfr", legacy=is_legacy, style=active)
+    time_axis(ax, times, time_unit, mode="tfr", style=active)
     ax.set_ylabel(
         "Frequency (Hz)",
-        fontproperties=house_font(active.font_size, legacy=is_legacy),
+        fontproperties=house_font(active.font_size),
         color=active.ink,
         labelpad=2,
     )
     if times[0] <= 0 <= times[-1]:
-        zero_kw = (
-            TFR_ZERO_LEGACY
-            if is_legacy
-            else dict(color=active.tfr_zero_color, lw=active.tfr_zero_lw, ls="--", zorder=2)
-        )
+        zero_kw = dict(color=active.tfr_zero_color, lw=active.tfr_zero_lw, ls="--", zorder=2)
         tag("event_line", ax.axvline(0, **zero_kw))
 
 
@@ -429,7 +415,7 @@ def plot_tfr(
     if cax is not None:
         label = _tfr_colorbar_label(measure, unit)
         bar = ax.figure.colorbar(artist, cax=cax)
-        style_colorbar(bar, vlim=None if active.name == "legacy" else (low, high), label=label)
+        style_colorbar(bar, vlim=(low, high), label=label)
     return ax
 
 
@@ -572,7 +558,6 @@ def plot_tfr_joint(
     low, high = _resolve_tfr_vlim(combined_for_vlim, measure, vlim)
 
     active = resolve_style(style)
-    is_legacy = active.name == "legacy"
     use_cmap = _resolve_tfr_cmap(measure, cmap, active)
     cbar_label = _tfr_colorbar_label(measure, unit)
 
@@ -595,10 +580,10 @@ def plot_tfr_joint(
     for i, (vec, m_title) in enumerate(zip(map_vecs, map_titles)):
         ax_t = slots.maps[i]()
         ax_t.patch.set_facecolor(active.facecolor)
-        draw_topomap(vec, picked_info, axes=ax_t, show=False, legacy=is_legacy, **topo_kw)
+        draw_topomap(vec, picked_info, axes=ax_t, show=False, **topo_kw)
         when = ax_t.set_title(
             m_title,
-            fontproperties=house_font(active.title_size, legacy=is_legacy),
+            fontproperties=house_font(active.title_size),
             color=active.ink,
             pad=3.0,
         )
@@ -644,7 +629,7 @@ def plot_tfr_joint(
 
     cax = slots.panel_bar()
     cb = root.colorbar(mesh, cax=cax)
-    style_colorbar(cb, vlim=None if is_legacy else (low, high), label=cbar_label)
+    style_colorbar(cb, vlim=(low, high), label=cbar_label)
 
     if title:
         if isinstance(container, SubFigure):
@@ -702,7 +687,6 @@ def plot_tfr_topo_grid(
 
     low, high = _resolve_tfr_vlim(vals_3d, measure, vlim)
     active = resolve_style(style)
-    is_legacy = active.name == "legacy"
     use_cmap = _resolve_tfr_cmap(measure, cmap, active)
     cbar_label = _tfr_colorbar_label(measure, unit)
 
@@ -734,7 +718,6 @@ def plot_tfr_topo_grid(
         w_mm=w_mm,
         h_mm=h_mm,
         style=active,
-        legacy=is_legacy,
     )
 
     # 2. Per-channel spectrogram insets
@@ -759,7 +742,7 @@ def plot_tfr_topo_grid(
         if len(f_hz) > 1:
             ch_ax.set_ylim(float(f_hz[0]), float(f_hz[-1]))
         if t_s[0] <= 0.0 <= t_s[-1]:
-            ch_ax.axvline(0.0, color="white" if not is_legacy else "0.35", lw=0.45, ls="--", alpha=0.8, zorder=3)
+            ch_ax.axvline(0.0, color="white", lw=0.45, ls="--", alpha=0.8, zorder=3)
         from matplotlib.ticker import NullFormatter, NullLocator
 
         ch_ax.set_xticks([])
@@ -773,7 +756,7 @@ def plot_tfr_topo_grid(
             ch_ax.spines[side].set_visible(True)
             ch_ax.spines[side].set_linewidth(0.35)
             ch_ax.spines[side].set_edgecolor(active.spine)
-        _name_electrode(ch_ax, ch_name, active, legacy=is_legacy)
+        _name_electrode(ch_ax, ch_name, active)
         channel_axes.append(ch_ax)
 
     # 3. The scale, one empty panel with its axes labelled
@@ -796,7 +779,7 @@ def plot_tfr_topo_grid(
         [format_tick_value(t_s[0] * scale_x), f"{t_s[-1] * scale_x:g} {time_unit}"],
         fontsize=active.tick_size,
         color=active.muted,
-        fontfamily=house_families(legacy=is_legacy),
+        fontfamily=house_families(),
     )
     from matplotlib.ticker import NullFormatter, NullLocator
 
@@ -807,7 +790,7 @@ def plot_tfr_topo_grid(
         [f"{f_hz[0]:g}", f"{f_hz[-1]:g} Hz"],
         fontsize=active.tick_size,
         color=active.muted,
-        fontfamily=house_families(legacy=is_legacy),
+        fontfamily=house_families(),
     )
     scale_ax.tick_params(length=1.8, width=0.45, pad=2.8)
     from ._axes import avoid_corner_tick_overlap
@@ -817,7 +800,7 @@ def plot_tfr_topo_grid(
     cax = _add_slot_axes(np.array([w_mm - 12.0, 2.0, 2.2, bar_mm]) / canvas, zorder=3)
     if last_mesh is not None:
         cb = root_fig.colorbar(last_mesh, cax=cax)
-        style_colorbar(cb, vlim=None if is_legacy else (low, high), label=cbar_label)
+        style_colorbar(cb, vlim=(low, high), label=cbar_label)
 
     if title:
         if host_ax is not None:
@@ -932,15 +915,12 @@ def plot_cluster_raster(
     active = apply_style(ax, style)
     from matplotlib import colormaps
 
-    is_legacy = active.name == "legacy"
-    default_cluster_cmap = (
-        CLUSTER_CMAP["F"] if statistic == "F" else (CLUSTER_CMAP["signed"] if is_legacy else active.cmap)
-    )
+    default_cluster_cmap = CLUSTER_CMAP["F"] if statistic == "F" else (active.cmap)
     palette = colormaps.get_cmap(default_cluster_cmap if cmap is None else cmap)
     palette = palette.with_extremes(bad="white")
-    artist = draw_cluster_raster(ax, mat, sig, display, times, palette, low, high, legacy=is_legacy)
+    artist = draw_cluster_raster(ax, mat, sig, display, times, palette, low, high)
     tag("image", artist)
-    ytick_size = 5.0 if is_legacy else max(5.5, active.tick_size)
+    ytick_size = max(5.5, active.tick_size)
     n_ch = len(channels)
     if n_ch > 20:
         fig_h_in = float(ax.figure.get_figheight())
@@ -955,15 +935,12 @@ def plot_cluster_raster(
             ax.set_yticks(np.arange(n_ch), labels=channels, fontsize=ytick_size)
     else:
         ax.set_yticks(np.arange(n_ch), labels=channels, fontsize=ytick_size)
-    time_axis(ax, times, time_unit, mode="cluster", legacy=is_legacy, style=active)
-    ax.set_ylabel("Channel", fontproperties=house_font(active.font_size, legacy=is_legacy), color=active.ink)
+    time_axis(ax, times, time_unit, mode="cluster", style=active)
+    ax.set_ylabel("Channel", fontproperties=house_font(active.font_size), color=active.ink)
     if cax is not None:
         bar = ax.figure.colorbar(artist, cax=cax)
-        if is_legacy:
-            style_colorbar(bar, size=5)
-        else:
-            stat_lbl = r"$\it{F}$" if statistic == "F" else r"$\it{t}$"
-            style_colorbar(bar, size=6, vlim=(low, high), label=stat_lbl)
+        stat_lbl = r"$\it{F}$" if statistic == "F" else r"$\it{t}$"
+        style_colorbar(bar, size=6, vlim=(low, high), label=stat_lbl)
     return ax
 
 
@@ -1189,7 +1166,6 @@ def plot_psd(
 
     ax = new_ax(ax, mode="waveform", style=style)
     active = apply_style(ax, style)
-    is_legacy = active.name == "legacy"
     names = labels if labels is not None else list(map(str, range(n_curves)))
     palette, dash = design_colors(names, active.colors), design_dashes(names, active.colors)
 
@@ -1197,10 +1173,10 @@ def plot_psd(
         color = spatial_rgb[i] if spatial_rgb is not None else palette[i]
         lbl = shown(names)[i] if labels is not None else None
         ls = "-" if spatial_rgb is not None else dash[i]
-        lw_curve = 0.85 if spatial_rgb is not None else (1.2 if is_legacy else active.linewidth)
+        lw_curve = 0.85 if spatial_rgb is not None else (active.linewidth)
         tag("line", *ax.plot(f_plot, y_plot[i], color=color, lw=lw_curve, ls=ls, label=lbl, zorder=3), item=i)
         if y_lo is not None and y_hi is not None:
-            alpha = 0.18 if is_legacy else active.sem_alpha
+            alpha = active.sem_alpha
             tag("band", ax.fill_between(f_plot, y_lo[i], y_hi[i], color=color, alpha=alpha, lw=0, zorder=2), item=i)
 
     if xscale == "log":
@@ -1235,19 +1211,16 @@ def plot_psd(
         x1 = min(b_hi, x_hi_disp)
         if x1 <= x0:
             continue
-        if is_legacy:
-            ax.axvspan(x0, x1, color="#E2E8F0" if b_idx % 2 == 0 else "#CBD5E1", alpha=0.22, lw=0, zorder=0)
-        else:  # a thin rule over the band, 1.5 pt short at each end so touching bands stay apart
-            rule = ax.annotate(
-                "",
-                (x0, 0.96),
-                (x1, 0.96),
-                xycoords=ax.get_xaxis_transform(),
-                textcoords=ax.get_xaxis_transform(),
-                arrowprops=dict(arrowstyle="-", color=active.zero_v_color, lw=0.6, shrinkA=1.5, shrinkB=1.5),
-                zorder=4,
-            )
-            tag("window", rule)
+        rule = ax.annotate(
+            "",
+            (x0, 0.96),
+            (x1, 0.96),
+            xycoords=ax.get_xaxis_transform(),
+            textcoords=ax.get_xaxis_transform(),
+            arrowprops=dict(arrowstyle="-", color=active.zero_v_color, lw=0.6, shrinkA=1.5, shrinkB=1.5),
+            zorder=4,
+        )
+        tag("window", rule)
         x_mid = float(np.sqrt(x0 * x1)) if xscale == "log" else 0.5 * (x0 + x1)
         u_mid = (
             (float(np.log10(max(x_mid, 1e-12))) - log_lo) / log_span
@@ -1274,7 +1247,7 @@ def plot_psd(
         if placed_row is None:
             placed_row = len(row_intervals)
             row_intervals.append([(iv_lo, iv_hi)])
-        y_lbl = max(0.72, (0.98 if is_legacy else 0.94) - placed_row * 0.095)
+        y_lbl = max(0.72, (0.94) - placed_row * 0.095)
         name = ax.text(
             x_mid,
             y_lbl,
@@ -1283,12 +1256,12 @@ def plot_psd(
             ha="center",
             va="top",
             fontproperties=house_font(band_fontsize),
-            color="#000000" if is_legacy else active.muted,
+            color=active.muted,
             zorder=4,
         )
         tag("window_name", name)
 
-    if row_intervals and not is_legacy:  # the curves stay below the band names
+    if row_intervals:  # the curves stay below the band names
         y0, y1 = ax.get_ylim()
         top = ax.dataLim.y1
         ax.set_ylim(y0, max(y1, y0 + (top - y0) / (0.845 - 0.095 * (len(row_intervals) - 1))))
@@ -1335,7 +1308,7 @@ def plot_psd(
             zorder=0.5,
         )
         sensor_ax.add_patch(backdrop)
-        _draw_head_outline(sensor_ax, active, legacy=is_legacy)
+        _draw_head_outline(sensor_ax, active)
         sensor_ax.scatter(
             spatial_xy[:, 0],
             spatial_xy[:, 1],
@@ -1347,8 +1320,8 @@ def plot_psd(
         )
 
     y_unit = unit if unit is not None else ("dB" if db else "µV²/Hz")
-    ax.set_xlabel("Frequency (Hz)", fontproperties=house_font(legacy=is_legacy), labelpad=2)
-    ax.set_ylabel(f"PSD ({y_unit})", fontproperties=house_font(legacy=is_legacy), labelpad=2)
+    ax.set_xlabel("Frequency (Hz)", fontproperties=house_font(), labelpad=2)
+    ax.set_ylabel(f"PSD ({y_unit})", fontproperties=house_font(), labelpad=2)
     if labels is not None:
         legend_above(ax, active)
     return ax
@@ -1403,8 +1376,7 @@ def plot_psd_topomap_row(
         default_cmap = "brainplot_diverging" if low < 0 < high else MAGNITUDE_CMAP
 
     active = resolve_style(style)
-    is_legacy = active.name == "legacy"
-    fig, row, active_cax = _row_axes(axes, len(band_items), cax, legacy=is_legacy, subfig=subfig)
+    fig, row, active_cax = _row_axes(axes, len(band_items), cax, subfig=subfig)
 
     sphere = common_sphere(picked)
     sensor_kw = _resolve_sensor_kwargs(
@@ -1437,21 +1409,20 @@ def plot_psd_topomap_row(
             image_interp=TOPO["image_interp"],
             contours=np.linspace(resolved_vlim[0], resolved_vlim[1], TOPO["contours"] + 1),
             mask=hl_mask,
-            legacy=is_legacy,
             **sensor_kw,
         )
         last_im = im
         ax_i.set_title(
             f"{b_name}\n({b_lo:g}–{b_hi:g} Hz)",
             color=active.ink,
-            fontproperties=house_font(5.8 if not is_legacy else 6.0, legacy=is_legacy),
+            fontproperties=house_font(5.8),
             pad=3,
         )
 
     cbar_lbl = "Power (dB)" if db else ("Rel. Power" if normalize else "Power")
     if active_cax is not None and last_im is not None:
-        cb = fig.colorbar(last_im, cax=active_cax if is_legacy else level_with_head(row, active_cax))
-        style_colorbar(cb, vlim=None if is_legacy else resolved_vlim, label=cbar_lbl)
+        cb = fig.colorbar(last_im, cax=level_with_head(row, active_cax))
+        style_colorbar(cb, vlim=resolved_vlim, label=cbar_lbl)
 
     return fig, row
 
@@ -1567,7 +1538,7 @@ def plot_psd_topomap(
 
         if not isinstance(subfig, SubFigure):
             raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
-        if cax is None and active.name != "legacy":
+        if cax is None:
             ax, auto_subfig_cax = subfig.subplots(1, 2, gridspec_kw={"width_ratios": [1.0, 0.08]})
         else:
             ax = subfig.add_subplot(111)
@@ -1600,8 +1571,8 @@ def plot_psd_topomap(
     cbar_lbl = "Power (dB)" if db else ("Rel. Power" if normalize else (str(band_label) if band_label else "Power"))
     if active_cax is not None and ax.images:
         bar = root_fig.colorbar(ax.images[-1], cax=active_cax)
-        style_colorbar(bar, vlim=None if active.name == "legacy" else vlim, label=cbar_lbl)
-    elif own_fig and active.name != "legacy" and ax.images:
+        style_colorbar(bar, vlim=vlim, label=cbar_lbl)
+    elif own_fig and ax.images:
         from .._house import MM
 
         ax.figure.set_size_inches(54.0 * MM, 40.0 * MM, forward=True)
@@ -1611,7 +1582,7 @@ def plot_psd_topomap(
         ax.set_title(
             str(band_label),
             color=active.ink,
-            fontproperties=house_font(6.5, legacy=(active.name == "legacy")),
+            fontproperties=house_font(6.5),
             pad=3,
         )
     return ax

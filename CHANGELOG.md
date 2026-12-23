@@ -34,6 +34,8 @@
 - `bp.microstate.tanova_gfp_topomap` with more than two conditions draws one row of maps per window.
 - The manual has a page per figure (ERP and microstates so far), drawn by the code on the page.
 - Scalp maps of one row stand close together; below plots they are as wide as these, and gaps stay below half a head.
+- **Removed:** the old look with axes crossing at zero: `style="legacy"`, `Style.legacy` and `axes_style=`. Every style now
+  draws the same way and differs only in values.
 - **Removed:** `bp.microstate.templates_ribbon` (`subject_ribbons`). `bp.microstate.ribbon(labels, by="subject")` draws a
   row per subject.
 - `bp.compose`: beside a lone waveform scalp maps stand in a block as high as it. `topomap.panel(..., window=[...])` with

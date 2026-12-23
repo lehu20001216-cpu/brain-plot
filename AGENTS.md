@@ -10,11 +10,10 @@
 ## Map
 - Skill router: `brain-plot/SKILL.md`; per-module docs: `brain-plot/references/*.md`; the only rule list: `docs/rules.md`.
 - Run the test for the module you touched with `python -m pytest -q tests/<test_file>.py`.
-- CI full regression suite (all non-3D tests, including real EEGLAB, BIDS-EEG, hard-gate QA, and Linux pixel parity):
+- CI full regression suite (all non-3D tests, including real EEGLAB, BIDS-EEG, hard-gate QA):
   `MPLBACKEND=Agg python -m pytest -q` (run `python examples/make_demo_data.py` first if demo data is absent).
 - 3D source / neuroimaging check on headless Linux (matching CI `source-3d`):
   `PYVISTA_OFF_SCREEN=true LIBGL_ALWAYS_SOFTWARE=1 MPLBACKEND=Agg xvfb-run -a -s "-screen 0 1280x960x24" python -m pytest -q tests/test_ingest_mne_and_bids.py tests/test_wave3_mne_api.py`
-- Legacy pixel parity check (hardened for Linux without Arial): `MPLBACKEND=Agg python -m pytest -q tests/test_legacy_pixel_parity.py`
 - Lint and format checks matching CI: `ruff check .` and `ruff format --check .` (install with `pip install -e ".[dev]"`).
 - Enable local git hooks once per clone: `git config core.hooksPath .githooks` (runs Ruff, `scripts/sync_skill_docs.py --check`, `scripts/check_skill_library_contract.py`, and mapped module tests against an isolated staged snapshot with `PYTHONPATH` prepended, auto-generates demo data in the snapshot when `test_brainplot_api.py` is scheduled, and fails fast if `ruff` or `pytest` is missing).
 - Subject inputs are `*-epo.fif`, `*-ave.fif`, native MNE formats (`.vhdr`, `.edf`, `.bdf`, `.stc`, `*-psd.h5`), BIDS-EEG directories, or epoched EEGLAB `*.set` (+ `.fdt`). Read them through `brainplot.load` / `brainplot.ingest` (and `brainplot._readers.*`); never bypass loaders with ad-hoc raw readers. For `.set` the condition is the event at latency 0 (MNE joins multi-event epochs as `a/b`), and baseline / filter are `None` (captions say "not recorded").

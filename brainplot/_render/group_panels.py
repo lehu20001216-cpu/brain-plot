@@ -85,7 +85,6 @@ def plot_timecourse(
             raise ValueError(f"sig_mask must have {t.size} values; got shape {np.shape(m)}.")
     ax = new_ax(ax, mode="waveform", style=style)
     active = apply_style(ax, style, n_series=len(series))
-    legacy = active.name == "legacy"
     palette = list(colors) if colors is not None else design_colors(series, active.colors)
     dash = design_dashes(series, active.colors if colors is None else range(len(palette)))
     col = {n: palette[i % len(palette)] for i, n in enumerate(series)}
@@ -103,7 +102,7 @@ def plot_timecourse(
         look = {"color": col[name], "lw": active.linewidth, "ls": dash[i]}
         tag("line", *ax.plot(t, y, label=names[i] or "_curve", zorder=3, **look), item=i)
     if time_unit is not None:
-        time_axis(ax, t, time_unit, mode="waveform", legacy=legacy, style=active)
+        time_axis(ax, t, time_unit, mode="waveform", style=active)
         if t[0] < 0 < t[-1]:
             zero_lines(ax, active, v=0)
     else:
@@ -129,7 +128,7 @@ def plot_timecourse(
                 y_frac=0.025 + 0.045 * i,
             )
             tag("significance", *bars, item=i)
-    ax.set_ylabel(ylabel, fontproperties=house_font(active.font_size, legacy=legacy))
+    ax.set_ylabel(ylabel, fontproperties=house_font(active.font_size))
     if legend and len(series) > 1:
         legend_above(ax, active)
     if any(np.ndim(v) == 2 for v in series.values()):
@@ -154,7 +153,6 @@ def plot_null(
         raise ValueError("null needs at least 20 finite values, and observed must be finite.")
     ax = new_ax(ax, mode="waveform", style=style)
     active = apply_style(ax, style)
-    legacy = active.name == "legacy"
     cut = float(np.quantile(x, 1 - alpha))
     n, edges, bars = ax.hist(x, bins=np.linspace(0, max(x.max(), cut) * 1.02, bins + 1), color="#C9CCD1", lw=0)
     for b, left in zip(bars, edges):
@@ -175,7 +173,7 @@ def plot_null(
         ha="left",
         va="bottom",
         color=active.muted,
-        fontproperties=house_font(active.tick_size, legacy=legacy),
+        fontproperties=house_font(active.tick_size),
     )
     tag("stat_text", limit)
     for i, o in enumerate(np.sort(obs)[::-1]):
@@ -193,7 +191,7 @@ def plot_null(
             ha="left",
             va="bottom",
             color=active.ink,
-            fontproperties=house_font(active.tick_size, legacy=legacy),
+            fontproperties=house_font(active.tick_size),
         )
         one_line, room = text.get_text(), (1 - o / end) * wide  # to its right
         if text.get_window_extent(renderer).width > room:
@@ -201,10 +199,10 @@ def plot_null(
             if text.get_window_extent(renderer).width > room:
                 text.set(text=one_line, ha="right")
         tag("stat_text", text)
-    label = ax.set_xlabel(xlabel, fontproperties=house_font(active.font_size, legacy=legacy))
+    label = ax.set_xlabel(xlabel, fontproperties=house_font(active.font_size))
     if label.get_window_extent(renderer).width > wide:
         label.set_text(fill(xlabel, len(xlabel) // 2 + 2))
-    ax.set_ylabel("Permutations", fontproperties=house_font(active.font_size, legacy=legacy))
+    ax.set_ylabel("Permutations", fontproperties=house_font(active.font_size))
     return ax
 
 
@@ -322,7 +320,6 @@ def plot_aperiodic(
     series = dict(power) if isinstance(power, Mapping) else {"": power}
     ax = new_ax(ax, mode="psd", style=style)
     active = apply_style(ax, style, n_series=len(series))
-    legacy = active.name == "legacy"
     lo, hi = fit_range or (f[0], f[-1])
     m = (f >= lo) & (f <= hi)
     if m.sum() < 5 or f[m][0] <= 0:
@@ -350,8 +347,8 @@ def plot_aperiodic(
     if high / low < 100:  # one or two powers of ten give too few labels
         ax.yaxis.set_major_locator(LogLocator(subs=(1, 2, 5)))
         ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
-    ax.set_xlabel("Frequency (Hz)", fontproperties=house_font(active.font_size, legacy=legacy))
-    ax.set_ylabel(f"Power ({unit})", fontproperties=house_font(active.font_size, legacy=legacy))
+    ax.set_xlabel("Frequency (Hz)", fontproperties=house_font(active.font_size))
+    ax.set_ylabel(f"Power ({unit})", fontproperties=house_font(active.font_size))
     if len(series) > 1:
         legend_above(ax, active)
     ax._brainplot_stats = out

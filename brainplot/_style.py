@@ -135,10 +135,6 @@ class Style:
         default=None, hash=False
     )  # the library's own looks as a saved style had them
 
-    @property
-    def legacy(self) -> bool:
-        return self.name == "legacy"
-
     def save(self, path: Any) -> Path:
         """Write every value of this style as JSON; :meth:`load` gives the same pictures even if defaults change later."""
         from ._parts import LOOKS
@@ -624,11 +620,7 @@ def resolve_active_style(
     ppt_theme: str | None = None,
     ppt_transparent: bool | None = None,
 ) -> Style:
-    """Resolve a preset name while preserving active ``set_style()`` overrides unless explicitly overridden.
-
-    When ``style`` is ``'legacy'``, legacy styling is kept intact unless explicit call-site
-    overrides are passed.
-    """
+    """Resolve a preset name while preserving active ``set_style()`` overrides unless explicitly overridden."""
     current = _current.get()
     cur_overrides = _current_overrides.get()
     if style is None:
@@ -643,66 +635,63 @@ def resolve_active_style(
             valid = ", ".join(list(_PRESETS) + sorted(STYLE_ALIASES))
             raise ValueError(f"unknown brainplot style: {style!r}; choose from {valid}") from exc
 
-        if canonical != "legacy":
-            cur_base = _PRESETS.get(current.name)
-            if cur_base is not None:
-                inh_palette = None
-                if palette is None and (current.colors != cur_base.colors or _current_palette_name.get() is not None):
-                    inh_palette = current.colors
-                inh_tone = (
-                    current.tone if (tone is None and visual_tone is None and current.tone != cur_base.tone) else None
-                )
-                inh_case = (
-                    current.panel_label_case
-                    if (panel_label_case is None and current.panel_label_case != cur_base.panel_label_case)
-                    else None
-                )
-                inh_pol = current.polarity if (polarity is None and current.polarity != cur_base.polarity) else None
-                inh_cmap = current.cmap if (cmap is None and current.cmap != cur_base.cmap) else None
-                inh_acc = (
-                    current.accessible if (accessible is None and current.accessible != cur_base.accessible) else None
-                )
-                inh_topomap_sensors = (
-                    current.topomap_sensors
-                    if (topomap_sensors is None and current.topomap_sensors != cur_base.topomap_sensors)
-                    else None
-                )
-                inh_mode = current.mode if (mode is None and current.mode != cur_base.mode) else None
-                inh_ppt_theme = (
-                    current.ppt_theme if (ppt_theme is None and current.ppt_theme != cur_base.ppt_theme) else None
-                )
-                inh_ppt_transparent = (
-                    current.ppt_transparent
-                    if (ppt_transparent is None and current.ppt_transparent != cur_base.ppt_transparent)
-                    else None
-                )
-                inh_facecolor = cur_overrides.get("facecolor") if facecolor is None else None
-                inh_axes_facecolor = cur_overrides.get("axes_facecolor") if axes_facecolor is None else None
-                inh_text_color = cur_overrides.get("text_color") if text_color is None else None
-                inh_linewidth = cur_overrides.get("linewidth") if linewidth is None else None
-                inh_grid = cur_overrides.get("grid") if grid is None else None
-                inh_spines = cur_overrides.get("spines") if spines is None else None
-                base = _apply_overrides(
-                    base,
-                    palette=inh_palette,
-                    tone=inh_tone,
-                    panel_label_case=inh_case,
-                    polarity=inh_pol,
-                    cmap=inh_cmap,
-                    accessible=inh_acc,
-                    topomap_sensors=inh_topomap_sensors,
-                    mode=inh_mode,
-                    facecolor=inh_facecolor,
-                    axes_facecolor=inh_axes_facecolor,
-                    text_color=inh_text_color,
-                    linewidth=inh_linewidth,
-                    grid=inh_grid,
-                    spines=inh_spines,
-                    ppt_theme=inh_ppt_theme,
-                    ppt_transparent=inh_ppt_transparent,
-                    parts=current.parts or None,
-                    font_size=base.font_size * current.font_scale if current.font_scale != 1.0 else None,
-                )
+        cur_base = _PRESETS.get(current.name)
+        if cur_base is not None:
+            inh_palette = None
+            if palette is None and (current.colors != cur_base.colors or _current_palette_name.get() is not None):
+                inh_palette = current.colors
+            inh_tone = (
+                current.tone if (tone is None and visual_tone is None and current.tone != cur_base.tone) else None
+            )
+            inh_case = (
+                current.panel_label_case
+                if (panel_label_case is None and current.panel_label_case != cur_base.panel_label_case)
+                else None
+            )
+            inh_pol = current.polarity if (polarity is None and current.polarity != cur_base.polarity) else None
+            inh_cmap = current.cmap if (cmap is None and current.cmap != cur_base.cmap) else None
+            inh_acc = current.accessible if (accessible is None and current.accessible != cur_base.accessible) else None
+            inh_topomap_sensors = (
+                current.topomap_sensors
+                if (topomap_sensors is None and current.topomap_sensors != cur_base.topomap_sensors)
+                else None
+            )
+            inh_mode = current.mode if (mode is None and current.mode != cur_base.mode) else None
+            inh_ppt_theme = (
+                current.ppt_theme if (ppt_theme is None and current.ppt_theme != cur_base.ppt_theme) else None
+            )
+            inh_ppt_transparent = (
+                current.ppt_transparent
+                if (ppt_transparent is None and current.ppt_transparent != cur_base.ppt_transparent)
+                else None
+            )
+            inh_facecolor = cur_overrides.get("facecolor") if facecolor is None else None
+            inh_axes_facecolor = cur_overrides.get("axes_facecolor") if axes_facecolor is None else None
+            inh_text_color = cur_overrides.get("text_color") if text_color is None else None
+            inh_linewidth = cur_overrides.get("linewidth") if linewidth is None else None
+            inh_grid = cur_overrides.get("grid") if grid is None else None
+            inh_spines = cur_overrides.get("spines") if spines is None else None
+            base = _apply_overrides(
+                base,
+                palette=inh_palette,
+                tone=inh_tone,
+                panel_label_case=inh_case,
+                polarity=inh_pol,
+                cmap=inh_cmap,
+                accessible=inh_acc,
+                topomap_sensors=inh_topomap_sensors,
+                mode=inh_mode,
+                facecolor=inh_facecolor,
+                axes_facecolor=inh_axes_facecolor,
+                text_color=inh_text_color,
+                linewidth=inh_linewidth,
+                grid=inh_grid,
+                spines=inh_spines,
+                ppt_theme=inh_ppt_theme,
+                ppt_transparent=inh_ppt_transparent,
+                parts=current.parts or None,
+                font_size=base.font_size * current.font_scale if current.font_scale != 1.0 else None,
+            )
 
     return _apply_overrides(
         base,

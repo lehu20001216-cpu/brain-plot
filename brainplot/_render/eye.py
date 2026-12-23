@@ -255,7 +255,7 @@ def plot_position(
         zero_lines(ax, active, v=0)
     for i, (row, name) in enumerate(zip(xy, labels)):
         tag("line", *ax.plot(t, row, color=active.colors[i], lw=active.linewidth, label=name, zorder=3), item=i)
-    time_axis(ax, t, time_unit, mode="waveform", legacy=active.name == "legacy", style=active)
+    time_axis(ax, t, time_unit, mode="waveform", style=active)
     ax.set_ylabel("Gaze position (px)", fontproperties=house_font(active.font_size))
     legend_above(ax, active)
     return ax

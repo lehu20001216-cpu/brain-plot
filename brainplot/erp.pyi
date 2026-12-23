@@ -72,7 +72,6 @@ def waveform(
     invert_y: Any = ...,
     dash_redundancy: Any = ...,
     linestyles: Any = ...,
-    two_factor: Any = ...,
     group_label: Any = ...,
     ylim: Any = ...,
     time_unit: Any = ...,
@@ -757,7 +756,6 @@ def waveform_topomap(
     xlim: Any = ...,
     polarity: Any = ...,
     cmap: Any = ...,
-    axes_style: Any = ...,
     figsize: Any = ...,
     style: Any = ...,
     gif: Any = ...,
@@ -876,8 +874,6 @@ def waveform_topomap(
         Display names for condition keys and group keys.
     grid : sequence of sequence of str | None, optional
         Panel key arrangement for ``map_placement='inset'``.
-    axes_style : {'cross', 'box'} | None, optional
-        Axis geometry override (``'cross'`` for legacy cross-axes, ``'box'`` for L-axes).
     gif : path | None, optional
         Write an animation instead and return its path: the maps move through time above the waveform of ``picks``.
         ``data`` is then one Evoked or ``{name: Evoked}``; without ``picks`` the lower panel is the butterfly plot of

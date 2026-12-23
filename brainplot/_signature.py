@@ -94,7 +94,7 @@ _FIGURES |= {
 }
 _SAME = {"dwell": "points", "regions": "interaction"}  # drawn as these
 _NO_PARTS = {"stats.topomap", "ica.topomap"}  # share a name with bp.topo.topomap but take other arguments
-_INTERNAL = {"data", "counts", "kind", "compose", "legacy", "kwargs"}
+_INTERNAL = {"data", "counts", "kind", "compose", "kwargs"}
 _KEYWORD = inspect.Parameter.KEYWORD_ONLY
 
 

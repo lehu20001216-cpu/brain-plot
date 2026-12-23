@@ -6,7 +6,7 @@ import pytest
 import brainplot as bp
 import brainplot._house  # noqa: F401  (registers the maps, as every renderer does)
 from brainplot._slide_helpers import STATE_COLOURS
-from brainplot._style import resolve_active_style, resolve_style
+from brainplot._style import resolve_active_style
 
 
 def _snapshot():
@@ -28,10 +28,8 @@ def test_theme_applies_and_restores(name):
     assert _snapshot() == before
 
 
-def test_house_maps_are_the_plain_ones_and_legacy_ignores_themes():
+def test_house_maps_are_the_plain_ones():
     assert mpl.colormaps["brainplot_diverging"](0.1) == mpl.colormaps["RdBu_r"](0.1)
-    with bp.theme(theme="forest"):
-        assert resolve_style("legacy").cmap == "RdBu_r"
 
 
 def test_unknown_theme_is_refused_and_changes_nothing():

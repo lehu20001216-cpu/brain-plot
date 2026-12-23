@@ -20,7 +20,6 @@ from matplotlib.transforms import Bbox, BboxTransformTo, ScaledTranslation
 from .._design import key_columns, shown
 from .._house import (
     MM,
-    LEGACY_PANEL_HEIGHT_MM,
     PANEL_SIZE_MM,
     STYLE,
     format_tick_value,
@@ -44,8 +43,6 @@ def new_ax(ax=None, *, figsize=None, mode=None, style=None):
     active = resolve_active_style(style)
     if figsize is None and mode in PANEL_SIZE_MM:
         w_mm, h_mm = PANEL_SIZE_MM[mode]
-        if active.legacy:  # every figure had its own height once
-            h_mm = LEGACY_PANEL_HEIGHT_MM.get(mode, h_mm)
         figsize = (w_mm * MM, h_mm * MM)
     fig = Figure(figsize=None if figsize is None else size_in(figsize), dpi=300, facecolor=active.facecolor)
     FigureCanvasAgg(fig)
@@ -56,11 +53,10 @@ def new_ax(ax=None, *, figsize=None, mode=None, style=None):
 
 
 @lru_cache(maxsize=4)
-def house_families(*, legacy: bool = False):
-    if not legacy:
-        register_bundled_fonts()
-    families = ["Arial", "Helvetica", "DejaVu Sans"] if legacy else STYLE["font.sans-serif"]
-    own = None if legacy else resolve_active_style().font
+def house_families():
+    register_bundled_fonts()
+    families = STYLE["font.sans-serif"]
+    own = resolve_active_style().font
     families = [own, *families] if own else families
     available = []
     for family in families:
@@ -72,8 +68,8 @@ def house_families(*, legacy: bool = False):
     return tuple(available) or ("sans-serif",)
 
 
-def house_font(size=None, *, legacy: bool = False):
-    return FontProperties(family=house_families(legacy=legacy), size=size or resolve_active_style().font_size)
+def house_font(size=None):
+    return FontProperties(family=house_families(), size=size or resolve_active_style().font_size)
 
 
 def key_height_pt(ax) -> float:
@@ -94,7 +90,7 @@ def shift_key(ax, *, right=0.0, up=0.0) -> None:
         leg.set_bbox_to_anchor((box.x0, box.y0), transform=ax.transAxes + move)
 
 
-def panel_name(ax, text, *, size, color, bold=True, legacy=False, right=0.0, up=0.0):
+def panel_name(ax, text, *, size, color, bold=True, right=0.0, up=0.0):
     """Name of a composed panel, on the baseline of its panel letter and just right of it."""
     shift_key(ax, up=1.3 * size)
     return ax.annotate(
@@ -107,7 +103,7 @@ def panel_name(ax, text, *, size, color, bold=True, legacy=False, right=0.0, up=
         ha="left",
         va="bottom",
         color=color,
-        fontproperties=house_font(size, legacy=legacy),
+        fontproperties=house_font(size),
         fontweight="bold" if bold else "normal",
     )
 
@@ -120,14 +116,12 @@ def measure_on(ax):
 
 def apply_style(ax, style=None, *, n_series=1, mode=None):
     active = resolve_active_style(style)
-    is_legacy = active.name == "legacy"
-    spine_lw = 0.6 if is_legacy else active.axes_linewidth
-    spine_col = active.ink if is_legacy else active.spine
-    tick_col = active.ink if is_legacy else active.muted
-    tick_size = 6.0 if is_legacy else active.tick_size
-    tick_len = 2.5 if is_legacy else active.tick_length
-    if not is_legacy:
-        ax.set_facecolor(active.axes_facecolor if active.axes_facecolor is not None else active.facecolor)
+    spine_lw = active.axes_linewidth
+    spine_col = active.spine
+    tick_col = active.muted
+    tick_size = active.tick_size
+    tick_len = active.tick_length
+    ax.set_facecolor(active.axes_facecolor if active.axes_facecolor is not None else active.facecolor)
     visible_spines = set(active.spines) if active.spines is not None else None
     for side in ("left", "bottom", "top", "right"):
         spine = ax.spines[side]
@@ -153,7 +147,7 @@ def apply_style(ax, style=None, *, n_series=1, mode=None):
                 which="major",
                 length=2.0 if mode == "microstate" else tick_len,
                 width=spine_lw,
-                pad=1.5 if is_legacy else 2.5,
+                pad=2.5,
             )
         else:
             ax.tick_params(
@@ -161,7 +155,7 @@ def apply_style(ax, style=None, *, n_series=1, mode=None):
                 which="major",
                 length=tick_len,
                 width=spine_lw,
-                pad=3.5 if is_legacy else 2.5,
+                pad=2.5,
             )
     ax.tick_params(
         bottom=True,
@@ -173,7 +167,7 @@ def apply_style(ax, style=None, *, n_series=1, mode=None):
         labeltop=False,
         labelright=False,
     )
-    if not is_legacy and mode != "topomap":
+    if mode != "topomap":
         from matplotlib.ticker import AutoLocator, MaxNLocator
 
         for a in (ax.xaxis, ax.yaxis):  # 1-2-5 steps: no 2.5 or 7.5 ticks
@@ -181,9 +175,9 @@ def apply_style(ax, style=None, *, n_series=1, mode=None):
                 a.set_major_locator(MaxNLocator(nbins="auto", steps=[1, 2, 5, 10]))
     for label in (ax.xaxis.label, ax.yaxis.label):
         label.set_color(active.ink)
-        label.set_fontproperties(house_font(active.font_size, legacy=is_legacy))
+        label.set_fontproperties(house_font(active.font_size))
     ax.title.set_color(active.ink)
-    ax.title.set_fontproperties(house_font(active.title_size, legacy=is_legacy))
+    ax.title.set_fontproperties(house_font(active.title_size))
     if mode in {"topomap", "tfr"}:
         ax.grid(False)
     elif active.grid:
@@ -193,7 +187,7 @@ def apply_style(ax, style=None, *, n_series=1, mode=None):
         ax.grid(False)
     if n_series > len(active.colors):
         active = replace(active, colors=tuple(islice(cycle(active.colors), n_series)))
-    set_tick_fonts(ax, legacy=is_legacy)
+    set_tick_fonts(ax)
     return active
 
 
@@ -239,9 +233,9 @@ def avoid_corner_tick_overlap(ax, *, renderer=None, min_pad_px: float = 1.0):
                 break
 
 
-def set_tick_fonts(ax, *, legacy: bool = False):
+def set_tick_fonts(ax):
     # Tick sizes/other attributes are set above or by the specialized renderer.
-    fams = house_families(legacy=legacy)
+    fams = house_families()
     for axis in (ax.xaxis, ax.yaxis):
         for tick in (*axis.get_major_ticks(), *axis.get_minor_ticks()):
             for label in (tick.label1, tick.label2):
@@ -254,7 +248,7 @@ def check_time_unit(time_unit):
         raise ValueError("time_unit must be 'ms' or 's' (display only); times 单位为秒 (input is in seconds).")
 
 
-def time_axis(ax, times, time_unit, *, mode=None, legacy: bool = False, style=None):
+def time_axis(ax, times, time_unit, *, mode=None, style=None):
     active = resolve_active_style(style)
     lo, hi = float(times[0]), float(times[-1])
     if mode == "microstate" and len(times) > 1:
@@ -280,7 +274,7 @@ def time_axis(ax, times, time_unit, *, mode=None, legacy: bool = False, style=No
                 scale=1000,
                 ms_labels=time_unit == "ms",
                 renderer=measure_on(ax),
-                text_style={"fontfamily": house_families(legacy=legacy)},
+                text_style={"fontfamily": house_families()},
             )
     else:
         xt = [normalize_zero(lo)]
@@ -288,11 +282,11 @@ def time_axis(ax, times, time_unit, *, mode=None, legacy: bool = False, style=No
     ax.set_xticks(xt, labs)
     ax.set_xlabel(
         f"Time ({time_unit})",
-        fontproperties=house_font(active.font_size, legacy=legacy),
+        fontproperties=house_font(active.font_size),
         color=active.ink,
-        labelpad={"microstate": 1 if legacy else 3, "tfr": 2}.get(mode, 4),
+        labelpad={"microstate": 3, "tfr": 2}.get(mode, 4),
     )
-    set_tick_fonts(ax, legacy=legacy)
+    set_tick_fonts(ax)
 
 
 def _colorbar_ticks_and_labels(lo: float, hi: float) -> tuple[list[float], list[str]]:
@@ -469,7 +463,7 @@ def legend_above(ax, active, **kwargs):
         loc="lower left",
         bbox_to_anchor=(0.0, 1.02),
         frameon=False,
-        prop=house_font(active.legend_size, legacy=active.name == "legacy"),
+        prop=house_font(active.legend_size),
         handlelength=1.6,
         columnspacing=0.9,
         borderaxespad=0.0,
@@ -481,15 +475,14 @@ def legend_above(ax, active, **kwargs):
         if len(columns) > 1 and key.get_window_extent(measure_on(ax)).width <= room:
             break
     look = {k: v for k, v in kwargs.items() if k not in ("loc", "bbox_to_anchor", "ncol")}
-    if active.name != "legacy":
-        key._brainplot_movable = {"handles": handles, "labels": labels, "ncol": asked, "prop": kw["prop"], **look}
+    key._brainplot_movable = {"handles": handles, "labels": labels, "ncol": asked, "prop": kw["prop"], **look}
     return tag("legend", key)
 
 
 def styled_legend(ax, active, look, **kwargs):
     """The key as its part look says: above the panel unless ``loc`` puts it inside."""
     kw = {k: v for k, v in {"ncol": look["ncol"]}.items() if v is not None}
-    kw["prop"] = house_font(look["size"], legacy=active.name == "legacy")
+    kw["prop"] = house_font(look["size"])
     if look["loc"] in (None, "above", "top_strip"):
         leg = legend_above(ax, active, **{**kwargs, **kw})
         if look["loc"] is not None:
@@ -551,7 +544,7 @@ def style_colorbar(bar, *, size=6, vlim=None, label=None):
         bar.set_label(label)
     for axis in (bar.ax.xaxis, bar.ax.yaxis):
         axis.label.set_fontproperties(house_font(size))
-    if bar.orientation == "vertical" and resolve_active_style().name != "legacy":  # the unit stands on top, unrotated
+    if bar.orientation == "vertical":  # the unit stands on top, unrotated
         on_top = bar.ax.transAxes + ScaledTranslation(0, 3 / 72, bar.ax.figure.dpi_scale_trans)
         bar.ax.yaxis.set_label_coords(0.0, 1.0, transform=on_top)
         bar.ax.yaxis.label.set(rotation=0, ha="left", va="bottom")

@@ -152,7 +152,6 @@ pair = np.vstack([std_bl, tgt_bl])
 
 # House-Style Mode: borrow a reference layout, render with publication house defaults
 with bp.house_context("brain-paper", palette="lancet") as st:
-    assert not st.legacy
     disp_house = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
     qa_house = disp_house.qa()                      # Tier-1 + Tier-2 both enforced (house profile)
 
@@ -164,11 +163,6 @@ with bp.house_context(mode="fidelity", facecolor="#FAFAFA", spines=("bottom", "l
 # Dark/Light presentation slides (100% reversible on exit)
 with bp.ppt_context(dark=True):
     disp_slide = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
-
-# The older look, axes crossing at zero (Style.legacy == True)
-with bp.house_context("legacy") as legacy_style:
-    assert legacy_style.legacy
-    disp_v3 = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
 ```
 
 ### 3. Non-invasive slot rendering (`ax=` / `cax=` / `subfig=`) & top-level `bp.mosaic(...)`

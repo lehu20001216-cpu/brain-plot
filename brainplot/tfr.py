@@ -205,7 +205,7 @@ def plot(
 
         significance_mask = kwargs.pop("significance_mask", None)
         kwargs.setdefault("measure", "power")
-        external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=(active.name != "legacy"))
+        external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
 
         ax_tfr = plot_tfr(plot_data, **kwargs)
         if significance_mask is not None:
@@ -220,7 +220,7 @@ def plot(
                 ax_tfr,
                 t_for_sig,
                 significance_mask,
-                color=active.ink if active.name != "legacy" else "#1E293B",
+                color=active.ink,
                 lw=2.6,
                 y_frac=0.04,
                 zorder=6.0,
@@ -230,8 +230,8 @@ def plot(
         label = _tfr_colorbar_label(kwargs["measure"], kwargs.get("unit"))
         if external_cax is not None and ax_tfr.collections:
             cb = root_figure(ax_tfr).colorbar(ax_tfr.collections[0], cax=external_cax)
-            style_colorbar(cb, vlim=None if active.name == "legacy" else ax_tfr.collections[0].get_clim(), label=label)
-        elif own_fig and active.name != "legacy" and ax_tfr.collections:
+            style_colorbar(cb, vlim=ax_tfr.collections[0].get_clim(), label=label)
+        elif own_fig and ax_tfr.collections:
             w_in, h_in = ax_tfr.figure.get_size_inches()
             ax_tfr.figure.set_size_inches(max(w_in, 82.0 * MM), max(h_in, 54.0 * MM), forward=True)
             ax_tfr.figure.set_layout_engine("constrained")

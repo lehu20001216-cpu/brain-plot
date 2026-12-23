@@ -190,12 +190,11 @@ def topomap(
                 default_sensors=active.topomap_sensors,
             )
         )
-        is_legacy = active.name == "legacy"
 
         def _draw_one(target_ax: Any, vals: np.ndarray, comp_idx: int):
             spec = apply_style(target_ax, style, mode="topomap")
             is_excl = comp_idx in excluded
-            im, _ = draw_topomap(vals, picked, axes=target_ax, ch_type=ch_type, legacy=is_legacy, **house)
+            im, _ = draw_topomap(vals, picked, axes=target_ax, ch_type=ch_type, **house)
             lbl = f"ICA{comp_idx:03d}"
             if is_excl:
                 im.set_alpha(0.45)
@@ -208,7 +207,7 @@ def topomap(
                 target_ax.set_title(
                     lbl,
                     color="#777777",
-                    fontproperties=house_font(6.8, legacy=is_legacy),
+                    fontproperties=house_font(6.8),
                     fontstyle="italic",
                     pad=2,
                 )
@@ -216,7 +215,7 @@ def topomap(
                 target_ax.set_title(
                     lbl,
                     color=spec.ink,
-                    fontproperties=house_font(7.0, legacy=is_legacy),
+                    fontproperties=house_font(7.0),
                     pad=2,
                 )
             return im
@@ -304,7 +303,7 @@ def topomap(
             fig.suptitle(
                 str(post_opts.pop("title")),
                 color=active.ink,
-                fontproperties=house_font(8.5, legacy=is_legacy),
+                fontproperties=house_font(8.5),
                 fontweight="bold",
             )
         return apply_post_plot_options(disp, post_opts, active=active)
@@ -409,8 +408,6 @@ def _draw_topomap_erpimage_psd_variance(
         from . import erp, tfr, topo
         from ._render._axes import apply_style, house_font, set_tick_fonts, style_colorbar
 
-        is_legacy = active.name == "legacy"
-
         if subfig is not None:
             if not isinstance(subfig, SubFigure):
                 raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
@@ -443,7 +440,7 @@ def _draw_topomap_erpimage_psd_variance(
         topo_ax.set_title(
             f"ICA{comp_idx:03d}" + (" (excluded)" if is_excl else ""),
             color="#777777" if is_excl else active.ink,
-            fontproperties=house_font(active.title_size, legacy=is_legacy),
+            fontproperties=house_font(active.title_size),
             fontstyle="italic" if is_excl else "normal",
             pad=3,
         )
@@ -451,15 +448,11 @@ def _draw_topomap_erpimage_psd_variance(
         # Panel 2: Single-trial image
         erp.erpimage(comp_epochs, times=times_s, unit="a.u.", ax=img_ax, vlim=(-img_lim, img_lim))
         bar_beside(img_ax, 1.0)
-        img_ax.set_title(
-            "Epoch activity", fontproperties=house_font(active.title_size, legacy=is_legacy), color=active.ink, pad=3
-        )
+        img_ax.set_title("Epoch activity", fontproperties=house_font(active.title_size), color=active.ink, pad=3)
 
         # Panel 3: Power spectral density
         tfr.psd(freqs, psd_db, ax=psd_ax, ylabel="Power (dB)")
-        psd_ax.set_title(
-            "Spectrum", fontproperties=house_font(active.title_size, legacy=is_legacy), color=active.ink, pad=3
-        )
+        psd_ax.set_title("Spectrum", fontproperties=house_font(active.title_size), color=active.ink, pad=3)
 
         # Panel 4: Epoch variance
         apply_style(var_ax, style, mode="erp")
@@ -467,12 +460,10 @@ def _draw_topomap_erpimage_psd_variance(
         col = active.colors[0]
         var_ax.scatter(ep_idx, epoch_var, s=12, color=col, alpha=0.8, linewidths=0, zorder=3)
         var_ax.plot(ep_idx, epoch_var, color=col, lw=0.75, alpha=0.45, zorder=2)
-        var_ax.set_xlabel("Epoch", fontproperties=house_font(legacy=is_legacy))
-        var_ax.set_ylabel("Variance (a.u.)", fontproperties=house_font(legacy=is_legacy))
-        var_ax.set_title(
-            "Epoch variance", fontproperties=house_font(active.title_size, legacy=is_legacy), color=active.ink, pad=3
-        )
-        set_tick_fonts(var_ax, legacy=is_legacy)
+        var_ax.set_xlabel("Epoch", fontproperties=house_font())
+        var_ax.set_ylabel("Variance (a.u.)", fontproperties=house_font())
+        var_ax.set_title("Epoch variance", fontproperties=house_font(active.title_size), color=active.ink, pad=3)
+        set_tick_fonts(var_ax)
 
         fig._brainplot_provenance = {
             "steps": [
@@ -492,7 +483,7 @@ def _draw_topomap_erpimage_psd_variance(
             fig.suptitle(
                 str(post_opts.pop("title")),
                 color=active.ink,
-                fontproperties=house_font(8.5, legacy=is_legacy),
+                fontproperties=house_font(8.5),
                 fontweight="bold",
             )
         disp = Display(fig, topo_ax, kind="ica_properties")

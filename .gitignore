@@ -14,7 +14,7 @@ __pycache__/
 !examples/data/eegbci_real_fixture.npz
 !examples/data/erpcore.npz
 !docs/house-style-v4/before_after/*.png
-!tests/baseline_legacy/*.png
+!tests/baseline/figures/*.png
 !docs/atlas/pdf/*.pdf
 docs/atlas/_build/
 docs/_build/

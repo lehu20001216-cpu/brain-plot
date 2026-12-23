@@ -104,7 +104,7 @@ def plot(
                 rfig.suptitle(
                     str(title_opt),
                     color=active.ink,
-                    fontproperties=house_font(8.5, legacy=(active.name == "legacy")),
+                    fontproperties=house_font(8.5),
                     fontweight="bold",
                 )
             from ._compose import mappable_guides

@@ -101,7 +101,6 @@ def plot_erp_combo(
     xlim: tuple[float, float] | None = None,
     polarity: str | None = None,
     cmap: str | None = None,
-    axes_style: str | None = None,
     figsize: tuple[float, float] | None = None,
     style: Any = None,
 ) -> Display:
@@ -126,9 +125,6 @@ def plot_erp_combo(
         )
     comp_name = wins[0][2]
     active = resolve_style(style)
-    is_legacy = active.name == "legacy"
-    use_axes_style = axes_style or ("cross" if is_legacy else "box")
-    is_box = use_axes_style == "box"
     use_cmap = cmap if cmap is not None else active.cmap
     use_polarity = polarity or active.polarity
     negative_up = use_polarity == "negative_up"
@@ -163,9 +159,8 @@ def plot_erp_combo(
         get_ev = lambda p, l: ev_map[(l, p)]
 
     if map_placement != "inset":
-        lost = [n for n, v in (("axes_style", axes_style), ("grid", grid)) if v is not None]
-        if lost:
-            raise ValueError(f"{', '.join(lost)} has no effect here; it belongs to map_placement='inset'.")
+        if grid is not None:
+            raise ValueError("grid= has no effect here; it belongs to map_placement='inset'.")
         sets = [{lab: get_ev(p, l) for l, lab in lines} for p, _ in panels_meta]
         look = dict(colors=colors, linestyles=linestyles, polarity=use_polarity, xlim=(lo_ms / 1000.0, hi_ms / 1000.0))
         waves = [
@@ -243,14 +238,14 @@ def plot_erp_combo(
                         linestyles=linestyles,
                         polarity=use_polarity,
                         group_label=lbl,
-                        roi_label=roi_text if first or is_legacy else False,
+                        roi_label=roi_text if first else False,
                         ylim=ylim_shared,
                         compose=True,
                         ax=ax,
                         style=style,
                     )
                     ax.set_xlim(lo_ms / 1000.0, hi_ms / 1000.0)
-                    # Enforce exact unified ylim after journal_l_axes / cross_axes
+                    # Enforce exact unified ylim after journal_l_axes
                     ax.set_ylim(ylim_shared[0], ylim_shared[1])
                     return disp
 
@@ -275,15 +270,12 @@ def plot_erp_combo(
                     series=[stats[(key, l)] for l, _ in lines],
                     negative_up=negative_up,
                     side_mm=float(tok["inset_ax"]),
-                    box=is_box,
                     compose=True,
                     style=style,
                 )
 
     shared_cg = ColorGuide(
-        cmap=use_cmap
-        if active.name == "legacy"
-        else banded_cmap(use_cmap, part_looks("topomap", active)("image")["steps"]),
+        cmap=banded_cmap(use_cmap, part_looks("topomap", active)("image")["steps"]),
         norm=Normalize(vlim_shared[0], vlim_shared[1]),
         unit="µV",
         quantity="µV",
@@ -296,7 +288,7 @@ def plot_erp_combo(
         legend_ncol=min(len(lines), 4),
         cbar_titles={"cbar": "µV"},
         cbar_height_by_group={"cbar": float(tok["cbar_h"])},
-        outer_labels="" if is_legacy else "xy",  # all panels share both scales
+        outer_labels="xy",  # all panels share both scales
         style=style,
         kind="erp_combo",
         legend_inside=True,
@@ -319,7 +311,6 @@ def plot_microstate_states(
     correlation: bool = False,
     layout: str = "side",
     colors: Sequence[str] | None = None,
-    axes_style: str | None = None,
     figsize: tuple[float, float] | None = None,
     cmap: str | None = None,
     style: Any = None,
@@ -649,7 +640,6 @@ def plot_topo_timeseries(
     average: float | None = None,
     vlim: tuple[float, float] | None = None,
     cmap: str | None = None,
-    axes_style: str | None = None,
     figsize: tuple[float, float] | None = None,
     style: Any = None,
 ) -> Display:
@@ -752,7 +742,6 @@ def plot_cluster_summary(
     from ._axes import house_font
 
     active = resolve_style(style)
-    is_legacy = active.name == "legacy"
     arr = np.asarray(stat_data, dtype=float)
     ts = np.asarray(times, dtype=float)
     if vlim is None:
@@ -787,9 +776,7 @@ def plot_cluster_summary(
             style=style,
         )
         keep = np.arange(0, len(ch), stride)
-        ax.set_yticks(
-            keep, [ch[k] for k in keep], fontproperties=house_font(active.tick_size, legacy=is_legacy), color=active.ink
-        )
+        ax.set_yticks(keep, [ch[k] for k in keep], fontproperties=house_font(active.tick_size), color=active.ink)
         return disp
 
     span = f"{w_lo * 1000:.0f}–{w_hi * 1000:.0f} ms".replace("-", "−")

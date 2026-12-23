@@ -59,7 +59,6 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
     "brainplot/_style.py": (
         "tests/test_systematic_breakpoints.py",
         "tests/test_tiered_qa_and_display.py",
-        "tests/test_legacy_pixel_parity.py",
         "tests/test_parts.py",
     ),
     "brainplot/_parts.py": ("tests/test_parts.py", "tests/test_layout_rules.py"),
@@ -135,13 +134,11 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_parts.py",
         "tests/test_single_figure_polish.py",
         "tests/test_erp_topo_grid.py",
-        "tests/test_legacy_pixel_parity.py",
         "tests/test_wave5_plotting_parity.py",
         "tests/test_layout_and_interactive.py",
     ),
     "brainplot/_render/_scalp.py": (
         "tests/test_erp_topo_grid.py",
-        "tests/test_legacy_pixel_parity.py",
         "tests/test_wave5_plotting_parity.py",
         "tests/test_canvas_blocks_and_mosaic.py",
         "tests/test_render_perf_mosaic_qa_topo_grid.py",

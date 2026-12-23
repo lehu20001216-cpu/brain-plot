@@ -41,7 +41,6 @@ FORBIDDEN_DIRECT_NAMES = {
     "draw_waveform_trace",
     "draw_butterfly",
     "draw_gfp",
-    "cross_axes",
     "journal_l_axes",
     "Figure",
     "GridSpec",

@@ -755,7 +755,7 @@ def dwell(
     - ``'point_ci'``: individual jittered dots + mean & 95% CI; with ``hue``, one dodged point per level.
     - ``'interaction'``: group (``hue``) × condition (``x``) means with 95% CI and optional raw dots.
 
-    Legacy / diagnostic geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
+    Other geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
     ``'violin'``, ``'scatter'``) remain available for backwards compatibility.
 
     ``colors`` gives one color per condition, in order or by name.
@@ -874,7 +874,7 @@ def regions(
     - ``'point_ci'``: individual jittered dots + mean & 95% CI; with ``hue``, one dodged point per level.
     - ``'interaction'``: group (``hue``) × condition (``x``) means with 95% CI and optional raw dots.
 
-    Legacy / diagnostic geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
+    Other geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
     ``'violin'``, ``'scatter'``) remain available for backwards compatibility.
 
     ``colors`` gives one color per condition, in order or by name.

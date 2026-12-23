@@ -47,7 +47,7 @@ def state_key(ax, labels, state_order, state_colors, active) -> None:
         bbox_to_anchor=(0, 1.01),
         ncol=len(order),
         frameon=False,
-        prop=house_font(active.legend_size, legacy=active.name == "legacy"),
+        prop=house_font(active.legend_size),
         handlelength=0.9,
         handleheight=0.9,
         handletextpad=0.4,
@@ -88,7 +88,6 @@ def plot_state_raster(
         sizes = [g.count(n) for n in names]
     ax = new_ax(ax, mode="erp", style=style)
     active = apply_style(ax, style)
-    legacy = active.name == "legacy"
     half = 0.5 * float(np.median(np.diff(t)))
     ax.imshow(
         idx,
@@ -101,14 +100,14 @@ def plot_state_raster(
         vmax=len(order) - 0.5,
         extent=(t[0] - half, t[-1] + half, len(idx), 0),
     )
-    time_axis(ax, t, time_unit, mode="erp", legacy=legacy, style=active)
+    time_axis(ax, t, time_unit, mode="erp", style=active)
     ax.set_xlim(t[0] - half, t[-1] + half)
     ax._brainplot_colorbar_optional = True  # colours are states, named in the key
     ax.spines["left"].set_visible(False)
     ax.tick_params(axis="y", length=0)
     if names is None:
         ax.set_yticks([])
-        ax.set_ylabel(f"{len(idx)} subjects", fontproperties=house_font(active.font_size, legacy=legacy))
+        ax.set_ylabel(f"{len(idx)} subjects", fontproperties=house_font(active.font_size))
     else:
         edges = np.r_[0, np.cumsum(sizes)]
         for e in edges[1:-1]:
@@ -137,14 +136,13 @@ def plot_state_share(
     share = np.stack([(idx == i).mean(axis=0) for i in range(len(order))]) * 100.0
     ax = new_ax(ax, mode="erp", style=style)
     active = apply_style(ax, style)
-    legacy = active.name == "legacy"
     for i, area in enumerate(ax.stackplot(t, share, colors=colors[: len(order)], lw=0, labels=[str(s) for s in order])):
         tag("state", area, item=i)
-    time_axis(ax, t, time_unit, mode="erp", legacy=legacy, style=active)
+    time_axis(ax, t, time_unit, mode="erp", style=active)
     ax.set_xlim(t[0], t[-1])
     ax.set_ylim(0, 100)
     ax.set_yticks([0, 50, 100])
-    ax.set_ylabel("Subjects (%)", fontproperties=house_font(active.font_size, legacy=legacy))
+    ax.set_ylabel("Subjects (%)", fontproperties=house_font(active.font_size))
     legend_above(ax, active)
     return ax
 
@@ -170,7 +168,6 @@ def plot_curve(
     xv = np.asarray(x, dtype=float)
     ax = new_ax(ax, mode="erp", style=style)
     active = apply_style(ax, style, n_series=len(series))
-    legacy = active.name == "legacy"
     if threshold is not None:
         tag("reference", ax.axhline(threshold, color="0.6", lw=0.6, ls="--", zorder=1))
     colors, dash = design_colors(series, active.colors), design_dashes(series, active.colors)
@@ -208,8 +205,8 @@ def plot_curve(
             )
     if xv.size <= 12:
         ax.set_xticks(xv, [f"{v:g}" for v in xv])
-    ax.set_xlabel(xlabel, fontproperties=house_font(active.font_size, legacy=legacy))
-    ax.set_ylabel(ylabel, fontproperties=house_font(active.font_size, legacy=legacy))
+    ax.set_xlabel(xlabel, fontproperties=house_font(active.font_size))
+    ax.set_ylabel(ylabel, fontproperties=house_font(active.font_size))
     if len(series) > 1:
         legend_above(ax, active)
     return ax
@@ -245,7 +242,6 @@ def plot_heatmap(
         vlim = (-peak, peak) if signed else (0.0, peak)
     ax = new_ax(ax, mode="tfr", style=style)
     active = apply_style(ax, style)
-    legacy = active.name == "legacy"
     im = ax.imshow(
         m,
         cmap=cmap or (ERP_CMAP if signed else MAGNITUDE_CMAP),
@@ -272,7 +268,7 @@ def plot_heatmap(
                     ha="center",
                     va="center",
                     color="white" if lum < 0.55 else active.ink,
-                    fontproperties=house_font(active.tick_size, legacy=legacy),
+                    fontproperties=house_font(active.tick_size),
                 )
                 tag("value", text)
     if sig_mask is not None:

@@ -151,7 +151,6 @@ pair = np.vstack([std_bl, tgt_bl])
 
 # House-Style 模式：借鉴参考图布局结构，但按出版默认规范（brain-paper）渲染
 with bp.house_context("brain-paper", palette="lancet") as st:
-    assert not st.legacy
     disp_house = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
     qa_house = disp_house.qa()                      # house 模式下 Tier-1 与 Tier-2 均严格生效
 
@@ -163,11 +162,6 @@ with bp.house_context(mode="fidelity", facecolor="#FAFAFA", spines=("bottom", "l
 # 演示文稿浅色/深色幻灯片上下文（退出作用域后 100% 恢复）
 with bp.ppt_context(dark=True):
     disp_slide = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
-
-# 旧外观：坐标轴在零点相交（Style.legacy == True）
-with bp.house_context("legacy") as legacy_style:
-    assert legacy_style.legacy
-    disp_v3 = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
 ```
 
 ### 3. 无侵入槽位渲染（`ax=` / `cax=` / `subfig=`）与顶层 `bp.mosaic(...)`

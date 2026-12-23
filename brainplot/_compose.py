@@ -615,12 +615,11 @@ def _measure_legend_guide_mm(
     from ._render._axes import house_font
 
     active = resolve_style(style)
-    is_legacy = active.name == "legacy"
     use_ncol = int(ncol) if ncol is not None else min(len(guide.entries), 6)
     handles = _key_handles(guide)
     fig = Figure(figsize=(200.0 * MM, 40.0 * MM), dpi=dpi, facecolor="#FFFFFF")
     FigureCanvasAgg(fig)
-    fp = house_font(active.legend_size if size is None else size, legacy=is_legacy)
+    fp = house_font(active.legend_size if size is None else size)
     leg = fig.legend(
         handles=row_major(handles, use_ncol),
         loc="center",
@@ -639,14 +638,10 @@ def _measure_legend_guide_mm(
 
 
 def _style_guide_bar(bar: Any, vlim: tuple[float, float], unit: str | None, active: Any) -> None:
-    from ._render._axes import house_font, style_colorbar
+    from ._render._axes import style_colorbar
 
-    if active.name == "legacy":
-        style_colorbar(bar, size=active.tick_size, vlim=vlim)
-        bar.ax.set_title(unit or "", fontproperties=house_font(active.tick_size, legacy=True), pad=2.5)
-    else:
-        style_colorbar(bar, size=active.tick_size, vlim=vlim, label=unit or None)
-        bar.ax.yaxis.label.set_color(active.ink)
+    style_colorbar(bar, size=active.tick_size, vlim=vlim, label=unit or None)
+    bar.ax.yaxis.label.set_color(active.ink)
 
 
 def _measure_color_guide_mm(
@@ -687,7 +682,6 @@ def _measure_spec(key: Any, spec: PanelSpec, *, style: Any, dpi: int = 300) -> M
     from ._render._axes import panel_name
 
     active = resolve_style(style)
-    is_legacy = active.name == "legacy"
 
     if spec.kind == "single":
         # Run once to obtain natural_size_mm if caller didn't supply it.
@@ -782,7 +776,7 @@ def _measure_spec(key: Any, spec: PanelSpec, *, style: Any, dpi: int = 300) -> M
             if hasattr(res, "guides") and res.guides:
                 guides.extend(res.guides)
             if group_header and j == 0:
-                panel_name(tax, group_header, size=active.title_size, color=active.ink, legacy=is_legacy)
+                panel_name(tax, group_header, size=active.title_size, color=active.ink)
             created.append(tax)
         fig.canvas.draw()
         _rp0 = created[0].get_position()
@@ -823,7 +817,7 @@ def _measure_spec(key: Any, spec: PanelSpec, *, style: Any, dpi: int = 300) -> M
         if spec.meta["title"]:
             named = any(getattr(t, "_brainplot_part", None) == "name" for ax in t_axes for t in ax.texts)
             spec.meta["letter_up"] = 1.6 * active.title_size if named else 0.0  # above the names of the maps
-            look = {"size": active.title_size, "color": active.ink, "legacy": is_legacy}
+            look = {"size": active.title_size, "color": active.ink}
             panel_name(t_axes[0], spec.meta["title"], up=spec.meta["letter_up"], **look)
         guides = list(getattr(res, "guides", ()) or ())
         fig.canvas.draw()
@@ -858,7 +852,7 @@ def _measure_spec(key: Any, spec: PanelSpec, *, style: Any, dpi: int = 300) -> M
         res_t = spec.meta["top_draw"](ax_top)
         res_b = spec.meta["bottom_draw"](ax_bot)
         if title:
-            panel_name(ax_top, title, size=active.title_size, color=active.ink, legacy=is_legacy)
+            panel_name(ax_top, title, size=active.title_size, color=active.ink)
         guides = list(getattr(res_t, "guides", ()) or ()) + list(getattr(res_b, "guides", ()) or ())
         fig.canvas.draw()
         l_mm, r_mm, t_mm, b_mm = _group_tight_deco_mm(
@@ -1072,7 +1066,6 @@ def compose_mosaic(
     from .mosaic import _extract_spans, _index_to_panel_label, _parse_layout
 
     active = resolve_style(style)
-    is_legacy = active.name == "legacy"
 
     gap = float(LAYOUT_TOKENS.combo_gap_mm if panel_gap_mm is None else panel_gap_mm)
     lbl_extra = float(LAYOUT_TOKENS.panel_label_extra_mm if panel_label_extra_mm is None else panel_label_extra_mm)
@@ -1154,12 +1147,12 @@ def compose_mosaic(
         )
 
     def draw_inside(ax, guide):
-        look = {"prop": house_font(key_look["size"], legacy=is_legacy), "labelcolor": key_look["color"]}
+        look = {"prop": house_font(key_look["size"]), "labelcolor": key_look["color"]}
         return key_inside(
             ax, _key_handles(guide), [e[0] for e in guide.entries], ncol=key_look["ncol"], corners=corners, **look
         )
 
-    wanted = key_look and key_loc != "above" and not is_legacy
+    wanted = key_look and key_loc != "above"
     inside = {k: g for k, g in alone.items() if wanted and draw_inside(measured[k].extra["ax"], g)}
     if inside:
         leg_guides = [g for g in leg_guides if g not in inside.values()]
@@ -1467,7 +1460,7 @@ def compose_mosaic(
                 )
                 fn(tax)
                 if group_header and j == 0:
-                    look = {"size": active.title_size, "color": active.ink, "legacy": is_legacy}
+                    look = {"size": active.title_size, "color": active.ink}
                     panel_name(tax, group_header, right=letter_shift(k), up=letter_rise(k), **look)
                 g_axes.append(tax)
                 fig._brainplot_natural_sizes_mm[id(tax)] = m.extra.get("ax_nat_mm", (ax_side, ax_side))
@@ -1484,7 +1477,7 @@ def compose_mosaic(
             ]
             spec.draw(t_axes)
             if spec.meta["title"]:
-                look = {"size": active.title_size, "color": active.ink, "legacy": is_legacy}
+                look = {"size": active.title_size, "color": active.ink}
                 panel_name(t_axes[0], spec.meta["title"], right=letter_shift(k), up=letter_rise(k), **look)
             for tax in t_axes:
                 fig._brainplot_natural_sizes_mm[id(tax)] = m.extra.get("ax_nat_mm", (d_t, d_t))
@@ -1510,7 +1503,7 @@ def compose_mosaic(
             spec.meta["top_draw"](ax_top)
             spec.meta["bottom_draw"](ax_bot)
             if title:
-                panel_name(ax_top, title, size=active.title_size, color=active.ink, legacy=is_legacy)
+                panel_name(ax_top, title, size=active.title_size, color=active.ink)
             fig._brainplot_natural_sizes_mm[id(ax_top)] = (float(tw), float(th))
             fig._brainplot_natural_sizes_mm[id(ax_bot)] = (float(bw), float(bh))
             placed_axes[k] = [ax_top, ax_bot]
@@ -1560,7 +1553,7 @@ def compose_mosaic(
             bbox_to_anchor=(cx, cy),
             ncol=use_ncol,
             frameon=False,
-            prop=house_font(key_look["size"], legacy=is_legacy),
+            prop=house_font(key_look["size"]),
             labelcolor=key_look["color"],
             columnspacing=1.2,
             handlelength=1.6,
@@ -1633,7 +1626,7 @@ def compose_mosaic(
                 ax.set_title("")
 
     if labeled_keys:
-        fp_panel = house_font(active.panel_label_size, legacy=is_legacy)
+        fp_panel = house_font(active.panel_label_size)
         for idx, pk in enumerate(labeled_keys):
             lbl = specs[pk].panel_label or _index_to_panel_label(idx, upper=active.panel_label_case == "upper")
             ax_lead = lead_axes[pk]
