@@ -1,11 +1,12 @@
-"""Structured QA checks, exported artifact verification, and presentation-only auto-repair for brain-plot."""
+"""Structured QA checks, and exported artifact verification for brain-plot."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, asdict, field
 from pathlib import Path
 import re
-import textwrap
+from typing import Any
+
 import matplotlib.collections as mcollections
 import matplotlib.colors as mcolors
 import matplotlib.contour as mcontour
@@ -1652,6 +1653,572 @@ def evaluate_exported_artifacts(
     return merged
 
 
+@dataclass
+class _Drawn:
+    """A figure as it was drawn for the checks, and what they ask about it."""
+
+    fig: Any
+    spec: dict
+    may_leave_dpi: bool  # the resolution was lowered, so nobody needs the canvas afterwards
+    renderer: Any = None
+    pixels: np.ndarray | None = None
+    texts: list[tuple] = field(default_factory=list)  # (start of the text, box, artist, axes, panel, role)
+
+    def __post_init__(self) -> None:
+        self.dpi = float(self.fig.dpi)
+        self.background = _canvas_base_rgb(self.fig, self.spec)
+        self.axes = _iter_all_axes(self.fig)
+        self.places = {id(ax): i for i, ax in enumerate(self.axes)}
+        self.bars = _colorbar_axis_ids(self.fig)
+        self.fig.canvas.draw()
+        self.renderer = self.fig.canvas.get_renderer()
+        self.canvas = mtransforms.Bbox.from_bounds(
+            0, 0, self.fig.get_figwidth() * self.dpi, self.fig.get_figheight() * self.dpi
+        )
+        self.read_pixels = getattr(self.fig.canvas, "buffer_rgba", None) or getattr(self.renderer, "buffer_rgba", None)
+        if callable(self.read_pixels):
+            try:
+                self.pixels = np.asarray(self.read_pixels())
+            except (AttributeError, RuntimeError, ValueError):
+                pass
+        for t, owner, role in _visible_texts(self.fig):
+            box = self.box(t)
+            if box.width > 0 and box.height > 0:
+                self.texts.append((t.get_text().strip()[:32], box, t, owner, self.name(owner), role))
+
+    def name(self, ax: Any) -> str:
+        return _panel_id_for_axis(ax, self.places)
+
+    def box(self, artist: Any) -> Any:
+        return artist.get_window_extent(renderer=self.renderer)
+
+    @property
+    def panels(self) -> list:
+        """The visible axes that are not colour bars."""
+        return [ax for ax in self.axes if ax.get_visible() and id(ax) not in self.bars]
+
+
+def _verdict(
+    check_id: str,
+    faults: list[dict],
+    *,
+    seen: str,
+    clean: str,
+    expected: str,
+    fix: str,
+    panel: str | None = None,
+) -> QACheck:
+    """FAIL that says what was ``seen`` with the first faults, or PASS with ``clean``."""
+    if not faults:
+        return QACheck(check_id, "figure", "PASS", observed=clean, expected=expected, fix="none", status="ok")
+    named = {d.get("panel_id", "figure") for d in faults}
+    where = panel or (named.pop() if len(named) == 1 else "figure")
+    return QACheck(check_id, where, "FAIL", seen, expected, fix, "needs_fix", faults[:12])
+
+
+def _check_text_inside(drawn: _Drawn) -> QACheck:
+    faults = []
+    for start, box, _, _, panel, role in drawn.texts:
+        edges, beyond = _bbox_overflow(box, drawn.canvas)
+        if edges:
+            faults.append({"panel_id": panel, "role": role, "text": start, "edges": edges, "overflow_px": beyond})
+    named = [f"{d['panel_id']}.{d['role']}:{d['text']!r}" for d in faults]
+    return _verdict(
+        "canvas_clip",
+        faults,
+        seen=f"{len(faults)} clipped text(s): {named[:3]}",
+        clean="0 clipped texts",
+        expected="all text inside figure canvas",
+        fix="widen margins, wrap long titles/labels, or adjust panel label offset",
+    )
+
+
+def _check_keys_inside(drawn: _Drawn) -> QACheck:
+    keys = [(drawn.name(ax), ax.get_legend()) for ax in drawn.axes if ax.get_visible()]
+    keys += [("figure", key) for key in getattr(drawn.fig, "legends", [])]
+    faults = []
+    for panel, key in keys:
+        if key is None or not key.get_visible():
+            continue
+        edges, beyond = _bbox_overflow(drawn.box(key), drawn.canvas)
+        if edges:
+            faults.append({"panel_id": panel, "role": "legend_box", "edges": edges, "overflow_px": beyond})
+    return _verdict(
+        "legend_clip",
+        faults,
+        seen=f"{len(faults)} clipped legend(s): {[d['panel_id'] for d in faults[:3]]}",
+        clean="0 clipped legends",
+        expected="all legends inside figure canvas",
+        fix="use shared_legend or adjust legend placement/margins",
+    )
+
+
+def _overlaps(boxes: list, tol: float) -> list[tuple[int, int, float, float]]:
+    """Pairs of boxes that overlap by more than ``tol`` pixels both ways, with the width and height they share."""
+    at = [(float(b.x0), float(b.y0), float(b.x1), float(b.y1)) for b in boxes]
+    order = sorted(range(len(at)), key=lambda i: at[i][0])
+    pairs = []
+    for n, a in enumerate(order):
+        ax0, ay0, ax1, ay1 = at[a]
+        for b in order[n + 1 :]:
+            bx0, by0, bx1, by1 = at[b]
+            if bx0 >= ax1 - tol:
+                break
+            w, h = min(ax1, bx1) - max(ax0, bx0), min(ay1, by1) - max(ay0, by0)
+            if w > tol and h > tol:
+                pairs.append((min(a, b), max(a, b), w, h))
+    return sorted(pairs)
+
+
+def _meet_as_drawn(a: tuple, b: tuple, renderer: Any) -> bool:
+    """Whether two texts whose boxes overlap touch: slanted ones, such as tick labels, may pass each other."""
+    text_a, axes_a, text_b, axes_b = a[2], a[3], b[2], b[3]
+    slants = [abs(t.get_rotation() % 90) for t in (text_a, text_b)]
+    if any(slants) and not _slanted_overlap(text_a, text_b, renderer):
+        return False
+    if axes_a is not None and axes_a is axes_b and all(15 < s < 75 for s in slants):
+        (xa, ya), (xb, yb) = (axes_a.transData.transform(t.get_position()) for t in (text_a, text_b))
+        return not (abs(xa - xb) > 22.0 and abs(ya - yb) < 4.0)
+    return True
+
+
+def _check_text_apart(drawn: _Drawn) -> QACheck:
+    faults = []
+    for i, j, w, h in _overlaps([t[1] for t in drawn.texts], tol=1.5):
+        a, b = drawn.texts[i], drawn.texts[j]
+        if _meet_as_drawn(a, b, drawn.renderer):
+            faults.append(
+                {
+                    **{
+                        "panel_a": a[4],
+                        "role_a": a[5],
+                        "text_a": a[0],
+                        "panel_b": b[4],
+                        "role_b": b[5],
+                        "text_b": b[0],
+                    },
+                    "overlap_w_px": round(w, 1),
+                    "overlap_h_px": round(h, 1),
+                }
+            )
+    named = [
+        f"{d['panel_a']}.{d['role_a']}:{d['text_a']!r} <-> {d['panel_b']}.{d['role_b']}:{d['text_b']!r}" for d in faults
+    ]
+    panels = {d[k] for d in faults for k in ("panel_a", "panel_b")}
+    return _verdict(
+        "text_overlap",
+        faults,
+        seen=f"{len(faults)} overlap(s): {named[:3]}",
+        clean="0 text overlaps",
+        expected="0 text overlaps",
+        fix="increase wspace/hspace, wrap titles, rotate crowded x-ticks, or relocate legend",
+        panel=panels.pop() if len(panels) == 1 else "figure",
+    )
+
+
+def _belong_together(a: Any, b: Any) -> bool:
+    """Twin axes, or a scalp map on the background made for it."""
+
+    def on_head(ax: Any) -> bool:
+        return bool(getattr(ax, "_brainplot_topo_inset", False) or getattr(ax, "_brainplot_topo_scale", False))
+
+    behind = (getattr(ax, "_brainplot_is_background", False) for ax in (a, b))
+    return _axes_are_twinned(a, b) or any(bg and on_head(other) for bg, other in zip(behind, (b, a)))
+
+
+def _check_axes_apart(drawn: _Drawn) -> QACheck:
+    insets = _inset_axis_ids(drawn.fig)
+    own = [ax for ax in drawn.panels if id(ax) not in insets and not _is_empty_container_axis(ax)]
+    boxed = [(ax, box) for ax, box in ((ax, drawn.box(ax)) for ax in own) if box.width > 1.0 and box.height > 1.0]
+    faults = []
+    for i, j, w, h in _overlaps([box for _, box in boxed], tol=max(2.5, 2.0 * drawn.dpi / 100.0)):
+        (a, box_a), (b, box_b) = boxed[i], boxed[j]
+        share = w * h / min(float(box.width * box.height) for box in (box_a, box_b))
+        if share > 0.01 and not _belong_together(a, b):
+            faults.append(
+                {
+                    "panel_a": drawn.name(a),
+                    "panel_b": drawn.name(b),
+                    "overlap_w_px": round(w, 1),
+                    "overlap_h_px": round(h, 1),
+                    "overlap_fraction": round(share, 3),
+                }
+            )
+    named = [(d["panel_a"], d["panel_b"]) for d in faults[:3]]
+    return _verdict(
+        "axes_overlap",
+        faults,
+        seen=f"{len(faults)} overlapping non-inset axes pair(s): {named}",
+        clean="0 overlapping non-inset axes",
+        expected="0 overlapping non-inset subplot bounding boxes",
+        fix="increase GridSpec wspace/hspace, adjust subplot positions, or mark intentional insets with inset_axes()",
+    )
+
+
+def _check_heads_round(drawn: _Drawn, free_aspect: bool) -> list[QACheck]:
+    heads = [ax for ax in drawn.axes if ax.get_visible() and getattr(ax, "_brainplot_is_topomap", False)]
+    if not heads:
+        return []
+    faults = []
+    for ax in () if free_aspect else heads:
+        box = drawn.box(ax)
+        dx, dy = (abs(float(hi - lo)) for lo, hi in (ax.get_xlim(), ax.get_ylim()))
+        if min(box.width, box.height, dx, dy) <= 0:
+            continue
+        ratio = (box.width / dx) / (box.height / dy)  # pixels per unit across and up
+        if abs(ratio - 1.0) > 0.05:
+            faults.append({"panel_id": drawn.name(ax), "aspect_ratio": round(float(ratio), 4)})
+    return [
+        _verdict(
+            "topomap_circularity",
+            faults,
+            seen=f"{len(faults)} distorted topomap(s): {faults[:3]}",
+            clean=f"{len(heads)} topomap(s) " + ("exempt (free_aspect=True)" if free_aspect else "circular"),
+            expected="topomap aspect unconstrained when free_aspect=True"
+            if free_aspect
+            else "topomap pixel aspect ratio within 1.00 +/- 0.05",
+            fix="lock topomap axes with ax.set_aspect('equal', adjustable='box')",
+        )
+    ]
+
+
+def _pixels_without(drawn: _Drawn, artists: list) -> np.ndarray:
+    """The canvas drawn once more without ``artists``, for canvases that cannot restore a region."""
+    fig, shown, layout = drawn.fig, [(a, a.get_visible()) for a in artists], drawn.fig.get_layout_engine()
+    if layout is not None:
+        fig.set_layout_engine("none")
+    try:
+        for artist in artists:
+            artist.set_visible(False)
+        fig.canvas.draw()
+        try:
+            return np.asarray(drawn.read_pixels()).copy()
+        except (AttributeError, RuntimeError, ValueError):
+            return drawn.pixels
+    finally:
+        try:
+            for artist, visible in shown:
+                artist.set_visible(visible)
+            if not drawn.may_leave_dpi:
+                fig.canvas.draw()
+        finally:
+            if layout is not None:
+                fig.set_layout_engine(layout)
+
+
+def _blank_on_canvas(drawn: _Drawn, candidates: list) -> set[int]:
+    """Ids of the axes whose inside is one colour once their zero and event lines are left out."""
+    if drawn.pixels is None or not candidates:
+        return set()
+    ruled = [ax for ax in drawn.panels if _iter_visible_reference_artists([ax])]
+    with_rules = [ax for ax in candidates if any(ax is r or _axes_are_twinned(ax, r) for r in ruled)]
+    skip = {id(ax) for ax in with_rules}
+    blank = {
+        id(ax)
+        for ax in candidates
+        if id(ax) not in skip and _rgba_interior_is_uniform(drawn.pixels, drawn.box(ax), drawn.dpi)
+    }
+    if not with_rules:
+        return blank
+    canvas, left = drawn.fig.canvas, with_rules
+    if all(callable(getattr(canvas, name, None)) for name in ("copy_from_bbox", "restore_region")):
+        if drawn.may_leave_dpi:
+            drawn.pixels = drawn.pixels.copy()  # the text check still needs the first drawing
+        left = []
+        for ax in with_rules:
+            probed = _probe_axis_data_raster_agg(
+                drawn.fig,
+                ax,
+                drawn.renderer,
+                drawn.read_pixels,
+                drawn.box(ax),
+                drawn.background,
+                drawn.dpi,
+                restore_canvas=not drawn.may_leave_dpi,
+            )
+            if probed is None:
+                left.append(ax)
+            elif probed:
+                blank.add(id(ax))
+    rules = _iter_visible_reference_artists(drawn.panels) if left else []
+    if rules:
+        drawn.pixels = drawn.pixels.copy()
+        bare = _pixels_without(drawn, rules)
+        blank |= {id(ax) for ax in left if _rgba_interior_is_uniform(bare, drawn.box(ax), drawn.dpi)}
+    return blank
+
+
+def _check_data_shown(drawn: _Drawn) -> QACheck:
+    # What the axes hold comes first: those without data need no look at the pixels
+    held = [
+        (
+            ax,
+            *_inspect_axis_data_content(
+                ax, drawn.renderer, None, fig_bg_rgb=drawn.background, probe_dpi=drawn.dpi, check_raster=False
+            ),
+        )
+        for ax in drawn.panels
+    ]
+    held = [(ax, total, finite, reason) for ax, is_data, total, finite, reason in held if is_data]
+    # A flat electrode among many is data too: its trace lies on the zero line.
+    look_at = [ax for ax, _, _, reason in held if reason is None and not getattr(ax, "_brainplot_topo_inset", False)]
+    blank = _blank_on_canvas(drawn, look_at)
+    faults = [
+        {
+            "panel_id": drawn.name(ax),
+            "reason": reason or "zero_visual_content_in_axes",
+            "total_data_artists": total,
+            "finite_data_artists": finite,
+        }
+        for ax, total, finite, reason in held
+        if reason is not None or id(ax) in blank
+    ]
+    if not held:
+        faults = [{"panel_id": "figure", "reason": "no_data_panels" if drawn.panels else "no_visible_axes"}]
+    named = [d["panel_id"] + ":" + d["reason"] for d in faults[:3]]
+    return _verdict(
+        "empty_data_panel",
+        faults,
+        seen=f"{len(faults)} blank/empty/non-finite data panel(s): {named}",
+        clean=f"{len(held)} data panel(s) contain finite visible data",
+        expected="every data panel contains finite, visible plotted data",
+        fix="ensure input arrays contain finite values and data artists render visibly inside axis limits",
+    )
+
+
+def _has_sensor_key(ax: Any) -> bool:
+    """A small head beside the curves shows two or more electrodes in their colours."""
+    for child in getattr(ax, "child_axes", ()):
+        if not (getattr(child, "_brainplot_spatial_inset", False) and child.get_visible()):
+            continue
+        for coll in getattr(child, "collections", ()):
+            if not coll.get_visible():
+                continue
+            try:
+                at = np.asarray(coll.get_offsets(), dtype=float)
+            except (AttributeError, TypeError, ValueError):
+                continue
+            if at.ndim == 2 and at.shape[1] >= 2 and np.isfinite(at[:, :2]).all(axis=1).sum() >= 2:
+                return True
+    return False
+
+
+def _unexplained(ax: Any, own: list[str], on_figure: set[str], anywhere: set[str], texts: set[str], background: str):
+    """What is wrong when the key does not name every series of the axes; None if it does."""
+
+    def norm(names: Any) -> set[str]:
+        return {n for n in map(_normalize_legend_label, map(str, names)) if n}
+
+    inline = [str(s).strip() for s in getattr(ax, "_brainplot_inline_legend_labels", ()) if str(s).strip()]
+    inline_shown = norm(inline) <= texts
+    names = list(dict.fromkeys(n for n in ax.get_legend_handles_labels()[1] if n and not str(n).startswith("_")))
+    if len(names) >= 2:
+        explained = (
+            (len(own) >= len(names) and _legend_covers_labels(names, set(own)))
+            or _legend_covers_labels(names, anywhere)
+            or (len(inline) >= len(names) and inline_shown and _legend_covers_labels(names, set(inline)))
+        )
+        what = {"reason": "unexplained_labeled_series", "n_labeled_series": len(names), "labels": names[:6]}
+        return None if explained else what
+    curves = _distinct_colored_data_curves(ax, background)
+    explained = (
+        curves < 2
+        or len(norm(own)) >= curves
+        or len(norm(on_figure)) >= curves
+        or (len(norm(inline)) >= curves and inline_shown)
+        or _has_sensor_key(ax)
+    )
+    if explained:
+        return None
+    return {"reason": "unlabeled_multi_series_missing_legend", "n_distinct_colored_curves": curves}
+
+
+def _check_series_named(drawn: _Drawn) -> QACheck:
+    on_figure = {n for key in getattr(drawn.fig, "legends", []) for n in _visible_legend_texts(key)}
+    own = {id(ax): _visible_legend_texts(ax.get_legend()) for ax in drawn.axes if ax.get_visible()}
+    anywhere = on_figure.union(*own.values())
+    texts = {n for n in (_normalize_legend_label(t[0]) for t in drawn.texts) if n}
+    background = mcolors.to_hex(drawn.background)
+    faults = []
+    for ax in drawn.panels:
+        what = _unexplained(ax, own[id(ax)], on_figure, anywhere, texts, background)
+        if what:
+            faults.append({"panel_id": drawn.name(ax), **what})
+    conditions = drawn.spec.get("conditions")
+    if isinstance(conditions, (dict, list, tuple)) and len(conditions) >= 2 and not anywhere:
+        what = {"reason": "multi_condition_spec_missing_legend", "n_conditions": len(conditions)}
+        faults.append({"panel_id": "figure", **what})
+    return _verdict(
+        "missing_legend",
+        faults,
+        seen=f"{len(faults)} multi-series/multi-condition panel(s) without covering legend",
+        clean="all multi-series panels have covering legends (or single-series)",
+        expected="visible non-empty legend covering multi-series/multi-condition plots",
+        fix="add ax.legend() or fig.legend() covering all plotted conditions/series",
+    )
+
+
+def _check_colours_named(drawn: _Drawn) -> QACheck:
+    faults = [
+        {"panel_id": drawn.name(ax)}
+        for ax in drawn.panels
+        if not getattr(ax, "_brainplot_colorbar_optional", False)
+        and _axis_has_scalar_mappable(ax)
+        and not _axis_has_covering_colorbar(ax, drawn.axes, drawn.bars)
+    ]
+    return _verdict(
+        "missing_colorbar",
+        faults,
+        seen=f"{len(faults)} scalar-mapped panel(s) without colorbar",
+        clean="all scalar-mapped panels have a colorbar (or none present)",
+        expected="colorbar present for every scalar-mapped QuadMesh/AxesImage/ContourSet panel",
+        fix="attach a colorbar via fig.colorbar(...) or colorbar=True",
+    )
+
+
+def _check_text_readable(drawn: _Drawn) -> QACheck:
+    faults = []
+    for start, box, t, owner, panel, role in drawn.texts:
+        try:
+            *rgb, alpha = mcolors.to_rgba(t.get_color())
+        except (TypeError, ValueError):
+            continue
+        alpha *= 1.0 if t.get_alpha() is None else float(t.get_alpha())
+        if alpha <= 0.01:
+            continue
+        bg = _effective_text_bg_hex(drawn.fig, owner, t, box, drawn.renderer, drawn.spec, rgba_buf=drawn.pixels)
+        fg = mcolors.to_hex(_blend_rgb((*rgb, alpha), mcolors.to_rgb(bg)))
+        ratio = contrast_ratio(fg, bg)
+        if ratio < 3.0:
+            what = {"role": role, "text": start, "fg": fg, "bg": bg, "contrast_ratio": round(ratio, 2)}
+            faults.append({"panel_id": panel, **what})
+    return _verdict(
+        "text_contrast",
+        faults,
+        seen=f"{len(faults)} low-contrast text(s) (< 3.0:1)",
+        clean="all visible text contrast >= 3.0:1",
+        expected="all visible text WCAG contrast ratio >= 3.0",
+        fix="use darker ink on light backgrounds or light ink (dark_slide=True) on dark backgrounds",
+    )
+
+
+def _check_size(fig: Any, spec: dict, preset: dict, preset_name: str, free_aspect: bool) -> list[QACheck]:
+    width = float(spec.get("width_mm", fig.get_figwidth() / MM))
+    height = float(spec.get("height_mm", fig.get_figheight() / MM))
+    if free_aspect:
+        seen = f"{width:.1f}x{height:.1f} mm (free-aspect PPT mode)"
+        expected = "unconstrained PPT width/height/aspect ratio"
+        return [QACheck("canvas_free_aspect", "figure", "PASS", seen, expected, "none", "ok")]
+    limits = (
+        ("width", width, preset["width_mm"], "reduce width_mm to journal double-column or single-column width"),
+        ("height", height, preset["max_height_mm"], "split into multiple figures or reduce rows"),
+    )
+    return [
+        QACheck(
+            check_id=f"canvas_{side}_limit",
+            panel_id="figure",
+            severity="WARN",
+            observed=f"{size:.1f} mm",
+            expected=f"<= {most:.1f} mm ({preset_name})",
+            fix=fix,
+            status="needs_fix",
+        )
+        for side, size, most, fix in limits
+        if size > most + 0.5
+    ]
+
+
+def _palette_check(
+    severity: str, observed: str, *, panel: str = "figure", fix: str = "none", status: str = "ok", found: Any = ()
+) -> QACheck:
+    expected = "CVD-safe palette or redundant linestyle/marker encoding"
+    return QACheck("palette_accessibility", panel, severity, observed, expected, fix, status, list(found))
+
+
+def _check_palette(drawn: _Drawn, preset: dict, is_fidelity: bool) -> QACheck:
+    """The palette of the spec, or the colours each panel uses: FAIL in house mode, WARN in fidelity mode."""
+    strict, given = drawn.spec.get("check_palette") is True, drawn.spec.get("palette")
+    background, always = mcolors.to_hex(drawn.background), bool(preset.get("redundant_series", False))
+    failed = {"severity": "WARN", "status": "ok"} if is_fidelity else {"severity": "FAIL", "status": "needs_fix"}
+    by_panel = []
+    if given is None or not strict and isinstance(given, str):
+        by_panel = _extract_panel_series_palettes(drawn.fig, drawn.bars, background, drawn.places)
+        if not by_panel and not strict:
+            return _palette_check("PASS", "< 2 categorical series (N/A)")
+        given = preset.get("palette", "lancet")
+    if not by_panel:
+        audit = audit_palette(
+            given,
+            n_colors=int(drawn.spec.get("n_series_hint", 4)),
+            background=background,
+            redundant_encoding=always,
+        )
+        return _palette_check(
+            **({"severity": "PASS"} if audit["passed"] else failed),
+            observed=f"palette={audit['palette']} cvd_safe={audit['cvd_safe']} gray_safe={audit['grayscale_safe']}",
+            fix="; ".join(audit["recommendations"]) or "none",
+            found=[{k: audit[k] for k in ("min_delta_e", "min_grayscale_diff")}],
+        )
+
+    bad, mild = [], []
+    for panel, colors, marked in by_panel:
+        audit = audit_palette(colors, background=background, redundant_encoding=always or bool(marked))
+        if audit["passed"]:
+            continue
+        keys = ("cvd_safe", "grayscale_safe", "min_delta_e", "min_grayscale_diff", "recommendations")
+        # pale on purpose: tints of a second factor, and most published palettes (Okabe-Ito: 2.25)
+        too_pale = any(c < 1.25 for c in audit.get("background_contrasts", []))
+        red_green = min(audit["min_delta_e"].get(k, 99.0) for k in ("deuteranopia", "protanopia")) < 7.4
+        ours = any(set(colors) <= {c.lower() for c in theme[0]} for theme in COLOR_THEMES.values())
+        severe = strict or too_pale or (red_green and not (always or marked) and not ours)
+        (bad if severe else mild).append({"panel_id": panel, "colors": colors, **{k: audit[k] for k in keys}})
+    if not bad and not mild:
+        return _palette_check(
+            "PASS",
+            f"checked {len(by_panel)} panel(s) cvd_safe=True gray_safe=True",
+            found=[{k: audit[k] for k in ("min_delta_e", "min_grayscale_diff")}],
+        )
+    found = bad or mild
+    what = "failed palette accessibility" if bad else "have mild CVD/grayscale similarity"
+    advice = dict.fromkeys(r for entry in found for r in entry["recommendations"])
+    return _palette_check(
+        **(failed if bad else {"severity": "WARN"}),
+        observed=f"{len(found)} panel(s) {what} (max {max(len(colors) for _, colors, _ in by_panel)} series)",
+        panel=found[0]["panel_id"] if len(found) == 1 else "figure",
+        fix="; ".join(advice) or ("use a CVD-safe palette" if bad else "enable redundant_series=True"),
+        found=found[:8],
+    )
+
+
+def _check_provenance(spec: dict, stands_alone: bool) -> QACheck:
+    """Advice only: the caption needs the claim and the event of a journal figure."""
+    missing = [k for k in ("claim", "time_locked_to") if not spec.get(k)]
+    severity, fix = "PASS", "none"
+    if missing and stands_alone:
+        seen = "standalone PPT/plugin figure (spec omitted)"
+        expected = "claim & time_locked_to documented when journal spec is supplied"
+    elif missing:
+        severity, seen = "WARN", f"missing {missing}"
+        expected = "claim & time_locked_to documented when applicable"
+        fix = "add claim / time_locked_to to spec for complete caption"
+    else:
+        seen, expected = "claim and time_locked_to present", "present"
+    return QACheck("provenance_metadata", "caption", severity, seen, expected, fix, "ok")
+
+
+def _plugin_checks(fig: Any, spec: dict, asked: str | None, name: str) -> list[QACheck]:
+    from brainplot.plugins import run_plugin_qa_checks
+
+    try:
+        records = run_plugin_qa_checks(fig, plugin=name, spec=spec)
+    except KeyError:
+        if asked is not None:
+            raise
+        return []
+    texts = ("check_id", "panel_id", "severity", "observed", "expected", "fix", "status")
+    return [QACheck(**{k: str(rec[k]) for k in texts}, diagnostics=list(rec.get("diagnostics", []))) for rec in records]
+
+
 def evaluate_figure(
     fig,
     spec: dict | None = None,
@@ -1668,1124 +2235,54 @@ def evaluate_figure(
     mode: str | None = None,
 ) -> dict:
     """Run geometric, legend, artifact, palette, plugin, and provenance QA checks with locatable diagnostics."""
-    spec_was_none = spec is None
-    spec = spec or {}
+    stands_alone, spec = spec is None, spec or {}
     preset = get_preset(preset_name)
-    resolved_mode, is_fidelity, is_free_aspect = _resolve_qa_mode_and_aspect(
-        fig, spec, mode=mode, free_aspect=free_aspect
-    )
-    resolved_plugin_name = plugin or getattr(fig, "_brainplot_plugin", None)
-
-    orig_dpi = float(fig.dpi)
-    dpi_downgraded = orig_dpi > _QA_PROBE_MAX_DPI
-    checks: list[QACheck] = []
-    fig_bg_rgb = _canvas_base_rgb(fig, spec)
-    all_axes = _iter_all_axes(fig)
-    ax_index_map = {id(ax): i for i, ax in enumerate(all_axes)}
-    cbar_ids = _colorbar_axis_ids(fig)
-    inset_ids = _inset_axis_ids(fig)
-
+    resolved_mode, is_fidelity, is_free = _resolve_qa_mode_and_aspect(fig, spec, mode=mode, free_aspect=free_aspect)
+    plugin_name = plugin or getattr(fig, "_brainplot_plugin", None)
+    own_dpi = float(fig.dpi)
+    lowered = own_dpi > _QA_PROBE_MAX_DPI
     try:
-        if dpi_downgraded:
+        if lowered:
             fig.set_dpi(_QA_PROBE_MAX_DPI)
-        probe_dpi = float(fig.dpi)
-        fig.canvas.draw()
-        renderer = fig.canvas.get_renderer()
-        fig_box = mtransforms.Bbox.from_bounds(0, 0, fig.get_figwidth() * probe_dpi, fig.get_figheight() * probe_dpi)
-        rgba_buf = None
-        buf_fn = getattr(fig.canvas, "buffer_rgba", None) or getattr(renderer, "buffer_rgba", None)
-        if callable(buf_fn):
-            try:
-                rgba_buf = np.asarray(buf_fn())
-            except (AttributeError, RuntimeError, ValueError):
-                rgba_buf = None
-
-        # 1. Canvas clipping & text overlap across ALL axes (including inset / manual-mm / topo axes)
-        texts = _visible_texts(fig)
-        boxes = []
-        clipped = []
-        clip_diags: list[dict] = []
-        for t, owner, role in texts:
-            bb = t.get_window_extent(renderer=renderer)
-            if bb.width <= 0 or bb.height <= 0:
-                continue
-            pid = _panel_id_for_axis(owner, ax_index_map)
-            snippet = t.get_text().strip()[:32]
-            edges, ov_px = _bbox_overflow(bb, fig_box, tol=1.5)
-            if edges:
-                clipped.append(f"{pid}.{role}:{snippet!r}")
-                clip_diags.append(
-                    {
-                        "panel_id": pid,
-                        "role": role,
-                        "text": snippet,
-                        "edges": edges,
-                        "overflow_px": ov_px,
-                    }
-                )
-            boxes.append((snippet, bb, t, owner, pid, role))
-
-        if clipped:
-            checks.append(
-                QACheck(
-                    check_id="canvas_clip",
-                    panel_id=clip_diags[0]["panel_id"] if len({d["panel_id"] for d in clip_diags}) == 1 else "figure",
-                    severity="FAIL",
-                    observed=f"{len(clipped)} clipped text(s): {clipped[:3]}",
-                    expected="all text inside figure canvas",
-                    fix="widen margins, wrap long titles/labels, or adjust panel label offset",
-                    status="needs_fix",
-                    diagnostics=clip_diags[:12],
-                )
-            )
-        else:
-            checks.append(
-                QACheck(
-                    check_id="canvas_clip",
-                    panel_id="figure",
-                    severity="PASS",
-                    observed="0 clipped texts",
-                    expected="0 clipped texts",
-                    fix="none",
-                    status="ok",
-                )
-            )
-
-        # 1b. Legend bounding-box clipping check (includes inset axes)
-        legend_clips: list[dict] = []
-        for ax in all_axes:
-            if not ax.get_visible():
-                continue
-            leg = ax.get_legend()
-            if leg is not None and leg.get_visible():
-                lbb = leg.get_window_extent(renderer=renderer)
-                edges, ov_px = _bbox_overflow(lbb, fig_box, tol=1.5)
-                if edges:
-                    legend_clips.append(
-                        {
-                            "panel_id": _panel_id_for_axis(ax, ax_index_map),
-                            "role": "legend_box",
-                            "edges": edges,
-                            "overflow_px": ov_px,
-                        }
-                    )
-        for leg in getattr(fig, "legends", []):
-            if leg.get_visible():
-                lbb = leg.get_window_extent(renderer=renderer)
-                edges, ov_px = _bbox_overflow(lbb, fig_box, tol=1.5)
-                if edges:
-                    legend_clips.append(
-                        {
-                            "panel_id": "figure",
-                            "role": "legend_box",
-                            "edges": edges,
-                            "overflow_px": ov_px,
-                        }
-                    )
-        if legend_clips:
-            checks.append(
-                QACheck(
-                    check_id="legend_clip",
-                    panel_id=legend_clips[0]["panel_id"],
-                    severity="FAIL",
-                    observed=f"{len(legend_clips)} clipped legend(s): {[d['panel_id'] for d in legend_clips[:3]]}",
-                    expected="all legends inside figure canvas",
-                    fix="use shared_legend or adjust legend placement/margins",
-                    status="needs_fix",
-                    diagnostics=legend_clips,
-                )
-            )
-        else:
-            checks.append(
-                QACheck(
-                    check_id="legend_clip",
-                    panel_id="figure",
-                    severity="PASS",
-                    observed="0 clipped legends",
-                    expected="0 clipped legends",
-                    fix="none",
-                    status="ok",
-                )
-            )
-
-        coords = [(float(b[1].x0), float(b[1].y0), float(b[1].x1), float(b[1].y1)) for b in boxes]
-        order = sorted(range(len(boxes)), key=lambda idx: coords[idx][0])
-        raw_pairs: list[tuple[int, int, float, float]] = []
-        n_boxes = len(order)
-        for pos_a in range(n_boxes):
-            idx_a = order[pos_a]
-            ax0, ay0, ax1, ay1 = coords[idx_a]
-            x_limit = ax1 - 1.5
-            for pos_b in range(pos_a + 1, n_boxes):
-                idx_b = order[pos_b]
-                bx0, by0, bx1, by1 = coords[idx_b]
-                if bx0 >= x_limit:
-                    break
-                ow = (ax1 if ax1 < bx1 else bx1) - (ax0 if ax0 > bx0 else bx0)
-                if ow <= 1.5:
-                    continue
-                oh = (ay1 if ay1 < by1 else by1) - (ay0 if ay0 > by0 else by0)
-                if oh <= 1.5:
-                    continue
-                i, j = (idx_a, idx_b) if idx_a < idx_b else (idx_b, idx_a)
-                raw_pairs.append((i, j, ow, oh))
-        raw_pairs.sort(key=lambda item: (item[0], item[1]))
-
-        overlaps = []
-        overlap_diags: list[dict] = []
-        for i, j, ow, oh in raw_pairs:
-            name_a, _ba, ta, oa, pid_a, role_a = boxes[i]
-            name_b, _bb, tb, ob, pid_b, role_b = boxes[j]
-            if (ta.get_rotation() % 90 or tb.get_rotation() % 90) and not _slanted_overlap(ta, tb, renderer):
-                continue
-            # Only exempt diagonal x-tick labels separated along x; never exempt overlapping rotated texts at same anchor
-            ra, rb = abs(ta.get_rotation() % 90), abs(tb.get_rotation() % 90)
-            if oa is not None and oa is ob and 15 < ra < 75 and 15 < rb < 75:
-                pa, pb = oa.transData.transform(ta.get_position()), ob.transData.transform(tb.get_position())
-                if abs(pa[0] - pb[0]) > 22.0 and abs(pa[1] - pb[1]) < 4.0:
-                    continue
-            overlaps.append(f"{pid_a}.{role_a}:{name_a!r} <-> {pid_b}.{role_b}:{name_b!r}")
-            overlap_diags.append(
-                {
-                    "panel_a": pid_a,
-                    "role_a": role_a,
-                    "text_a": name_a,
-                    "panel_b": pid_b,
-                    "role_b": role_b,
-                    "text_b": name_b,
-                    "overlap_w_px": round(float(ow), 1),
-                    "overlap_h_px": round(float(oh), 1),
-                }
-            )
-        if overlaps:
-            panels_involved = {d["panel_a"] for d in overlap_diags} | {d["panel_b"] for d in overlap_diags}
-            checks.append(
-                QACheck(
-                    check_id="text_overlap",
-                    panel_id=next(iter(panels_involved)) if len(panels_involved) == 1 else "figure",
-                    severity="FAIL",
-                    observed=f"{len(overlaps)} overlap(s): {overlaps[:3]}",
-                    expected="0 text overlaps",
-                    fix="increase wspace/hspace, wrap titles, rotate crowded x-ticks, or relocate legend",
-                    status="needs_fix",
-                    diagnostics=overlap_diags[:12],
-                )
-            )
-        else:
-            checks.append(
-                QACheck(
-                    check_id="text_overlap",
-                    panel_id="figure",
-                    severity="PASS",
-                    observed="0 text overlaps",
-                    expected="0 text overlaps",
-                    fix="none",
-                    status="ok",
-                )
-            )
-
-        # 1b-2. Overlapping non-inset subplot bounding boxes check (Tier-1 hard gate)
-        non_inset_axes = [
-            ax
-            for ax in all_axes
-            if ax.get_visible()
-            and id(ax) not in cbar_ids
-            and id(ax) not in inset_ids
-            and not _is_empty_container_axis(ax)
+        drawn = _Drawn(fig, spec, may_leave_dpi=lowered)
+        checks = [
+            _check_text_inside(drawn),
+            _check_keys_inside(drawn),
+            _check_text_apart(drawn),
+            _check_axes_apart(drawn),
+            *_check_heads_round(drawn, is_free),
+            _check_data_shown(drawn),
+            _check_series_named(drawn),
+            _check_colours_named(drawn),
+            _check_text_readable(drawn),
         ]
-        ax_overlap_diags: list[dict] = []
-        ax_extents = []
-        for ax in non_inset_axes:
-            bb = ax.get_window_extent(renderer=renderer)
-            if bb.width > 1.0 and bb.height > 1.0:
-                ax_extents.append((ax, _panel_id_for_axis(ax, ax_index_map), bb))
-        ax_tol = max(2.5, 2.0 * probe_dpi / 100.0)
-        for i in range(len(ax_extents)):
-            ax_a, pid_a, bb_a = ax_extents[i]
-            area_a = float(bb_a.width * bb_a.height)
-            for j in range(i + 1, len(ax_extents)):
-                ax_b, pid_b, bb_b = ax_extents[j]
-                if _axes_are_twinned(ax_a, ax_b):
-                    continue
-                a_bg = bool(getattr(ax_a, "_brainplot_is_background", False))
-                b_bg = bool(getattr(ax_b, "_brainplot_is_background", False))
-                a_topo = bool(
-                    getattr(ax_a, "_brainplot_topo_inset", False) or getattr(ax_a, "_brainplot_topo_scale", False)
-                )
-                b_topo = bool(
-                    getattr(ax_b, "_brainplot_topo_inset", False) or getattr(ax_b, "_brainplot_topo_scale", False)
-                )
-                if (a_bg and b_topo) or (b_bg and a_topo):
-                    continue
-                ow = min(float(bb_a.x1), float(bb_b.x1)) - max(float(bb_a.x0), float(bb_b.x0))
-                if ow <= ax_tol:
-                    continue
-                oh = min(float(bb_a.y1), float(bb_b.y1)) - max(float(bb_a.y0), float(bb_b.y0))
-                if oh <= ax_tol:
-                    continue
-                area_b = float(bb_b.width * bb_b.height)
-                min_area = min(area_a, area_b)
-                if min_area > 0.0 and (ow * oh) / min_area > 0.01:
-                    ax_overlap_diags.append(
-                        {
-                            "panel_a": pid_a,
-                            "panel_b": pid_b,
-                            "overlap_w_px": round(ow, 1),
-                            "overlap_h_px": round(oh, 1),
-                            "overlap_fraction": round((ow * oh) / min_area, 3),
-                        }
-                    )
-        if ax_overlap_diags:
-            checks.append(
-                QACheck(
-                    check_id="axes_overlap",
-                    panel_id="figure",
-                    severity="FAIL",
-                    observed=f"{len(ax_overlap_diags)} overlapping non-inset axes pair(s): {[(d['panel_a'], d['panel_b']) for d in ax_overlap_diags[:3]]}",
-                    expected="0 overlapping non-inset subplot bounding boxes",
-                    fix="increase GridSpec wspace/hspace, adjust subplot positions, or mark intentional insets with inset_axes()",
-                    status="needs_fix",
-                    diagnostics=ax_overlap_diags[:12],
-                )
-            )
-        else:
-            checks.append(
-                QACheck(
-                    check_id="axes_overlap",
-                    panel_id="figure",
-                    severity="PASS",
-                    observed="0 overlapping non-inset axes",
-                    expected="0 overlapping non-inset subplot bounding boxes",
-                    fix="none",
-                    status="ok",
-                )
-            )
-
-        # 1c. Topomap circularity check (Tier-1 hard gate, exempt when free_aspect=True)
-        topo_axes = [ax for ax in all_axes if ax.get_visible() and getattr(ax, "_brainplot_is_topomap", False)]
-        if topo_axes:
-            if is_free_aspect:
-                checks.append(
-                    QACheck(
-                        check_id="topomap_circularity",
-                        panel_id="figure",
-                        severity="PASS",
-                        observed=f"{len(topo_axes)} topomap(s) exempt (free_aspect=True)",
-                        expected="topomap aspect unconstrained when free_aspect=True",
-                        fix="none",
-                        status="ok",
-                    )
-                )
-            else:
-                distorted: list[dict] = []
-                for ax in topo_axes:
-                    bb = ax.get_window_extent(renderer=renderer)
-                    if bb.width <= 0 or bb.height <= 0:
-                        continue
-                    x0, x1 = ax.get_xlim()
-                    y0, y1 = ax.get_ylim()
-                    dx, dy = abs(float(x1 - x0)), abs(float(y1 - y0))
-                    if dx <= 0 or dy <= 0:
-                        continue
-                    # Compare pixel-per-data-unit along x vs y (1.0 == perfectly circular head)
-                    px_per_x = float(bb.width) / dx
-                    px_per_y = float(bb.height) / dy
-                    ratio = px_per_x / px_per_y if px_per_y > 0 else 0.0
-                    if abs(ratio - 1.0) > 0.05:
-                        distorted.append(
-                            {
-                                "panel_id": _panel_id_for_axis(ax, ax_index_map),
-                                "aspect_ratio": round(ratio, 4),
-                            }
-                        )
-                if distorted:
-                    checks.append(
-                        QACheck(
-                            check_id="topomap_circularity",
-                            panel_id=distorted[0]["panel_id"] if len(distorted) == 1 else "figure",
-                            severity="FAIL",
-                            observed=f"{len(distorted)} distorted topomap(s): {distorted[:3]}",
-                            expected="topomap pixel aspect ratio within 1.00 +/- 0.05",
-                            fix="lock topomap axes with ax.set_aspect('equal', adjustable='box')",
-                            status="needs_fix",
-                            diagnostics=distorted,
-                        )
-                    )
-                else:
-                    checks.append(
-                        QACheck(
-                            check_id="topomap_circularity",
-                            panel_id="figure",
-                            severity="PASS",
-                            observed=f"{len(topo_axes)} topomap(s) circular",
-                            expected="topomap pixel aspect ratio within 1.00 +/- 0.05",
-                            fix="none",
-                            status="ok",
-                        )
-                    )
-
-        # 1c-2. Blank / empty / all-NaN data-panel check (Tier-1 hard gate, includes inset axes)
-        visible_non_cbar_axes = [ax for ax in all_axes if ax.get_visible() and id(ax) not in cbar_ids]
-        data_panel_axes = []
-        empty_data_diags: list[dict] = []
-        if not visible_non_cbar_axes:
-            empty_data_diags.append({"panel_id": "figure", "reason": "no_visible_axes"})
-        else:
-            # First run structural data-artist inspection so non-data axes and axes that already
-            # fail with finite_artists == 0 skip raster probing completely.
-            structural_results: list[tuple[object, bool, int, int, str | None]] = []
-            for ax in visible_non_cbar_axes:
-                is_dp, n_tot, n_fin, reason = _inspect_axis_data_content(
-                    ax,
-                    renderer,
-                    None,
-                    fig_bg_rgb=fig_bg_rgb,
-                    probe_dpi=probe_dpi,
-                    check_raster=False,
-                )
-                structural_results.append((ax, is_dp, n_tot, n_fin, reason))
-
-            # A flat electrode among many is data too: its trace lies on the zero line.
-            raster_candidates = [
-                ax
-                for ax, is_dp, _nt, _nf, reason in structural_results
-                if is_dp and reason is None and not getattr(ax, "_brainplot_topo_inset", False)
-            ]
-            ref_axes_with_refs: set[int] = set()
-            if rgba_buf is not None and raster_candidates:
-                for ax in visible_non_cbar_axes:
-                    if _iter_visible_reference_artists([ax]):
-                        ref_axes_with_refs.add(id(ax))
-
-            def _axis_affected_by_refs(ax) -> bool:
-                if id(ax) in ref_axes_with_refs:
-                    return True
-                for ref_ax in visible_non_cbar_axes:
-                    if id(ref_ax) in ref_axes_with_refs and _axes_are_twinned(ax, ref_ax):
-                        return True
-                return False
-
-            ref_probe_axes = [ax for ax in raster_candidates if _axis_affected_by_refs(ax)]
-            raster_blank_ids: set[int] = set()
-
-            if rgba_buf is not None and raster_candidates:
-                # Non-reference axes can be checked directly against Draw #1 rgba_buf.
-                ref_probe_id_set = {id(ax) for ax in ref_probe_axes}
-                for ax in raster_candidates:
-                    if id(ax) not in ref_probe_id_set:
-                        bb = ax.get_window_extent(renderer=renderer)
-                        if _rgba_interior_is_uniform(rgba_buf, bb, probe_dpi):
-                            raster_blank_ids.add(id(ax))
-
-                if ref_probe_axes:
-                    can_agg_probe = (
-                        callable(buf_fn)
-                        and callable(getattr(fig.canvas, "copy_from_bbox", None))
-                        and callable(getattr(fig.canvas, "restore_region", None))
-                    )
-                    fallback_axes: list = []
-                    if can_agg_probe:
-                        # Preserve full-figure Draw #1 rgba_buf for text_contrast before modifying Agg buffer.
-                        if dpi_downgraded:
-                            rgba_buf = rgba_buf.copy()
-                        for ax in ref_probe_axes:
-                            bb = ax.get_window_extent(renderer=renderer)
-                            probed = _probe_axis_data_raster_agg(
-                                fig,
-                                ax,
-                                renderer,
-                                buf_fn,
-                                bb,
-                                fig_bg_rgb,
-                                probe_dpi,
-                                restore_canvas=not dpi_downgraded,
-                            )
-                            if probed is None:
-                                fallback_axes.append(ax)
-                            elif probed:
-                                raster_blank_ids.add(id(ax))
-                    else:
-                        fallback_axes = ref_probe_axes
-
-                    # Clean fallback for non-Agg canvases lacking copy_from_bbox / restore_region.
-                    if fallback_axes and callable(buf_fn):
-                        ref_artists = _iter_visible_reference_artists(visible_non_cbar_axes)
-                        if ref_artists:
-                            rgba_buf = rgba_buf.copy()
-                            saved_vis = [(artist, artist.get_visible()) for artist in ref_artists]
-                            saved_layout = fig.get_layout_engine()
-                            if saved_layout is not None:
-                                fig.set_layout_engine("none")
-                            try:
-                                for artist, _ in saved_vis:
-                                    artist.set_visible(False)
-                                fig.canvas.draw()
-                                try:
-                                    data_only_rgba_buf = np.asarray(buf_fn()).copy()
-                                except (AttributeError, RuntimeError, ValueError):
-                                    data_only_rgba_buf = rgba_buf
-                            finally:
-                                try:
-                                    for artist, orig_vis in saved_vis:
-                                        artist.set_visible(orig_vis)
-                                    if not dpi_downgraded:
-                                        fig.canvas.draw()
-                                finally:
-                                    if saved_layout is not None:
-                                        fig.set_layout_engine(saved_layout)
-                            for ax in fallback_axes:
-                                bb = ax.get_window_extent(renderer=renderer)
-                                if _rgba_interior_is_uniform(data_only_rgba_buf, bb, probe_dpi):
-                                    raster_blank_ids.add(id(ax))
-
-            for ax, is_dp, n_tot, n_fin, reason in structural_results:
-                if is_dp:
-                    data_panel_axes.append(ax)
-                    final_reason = (
-                        reason
-                        if reason is not None
-                        else ("zero_visual_content_in_axes" if id(ax) in raster_blank_ids else None)
-                    )
-                    if final_reason is not None:
-                        empty_data_diags.append(
-                            {
-                                "panel_id": _panel_id_for_axis(ax, ax_index_map),
-                                "reason": final_reason,
-                                "total_data_artists": n_tot,
-                                "finite_data_artists": n_fin,
-                            }
-                        )
-            if not data_panel_axes:
-                empty_data_diags.append({"panel_id": "figure", "reason": "no_data_panels"})
-
-        if empty_data_diags:
-            checks.append(
-                QACheck(
-                    check_id="empty_data_panel",
-                    panel_id=empty_data_diags[0]["panel_id"]
-                    if len({d["panel_id"] for d in empty_data_diags}) == 1
-                    else "figure",
-                    severity="FAIL",
-                    observed=f"{len(empty_data_diags)} blank/empty/non-finite data panel(s): {[d['panel_id'] + ':' + d['reason'] for d in empty_data_diags[:3]]}",
-                    expected="every data panel contains finite, visible plotted data",
-                    fix="ensure input arrays contain finite values and data artists render visibly inside axis limits",
-                    status="needs_fix",
-                    diagnostics=empty_data_diags[:12],
-                )
-            )
-        else:
-            checks.append(
-                QACheck(
-                    check_id="empty_data_panel",
-                    panel_id="figure",
-                    severity="PASS",
-                    observed=f"{len(data_panel_axes)} data panel(s) contain finite visible data",
-                    expected="every data panel contains finite, visible plotted data",
-                    fix="none",
-                    status="ok",
-                )
-            )
-
-        # 1d. Required legend check across single-panel, multi-panel, inset, and multi-condition figures
-        fig_legend_labels: set[str] = set()
-        for leg in getattr(fig, "legends", []):
-            fig_legend_labels.update(_visible_legend_texts(leg))
-        ax_legend_labels: dict[int, list[str]] = {}
-        for ax in all_axes:
-            if ax.get_visible():
-                entries = _visible_legend_texts(ax.get_legend())
-                if entries:
-                    ax_legend_labels[id(ax)] = entries
-        all_visible_legend_labels: set[str] = set(fig_legend_labels)
-        for entries in ax_legend_labels.values():
-            all_visible_legend_labels.update(entries)
-        has_any_visible_legend = len(all_visible_legend_labels) > 0
-
-        bg_hex_for_leg = mcolors.to_hex(fig_bg_rgb)
-        visible_text_set = {
-            _normalize_legend_label(snippet) for snippet, *_ in boxes if _normalize_legend_label(snippet)
-        }
-        fig_legend_norm = {_normalize_legend_label(s) for s in fig_legend_labels if _normalize_legend_label(s)}
-        missing_leg_panels: list[dict] = []
-        for ax in visible_non_cbar_axes:
-            _handles, labels = ax.get_legend_handles_labels()
-            clean_labels = list(dict.fromkeys(lbl for lbl in labels if lbl and not str(lbl).startswith("_")))
-            if len(clean_labels) >= 2:
-                own_entries = ax_legend_labels.get(id(ax), [])
-                own_ok = len(own_entries) >= len(clean_labels) and _legend_covers_labels(clean_labels, set(own_entries))
-                shared_ok = _legend_covers_labels(clean_labels, all_visible_legend_labels)
-                inline_labels = [
-                    str(s).strip() for s in getattr(ax, "_brainplot_inline_legend_labels", ()) if str(s).strip()
-                ]
-                inline_ok = (
-                    len(inline_labels) >= len(clean_labels)
-                    and all(_normalize_legend_label(lbl) in visible_text_set for lbl in inline_labels)
-                    and _legend_covers_labels(clean_labels, set(inline_labels))
-                )
-                if not own_ok and not shared_ok and not inline_ok:
-                    missing_leg_panels.append(
-                        {
-                            "panel_id": _panel_id_for_axis(ax, ax_index_map),
-                            "reason": "unexplained_labeled_series",
-                            "n_labeled_series": len(clean_labels),
-                            "labels": clean_labels[:6],
-                        }
-                    )
-            else:
-                n_colored = _distinct_colored_data_curves(ax, bg_hex_for_leg)
-                if n_colored >= 2:
-                    own_entries = {
-                        _normalize_legend_label(s)
-                        for s in ax_legend_labels.get(id(ax), [])
-                        if _normalize_legend_label(s)
-                    }
-                    own_ok = len(own_entries) >= n_colored
-                    fig_shared_ok = len(fig_legend_norm) >= n_colored
-                    inline_labels = {
-                        _normalize_legend_label(str(s))
-                        for s in getattr(ax, "_brainplot_inline_legend_labels", ())
-                        if _normalize_legend_label(str(s))
-                    }
-                    inline_ok = len(inline_labels) >= n_colored and all(
-                        lbl in visible_text_set for lbl in inline_labels
-                    )
-
-                    def _has_rendered_spatial_sensors(child) -> bool:
-                        if not (getattr(child, "_brainplot_spatial_inset", False) and child.get_visible()):
-                            return False
-                        for coll in getattr(child, "collections", ()):
-                            if not coll.get_visible():
-                                continue
-                            try:
-                                offsets = np.asarray(coll.get_offsets(), dtype=float)
-                            except (AttributeError, TypeError, ValueError):
-                                continue
-                            if offsets.ndim == 2 and offsets.shape[0] >= 2 and offsets.shape[1] >= 2:
-                                if int(np.isfinite(offsets[:, :2]).all(axis=1).sum()) >= 2:
-                                    return True
-                        return False
-
-                    spatial_key_ok = any(
-                        _has_rendered_spatial_sensors(child) for child in getattr(ax, "child_axes", ())
-                    )
-                    if not (own_ok or fig_shared_ok or inline_ok or spatial_key_ok):
-                        missing_leg_panels.append(
-                            {
-                                "panel_id": _panel_id_for_axis(ax, ax_index_map),
-                                "reason": "unlabeled_multi_series_missing_legend",
-                                "n_distinct_colored_curves": n_colored,
-                            }
-                        )
-
-        spec_conds = spec.get("conditions")
-        if isinstance(spec_conds, (dict, list, tuple)) and len(spec_conds) >= 2 and not has_any_visible_legend:
-            if not any(d.get("panel_id") == "figure" for d in missing_leg_panels):
-                missing_leg_panels.append(
-                    {
-                        "panel_id": "figure",
-                        "reason": "multi_condition_spec_missing_legend",
-                        "n_conditions": len(spec_conds),
-                    }
-                )
-
-        if missing_leg_panels:
-            checks.append(
-                QACheck(
-                    check_id="missing_legend",
-                    panel_id=missing_leg_panels[0]["panel_id"] if len(missing_leg_panels) == 1 else "figure",
-                    severity="FAIL",
-                    observed=f"{len(missing_leg_panels)} multi-series/multi-condition panel(s) without covering legend",
-                    expected="visible non-empty legend covering multi-series/multi-condition plots",
-                    fix="add ax.legend() or fig.legend() covering all plotted conditions/series",
-                    status="needs_fix",
-                    diagnostics=missing_leg_panels[:12],
-                )
-            )
-        else:
-            checks.append(
-                QACheck(
-                    check_id="missing_legend",
-                    panel_id="figure",
-                    severity="PASS",
-                    observed="all multi-series panels have covering legends (or single-series)",
-                    expected="visible non-empty legend covering multi-series/multi-condition plots",
-                    fix="none",
-                    status="ok",
-                )
-            )
-
-        # 1e. Per-panel required colorbar check for scalar-mappable axes (QuadMesh, 2D AxesImage, ContourSet)
-        missing_cbar_panels: list[dict] = []
-        for ax in visible_non_cbar_axes:
-            if getattr(ax, "_brainplot_colorbar_optional", False):
-                continue
-            if _axis_has_scalar_mappable(ax) and not _axis_has_covering_colorbar(ax, all_axes, cbar_ids):
-                missing_cbar_panels.append({"panel_id": _panel_id_for_axis(ax, ax_index_map)})
-        if missing_cbar_panels:
-            checks.append(
-                QACheck(
-                    check_id="missing_colorbar",
-                    panel_id=missing_cbar_panels[0]["panel_id"] if len(missing_cbar_panels) == 1 else "figure",
-                    severity="FAIL",
-                    observed=f"{len(missing_cbar_panels)} scalar-mapped panel(s) without colorbar",
-                    expected="colorbar present for every scalar-mapped QuadMesh/AxesImage/ContourSet panel",
-                    fix="attach a colorbar via fig.colorbar(...) or colorbar=True",
-                    status="needs_fix",
-                    diagnostics=missing_cbar_panels[:12],
-                )
-            )
-        else:
-            checks.append(
-                QACheck(
-                    check_id="missing_colorbar",
-                    panel_id="figure",
-                    severity="PASS",
-                    observed="all scalar-mapped panels have a colorbar (or none present)",
-                    expected="colorbar present for every scalar-mapped QuadMesh/AxesImage/ContourSet panel",
-                    fix="none",
-                    status="ok",
-                )
-            )
-
-        # 1f. Text-vs-background WCAG contrast check (Tier-1 hard gate < 3.0 in BOTH house and fidelity modes)
-        low_contrast_texts: list[dict] = []
-        for snippet, bb, t, owner, pid, role in boxes:
-            try:
-                fg_rgba = mcolors.to_rgba(t.get_color())
-            except (TypeError, ValueError):
-                continue
-            t_alpha = t.get_alpha()
-            eff_alpha = fg_rgba[3] * (float(t_alpha) if t_alpha is not None else 1.0)
-            if eff_alpha <= 0.01:
-                continue
-            bg_hex = _effective_text_bg_hex(fig, owner, t, bb, renderer, spec, rgba_buf=rgba_buf)
-            fg_hex = mcolors.to_hex(_blend_rgb((fg_rgba[0], fg_rgba[1], fg_rgba[2], eff_alpha), mcolors.to_rgb(bg_hex)))
-            ratio = contrast_ratio(fg_hex, bg_hex)
-            if ratio < 3.0:
-                low_contrast_texts.append(
-                    {
-                        "panel_id": pid,
-                        "role": role,
-                        "text": snippet,
-                        "fg": fg_hex,
-                        "bg": bg_hex,
-                        "contrast_ratio": round(ratio, 2),
-                    }
-                )
-        if low_contrast_texts:
-            checks.append(
-                QACheck(
-                    check_id="text_contrast",
-                    panel_id=low_contrast_texts[0]["panel_id"]
-                    if len({d["panel_id"] for d in low_contrast_texts}) == 1
-                    else "figure",
-                    severity="FAIL",
-                    observed=f"{len(low_contrast_texts)} low-contrast text(s) (< 3.0:1)",
-                    expected="all visible text WCAG contrast ratio >= 3.0",
-                    fix="use darker ink on light backgrounds or light ink (dark_slide=True) on dark backgrounds",
-                    status="needs_fix",
-                    diagnostics=low_contrast_texts[:12],
-                )
-            )
-        else:
-            checks.append(
-                QACheck(
-                    check_id="text_contrast",
-                    panel_id="figure",
-                    severity="PASS",
-                    observed="all visible text contrast >= 3.0:1",
-                    expected="all visible text WCAG contrast ratio >= 3.0",
-                    fix="none",
-                    status="ok",
-                )
-            )
     finally:
-        if dpi_downgraded:
-            fig.set_dpi(orig_dpi)
-
-    # 2. Physical size & SVG editable text verification (if artifacts already written)
-    w_mm = float(spec.get("width_mm", fig.get_figwidth() / MM))
-    h_mm = float(spec.get("height_mm", fig.get_figheight() / MM))
-    if is_free_aspect:
-        checks.append(
-            QACheck(
-                check_id="canvas_free_aspect",
-                panel_id="figure",
-                severity="PASS",
-                observed=f"{w_mm:.1f}x{h_mm:.1f} mm (free-aspect PPT mode)",
-                expected="unconstrained PPT width/height/aspect ratio",
-                fix="none",
-                status="ok",
-            )
-        )
-    else:
-        if w_mm > preset["width_mm"] + 0.5:
-            checks.append(
-                QACheck(
-                    check_id="canvas_width_limit",
-                    panel_id="figure",
-                    severity="WARN",
-                    observed=f"{w_mm:.1f} mm",
-                    expected=f"<= {preset['width_mm']:.1f} mm ({preset_name})",
-                    fix="reduce width_mm to journal double-column or single-column width",
-                    status="needs_fix",
-                )
-            )
-        if h_mm > preset["max_height_mm"] + 0.5:
-            checks.append(
-                QACheck(
-                    check_id="canvas_height_limit",
-                    panel_id="figure",
-                    severity="WARN",
-                    observed=f"{h_mm:.1f} mm",
-                    expected=f"<= {preset['max_height_mm']:.1f} mm ({preset_name})",
-                    fix="split into multiple figures or reduce rows",
-                    status="needs_fix",
-                )
-            )
-    checks.extend(
-        _build_export_artifact_checks(
-            fig,
-            spec=spec,
-            png_path=png_path,
-            svg_path=svg_path,
-            pdf_path=pdf_path,
-            eps_path=eps_path,
-            tiff_path=tiff_path,
-            dpi=dpi,
-            free_aspect=free_aspect,
-            mode=mode,
-            needs_text=len(texts) > 0,
-        )
+        if lowered:
+            fig.set_dpi(own_dpi)
+    checks += _check_size(fig, spec, preset, preset_name, is_free)
+    checks += _build_export_artifact_checks(
+        fig,
+        spec=spec,
+        png_path=png_path,
+        svg_path=svg_path,
+        pdf_path=pdf_path,
+        eps_path=eps_path,
+        tiff_path=tiff_path,
+        dpi=dpi,
+        free_aspect=free_aspect,
+        mode=mode,
+        needs_text=bool(_visible_texts(fig)),
     )
-
-    # 2b. Default CVD / grayscale palette accessibility check (Tier 2: FAIL in house, WARN in fidelity)
     if spec.get("check_palette", True):
-        bg_hex = mcolors.to_hex(fig_bg_rgb)
-        tier2_fail_sev = "WARN" if is_fidelity else "FAIL"
-        tier2_fail_status = "ok" if is_fidelity else "needs_fix"
-        explicit_pal = spec.get("palette")
-        if explicit_pal is not None and (spec.get("check_palette") is True or not isinstance(explicit_pal, str)):
-            audit = audit_palette(
-                explicit_pal,
-                n_colors=int(spec.get("n_series_hint", 4)),
-                background=bg_hex,
-                redundant_encoding=bool(preset.get("redundant_series", False)),
-            )
-            checks.append(
-                QACheck(
-                    check_id="palette_accessibility",
-                    panel_id="figure",
-                    severity="PASS" if audit["passed"] else tier2_fail_sev,
-                    observed=f"palette={audit['palette']} cvd_safe={audit['cvd_safe']} gray_safe={audit['grayscale_safe']}",
-                    expected="CVD-safe palette or redundant linestyle/marker encoding",
-                    fix="; ".join(audit["recommendations"]) if audit["recommendations"] else "none",
-                    status="ok" if audit["passed"] else tier2_fail_status,
-                    diagnostics=[
-                        {"min_delta_e": audit["min_delta_e"], "min_grayscale_diff": audit["min_grayscale_diff"]}
-                    ],
-                )
-            )
-        else:
-            strict_palette = spec.get("check_palette") is True
-            panel_palettes = _extract_panel_series_palettes(fig, cbar_ids, bg_hex, ax_index_map)
-            if panel_palettes:
-                failed_panels: list[dict] = []
-                warn_panels: list[dict] = []
-                last_audit = None
-                total_series = 0
-                for pid, colors, has_redundant in panel_palettes:
-                    total_series = max(total_series, len(colors))
-                    redundant = bool(preset.get("redundant_series", False) or has_redundant)
-                    audit = audit_palette(
-                        colors,
-                        background=bg_hex,
-                        redundant_encoding=redundant,
-                    )
-                    last_audit = audit
-                    if not audit["passed"]:
-                        entry = {
-                            "panel_id": pid,
-                            "colors": colors,
-                            "cvd_safe": audit["cvd_safe"],
-                            "grayscale_safe": audit["grayscale_safe"],
-                            "min_delta_e": audit["min_delta_e"],
-                            "min_grayscale_diff": audit["min_grayscale_diff"],
-                            "recommendations": audit["recommendations"],
-                        }
-                        # pale on purpose: tints of a second factor, and most published palettes (Okabe-Ito: 2.25)
-                        low_bg = any(c < 1.25 for c in audit.get("background_contrasts", []))
-                        severe_rg = (
-                            not redundant
-                            and min(
-                                audit["min_delta_e"].get("deuteranopia", 99.0),
-                                audit["min_delta_e"].get("protanopia", 99.0),
-                            )
-                            < 7.4
-                            and not any(set(colors) <= {c.lower() for c in theme[0]} for theme in COLOR_THEMES.values())
-                        )
-                        if strict_palette or low_bg or severe_rg:
-                            failed_panels.append(entry)
-                        else:
-                            warn_panels.append(entry)
-                if failed_panels:
-                    recs = []
-                    for fp in failed_panels:
-                        recs.extend(fp["recommendations"])
-                    checks.append(
-                        QACheck(
-                            check_id="palette_accessibility",
-                            panel_id=failed_panels[0]["panel_id"] if len(failed_panels) == 1 else "figure",
-                            severity=tier2_fail_sev,
-                            observed=f"{len(failed_panels)} panel(s) failed palette accessibility (max {total_series} series)",
-                            expected="CVD-safe palette or redundant linestyle/marker encoding",
-                            fix="; ".join(dict.fromkeys(recs)) if recs else "use a CVD-safe palette",
-                            status=tier2_fail_status,
-                            diagnostics=failed_panels[:8],
-                        )
-                    )
-                elif warn_panels:
-                    recs = []
-                    for wp in warn_panels:
-                        recs.extend(wp["recommendations"])
-                    checks.append(
-                        QACheck(
-                            check_id="palette_accessibility",
-                            panel_id=warn_panels[0]["panel_id"] if len(warn_panels) == 1 else "figure",
-                            severity="WARN",
-                            observed=f"{len(warn_panels)} panel(s) have mild CVD/grayscale similarity (max {total_series} series)",
-                            expected="CVD-safe palette or redundant linestyle/marker encoding",
-                            fix="; ".join(dict.fromkeys(recs)) if recs else "enable redundant_series=True",
-                            status="ok",
-                            diagnostics=warn_panels[:8],
-                        )
-                    )
-                else:
-                    checks.append(
-                        QACheck(
-                            check_id="palette_accessibility",
-                            panel_id="figure",
-                            severity="PASS",
-                            observed=f"checked {len(panel_palettes)} panel(s) cvd_safe=True gray_safe=True",
-                            expected="CVD-safe palette or redundant linestyle/marker encoding",
-                            fix="none",
-                            status="ok",
-                            diagnostics=[
-                                {
-                                    "min_delta_e": last_audit["min_delta_e"],
-                                    "min_grayscale_diff": last_audit["min_grayscale_diff"],
-                                }
-                            ]
-                            if last_audit
-                            else [],
-                        )
-                    )
-            elif spec.get("check_palette") is True:
-                pal_name = preset.get("palette", "lancet")
-                audit = audit_palette(
-                    pal_name,
-                    n_colors=int(spec.get("n_series_hint", 4)),
-                    background=bg_hex,
-                    redundant_encoding=bool(preset.get("redundant_series", False)),
-                )
-                checks.append(
-                    QACheck(
-                        check_id="palette_accessibility",
-                        panel_id="figure",
-                        severity="PASS" if audit["passed"] else tier2_fail_sev,
-                        observed=f"palette={audit['palette']} cvd_safe={audit['cvd_safe']} gray_safe={audit['grayscale_safe']}",
-                        expected="CVD-safe palette or redundant linestyle/marker encoding",
-                        fix="; ".join(audit["recommendations"]) if audit["recommendations"] else "none",
-                        status="ok" if audit["passed"] else tier2_fail_status,
-                        diagnostics=[
-                            {"min_delta_e": audit["min_delta_e"], "min_grayscale_diff": audit["min_grayscale_diff"]}
-                        ],
-                    )
-                )
-            else:
-                checks.append(
-                    QACheck(
-                        check_id="palette_accessibility",
-                        panel_id="figure",
-                        severity="PASS",
-                        observed="< 2 categorical series (N/A)",
-                        expected="CVD-safe palette or redundant linestyle/marker encoding",
-                        fix="none",
-                        status="ok",
-                    )
-                )
-
-    # 3. Provenance / scientific metadata check (advisory WARN if omitted in journal spec mode)
-    missing_prov = [k for k in ("claim", "time_locked_to") if not spec.get(k)]
-    if missing_prov and (is_free_aspect or resolved_plugin_name is not None) and spec_was_none:
-        checks.append(
-            QACheck(
-                check_id="provenance_metadata",
-                panel_id="caption",
-                severity="PASS",
-                observed="standalone PPT/plugin figure (spec omitted)",
-                expected="claim & time_locked_to documented when journal spec is supplied",
-                fix="none",
-                status="ok",
-            )
-        )
-    elif missing_prov:
-        checks.append(
-            QACheck(
-                check_id="provenance_metadata",
-                panel_id="caption",
-                severity="WARN",
-                observed=f"missing {missing_prov}",
-                expected="claim & time_locked_to documented when applicable",
-                fix="add claim / time_locked_to to spec for complete caption",
-                status="ok",
-            )
-        )
-    else:
-        checks.append(
-            QACheck(
-                check_id="provenance_metadata",
-                panel_id="caption",
-                severity="PASS",
-                observed="claim and time_locked_to present",
-                expected="present",
-                fix="none",
-                status="ok",
-            )
-        )
-
-    # 4. Plugin-specific QA checks (explicit plugin= arg or fig._brainplot_plugin)
-    if resolved_plugin_name is not None:
-        try:
-            from brainplot.plugins import run_plugin_qa_checks
-
-            plugin_records = run_plugin_qa_checks(fig, plugin=resolved_plugin_name, spec=spec)
-            for rec in plugin_records:
-                checks.append(
-                    QACheck(
-                        check_id=str(rec["check_id"]),
-                        panel_id=str(rec["panel_id"]),
-                        severity=str(rec["severity"]),
-                        observed=str(rec["observed"]),
-                        expected=str(rec["expected"]),
-                        fix=str(rec["fix"]),
-                        status=str(rec["status"]),
-                        diagnostics=list(rec.get("diagnostics", [])),
-                    )
-                )
-        except KeyError:
-            if plugin is not None:
-                raise
-
-    n_fail = sum(1 for c in checks if c.severity == "FAIL")
-    n_warn = sum(1 for c in checks if c.severity == "WARN")
-    overall = "FAIL" if n_fail else ("WARN" if n_warn else "PASS")
+        checks.append(_check_palette(drawn, preset, is_fidelity))
+    checks.append(_check_provenance(spec, stands_alone and (is_free or plugin_name is not None)))
+    if plugin_name is not None:
+        checks += _plugin_checks(fig, spec, plugin, plugin_name)
+    fails, warns = (sum(c.severity == s for c in checks) for s in ("FAIL", "WARN"))
     return {
-        "overall": overall,
+        "overall": "FAIL" if fails else "WARN" if warns else "PASS",
         "mode": resolved_mode,
-        "fail_count": n_fail,
-        "warn_count": n_warn,
+        "fail_count": fails,
+        "warn_count": warns,
         "checks": [c.to_dict() for c in checks],
     }
-
-
-def _apply_targeted_figure_repairs(fig, qa: dict) -> list[str]:
-    """Apply non-destructive presentation-only fixes for stubborn x-tick overlaps or clipped long titles."""
-    actions: list[str] = []
-    by_id = {c["check_id"]: c for c in qa.get("checks", [])}
-    ax_by_pid = {
-        (getattr(ax, "_brainplot_panel_id", None) or f"panel_{i}"): ax for i, ax in enumerate(_iter_all_axes(fig))
-    }
-
-    ov = by_id.get("text_overlap")
-    if ov and ov["severity"] == "FAIL":
-        xtick_panels = {
-            d["panel_a"]
-            for d in ov.get("diagnostics", [])
-            if d.get("role_a") == "xtick" and d.get("role_b") == "xtick" and d.get("panel_a") == d.get("panel_b")
-        }
-        for pid in sorted(xtick_panels):
-            ax = ax_by_pid.get(pid)
-            if ax is not None:
-                for lbl in ax.get_xticklabels():
-                    lbl.set_rotation(30)
-                    lbl.set_ha("right")
-                actions.append(f"rotated crowded x-tick labels on {pid}")
-
-    cl = by_id.get("canvas_clip")
-    if cl and cl["severity"] == "FAIL":
-        for d in cl.get("diagnostics", []):
-            if d.get("role") == "title":
-                ax = ax_by_pid.get(d.get("panel_id", ""))
-                if ax is not None:
-                    cur = ax.get_title(loc="left") or ax.get_title()
-                    if cur and "\n" not in cur and len(cur) > 22:
-                        wrapped = textwrap.fill(cur, width=max(16, len(cur) // 2 + 2))
-                        if ax.get_title(loc="left"):
-                            ax.set_title(wrapped, loc="left")
-                        else:
-                            ax.set_title(wrapped)
-                        actions.append(f"wrapped long title on {d['panel_id']}")
-    return actions
-
-
-def auto_repair_layout(
-    render_fn,
-    spec: dict,
-    preset_name: str = "brain-paper",
-    max_rounds: int = 3,
-    *,
-    mode: str | None = None,
-    free_aspect: bool | None = None,
-    plugin: str | None = None,
-):
-    """Run render_fn(layout_overrides) and adjust presentation spacing/padding and stubborn text collisions."""
-    overrides = {"w_pad": 0.04, "h_pad": 0.04, "wspace": 0.06, "hspace": 0.08}
-    repairs = []
-    fig = None
-    qa = None
-    for rnd in range(max_rounds):
-        if fig is not None:
-            import matplotlib.pyplot as plt
-
-            plt.close(fig)
-        fig = render_fn(overrides)
-        qa = evaluate_figure(
-            fig,
-            spec=spec,
-            preset_name=preset_name,
-            mode=mode,
-            free_aspect=free_aspect,
-            plugin=plugin,
-        )
-        if qa["fail_count"] == 0:
-            break
-
-        # First try targeted in-place presentation fixes (e.g., rotating overlapping x-ticks, wrapping clipped titles)
-        targeted = _apply_targeted_figure_repairs(fig, qa)
-        if targeted:
-            qa = evaluate_figure(
-                fig,
-                spec=spec,
-                preset_name=preset_name,
-                mode=mode,
-                free_aspect=free_aspect,
-                plugin=plugin,
-            )
-            repairs.append({"round": rnd + 1, "actions": targeted, "overrides": dict(overrides)})
-            if qa["fail_count"] == 0:
-                break
-
-        failed_ids = {c["check_id"] for c in qa["checks"] if c["severity"] == "FAIL"}
-        step_actions = []
-        if {"canvas_clip", "text_overlap", "legend_clip", "axes_overlap"} & failed_ids:
-            overrides["w_pad"] = min(0.16, overrides["w_pad"] + 0.03)
-            overrides["h_pad"] = min(0.16, overrides["h_pad"] + 0.03)
-            overrides["wspace"] = min(0.24, overrides["wspace"] + 0.04)
-            overrides["hspace"] = min(0.24, overrides["hspace"] + 0.04)
-            step_actions.append("increased constrained layout padding/spacing")
-        if not step_actions:
-            break
-        repairs.append({"round": rnd + 1, "actions": step_actions, "overrides": dict(overrides)})
-    qa["repairs_applied"] = repairs
-    return fig, qa

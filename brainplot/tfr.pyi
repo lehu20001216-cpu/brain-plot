@@ -466,7 +466,6 @@ def waveform_tfr(
     picks: Any = ...,
     windows: Any = ...,
     unit: Any = ...,
-    figsize: Any = ...,
     style: Any = ...,
     line: bool | None = ...,
     line_color: Any = ...,

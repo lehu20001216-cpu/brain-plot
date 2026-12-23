@@ -18,7 +18,6 @@ TOPO = dict(contours=8, extrapolate="head", image_interp="cubic")  # recorded in
 
 STATE_COLOURS = [*HOUSE_COLORS, "#1B1919", "#C9A227", "#7A8A8A"]  # no red or blue: those mean voltage sign
 
-SOFT = "#5a626d"
 UNASSIGNED_COLOUR = "#CBD5E1"
 
 
@@ -124,24 +123,6 @@ class TopomapGridInterpolator:
     def peak(self, vec) -> float:
         grid, _, _, _ = self.evaluate(vec)
         return float(np.ma.abs(grid).max()) if np.ma.count(grid) else 0.0
-
-
-def topomap_grid(vec, info, sphere, *, extrapolate=None, image_interp=None, res: int = 64, interpolator=None):
-    """Compute clipped (grid, extent, Xi, Yi) for a scalp topomap without creating a Matplotlib Figure."""
-    interp = interpolator or TopomapGridInterpolator(
-        info,
-        sphere,
-        extrapolate=extrapolate,
-        image_interp=image_interp,
-        res=res,
-    )
-    return interp.evaluate(vec)
-
-
-def interp_peak(vec, info, sphere, image_interp=None, *, interpolator=None):
-    """Largest |value| of the interpolated topomap image; cubic interpolation can overshoot the sensor values."""
-    interp = interpolator or TopomapGridInterpolator(info, sphere, image_interp=image_interp)
-    return interp.peak(vec)
 
 
 def runs(lab):

@@ -21,9 +21,6 @@ def _root_figure(obj):
     return fig
 
 
-TOPO_BANDS = 10  # colour steps from one end of the scale to the other; even, so zero falls on an edge
-
-
 def map_steps() -> int:
     """Flat colours in a map: ``bp.theme(parts={"image": {"steps": 10}})``, else the number of the active style."""
     from .._style import resolve_active_style

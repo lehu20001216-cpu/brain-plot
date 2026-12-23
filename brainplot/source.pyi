@@ -364,7 +364,6 @@ def envelope_waveform(
     *,
     picks: Any = ...,
     windows: Any = ...,
-    figsize: Any = ...,
     style: Any = ...,
     line: bool | None = ...,
     line_color: Any = ...,

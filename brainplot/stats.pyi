@@ -1146,7 +1146,6 @@ def raster_topomap(
     sig_mask: Any = ...,
     vlim: Any = ...,
     cmap: Any = ...,
-    figsize: Any = ...,
     style: Any = ...,
     image: bool | None = ...,
     image_cmap: Any = ...,

@@ -311,7 +311,6 @@ def plot_microstate_states(
     correlation: bool = False,
     layout: str = "side",
     colors: Sequence[str] | None = None,
-    figsize: tuple[float, float] | None = None,
     cmap: str | None = None,
     style: Any = None,
     **kwargs: Any,
@@ -633,7 +632,6 @@ def plot_erp_tfr(
     picks: Sequence[str] | str | None = None,
     windows: Sequence[tuple[Any, ...]] | None = None,
     unit: str = "dB",
-    figsize: tuple[float, float] | None = None,
     style: Any = None,
 ) -> Display:
     """Stacked ERP waveform + TFR power spectrogram sharing the time axis."""
@@ -663,7 +661,6 @@ def plot_cluster_summary(
     sig_mask: Any = None,
     vlim: tuple[float, float] | None = None,
     cmap: str | None = None,
-    figsize: tuple[float, float] | None = None,
     style: Any = None,
 ) -> Display:
     """Cluster-permutation raster (left) + mean statistic topomap (right) via mosaic."""
@@ -727,7 +724,6 @@ def plot_source_wave(
     *,
     picks: Sequence[str] | str | None = None,
     windows: Sequence[tuple[Any, ...]] | None = None,
-    figsize: tuple[float, float] | None = None,
     style: Any = None,
 ) -> Display:
     """Source-space envelope (left) + sensor-space ROI ERP waveform (right) via mosaic."""
@@ -808,7 +804,6 @@ def plot_microstate_compare_grid(
     min_segment_ms: float = 30.0,
     polarity: str = "sensitive",
     cmap: str | None = None,
-    figsize: tuple[float, float] | None = None,
     style: Any = None,
 ) -> Display:
     """One cell per solution: its templates above the GFP coloured by them, with the variance they explain.

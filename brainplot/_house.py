@@ -57,7 +57,6 @@ register_theme_cmaps("house")  # every renderer imports this module before drawi
 ERP_CMAP = DIVERGING_CMAP
 ERP_WINDOW_V4 = dict(color="#EEF2F6", alpha=0.85, lw=0, zorder=0)  # cool soft window shading
 MICROSTATE_TRACE = "#000000"
-BUTTERFLY_COLOR = "#3a4350"
 BUTTERFLY_TRACE = dict(alpha=0.45, lw=0.3, zorder=2)
 BUTTERFLY_GFP = dict(lw=1.0, zorder=3)
 GFP_TRACE = dict(lw=1.0, zorder=3)
@@ -269,10 +268,6 @@ def row_major(items, ncol):
     """Reorder legend entries so Matplotlib's column-wise fill reads left to right, row by row."""
     items = list(items)
     return [items[i] for c in range(ncol) for i in range(c, len(items), ncol)]
-
-
-def comp_overlaps(a, b):
-    return a[0] < b[1] and a[1] > b[0]
 
 
 def journal_l_axes(

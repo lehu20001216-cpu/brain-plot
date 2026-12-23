@@ -34,6 +34,7 @@
 - **Changed:** `bp.topo.topomap(components=...)` and the four-panel ICA sheet are laid out by `bp.compose`; differences
   share the colour scale of the conditions. `bp.erp.erpimage_waveform` shows no error band unless `show_ci=True`. It and
   the ICA sheet make their own figure and no longer take `subfig=`.
+- `figsize=` on a combined figure is refused; it had no effect, since the panels set the size.
 - Data that cannot be drawn is refused by name: a function, `None`, only NaN, states of the wrong type, NaN electrodes.
 - `bp.erp.waveform(by="electrode")` and `bp.tfr.tfr(by="electrode")` fill the head: electrodes stand in level,
   symmetric rows, every row is as tall as its waveforms need at one common scale, and the scale and the key take the

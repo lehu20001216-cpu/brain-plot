@@ -45,7 +45,6 @@ from ._tokens import (
 HOUSE_STYLE = TOKEN_PRESETS["brain-paper"].to_rc_params()
 
 _LANCET = tuple(LANCET)
-_CONTRAST = PALETTE_DEFINITIONS["contrast"]
 _PALETTES = dict(PALETTE_DEFINITIONS)
 
 PALETTES: dict[str, list[str]] = {name: list(colors) for name, colors in PALETTE_DEFINITIONS.items()}

@@ -1,6 +1,8 @@
 """ERP waveform primitives; importing this module does not configure Matplotlib."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
 import warnings
 
 from matplotlib.ticker import MaxNLocator
@@ -221,6 +223,31 @@ def _evoked_trace(evoked, picks, reduce):
     return ts, tuple(evoked.ch_names), curve
 
 
+@dataclass
+class _Curves:
+    """What a waveform shows: a row of µV values per condition or channel."""
+
+    times: np.ndarray
+    values: np.ndarray
+    names: Any = None  # of the rows
+    limits: list | None = None  # lower and upper bound of each row, estimated from its observations
+    channels: Any = None  # those averaged into the curves
+    scale: float = 1.0  # from the unit of the input to µV
+
+
+def _limits_around(observations, band, what):
+    """Mean of the rows minus and plus the standard error (``"se"``) or half the 95 % interval (``"ci95"``)."""
+    n = len(observations)
+    if n < 2:
+        raise ValueError(f"{what} for band={band!r}.")
+    mean, half = observations.mean(axis=0), observations.std(axis=0, ddof=1) / np.sqrt(n)
+    if band == "ci95":
+        from scipy.stats import t as student_t
+
+        half = half * student_t.ppf(0.975, df=n - 1)
+    return mean - half, mean + half
+
+
 def _evoked_groups(data, mne, picks, reduce, band):
     if not data:
         raise ValueError("Provide at least one named Evoked condition.")
@@ -251,18 +278,10 @@ def _evoked_groups(data, mne, picks, reduce, band):
             curves.append(curve)
         observations = np.asarray(curves)
         group_names.append(name)
-        mean = observations.mean(axis=0)
-        output.append(mean)
+        output.append(observations.mean(axis=0))
         if isinstance(band, str) and isinstance(value, list):
-            n = len(observations)
-            if n < 2:
-                raise ValueError(f"Condition {name!r} needs at least two Evoked observations for band={band!r}.")
-            se = observations.std(axis=0, ddof=1) / np.sqrt(n)
-            if band == "ci95":
-                from scipy.stats import t as student_t
-
-                se = se * student_t.ppf(0.975, df=n - 1)
-            limits.append((mean - se, mean + se))
+            what = f"Condition {name!r} needs at least two Evoked observations"
+            limits.append(_limits_around(observations, band, what))
         else:
             limits.append(None)
     return reference_times, reference_names, np.asarray(output), group_names, limits if isinstance(band, str) else None
@@ -343,6 +362,238 @@ def _windows(windows, x):
             raise ValueError("Windows must fit the sample grid; times are in seconds (times 单位为秒).")
         out.append((a, b, None if len(window) == 2 else str(window[2])))
     return out
+
+
+def _read_mne(data, picks, reduce, band):
+    import mne
+
+    if isinstance(data, Mapping):
+        ts, channels, values, names, limits = _evoked_groups(data, mne, picks, reduce, band)
+        return _Curves(ts, values, names, limits, channels)
+    if isinstance(data, mne.BaseEpochs):
+        if reduce != "mean":
+            raise ValueError("Epochs waveform input requires reduce='mean' to average epochs.")
+        selected = _pick_instance(data, picks)
+        data = selected.average(picks=selected.ch_names)
+        picks = data.ch_names
+    ts, channels, curve = _evoked_trace(data, picks, reduce)
+    return _Curves(ts, curve[np.newaxis, :], channels=channels)
+
+
+def _read_conditions(data, ts, info, picks, band, scale):
+    """A mapping of arrays: a curve, or observations (channels with ``info``) in rows, per condition."""
+    if isinstance(band, str) and band not in ("se", "ci95"):
+        raise ValueError("String band must be 'se' or 'ci95'.")
+    channels, values, limits = None, [], []
+    for name, value in data.items():
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("Condition keys must be non-empty strings.")
+        if np.iscomplexobj(value):
+            raise ValueError("ERP waveform amplitudes must be real.")
+        arr = np.asarray(value, dtype=float)
+        if arr.ndim not in (1, 2):
+            raise ValueError(
+                f"Condition {name!r} must be 1-D (n_times,) or 2-D (n_obs, n_times); got shape {arr.shape}."
+            )
+        if arr.shape[-1] != ts.size:
+            size = "length" if arr.ndim == 1 else "time axis"
+            raise ValueError(f"Condition {name!r} {size} ({arr.shape[-1]}) must match times length ({ts.size}).")
+        if arr.ndim == 1 and isinstance(band, str):
+            raise ValueError(f"Condition {name!r} needs a 2-D (n_observations, n_times) array for band={band!r}.")
+        if arr.ndim == 2 and info is not None:
+            idx, names = _array_channels(info, arr.shape[0], picks)
+            arr, channels = arr[idx], channels or names
+        rows = np.atleast_2d(arr * scale)
+        values.append(rows.mean(axis=0))
+        if isinstance(band, str):
+            limits.append(_limits_around(rows, band, f"Condition {name!r} needs at least two observations"))
+    return _Curves(ts, np.asarray(values, dtype=float), list(data), limits or None, channels, scale)
+
+
+def _read_rows(data, times, info, picks, reduce, scale):
+    """An array with a series per row."""
+    raw = np.atleast_2d(np.asarray(data, dtype=float))
+    ts = seconds(times, size=raw.shape[-1])
+    idx, names = _array_channels(info, raw.shape[0], picks)
+    if reduce == "mean":
+        return _Curves(ts, raw[idx].mean(axis=0, keepdims=True) * scale, channels=names, scale=scale)
+    return _Curves(ts, raw[idx] * scale, names, scale=scale)
+
+
+def _from_mne(data):
+    """An MNE object, or a mapping of them or of lists of them."""
+    if isinstance(data, Mapping):
+        first = next(iter(data.values()), None)
+        data = first[0] if isinstance(first, list) and first else first
+    return (type(data).__module__ or "").split(".", 1)[0] == "mne"
+
+
+def _read(data, *, times, info, picks, reduce, unit, band):
+    """The curves in µV with their bounds."""
+    if reduce not in (None, "mean"):
+        raise ValueError("reduce must be None or 'mean'.")
+    if _from_mne(data):
+        if times is not None or info is not None:
+            raise ValueError("MNE data supply times and info; do not override the time grid.")
+        if unit not in (None, "V"):
+            raise ValueError("MNE EEG data already use volts; omit unit or use 'V'.")
+        curves = _read_mne(data, picks, reduce, band)
+        curves.scale = scale_eeg("V")
+    else:
+        conditions = isinstance(data, Mapping)
+        if conditions and not data:
+            raise ValueError("Condition mapping must not be empty.")
+        if not conditions:
+            if np.iscomplexobj(data):
+                raise ValueError("ERP waveform amplitudes must be real.")
+            shape = np.shape(np.asarray(data, dtype=float))
+            if len(shape) not in (1, 2) or len(shape) == 2 and not shape[0]:
+                raise ValueError("Array data must be shaped (n_times,) or (n_series, n_times).")
+        if times is None:
+            raise ValueError("Array input needs a sample grid in seconds (pass times=...).")
+        if unit is None:
+            raise ValueError("Array input needs an explicit EEG unit such as 'V' or 'uV'.")
+        scale = scale_eeg(unit)
+        if conditions:
+            curves = _read_conditions(data, seconds(times), info, picks, band, scale)
+        else:
+            curves = _read_rows(data, times, info, picks, reduce, scale)
+    if not np.isfinite(curves.values).all():
+        raise ValueError("ERP waveform values must be finite.")
+    if curves.limits is None:
+        bounds = _precomputed(band, curves.values, curves.scale)
+        curves.limits = [None] * len(curves.values) if bounds is None else list(zip(*bounds))
+    return curves
+
+
+# ---------------------------------------------------------------- drawing
+
+
+def _draw_windows(ax, windows, look, name_look, theme, font, span):
+    """Shaded time windows with their names above, moved apart where they would touch."""
+    panel_pt = ax.get_window_extent().width * 72 / _root_figure(ax).dpi
+    middles = names_apart(windows, name_look["size"] if name_look else 0.0, panel_pt, span)[0]
+    shade = look("window", base={"alpha": None}) if windows else None
+    for i, (start, end, label) in enumerate(windows):
+        if shade is not None:
+            own = picked(shade, i, len(windows), "window")
+            if own["alpha"] is None:  # a colour of the caller's own at full strength would hide the curves
+                own["alpha"] = theme.window_alpha if own["color"] == theme.window_color else 0.2
+            tag("window", ax.axvspan(start, end, lw=0, zorder=0, **own))
+        if name_look and label:
+            text = ax.text(
+                middles[i],
+                0.97,
+                label,
+                transform=ax.get_xaxis_transform(),
+                ha="center",
+                va="top",
+                fontsize=name_look["size"],
+                fontweight=name_look["weight"],
+                **{**font, "color": name_look["color"]},
+            )
+            tag("window_name", text)
+
+
+def _line_kinds(n, theme, names, colors, linestyles, dash_redundancy):
+    """How each curve is told apart from the others: dashes, and markers where the style asks for them."""
+    if linestyles is not None:
+        return [{"ls": linestyles[i % len(linestyles)]} for i in range(n)]
+    if theme.redundant:
+        markers, dashes = ("o", "s", "^", "D", "P", "X"), MULTI_CONDITION_DASHES
+        return [{"ls": dashes[i % len(dashes)], "marker": markers[i % len(markers)], "ms": 3} for i in range(n)]
+    if dash_redundancy is True:
+        return [{"ls": TWO_FACTOR_DASHES[i % len(TWO_FACTOR_DASHES)]} for i in range(n)]
+    return [{"ls": d} for d in design_dashes(names or range(n), theme.colors if colors is None else range(n))]
+
+
+def _draw_curves(ax, curves, kinds, names, theme, stroke, shade):
+    """The curves with their bands; returns the lowest and highest value of each at every time."""
+    ts, n, reach = curves.times, len(curves.values), []
+    for i, (curve, bounds, kind) in enumerate(zip(curves.values, curves.limits, kinds)):
+        line = {
+            "color": theme.colors[i % len(theme.colors)],
+            "lw": theme.linewidth,
+            "label": names[i] if names else None,
+            "solid_capstyle": "round",
+            **kind,
+        }
+        if "marker" in line:
+            line["markevery"] = max(1, len(ts) // 8)
+        own = {} if stroke is None else picked(stroke, i, n, "line")
+        line |= {MPL_LINE[k]: v for k, v in own.items() if v is not None}
+        low, high = bounds or (curve, curve)
+        if bounds and shade is not None:
+            fill = picked(shade, i, n, "band")
+            look = {"color": fill["color"] or line["color"], "alpha": fill["alpha"], "lw": fill["edge_width"]}
+            tag("band", ax.fill_between(ts, low, high, **look))
+        if stroke is not None:
+            tag("line", ax.plot(ts, curve, **line)[0])
+        reach.append((np.minimum(low, curve), np.maximum(high, curve)))
+    return reach
+
+
+def _name_group(ax, name, theme, electrodes, renderer, inside):
+    """The name of the panel: beside its letter in a combined figure, else below the axis."""
+    if inside:
+        title = panel_name(ax, name, size=theme.title_size, color=theme.ink)
+        if electrodes and title.get_window_extent(renderer).overlaps(electrodes.get_window_extent(renderer)):
+            electrodes.set(x=1.0, ha="right")
+        return
+    ax.annotate(
+        str(name),
+        (0.5, 0.0),
+        xycoords="axes fraction",
+        xytext=(0, -26.0),
+        textcoords="offset points",
+        ha="center",
+        va="top",
+        fontproperties=house_font(theme.title_size),
+        fontweight="bold",
+        color=theme.ink,
+    )
+
+
+def _axes_in(ax, subfig, style):
+    """The axes to draw in: the caller's, those of the caller's SubFigure, or new ones."""
+    if subfig is None:
+        return new_ax(ax, mode="erp", style=style)
+    from matplotlib.figure import SubFigure
+
+    if not isinstance(subfig, SubFigure):
+        raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
+    return subfig.add_subplot(111)
+
+
+def _draw_place(ax, where, look, font):
+    """The electrodes the curves were recorded at; the caller moves the text to its place."""
+    if look["loc"] not in (None, *_ROI_SPOTS):
+        raise ValueError(f"name_loc must be one of {sorted(_ROI_SPOTS)}; got {look['loc']!r}.")
+    own = {**font, "color": look["color"], "fontsize": look["size"], "fontweight": look["weight"]}
+    text = ax.text(0.02, 0.96, where, transform=ax.transAxes, ha="left", va="top", **own)
+    tag("name", text)
+    return text
+
+
+def _room_for(ax, ts, reach, names, renderer, negative_up):
+    """Voltage limits that hold the curves, their bands, and the names of the windows above them."""
+    box, dpi = ax.get_window_extent(renderer), _root_figure(ax).dpi
+    width_pt, height_pt = (v * 72 / dpi for v in (box.width, box.height))
+    centred = {i: ((high + low) / 2, (high - low) / 2) for i, (low, high) in enumerate(reach)}
+    ylim = data_ylim(centred, height_pt, negative_up)
+    if names is None:
+        return ylim
+    windows, size = names
+    low, high = np.min([r[0] for r in reach], axis=0), np.max([r[1] for r in reach], axis=0)
+    return room_for_names(ylim, ts, low, high, windows, size, (width_pt, height_pt), negative_up)
+
+
+def _draw_significance(ax, ts, mask, look):
+    bars = draw_significance_mask_bar(ax, ts, mask, color=look["color"], lw=look["width"], y_frac=look["y"])
+    tag("significance", *bars)
+    for line in bars:
+        line.set_alpha(look["alpha"])
+    note("Bars along the time axis: time points marked as significant by the author's test.")
 
 
 def plot_erp_waveform(
@@ -459,278 +710,53 @@ def plot_erp_waveform(
     >>> ax = bp.plot_erp_waveform({"Target": [first, second]}, band="ci95")
     """
     check_time_unit(time_unit)
-
-    if reduce not in (None, "mean"):
-        raise ValueError("reduce must be None or 'mean'.")
     if polarity is not None and polarity not in ("negative_up", "positive_up"):
         raise ValueError("polarity must be 'negative_up' or 'positive_up'.")
     if invert_y is not None and not isinstance(invert_y, bool):
         raise ValueError("invert_y must be a boolean or None.")
     if ax is not None and subfig is not None:
         raise ValueError("Cannot specify both 'ax' and 'subfig'.")
-
-    limits = default_labels = roi_names = None
-    data_mod = (type(data).__module__ or "").split(".", 1)[0]
-    is_mapping = isinstance(data, Mapping)
-    is_mne_obj = False
-    is_mne_mapping = False
-    mne = None
-
-    def _is_mne_evoked_like(obj):
-        mod = (type(obj).__module__ or "").split(".", 1)[0]
-        return mod == "mne"
-
-    if is_mapping:
-        vals = list(data.values())
-        if vals:
-            first_v = vals[0]
-            if _is_mne_evoked_like(first_v) or (
-                isinstance(first_v, list) and first_v and _is_mne_evoked_like(first_v[0])
-            ):
-                is_mne_mapping = True
-
-    if is_mne_mapping or data_mod == "mne":
-        import mne as _mne
-
-        mne = _mne
-        is_mne_obj = isinstance(data, (mne.Evoked, mne.BaseEpochs))
-
-    if is_mne_mapping or is_mne_obj:
-        if times is not None or info is not None:
-            raise ValueError("MNE data supply times and info; do not override the time grid.")
-        if unit not in (None, "V"):
-            raise ValueError("MNE EEG data already use volts; omit unit or use 'V'.")
-        scale = scale_eeg("V")
-        if is_mne_mapping:
-            ts, roi_names, y, default_labels, limits = _evoked_groups(data, mne, picks, reduce, band)
-        else:
-            if isinstance(data, mne.BaseEpochs):
-                if reduce != "mean":
-                    raise ValueError("Epochs waveform input requires reduce='mean' to average epochs.")
-                selected = _pick_instance(data, picks)
-                data = selected.average(picks=selected.ch_names)
-                picks = data.ch_names
-            ts, roi_names, curve = _evoked_trace(data, picks, reduce)
-            y = curve[np.newaxis, :]
-    elif is_mapping:
-        if not data:
-            raise ValueError("Condition mapping must not be empty.")
-        if times is None:
-            raise ValueError("Array input needs a sample grid in seconds (pass times=...).")
-        if unit is None:
-            raise ValueError("Array input needs an explicit EEG unit such as 'V' or 'uV'.")
-        if isinstance(band, str) and band not in ("se", "ci95"):
-            raise ValueError("String band must be 'se' or 'ci95'.")
-        scale = scale_eeg(unit)
-        ts = seconds(times)
-        n_times = ts.size
-        cond_names: list[str] = []
-        cond_curves: list[np.ndarray] = []
-        cond_limits: list[tuple[np.ndarray, np.ndarray] | None] = []
-        for cond_name, val in data.items():
-            if not isinstance(cond_name, str) or not cond_name.strip():
-                raise ValueError("Condition keys must be non-empty strings.")
-            if np.iscomplexobj(val):
-                raise ValueError("ERP waveform amplitudes must be real.")
-            arr = np.asarray(val, dtype=float)
-            if arr.ndim == 1:
-                if arr.size != n_times:
-                    raise ValueError(
-                        f"Condition {cond_name!r} length ({arr.size}) must match times length ({n_times})."
-                    )
-                if isinstance(band, str):
-                    raise ValueError(
-                        f"Condition {cond_name!r} needs a 2-D (n_observations, n_times) array for band={band!r}."
-                    )
-                cond_curves.append(arr * scale)
-                cond_limits.append(None)
-            elif arr.ndim == 2:
-                if arr.shape[1] != n_times:
-                    raise ValueError(
-                        f"Condition {cond_name!r} time axis ({arr.shape[1]}) must match times length ({n_times})."
-                    )
-                if info is not None:
-                    idx, ch_names = _array_channels(info, arr.shape[0], picks)
-                    arr = arr[idx]
-                    if roi_names is None:
-                        roi_names = ch_names
-                arr_s = arr * scale
-                mean = arr_s.mean(axis=0)
-                cond_curves.append(mean)
-                if isinstance(band, str):
-                    n_obs = arr_s.shape[0]
-                    if n_obs < 2:
-                        raise ValueError(f"Condition {cond_name!r} needs at least two observations for band={band!r}.")
-                    se = arr_s.std(axis=0, ddof=1) / np.sqrt(n_obs)
-                    if band == "ci95":
-                        from scipy.stats import t as student_t
-
-                        se = se * student_t.ppf(0.975, df=n_obs - 1)
-                    cond_limits.append((mean - se, mean + se))
-                else:
-                    cond_limits.append(None)
-            else:
-                raise ValueError(
-                    f"Condition {cond_name!r} must be 1-D (n_times,) or 2-D (n_obs, n_times); got shape {arr.shape}."
-                )
-            cond_names.append(cond_name)
-        y = np.asarray(cond_curves, dtype=float)
-        default_labels = cond_names
-        limits = cond_limits if isinstance(band, str) else None
-    else:
-        if np.iscomplexobj(data):
-            raise ValueError("ERP waveform amplitudes must be real.")
-        raw = np.asarray(data, dtype=float)
-        if raw.ndim == 1:
-            raw = raw[np.newaxis, :]
-        if raw.ndim != 2 or not raw.shape[0]:
-            raise ValueError("Array data must be shaped (n_times,) or (n_series, n_times).")
-        if times is None:
-            raise ValueError("Array input needs a sample grid in seconds (pass times=...).")
-        ts = seconds(times, size=raw.shape[-1])
-        if unit is None:
-            raise ValueError("Array input needs an explicit EEG unit such as 'V' or 'uV'.")
-        scale = scale_eeg(unit)
-        idx, default_labels = _array_channels(info, raw.shape[0], picks)
-        y = raw[idx] * scale
-        if reduce == "mean":
-            roi_names = default_labels
-            y = y.mean(axis=0, keepdims=True)
-            default_labels = None
-    if not np.isfinite(y).all():
-        raise ValueError("ERP waveform values must be finite.")
-    if limits is None:
-        bounds = _precomputed(band, y, scale)
-        limits = [None] * len(y) if bounds is None else list(zip(*bounds))
-    labels = [labels] if isinstance(labels, str) else (list(labels) if labels is not None else default_labels)
-    if labels is not None and (len(labels) != len(y) or any(not isinstance(s, str) for s in labels)):
+    curves = _read(data, times=times, info=info, picks=picks, reduce=reduce, unit=unit, band=band)
+    ts, n = curves.times, len(curves.values)
+    labels = [labels] if isinstance(labels, str) else (list(labels) if labels is not None else curves.names)
+    if labels is not None and (len(labels) != n or any(not isinstance(s, str) for s in labels)):
         raise ValueError("labels must contain one string per plotted series.")
     window_list = _windows(windows, ts)
     if band_label is not None and band is None:
         raise ValueError("band_label names the band; pass band= as well.")
 
-    if subfig is not None:
-        from matplotlib.figure import SubFigure
-
-        if not isinstance(subfig, SubFigure):
-            raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
-        ax = subfig.add_subplot(111)
-    else:
-        ax = new_ax(ax, mode="erp", style=style)
-    theme = with_colors(apply_style(ax, style, n_series=len(y)), colors, labels or range(len(y)))
+    ax = _axes_in(ax, subfig, style)
+    theme = with_colors(apply_style(ax, style, n_series=n), colors, labels or range(n))
     look = part_looks("waveform", theme)
     font = {"fontfamily": house_families(), "color": theme.ink}
-    roi_text = roi_label if isinstance(roi_label, str) else (", ".join(roi_names) if roi_label and roi_names else "")
-    roi_artist, roi_look = None, look("name") if roi_text else {}
-    if roi_look and roi_look["loc"] not in (None, *_ROI_SPOTS):
-        raise ValueError(f"name_loc must be one of {sorted(_ROI_SPOTS)}; got {roi_look['loc']!r}.")
-    if roi_text and roi_look is not None:
-        roi_artist = ax.text(
-            0.02,
-            0.96,
-            roi_text,
-            transform=ax.transAxes,
-            ha="left",
-            va="top",
-            fontsize=roi_look["size"],
-            fontweight=roi_look["weight"],
-            **{**font, "color": roi_look["color"]},
-        )
-        tag("name", roi_artist)
-    if invert_y is not None:
-        negative_up = bool(invert_y)
-    elif polarity is not None:
-        negative_up = polarity == "negative_up"
-    else:
-        negative_up = theme.polarity == "negative_up"
+    negative_up = invert_y if invert_y is not None else (polarity or theme.polarity) == "negative_up"
 
-    named = look("window_name") if any(w[2] for w in window_list) else None
-    panel_pt = ax.get_window_extent().width * 72 / _root_figure(ax).dpi
-    middles = names_apart(window_list, named["size"] if named else 0.0, panel_pt, ts[-1] - ts[0])[0]
-    for i, (start, end, label) in enumerate(window_list):
-        shade = look("window", base={"alpha": None})
-        if shade is not None:
-            shade = picked(shade, i, len(window_list), "window")
-            if shade["alpha"] is None:  # a colour of the caller's own at full strength would hide the curves
-                shade["alpha"] = theme.window_alpha if shade["color"] == theme.window_color else 0.2
-            tag("window", ax.axvspan(start, end, lw=0, zorder=0, **shade))
-        name = named if label else None
-        if name is not None:
-            text = ax.text(
-                middles[i],
-                0.97,
-                label,
-                transform=ax.get_xaxis_transform(),
-                ha="center",
-                va="top",
-                fontsize=name["size"],
-                fontweight=name["weight"],
-                **{**font, "color": name["color"]},
-            )
-            tag("window_name", text)
-    low_env, high_env, series = [], [], []
+    where = roi_label if isinstance(roi_label, str) else ", ".join(curves.channels or ()) if roi_label else ""
+    name = look("name") if where else None
+    electrodes = _draw_place(ax, where, name, font) if name else None
+    window_name = look("window_name") if any(w[2] for w in window_list) else None
+    _draw_windows(ax, window_list, look, window_name, theme, font, ts[-1] - ts[0])
     stroke = look("line")
-    shade = look("band") if any(b is not None for b in limits) else None
-    dash = design_dashes(labels or range(len(y)), theme.colors if colors is None else range(len(y)))
-    names = shown(labels) if labels else None
-    auto_dash = dash_redundancy is True
-    for i, curve in enumerate(y):
-        color = theme.colors[i % len(theme.colors)]
-        line_kw = {
-            "color": color,
-            "lw": theme.linewidth,
-            "ls": dash[i],
-            "label": names[i] if names else None,
-        }
-        line_kw["solid_capstyle"] = "round"
-        if linestyles is not None:
-            line_kw["ls"] = linestyles[i % len(linestyles)]
-        elif theme.redundant:
-            markers = ("o", "s", "^", "D", "P", "X")
-            line_kw.update(
-                ls=MULTI_CONDITION_DASHES[i % len(MULTI_CONDITION_DASHES)],
-                marker=markers[i % len(markers)],
-                markevery=max(1, len(ts) // 8),
-                ms=3,
-            )
-        elif auto_dash:
-            line_kw["ls"] = TWO_FACTOR_DASHES[i % len(TWO_FACTOR_DASHES)]
-        own = {} if stroke is None else picked(stroke, i, len(y), "line")
-        line_kw.update({MPL_LINE[k]: v for k, v in own.items() if v is not None})
-        fill = None if shade is None else picked(shade, i, len(y), "band")
-        if fill is not None and limits[i] is not None:
-            fill = {"color": fill["color"] or line_kw["color"], "alpha": fill["alpha"], "lw": fill["edge_width"]}
-            tag("band", ax.fill_between(ts, *limits[i], **fill))
-        if stroke is not None:
-            tag("line", ax.plot(ts, curve, **line_kw)[0])
-        low, high = limits[i] if limits[i] is not None else (curve, curve)
-        low, high = np.minimum(low, curve), np.maximum(high, curve)
-        low_env.append(low)
-        high_env.append(high)
-        series.append(((high + low) / 2, (high - low) / 2))
+    shade = look("band") if any(b is not None for b in curves.limits) else None
+    kinds = _line_kinds(n, theme, labels, colors, linestyles, dash_redundancy)
+    reach = _draw_curves(ax, curves, kinds, shown(labels) if labels else None, theme, stroke, shade)
 
     renderer = measure_on(ax)
     root_fig = _root_figure(ax)
-    height_pt = ax.get_window_extent(renderer).height * 72 / root_fig.dpi
-    if ylim is not None:
-        ylim = [float(min(ylim)), float(max(ylim))]
+    if ylim is None:
+        names = (window_list, window_name["size"]) if window_name else None
+        ylim = _room_for(ax, ts, reach, names, renderer, negative_up)
     else:
-        ylim = data_ylim(dict(enumerate(series)), height_pt, negative_up)
-        name = None if not any(w[2] for w in window_list) else look("window_name")
-        if name is not None:
-            panel = ax.get_window_extent(renderer).width * 72 / root_fig.dpi, height_pt
-            low, high = np.min(low_env, axis=0), np.max(high_env, axis=0)
-            ylim = room_for_names(ylim, ts, low, high, window_list, name["size"], panel, negative_up)
-    lo, hi = ts[0], ts[-1]
-    key = look("legend") if not compose and labels and len(labels) > 1 and stroke else None
+        ylim = [float(min(ylim)), float(max(ylim))]
+    key = look("legend") if not compose and labels and n > 1 and stroke else None
     if key is not None:
         styled_legend(ax, theme, key, labelspacing=0.25)
 
     journal_l_axes(
         ax,
         root_fig,
-        lo,
-        hi,
+        ts[0],
+        ts[-1],
         ylim,
         negative_up,
         scale=1000,
@@ -745,46 +771,21 @@ def plot_erp_waveform(
         font_size=theme.font_size,
         zero_lines=False,
     )
-    for name, draw, there in (("zero_line", ax.axhline, True), ("event_line", ax.axvline, lo <= 0 <= hi)):
-        rule = look(name) if there else None
+    for part, draw, there in (("zero_line", ax.axhline, True), ("event_line", ax.axvline, ts[0] <= 0 <= ts[-1])):
+        rule = look(part) if there else None
         if rule is not None:
-            tag(name, draw(0.0, zorder=1, **{MPL_LINE[k]: v for k, v in rule.items()}))
+            tag(part, draw(0.0, zorder=1, **{MPL_LINE[k]: v for k, v in rule.items()}))
     set_tick_fonts(ax)
-    if significance_mask is not None:
-        bar = look("significance")
-        if bar is not None:
-            bars = draw_significance_mask_bar(
-                ax, ts, significance_mask, color=bar["color"], lw=bar["width"], y_frac=bar["y"]
-            )
-            tag("significance", *bars)
-            for ln in bars:
-                ln.set_alpha(bar["alpha"])
-            note("Bars along the time axis: time points marked as significant by the author's test.")
-    if roi_artist is not None and (compose or roi_look["loc"] is not None):
-        x, y, ha, va = _ROI_SPOTS[roi_look["loc"] or "above"]  # one spot in every combined figure, whatever the data
-        roi_artist.set(x=x, y=y, ha=ha, va=va)
-    elif roi_artist is not None:
-        _place_roi_label(ax, roi_artist, renderer)
-    if group_label and compose:
-        title = panel_name(ax, group_label, size=theme.title_size, color=theme.ink)
-        if roi_artist is not None and title.get_window_extent(renderer).overlaps(
-            roi_artist.get_window_extent(renderer)
-        ):
-            roi_artist.set(x=1.0, ha="right")
-    elif group_label:
-        below_pt = 26.0
-        ax.annotate(
-            str(group_label),
-            (0.5, 0.0),
-            xycoords="axes fraction",
-            xytext=(0, -below_pt),
-            textcoords="offset points",
-            ha="center",
-            va="top",
-            fontproperties=house_font(theme.title_size),
-            fontweight="bold",
-            color=theme.ink,
-        )
+    bar = look("significance") if significance_mask is not None else None
+    if bar is not None:
+        _draw_significance(ax, ts, significance_mask, bar)
+    if electrodes is not None and (compose or name["loc"] is not None):
+        x, y, ha, va = _ROI_SPOTS[name["loc"] or "above"]  # one spot in every combined figure, whatever the data
+        electrodes.set(x=x, y=y, ha=ha, va=va)
+    elif electrodes is not None:
+        _place_roi_label(ax, electrodes, renderer)
+    if group_label:
+        _name_group(ax, group_label, theme, electrodes, renderer, inside=compose)
     if shade is not None:
         counts = data.items() if isinstance(band, str) and isinstance(data, Mapping) else ()
         note_band(band, band_label, {k: len(v) for k, v in counts if isinstance(v, (list, np.ndarray)) and len(v) > 1})
