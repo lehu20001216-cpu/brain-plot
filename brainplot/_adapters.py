@@ -86,19 +86,62 @@ def normalize_dataframe(
     return df
 
 
+_SUPPORTED_SPECTRUM_TYPES = frozenset({"eeg", "grad", "mag", "seeg", "ecog", "dbs", "eog", "ecg", "emg", "bio"})
+
+
+def spectrum_scaling(info: Any) -> tuple[float, str]:
+    """Return ``(power_scale, linear_psd_unit)`` for an MNE Spectrum ``info`` using MNE defaults."""
+    if info is None or not hasattr(info, "get_channel_types"):
+        return 1.0, ""
+    ch_types = set(info.get_channel_types())
+    if not ch_types:
+        return 1.0, ""
+    if len(ch_types) > 1:
+        raise ValueError(
+            f"PSD plot requires channels of one type; got {sorted(ch_types)}. Pass picks= to select one type."
+        )
+    ch_type = next(iter(ch_types))
+    if ch_type not in _SUPPORTED_SPECTRUM_TYPES:
+        raise ValueError(
+            f"Unsupported channel type {ch_type!r} for MNE Spectrum unit conversion; "
+            f"supported: {sorted(_SUPPORTED_SPECTRUM_TYPES)}."
+        )
+    if ch_type == "eeg":
+        amp_scale = scale_eeg("V")
+        amp_unit = "µV"
+    else:
+        from mne.defaults import _handle_default
+
+        amp_scale = float(_handle_default("scalings")[ch_type])
+        amp_unit = str(_handle_default("units")[ch_type])
+    lin_unit = f"({amp_unit})²/Hz" if "/" in amp_unit else f"{amp_unit}²/Hz"
+    return amp_scale**2, lin_unit
+
+
+def spectrum_unit(info: Any, *, db: bool = True) -> str | None:
+    """Return the default PSD y-axis unit label for an MNE ``Spectrum``."""
+    _power_scale, lin_unit = spectrum_scaling(info)
+    if not lin_unit:
+        return "dB" if db else None
+    return f"dB re 1 {lin_unit}" if db else lin_unit
+
+
 def extract_spectrum(
     obj: Any,
     *,
     picks: Any = None,
     average_channels: bool = True,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, Any]:
-    """Extract ``(freqs, psd, sem, info)`` from an MNE ``Spectrum`` or ``EpochsSpectrum``."""
+    """Extract ``(freqs, psd, sem, info)`` from an MNE ``Spectrum`` or ``EpochsSpectrum`` in display units."""
     if not (hasattr(obj, "freqs") and hasattr(obj, "get_data")):
         raise TypeError(f"Expected an MNE Spectrum/EpochsSpectrum object; got {type(obj).__name__}.")
     inst = obj.copy().pick(picks) if picks is not None else obj
     data = np.asarray(inst.get_data(), dtype=float)
     freqs = np.asarray(inst.freqs, dtype=float)
     info = getattr(inst, "info", None)
+    power_scale, _ = spectrum_scaling(info)
+    if power_scale != 1.0:
+        data = data * power_scale
     sem = None
     if data.ndim == 3:
         # EpochsSpectrum: (n_epochs, n_channels, n_freqs)

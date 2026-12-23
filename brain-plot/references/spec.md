@@ -71,7 +71,7 @@ Required: `data` (folder of `*-epo.fif` files), `conditions` (`{key: label}`), `
 | `n_cycles` | `"freqs/2"` | Number of cycles per wavelet, or `"freqs/2"` (~0.5 s wavelets). |
 | `decim` | to ~100 Hz | Decimation factor for time points. |
 | `baseline_ms` | `[-500, -200]` | Baseline interval in ms (measure `"power"` only). Omit both baseline keys for ITC. |
-| `baseline_mode` | `"logratio"` | `"logratio"` (dB), `"percent"` (% change), `"zscore"` (z), `"ratio"` (ratio centered at 1.0), `"mean"` (mean-subtracted), or `"zlogratio"` (z-log). Measure `"power"` only. |
+| `mode` | `"logratio"` | `"logratio"` (dB), `"percent"` (% change), `"zscore"` (z), `"ratio"` (ratio centered at 1.0), `"mean"` (mean-subtracted), or `"zlogratio"` (z-log). Measure `"power"` only. (Old alias: `baseline_mode`.) |
 | `differences` | none | List of paired `[cond_a, cond_b]` contrasts drawn in a dedicated bottom row with its own symmetric color scale. |
 | `sig_masks` | none | Path to `.npz` or mapping of condition/contrast key to boolean `(n_freqs, n_times)` significance mask drawn as stepped outlines. |
 | `formats` | preset default | Output formats subset of `["png", "svg", "pdf", "eps", "tiff"]`. |

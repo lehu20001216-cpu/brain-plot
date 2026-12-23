@@ -475,7 +475,7 @@ def call_scope(parts=None, style_args: Iterable[str] = (), *, size_mm=None, figu
         yield call
         check_call()
     except TypeError as exc:  # an unknown argument of the renderer: name the nearest right one
-        from ._aliases import current_caller, mne_hint, rewrite_type_error
+        from ._aliases import current_caller, current_user_kwargs, mne_hint, rewrite_type_error
 
         who = current_caller.get() or figure
         if not who:
@@ -486,6 +486,9 @@ def call_scope(parts=None, style_args: Iterable[str] = (), *, size_mm=None, figu
         wrong = re.search(r"unexpected keyword argument '(\w+)'", str(exc))
         if wrong:
             key = wrong[1]
+            user_keys = current_user_kwargs.get()
+            if user_keys is not None and key not in user_keys:
+                raise
             hint = mne_hint(who, key, None, allowed)
             if hint is not None:
                 raise TypeError(f"{short} does not take {key!r}{hint}.") from exc

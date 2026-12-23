@@ -85,7 +85,9 @@ def shift_key(ax, *, right=0.0, up=0.0) -> None:
     """Move a key that sits above the panel by points, out of the way of a panel letter or name."""
     if key_height_pt(ax):
         leg = ax.get_legend()
-        move = ScaledTranslation(right / 72, up / 72, ax.get_figure(root=True).dpi_scale_trans)
+        from .._pipeline import root_figure
+
+        move = ScaledTranslation(right / 72, up / 72, root_figure(ax).dpi_scale_trans)
         box = leg.get_bbox_to_anchor().transformed(ax.transAxes.inverted())
         leg.set_bbox_to_anchor((box.x0, box.y0), transform=ax.transAxes + move)
 

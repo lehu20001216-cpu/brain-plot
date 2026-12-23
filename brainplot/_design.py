@@ -145,7 +145,7 @@ def _call_with_caller(
     fn: Callable[..., Any], figure_key: str, short: str, args: tuple[Any, ...], kwargs: dict[str, Any]
 ) -> Any:
     """Invoke *fn* with ``current_caller`` bound, rewriting internal renderer TypeErrors to name *short*."""
-    from ._aliases import current_caller, rewrite_type_error
+    from ._aliases import current_caller, current_user_kwargs, rewrite_type_error
     from ._parts import flat_names
     from ._signature import entry, takes
 
@@ -153,6 +153,7 @@ def _call_with_caller(
     eff_key = outer or figure_key
     eff_short = eff_key.split(".")[-1]
     token = current_caller.set(eff_key) if outer is None else None
+    kw_token = current_user_kwargs.set(frozenset(kwargs)) if outer is None else None
     try:
         return fn(*args, **kwargs)
     except TypeError as exc:
@@ -166,6 +167,8 @@ def _call_with_caller(
     finally:
         if token is not None:
             current_caller.reset(token)
+        if kw_token is not None:
+            current_user_kwargs.reset(kw_token)
 
 
 def designed(plot: Callable[..., Any], domain: str, name: str | None = None) -> Callable[..., Any]:

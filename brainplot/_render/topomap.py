@@ -209,6 +209,29 @@ def _window_average(value):
     return width
 
 
+def _resolve_topomap_masks(mask, is_evoked, n_channels, n_maps, idx, data_times, nearest_idx):
+    supplied = np.asarray(mask)
+    if supplied.dtype.kind != "b":
+        raise ValueError("mask must contain boolean values.")
+    is_ch_vec = supplied.shape == (n_channels,)
+    is_map_by_ch = supplied.shape == (n_maps, n_channels)
+    is_ch_by_t = is_evoked and supplied.shape == (n_channels, len(data_times))
+    if is_map_by_ch and is_ch_by_t:
+        raise ValueError(
+            f"mask shape {supplied.shape} is ambiguous: it matches both (n_maps, n_channels) "
+            f"and MNE's (n_channels, n_times); pass a 1-D (n_channels,) mask or use distinct counts."
+        )
+    if is_ch_vec:
+        return [supplied[idx]] * n_maps
+    if is_map_by_ch:
+        return list(supplied[:, idx])
+    if is_ch_by_t:
+        # Match MNE mne/viz/topomap.py:3529-3536: slice mask at nearest sample time_idx even with average=.
+        return [supplied[idx, ti] for ti in nearest_idx]
+    extra = " or (n_channels, n_times)" if is_evoked else ""
+    raise ValueError(f"mask must have shape (n_channels,), (n_maps, n_channels){extra} matching info.")
+
+
 def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_channels=None):
     import mne
 
@@ -229,6 +252,7 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_ch
     if is_evoked and kind in {"eeg", "ecog", "seeg", "dbs"}:
         require_voltage(picked)
     scale = _factor(unit, kind, is_evoked)
+    nearest_idx: list[int] = []
     if is_evoked:
         if centers is None:
             raise ValueError("Specify times= (in seconds) for Evoked input.")
@@ -240,6 +264,7 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_ch
         rows = []
         for center in centers:
             nearest = int(np.argmin(np.abs(t - center)))
+            nearest_idx.append(nearest)
             if width:
                 inside = np.abs(t - center) <= width / 2 + 1e-10
                 if not inside.any():
@@ -284,15 +309,9 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_ch
         hl_mask = np.array([ch in hl_set for ch in picked_names], dtype=bool)
         masks = [hl_mask] * len(values)
     elif mask is not None:
-        supplied = np.asarray(mask)
-        if supplied.dtype.kind != "b":
-            raise ValueError("mask must contain boolean values.")
-        if supplied.shape == (n_channels,):
-            masks = [supplied[idx]] * len(values)
-        elif supplied.shape == (len(values), n_channels):
-            masks = list(supplied[:, idx])
-        else:
-            raise ValueError("mask must have shape (n_channels,) or (n_maps, n_channels) matching info.")
+        masks = _resolve_topomap_masks(
+            mask, is_evoked, n_channels, len(values), idx, data.times if is_evoked else (), nearest_idx
+        )
     return values, picked, kind, masks, idx, n_channels
 
 

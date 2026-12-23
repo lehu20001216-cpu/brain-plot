@@ -21,7 +21,7 @@ TODAY = {
     "erp.py::plot": 86,
     "mosaic.py::Mosaic.apply_rules": 87,
     "_readers/tabular.py::inspect_path": 83,
-    "_render/spectral.py::plot_psd": 78,
+    "_render/spectral.py::plot_psd": 77,
     "_qa.py::_build_export_artifact_checks": 77,
     "_design.py::_split": 74,
     "_render/presets.py::plot_erp_combo": 62,
@@ -47,7 +47,6 @@ TODAY = {
     "_render/topo_animate.py::animate": 43,
     "_render/modalities.py::plot_stats": 42,
     "_render/presets.py::plot_microstate_states": 42,
-    "_render/spectral.py::plot_psd_topomap": 42,
 }
 
 _BRANCHES = (ast.If, ast.IfExp, ast.For, ast.While, ast.ExceptHandler, ast.comprehension, ast.Assert, ast.match_case)

@@ -117,7 +117,7 @@ def test_mosaic_scoped_style_handles_ppt_dark_and_fidelity_modes() -> None:
 
     # Fidelity mode does not force house spine hiding
     with mpl.rc_context({"axes.spines.top": True, "axes.spines.right": True}):
-        fidelity_style = resolve_style(mode="fidelity")
+        fidelity_style = resolve_style(style_mode="fidelity")
         with bp.mosaic([["custom"]], subfigure_keys={"custom"}, style=fidelity_style) as m:
             ax_fid = m.subfig("custom").add_subplot(111)
             assert ax_fid.spines["top"].get_visible()

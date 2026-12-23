@@ -18,13 +18,21 @@ from ._namespace import OLD_KINDS, warn_renamed
 __all__ = [
     "Alias",
     "DEPRECATED_ALIASES",
+    "STYLE_MODES",
+    "TFR_BASELINE_MODES",
     "canonical_figure",
     "current_caller",
+    "current_user_kwargs",
     "figure_aliases",
     "mne_hint",
     "resolve_aliases",
+    "resolve_style_mode_arg",
     "rewrite_type_error",
 ]
+
+STYLE_MODES: tuple[str, ...] = ("house", "fidelity", "ppt")
+TFR_BASELINE_MODES: tuple[str, ...] = ("mean", "ratio", "logratio", "percent", "zscore", "zlogratio")
+_TFR_BASELINE_FIGURES: frozenset[str] = frozenset({"tfr.tfr", "tfr.tfr_topomap"})
 
 
 @dataclass(frozen=True)
@@ -180,6 +188,7 @@ def _build_table() -> dict[str, dict[str, Alias]]:
 DEPRECATED_ALIASES: dict[str, dict[str, Alias]] = _build_table()
 
 current_caller: ContextVar[str | None] = ContextVar("brainplot_caller", default=None)
+current_user_kwargs: ContextVar[frozenset[str] | None] = ContextVar("brainplot_user_kwargs", default=None)
 
 
 def canonical_figure(domain: str, kind: str) -> str:
@@ -195,12 +204,75 @@ def figure_aliases(figure_key: str) -> dict[str, Alias]:
     return DEPRECATED_ALIASES.get(figure_key, {})
 
 
+def resolve_style_mode_arg(caller: str, style_mode: str | None, legacy: dict[str, Any]) -> str | None:
+    """Accept deprecated ``mode=`` on style/QA functions, warning and refusing simultaneous ``style_mode=``."""
+    if not legacy:
+        return style_mode
+    if "mode" not in legacy:
+        bad = next(iter(legacy))
+        raise TypeError(f"{caller}() got an unexpected keyword argument {bad!r}")
+    old_val = legacy.pop("mode")
+    if legacy:
+        bad = next(iter(legacy))
+        raise TypeError(f"{caller}() got an unexpected keyword argument {bad!r}")
+    if style_mode is not None:
+        raise TypeError(f"{caller}: cannot pass both 'mode' and 'style_mode'; use 'style_mode' only.")
+    warn_renamed("mode=", "style_mode=")
+    return old_val
+
+
+def _resolve_mode_alias(figure_key: str, kwargs: dict[str, Any], who: str) -> None:
+    """Route ``mode=`` to baseline mode (on TFR maps) or legacy ``style_mode=`` with clear errors."""
+    if figure_key in _TFR_BASELINE_FIGURES:
+        if "mode" in kwargs:
+            val = kwargs["mode"]
+            if isinstance(val, str) and val.strip().lower() in STYLE_MODES:
+                if "style_mode" in kwargs:
+                    raise TypeError(f"{who}: cannot pass both 'mode' and 'style_mode'; use 'style_mode' only.")
+                del kwargs["mode"]
+                kwargs["style_mode"] = val
+                warn_renamed("mode=", "style_mode=")
+            elif "baseline_mode" in kwargs:
+                raise TypeError(f"{who}: cannot pass both 'mode' and 'baseline_mode'; use 'mode' only.")
+        if "baseline_mode" in kwargs:
+            bval = kwargs.pop("baseline_mode")
+            warn_renamed("baseline_mode=", "mode=")
+            if bval is not None:
+                kwargs["mode"] = bval
+        return
+
+    if "mode" not in kwargs:
+        return
+    val = kwargs["mode"]
+    if "style_mode" in kwargs:
+        raise TypeError(f"{who}: cannot pass both 'mode' and 'style_mode'; use 'style_mode' only.")
+    if val is None:
+        del kwargs["mode"]
+        warn_renamed("mode=", "style_mode=")
+        return
+    if isinstance(val, str) and val.strip().lower() in STYLE_MODES:
+        del kwargs["mode"]
+        kwargs["style_mode"] = val
+        warn_renamed("mode=", "style_mode=")
+        return
+    if isinstance(val, str) and val.strip().lower() in TFR_BASELINE_MODES:
+        raise ValueError(
+            f"{who}: mode={val!r} is for time-frequency baseline correction, and this figure has no baseline "
+            "correction. To change the style mode, use style_mode=."
+        )
+    raise ValueError(
+        f"{who}: unknown mode={val!r}; this figure has no baseline correction. "
+        "To change the style mode, use style_mode= ('house' or 'fidelity')."
+    )
+
+
 def resolve_aliases(figure_key: str, kwargs: dict[str, Any], *, caller: str | None = None) -> None:
     """Rewrite deprecated parameter names in-place with ``FutureWarning``; refuse simultaneous old + new."""
+    who = caller or figure_key.split(".")[-1]
+    _resolve_mode_alias(figure_key, kwargs, who)
     aliases = figure_aliases(figure_key)
     if not aliases:
         return
-    who = caller or figure_key.split(".")[-1]
     seen_new: dict[str, str] = {}
     for old, spec in aliases.items():
         if old not in kwargs:
@@ -286,6 +358,8 @@ def mne_hint(
         return "; this figure does not draw confidence intervals"
     if key == "combine":
         return "; use bp.erp.gfp(...) for global field power, or pass explicit picks="
+    if key == "dB" and ("db" in known or figure_key == "tfr.psd"):
+        return "; use db="
     if key == "times" and figure_key == "erp.waveform_topomap":
         return "; use windows=(start, stop) or windows=[(start, stop, name), ...] in seconds"
     return None
@@ -304,6 +378,9 @@ def rewrite_type_error(
     wrong = re.search(r"unexpected keyword argument '(\w+)'", msg)
     if wrong:
         key = wrong.group(1)
+        user_keys = current_user_kwargs.get()
+        if user_keys is not None and key not in user_keys:
+            return None
         hint = mne_hint(figure_key, key, (kwargs or {}).get(key), allowed)
         if hint is not None:
             return TypeError(f"{caller} does not take {key!r}{hint}.")

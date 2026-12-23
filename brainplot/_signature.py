@@ -58,7 +58,7 @@ _FIGURES |= {
     **dict.fromkeys(("scatter", "forest"), _TWO),
     "butterfly": ("microstate", ("plot_butterfly",), ()),
     "erpimage": ("modalities", ("plot_erp_image",), ()),
-    "tfr": ("spectral", ("plot_tfr",), ("by", "baseline", "baseline_mode", "force", "alpha", "quantity")),
+    "tfr": ("spectral", ("plot_tfr",), ("by", "baseline", "mode", "force", "alpha", "quantity")),
     "psd": ("spectral", ("plot_psd",), ("aperiodic", "fit_range", "fits", "combine", "picks")),
     "microstate.gfp": (
         "microstate",
@@ -85,7 +85,7 @@ _FIGURES |= {
     "butterfly_topomap": ("joint", ("plot_erp_joint",), ()),
     "erpimage_waveform": ("modalities", ("plot_erp_image",), ("erp_split", "ci")),
     "waveform_tfr": ("presets", ("plot_erp_tfr",), ()),
-    "tfr_topomap": ("spectral", ("plot_tfr_joint",), ("baseline", "baseline_mode", "force")),
+    "tfr_topomap": ("spectral", ("plot_tfr_joint",), ("baseline", "mode", "force")),
     "raster_topomap": ("presets", ("plot_cluster_summary",), ()),
     "envelope_waveform": ("presets", ("plot_source_wave",), ()),
     "templates_butterfly_ribbon": ("presets", ("plot_microstate_states",), ()),

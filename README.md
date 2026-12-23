@@ -156,9 +156,9 @@ with bp.house_context("brain-paper", palette="lancet") as st:
     qa_house = disp_house.qa()                      # Tier-1 + Tier-2 both enforced (house profile)
 
 # Fidelity Mode (Reference-to-Figure customize): local style box without polluting global defaults
-with bp.house_context(mode="fidelity", facecolor="#FAFAFA", spines=("bottom", "left"), grid=False):
+with bp.house_context(style_mode="fidelity", facecolor="#FAFAFA", spines=("bottom", "left"), grid=False):
     disp_ref = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
-    qa_fid = disp_ref.qa(mode="fidelity")           # Tier-1 structural = FAIL; Tier-2 aesthetic = WARN
+    qa_fid = disp_ref.qa(style_mode="fidelity")     # Tier-1 structural = FAIL; Tier-2 aesthetic = WARN
 
 # Dark/Light presentation slides (100% reversible on exit)
 with bp.ppt_context(dark=True):
@@ -203,7 +203,7 @@ fig.save("figure.png")
 - **Tier 2 (House-style aesthetic & physical size checks)**: house palette/CVD rules, preset physical sizing — **`FAIL` in `house` mode**, downgraded to advisory **`WARN` in `fidelity` mode** so reference-matching figures pass cleanly while preserving structural safety.
 
 ```python
-report = disp.qa(mode="house")                      # or mode="fidelity"
+report = disp.qa(style_mode="house")                # or style_mode="fidelity"
 disp.save("checked.png", dpi=600, validate_qa=True) # raises ValueError if fail_count > 0
 ```
 
@@ -225,7 +225,7 @@ disp.save("checked.png", dpi=600, validate_qa=True) # raises ValueError if fail_
 | Behavior & distributions | `bp.behavior.plot(...)` | Raincloud, box, bar, correlation, and heatmap figures for behavioral or subject-level metrics |
 | Multi-panel composition | `bp.mosaic(layout, subfigure_keys=...)` | Composable multi-panel Matplotlib figures with automatic `SubFigure` style inheritance and `label_panels()` |
 
-Every plotting call executes directly in-process, returns a fluent `Display` handle (`.add_window(...)`, `.caption(...)`, `.qa(...)`, `.save(path, dpi=600, validate_qa=True)`), and accepts shared ergonomic options (`title`, `xlabel`, `ylabel`, `xlim`, `ylim`, `caption`, `save`, `style`, `palette`, `tone`, `mode`, `ax`, `subfig`, `cax`).
+Every plotting call executes directly in-process, returns a fluent `Display` handle (`.add_window(...)`, `.caption(...)`, `.qa(...)`, `.save(path, dpi=600, validate_qa=True)`), and accepts shared ergonomic options (`title`, `xlabel`, `ylabel`, `xlim`, `ylim`, `caption`, `save`, `style`, `palette`, `tone`, `style_mode`, `ax`, `subfig`, `cax`).
 
 The lightweight `brainplot` CLI intentionally exposes only 4 inspection/diagnostic commands: `brainplot version`, `brainplot check-env`, `brainplot list-types`, and `brainplot inspect <path>`. Legacy v4 flat top-level aliases, JSON spec workers (`brainplot._worker`), and plotting CLI subcommands were removed in v5.0. Reference-to-Figure guide: [`brain-plot/references/customize.md`](brain-plot/references/customize.md).
 

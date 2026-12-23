@@ -182,7 +182,7 @@ STYLE_SAMPLE = {
 
 def test_every_style_argument_is_covered_here():
     # mode and ppt_transparent change how a style is applied or saved, parts has its own test above
-    assert set(STYLE_SAMPLE) == STYLE_OVERRIDE_KEYS - {"mode", "ppt_transparent", "parts"}
+    assert set(STYLE_SAMPLE) == STYLE_OVERRIDE_KEYS - {"style_mode", "ppt_transparent", "parts"}
 
 
 @pytest.mark.parametrize("name", DRAW)

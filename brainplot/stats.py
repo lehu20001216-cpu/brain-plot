@@ -469,6 +469,31 @@ def _resolve_cluster_mask(mask: Any, shape: tuple[int, int], alpha: float, trans
     return mask_arr
 
 
+def _drop_bad_cluster_channels(mat: Any, mask_arr: Any, conditions: Any, info: Any) -> tuple[Any, Any, Any, Any]:
+    """Remove channels marked bad in ``info['bads']`` from statistic matrix, mask, conditions, and info."""
+    import numpy as np
+
+    from ._slide_helpers import without_bads
+
+    if not info["bads"]:
+        return mat, mask_arr, conditions, info
+    bads = set(info["bads"])
+    good_idx = [i for i, name in enumerate(info["ch_names"]) if name not in bads]
+    trimmed, clean_info = without_bads(mat.T, info)
+    mat = trimmed.T
+    if mask_arr is not None:
+        mask_arr = without_bads(mask_arr.T, info)[0].T.astype(bool)
+    if conditions:
+        n_orig = len(info["ch_names"])
+        conditions = {
+            k: np.asarray(v, dtype=float)[good_idx]
+            if np.asarray(v).ndim == 2 and np.asarray(v).shape[0] == n_orig
+            else v
+            for k, v in conditions.items()
+        }
+    return mat, mask_arr, conditions, clean_info
+
+
 def _plot_cluster_topomap_impl(
     values: Any,
     *,
@@ -532,6 +557,7 @@ def _plot_cluster_topomap_impl(
         )
 
     mask_arr = _resolve_cluster_mask(mask, mat.shape, alpha, transposed)
+    mat, mask_arr, conditions, info = _drop_bad_cluster_channels(mat, mask_arr, conditions, info)
     norm_windows = [(float(w[0]), float(w[1])) for w in normalize_windows(windows) or ()] or None
 
     stat_name = str(statistic or "t").strip()

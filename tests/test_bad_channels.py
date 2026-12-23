@@ -55,6 +55,37 @@ def _array(b: float) -> dict:
     return {"data": ev.data, "times": ev.times, "info": ev.info, "unit": "V"}
 
 
+def _stat_matrix(b: float) -> tuple[np.ndarray, np.ndarray, mne.Info, np.ndarray]:
+    ev = _evoked(b, 5)
+    mat = ev.data * 1e6
+    mask = np.zeros(mat.shape, dtype=bool)
+    mask[NAMES.index(BAD), 10:20] = True
+    mask[NAMES.index("PO7"), 15:25] = True
+    return mat, ev.times, ev.info, mask
+
+
+def _stats_topomap(b: float):
+    mat, times, info, mask = _stat_matrix(b)
+    return bp.stats.topomap(mat, info=info, times=times, windows=[(0.1, 0.2)], mask=mask)
+
+
+def _stats_raster(b: float):
+    mat, times, info, mask = _stat_matrix(b)
+    return bp.stats.raster(mat, info=info, times=times, mask=mask)
+
+
+def _stats_raster_topomap(b: float):
+    mat, times, info, mask = _stat_matrix(b)
+    return bp.stats.raster_topomap(mat, info=info, times=times, mask=mask, windows=[(0.1, 0.2)])
+
+
+def _stats_cluster_mask(b: float):
+    mat, times, info, mask = _stat_matrix(b)
+    clusters = (mask.T,)
+    pvals = np.array([0.01])
+    return bp.stats.raster(mat, info=info, times=times, mask=(clusters, pvals))
+
+
 FIGURES = {
     "waveform, eeg": lambda b: bp.erp.waveform(_two(b), picks="eeg", combine="mean"),
     "butterfly, eeg": lambda b: bp.erp.butterfly(_evoked(b), picks="eeg"),
@@ -72,7 +103,17 @@ FIGURES = {
     ),
     "templates": lambda b: bp.microstate.templates(_people(b)[:4], _info()),
     "templates, several": lambda b: bp.microstate.templates({3: _people(b)[:3], 4: _people(b)[:4]}, _info()),
+    "templates_gfp": lambda b: bp.microstate.templates_gfp(
+        _evoked(b), {"K=3": _people(b)[:3], "K=4": _people(b)[:4]}, windows=WINDOW
+    ),
+    "templates_butterfly_ribbon": lambda b: bp.microstate.templates_butterfly_ribbon(
+        _two(b), _people(b)[:4], windows=WINDOW
+    ),
     "tfr, mean": lambda b: bp.tfr.tfr(_tfr(b), combine="mean"),
+    "stats.topomap": _stats_topomap,
+    "stats.raster": _stats_raster,
+    "stats.raster_topomap": _stats_raster_topomap,
+    "stats.raster, cluster tuple": _stats_cluster_mask,
 }
 
 

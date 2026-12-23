@@ -49,7 +49,7 @@ STYLE_OVERRIDE_KEYS: frozenset[str] = frozenset(
         "cmap",
         "accessible",
         "topomap_sensors",
-        "mode",
+        "style_mode",
         "facecolor",
         "axes_facecolor",
         "text_color",

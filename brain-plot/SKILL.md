@@ -23,7 +23,7 @@ description: Paper-ready EEG & neuroscience figures (ERP waveforms + joint butte
 
 When the user provides a reference figure to match or adapt, choose one of two explicit modes (details in `references/customize.md`):
 
-- **Fidelity Mode**: Measure the reference figure with `bp.look.read(image)` and draw inside `look.apply()` or `look.mosaic(...)`. By hand: extract local style tokens (palette, typography, line weights, proportions, annotations) into a **local style box** (`bp.theme(..., mode="fidelity")`) without polluting global house style. Tier-1 structural/data-integrity checks remain hard `FAIL`; Tier-2 aesthetic/size checks become advisory `WARN`.
+- **Fidelity Mode**: Measure the reference figure with `bp.look.read(image)` and draw inside `look.apply()` or `look.mosaic(...)`. By hand: extract local style tokens (palette, typography, line weights, proportions, annotations) into a **local style box** (`bp.theme(..., style_mode="fidelity")`) without polluting global house style. Tier-1 structural/data-integrity checks remain hard `FAIL`; Tier-2 aesthetic/size checks become advisory `WARN`.
 - **House-Style Mode**: Borrow the reference figure's layout structure and panel hierarchy, then render with default publication house standards (`brain-paper`).
 
 ## Assembly-Only Rule (Non-Recomputation)

@@ -135,7 +135,7 @@ def test_tfr_joint_alias_epochs_tfr_and_array() -> None:
     times = np.linspace(-0.2, 0.6, 33)
     freqs = np.geomspace(4.0, 32.0, 8)
     arr = np.random.default_rng(1).normal(0.0, 1.0, size=(6, 8, 33))
-    disp2 = bp.tfr.tfr_topomap(arr, times=times, freqs=freqs, info=info, baseline=(-0.2, 0.0), baseline_mode="mean")
+    disp2 = bp.tfr.tfr_topomap(arr, times=times, freqs=freqs, info=info, baseline=(-0.2, 0.0), mode="mean")
     try:
         assert disp2.kind == "tfr_joint"
         assert hasattr(disp2.fig, "_brainplot_provenance")

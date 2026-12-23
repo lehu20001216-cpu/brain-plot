@@ -154,7 +154,7 @@ def test_scoped_style_kwargs_restore_global_state():
         style="nature",
         palette="contrast",
         tone="warm",
-        mode="fidelity",
+        style_mode="fidelity",
     )
     try:
         assert getattr(disp.fig, "_brainplot_qa_mode", None) == "fidelity"

@@ -729,3 +729,217 @@ def test_clusters_that_fit_both_ways_round_are_refused_not_guessed():
     late = [*clusters, (times + 150, channels)]  # only one way round holds the second cluster
     marked, _ = resolve_mask((late, np.array([0.01, 0.9])), **like)
     assert set(np.flatnonzero(marked.any(1))) == {3, 4}
+
+
+# ============================================================================
+# 5. MNE-aligned `mode=` (TFR baseline) vs `style_mode=` (house/fidelity/ppt)
+# ============================================================================
+
+_SIX_BASELINE_MODES = ("mean", "ratio", "logratio", "percent", "zscore", "zlogratio")
+
+
+def _make_sample_tfr():
+    info = mne.create_info(ch_names=["Fz", "Cz", "Pz", "Oz"], sfreq=100.0, ch_types="eeg")
+    info.set_montage("fsaverage_1020", on_missing="ignore")
+    times = np.round(np.linspace(-0.2, 0.4, 61), 6)
+    freqs = np.array([4.0, 8.0, 12.0, 20.0, 30.0])
+    rng = np.random.default_rng(123)
+    data = rng.uniform(1e-12, 1e-11, size=(4, 5, 61))
+    return mne.time_frequency.AverageTFRArray(info, data, times, freqs)
+
+
+@pytest.mark.parametrize("bl_mode", _SIX_BASELINE_MODES)
+def test_tfr_mode_matches_mne_apply_baseline_all_six(bl_mode):
+    from brainplot.compute import apply_tfr_baseline
+
+    tfr = _make_sample_tfr()
+    baseline = (-0.2, 0.0)
+    expected = tfr.copy().apply_baseline(baseline, mode=bl_mode, verbose=False).data.mean(axis=0)
+
+    d = bp.tfr.tfr(tfr, combine="mean", baseline=baseline, mode=bl_mode)
+    mesh = d.ax.collections[0]
+    raw_drawn = np.asarray(mesh.get_array(), dtype=float)
+    if raw_drawn.size == expected.size:
+        drawn = raw_drawn.reshape(expected.shape)
+        np.testing.assert_allclose(drawn, expected, rtol=1e-10, atol=1e-12)
+    else:
+        # draw_tfr_mesh resamples gouraud shading to a fine (linear in t, linear in log f) grid
+        t, lf = np.asarray(tfr.times, float), np.log(np.asarray(tfr.freqs, float))
+        tt = np.linspace(t[0], t[-1], max(len(t), 600))
+        ff = np.linspace(lf[0], lf[-1], max(len(lf), 300))
+        interp_ref = np.stack([np.interp(tt, t, row) for row in expected])
+        interp_ref = np.stack([np.interp(ff, lf, col) for col in interp_ref.T], axis=1)
+        np.testing.assert_allclose(raw_drawn.reshape(interp_ref.shape), interp_ref, rtol=1e-10, atol=1e-12)
+
+    # Array formula also matches MNE exactly (including zlogratio)
+    arr_out = apply_tfr_baseline(tfr.data.mean(axis=0), times=tfr.times, baseline=baseline, mode=bl_mode)
+    arr_ref = mne.baseline.rescale(tfr.data.mean(axis=0).copy(), tfr.times, baseline, mode=bl_mode, verbose=False)
+    np.testing.assert_allclose(arr_out, arr_ref, rtol=1e-10, atol=1e-12)
+    plt.close("all")
+
+
+def test_tfr_default_mode_is_logratio_and_baseline_mode_alias_warns():
+    tfr = _make_sample_tfr()
+    baseline = (-0.2, 0.0)
+    d_default = bp.tfr.tfr(tfr, combine="mean", baseline=baseline)
+    d_log = bp.tfr.tfr(tfr, combine="mean", baseline=baseline, mode="logratio")
+    assert np.array_equal(_rgba(d_default), _rgba(d_log))
+
+    d_new = bp.tfr.tfr(tfr, combine="mean", baseline=baseline, mode="mean")
+    with pytest.warns(FutureWarning, match=r"baseline_mode=.*mode="):
+        d_old = bp.tfr.tfr(tfr, combine="mean", baseline=baseline, baseline_mode="mean")
+    assert np.array_equal(_rgba(d_new), _rgba(d_old))
+
+    d_j_new = bp.tfr.tfr_topomap(tfr, baseline=baseline, mode="percent")
+    with pytest.warns(FutureWarning, match=r"baseline_mode=.*mode="):
+        d_j_old = bp.tfr.tfr_topomap(tfr, baseline=baseline, baseline_mode="percent")
+    assert np.array_equal(_rgba(d_j_new), _rgba(d_j_old))
+    plt.close("all")
+
+
+@pytest.mark.parametrize("s_mode", ("house", "fidelity"))
+def test_old_style_mode_warns_and_matches_pixels(n170_avg, s_mode):
+    two = {"Face": n170_avg["Face"], "Car": n170_avg["Car"]}
+    d_new = bp.erp.waveform(two, picks=ROI, style_mode=s_mode)
+    with pytest.warns(FutureWarning, match=r"mode=.*style_mode="):
+        d_old = bp.erp.waveform(two, picks=ROI, mode=s_mode)
+    assert np.array_equal(_rgba(d_new), _rgba(d_old))
+
+    tfr = _make_sample_tfr()
+    dt_new = bp.tfr.tfr(tfr, combine="mean", style_mode=s_mode)
+    with pytest.warns(FutureWarning, match=r"mode=.*style_mode="):
+        dt_old = bp.tfr.tfr(tfr, combine="mean", mode=s_mode)
+    assert np.array_equal(_rgba(dt_new), _rgba(dt_old))
+    plt.close("all")
+
+
+def test_old_ppt_mode_warns_on_qa_and_save(n170_avg, tmp_path):
+    two = {"Face": n170_avg["Face"], "Car": n170_avg["Car"]}
+    d = bp.erp.waveform(two, picks=ROI)
+    qa_new = d.qa(style_mode="ppt")
+    with pytest.warns(FutureWarning, match=r"mode=.*style_mode="):
+        qa_old = d.qa(mode="ppt")
+    assert qa_new["mode"] == qa_old["mode"] == "ppt"
+
+    p_new = tmp_path / "new.png"
+    p_old = tmp_path / "old.png"
+    d.save(p_new, dpi=100, style_mode="ppt", validate_qa=False)
+    with pytest.warns(FutureWarning, match=r"mode=.*style_mode="):
+        d.save(p_old, dpi=100, mode="ppt", validate_qa=False)
+    assert p_old.exists()
+    plt.close("all")
+
+
+def test_style_context_helpers_accept_style_mode_and_warn_on_old_mode():
+    try:
+        with bp.theme(style_mode="fidelity") as st:
+            assert st.mode == "fidelity"
+        with pytest.warns(FutureWarning, match=r"mode=.*style_mode="):
+            with bp.theme(mode="fidelity") as st_old:
+                assert st_old.mode == "fidelity"
+        with pytest.warns(FutureWarning, match=r"mode=.*style_mode="):
+            with bp.house_context(mode="fidelity") as st_h:
+                assert st_h.mode == "fidelity"
+        with pytest.warns(FutureWarning, match=r"mode=.*style_mode="):
+            bp.set_style(mode="fidelity")
+        assert bp.active_style_context()["mode"] == "fidelity"
+    finally:
+        bp.set_style("brain-paper", theme="house")
+
+
+def test_mode_and_style_mode_errors(n170_avg, tmp_path):
+    tfr = _make_sample_tfr()
+    two = {"Face": n170_avg["Face"], "Car": n170_avg["Car"]}
+
+    # Unknown mode on TFR lists all 6 baseline modes and mentions style_mode=
+    with pytest.raises(ValueError) as exc:
+        bp.tfr.tfr(tfr, combine="mean", baseline=(-0.2, 0.0), mode="bogus")
+    msg = str(exc.value)
+    for m in _SIX_BASELINE_MODES:
+        assert m in msg
+    assert "style_mode=" in msg
+
+    # TFR mode='logratio' without baseline= raises instead of silently ignoring
+    with pytest.raises(ValueError, match=r"baseline=\("):
+        bp.tfr.tfr(tfr, combine="mean", mode="logratio")
+    with pytest.raises(ValueError, match=r"baseline=\("):
+        bp.tfr.tfr_topomap(tfr, mode="mean")
+
+    # Non-TFR figure with mode='logratio' says no baseline correction
+    with pytest.raises(ValueError, match=r"baseline correction"):
+        bp.erp.waveform(two, picks=ROI, mode="logratio")
+
+    # Passing both old and new raises TypeError
+    with pytest.raises(TypeError):
+        bp.tfr.tfr(tfr, combine="mean", baseline=(-0.2, 0.0), mode="mean", baseline_mode="ratio")
+    with pytest.raises(TypeError):
+        bp.tfr.tfr(tfr, combine="mean", mode="house", style_mode="fidelity")
+    with pytest.raises(TypeError):
+        bp.erp.waveform(two, picks=ROI, mode="house", style_mode="fidelity")
+    with pytest.raises(TypeError):
+        bp.set_style(style_mode="house", mode="fidelity")
+    with pytest.raises(TypeError):
+        with bp.theme(style_mode="house", mode="fidelity"):
+            pass
+    d = bp.erp.waveform(two, picks=ROI)
+    with pytest.raises(TypeError):
+        d.qa(style_mode="ppt", mode="house")
+    with pytest.raises(TypeError):
+        d.save(tmp_path / "x.png", style_mode="ppt", mode="house")
+    plt.close("all")
+
+
+# ============================================================================
+# 6. PSD units match MNE Spectrum.plot(dB=...) and raw arrays avoid fake uV^2/Hz
+# ============================================================================
+
+
+@pytest.mark.parametrize("db", (True, False))
+def test_psd_matches_mne_spectrum_units_and_labels(db):
+    epochs, _ = bp.datasets.n170_trials()
+    spec = epochs.compute_psd(fmin=1.0, fmax=20.0, verbose=False).average()
+
+    fig_mne = spec.plot(picks="PO8", dB=db, show=False, average=False)
+    mne_line = next(ln for ln in fig_mne.axes[0].lines if len(ln.get_xdata()) == len(spec.freqs))
+    mne_y = np.asarray(mne_line.get_ydata(), dtype=float)
+    plt.close(fig_mne)
+
+    d = bp.tfr.psd(spec, picks="PO8", db=db)
+    bp_y = np.asarray(d.ax.lines[0].get_ydata(), dtype=float)
+    np.testing.assert_allclose(bp_y, mne_y, rtol=1e-6, atol=1e-6)
+    expected_ylabel = "PSD (dB re 1 µV²/Hz)" if db else "PSD (µV²/Hz)"
+    assert d.ax.get_ylabel() == expected_ylabel
+    d.qa(strict=True)
+    plt.close("all")
+
+
+def test_psd_epochs_spectrum_ci_and_raw_array_labels():
+    epochs, _ = bp.datasets.n170_trials()
+    ep_spec = epochs.compute_psd(fmin=1.0, fmax=20.0, verbose=False)
+
+    d_db = bp.tfr.psd(ep_spec, picks="PO8", db=True)
+    assert d_db.ax.get_ylabel() == "PSD (dB re 1 µV²/Hz)"
+    assert len(d_db.ax.collections) >= 1  # confidence band drawn
+
+    d_lin = bp.tfr.psd(ep_spec, picks="PO8", db=False)
+    assert d_lin.ax.get_ylabel() == "PSD (µV²/Hz)"
+    assert float(np.max(d_lin.ax.lines[0].get_ydata())) > 1e-6  # in uV^2/Hz, not ~1e-12 V^2/Hz
+
+    # Explicit unit= overrides default label
+    d_custom = bp.tfr.psd(ep_spec, picks="PO8", db=False, unit="custom")
+    assert d_custom.ax.get_ylabel() == "PSD (custom)"
+
+    # Raw arrays: do not modify values, and do not claim uV^2/Hz when db=False and unit= is omitted
+    freqs = np.linspace(1.0, 20.0, 20)
+    raw = np.linspace(2.0, 1.0, 20)
+    d_arr_lin = bp.tfr.psd(freqs, raw, db=False)
+    assert d_arr_lin.ax.get_ylabel() == "PSD"
+    np.testing.assert_allclose(d_arr_lin.ax.lines[0].get_ydata(), raw)
+
+    d_arr_db = bp.tfr.psd(freqs, raw, db=True)
+    assert d_arr_db.ax.get_ylabel() == "PSD (dB)"
+
+    # Multi-condition raw array mapping
+    d_multi = bp.tfr.psd({"A": np.vstack([raw, raw * 1.1]), "B": np.vstack([raw * 0.9, raw])}, freqs=freqs, db=False)
+    assert d_multi.ax.get_ylabel() == "PSD"
+    plt.close("all")

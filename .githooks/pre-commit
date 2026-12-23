@@ -62,7 +62,7 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_tiered_qa_and_display.py",
         "tests/test_parts.py",
     ),
-    "brainplot/_aliases.py": ("tests/test_first_use.py", "tests/test_parts.py"),
+    "brainplot/_aliases.py": ("tests/test_first_use.py", "tests/test_parts.py", "tests/test_mne_parity.py"),
     "brainplot/_masks.py": ("tests/test_first_use.py",),
     "brainplot/_parts.py": ("tests/test_parts.py", "tests/test_layout_rules.py", "tests/test_first_use.py"),
     "brainplot/_design.py": (
@@ -77,7 +77,7 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
     "brainplot/eye.py": ("tests/test_eye.py",),
     "brainplot/_render/eye.py": ("tests/test_eye.py",),
     "brainplot/_restyle.py": ("tests/test_parts_as_drawn.py",),
-    "brainplot/_signature.py": ("tests/test_parts.py", "tests/test_design.py"),
+    "brainplot/_signature.py": ("tests/test_parts.py", "tests/test_design.py", "tests/test_mne_parity.py"),
     "brainplot/_themes.py": ("tests/test_color_themes.py",),
     "brainplot/_namespace.py": ("tests/test_figure_names.py", "tests/test_design.py", "tests/test_loaded_defaults.py"),
     "brainplot/_assemble.py": (

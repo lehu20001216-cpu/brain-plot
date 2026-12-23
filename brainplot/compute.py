@@ -1019,7 +1019,7 @@ def apply_tfr_baseline(
         Time vector in seconds (required for NumPy arrays).
     baseline : tuple[float | None, float | None], default (None, 0.0)
         Baseline interval ``(tmin, tmax)`` in seconds.
-    mode : {'mean', 'ratio', 'logratio', 'percent', 'zscore'}, default 'logratio'
+    mode : {'mean', 'ratio', 'logratio', 'percent', 'zscore', 'zlogratio'}, default 'logratio'
         Baseline normalization mode.
     force : bool, default False
         Force baseline correction even when already applied.
@@ -1034,8 +1034,10 @@ def apply_tfr_baseline(
         Baseline-corrected copy (and provenance dict if requested).
     """
     mode_key = str(mode).strip().lower()
-    if mode_key not in ("mean", "ratio", "logratio", "percent", "zscore"):
-        raise ValueError(f"Unsupported baseline mode {mode!r}; expected mean, ratio, logratio, percent, or zscore.")
+    if mode_key not in ("mean", "ratio", "logratio", "percent", "zscore", "zlogratio"):
+        raise ValueError(
+            f"Unsupported baseline mode {mode!r}; expected mean, ratio, logratio, percent, zscore, or zlogratio."
+        )
 
     mod = (type(power).__module__ or "").split(".", 1)[0]
     if mod == "mne" and hasattr(power, "apply_baseline"):
@@ -1098,7 +1100,7 @@ def apply_tfr_baseline(
             already_bl = scale == 0.0 or b_mean_max <= 1e-12 * scale
         elif mode_key == "ratio":
             already_bl = float(np.max(np.abs(b_mean - 1.0))) <= 1e-12
-        elif mode_key == "logratio":
+        elif mode_key in ("logratio", "zlogratio"):
             # Raw power is strictly positive (and can be ~1e-13..1e-12 V^2 for EEG);
             # compare baseline mean relative to array scale rather than an absolute 1e-12 floor.
             already_bl = scale == 0.0 or bool(np.any(arr <= 0.0)) or b_mean_max <= 1e-12 * scale
@@ -1124,9 +1126,13 @@ def apply_tfr_baseline(
         out_arr = np.log10(np.maximum(arr, eps)) - np.log10(np.maximum(b_mean, eps))
     elif mode_key == "percent":
         out_arr = (arr - b_mean) / np.maximum(b_mean, eps)
-    else:  # zscore
+    elif mode_key == "zscore":
         b_std = np.maximum(arr[..., mask].std(axis=-1, keepdims=True), eps)
         out_arr = (arr - b_mean) / b_std
+    else:  # zlogratio (matches mne.baseline.rescale: log10(d / m) / std(log10(d_bl / m)))
+        log_ratio = np.log10(np.maximum(arr / np.maximum(b_mean, eps), eps))
+        b_std = np.maximum(log_ratio[..., mask].std(axis=-1, keepdims=True), eps)
+        out_arr = log_ratio / b_std
 
     prov = {
         "steps": [

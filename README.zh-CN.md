@@ -155,9 +155,9 @@ with bp.house_context("brain-paper", palette="lancet") as st:
     qa_house = disp_house.qa()                      # house 模式下 Tier-1 与 Tier-2 均严格生效
 
 # Fidelity 模式（参考图复刻 customize）：在局部样式盒内复现目标外观，不污染全局风格
-with bp.house_context(mode="fidelity", facecolor="#FAFAFA", spines=("bottom", "left"), grid=False):
+with bp.house_context(style_mode="fidelity", facecolor="#FAFAFA", spines=("bottom", "left"), grid=False):
     disp_ref = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
-    qa_fid = disp_ref.qa(mode="fidelity")           # Tier-1 结构错误仍为 FAIL；Tier-2 美学项降级为 WARN
+    qa_fid = disp_ref.qa(style_mode="fidelity")     # Tier-1 结构错误仍为 FAIL；Tier-2 美学项降级为 WARN
 
 # 演示文稿浅色/深色幻灯片上下文（退出作用域后 100% 恢复）
 with bp.ppt_context(dark=True):
@@ -201,7 +201,7 @@ fig.save("figure.png")
 - **Tier 2（House 风格美学与物理尺寸规范）**：默认出版色板/色盲安全检查、预设物理尺寸约束 — 在 `house` 模式下为 **`FAIL`**，在 `fidelity` 模式下自动降级为提示性 **`WARN`**。
 
 ```python
-report = disp.qa(mode="house")                      # 或 mode="fidelity"
+report = disp.qa(style_mode="house")                # 或 style_mode="fidelity"
 disp.save("checked.png", dpi=600, validate_qa=True) # 若 fail_count > 0 则抛 ValueError
 ```
 
@@ -223,7 +223,7 @@ disp.save("checked.png", dpi=600, validate_qa=True) # 若 fail_count > 0 则抛 
 | 行为与分布统计 | `bp.behavior.plot(...)` | 雨云图、箱线图、柱状图、相关性图与热图 |
 | 多子图组合 | `bp.mosaic(layout, subfigure_keys=...)` | 可组合多面板画布，自动继承 `SubFigure` 样式并通过 `label_panels()` 锚定子图字母 |
 
-所有绘图调用均直接在进程内执行，返回支持链式操作的 `Display` 句柄（`.add_window(...)`、`.caption(...)`、`.qa(...)`、`.save(path, dpi=600, validate_qa=True)`），并统一支持人体工学参数（`title`、`xlabel`、`ylabel`、`xlim`、`ylim`、`caption`、`save`、`style`、`palette`、`tone`、`mode`、`ax`、`subfig`、`cax`）。
+所有绘图调用均直接在进程内执行，返回支持链式操作的 `Display` 句柄（`.add_window(...)`、`.caption(...)`、`.qa(...)`、`.save(path, dpi=600, validate_qa=True)`），并统一支持人体工学参数（`title`、`xlabel`、`ylabel`、`xlim`、`ylim`、`caption`、`save`、`style`、`palette`、`tone`、`style_mode`、`ax`、`subfig`、`cax`）。
 
 轻量化 `brainplot` CLI 仅保留 4 个检查与诊断子命令：`brainplot version`、`brainplot check-env`、`brainplot list-types` 与 `brainplot inspect <path>`。旧版 v4 扁平顶层别名、JSON spec 子进程引擎（`brainplot._worker`）与旧绘图 CLI 子命令已在 v5.0 中移除。参考图复刻指南见 [`brain-plot/references/customize.md`](brain-plot/references/customize.md)。
 

@@ -32,3 +32,11 @@
 
 - 依赖旧行为的调用（不写 `picks=` 画多通道波形、未传 `unit="V"` 给伏特数组、毫秒 `xlim`、超界文字靠 `tight` 兜底保存）会改为报错，需要按提示补全参数。
 - 所有旧参数名仍继续可用，但会触发 `FutureWarning`，以便用户和脚本平滑迁移。
+
+## 补充：`mode=` 与 `style_mode=`（2026-12-23）
+
+- 时频图（`bp.tfr.tfr`、`bp.tfr.tfr_topomap`）的 `mode=` 对齐 MNE，表示基线校正方式，支持 `"mean"`、`"ratio"`、`"logratio"`（默认）、`"percent"`、`"zscore"`、`"zlogratio"`；旧名 `baseline_mode=` 发 `FutureWarning` 后照旧生效。
+- `apply_tfr_baseline` 补齐 `"zlogratio"`，公式与 `mne.baseline.rescale` 一致：`log10(d / mean_bl) / std(log10(d_bl / mean_bl))`。
+- 出图模式统一改名为 `style_mode=`（取值 `"house"`、`"fidelity"`、`"ppt"`），覆盖绘图函数、`.panel()`、样式函数（`set_style`、`theme`、`house_context`、`ppt_context`、`resolve_style`、`resolve_active_style`）、`Display.qa` 与 `Display.save`；`Style.mode` 字段保留不动。
+- 旧写法 `mode="house" | "fidelity" | "ppt"` 在上述入口均发 `FutureWarning` 并逐像素保持一致；在时频图上按取值区分（这三个值视为旧出图模式，其余视为基线方式）。
+- 时频图传入未知 `mode=` 时列出六种基线方式并提示 `style_mode=`；传入基线 `mode=` 却未传 `baseline=` 时报错要求 `baseline=(start, end)`；非时频图传入基线 `mode=` 时报错说明无基线校正；新旧名同传一律报 `TypeError`。

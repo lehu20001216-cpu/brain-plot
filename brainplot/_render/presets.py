@@ -21,7 +21,7 @@ import numpy as np
 from .._panels import BLOCK_HEAD_MM, TEMPLATE_BOX, full_rows
 from .._design import shown
 from .._display import Display
-from .._slide_helpers import STATE_COLOURS, segment
+from .._slide_helpers import STATE_COLOURS, segment, without_bads
 from .._style import resolve_style
 from .._guides import round_symmetric_limit
 from .._tokens import COMPOSE_CELL_MM
@@ -398,7 +398,8 @@ def plot_microstate_states(
         )
 
     ref_ev = ev_map[cond_keys[0]]
-    use_info = info if info is not None else ref_ev.info
+    raw_info = info if info is not None else ref_ev.info
+    c_mat, use_info = without_bads(centers, raw_info)
     ms = np.asarray(ref_ev.times, dtype=float) * 1000.0
     lo_ms, hi_ms = float(window_ms[0]), float(window_ms[1])
     w_mask = _sample_mask(ms, lo_ms, hi_ms)
@@ -406,7 +407,7 @@ def plot_microstate_states(
         raise ValueError(f"windows {windows} lies outside data range ({ms[0] / 1000:g}–{ms[-1] / 1000:g} s).")
     t_s = ms[w_mask] / 1000.0
 
-    c_mat = np.asarray(centers, dtype=float)
+    c_mat = np.asarray(c_mat, dtype=float)
     c_mat = c_mat - c_mat.mean(axis=1, keepdims=True)
     c_mat = c_mat / np.maximum(np.linalg.norm(c_mat, axis=1, keepdims=True), 1e-12)
     k = c_mat.shape[0]
@@ -421,7 +422,7 @@ def plot_microstate_states(
     labels_by_cond = {}
     data_by_cond = {}
     for ck in cond_keys:
-        x_uv = np.asarray(ev_map[ck].data, dtype=float) * 1e6
+        x_uv = without_bads(np.asarray(ev_map[ck].data, dtype=float).T, raw_info)[0].T * 1e6
         data_by_cond[ck] = x_uv[:, w_mask]
         idx_lab = segment(x_uv[:, w_mask], c_mat, use_info["sfreq"], min_segment_ms, sens)
         labels_by_cond[ck] = [use_slabels[int(v)] for v in idx_lab]
@@ -732,6 +733,17 @@ def plot_cluster_summary(
         if mask is not None
         else (None, None)
     )
+    if info is not None and info.get("bads") and arr.shape[0] == len(info["ch_names"]):
+        from .._slide_helpers import without_bads
+
+        bads = set(info["bads"])
+        good = [i for i, name in enumerate(info["ch_names"]) if name not in bads]
+        orig_info = info
+        trimmed, info = without_bads(arr.T, orig_info)
+        arr = trimmed.T
+        if sig_bool is not None:
+            sig_bool = without_bads(sig_bool.T, orig_info)[0].T.astype(bool)
+        resolved_ch = [resolved_ch[i] for i in good]
     if vlim is None:
         vmax = round_symmetric_limit(max(float(np.nanmax(np.abs(arr))), 1e-6))
         vlim = (-vmax, vmax)
@@ -890,13 +902,18 @@ def plot_microstate_compare_grid(
         raise ValueError(f"no recording for {sorted(missing)}; give one Evoked, or one under each name.")
     tok = COMPOSE_CELL_MM["microstate_compare_grid"]
     use_cmap = cmap if cmap is not None else resolve_style(style).cmap
-    info = evokeds[methods[0]].info
+    raw_info = evokeds[methods[0]].info
     ms = np.asarray(evokeds[methods[0]].times, dtype=float) * 1000.0
     w_mask = _sample_mask(ms, float(window_ms[0]), float(window_ms[1]))
     sens = polarity == "sensitive"
-    x = {m: np.asarray(evokeds[m].data, dtype=float)[:, w_mask] * 1e6 for m in methods}
+    x = {m: without_bads(np.asarray(evokeds[m].data, dtype=float).T, raw_info)[0].T[:, w_mask] * 1e6 for m in methods}
+    clean_templates = {}
+    info = raw_info
+    for m in methods:
+        clean_templates[m], info = without_bads(templates_by_method[m], raw_info)
+    ref_clean = without_bads(reference, raw_info)[0] if reference is not None else None
     fits = {}
-    for m, (c, number, r) in number_states({m: templates_by_method[m] for m in methods}, reference, sens).items():
+    for m, (c, number, r) in number_states(clean_templates, ref_clean, sens).items():
         names = [f"S{i + 1}" for i in number]
         fits[m] = c, names, *_back_fit(x[m], c, names, info["sfreq"], min_segment_ms, sens), r
     vlim = shared_rounded_vlim(np.concatenate([fits[m][0] for m in methods]), info)
@@ -959,13 +976,18 @@ def _plot_states_by_row(
     if stacked and correlation:
         wave_h += float(tok["r"])
     names = list(evokeds)
-    info = evokeds[names[0]].info
+    raw_info = evokeds[names[0]].info
     ms = np.asarray(evokeds[names[0]].times, dtype=float) * 1000.0
     w_mask = _sample_mask(ms, *map(float, window_ms))
     t_s = ms[w_mask] / 1000.0
-    x = {n: np.asarray(evokeds[n].data, dtype=float)[:, w_mask] * 1e6 for n in names}
+    x = {n: without_bads(np.asarray(evokeds[n].data, dtype=float).T, raw_info)[0].T[:, w_mask] * 1e6 for n in names}
+    clean_centers = {}
+    info = raw_info
+    for n in names:
+        clean_centers[n], info = without_bads(centers[n], raw_info)
+    ref_clean = without_bads(reference, raw_info)[0] if reference is not None else None
     fits = {}
-    for n, (c, number, r) in number_states({n: centers[n] for n in names}, reference, sensitive).items():
+    for n, (c, number, r) in number_states(clean_centers, ref_clean, sensitive).items():
         labels = [f"S{i + 1}" for i in number]
         fits[n] = c, labels, *_back_fit(x[n], c, labels, info["sfreq"], min_segment_ms, sensitive), r
     vlim = shared_rounded_vlim(np.concatenate([f[0] for f in fits.values()]), info)

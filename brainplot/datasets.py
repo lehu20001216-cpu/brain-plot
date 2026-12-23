@@ -22,7 +22,9 @@ def _info(times: np.ndarray, names: np.ndarray) -> Any:
     import mne
 
     info = mne.create_info([str(c) for c in names], 1 / np.diff(times).mean(), "eeg", verbose="ERROR")
-    return info.set_montage("colin27_1005", match_case=False, verbose="ERROR")
+    builtin = mne.channels.get_builtin_montages()
+    montage = "colin27_1005" if "colin27_1005" in builtin else "standard_1005"
+    return info.set_montage(montage, match_case=False, verbose="ERROR")
 
 
 def _stored(name: str) -> dict[str, np.ndarray]:

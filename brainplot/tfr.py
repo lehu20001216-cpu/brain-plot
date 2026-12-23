@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from ._adapters import extract_spectrum
+from ._adapters import extract_spectrum, spectrum_unit
 from ._display import Display
 from ._namespace import figure_getattr, validate_kind
 from ._parts import tag
@@ -48,6 +48,8 @@ def _plot_psd_direct(data: Any, psd_values: Any = None, **kwargs: Any) -> Any:
             kwargs["ci"] = sem
         if spec_info is not None and "info" not in kwargs:
             kwargs["info"] = spec_info
+        if "unit" not in kwargs and spec_info is not None:
+            kwargs["unit"] = spectrum_unit(spec_info, db=bool(kwargs.get("db", True)))
         return plot_psd(freqs, values, **kwargs)
     if psd_values is not None and not isinstance(psd_values, bool):
         return plot_psd(data, psd_values, **kwargs)
@@ -96,6 +98,27 @@ def _pop_1d_tfr_mask(plot_data: Any, kwargs: dict[str, Any]) -> Any:
         ):
             is_1d = True
     return kwargs.pop("mask") if is_1d else None
+
+
+def _pop_tfr_baseline_mode(kind: str, kwargs: dict[str, Any], baseline: Any, measure: str) -> str:
+    """Pop and validate TFR ``mode=`` (baseline correction mode), refusing it without ``baseline=``."""
+    from ._aliases import TFR_BASELINE_MODES
+
+    mode_given = "mode" in kwargs and kwargs["mode"] is not None
+    bl_mode = kwargs.pop("mode", None)
+    if bl_mode is None:
+        return "logratio"
+    bl_mode_key = str(bl_mode).strip().lower()
+    if bl_mode_key not in TFR_BASELINE_MODES:
+        valid = ", ".join(repr(m) for m in TFR_BASELINE_MODES)
+        raise ValueError(
+            f"{kind}: unknown mode={bl_mode!r}; expected one of {valid}. To change the style mode, use style_mode=."
+        )
+    if mode_given and baseline is None and measure == "power":
+        raise ValueError(
+            f"{kind}: mode={bl_mode_key!r} requires baseline=(start, end) in seconds (for example, baseline=(-0.2, 0))."
+        )
+    return bl_mode_key
 
 
 def _draw_tfr_time_bar(ax_tfr: Any, plot_data: Any, mask: Any, active: Any, kwargs: Mapping[str, Any]) -> None:
@@ -199,7 +222,6 @@ def plot(
         from .compute import apply_tfr_baseline
 
         baseline = kwargs.pop("baseline", None)
-        baseline_mode = kwargs.pop("baseline_mode", "logratio")
         force = bool(kwargs.pop("force", False))
         prov_steps: list[dict[str, Any]] = []
 
@@ -212,12 +234,13 @@ def plot(
             )
 
         measure = kwargs.get("measure", "power")
+        bl_mode = _pop_tfr_baseline_mode(kind, kwargs, baseline, measure)
         if baseline is not None and measure == "power":
             plot_data, bl_prov = apply_tfr_baseline(
                 plot_data,
                 times=kwargs.get("times"),
                 baseline=baseline,
-                mode=baseline_mode,
+                mode=bl_mode,
                 force=force,
                 return_provenance=True,
             )

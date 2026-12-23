@@ -161,7 +161,7 @@ def test_breakpoint4_fidelity_mode_qa_propagation(tmp_path: Path):
     times = np.linspace(-0.2, 0.6, 51)
     y = 3.0 * np.sin(times * 8.0)
 
-    with bp.theme(mode="fidelity"):
+    with bp.theme(style_mode="fidelity"):
         disp = bp.erp.plot(y, times=times, unit="uV")
         try:
             assert getattr(disp.fig, "_brainplot_qa_mode", None) == "fidelity"

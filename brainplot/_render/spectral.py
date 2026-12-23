@@ -928,6 +928,14 @@ def plot_cluster_raster(
         sig, mask_note = resolve_mask(
             mask, expected_shape=mat.shape, times=times, alpha=alpha, allow_transpose=True, transposed=transposed
         )
+    if info is not None and info.get("bads") and mat.shape[0] == len(info["ch_names"]):
+        from .._slide_helpers import without_bads
+
+        bads = set(info["bads"])
+        good = [i for i, name in enumerate(info["ch_names"]) if name not in bads]
+        mat = without_bads(mat.T, info)[0].T
+        sig = without_bads(sig.T, info)[0].T.astype(bool)
+        channels = tuple(channels[i] for i in good)
     if vlim is None:
         shown = mat[sig] if display == "masked" else mat.ravel()
         finite = shown[np.isfinite(shown)]
@@ -1091,7 +1099,8 @@ def plot_psd(
         When True (and ``info`` has valid 3-D sensor coordinates matching the curves),
         color each channel curve by its 3-D scalp position and draw a compact sensor legend inset.
     unit : str | None
-        Optional y-axis unit string (defaults to ``'dB'`` when ``db=True`` else ``'µV²/Hz'``).
+        Optional y-axis unit string (defaults to ``'dB'`` when ``db=True`` else no unit suffix for arrays; MNE
+        ``Spectrum`` objects supply ``'dB re 1 µV²/Hz'`` or ``'µV²/Hz'`` automatically).
     band_label : str | None
         Optional caption description for the ``ci`` band.
     ax : matplotlib.axes.Axes | None
@@ -1224,7 +1233,9 @@ def plot_psd(
 
     # Place band shading and non-overlapping band labels (stagger vertically when narrow bands collide)
     ax_pos = ax.get_position()
-    root_fig = ax.get_figure(root=True) if hasattr(ax, "get_figure") else ax.figure
+    from .._pipeline import root_figure
+
+    root_fig = root_figure(ax)
     fig_w_in = float(root_fig.get_figwidth()) if hasattr(root_fig, "get_figwidth") else 3.5
     ax_w_pt = max(float(ax_pos.width * fig_w_in * 72.0), 72.0)
     band_fontsize = active.tick_size
@@ -1346,9 +1357,9 @@ def plot_psd(
             zorder=4,
         )
 
-    y_unit = unit if unit is not None else ("dB" if db else "µV²/Hz")
+    y_label = f"PSD ({unit})" if unit is not None else ("PSD (dB)" if db else "PSD")
     ax.set_xlabel("Frequency (Hz)", fontproperties=house_font(), labelpad=2)
-    ax.set_ylabel(f"PSD ({y_unit})", fontproperties=house_font(), labelpad=2)
+    ax.set_ylabel(y_label, fontproperties=house_font(), labelpad=2)
     if labels is not None:
         legend_above(ax, active)
     return ax
@@ -1572,11 +1583,13 @@ def plot_psd_topomap(
         ax = new_ax(ax, mode="topomap", style=style)
 
     active_cax = cax if cax is not None else auto_subfig_cax
-    root_fig = ax.get_figure(root=True) if hasattr(ax, "get_figure") else ax.figure
+    from .._pipeline import root_figure
+
+    root_fig = root_figure(ax)
     if cax is not None:
         from matplotlib.axes import Axes
 
-        cax_root = cax.get_figure(root=True) if hasattr(cax, "get_figure") else cax.figure
+        cax_root = root_figure(cax)
         if not isinstance(cax, Axes) or cax is ax or cax_root is not root_fig:
             raise ValueError("cax must be a separate Matplotlib Axes in the same Figure as ax.")
 

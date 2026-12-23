@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+- **Fixed:** `bp.tfr.psd` (and `extract_spectrum` callers including band-power topomaps) now scales MNE `Spectrum` /
+  `EpochsSpectrum` values by channel type before plotting or converting to dB (EEG by `1e12` to `µV²/Hz`, MEG/other
+  types from `mne.defaults`, rejecting mixed or unsupported channel types). Default y-axis labels are
+  `PSD (dB re 1 µV²/Hz)` / `PSD (µV²/Hz)` for MNE EEG spectra, `PSD (dB)` / `PSD` for unlabelled raw arrays (no longer
+  assuming `µV²/Hz`), and respect explicit `unit=`.
+- **Fixed:** `bp.datasets` falls back from `colin27_1005` to `standard_1005` so all four N170 example loaders work on
+  MNE 1.7.0 as well as MNE 1.11+.
+- **Fixed:** `bp.microstate.templates_gfp` and `bp.microstate.templates_butterfly_ribbon` now strip `info["bads"]`
+  before `number_states` and template back-fitting so bad channels cannot change state numbering or segmentation.
+- **Changed:** `mode=` now matches MNE-Python on time-frequency maps (`bp.tfr.tfr`, `bp.tfr.tfr_topomap`): it selects
+  the baseline correction mode (`"mean"`, `"ratio"`, `"logratio"` default, `"percent"`, `"zscore"`, `"zlogratio"`),
+  replacing `baseline_mode=` (kept as a `FutureWarning` alias). `apply_tfr_baseline` now also supports `"zlogratio"`
+  matching `mne.baseline.rescale`. Passing `mode=` on a TFR map without `baseline=` raises `ValueError`; passing
+  `mode="logratio"` (or another baseline mode) on a non-TFR figure raises `ValueError`.
+- **Changed:** The style mode parameter (`"house"`, `"fidelity"`, `"ppt"`) is now named `style_mode=` across plot
+  functions, style helpers (`set_style`, `theme`, `house_context`, `ppt_context`, `resolve_style`,
+  `resolve_active_style`), `Display.qa`, and `Display.save`. `Style.mode` is unchanged. Passing old
+  `mode="house" | "fidelity" | "ppt"` still works with a `FutureWarning` and identical pixels; passing old and new
+  names together raises `TypeError`.
+- **Fixed:** `bp.stats.topomap`, `bp.stats.raster`, and `bp.stats.raster_topomap` now drop channels marked bad in
+  `info["bads"]` (including their `mask=` rows and condition traces) via `without_bads` before computing color limits
+  or drawing; calling with `ch_names=` alone keeps prior behavior.
+- **Fixed:** `bp.topo.topomap` now accepts MNE's `(n_channels, n_times)` boolean `mask=` shape for `mne.Evoked`
+  inputs, slicing at the nearest sample index (matching `mne/viz/topomap.py:3529-3536`, including when `average=` is
+  given). Ambiguous shapes that match both `(n_maps, n_channels)` and `(n_channels, n_times)` raise `ValueError`.
+- **Fixed:** Replaced matplotlib 3.10-only `get_figure(root=True)` calls in `_render/_axes.py` and
+  `_render/spectral.py` with `root_figure(...)` so `tfr.psd`, `microstate.tanova_gfp_topomap`, and
+  `source.envelope_waveform` run on matplotlib 3.8.4. Also stopped `_parts.py` and `_aliases.py` from rewriting
+  internal `TypeError` keyword errors into misleading `"<fig> does not take '<key>'"` messages when `<key>` was not
+  passed by the user.
+- **Improved:** `bp.tfr.psd(..., dB=True)` now hints `use db=` in its `TypeError` message (no alias added).
+- **New:** Added `tests/test_mne_parity.py` covering signature/exception parity and ERP CORE numerical parity against
+  MNE-Python (`rtol=1e-7`), wired into `.githooks/pre-commit` and the MNE 1.7.0 CI matrix job.
+
 - **Changed:** Unified parameter names across figure families to follow MNE-Python conventions: `mask` (replaces
   `sig_mask` and `significance_mask`), `ci` (replaces semantic `band`, `sem`, `auto_sem`, and `show_ci`; accepts
   `False`/`None`, `True`/float confidence level, `"se"`, or precomputed bounds), `times` (replaces `time` on
