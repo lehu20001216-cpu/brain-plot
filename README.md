@@ -1,6 +1,6 @@
 # brain-plot
 
-> **v5.0.0 Single-Track Python Core:** Converged onto a clean in-process Python API (`bp.plot`, `bp.erp.butterfly_topomap`, `bp.mosaic`, `bp.load`, `bp.inspect`, `bp.theme`, `bp.ppt_context`) with zero import-time side effects, native MNE formats (`.vhdr`/`.edf`/`.bdf`/`.stc`/`*-psd.h5`), zero-dependency BIDS-EEG ingestion, and a 4-command inspection CLI (`version`, `check-env`, `list-types`, `inspect`). `style="legacy"` keeps the older ERP look with axes crossing at zero.
+> **v5.0.0 Single-Track Python Core:** Converged onto a clean in-process Python API (`bp.plot`, `bp.erp.butterfly_topomap`, `bp.mosaic`, `bp.load`, `bp.inspect`, `bp.theme`, `bp.ppt_context`) with zero import-time side effects, native MNE formats (`.vhdr`/`.edf`/`.bdf`/`.stc`/`*-psd.h5`), zero-dependency BIDS-EEG ingestion, and a 4-command inspection CLI (`version`, `check-env`, `list-types`, `inspect`).
 
 Paper-ready **ERP** (including joint butterfly + peak topomaps via `bp.erp.butterfly_topomap`), **EEG microstate**, **time-frequency**, **cluster-permutation result**, and **source** figures
 from BIDS-EEG, MNE, Cartool, FieldTrip, EEGLAB, BESA, and tidy/wide tables — in one clean `brainplot` Python library, inspection CLI, and optional Agent Skill.

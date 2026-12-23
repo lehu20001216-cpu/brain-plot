@@ -1,5 +1,11 @@
 # brain-plot rules — v1 (2026-09-25; developer reference since 2026-09-27)
 
+> **Superseded notice (read before applying old rules).** This file preserves the historical v1 script specification; several clauses have been superseded by v5 and `docs/adr/0001`–`0006`:
+> - Script layout (`erp_plot.py` / `tfr_plot.py` / `source_plot.py`) and automatic output-directory rules (`O1–O3`): superseded by the v5 `brainplot` Python library API.
+> - `T3` (ggsci Lancet palette): superseded by `HOUSE_COLORS` in ADR-0001 / ADR-0002.
+> - `TF4` (logratio-only baseline labelled dB): superseded by ADR-0006 (`mode=` supports all six MNE baseline modes).
+> - `SRC4` (hard threshold step with no alpha ramp): superseded by the 2026-12-24 low-end alpha fade.
+
 **Scope and exceptions.** ERP rules (S, L, K, T, O) apply to `erp_plot.py`; each other module's section says which
 shared rules it inherits. Where a module rule and a shared rule differ, the module rule wins, and the differences
 are deliberate: S1's "never re-references, resamples or interpolates" is about the loaders' input contract — source

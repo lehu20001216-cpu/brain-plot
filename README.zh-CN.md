@@ -1,6 +1,6 @@
 # brain-plot
 
-> **v5.0.0 单轨极简 Python 核心：** 收敛为纯进程内 Python API（`bp.plot`、`bp.erp.butterfly_topomap`、`bp.mosaic`、`bp.load`、`bp.inspect`、`bp.theme`、`bp.ppt_context`），零导入副作用，原生支持 MNE 多格式（`.vhdr`/`.edf`/`.bdf`/`.stc`/`*-psd.h5`）与零额外依赖的 BIDS-EEG 目录读取，并提供 4 命令轻量化检查 CLI（`version`、`check-env`、`list-types`、`inspect`）。`style="legacy"` 保留坐标轴在零点相交的旧 ERP 外观。
+> **v5.0.0 单轨极简 Python 核心：** 收敛为纯进程内 Python API（`bp.plot`、`bp.erp.butterfly_topomap`、`bp.mosaic`、`bp.load`、`bp.inspect`、`bp.theme`、`bp.ppt_context`），零导入副作用，原生支持 MNE 多格式（`.vhdr`/`.edf`/`.bdf`/`.stc`/`*-psd.h5`）与零额外依赖的 BIDS-EEG 目录读取，并提供 4 命令轻量化检查 CLI（`version`、`check-env`、`list-types`、`inspect`）。
 
 从 BIDS-EEG、MNE、Cartool、FieldTrip、EEGLAB、BESA 与标准表格绘制可直接投稿的 **ERP（含 `bp.erp.butterfly_topomap` 蝴蝶图+峰值地形图联合面板）**、**EEG 微状态**、**时频**、**cluster permutation 结果**与**源定位**图。
 

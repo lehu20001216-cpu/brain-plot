@@ -1,7 +1,8 @@
 """The approved figures stay as they are: every figure of the manual pages against its picture in ``baseline/figures``.
 
 A wanted change: ``python tests/test_figure_baselines.py`` writes the pictures again; look at each one that git shows as
-changed before you commit it. Pixels depend on matplotlib and MNE, so other versions than the recorded ones are skipped.
+changed before you commit it. Hard-gate QA always runs; pixel diffs depend on matplotlib, MNE and font, so mismatched
+environments skip only the pixel comparison.
 """
 
 import ast
@@ -60,18 +61,8 @@ def figures(page: Path, *, qa_results: dict | None = None):
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda p: f"{p.parent.name}/{p.stem[5:]}")
 def test_the_figures_of_a_page_have_not_changed(page, tmp_path):
-    if json.loads(MADE_WITH.read_text()) != _versions():
-        pytest.skip("the pictures were made with other versions")
     qa_results: dict[str, dict] = {}
     drawn = dict(figures(page, qa_results=qa_results))
-    assert {p.name for p in BASELINE.glob(f"{page.parent.name}_{page.stem[5:]}_[0-9]*.png")} == set(drawn)
-    for name, now in drawn.items():
-        before = np.asarray(Image.open(BASELINE / name))
-        Image.fromarray(now).save(tmp_path / name)
-        where = f"{name}: compare {BASELINE / name} with {tmp_path / name}"
-        assert before.shape == now.shape, f"other size, {before.shape} and {now.shape}. {where}"
-        moved = np.abs(before.astype(int) - now).max(axis=2) > 8
-        assert not moved.any(), f"{moved.sum()} pixels differ. {where}"
     qa_failures = []
     for name, report in qa_results.items():
         if report["fail_count"]:
@@ -87,6 +78,55 @@ def test_the_figures_of_a_page_have_not_changed(page, tmp_path):
             ]
             qa_failures.append(f"{name}: {failed}")
     assert not qa_failures, "Hard-gate QA failed:\n" + "\n".join(qa_failures)
+    if json.loads(MADE_WITH.read_text()) != _versions():
+        pytest.skip("hard-gate QA passed; pixel baseline skipped because versions or font differ")
+    assert {p.name for p in BASELINE.glob(f"{page.parent.name}_{page.stem[5:]}_[0-9]*.png")} == set(drawn)
+    for name, now in drawn.items():
+        before = np.asarray(Image.open(BASELINE / name))
+        Image.fromarray(now).save(tmp_path / name)
+        where = f"{name}: compare {BASELINE / name} with {tmp_path / name}"
+        assert before.shape == now.shape, f"other size, {before.shape} and {now.shape}. {where}"
+        moved = np.abs(before.astype(int) - now).max(axis=2) > 8
+        assert not moved.any(), f"{moved.sum()} pixels differ. {where}"
+
+
+def test_qa_still_runs_when_versions_differ(monkeypatch, tmp_path):
+    called = []
+    fake_page = PAGES[0]
+
+    def fake_figures_fail(page, *, qa_results=None):
+        called.append(page)
+        if qa_results is not None:
+            qa_results["fake_0.png"] = {
+                "fail_count": 1,
+                "checks": [
+                    {
+                        "check_id": "fake_check",
+                        "panel_id": "a",
+                        "observed": 1,
+                        "diagnostics": "forced failure",
+                        "severity": "FAIL",
+                    }
+                ],
+            }
+        yield "fake_0.png", np.zeros((2, 2, 3), dtype=np.uint8)
+
+    monkeypatch.setattr(sys.modules[__name__], "_versions", lambda: {"matplotlib": "0", "mne": "0", "font": "missing"})
+    monkeypatch.setattr(sys.modules[__name__], "figures", fake_figures_fail)
+    with pytest.raises(AssertionError, match="Hard-gate QA failed"):
+        test_the_figures_of_a_page_have_not_changed(fake_page, tmp_path)
+    assert called == [fake_page]
+
+    def fake_figures_pass(page, *, qa_results=None):
+        called.append(page)
+        if qa_results is not None:
+            qa_results["fake_0.png"] = {"fail_count": 0, "checks": []}
+        yield "fake_0.png", np.zeros((2, 2, 3), dtype=np.uint8)
+
+    monkeypatch.setattr(sys.modules[__name__], "figures", fake_figures_pass)
+    with pytest.raises(pytest.skip.Exception, match="pixel baseline skipped"):
+        test_the_figures_of_a_page_have_not_changed(fake_page, tmp_path)
+    assert called == [fake_page, fake_page]
 
 
 if __name__ == "__main__":

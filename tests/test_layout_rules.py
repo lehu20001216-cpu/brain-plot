@@ -139,3 +139,44 @@ def test_flat_colours_reach_every_map():
         assert 8 in steps(bp.erp.butterfly_topomap(evokeds(1)["c0"]))
     with pytest.raises(ValueError, match="2 to 256"):
         bp.topo.topomap(values, info=info(), unit="uV", image_steps=1)
+
+
+def test_microstate_default_text_and_height():
+    ms = bp.datasets.n170_microstates()
+    templates = ms["face"][4]
+    evokeds = bp.datasets.n170_average()
+    two = {"Face": evokeds["Face"], "Car": evokeds["Car"]}
+
+    figures = [
+        bp.microstate.templates_butterfly_ribbon(two, templates, windows=(0.0, 0.6)),
+        bp.microstate.templates_gfp(
+            evokeds["Face"], {"From faces": templates, "From cars": ms["car"]}, windows=(0.0, 0.6)
+        ),
+    ]
+    for disp in figures:
+        texts = [
+            t.get_text().strip()
+            for t in [*disp.fig.texts, *(txt for ax in disp.fig.axes for txt in ax.texts)]
+            if t.get_visible() and t.get_text().strip()
+        ]
+        assert "GFP" not in texts
+        assert not any("r =" in text for text in texts)
+        assert disp.fig.get_size_inches()[1] * 25.4 <= 140.0
+
+
+def test_multiwindow_erp_shared_scale_and_cbar_height():
+    evokeds = bp.datasets.n170_average()
+    d = bp.erp.waveform_topomap(evokeds, picks=["PO7", "PO8"], windows=[(0.08, 0.12), (0.11, 0.15)])
+    maps = [ax for ax in d.fig.axes if getattr(ax, "_brainplot_is_topomap", False)]
+    assert len(maps) == len(evokeds) * 2
+    assert len({m.images[0].get_clim() for m in maps}) == 1
+
+    cbars = [ax for ax in d.fig.axes if getattr(ax, "_brainplot_cbar_quantity", None)]
+    assert len(cbars) == 1
+    maps_y0 = min(m.get_position().y0 for m in maps)
+    maps_y1 = max(m.get_position().y1 for m in maps)
+    maps_h = maps_y1 - maps_y0
+    cb_pos = cbars[0].get_position()
+    assert cb_pos.height <= maps_h * 1.05
+    assert cb_pos.y0 >= maps_y0 - 0.05
+    assert cb_pos.y1 <= maps_y1 + 0.05
