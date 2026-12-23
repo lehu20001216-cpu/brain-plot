@@ -55,7 +55,7 @@ def check_multi_channel_picks(inst: Any, picks: Any, combine: Any, *, caller: st
         )
         if not is_type:
             return
-        picked = inst.copy().pick(picks)
+        picked = inst.copy().pick(picks, exclude="bads")
         selected = list(picked.ch_names)
         is_explicit = False
     if is_explicit or len(selected) <= 1:

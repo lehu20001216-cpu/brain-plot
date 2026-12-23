@@ -182,7 +182,7 @@ def _pick_instance(inst, picks):
             raise ValueError("No usable EEG channels remain; provide valid EEG picks.")
         picked = inst.copy().pick(good)
     else:
-        picked = inst.copy().pick(picks)
+        picked = inst.copy().pick(picks, exclude="bads")  # a bad channel stays only if picks names it
     if not picked.ch_names or set(picked.get_channel_types()) != {"eeg"}:
         raise ValueError("picks must select one or more EEG channels (MNE EEG is in volts).")
     require_voltage(picked.info)

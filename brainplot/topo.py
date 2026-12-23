@@ -26,7 +26,7 @@ from ._pipeline import (
     scoped_style,
 )
 from ._signature import takes
-from ._slide_helpers import TOPO, common_sphere, shared_vmax, to_info_order
+from ._slide_helpers import TOPO, common_sphere, shared_vmax, to_info_order, without_bads
 from ._slide_helpers import topomap as _template
 from ._tokens import MAGNITUDE_CMAP
 
@@ -109,7 +109,7 @@ def _plot_uncertainty_direct(
     )
     ax_mean.set_title("Mean", fontproperties=house_font(active.title_size), color=active.ink, pad=4)
 
-    vmax_u = float(np.max(unc_arr)) if float(np.max(unc_arr)) > 0 else 1.0
+    vmax_u = float(without_bads(unc_arr, info)[0].max()) or 1.0
     plot_topomap(
         unc_arr,
         info=info,

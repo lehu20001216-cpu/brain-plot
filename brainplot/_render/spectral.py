@@ -4,6 +4,7 @@ import numpy as np
 from matplotlib.axes import Axes
 
 from .._design import design_colors, design_dashes, shown
+from .._slide_helpers import without_bads
 from .._inputs import seconds, uniform_centers
 from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, format_tick_value
 from .._masks import orient_channel_time, parse_ci_spec, resolve_mask, validate_combine
@@ -139,6 +140,16 @@ def _validate_colorbar(ax, cax):
         raise ValueError("cax must be a separate Matplotlib Axes in the same figure as ax")
 
 
+def _good_channels(data, picks):
+    """The channels to show: a bad one stays only if ``picks`` names it."""
+    if picks is not None:
+        return data.copy().pick(picks, exclude="bads")
+    good = [ch for ch in data.ch_names if ch not in data.info["bads"]]
+    if not good:
+        raise ValueError("Every channel is marked bad in info['bads'].")
+    return data if len(good) == len(data.ch_names) else data.copy().pick(good)
+
+
 def _tfr_values(data, times, freqs, picks, combine):
     validate_combine(combine)
     # Don't import MNE just to draw an ordinary array.
@@ -155,7 +166,7 @@ def _tfr_values(data, times, freqs, picks, combine):
         raise TypeError("data must be an MNE AverageTFR/EpochsTFR or a frequency × time array")
     if times is not None or freqs is not None:
         raise ValueError("MNE TFR objects already supply times (in seconds) and freqs (in Hz)")
-    obj = data.copy().pick(picks) if picks is not None else data
+    obj = _good_channels(data, picks)
     if len(set(obj.get_channel_types())) > 1:
         raise ValueError("picks must select channels of one physical type before combining TFR data")
     values = np.asarray(obj.data)
@@ -274,6 +285,9 @@ def _tfr_multichannel_values(data, *, times=None, freqs=None, info=None, picks=N
                 raise ValueError("picks selected no channels from info.")
             picked_info = mne.pick_info(info, pick_idx, copy=True)
             cube = cube[pick_idx]
+        else:
+            kept, picked_info = without_bads(cube.T, info)
+            cube = kept.T
         if len(set(picked_info.get_channel_types())) > 1:
             raise ValueError("picks must select channels of one physical type for multi-channel TFR plotting.")
         t_s = seconds(times, size=cube.shape[2])
@@ -285,7 +299,7 @@ def _tfr_multichannel_values(data, *, times=None, freqs=None, info=None, picks=N
         raise TypeError("data must be an MNE AverageTFR/EpochsTFR or a 3-D (n_channels, n_freqs, n_times) array")
     if times is not None or freqs is not None or info is not None:
         raise ValueError("MNE TFR objects already supply times, freqs, and info; do not pass them explicitly.")
-    obj = data.copy().pick(picks) if picks is not None else data
+    obj = _good_channels(data, picks)
     if len(set(obj.get_channel_types())) > 1:
         raise ValueError("picks must select channels of one physical type for multi-channel TFR plotting.")
     raw = np.asarray(obj.data)

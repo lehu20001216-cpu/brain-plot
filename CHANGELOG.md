@@ -36,6 +36,9 @@
   `Evoked` and dict `ylim`/`xlim` clearly, and remove mixed-language strings.
 - **New:** `bp.datasets.n170()`, `n170_average()`, `n170_speeds()` and `n170_trials()`: real recordings of the ERP CORE to
   try the figures on.
+- **Fixed:** the values of a channel in `info["bads"]` no longer reach a figure. They were drawn by
+  `bp.erp.butterfly_topomap` and by `picks="eeg"`, averaged into `bp.tfr.tfr`, and set the colour scale of maps of a
+  window, of insets, of microstate templates and of uncertainty maps. As in MNE, a bad channel named in `picks` stays.
 - **New:** colour theme `lagoon`: blue and green lines, blue-green-yellow scalp maps. There are eleven themes now.
 - The documentation is a page per function and a page per figure. Every call in an example leads to its function, and
   every function lists the examples that use it.

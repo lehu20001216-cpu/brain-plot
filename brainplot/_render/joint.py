@@ -17,6 +17,7 @@ import numpy as np
 
 from .._house import ERP_CMAP, MM, TOPO, common_sphere
 from .._tokens import LAYOUT_TOKENS, snap_width_mm
+from .._slide_helpers import without_bads
 from .._inputs import require_voltage, scale_eeg, seconds
 from .._parts import size_in, tag
 from .._style import resolve_style
@@ -77,12 +78,14 @@ def _extract_joint_inputs(
             raise ValueError("unit applies only to arrays; mne.Evoked already stores data in SI units.")
         ev = data.copy()
         if picks is not None:
-            ev.pick(picks)
+            ev.pick(picks, exclude="bads")  # a bad channel stays only if picks names it
         else:
-            try:
+            good = [ch for ch in ev.ch_names if ch not in ev.info["bads"]]
+            if not good:
+                raise ValueError("Every channel is marked bad in info['bads'].")
+            ev.pick(good)
+            if "eeg" in ev:
                 ev.pick("eeg")
-            except ValueError:
-                pass
         if len(ev.ch_names) < 2:
             raise ValueError(
                 f"bp.erp.butterfly_topomap() requires at least 2 channels with sensor positions; got {len(ev.ch_names)}."
@@ -115,6 +118,9 @@ def _extract_joint_inputs(
         idx = [info["ch_names"].index(ch) for ch in sel["ch_names"]]
         ch_data = ch_data[idx]
         info = sel
+    else:
+        kept, info = without_bads(ch_data.T, info)
+        ch_data = kept.T
     return ch_data, t_s, info
 
 
