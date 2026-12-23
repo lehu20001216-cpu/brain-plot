@@ -4,7 +4,7 @@
 
 从 BIDS-EEG、MNE、Cartool、FieldTrip、EEGLAB、BESA 与标准表格绘制可直接投稿的 **ERP（含 `bp.erp.butterfly_topomap` 蝴蝶图+峰值地形图联合面板）**、**EEG 微状态**、**时频**、**cluster permutation 结果**与**源定位**图。
 
-[English](README.md) · [EEG 绘图指南](docs/README.md) · [PDF 手册](docs/brain-plot-eeg-guide.pdf)
+[English](README.md) · [EEG 绘图指南](docs/README.md)
 
 ![四个 ERP 成分：左边是两个条件的波形，右边是各条件的地形图和差异地形图](docs/images/example-erp.png)
 

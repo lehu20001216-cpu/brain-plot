@@ -5,7 +5,7 @@
 Paper-ready **ERP** (including joint butterfly + peak topomaps via `bp.erp.butterfly_topomap`), **EEG microstate**, **time-frequency**, **cluster-permutation result**, and **source** figures
 from BIDS-EEG, MNE, Cartool, FieldTrip, EEGLAB, BESA, and tidy/wide tables — in one clean `brainplot` Python library, inspection CLI, and optional Agent Skill.
 
-[中文说明](README.zh-CN.md) · [EEG plotting guide](docs/README.md) · [PDF manual](docs/brain-plot-eeg-guide.pdf)
+[中文说明](README.zh-CN.md) · [EEG plotting guide](docs/README.md)
 
 ![Four ERP components: both conditions, each condition on the head, and their difference](docs/images/example-erp.png)
 

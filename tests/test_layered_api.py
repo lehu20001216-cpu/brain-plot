@@ -13,7 +13,6 @@ from pathlib import Path
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import mne
 import numpy as np
 import pandas as pd
@@ -347,7 +346,7 @@ def test_real_eeg_fixture_offline_and_safe(real_eeg: dict):
     assert float(real_eeg["subj_alpha_ec_db"].mean()) > float(real_eeg["subj_alpha_eo_db"].mean())
 
 
-def test_no_personal_research_conditions_in_readme_docs_or_pdf():
+def test_no_personal_research_conditions_in_readme_or_docs():
     forbidden = re.compile(r"\bmetaphor\b|\bliteral\b|\brepetition\b|met/lit/rep|隐喻", re.IGNORECASE)
     text_targets = [
         REPO_ROOT / "README.md",
@@ -359,15 +358,3 @@ def test_no_personal_research_conditions_in_readme_docs_or_pdf():
     for path in text_targets:
         content = path.read_text(encoding="utf-8")
         assert not forbidden.search(content), f"Forbidden personal research reference in {path}"
-
-    pdf_path = REPO_ROOT / "docs" / "brain-plot-eeg-guide.pdf"
-    assert pdf_path.is_file()
-    try:
-        from pypdf import PdfReader
-    except ImportError:
-        return
-    reader = PdfReader(str(pdf_path))
-    pdf_text = "\n".join(page.extract_text() or "" for page in reader.pages)
-    assert not forbidden.search(pdf_text), "Forbidden personal research reference found in PDF manual"
-    assert "Backward-Compatibility" in pdf_text
-    plt.close("all")
