@@ -119,6 +119,11 @@ def takes(figure: str) -> dict[str, Any]:
     return {**out, **dict.fromkeys(_FIGURES[figure][2])}
 
 
+def arguments(figure: str) -> set[str]:
+    """Every name that means something to the figure."""
+    return {*takes(figure), *signature(figure, []).parameters, "subject"}
+
+
 def _whole_figure(figure: str) -> list[str]:
     """Style arguments that show in the figure, then the arguments applied to the finished axes."""
     style = sorted(STYLE_OVERRIDE_KEYS - useless_style(figure) - {"parts", "visual_tone"})

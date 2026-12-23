@@ -53,7 +53,7 @@ from ._readers.validation import (
     validate_sfreq,
     validate_time_axis,
 )
-from ._study import one_person
+from ._people import one_person
 
 __all__ = [
     "AnalysisBundle",

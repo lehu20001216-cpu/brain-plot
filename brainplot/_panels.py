@@ -12,7 +12,7 @@ import numpy as np
 
 from ._design import factors_of, shown
 from ._inputs import averaged, check_channels
-from ._study import Study
+from ._people import for_figure, holds_evokeds
 from ._style import resolve_style
 
 HEIGHT_MM = 34.0  # of every data box
@@ -251,8 +251,8 @@ def panel_maker(figure: str, draw: Callable[..., Any]) -> Callable[..., Panel]:
         if wrong := wrong_arguments(draw, args):
             raise TypeError(f"{name}.panel{wrong}")
         own = {}
-        if args and isinstance(args[0], Study):
-            data, options, own["about"] = args[0].for_figure(name, options)
+        if args and holds_evokeds(args[0]):
+            data, options, own["about"] = for_figure(args[0], name, options)
             args = (data, *args[1:])
         if kind is Maps:
             args = tuple(averaged(a) for a in args[:1]) + args[1:]

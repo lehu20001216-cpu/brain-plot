@@ -87,6 +87,7 @@ def waveform(
     force: Any = ...,
     stat_test: Any = ...,
     alpha: Any = ...,
+    hue: Any = ...,
     split: Any = ...,
     factors: Any = ...,
     within: Any = ...,
@@ -224,6 +225,9 @@ def waveform(
 
     Factorial designs
     -----------------
+    hue :
+        With a table of averages (``bp.read_evokeds``): the column, or two, whose values are curves of their own
+        colour. Any other column chooses rows by its name: ``condition='Target'``, ``group=['HC', 'AD']``.
     split :
         The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
         of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
@@ -231,7 +235,8 @@ def waveform(
         Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
     within :
         Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough.
+        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
+        a table of averages name the column.
 
     Parts
     -----
@@ -354,7 +359,8 @@ def difference(
         Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
     within :
         Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough.
+        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
+        a table of averages name the column.
 
     Parts
     -----
@@ -517,6 +523,7 @@ def gfp(
     band_label: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    hue: Any = ...,
     split: Any = ...,
     factors: Any = ...,
     within: Any = ...,
@@ -577,6 +584,9 @@ def gfp(
 
     Factorial designs
     -----------------
+    hue :
+        With a table of averages (``bp.read_evokeds``): the column, or two, whose values are curves of their own
+        colour. Any other column chooses rows by its name: ``condition='Target'``, ``group=['HC', 'AD']``.
     split :
         The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
         of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
@@ -584,7 +594,8 @@ def gfp(
         Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
     within :
         Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough.
+        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
+        a table of averages name the column.
 
     Parts
     -----
@@ -759,6 +770,7 @@ def waveform_topomap(
     figsize: Any = ...,
     style: Any = ...,
     gif: Any = ...,
+    hue: Any = ...,
     split: Any = ...,
     factors: Any = ...,
     line: bool | None = ...,
@@ -884,6 +896,9 @@ def waveform_topomap(
 
     Factorial designs
     -----------------
+    hue :
+        With a table of averages (``bp.read_evokeds``): the column, or two, whose values are curves of their own
+        colour. Any other column chooses rows by its name: ``condition='Target'``, ``group=['HC', 'AD']``.
     split :
         The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
         of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).

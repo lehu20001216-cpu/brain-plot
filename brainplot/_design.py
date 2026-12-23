@@ -13,18 +13,16 @@ from itertools import product
 import math
 import re
 from typing import Any
-import warnings
 
 import numpy as np
 
 from ._inputs import averaged
+from ._people import NOTE
 
 __all__ = ["ARGS", "design_colors", "design_dashes", "designed", "factors_of", "key_columns", "shown", "splits"]
 
 DASHES = ("-", (0, (4.5, 1.6)), (0, (1.2, 1.3)), (0, (6, 1.5, 1.2, 1.5)))
 ERRORS = "_brainplot_within"  # column of the values that carry the error bars once subject differences are taken out
-NOTE = "brainplot_note"
-PERSON = "_brainplot_person"  # column that names every person, when one column of the table does not
 _PAGE_MM = 170.0  # what the panels of one row may take, axis labels of the first included
 
 # One dataset, one panel: given several datasets, they draw one panel each
@@ -43,14 +41,17 @@ _ONE_COMBINED = {
 _CURVES = {"waveform", "difference", "gfp", "timecourse", "quantiles", "pupil", "tanova", "decoding", "psd"}
 _MEANS = {"points", "interaction", "bar", "paired"}
 _MAPS = {"topomap", "butterfly", "waveform_topomap", "butterfly_topomap"}  # show the mean over people only
+_HUE = {"waveform", "gfp", "waveform_topomap"}  # take a table of averages with a column for the colour
 _SEVERAL_PANELS = {"cortex", "ortho", "glassbrain", "templates"}
 
 ARGS = {
+    "hue": "With a table of averages (``bp.read_evokeds``): the column, or two, whose values are curves of their own "
+    "colour. Any other column chooses rows by its name: ``condition='Target'``, ``group=['HC', 'AD']``.",
     "split": "The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A "
     "column of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).",
     "factors": "Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.",
     "within": "Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else "
-    "the factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough.",
+    "the factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for a table of averages name the column.",
 }
 
 
@@ -64,6 +65,7 @@ def design_args(figure: str) -> list[str]:
     return [
         a
         for a, there in (
+            ("hue", figure in _HUE),
             ("split", splits(figure)),
             ("factors", splits(figure)),
             ("within", figure in _MEANS | _CURVES),
@@ -142,7 +144,7 @@ def key_columns(names: Iterable[Any]) -> list[int]:
 def designed(plot: Callable[..., Any], domain: str, name: str | None = None) -> Callable[..., Any]:
     """``plot`` with ``split=``, ``factors=`` and ``within=``; ``name`` is the figure unless ``kind=`` says it."""
     from ._signature import entry
-    from ._study import Study, drawn_from
+    from ._people import drawn_from, holds_evokeds, one_name_each
 
     default = name or inspect.signature(plot).parameters["kind"].default
 
@@ -159,11 +161,15 @@ def designed(plot: Callable[..., Any], domain: str, name: str | None = None) -> 
                 raise TypeError(f"{kind} does not take split=, factors= or within=.")
             return plot(*args, **kwargs)
         if (domain, kind) == ("topo", "topomap") and kwargs.get("window") is not None:
+            if split is not None and holds_evokeds(args[0]):
+                kwargs["split"] = split
             return _window_maps(draw, args, kwargs)
         data, *rest = args
-        if isinstance(data, Study):
-            given = {"split": split, "factors": factors, "within": within, **kwargs}
+        if holds_evokeds(data):
+            given = {"split": split, "within": within, **kwargs}
             return drawn_from(data, figure, draw, rest, {k: v for k, v in given.items() if v is not None})
+        if figure in _HUE and kwargs.get("hue") is not None:
+            raise TypeError("hue= names a column of a table of averages; conditions given by name have their colours.")
         _check_data(data, f"bp.{domain}.{kind}")
         if domain in ("erp", "topo") and figure in _MAPS and not {"error", "method", "uncertainty"} & set(kwargs):
             data = averaged(data)
@@ -181,7 +187,7 @@ def designed(plot: Callable[..., Any], domain: str, name: str | None = None) -> 
         if figure in _ONE_COMBINED and _several(data, kwargs):
             raise ValueError(f"{kind} shows one condition; draw it once for each of {list(data)}.")
         if table and figure in _MEANS:
-            data = _subject_means(_one_name_each(data, kwargs, figure), kwargs, places)
+            data = _subject_means(one_name_each(data, kwargs, joined=figure == "paired"), kwargs, places)
         if within is not None:
             data = _within(data, within, factors, figure, kwargs, places, table)
         if not places:
@@ -338,43 +344,6 @@ def _columns(data: Any, kwargs: Mapping[str, Any], places: Sequence[Any]) -> tup
     known = x is not None and y in data.columns and all(c in data.columns for c in cells)
     who = subject_column(data, kwargs.get("subject")) if known else None
     return None if who in cells else who, y, cells
-
-
-def _one_name_each(data: Any, kwargs: dict[str, Any], figure: str) -> Any:
-    """The table with a name for every person: numbers that start again in each group are not the same people.
-
-    ``subject=["group", "id"]`` names people by several columns; a column called ``group`` is used without asking.
-    """
-    from ._render.modalities import subject_column
-
-    who, columns = kwargs.get("subject"), list(data.columns)
-    if isinstance(who, (list, tuple)):
-        if missing := [c for c in who if c not in columns]:
-            raise ValueError(f"Column {missing[0]!r} not found; available: {columns}.")
-        parts, note = list(who), None
-    else:
-        who = subject_column(data, who)
-        group = next((c for c in columns if str(c).lower() == "group" and c != who), None)
-        if group is None:
-            return data
-        x = kwargs.get("x") or kwargs.get("group")
-        if who is None:
-            if figure == "paired" and x == group:
-                raise ValueError("paired joins the values of one person; without subject= nobody is in two groups.")
-            return data
-        if not data[[who, group]].drop_duplicates()[who].duplicated().any():
-            return data
-        parts = [group, who]
-        note = f"The same {who} in several levels of {group} is taken as different people."
-        warnings.warn(
-            f"{note} If they are the same people, call the column something other than {group!r}.", stacklevel=4
-        )
-    out = data.copy()
-    out[PERSON] = list(zip(*(data[c].astype(str) for c in parts)))
-    kwargs["subject"] = PERSON
-    if note:
-        out.attrs[NOTE] = note
-    return out
 
 
 def _subject_means(data: Any, kwargs: Mapping[str, Any], places: Sequence[Any]) -> Any:

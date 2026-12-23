@@ -7,6 +7,7 @@ from pathlib import Path
 
 import mne
 import numpy as np
+import pandas as pd
 
 import brainplot as bp
 
@@ -30,10 +31,13 @@ people = {
     name: [_evoked(x) for x in _VOLTS[:, i]]
     for i, name in enumerate(["Face", "Car", "Scrambled face", "Scrambled car"])
 }
-# The same people by name, with the sex each reported: a factor between people
-names = [f"sub-{s:03d}" for s in range(1, 41) if s != 16]  # sub-016 kept two face trials only
-everybody = {p: {name: evs[i] for name, evs in people.items()} for i, p in enumerate(names)}
-people_table = _DATA / "erpcore_participants.tsv"
+# The same averages as a table, with the sex each person reported: a factor between people
+_sex = pd.read_csv(_DATA / "erpcore_participants.tsv", sep="\t").set_index("participant_id")["sex"]
+_names = [f"sub-{s:03d}" for s in range(1, 41) if s != 16]  # sub-016 kept two face trials only
+table = pd.DataFrame(
+    [(p, _sex[p], name, ev) for name, evs in people.items() for p, ev in zip(_names, evs)],
+    columns=["subject", "sex", "condition", "evoked"],
+)
 average = {name: mne.grand_average(evs) for name, evs in people.items()}
 faces, cars = average["Face"], average["Car"]
 two = {"Face": faces, "Car": cars}

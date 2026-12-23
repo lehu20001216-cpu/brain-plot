@@ -27,7 +27,7 @@ from .._inspect import (
     inspect_bids_eeg,
     is_bids_eeg_dir,
 )
-from .._study import one_person
+from .._people import one_person
 from .schema import (
     AnalysisBundle,
     ElectrodeMontage,

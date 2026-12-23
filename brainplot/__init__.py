@@ -63,7 +63,8 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset(
 
 _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "load": (".ingest", "load_analysis"),
-    "study": ("._study", "study"),
+    "read_evokeds": ("._people", "read_evokeds"),
+    "difference": ("._people", "difference"),
     "Display": ("._display", "Display"),
     "Style": ("._style", "Style"),
     "_load_export_utils": ("._display", "_load_export_utils"),
@@ -104,7 +105,8 @@ __all__ = [
     # Universal ingestion & derived compute
     "ingest",
     "load",
-    "study",
+    "read_evokeds",
+    "difference",
     "inspect",
     "compute",
     "plugins",

@@ -15,7 +15,8 @@ Polymorphic entrypoint & shared verbs
 
 .. autofunction:: brainplot.plot
 .. autofunction:: brainplot.load
-.. autofunction:: brainplot.study
+.. autofunction:: brainplot.read_evokeds
+.. autofunction:: brainplot.difference
 .. autofunction:: brainplot.inspect
 .. autofunction:: brainplot.mosaic.mosaic
 

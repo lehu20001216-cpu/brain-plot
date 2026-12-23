@@ -536,7 +536,8 @@ def pupil(
         Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
     within :
         Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough.
+        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
+        a table of averages name the column.
 
     Parts
     -----
@@ -769,7 +770,8 @@ def dwell(
         Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
     within :
         Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough.
+        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
+        a table of averages name the column.
 
     Parts
     -----
@@ -888,7 +890,8 @@ def regions(
         Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
     within :
         Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough.
+        factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
+        a table of averages name the column.
 
     Parts
     -----

@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-- **New:** `bp.study(folder, "participants.tsv")` reads everybody's averages and who is in which group, prints what it
-  found, and goes into the ERP and scalp-map figures and `bp.compose`: `split="group"`, `study.difference(a, b)`,
-  `study.only(...)`. Captions give n per group and who was left out; who has other channels or samples is named.
+- **New:** `bp.read_evokeds(folder, groups=...)` reads everybody's averages into one table; groups are given in the code,
+  in the path (`"data/{group}/{subject}-ave.fif"`) or by a file. ERP and scalp-map figures and `bp.compose` take the table
+  with the names of its columns: `hue="condition"`, `split="group"`, `condition="Target"`. `bp.difference(t,
+  condition=(a, b))` gives the differences within people. Captions give n; who has other channels or samples is named.
 - **Changed:** `bp.load` refuses a folder of several people; it read the first one without a word. `subject="sub-1"` no
   longer finds `sub-10`.
 - **Fixed:** tables whose subject numbers start again in each `group` took different people for one: error bars, n and
