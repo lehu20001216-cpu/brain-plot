@@ -287,6 +287,8 @@ class _Figure:
             keys=keys,
             beside_bar={k: outer for k in ends if outer and k not in bars},
         )
+        if about := list(dict.fromkeys(p.about for p in self.panels.values() if p.about)):
+            out.caption(" ".join(about))
         placed = out.fig._brainplot_compose_slots
         first = [placed[row[0]][0] for row in self.grid if row[0] in self.axes]
         left = min((ax.get_position().x0 for ax in first), default=0)

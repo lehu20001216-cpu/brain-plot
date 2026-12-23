@@ -16,6 +16,7 @@ from __future__ import annotations
 import fnmatch
 import os
 from pathlib import Path
+import re
 from typing import Any
 
 import numpy as np
@@ -52,6 +53,7 @@ from ._readers.validation import (
     validate_sfreq,
     validate_time_axis,
 )
+from ._study import one_person
 
 __all__ = [
     "AnalysisBundle",
@@ -150,8 +152,8 @@ def _filter_mne_dir_candidates(
         filtered = by_grp
 
     if subject is not None and str(subject).strip():
-        s_norm = str(subject).strip().lower()
-        by_sub = [f for f in filtered if s_norm in f.name.lower()]
+        whole = re.compile(rf"(?<![a-z0-9]){re.escape(str(subject).strip())}(?![a-z0-9])", re.IGNORECASE)
+        by_sub = [f for f in filtered if whole.search(f.name)]
         if not by_sub:
             avail = [f.name for f in filtered[:8]]
             raise IngestionValidationError(
@@ -221,6 +223,7 @@ def read_mne(
         matched, groups, selected_group = _filter_mne_dir_candidates(
             p, candidates, group=group, subject=subject, pattern=pattern
         )
+        one_person(matched, p)
         dir_meta = {
             "directory_root": str(p),
             "matched_files": [str(f) for f in matched],

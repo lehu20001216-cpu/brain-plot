@@ -33,6 +33,7 @@ python examples/build_real_eeg_fixture.py
 `erpcore.npz` holds the averages of 40 participants (28 channels, 256 Hz) for four ERP CORE components
 (N170, P3, N400, ERN), plus decoding, power and cluster permutation tests computed from the N170 recordings.
 N170 has 39: participant 16 kept only two face trials.
+`erpcore_participants.tsv` is the `participants.tsv` of the project's BIDS files (https://osf.io/9f5w7/), unchanged.
 
 Averages are participant × condition × channel × time, in units of 0.01 µV; `<component>_t` is time in seconds, `names`
 the channels. Conditions: N170 faces, cars, scrambled faces, scrambled cars; P3 rare, frequent; N400 unrelated, related;

@@ -30,6 +30,10 @@ people = {
     name: [_evoked(x) for x in _VOLTS[:, i]]
     for i, name in enumerate(["Face", "Car", "Scrambled face", "Scrambled car"])
 }
+# The same people by name, with the sex each reported: a factor between people
+names = [f"sub-{s:03d}" for s in range(1, 41) if s != 16]  # sub-016 kept two face trials only
+everybody = {p: {name: evs[i] for name, evs in people.items()} for i, p in enumerate(names)}
+people_table = _DATA / "erpcore_participants.tsv"
 average = {name: mne.grand_average(evs) for name, evs in people.items()}
 faces, cars = average["Face"], average["Car"]
 two = {"Face": faces, "Car": cars}

@@ -26,6 +26,22 @@ derived compute (:mod:`brainplot.compute`), and plot directly with
    # res = bp.compute.backfit_microstates(bundle.waveforms, templates.data, sfreq=bundle.sfreq)
    bp.plot(bundle).save("figure.png", dpi=600)
 
+Groups of people
+----------------
+
+:func:`brainplot.study` reads everybody's averages and the table that says who is in which group, prints what it
+found, and goes into the figures as it is:
+
+.. code-block:: python
+
+   study = bp.study("evoked/", "participants.tsv")   # sub-01-ave.fif, ... and a column called group
+   bp.erp.waveform(study, picks="Pz", split="group", band="ci95")
+   bp.topo.topomap(study.only(conditions="Target"), window=(0.3, 0.4), difference=True)   # each group minus the first
+   bp.erp.waveform(study.difference("Target", "Standard"), picks="Pz")                    # the interaction
+
+People who lack a condition are left out of comparisons within people, and the caption says who. One folder per group
+works without a table. Only averages: for power or microstates give ``{"HC/Target": rows}`` with ``split=0``.
+
 Unified ``brainplot`` CLI
 -------------------------
 

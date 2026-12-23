@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **New:** `bp.study(folder, "participants.tsv")` reads everybody's averages and who is in which group, prints what it
+  found, and goes into the ERP and scalp-map figures and `bp.compose`: `split="group"`, `study.difference(a, b)`,
+  `study.only(...)`. Captions give n per group and who was left out; who has other channels or samples is named.
+- **Changed:** `bp.load` refuses a folder of several people; it read the first one without a word. `subject="sub-1"` no
+  longer finds `sub-10`.
+- **Fixed:** tables whose subject numbers start again in each `group` took different people for one: error bars, n and
+  the lines of `paired` were wrong. `subject=["group", "id"]` names people by several columns.
+- Scalp maps take a list of `Evoked` per condition and show the mean. `difference=True` with more than two conditions
+  shows each minus the first.
 - **New:** `bp.compose([panel, panel], [panel])` puts single figures together, one list per row. Every figure has a
   `.panel(...)` with the arguments it takes alone. Sizes, alignment, the shared scale of the scalp maps, voltage axes, keys,
   bars, axis names and shaded windows follow from the panels. `compose_mosaic` and `bp.mosaic` work as before.

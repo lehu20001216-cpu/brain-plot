@@ -11,7 +11,8 @@ from typing import Any, ClassVar
 import numpy as np
 
 from ._design import factors_of, shown
-from ._inputs import check_channels
+from ._inputs import averaged, check_channels
+from ._study import Study
 from ._style import resolve_style
 
 HEIGHT_MM = 34.0  # of every data box
@@ -32,6 +33,7 @@ class Panel:
     title: str | None = None
     size: tuple[float, float] | None = None
     continues: bool = False  # goes on from the panel above it, so it has no letter
+    about: str = ""  # who is in it, for the caption
 
     width_mm: ClassVar[float] = 50.0
     shares: ClassVar[str | None] = None  # "ylim" with panels of the same conditions, "vlim" with those of the same unit
@@ -116,9 +118,12 @@ class Maps(Panel):
             check_channels(np.stack(row, axis=1)[good], [info["ch_names"][i] for i in good], f"Scalp map {name!r}")
         rows, names = list(data.values()), list(data)
         if self.extra.get("difference"):
-            if len(rows) != 2:
-                raise ValueError(f"difference=True needs two conditions; got {len(rows)}.")
-            rows, names = [*rows, [a - b for a, b in zip(*rows)]], [*names, f"{names[0]} − {names[1]}"]
+            if len(rows) < 2 or factors_of(names):
+                raise ValueError(f"difference=True needs conditions of one factor, two or more; got {names}.")
+            # two: first minus second; more: each minus the first, which is the reference
+            pairs = [(0, 1)] if len(rows) == 2 else [(i, 0) for i in range(1, len(rows))]
+            rows += [[a - b for a, b in zip(rows[i], rows[j])] for i, j in pairs]
+            names += [f"{names[i]} − {names[j]}" for i, j in pairs]
         return [m for row in rows for m in row], info, shown(names)
 
     @property
@@ -246,7 +251,11 @@ def panel_maker(figure: str, draw: Callable[..., Any]) -> Callable[..., Panel]:
         if wrong := wrong_arguments(draw, args):
             raise TypeError(f"{name}.panel{wrong}")
         own = {}
+        if args and isinstance(args[0], Study):
+            data, options, own["about"] = args[0].for_figure(name, options)
+            args = (data, *args[1:])
         if kind is Maps:
+            args = tuple(averaged(a) for a in args[:1]) + args[1:]
             own["extra"] = {k: options.pop(k) for k in ("window", "difference") if k in options}
         return kind(name, draw, args, options, title, size, **own)
 

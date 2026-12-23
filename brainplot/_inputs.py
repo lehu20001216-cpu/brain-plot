@@ -58,6 +58,31 @@ def require_voltage(info):
             raise ValueError(f"{ch['ch_name']}: FIFF unit {int(ch['unit'])}; expected volts (V)")
 
 
+def mean_evoked(evokeds, name):
+    """The mean ``Evoked`` of several people, every one counted once."""
+    first = evokeds[0]
+    for i, ev in enumerate(evokeds):
+        for what, same in (
+            ("channels", ev.ch_names == first.ch_names),
+            ("samples", ev.times.shape == first.times.shape and np.allclose(ev.times, first.times, rtol=0, atol=1e-9)),
+            ("bad channels", set(ev.info["bads"]) == set(first.info["bads"])),
+        ):
+            if not same:
+                raise ValueError(f"{name}: average {i} has other {what} than average 0, so they have no mean.")
+        check_channels(ev.data, ev.ch_names, f"{name}, average {i}")
+    out = first.copy()
+    out.data, out.nave, out.comment = np.mean([ev.data for ev in evokeds], axis=0), len(evokeds), str(name)
+    return out
+
+
+def averaged(data, name=""):
+    """Lists of ``Evoked``, one per person, as their mean; anything else as it is."""
+    if type(data) is dict:
+        return {k: averaged(v, k) for k, v in data.items()}
+    several = isinstance(data, list) and data and all(hasattr(v, "nave") and hasattr(v, "ch_names") for v in data)
+    return mean_evoked(data, name or "data") if several else data
+
+
 def check_channels(values, names, what):
     """Refuse NaN and infinite values, naming the channels that hold them; ``values`` has channels first."""
     broken = np.flatnonzero(~np.isfinite(values).reshape(len(values), -1).all(axis=1))

@@ -385,6 +385,15 @@ def subject_column(df: Any, subject: str | None = None) -> str | None:
     return next((c for c in ("sub", "subject", "participant", "id") if c in df.columns), None)
 
 
+def _check_paired(per_person: Any, x: Any) -> None:
+    """Refuse lines between levels in which nobody is twice; ``per_person`` has a row per person."""
+    if per_person.shape[1] > 1 and not (per_person.notna().sum(axis=1) > 1).any():
+        raise ValueError(
+            f"paired joins the values of one person, but nobody is in two levels of {x!r}: "
+            "they are different people. Use points instead."
+        )
+
+
 def _name_categories(ax: Axes, names: Sequence[str]) -> None:
     """Names under the categories: a line per factor, or two lines where a neighbour would be touched."""
     names = ["\n".join(p) for p in factors_of(names) or [(str(n),) for n in names]]
@@ -546,6 +555,7 @@ def plot_behavior(
         sub_col = subject_column(data, subject) if is_df else None
         if sub_col is not None and x is not None and y is not None:
             piv = data.pivot_table(index=sub_col, columns=x, values=y, aggfunc="mean")
+            _check_paired(piv, x)
             for _, row_s in piv.iterrows():
                 xs_s, ys_s = [], []
                 for g_i, g_val in enumerate(groups):

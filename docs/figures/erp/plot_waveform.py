@@ -3,7 +3,7 @@ waveform
 ========
 """
 
-from demo import cars, crossed, faces, people, roi, speeds, two
+from demo import cars, crossed, everybody, faces, people, people_table, roi, speeds, two
 
 import brainplot as bp
 
@@ -44,3 +44,18 @@ bp.erp.waveform(crossed, picks=roi, split=1)
 # ------------
 
 bp.erp.waveform({"Upright photographs of faces": faces, "Upright photographs of cars": cars}, picks=roi)
+
+# %%
+# Groups of people
+# ------------------
+#
+# The table says who is in which group; the error bands are those within people, as each panel compares conditions.
+
+study = bp.study(everybody, people_table, by="sex", conditions=["Face", "Car"])
+bp.erp.waveform(study, picks=roi, split="sex", band="ci95")
+
+# %%
+# The difference of two conditions, compared between groups
+# -----------------------------------------------------------
+
+bp.erp.waveform(study.difference("Face", "Car"), picks=roi, band="ci95")
