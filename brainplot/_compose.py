@@ -230,7 +230,7 @@ def templates_panel_spec(
     gap_mm = 3.5 if gap_mm is None else gap_mm
     d = float(LAYOUT_TOKENS.ms_template_mm if diameter_mm is None else diameter_mm)
     return PanelSpec(
-        draw=_in_panel(draw_fn, "axes"),
+        draw=_in_panel(draw_fn, "ax"),
         natural_size_mm=(n_templates * d + max(0, n_templates - 1) * gap_mm, d),
         label_panel=label_panel,
         panel_label=panel_label,

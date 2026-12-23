@@ -41,7 +41,7 @@ _ONE_COMBINED = {
 _CURVES = {"waveform", "difference", "gfp", "timecourse", "quantiles", "pupil", "tanova", "decoding", "psd"}
 _MEANS = {"points", "interaction", "bar", "paired"}
 _MAPS = {"topomap", "butterfly", "waveform_topomap", "butterfly_topomap"}  # show the mean over people only
-_HUE = {"waveform", "gfp", "waveform_topomap"}  # take a table of averages with a column for the colour
+_HUE = {"waveform", "difference", "gfp", "waveform_topomap"}  # take a table of averages with a column for the colour
 _SEVERAL_PANELS = {"cortex", "ortho", "glassbrain", "templates"}
 
 ARGS = {
@@ -141,10 +141,38 @@ def key_columns(names: Iterable[Any]) -> list[int]:
 # ---------------------------------------------------------------- the call
 
 
+def _call_with_caller(
+    fn: Callable[..., Any], figure_key: str, short: str, args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> Any:
+    """Invoke *fn* with ``current_caller`` bound, rewriting internal renderer TypeErrors to name *short*."""
+    from ._aliases import current_caller, rewrite_type_error
+    from ._parts import flat_names
+    from ._signature import entry, takes
+
+    outer = current_caller.get()
+    eff_key = outer or figure_key
+    eff_short = eff_key.split(".")[-1]
+    token = current_caller.set(eff_key) if outer is None else None
+    try:
+        return fn(*args, **kwargs)
+    except TypeError as exc:
+        domain, _, kind = eff_key.partition(".")
+        fig_entry = entry(domain, kind) if kind else None
+        allowed = [*takes(fig_entry), *flat_names(fig_entry)] if fig_entry else []
+        rewritten = rewrite_type_error(exc, eff_short, figure_key=eff_key, kwargs=kwargs, allowed=allowed)
+        if rewritten is not None:
+            raise rewritten from exc
+        raise
+    finally:
+        if token is not None:
+            current_caller.reset(token)
+
+
 def designed(plot: Callable[..., Any], domain: str, name: str | None = None) -> Callable[..., Any]:
     """``plot`` with ``split=``, ``factors=`` and ``within=``; ``name`` is the figure unless ``kind=`` says it."""
-    from ._signature import entry
+    from ._aliases import canonical_figure, resolve_aliases
     from ._people import drawn_from, holds_evokeds, one_name_each
+    from ._signature import entry
 
     default = name or inspect.signature(plot).parameters["kind"].default
 
@@ -152,15 +180,18 @@ def designed(plot: Callable[..., Any], domain: str, name: str | None = None) -> 
     def draw(*args: Any, split: Any = None, factors: Any = None, within: Any = None, **kwargs: Any) -> Any:
         if not args and "data" in kwargs:
             args = (kwargs.pop("data"),)
-        if not args:
-            return plot(**kwargs)
         kind = name or kwargs.get("kind", default)
+        fig_key = canonical_figure(domain, kind) if isinstance(kind, str) else f"{domain}.{default}"
+        short = fig_key.split(".")[-1]
+        if not args:
+            return _call_with_caller(plot, fig_key, short, (), kwargs)
+        resolve_aliases(fig_key, kwargs, caller=short)
         figure = entry(domain, kind) if isinstance(kind, str) else None
         if figure is None:
             if (split, factors, within) != (None, None, None):
-                raise TypeError(f"{kind} does not take split=, factors= or within=.")
-            return plot(*args, **kwargs)
-        if (domain, kind) == ("topo", "topomap") and kwargs.get("window") is not None:
+                raise TypeError(f"{short} does not take split=, factors= or within=.")
+            return _call_with_caller(plot, fig_key, short, args, kwargs)
+        if fig_key == "topo.topomap" and kwargs.get("windows") is not None:
             if split is not None and holds_evokeds(args[0]):
                 kwargs["split"] = split
             return _window_maps(draw, args, kwargs)
@@ -170,7 +201,7 @@ def designed(plot: Callable[..., Any], domain: str, name: str | None = None) -> 
             return drawn_from(data, figure, draw, rest, {k: v for k, v in given.items() if v is not None})
         if figure in _HUE and kwargs.get("hue") is not None:
             raise TypeError("hue= names a column of a table of averages; conditions given by name have their colours.")
-        _check_data(data, f"bp.{domain}.{kind}")
+        _check_data(data, f"bp.{fig_key}")
         if domain in ("erp", "topo") and figure in _MAPS and not {"error", "method", "uncertainty"} & set(kwargs):
             data = averaged(data)
         table = hasattr(data, "columns") and hasattr(data, "groupby")
@@ -179,22 +210,25 @@ def designed(plot: Callable[..., Any], domain: str, name: str | None = None) -> 
         if factors is not None and split is None and within is None:
             raise ValueError("factors= names the factors for split= or within=; alone it changes nothing.")
         places = _positions(data, split, factors, table)
+        user_split = split is not None
         if not places and figure in _ONE and _several(data, kwargs):
             n = _n_factors(data)
             if n > 2:
-                raise ValueError(f"{kind} draws one panel per condition; {n} factors do not fit one page.")
+                raise ValueError(f"{short} draws one panel per condition; {n} factors do not fit one page.")
             places = tuple(range(n))
         if figure in _ONE_COMBINED and _several(data, kwargs):
-            raise ValueError(f"{kind} shows one condition; draw it once for each of {list(data)}.")
+            raise ValueError(f"{short} shows one condition; draw it once for each of {list(data)}.")
         if table and figure in _MEANS:
             data = _subject_means(one_name_each(data, kwargs, joined=figure == "paired"), kwargs, places)
         if within is not None:
             data = _within(data, within, factors, figure, kwargs, places, table)
         if not places:
-            return plot(data, *rest, **kwargs)
-        if kind == "waveform_topomap":
-            return plot(_grouped(data, places), *rest, **kwargs)
-        return _split(plot, domain, kind, data, rest, places, table, kwargs, fixed=name is not None)
+            return _call_with_caller(plot, fig_key, short, (data, *rest), kwargs)
+        if short == "waveform_topomap":
+            return _call_with_caller(plot, fig_key, short, (_grouped(data, places), *rest), kwargs)
+        return _split(
+            plot, domain, short, data, rest, places, table, kwargs, fixed=name is not None, user_split=user_split
+        )
 
     return draw
 
@@ -219,7 +253,7 @@ def _window_maps(draw: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[s
     from ._pipeline import apply_post_plot_options, collect_post_plot_options
 
     if kwargs.get("ax") is not None or kwargs.get("subfig") is not None:
-        raise ValueError("window= draws a whole figure; with ax= give time= and average= for one map.")
+        raise ValueError("windows= draws a whole figure; with ax= give a single times= and average= for one map.")
     style, title = kwargs.pop("style", None), kwargs.pop("title", None)
     kwargs = {k: v for k, v in kwargs.items() if v is not None and k != "kind"}
     options = collect_post_plot_options(kwargs)
@@ -300,9 +334,12 @@ def _within(data, within, factors, figure, kwargs, places, table):
         return _table_within(data, kwargs, places)
     if figure not in _CURVES or not isinstance(data, Mapping):
         raise ValueError(f"within= needs several conditions of a figure with error bands; {figure} has none here.")
-    band = kwargs.setdefault("band", "ci95")  # asking for within-subject error is asking for its band
-    if not isinstance(band, str):
-        raise ValueError("within= changes the error band; ask for one with band='ci95'.")
+    from ._masks import ci_caption_text, parse_ci_spec
+
+    ci = kwargs.setdefault("ci", 0.95)  # asking for within-subject error is asking for its band
+    ci_kind, _ = parse_ci_spec(ci)
+    if ci_kind not in ("ci", "se"):
+        raise ValueError("within= changes the error band; ask for one with ci=0.95 or ci='se'.")
     n = _n_factors(data)
     if within is True:
         inside = set(range(n))
@@ -330,8 +367,7 @@ def _within(data, within, factors, figure, kwargs, places, table):
                     e.data = d
         else:
             out.update(zip(names, without_subjects([data[k] for k in names])))
-    kind = "95% confidence interval" if band == "ci95" else "standard error"
-    kwargs.setdefault("band_label", f"{kind} of the mean within subjects (Cousineau–Morey), pointwise")
+    kwargs.setdefault("band_label", ci_caption_text(ci, within=True))
     return out
 
 
@@ -441,7 +477,18 @@ def _columns_and_width(n: int, natural: float) -> tuple[int, float]:
     return cols, min(natural, room[cols])
 
 
-def _split(plot, domain, kind, data, rest, places, table, kwargs, *, fixed):
+def _multi_panel_error(kind: str, user_split: bool) -> ValueError:
+    if not user_split and kind == "topomap":
+        return ValueError(
+            "bp.topo.topomap() with multiple conditions and multiple times cannot be drawn in one call. "
+            "Use windows=[(t0, t1), ...] for a condition-by-window table (e.g. "
+            "bp.topo.topomap(data, windows=[(0.08, 0.12), (0.15, 0.19)])), "
+            "pass a single scalar times=0.17, or plot one condition at a time with times=[...]."
+        )
+    return ValueError(f"split= is for figures that fit one panel; {kind} drew several with these options.")
+
+
+def _split(plot, domain, kind, data, rest, places, table, kwargs, *, fixed, user_split=True):
     """One panel per level, drawn by the figure itself, on one scale, with one key and equal colour bars."""
     from ._compose import panel_spec, topo_grid_panel_spec
     from ._guides import extract_legend_guide, mappable_guides, name_width_mm
@@ -493,9 +540,7 @@ def _split(plot, domain, kind, data, rest, places, table, kwargs, *, fixed):
                 ax = d.ax
                 bars = [a for a in d.fig.axes if getattr(a, "_colorbar", None) is not None]
                 if len(d.fig.axes) > 1 + len(bars):
-                    raise ValueError(
-                        f"split= is for figures that fit one panel; {kind} drew several with these options."
-                    )
+                    raise _multi_panel_error(kind, user_split)
                 heat = bars[0]._colorbar.mappable if bars else _heat_map(ax)
                 if heat is not None:
                     clims.append(heat.get_clim())

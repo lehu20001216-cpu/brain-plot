@@ -44,8 +44,10 @@ def raster(
     data: Any,
     *,
     times: Any = ...,
-    channels: Any = ...,
-    sig_mask: Any = ...,
+    ch_names: Any = ...,
+    info: Any = ...,
+    mask: Any = ...,
+    alpha: Any = ...,
     vlim: Any = ...,
     display: Any = ...,
     cmap: Any = ...,
@@ -55,8 +57,7 @@ def raster(
     cax: Any = ...,
     style: Any = ...,
     stat_method: Any = ...,
-    alpha: Any = ...,
-    highlight_window: Any = ...,
+    windows: Any = ...,
     quantity: Any = ...,
     split: Any = ...,
     factors: Any = ...,
@@ -100,23 +101,30 @@ def raster(
 
     Parameters
     ----------
-    values : array-like, shape (n_channels, n_times)
-        Prepared statistic/effect matrix. It is not subjected to a test,
-        thresholding procedure or multiple-comparisons correction.
+    values : array-like, shape (n_channels, n_times) or (n_times, n_channels)
+        Prepared statistic/effect matrix. When ``info=`` is supplied and ``values`` has
+        MNE's ``(n_times, n_channels)`` orientation with ``n_times != n_channels``, it is
+        transposed automatically. When both dimensions are equal, ``(n_channels, n_times)``
+        is assumed.
     times : array-like of float, shape (n_times,)
         Strictly increasing, equally spaced sample centers (at least two).
         Times are in seconds, not milliseconds.
-    channels : sequence of str
-        Unique channel labels in the supplied matrix's row order.
-    sig_mask : array-like of bool | None
-        Shape identical to values. True cells indicate significance in
-        an externally computed result. The contour outlines the true cells.
+    ch_names : sequence of str | None
+        Unique channel labels in the supplied matrix's row order. Optional when ``info=`` is given.
+    info : mne.Info | None
+        Sensor metadata supplying ``ch_names`` and enabling automatic transposition of
+        MNE ``(n_times, n_channels)`` arrays.
+    mask : array-like of bool or MNE cluster result | None
+        Boolean mask matching ``values``, or MNE cluster test output ``(clusters, p_values)`` /
+        ``(t_obs, clusters, p_values, h0)`` (filtered at ``p < alpha``).
+    alpha : float, default 0.05
+        Significance threshold used when ``mask`` is an MNE cluster test result.
     vlim : (float, float) | None
         Optional explicit lower and upper color limits. The default limits
         follow the displayed values, rounded up to 0.1 and symmetric except for F.
     display : {'full', 'masked'}
         Show all cells with an optional outline, or color only the true cells
-        of a supplied significance mask. ``'masked'`` requires ``sig_mask``.
+        of a supplied significance mask. ``'masked'`` requires ``mask``.
     cmap : str, matplotlib.colors.Colormap, or None, optional
         Override the spec colormap for the supplied statistic.
     statistic : {"t", "F"}, optional
@@ -266,9 +274,11 @@ def timecourse(
     data: Any,
     *,
     times: Any = ...,
-    band: Any = ...,
+    ci: Any = ...,
     baseline: Any = ...,
-    sig_mask: Any = ...,
+    mask: Any = ...,
+    alpha: Any = ...,
+    windows: Any = ...,
     colors: Any = ...,
     ylabel: Any = ...,
     time_unit: Any = ...,
@@ -284,6 +294,7 @@ def timecourse(
     line_width: float | list[float] | None = ...,
     line_style: str | list[str] | None = ...,
     line_alpha: float | list[float] | None = ...,
+    band: bool | None = ...,
     band_color: Any = ...,
     band_alpha: float | list[float] | None = ...,
     event_line: bool | None = ...,
@@ -328,11 +339,12 @@ def timecourse(
     r"""
     Draw one or more quantities over time (difference wave, band power, GFP, map dissimilarity ...).
 
-    ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``band`` = ``"ci95"`` or ``"sem"`` across
-    subjects) or to an ``(n_times,)`` curve without band. ``sig_mask`` is one mask, or ``{name: mask}``; each series
-    gets its own bar under the curves. ``time_unit=None`` draws ``times`` as given, for other ordered settings such as
-    percentiles or blocks; name that axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel.
-    ``band_label`` says in the caption what the band is, when it is not the plain one across subjects.
+    ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``ci`` = ``True``/``0.95``/``"se"`` across
+    subjects) or to an ``(n_times,)`` curve without band. ``mask`` is a 1-D boolean mask, ``(start, stop)`` intervals,
+    an MNE cluster result ``(clusters, p_values)``, or ``{name: mask}``; each series gets its own bar under the curves.
+    ``time_unit=None`` draws ``times`` as given, for other ordered settings such as percentiles or blocks; name that
+    axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel. ``band_label`` says in the
+    caption what the band is, when it is not the plain one across subjects.
 
     Factorial designs
     -----------------
@@ -381,7 +393,8 @@ def heatmap(
     *,
     row_labels: Any = ...,
     col_labels: Any = ...,
-    sig_mask: Any = ...,
+    mask: Any = ...,
+    alpha: Any = ...,
     annotate: Any = ...,
     fmt: Any = ...,
     vlim: Any = ...,
@@ -430,7 +443,7 @@ def heatmap(
     parts: Any = ...,
 ) -> Display:
     r"""
-    Draw a rectangular table of effects as coloured cells. Cells in ``sig_mask`` get a dark frame.
+    Draw a rectangular table of effects as coloured cells. Cells in ``mask`` get a dark frame.
 
     Factorial designs
     -----------------
@@ -703,7 +716,7 @@ def sweep(
     data: Any,
     *,
     x: Any = ...,
-    band: Any = ...,
+    ci: Any = ...,
     threshold: Any = ...,
     mark: Any = ...,
     xlabel: Any = ...,
@@ -717,6 +730,7 @@ def sweep(
     line_width: float | list[float] | None = ...,
     line_style: str | list[str] | None = ...,
     line_alpha: float | list[float] | None = ...,
+    band: bool | None = ...,
     band_color: Any = ...,
     band_alpha: float | list[float] | None = ...,
     mark_color: Any = ...,
@@ -757,8 +771,9 @@ def sweep(
     r"""
     Draw score curves over an ordered setting such as K.
 
-    ``data`` maps a series name to a 1-D curve or an ``(n_repeats, n_x)`` array (mean drawn). ``band="sd"`` or
-    ``"iqr"`` shades the spread over repeats, or pass ``{name: (lower, upper)}``. ``mark`` rings the chosen x.
+    ``data`` maps a series name to a 1-D curve or an ``(n_repeats, n_x)`` array (mean drawn). ``ci="sd"``,
+    ``"iqr"``, ``"se"``, ``True`` / float in ``(0, 1)`` shades the spread over repeats, or pass ``{name: (lower, upper)}``.
+    ``mark`` rings the chosen x.
 
     Factorial designs
     -----------------
@@ -1141,10 +1156,11 @@ def raster_topomap(
     stat_data: Any,
     *,
     times: Any = ...,
-    channels: Any = ...,
     info: Any = ...,
-    window: Any = ...,
-    sig_mask: Any = ...,
+    ch_names: Any = ...,
+    windows: Any = ...,
+    mask: Any = ...,
+    alpha: Any = ...,
     vlim: Any = ...,
     cmap: Any = ...,
     style: Any = ...,
@@ -1209,6 +1225,10 @@ def raster_topomap(
 ) -> Display:
     r"""
     Cluster-permutation raster (left) + mean statistic topomap (right) via mosaic.
+
+    When ``info=`` is supplied, ``ch_names`` is optional and MNE ``(n_times, n_channels)`` arrays
+    are transposed automatically whenever ``n_times != n_channels``. When both dimensions are equal,
+    ``(n_channels, n_times)`` orientation is assumed.
 
     Parts
     -----

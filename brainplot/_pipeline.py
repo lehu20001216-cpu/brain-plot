@@ -45,7 +45,7 @@ STYLE_OVERRIDE_KEYS: frozenset[str] = frozenset(
         "tone",
         "visual_tone",
         "panel_label_case",
-        "polarity",
+        "invert_y",
         "cmap",
         "accessible",
         "topomap_sensors",
@@ -121,7 +121,13 @@ def scoped_style(style_overrides: dict[str, Any] | None = None):
 
     overrides = {k: v for k, v in (style_overrides or {}).items() if v is not None}
     call = {k: overrides.pop(k, None) for k in ("parts", "size_mm", "figure")}
-    with call_scope(call.pop("parts"), overrides, **call):
+    style_args = tuple(overrides)
+    if "invert_y" in overrides:
+        inv = overrides.pop("invert_y")
+        if not isinstance(inv, bool):
+            raise ValueError(f"invert_y must be a boolean (True or False); got {inv!r}.")
+        overrides["polarity"] = "negative_up" if inv else "positive_up"
+    with call_scope(call.pop("parts"), style_args, **call):
         if overrides:
             with theme(**overrides) as active:
                 rc = _build_context_rc(active, include_house_base=(active.mode != "fidelity"))
@@ -161,6 +167,43 @@ def collect_post_plot_options(kwargs: dict[str, Any]) -> dict[str, Any]:
     return opts
 
 
+def _parse_axis_limits(value: Any, name: str) -> tuple[float, float]:
+    """Validate an ``xlim`` / ``ylim`` pair, refusing MNE-style dicts with a clear hint."""
+    from collections.abc import Mapping
+
+    if isinstance(value, Mapping):
+        sample = next(iter(value.values()), None)
+        hint = (
+            f" Use {name}=({sample[0]!r}, {sample[1]!r})."
+            if isinstance(sample, (list, tuple)) and len(sample) == 2
+            else ""
+        )
+        raise ValueError(f"{name} must be a (min, max) pair of numbers, not a dict (got {value!r}).{hint}")
+    try:
+        lo_raw, hi_raw = value
+        lo, hi = float(lo_raw), float(hi_raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a (min, max) pair of finite numbers; got {value!r}.") from exc
+    if not (lo == lo and hi == hi and abs(lo) < float("inf") and abs(hi) < float("inf")):
+        raise ValueError(f"{name} must be a (min, max) pair of finite numbers; got {value!r}.")
+    return lo, hi
+
+
+def _check_xlim_seconds(target_ax: Any, lo: float, hi: float) -> None:
+    """Reject ``xlim`` values that are clearly in milliseconds (>20x the data time span in seconds)."""
+    unit = target_ax.get_xlabel()
+    if unit not in ("Time (ms)", "Time (s)", "Test time (ms)", "Test time (s)"):
+        return
+    cur_lo, cur_hi = sorted(target_ax.get_xlim())
+    data_span = abs(cur_hi - cur_lo)
+    req_span = abs(hi - lo)
+    if data_span > 0 and req_span > 20.0 * data_span:
+        raise ValueError(
+            f"xlim=({lo:g}, {hi:g}) spans {req_span:g} s, more than 20x the data time span ({data_span:g} s). "
+            f"xlim is in seconds (even when ticks are shown in ms); use xlim=({lo / 1000:g}, {hi / 1000:g})."
+        )
+
+
 def apply_post_plot_options(
     disp: Display,
     opts: dict[str, Any] | None,
@@ -180,7 +223,8 @@ def apply_post_plot_options(
 
     opts, target_ax = opts or {}, disp.ax
     if "xlim" in opts:
-        lo, hi = opts["xlim"]
+        lo, hi = _parse_axis_limits(opts["xlim"], "xlim")
+        _check_xlim_seconds(target_ax, lo, hi)
         target_ax.set_xlim(lo, hi)
         unit = target_ax.get_xlabel()
         if unit in ("Time (ms)", "Time (s)") and lo < hi:  # the ticks were chosen for the samples, not for these limits
@@ -192,7 +236,7 @@ def apply_post_plot_options(
             target_ax.set_xticks(at, names)
             set_tick_fonts(target_ax)
     if "ylim" in opts:
-        lo, hi = opts["ylim"]
+        lo, hi = _parse_axis_limits(opts["ylim"], "ylim")
         if target_ax.yaxis_inverted() and lo < hi:  # limits do not turn an axis that points down
             lo, hi = hi, lo
         target_ax.set_ylim(lo, hi)

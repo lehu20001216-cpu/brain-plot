@@ -26,7 +26,7 @@ bp.microstate.tanova(
 bp.microstate.tanova(
     {"Face − Car": dissimilarity(faces, cars)[late]},
     times=times[late],
-    sig_mask=(times[late] > 0.1) & (times[late] < 0.2),
+    mask=(times[late] > 0.1) & (times[late] < 0.2),
 )
 
 # %%

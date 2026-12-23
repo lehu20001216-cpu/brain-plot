@@ -459,9 +459,11 @@ def pupil(
     data: Any,
     *,
     times: Any = ...,
-    band: Any = ...,
+    ci: Any = ...,
     baseline: Any = ...,
-    sig_mask: Any = ...,
+    mask: Any = ...,
+    alpha: Any = ...,
+    windows: Any = ...,
     colors: Any = ...,
     ylabel: Any = ...,
     time_unit: Any = ...,
@@ -477,6 +479,7 @@ def pupil(
     line_width: float | list[float] | None = ...,
     line_style: str | list[str] | None = ...,
     line_alpha: float | list[float] | None = ...,
+    band: bool | None = ...,
     band_color: Any = ...,
     band_alpha: float | list[float] | None = ...,
     event_line: bool | None = ...,
@@ -521,11 +524,12 @@ def pupil(
     r"""
     Draw one or more quantities over time (difference wave, band power, GFP, map dissimilarity ...).
 
-    ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``band`` = ``"ci95"`` or ``"sem"`` across
-    subjects) or to an ``(n_times,)`` curve without band. ``sig_mask`` is one mask, or ``{name: mask}``; each series
-    gets its own bar under the curves. ``time_unit=None`` draws ``times`` as given, for other ordered settings such as
-    percentiles or blocks; name that axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel.
-    ``band_label`` says in the caption what the band is, when it is not the plain one across subjects.
+    ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``ci`` = ``True``/``0.95``/``"se"`` across
+    subjects) or to an ``(n_times,)`` curve without band. ``mask`` is a 1-D boolean mask, ``(start, stop)`` intervals,
+    an MNE cluster result ``(clusters, p_values)``, or ``{name: mask}``; each series gets its own bar under the curves.
+    ``time_unit=None`` draws ``times`` as given, for other ordered settings such as percentiles or blocks; name that
+    axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel. ``band_label`` says in the
+    caption what the band is, when it is not the plain one across subjects.
 
     Factorial designs
     -----------------
@@ -574,8 +578,9 @@ def looks(
     *,
     times: Any = ...,
     chance: Any = ...,
-    band: Any = ...,
-    sig_mask: Any = ...,
+    ci: Any = ...,
+    mask: Any = ...,
+    alpha: Any = ...,
     colors: Any = ...,
     time_unit: Any = ...,
     ax: Any = ...,
@@ -587,6 +592,7 @@ def looks(
     line_width: float | list[float] | None = ...,
     line_style: str | list[str] | None = ...,
     line_alpha: float | list[float] | None = ...,
+    band: bool | None = ...,
     band_color: Any = ...,
     band_alpha: float | list[float] | None = ...,
     event_line: bool | None = ...,
@@ -646,8 +652,10 @@ def looks(
         Time in seconds.
     chance : float | None
         Level expected without a preference, drawn as a dashed line.
-    band : {'ci95', 'sem', None}, default None
+    ci : bool | float | {'se'} | None, default None
         Error band of the mean.
+    mask : array-like | sequence | MNE cluster result | None
+        Optional significance mask over time.
 
     Factorial designs
     -----------------

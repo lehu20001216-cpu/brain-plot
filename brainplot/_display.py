@@ -343,7 +343,11 @@ class Display:
         self.meta["qa"] = report
         self.fig._brainplot_qa = report
         if strict and report["fail_count"] > 0:
-            failed = [f"{c['check_id']}: {c['observed']}" for c in report["checks"] if c["severity"] == "FAIL"]
+            failed = [
+                f"{c['check_id']}: {c['observed']} (fix: {c['fix']})"
+                for c in report["checks"]
+                if c["severity"] == "FAIL"
+            ]
             raise ValueError(f"Hard-gate QA failed ({report['fail_count']} failure(s)): {'; '.join(failed)}")
         return report
 
@@ -354,7 +358,7 @@ class Display:
         dpi: int = 600,
         formats: str | Iterable[str] | None = None,
         style: str | None = None,
-        bbox_inches: str | None = "tight",
+        bbox_inches: str | None = None,
         validate_qa: bool = True,
         mode: str | None = None,
         free_aspect: bool | None = None,
@@ -376,8 +380,10 @@ class Display:
             ``dict[str, Path]`` mapping each format to its file.
         style : str | None, optional
             Optional style preset name forwarded to ``export_utils.export_figure``.
-        bbox_inches : str | None, default "tight"
-            Bounding box option forwarded to ``Figure.savefig``.
+        bbox_inches : str | None, default None
+            Bounding box option forwarded to ``Figure.savefig``. ``None`` (the default)
+            writes the exact canvas dimensions set by ``size_mm``; pass ``"tight"`` to
+            crop/expand the bounding box around all artists.
         validate_qa : bool, default True
             If ``True``, raise ``ValueError`` when hard-gate QA fails on the saved figure
             without leaving any new or overwritten file at the target path.

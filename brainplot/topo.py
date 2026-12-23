@@ -4,7 +4,7 @@ There is one figure here, ``topomap``; what you pass decides how the maps are la
 
     import brainplot as bp
 
-    disp = bp.topo.topomap(evoked, time=0.35)
+    disp = bp.topo.topomap(evoked, times=0.35)
     disp = bp.topo.topomap(evoked, times=[0.10, 0.25, 0.40])
     disp = bp.topo.topomap({"A": evoked_a, "B": evoked_b}, components=[("N400", 0.3, 0.5)])
     disp = bp.topo.topomap(spectrum, bands={"Alpha": (8, 13)})
@@ -79,10 +79,10 @@ def _plot_uncertainty_direct(
         raise ValueError("uncertainty values must be finite and non-negative.")
 
     active = resolve_style(style)
-    axes = kwargs.pop("axes", None)
+    axes = kwargs.pop("ax", None)
     subfig = kwargs.pop("subfig", None)
     if axes is not None and subfig is not None:
-        raise ValueError("Cannot specify both 'axes' and 'subfig'.")
+        raise ValueError("Cannot specify both 'ax' and 'subfig'.")
     own_fig = axes is None and subfig is None
     if subfig is not None:
         if not isinstance(subfig, SubFigure):
@@ -157,14 +157,14 @@ def plot(
         MNE ``Evoked``, 1-D/2-D channel array, ``{condition: Evoked}`` with ``components``, or an
         ``Axes`` to draw one framed map on, followed by ``vec, info, sphere, vmax, colour``.
     second : mne.Info | float | None, optional
-        Optional positional ``mne.Info`` (for arrays) or scalar ``time`` in seconds (for ``Evoked``).
+        Optional positional ``mne.Info`` (for arrays) or scalar ``times`` in seconds (for ``Evoked``).
     kind : {'topomap'}, default 'topomap'
         The only figure of this domain.
     by : {'time', 'band'} | None, optional
         Lay the maps out by time or show band power; follows from ``times``, ``bands`` or a Spectrum when left out.
     components : sequence | None, optional
         ``[(name, tmin, tmax), ...]`` for one map per condition and component.
-    window : (start, end) | None, optional
+    windows : (start, end) | list of (start, end) | None, optional
         Seconds; the mean map of an ``Evoked``, or one per condition of ``{condition: Evoked}``, on one scale.
         ``difference=True`` adds first minus second, or with more conditions each minus the first; ``mask`` then marks
         electrodes on the last map.
@@ -206,6 +206,12 @@ def plot(
         kwargs["style"] = style
 
     from matplotlib.axes import Axes
+    import numpy as np
+
+    t_arg = kwargs.get("times")
+    is_scalar_time = isinstance(t_arg, (int, float, np.integer, np.floating)) and not isinstance(
+        t_arg, (bool, np.bool_)
+    )
 
     if isinstance(data, Axes):
         resolved = "template"
@@ -215,7 +221,7 @@ def plot(
         resolved = "uncertainty"
     elif by == "band":
         resolved = "psd"
-    elif by == "time" or (kwargs.get("times") is not None and old_kind != "single"):
+    elif by == "time" or (t_arg is not None and not is_scalar_time and old_kind != "single"):
         resolved = "row"
     elif "band_label" in kwargs or "bands" in kwargs or (hasattr(data, "freqs") and hasattr(data, "get_data")):
         resolved = "psd"
@@ -245,7 +251,7 @@ def plot(
                 elif isinstance(second, (int, float, np.integer, np.floating)) and not isinstance(
                     second, (bool, np.bool_)
                 ):
-                    kwargs.setdefault("time", float(second))
+                    kwargs.setdefault("times", float(second))
 
             method = str(kwargs.pop("method", "adjacent"))
             error_mode = str(kwargs.pop("error", "se")).strip().lower()
@@ -268,8 +274,9 @@ def plot(
                     and "Evoked" in type(data[0]).__name__
                 ):
                     kwargs.setdefault("info", data[0].info)
-                    t_val = kwargs.pop("time", None)
-                    t_win = kwargs.pop("times", None)
+                    t_raw = kwargs.pop("times", None)
+                    t_win = t_raw if t_raw is not None and not np.isscalar(t_raw) else None
+                    t_val = float(t_raw) if t_raw is not None and np.isscalar(t_raw) else None
                     ev_vecs = []
                     for ev in data:
                         if t_win is not None:
@@ -463,21 +470,14 @@ def plot(
                     raise TypeError("Cannot specify 'info' both positionally and by keyword.")
                 kwargs["info"] = second
             elif isinstance(second, (int, float, np.integer, np.floating)) and not isinstance(second, (bool, np.bool_)):
-                if "time" in kwargs:
-                    raise TypeError("Cannot specify 'time' both positionally and by keyword.")
-                kwargs["time"] = float(second)
+                if "times" in kwargs:
+                    raise TypeError("Cannot specify 'times' both positionally and by keyword.")
+                kwargs["times"] = float(second)
             else:
                 raise TypeError(
                     f"Unexpected second positional argument {second!r} in bp.topo.plot(); "
                     "pass an mne.Info or scalar time in seconds."
                 )
-
-        if "vmax" in kwargs and kwargs["vmax"] is not None:
-            vmax = kwargs.pop("vmax")
-            if "vlim" in kwargs and kwargs["vlim"] is not None:
-                raise ValueError("Cannot specify both 'vmax' and 'vlim'")
-            v = float(vmax)
-            kwargs["vlim"] = (-v, v)
 
         if resolved == "table":
             from ._render.presets import plot_topo_table
@@ -486,9 +486,6 @@ def plot(
             return apply_post_plot_options(disp, post_opts, active=active)
 
         if resolved == "row":
-            if "time" in kwargs and kwargs["time"] is not None:
-                raise ValueError("Cannot specify both 'time' and 'times'")
-            kwargs.pop("time", None)
             from ._render.topomap import plot_topomap_row
 
             subfig_arg = kwargs.get("subfig")
@@ -533,7 +530,7 @@ def _animate(data: Any, path: Any, **kwargs: Any) -> Any:
     """Write a GIF of the scalp map moving through time above its waveform and return the path.
 
     ``data`` is one Evoked (map above butterfly) or ``{name: Evoked}`` (one map per condition above their GFP curves).
-    ``picks`` puts the ERP of those electrodes below instead, with ``band`` and ``windows`` as in ``bp.erp.plot``.
+    ``picks`` puts the ERP of those electrodes below instead, with ``ci`` and ``windows`` as in ``bp.erp.plot``.
     ``times`` are in seconds, every 20 ms by default; ``average`` is the window around each time.
     """
     from ._render.topo_animate import animate as write

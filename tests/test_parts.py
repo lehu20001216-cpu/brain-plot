@@ -56,7 +56,7 @@ MASK = np.arange(13) < 4
 def waveform(**kw):
     data = {"met": subjects(0.0), "lit": subjects(0.5)}
     window = [(0.3, 0.45, "N400")]
-    kw = {"windows": window, "significance_mask": (T > 0.3) & (T < 0.4), "band": "se", "roi_label": "Cz, Pz", **kw}
+    kw = {"windows": window, "mask": (T > 0.3) & (T < 0.4), "ci": "se", "roi_label": "Cz, Pz", **kw}
     return bp.erp.waveform(data, times=T, unit="uV", **kw)
 
 
@@ -164,7 +164,7 @@ STYLE_SAMPLE = {
     "tone": "warm",
     "visual_tone": "warm",
     "panel_label_case": "upper",
-    "polarity": "negative_up",
+    "invert_y": True,
     "cmap": "viridis",
     "accessible": True,
     "topomap_sensors": True,
@@ -367,7 +367,7 @@ def evokeds():
 
 
 def combined(**kw):
-    return bp.erp.waveform_topomap(evokeds(), picks=["Pz"], window=(0.3, 0.45), component="N400", **kw)
+    return bp.erp.waveform_topomap(evokeds(), picks=["Pz"], windows=(0.3, 0.45), component="N400", **kw)
 
 
 def test_combined_figure_passes_parts_to_the_panel_named():
@@ -397,7 +397,7 @@ def test_shared_key_of_a_combined_figure_is_a_part():
         combined(legend="center left")
 
 
-@pytest.mark.parametrize("kw", [{"figsize": (5, 3)}, {"grid": [["met"]]}], ids=str)
+@pytest.mark.parametrize("kw", [{"size_mm": (120, 80)}, {"grid": [["met"]]}], ids=str)
 def test_combined_figure_refuses_what_it_cannot_use(kw):
     with pytest.raises(ValueError, match=f"{next(iter(kw))}.*no effect"):
         combined(**kw)
@@ -420,11 +420,11 @@ def test_combined_figure_refuses_a_panel_it_lacks():
 def test_caption_names_interval_and_counts():
     assert "standard error of the mean" in waveform().caption()
     assert "n = 12 per condition" in waveform().caption()
-    assert "95% confidence interval" in waveform(band="ci95").caption()
+    assert "95% confidence interval" in waveform(ci=0.95).caption()
     assert "Shading" not in waveform(parts={"band": False}).caption()
-    given = waveform(band=np.ones((2, T.size)), band_label="95% CI, within subjects")
+    given = waveform(ci=np.ones((2, T.size)), band_label="95% CI, within subjects")
     assert "95% CI, within subjects" in given.caption()
-    assert "supplied by the author" in waveform(band=np.ones((2, T.size))).caption()
+    assert "supplied by the author" in waveform(ci=np.ones((2, T.size))).caption()
     assert "n = 24 per condition" in points().caption()
     assert "single observations" not in points(parts={"point": False}).caption()
     assert waveform(caption="Mine").caption() == "Mine"

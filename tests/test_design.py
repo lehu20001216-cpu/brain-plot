@@ -120,7 +120,7 @@ def band_height(d):
 
 
 def test_within_narrows_the_band_and_the_caption_says_so():
-    a, b = bp.erp.gfp(curves(), times=T, band="ci95"), bp.erp.gfp(curves(), times=T, within=True)
+    a, b = bp.erp.gfp(curves(), times=T, ci=0.95), bp.erp.gfp(curves(), times=T, within=True)
     assert band_height(b) < 0.3 * band_height(a)
     assert "within subjects (Cousineau–Morey)" in b.caption()
     assert "within subjects" not in a.caption()
@@ -169,7 +169,7 @@ def test_curves_have_no_band_unless_asked():
     one = {"A": 0.5 + r.random((8, T.size)) / 10}
     for draw in (bp.erp.gfp, bp.erp.difference, bp.stats.timecourse, bp.microstate.tanova, bp.decoding.decoding):
         assert "band" not in draw(one, times=T).parts
-        assert draw(one, times=T, band="ci95").parts["band"]
+        assert draw(one, times=T, ci=0.95).parts["band"]
     d = bp.eye.looks(one, times=T)
     assert "band" not in d.parts and "n = 8" in d.caption() and "Shading" not in d.caption()
 
@@ -288,7 +288,7 @@ def test_a_cumulative_curve_ends_at_one():
 def test_limits_leave_negative_up_alone():
     t = np.linspace(-0.1, 0.5, 61)
     data = {f"{a}/{b}": np.sin(9 * t + i)[None] for i, (a, b) in enumerate((a, b) for a in "XY" for b in "AB")}
-    look = {"times": t, "unit": "uV", "polarity": "negative_up"}
+    look = {"times": t, "unit": "uV", "invert_y": True}
     one = {k[2:]: v for k, v in data.items() if k[0] == "X"}
     drawn = [
         bp.erp.waveform(one, ylim=(-3, 2), **look),

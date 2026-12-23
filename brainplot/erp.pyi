@@ -47,7 +47,7 @@ def plot(
     style : str | Style | None, optional
         Optional style preset override.
     **kwargs
-        Additional renderer options (e.g. ``band``, ``windows``, ``polarity``,
+        Additional renderer options (e.g. ``ci``, ``windows``, ``invert_y``,
         ``sort_by``, ``sigma``, ``title``, ``xlabel``, ``ylabel``, ``xlim``, ``ylim``,
         ``caption``, ``save``).
 
@@ -63,12 +63,11 @@ def waveform(
     times: Any = ...,
     info: Any = ...,
     picks: Any = ...,
-    reduce: Any = ...,
+    combine: Any = ...,
     unit: Any = ...,
     labels: Any = ...,
-    band: Any = ...,
+    ci: Any = ...,
     windows: Any = ...,
-    polarity: Any = ...,
     invert_y: Any = ...,
     dash_redundancy: Any = ...,
     linestyles: Any = ...,
@@ -78,7 +77,8 @@ def waveform(
     roi_label: Any = ...,
     colors: Any = ...,
     band_label: Any = ...,
-    significance_mask: Any = ...,
+    mask: Any = ...,
+    alpha: Any = ...,
     ax: Any = ...,
     subfig: Any = ...,
     style: Any = ...,
@@ -86,7 +86,6 @@ def waveform(
     average_ref: Any = ...,
     force: Any = ...,
     stat_test: Any = ...,
-    alpha: Any = ...,
     hue: Any = ...,
     split: Any = ...,
     factors: Any = ...,
@@ -96,6 +95,7 @@ def waveform(
     line_width: float | list[float] | None = ...,
     line_style: str | list[str] | None = ...,
     line_alpha: float | list[float] | None = ...,
+    band: bool | None = ...,
     band_color: Any = ...,
     band_alpha: float | list[float] | None = ...,
     band_edge_width: float | list[float] | None = ...,
@@ -160,10 +160,10 @@ def waveform(
     ----------
     data : mne.Evoked, mne.BaseEpochs, mapping, or array-like
         An Evoked gives one mean waveform over its selected EEG channels.
-        Epochs requires `reduce="mean"` and is first averaged over epochs.
+        Epochs requires `combine="mean"` and is first averaged over epochs.
         A mapping (for example, a dict) maps condition names to Evoked objects or non-empty lists of
         Evoked objects. Each list item is one independent, equally weighted
-        observation; `nave` does not weight the condition mean or band. All
+        observation; `nave` does not weight the condition mean or ci. All
         selected channels and sample times must match across conditions.
         Array data are shaped `(n_times,)` or `(n_series, n_times)`.
     times : array-like, optional
@@ -174,39 +174,30 @@ def waveform(
         For arrays with channel rows, supply one channel per row. Do not
         pass it when `data` already contains MNE metadata.
     picks : str, int, array-like, or slice, optional
-        Select EEG channels. For mixed channel types an explicit selection
-        is required. Arrays need `info` to resolve these picks.
-    reduce : {"mean", None}, optional
+        Select EEG channels. Required for multi-channel MNE EEG data unless
+        `combine="mean"` is explicitly passed. Arrays need `info` to resolve picks.
+    combine : {"mean", None}, optional
         Compute an EEG ROI mean. Mandatory for Epochs; Evoked already
-        averages the selected ROI. For arrays, the default retains each
-        selected row, and "mean" averages selected rows into one series.
+        averages explicit channel picks, and requires `combine="mean"` to average
+        all channels when `picks` is omitted or selects a channel type. For arrays,
+        the default retains each selected row, and "mean" averages selected rows.
     unit : str, optional
         Physical unit of array input. Required for arrays. MNE objects
         naturally supply EEG values in volts. Output uses microvolts.
     labels : str or sequence of str, optional
         One legend label per plotted curve. Dict keys and array channel
         names (when provided) supply default labels.
-    band : {"se", "ci95"}, array-like, tuple of array-like, or None, optional
-        For each condition and time point, first average the selected
-        channels within each Evoked. For a list of ``n`` independent Evoked
-        objects, take the arithmetic mean of those ``n`` traces and compute
-        ``SE = sample_sd / sqrt(n)``, using ``ddof=1``.
-        ``"se"`` shades mean ± SE; ``"ci95"`` shades mean ±
-        ``scipy.stats.t.ppf(0.975, df=n - 1) * SE``. The intervals
-        are pointwise, not simultaneous or corrected across time. Both
-        methods require two or more observations per list; a single Evoked
-        in a mixed mapping is plotted without an estimated band.
-
-        For precomputed bands, supply nonnegative symmetric half-widths as
-        an array, or a ``(lower, upper)`` tuple of absolute bounds. Use the
-        input amplitude unit (volts for MNE) and the shape of the final
-        plotted series (rows follow plotting order; 1-D for one series is
-        accepted). With None the means are plotted without a band.
-    windows : iterable of tuple, optional
-        ``(start, stop)`` or ``(start, stop, label)`` within the sample grid.
-        Times are in seconds.
-    polarity : {"negative_up", "positive_up"}, optional
-        Direction of the physical EEG amplitude axis.
+    ci : bool, float, {"se"}, array-like, tuple of array-like, or None, optional
+        Confidence interval or error band around each curve. ``False`` or ``None``
+        draws no band; ``True`` draws a 95% confidence interval; a float between 0
+        and 1 sets the confidence level (e.g. ``0.95`` or ``0.90``); ``"se"`` draws
+        mean ± SE. Precomputed symmetric half-widths or ``(lower, upper)`` bounds
+        are also accepted in the input amplitude unit.
+    windows : tuple or iterable of tuple, optional
+        ``(start, stop)`` or ``(start, stop, label)`` (single window or sequence)
+        within the sample grid. Times are in seconds.
+    invert_y : bool | None, optional
+        When True, draw negative voltages upward. Defaults to the active style polarity.
     time_unit : {"ms", "s"}, optional
         Display milliseconds (default) or seconds without changing the input
         time vector, windows, or plotted coordinates.
@@ -215,9 +206,12 @@ def waveform(
     colors : sequence or mapping, optional
         One color per condition, in order or as ``{name: color}``.
     band_label : str, optional
-        What a precomputed ``band`` is, e.g. ``"95% CI, within subjects"``; written into the automatic caption.
-    significance_mask : array-like, optional
-        Boolean mask over time, or ``(start, stop)`` intervals; drawn as a bar, not computed here.
+        What a precomputed ``ci`` is, e.g. ``"95% CI, within subjects"``; written into the automatic caption.
+    mask : array-like, sequence of (start, stop), or MNE cluster result, optional
+        1-D boolean mask over time, ``(start, stop)`` intervals, or MNE cluster test output
+        ``(clusters, p_values)`` / ``(t_obs, clusters, p_values, h0)`` (filtered at ``p < alpha``).
+    alpha : float, default 0.05
+        Significance threshold used when ``mask`` is an MNE cluster test result.
     ax : matplotlib.axes.Axes, optional
         Draw on this axes without clearing it; otherwise create one.
     style : str or Style, optional
@@ -281,9 +275,11 @@ def difference(
     data: Any,
     *,
     times: Any = ...,
-    band: Any = ...,
+    ci: Any = ...,
     baseline: Any = ...,
-    sig_mask: Any = ...,
+    mask: Any = ...,
+    alpha: Any = ...,
+    windows: Any = ...,
     colors: Any = ...,
     ylabel: Any = ...,
     time_unit: Any = ...,
@@ -291,6 +287,10 @@ def difference(
     band_label: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    picks: Any = ...,
+    combine: Any = ...,
+    unit: Any = ...,
+    hue: Any = ...,
     split: Any = ...,
     factors: Any = ...,
     within: Any = ...,
@@ -299,6 +299,7 @@ def difference(
     line_width: float | list[float] | None = ...,
     line_style: str | list[str] | None = ...,
     line_alpha: float | list[float] | None = ...,
+    band: bool | None = ...,
     band_color: Any = ...,
     band_alpha: float | list[float] | None = ...,
     event_line: bool | None = ...,
@@ -319,14 +320,21 @@ def difference(
     legend_ncol: int | None = ...,
     legend_size: float | None = ...,
     legend_color: Any = ...,
+    window: bool | None = ...,
+    window_color: Any = ...,
+    window_alpha: float | list[float] | None = ...,
+    window_name: bool | None = ...,
+    window_name_color: Any = ...,
+    window_name_size: float | None = ...,
+    window_name_weight: str | None = ...,
     axes_facecolor: Any = ...,
     facecolor: Any = ...,
     font_size: Any = ...,
     grid: Any = ...,
+    invert_y: Any = ...,
     linewidth: Any = ...,
     mode: Any = ...,
     palette: Any = ...,
-    polarity: Any = ...,
     ppt_theme: Any = ...,
     ppt_transparent: Any = ...,
     size_mm: Any = ...,
@@ -344,14 +352,18 @@ def difference(
     r"""
     Draw one or more quantities over time (difference wave, band power, GFP, map dissimilarity ...).
 
-    ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``band`` = ``"ci95"`` or ``"sem"`` across
-    subjects) or to an ``(n_times,)`` curve without band. ``sig_mask`` is one mask, or ``{name: mask}``; each series
-    gets its own bar under the curves. ``time_unit=None`` draws ``times`` as given, for other ordered settings such as
-    percentiles or blocks; name that axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel.
-    ``band_label`` says in the caption what the band is, when it is not the plain one across subjects.
+    ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``ci`` = ``True``/``0.95``/``"se"`` across
+    subjects) or to an ``(n_times,)`` curve without band. ``mask`` is a 1-D boolean mask, ``(start, stop)`` intervals,
+    an MNE cluster result ``(clusters, p_values)``, or ``{name: mask}``; each series gets its own bar under the curves.
+    ``time_unit=None`` draws ``times`` as given, for other ordered settings such as percentiles or blocks; name that
+    axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel. ``band_label`` says in the
+    caption what the band is, when it is not the plain one across subjects.
 
     Factorial designs
     -----------------
+    hue :
+        With a table of averages (``bp.read_evokeds``): the column, or two, whose values are curves of their own
+        colour. Any other column chooses rows by its name: ``condition='Target'``, ``group=['HC', 'AD']``.
     split :
         The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
         of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
@@ -376,6 +388,10 @@ def difference(
         significance_color, significance_width, significance_alpha
     legend : key
         legend_loc, legend_ncol, legend_size, legend_color
+    window : marked stretch of time or frequency
+        window_color, window_alpha
+    window_name : name of a window, or of the moment a map shows
+        window_name_color, window_name_size, window_name_weight
 
     Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
     condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
@@ -388,6 +404,7 @@ def difference(
     width : line width in points
     style : line style, such as '--'
     size : diameter of a dot or size of the text, in points
+    weight : 'normal' or 'bold'
     loc : place, such as 'upper right' or 'above'
     ncol : number of columns
     """
@@ -399,7 +416,7 @@ def butterfly(
     info: Any = ...,
     picks: Any = ...,
     unit: Any = ...,
-    reduce: Any = ...,
+    combine: Any = ...,
     show_gfp: Any = ...,
     time_unit: Any = ...,
     ax: Any = ...,
@@ -429,9 +446,9 @@ def butterfly(
     facecolor: Any = ...,
     font_size: Any = ...,
     grid: Any = ...,
+    invert_y: Any = ...,
     mode: Any = ...,
     palette: Any = ...,
-    polarity: Any = ...,
     ppt_theme: Any = ...,
     ppt_transparent: Any = ...,
     size_mm: Any = ...,
@@ -463,7 +480,7 @@ def butterfly(
         EEG channels by name/index, or 'eeg'. Mixed-channel data need explicit picks.
     unit : {'V', 'mV', 'µV'}, optional
         Array amplitude units, required for arrays. Values are displayed in µV.
-    reduce : {"mean", None}, optional
+    combine : {"mean", None}, optional
         Required for Epochs: average epochs equally before drawing channel traces.
     show_gfp : bool, optional
         If True, overlay the population standard deviation across selected
@@ -513,9 +530,11 @@ def gfp(
     data: Any,
     *,
     times: Any = ...,
-    band: Any = ...,
+    ci: Any = ...,
     baseline: Any = ...,
-    sig_mask: Any = ...,
+    mask: Any = ...,
+    alpha: Any = ...,
+    windows: Any = ...,
     colors: Any = ...,
     ylabel: Any = ...,
     time_unit: Any = ...,
@@ -523,6 +542,7 @@ def gfp(
     band_label: Any = ...,
     ax: Any = ...,
     style: Any = ...,
+    unit: Any = ...,
     hue: Any = ...,
     split: Any = ...,
     factors: Any = ...,
@@ -532,6 +552,7 @@ def gfp(
     line_width: float | list[float] | None = ...,
     line_style: str | list[str] | None = ...,
     line_alpha: float | list[float] | None = ...,
+    band: bool | None = ...,
     band_color: Any = ...,
     band_alpha: float | list[float] | None = ...,
     event_line: bool | None = ...,
@@ -576,11 +597,12 @@ def gfp(
     r"""
     Draw one or more quantities over time (difference wave, band power, GFP, map dissimilarity ...).
 
-    ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``band`` = ``"ci95"`` or ``"sem"`` across
-    subjects) or to an ``(n_times,)`` curve without band. ``sig_mask`` is one mask, or ``{name: mask}``; each series
-    gets its own bar under the curves. ``time_unit=None`` draws ``times`` as given, for other ordered settings such as
-    percentiles or blocks; name that axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel.
-    ``band_label`` says in the caption what the band is, when it is not the plain one across subjects.
+    ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``ci`` = ``True``/``0.95``/``"se"`` across
+    subjects) or to an ``(n_times,)`` curve without band. ``mask`` is a 1-D boolean mask, ``(start, stop)`` intervals,
+    an MNE cluster result ``(clusters, p_values)``, or ``{name: mask}``; each series gets its own bar under the curves.
+    ``time_unit=None`` draws ``times`` as given, for other ordered settings such as percentiles or blocks; name that
+    axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel. ``band_label`` says in the
+    caption what the band is, when it is not the plain one across subjects.
 
     Factorial designs
     -----------------
@@ -632,6 +654,7 @@ def erpimage(
     *,
     times: Any = ...,
     picks: Any = ...,
+    combine: Any = ...,
     unit: Any = ...,
     sort_by: Any = ...,
     overlay_times: Any = ...,
@@ -754,7 +777,7 @@ def waveform_topomap(
     data: Any,
     *,
     picks: Any = ...,
-    window: Any = ...,
+    combine: Any = ...,
     windows: Any = ...,
     component: Any = ...,
     map_placement: Any = ...,
@@ -765,9 +788,7 @@ def waveform_topomap(
     colors: Any = ...,
     linestyles: Any = ...,
     xlim: Any = ...,
-    polarity: Any = ...,
     cmap: Any = ...,
-    figsize: Any = ...,
     style: Any = ...,
     gif: Any = ...,
     hue: Any = ...,
@@ -792,6 +813,7 @@ def waveform_topomap(
     zero_line_width: float | None = ...,
     zero_line_style: str | None = ...,
     zero_line_alpha: float | None = ...,
+    window: bool | None = ...,
     window_color: Any = ...,
     window_alpha: float | list[float] | None = ...,
     window_name: bool | None = ...,
@@ -841,6 +863,7 @@ def waveform_topomap(
     axes_facecolor: Any = ...,
     facecolor: Any = ...,
     font_size: Any = ...,
+    invert_y: Any = ...,
     linewidth: Any = ...,
     mode: Any = ...,
     palette: Any = ...,
@@ -869,11 +892,11 @@ def waveform_topomap(
         ``{group: {cond_key: mne.Evoked}}`` or single-group ``{cond_key: mne.Evoked}``.
     picks : str | sequence of str | None, optional
         ROI channel name(s) averaged for the waveform panels.
-    window : tuple of float | None, optional
-        Component window ``(tmin, tmax)`` in seconds (or ms if > 10).
-    windows : sequence of tuple | None, optional
-        ``[(tmin, tmax, name)]``. Several windows make a table of maps on one scale: a column per window in the
-        order given, a row per condition.
+    combine : {"mean", None}, optional
+        Explicitly average all EEG channels when ``picks`` is omitted or selects a channel type.
+    windows : tuple or sequence of tuples | None, optional
+        One window ``(tmin, tmax)`` or ``[(tmin, tmax, name), ...]`` in seconds. Several windows make a table
+        of maps on one scale: a column per window in the order given, a row per condition.
     component : str | None, optional
         Component label (e.g. ``'N400'``) placed above the window band / panel.
     map_placement : {'side', 'below', 'inset'} | None, optional
@@ -889,7 +912,7 @@ def waveform_topomap(
     gif : path | None, optional
         Write an animation instead and return its path: the maps move through time above the waveform of ``picks``.
         ``data`` is then one Evoked or ``{name: Evoked}``; without ``picks`` the lower panel is the butterfly plot of
-        the Evoked, or one GFP curve per name. Takes ``times``, ``average``, ``band``, ``vlim``, ``ms_per_frame``, ``dpi``.
+        the Evoked, or one GFP curve per name. Takes ``times``, ``average``, ``ci``, ``vlim``, ``ms_per_frame``, ``dpi``.
     parts : dict, optional
         Looks of one panel by figure name, ``{"waveform": {"line": {"width": 2}}, "topomap.2": {"head": False}}``;
         ``.2`` is the second map drawn. Arguments such as ``head_width=1`` go to every panel that has the part.
@@ -972,11 +995,9 @@ def butterfly_topomap(
     show_gfp: Any = ...,
     vlim: Any = ...,
     cmap: Any = ...,
-    polarity: Any = ...,
     sensors: Any = ...,
     title: Any = ...,
     subfig: Any = ...,
-    figsize: Any = ...,
     style: Any = ...,
     topomap_args: Any = ...,
     line: bool | None = ...,
@@ -1036,6 +1057,7 @@ def butterfly_topomap(
     facecolor: Any = ...,
     font_size: Any = ...,
     grid: Any = ...,
+    invert_y: Any = ...,
     linewidth: Any = ...,
     mode: Any = ...,
     ppt_theme: Any = ...,
@@ -1062,8 +1084,8 @@ def butterfly_topomap(
         Preprocessed ``mne.Evoked`` or 2-D ``(n_channels, n_times)`` array (with ``info``,
         ``times``, and ``unit``).
     times : sequence of float | float | 'peaks' | None, optional
-        Latencies in seconds for the scalp topomaps. When ``None`` or ``'peaks'``,
-        up to ``n_peaks`` GFP peaks are auto-detected.
+        Latencies in seconds for the scalp topomaps (for ``Evoked``), or sample grid in seconds
+        (for arrays). When ``None`` or ``'peaks'``, up to ``n_peaks`` GFP peaks are auto-detected.
     info : mne.Info | None, optional
         Sensor info required when ``data`` is a NumPy array.
     picks : str | sequence of str | None, optional
@@ -1080,16 +1102,12 @@ def butterfly_topomap(
         Shared symmetric color limits ``(vmin, vmax)`` in µV across all topomaps.
     cmap : str | None, optional
         Diverging colormap name (defaults to active style or ``'RdBu_r'``).
-    polarity : {'positive_up', 'negative_up'} | None, optional
-        ERP y-axis polarity (defaults to active style ``'positive_up'``).
     sensors : bool | str | None, optional
         Whether to draw sensor markers on the topomaps (defaults to active style).
     title : str | None, optional
         Optional overall title for the joint panel.
     subfig : matplotlib.figure.SubFigure | None, optional
         Optional ``SubFigure`` container (e.g. from ``bp.mosaic(..., subfigure_keys=...)``).
-    figsize : tuple[float, float] | None, optional
-        Figure size ``(width_in, height_in)`` when creating a standalone Figure.
     style : str | Style | None, optional
         Optional style preset override.
     topomap_args : dict | None, optional
@@ -1144,6 +1162,7 @@ def erpimage_waveform(
     *,
     times: Any = ...,
     picks: Any = ...,
+    combine: Any = ...,
     unit: Any = ...,
     sort_by: Any = ...,
     overlay_times: Any = ...,
@@ -1156,8 +1175,7 @@ def erpimage_waveform(
     cax: Any = ...,
     style: Any = ...,
     erp_split: Any = ...,
-    show_ci: Any = ...,
-    polarity: Any = ...,
+    ci: Any = ...,
     image: bool | None = ...,
     image_cmap: Any = ...,
     image_alpha: float | None = ...,
@@ -1197,6 +1215,7 @@ def erpimage_waveform(
     facecolor: Any = ...,
     font_size: Any = ...,
     grid: Any = ...,
+    invert_y: Any = ...,
     linewidth: Any = ...,
     mode: Any = ...,
     palette: Any = ...,

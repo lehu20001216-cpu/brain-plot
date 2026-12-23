@@ -11,25 +11,20 @@ import numpy as np
 
 from .._design import design_colors, design_dashes, shown
 from .._house import ERP_CMAP
+from .._masks import ci_half_width, normalize_windows, parse_ci_spec, resolve_mask
 from .._tokens import MAGNITUDE_CMAP
-from .._parts import call_figure, tag
+from .._parts import call_figure, note, tag
 from ..compute import p_text
 from ._axes import apply_style, house_font, legend_above, measure_on, new_ax, time_axis, zero_lines
 
 __all__ = ["plot_timecourse", "plot_null", "plot_network", "plot_aperiodic", "fit_aperiodic"]
 
 
-def _band(v: np.ndarray, band: str) -> np.ndarray:
-    from scipy.stats import t as student
-
-    se = v.std(axis=0, ddof=1) / np.sqrt(len(v))
-    return se * student.ppf(0.975, len(v) - 1) if band == "ci95" else se
-
-
-def named_curves(data: Mapping[str, Any], band: str | None = None) -> dict[str, Any]:
+def named_curves(data: Mapping[str, Any], ci: Any = None) -> dict[str, Any]:
     """``{name: (n_subjects, n)}`` as the arguments of a figure that draws one row per curve."""
-    if band not in ("ci95", "sem", "se", None):
-        raise ValueError(f"band must be 'ci95', 'sem' or None; got {band!r}.")
+    ci_kind, _ = parse_ci_spec(ci)
+    if ci_kind == "precomputed":
+        raise ValueError(f"ci must be False, None, True, a confidence level in (0, 1), or 'se'; got {ci!r}.")
     rows = {str(k): np.asarray(v, dtype=float) for k, v in data.items()}
     if len({v.shape[-1] for v in rows.values()}) != 1 or any(v.ndim not in (1, 2) for v in rows.values()):
         raise ValueError(f"Every condition needs (n_subjects, n) values; got {[v.shape for v in rows.values()]}.")
@@ -37,19 +32,66 @@ def named_curves(data: Mapping[str, Any], band: str | None = None) -> dict[str, 
     if list(rows) != [""]:
         out["labels"] = list(rows)
     if all(v.ndim == 2 and len(v) > 1 for v in rows.values()):
-        if band is not None:
-            out["sem"] = np.stack([_band(v, band) for v in rows.values()])
+        if ci_kind != "none":
+            out["ci"] = np.stack([ci_half_width(v, ci) for v in rows.values()])
         out["counts"] = {k: len(v) for k, v in rows.items()}
     return out
+
+
+def _draw_timecourse_windows(ax: Any, windows: Any, t: np.ndarray, active: Any) -> None:
+    norm = normalize_windows(windows)
+    if not norm:
+        return
+    for i, win in enumerate(norm):
+        a, b = float(win[0]), float(win[1])
+        if not (np.isfinite(a) and np.isfinite(b)) or a >= b:
+            raise ValueError(f"Each window must have finite start < stop in seconds; got {win!r}.")
+        if a < t[0] or b > t[-1]:
+            raise ValueError("Windows must fit the sample grid; times are in seconds.")
+        tag("window", ax.axvspan(a, b, color=active.window_color, alpha=active.window_alpha, lw=0, zorder=0), item=i)
+        if len(win) == 3 and win[2]:
+            txt = ax.text(
+                0.5 * (a + b),
+                0.97,
+                str(win[2]),
+                transform=ax.get_xaxis_transform(),
+                ha="center",
+                va="top",
+                fontproperties=house_font(active.title_size),
+                fontweight="bold",
+                color=active.ink,
+            )
+            tag("window_name", txt)
+
+
+def _resolve_timecourse_masks(
+    mask: Any, series: Mapping[str, Any], t: np.ndarray, alpha: float
+) -> tuple[dict[str, Any], list[str]]:
+    if mask is None:
+        return {}, []
+    raw_map = dict(mask) if isinstance(mask, Mapping) else {"": mask}
+    if isinstance(mask, Mapping) and set(raw_map) - set(series):
+        raise ValueError(f"mask names unknown series: {sorted(set(raw_map) - set(series))}.")
+    resolved_map: dict[str, Any] = {}
+    notes_out: list[str] = []
+    for k, m in raw_map.items():
+        res, cap = resolve_mask(m, expected_shape=t.shape, times=t, alpha=alpha, allow_intervals=True)
+        if cap is not None and cap not in notes_out:
+            notes_out.append(cap)
+        if res is not None:
+            resolved_map[k] = res
+    return resolved_map, notes_out
 
 
 def plot_timecourse(
     data: Mapping[str, Any] | Any,
     *,
     times: Any,
-    band: str | None = None,
+    ci: Any = None,
     baseline: float | None = 0.0,
-    sig_mask: Any = None,
+    mask: Any = None,
+    alpha: float = 0.05,
+    windows: Any = None,
     colors: Sequence[str] | None = None,
     ylabel: str = "Value",
     time_unit: str | None = "ms",
@@ -60,31 +102,24 @@ def plot_timecourse(
 ) -> Any:
     """Draw one or more quantities over time (difference wave, band power, GFP, map dissimilarity ...).
 
-    ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``band`` = ``"ci95"`` or ``"sem"`` across
-    subjects) or to an ``(n_times,)`` curve without band. ``sig_mask`` is one mask, or ``{name: mask}``; each series
-    gets its own bar under the curves. ``time_unit=None`` draws ``times`` as given, for other ordered settings such as
-    percentiles or blocks; name that axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel.
-    ``band_label`` says in the caption what the band is, when it is not the plain one across subjects.
+    ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``ci`` = ``True``/``0.95``/``"se"`` across
+    subjects) or to an ``(n_times,)`` curve without band. ``mask`` is a 1-D boolean mask, ``(start, stop)`` intervals,
+    an MNE cluster result ``(clusters, p_values)``, or ``{name: mask}``; each series gets its own bar under the curves.
+    ``time_unit=None`` draws ``times`` as given, for other ordered settings such as percentiles or blocks; name that
+    axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel. ``band_label`` says in the
+    caption what the band is, when it is not the plain one across subjects.
     """
     from .waveform import draw_significance_mask_bar, note_band
 
     series = dict(data) if isinstance(data, Mapping) else {"": data}
-    if band not in ("ci95", "sem", None):
-        raise ValueError(f"band must be 'ci95', 'sem' or None; got {band!r}.")
+    ci_kind, _ = parse_ci_spec(ci)
     t = np.asarray(times, dtype=float)
     if t.ndim != 1 or t.size < 2 or not (np.diff(t) > 0).all():
         raise ValueError("times must be a strictly increasing 1-D array.")
-    if isinstance(sig_mask, Mapping):
-        masks = dict(sig_mask)
-        if set(masks) - set(series):
-            raise ValueError(f"sig_mask names unknown series: {sorted(set(masks) - set(series))}.")
-    else:
-        masks = {} if sig_mask is None else {"": sig_mask}
-    for m in masks.values():
-        if np.shape(m) != t.shape:
-            raise ValueError(f"sig_mask must have {t.size} values; got shape {np.shape(m)}.")
+    masks, mask_notes = _resolve_timecourse_masks(mask, series, t, alpha)
     ax = new_ax(ax, mode="waveform", style=style)
     active = apply_style(ax, style, n_series=len(series))
+    _draw_timecourse_windows(ax, windows, t, active)
     palette = list(colors) if colors is not None else design_colors(series, active.colors)
     dash = design_dashes(series, active.colors if colors is None else range(len(palette)))
     col = {n: palette[i % len(palette)] for i, n in enumerate(series)}
@@ -94,10 +129,10 @@ def plot_timecourse(
         if v.ndim not in (1, 2) or v.shape[-1] != t.size:
             raise ValueError(f"series {name!r} must have {t.size} values along its last axis; got shape {v.shape}.")
         y = v.mean(axis=0) if v.ndim == 2 else v
-        if v.ndim == 2 and band is not None:
+        if v.ndim == 2 and ci_kind in ("ci", "se"):
             if len(v) < 2:
-                raise ValueError("A band needs at least two subjects.")
-            h = _band(v, band)
+                raise ValueError("A ci band needs at least two subjects.")
+            h = ci_half_width(v, ci)
             tag("band", ax.fill_between(t, y - h, y + h, color=col[name], alpha=0.18, lw=0, zorder=2), item=i)
         look = {"color": col[name], "lw": active.linewidth, "ls": dash[i]}
         tag("line", *ax.plot(t, y, label=names[i] or "_curve", zorder=3, **look), item=i)
@@ -114,7 +149,7 @@ def plot_timecourse(
             ax.set_ylim(bottom=baseline)
     if call_figure() == "difference" and active.polarity == "negative_up":
         ax.invert_yaxis()
-    drawn = [n for n in masks if np.asarray(masks[n], bool).any()]
+    drawn = [n for n, m in masks.items() if (bool(m) if isinstance(m, list) else np.asarray(m, bool).any())]
     if drawn:  # room for one bar per series below the curves
         lo, hi = ax.get_ylim()
         ax.set_ylim(lo - 0.07 * len(drawn) * (hi - lo), hi)
@@ -122,17 +157,19 @@ def plot_timecourse(
             bars = draw_significance_mask_bar(
                 ax,
                 t,
-                np.asarray(masks[n], bool),
+                masks[n],
                 color=col.get(n, active.ink) if n else active.ink,
                 lw=1.8,
                 y_frac=0.025 + 0.045 * i,
             )
             tag("significance", *bars, item=i)
+    for txt in mask_notes:
+        note(txt)
     ax.set_ylabel(ylabel, fontproperties=house_font(active.font_size))
     if legend and len(series) > 1:
         legend_above(ax, active)
     if any(np.ndim(v) == 2 for v in series.values()):
-        note_band(band, band_label, {n or "all": len(v) for n, v in series.items() if np.ndim(v) == 2})
+        note_band(ci, band_label, {n or "all": len(v) for n, v in series.items() if np.ndim(v) == 2})
     return ax
 
 

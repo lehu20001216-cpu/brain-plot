@@ -10,7 +10,7 @@ import brainplot as bp
 evokeds = bp.datasets.n170_average()
 two = {"Face": evokeds["Face"], "Car": evokeds["Car"]}
 roi = ["PO7", "PO8", "P7", "P8"]
-bp.erp.waveform_topomap(two, picks=roi, window=(0.13, 0.20))
+bp.erp.waveform_topomap(two, picks=roi, windows=(0.13, 0.20))
 
 # %%
 # Several components
@@ -27,7 +27,7 @@ bp.erp.waveform_topomap(
 # ---------------
 
 bp.erp.waveform_topomap(
-    {"Face": evokeds["Face"]}, picks=roi, window=(0.13, 0.20)
+    {"Face": evokeds["Face"]}, picks=roi, windows=(0.13, 0.20)
 )
 
 # %%
@@ -40,12 +40,12 @@ crossed = {
     "Face/Scrambled": evokeds["Scrambled face"],
     "Car/Scrambled": evokeds["Scrambled car"],
 }
-bp.erp.waveform_topomap(crossed, picks=roi, window=(0.13, 0.20))
+bp.erp.waveform_topomap(crossed, picks=roi, windows=(0.13, 0.20))
 
 # %%
 # Six steps of response time
 # ----------------------------
 
 bp.erp.waveform_topomap(
-    bp.datasets.n170_speeds(), picks=roi, window=(0.13, 0.20)
+    bp.datasets.n170_speeds(), picks=roi, windows=(0.13, 0.20)
 )

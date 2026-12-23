@@ -151,7 +151,7 @@ def plot_curve(
     data: Mapping[str, Any] | Any,
     *,
     x: Any,
-    band: str | Mapping[str, Any] | None = None,
+    ci: Any = None,
     threshold: float | None = None,
     mark: float | Mapping[str, float] | None = None,
     xlabel: str = "K",
@@ -161,11 +161,15 @@ def plot_curve(
 ) -> Any:
     """Draw score curves over an ordered setting such as K.
 
-    ``data`` maps a series name to a 1-D curve or an ``(n_repeats, n_x)`` array (mean drawn). ``band="sd"`` or
-    ``"iqr"`` shades the spread over repeats, or pass ``{name: (lower, upper)}``. ``mark`` rings the chosen x.
+    ``data`` maps a series name to a 1-D curve or an ``(n_repeats, n_x)`` array (mean drawn). ``ci="sd"``,
+    ``"iqr"``, ``"se"``, ``True`` / float in ``(0, 1)`` shades the spread over repeats, or pass ``{name: (lower, upper)}``.
+    ``mark`` rings the chosen x.
     """
+    from .._masks import ci_half_width, parse_ci_spec
+
     series = dict(data) if isinstance(data, Mapping) else {"": data}
     xv = np.asarray(x, dtype=float)
+    ci_kind, _ = parse_ci_spec(ci, allow_spread=True)
     ax = new_ax(ax, mode="erp", style=style)
     active = apply_style(ax, style, n_series=len(series))
     if threshold is not None:
@@ -179,18 +183,20 @@ def plot_curve(
         y = v.mean(axis=0) if v.ndim == 2 else v
         col = colors[i]
         lim = None
-        if isinstance(band, Mapping):
-            lim = band.get(name)
-        elif band is not None:
-            if band not in ("sd", "iqr") or v.ndim != 2:
+        if isinstance(ci, Mapping):
+            lim = ci.get(name)
+        elif ci_kind != "none":
+            if v.ndim != 2 or ci_kind == "precomputed":
                 raise ValueError(
-                    "band must be 'sd' or 'iqr' with (n_repeats, n_x) data, or a {name: (lower, upper)} mapping."
+                    "ci must be 'sd', 'iqr', 'se', True/float with (n_repeats, n_x) data, or a {name: (lower, upper)} mapping."
                 )
-            lim = (
-                np.percentile(v, [25, 75], axis=0)
-                if band == "iqr"
-                else (y - v.std(axis=0, ddof=1), y + v.std(axis=0, ddof=1))
-            )
+            if ci_kind == "iqr":
+                lim = np.percentile(v, [25, 75], axis=0)
+            elif ci_kind == "sd":
+                lim = (y - v.std(axis=0, ddof=1), y + v.std(axis=0, ddof=1))
+            else:
+                half = ci_half_width(v, ci)
+                lim = (y - half, y + half)
         if lim is not None:
             tag("band", ax.fill_between(xv, lim[0], lim[1], color=col, alpha=0.16, lw=0, zorder=2), item=i)
         look = {"color": col, "lw": 1.2, "ls": dash[i], "marker": "o", "ms": 3.0, "mew": 0}
@@ -217,7 +223,8 @@ def plot_heatmap(
     *,
     row_labels: Sequence[str] | None = None,
     col_labels: Sequence[str] | None = None,
-    sig_mask: Any = None,
+    mask: Any = None,
+    alpha: float = 0.05,
     annotate: bool = True,
     fmt: str = ".2f",
     vlim: tuple[float, float] | None = None,
@@ -226,8 +233,10 @@ def plot_heatmap(
     ax: Any = None,
     style: Any = None,
 ) -> Any:
-    """Draw a rectangular table of effects as coloured cells. Cells in ``sig_mask`` get a dark frame."""
+    """Draw a rectangular table of effects as coloured cells. Cells in ``mask`` get a dark frame."""
     from matplotlib.patches import Rectangle
+    from .._masks import resolve_mask
+    from .._parts import note
 
     if hasattr(data, "columns"):
         row_labels = row_labels if row_labels is not None else [str(v) for v in data.index]
@@ -271,13 +280,13 @@ def plot_heatmap(
                     fontproperties=house_font(active.tick_size),
                 )
                 tag("value", text)
-    if sig_mask is not None:
-        sig = np.asarray(sig_mask, dtype=bool)
-        if sig.shape != m.shape:
-            raise ValueError(f"sig_mask shape {sig.shape} must match data shape {m.shape}.")
+    if mask is not None:
+        sig, mask_note = resolve_mask(mask, expected_shape=m.shape, alpha=alpha)
         for r, c in np.argwhere(sig):
             box = Rectangle((c - 0.45, r - 0.45), 0.9, 0.9, fill=False, ec=active.ink, lw=1.1, zorder=4)
             tag("significance", ax.add_patch(box))
+        if mask_note is not None:
+            note(mask_note)
     ax.set_xticks(range(n_c), col_labels if col_labels is not None else [str(i + 1) for i in range(n_c)])
     ax.set_yticks(range(n_r), row_labels if row_labels is not None else [str(i + 1) for i in range(n_r)])
     ax.tick_params(length=0)

@@ -57,17 +57,17 @@ def test_broken_electrodes_are_named():
     two = {"A": figures.evoked(), "B": figures.evoked(1.0)}
     two["B"].data[[3, 6]] = np.nan
     for draw in (
-        lambda: bp.erp.waveform(two),
-        lambda: bp.topo.topomap(two["B"], time=0.2),
-        lambda: bp.topo.topomap(two, window=(0.1, 0.2)),
+        lambda: bp.erp.waveform(two, combine="mean"),
+        lambda: bp.topo.topomap(two["B"], times=0.2),
+        lambda: bp.topo.topomap(two, windows=(0.1, 0.2)),
         lambda: bp.erp.butterfly(two["B"]),
     ):
         with pytest.raises(ValueError, match="Fz, Cz must be finite.*bads"):
             draw()
     for ev in two.values():
         ev.info["bads"] = ["Fz", "Cz"]
-    bp.erp.waveform(two)
-    bp.topo.topomap(two, window=(0.1, 0.2))
+    bp.erp.waveform(two, combine="mean")
+    bp.topo.topomap(two, windows=(0.1, 0.2))
 
 
 def test_a_panel_says_what_is_wrong_with_its_arguments():

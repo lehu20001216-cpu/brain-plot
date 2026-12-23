@@ -8,7 +8,7 @@ def seconds(times, *, size=None, name="times"):
     try:
         values = np.asarray(times, dtype=float)
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"{name} must be a numeric time vector; times 单位为秒 (times are in seconds)") from exc
+        raise ValueError(f"{name} must be a numeric time vector in seconds.") from exc
     if (
         values.ndim != 1
         or not values.size
@@ -18,8 +18,7 @@ def seconds(times, *, size=None, name="times"):
     ):
         raise ValueError(
             f"{name} must be a non-empty, finite, strictly increasing 1-D vector"
-            f"{f' of length {size}' if size is not None else ''}; "
-            "times 单位为秒 (times are in seconds)"
+            f"{f' of length {size}' if size is not None else ''} in seconds."
         )
     return values
 
@@ -29,9 +28,7 @@ def scale_eeg(unit):
     try:
         return {"V": 1e6, "mV": 1e3, "uV": 1.0, "µV": 1.0, "μV": 1.0}[unit]
     except (TypeError, KeyError) as exc:
-        raise ValueError(
-            "EEG amplitude unit must be 'V', 'mV' or 'µV' ('uV'); times 单位为秒 (times are in seconds)"
-        ) from exc
+        raise ValueError("EEG amplitude unit must be 'V', 'mV', or 'µV' ('uV').") from exc
 
 
 def uniform_centers(times, *, name="times", unit="seconds"):

@@ -34,7 +34,7 @@ def compose(*rows: Sequence[Panel], style: Any = None, max_width_mm: float = 180
     differ more than tenfold keep their own scale.
 
     In a figure of one row, scalp maps stand in a block as high as the waveform beside them; in one of several rows, up to
-    three stand side by side. ``topomap.panel(data, window=[...])`` with several windows is a table: a row per condition,
+    three stand side by side. ``topomap.panel(data, windows=[...])`` with several windows is a table: a row per condition,
     a column per window, in as many rows as the width needs. Waveforms with maps in their frame (``inset=``) stay wide:
     more than two in a row go on in further rows.
     """

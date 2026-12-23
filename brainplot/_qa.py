@@ -1729,7 +1729,7 @@ def _check_text_inside(drawn: _Drawn) -> QACheck:
         seen=f"{len(faults)} clipped text(s): {named[:3]}",
         clean="0 clipped texts",
         expected="all text inside figure canvas",
-        fix="widen margins, wrap long titles/labels, or adjust panel label offset",
+        fix="increase size_mm=, shorten or wrap long titles/labels, or pass bbox_inches='tight'",
     )
 
 
@@ -1749,7 +1749,7 @@ def _check_keys_inside(drawn: _Drawn) -> QACheck:
         seen=f"{len(faults)} clipped legend(s): {[d['panel_id'] for d in faults[:3]]}",
         clean="0 clipped legends",
         expected="all legends inside figure canvas",
-        fix="use shared_legend or adjust legend placement/margins",
+        fix="increase size_mm=, move the legend (legend=...), or pass bbox_inches='tight'",
     )
 
 

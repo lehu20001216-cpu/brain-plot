@@ -1070,9 +1070,11 @@ def quantiles(
     data: Any,
     *,
     times: Any = ...,
-    band: Any = ...,
+    ci: Any = ...,
     baseline: Any = ...,
-    sig_mask: Any = ...,
+    mask: Any = ...,
+    alpha: Any = ...,
+    windows: Any = ...,
     colors: Any = ...,
     ylabel: Any = ...,
     time_unit: Any = ...,
@@ -1088,6 +1090,7 @@ def quantiles(
     line_width: float | list[float] | None = ...,
     line_style: str | list[str] | None = ...,
     line_alpha: float | list[float] | None = ...,
+    band: bool | None = ...,
     band_color: Any = ...,
     band_alpha: float | list[float] | None = ...,
     zero_line: bool | None = ...,
@@ -1127,11 +1130,12 @@ def quantiles(
     r"""
     Draw one or more quantities over time (difference wave, band power, GFP, map dissimilarity ...).
 
-    ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``band`` = ``"ci95"`` or ``"sem"`` across
-    subjects) or to an ``(n_times,)`` curve without band. ``sig_mask`` is one mask, or ``{name: mask}``; each series
-    gets its own bar under the curves. ``time_unit=None`` draws ``times`` as given, for other ordered settings such as
-    percentiles or blocks; name that axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel.
-    ``band_label`` says in the caption what the band is, when it is not the plain one across subjects.
+    ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``ci`` = ``True``/``0.95``/``"se"`` across
+    subjects) or to an ``(n_times,)`` curve without band. ``mask`` is a 1-D boolean mask, ``(start, stop)`` intervals,
+    an MNE cluster result ``(clusters, p_values)``, or ``{name: mask}``; each series gets its own bar under the curves.
+    ``time_unit=None`` draws ``times`` as given, for other ordered settings such as percentiles or blocks; name that
+    axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel. ``band_label`` says in the
+    caption what the band is, when it is not the plain one across subjects.
 
     Factorial designs
     -----------------

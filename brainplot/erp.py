@@ -83,7 +83,7 @@ def plot(
     style : str | Style | None, optional
         Optional style preset override.
     **kwargs
-        Additional renderer options (e.g. ``band``, ``windows``, ``polarity``,
+        Additional renderer options (e.g. ``ci``, ``windows``, ``invert_y``,
         ``sort_by``, ``sigma``, ``title``, ``xlabel``, ``ylabel``, ``xlim``, ``ylim``,
         ``caption``, ``save``).
 
@@ -125,13 +125,10 @@ def plot(
     if style is not None:
         kwargs["style"] = style
 
-    if kind == "difference" or (kind == "gfp" and isinstance(data, Mapping)):
-        from . import stats
-
-        if kind == "gfp":
-            data, kwargs["times"] = _gfp_curves(data, kwargs.get("times"))
-        kwargs.setdefault("ylabel", "Difference (µV)" if kind == "difference" else "GFP (µV)")
-        return stats.plot(data, kind="timecourse", **kwargs)
+    if kind == "difference":
+        return _draw_difference(data, compose=compose, **kwargs)
+    if kind == "gfp" and isinstance(data, Mapping):
+        return _draw_gfp_mapping(data, **kwargs)
 
     if kind == "gfp":
         from . import microstate
@@ -166,7 +163,7 @@ def plot(
     if kind == "butterfly_topomap":
         post_opts = collect_post_plot_options(kwargs)
         joint_title = post_opts.pop("title", None)
-        style_ov = extract_style_overrides(kwargs, keep=frozenset({"polarity", "cmap"}), figure=kind, takes=takes(kind))
+        style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}), figure=kind, takes=takes(kind))
         with scoped_style(style_ov) as active:
             from ._render.joint import plot_erp_joint
 
@@ -183,7 +180,7 @@ def plot(
         kwargs["show_colorbar"] = False  # the layout leaves no room for it
     style_ov = extract_style_overrides(
         kwargs,
-        keep=frozenset({"polarity", "cmap"}),
+        keep=frozenset({"cmap"}),
         figure=figure,
         takes=takes(figure) if figure == "waveform" else (),
     )
@@ -318,14 +315,14 @@ def plot(
                 and (type(cond_vals[0][0]).__module__ or "").startswith("mne")
             ):
                 means = np.vstack([arr_a.mean(axis=0), arr_b.mean(axis=0)])
-                if kwargs.get("band") is None and arr_a.shape[0] >= 2 and arr_b.shape[0] >= 2:
+                if kwargs.get("ci") is None and arr_a.shape[0] >= 2 and arr_b.shape[0] >= 2:
                     sems = np.vstack(
                         [
                             arr_a.std(axis=0, ddof=1) / np.sqrt(arr_a.shape[0]),
                             arr_b.std(axis=0, ddof=1) / np.sqrt(arr_b.shape[0]),
                         ]
                     )
-                    kwargs["band"] = sems
+                    kwargs["ci"] = sems
                 kwargs.setdefault("labels", cond_names)
                 kwargs.setdefault("unit", "uV")
                 plot_data = means
@@ -373,17 +370,144 @@ def joint(data: Any, **kwargs: Any) -> Display:
     return plot(data, kind="butterfly_topomap", **kwargs)
 
 
-def _gfp_curves(data: Mapping[str, Any], times: Any) -> tuple[dict[str, Any], Any]:
+def _subtract_evoked(ev_a: Any, ev_b: Any, name_a: str, name_b: str) -> Any:
+    """Return a copy of *ev_a* with ``ev_a.data - ev_b.data``, checking channels and times match."""
+    import numpy as np
+
+    if list(ev_a.ch_names) != list(ev_b.ch_names):
+        raise ValueError(f"bp.erp.difference(): channels of {name_a!r} and {name_b!r} do not match.")
+    if ev_a.times.shape != ev_b.times.shape or not np.allclose(ev_a.times, ev_b.times, atol=1e-9):
+        raise ValueError(f"bp.erp.difference(): time grids of {name_a!r} and {name_b!r} do not match.")
+    diff = ev_a.copy()
+    diff.data = np.asarray(ev_a.data, dtype=float) - np.asarray(ev_b.data, dtype=float)
+    return diff
+
+
+def _is_mne_obj(obj: Any) -> bool:
+    return (type(obj).__module__ or "").split(".", 1)[0] == "mne"
+
+
+def _draw_difference(data: Any, *, compose: bool = False, **kwargs: Any) -> Display:
+    """Draw difference waves from MNE Evoked(s), a 2-condition Evoked dict, a difference table, or raw arrays."""
+    from ._masks import check_volts_array
+
+    from_table = bool(kwargs.pop("_from_table", False))
+    first_val = next(iter(data.values()), None) if isinstance(data, Mapping) else data
+    first_item = first_val[0] if isinstance(first_val, list) and first_val else first_val
+    is_mne = _is_mne_obj(first_item)
+
+    if is_mne:
+        diff_label: str | None = None
+        plot_data = data
+        if from_table and isinstance(data, list) and data and _is_mne_obj(data[0]):
+            plot_data = {getattr(data[0], "comment", "") or "Difference": data}
+        elif isinstance(data, Mapping) and not from_table:
+            if len(data) != 2:
+                names = list(data)
+                raise ValueError(
+                    f"bp.erp.difference() with a dict of Evoked objects expects 2 conditions (first minus second); "
+                    f"got {len(data)} ({names}).\n"
+                    '  Pass two conditions: bp.erp.difference({"Face": ev_a, "Car": ev_b}, picks="Pz")\n'
+                    '  Or from a table: bp.erp.difference(bp.difference(table, condition=("Face", "Car")), picks="Pz")'
+                )
+            (name_a, val_a), (name_b, val_b) = list(data.items())
+            diff_label = f"{name_a} − {name_b}"
+            if isinstance(val_a, list) and isinstance(val_b, list):
+                if len(val_a) != len(val_b):
+                    raise ValueError(
+                        f"bp.erp.difference(): {name_a!r} has {len(val_a)} subjects and {name_b!r} has {len(val_b)}."
+                    )
+                plot_data = {diff_label: [_subtract_evoked(a, b, name_a, name_b) for a, b in zip(val_a, val_b)]}
+            else:
+                plot_data = _subtract_evoked(val_a, val_b, name_a, name_b)
+
+        post_opts = collect_post_plot_options(kwargs)
+        post_opts.setdefault("ylabel", "Difference (µV)")
+        style_ov = extract_style_overrides(
+            kwargs, keep=frozenset({"cmap"}), figure="difference", takes=takes("difference")
+        )
+        with scoped_style(style_ov) as active:
+            from ._parts import part_looks
+            from ._render._axes import styled_legend
+            from ._render.waveform import plot_erp_waveform
+
+            prepare_axes_and_cax(kwargs, with_cax=False)
+            if post_opts.get("ylim") is not None:
+                kwargs["ylim"] = post_opts["ylim"]
+            if diff_label is not None and not isinstance(plot_data, Mapping):
+                kwargs.setdefault("labels", [diff_label])
+            ax_wf = plot_erp_waveform(plot_data, compose=compose, **kwargs)
+            if diff_label is not None and not compose and ax_wf.get_legend() is None:
+                key = part_looks("waveform", active)("legend")
+                if key is not None:
+                    styled_legend(ax_wf, active, key, labelspacing=0.25)
+            rfig = root_figure(ax_wf)
+            nat_size = None
+            guides = None
+            if compose:
+                from ._guides import extract_legend_guide
+                from ._tokens import LAYOUT_TOKENS
+
+                nat_size = (LAYOUT_TOKENS.ts_panel_w_mm, LAYOUT_TOKENS.ts_panel_h_mm)
+                lg = extract_legend_guide(ax_wf)
+                guides = [lg] if lg is not None else []
+            disp = Display(rfig, ax_wf, kind="erp", natural_size_mm=nat_size, guides=guides)
+            return apply_post_plot_options(disp, post_opts, active=active)
+
+    unit = kwargs.pop("unit", None)
+    data = check_volts_array(data, unit, caller="bp.erp.difference")
+    kwargs.setdefault("ylabel", "Difference (µV)")
+    post_opts = collect_post_plot_options(kwargs)
+    style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}), figure="difference", takes=takes("difference"))
+    with scoped_style(style_ov) as active:
+        from ._render.group_panels import plot_timecourse
+
+        prepare_axes_and_cax(kwargs, with_cax=False)
+        ax_out = plot_timecourse(data, **kwargs)
+        rfig = root_figure(ax_out)
+        nat_size = None
+        guides = None
+        if compose:
+            from ._guides import extract_legend_guide
+            from ._tokens import LAYOUT_TOKENS
+
+            nat_size = (LAYOUT_TOKENS.ts_panel_w_mm, LAYOUT_TOKENS.ts_panel_h_mm)
+            lg = extract_legend_guide(ax_out)
+            guides = [lg] if lg is not None else []
+        disp = Display(rfig, ax_out, kind="stats", natural_size_mm=nat_size, guides=guides)
+        return apply_post_plot_options(disp, post_opts, active=active)
+
+
+def _draw_gfp_mapping(data: Mapping[str, Any], **kwargs: Any) -> Display:
+    """Draw one GFP curve per condition for a mapping of Evokeds or precomputed GFP arrays."""
+    unit = kwargs.pop("unit", None)
+    data_curves, times = _gfp_curves(data, kwargs.get("times"), unit=unit)
+    kwargs["times"] = times
+    kwargs.setdefault("ylabel", "GFP (µV)")
+    kwargs.pop("compose", None)
+    post_opts = collect_post_plot_options(kwargs)
+    style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}), figure="gfp")
+    with scoped_style(style_ov) as active:
+        from ._render.group_panels import plot_timecourse
+
+        prepare_axes_and_cax(kwargs, with_cax=False)
+        ax_out = plot_timecourse(data_curves, **kwargs)
+        disp = Display(root_figure(ax_out), ax_out, kind="stats")
+        return apply_post_plot_options(disp, post_opts, active=active)
+
+
+def _gfp_curves(data: Mapping[str, Any], times: Any, *, unit: str | None = None) -> tuple[dict[str, Any], Any]:
     """GFP in µV of each ``Evoked``, or one row per subject of a list of them; curves pass through."""
     import numpy as np
 
+    from ._masks import check_volts_array
     from ._render.microstate import _amplitudes
 
     out = {}
     for name, value in data.items():
         group = value if isinstance(value, (list, tuple)) else [value]
         if not all(hasattr(ev, "info") for ev in group):
-            out[name] = value
+            out[name] = check_volts_array(value, unit, caller="bp.erp.gfp")
             continue
         curves = []
         for ev in group:
@@ -397,8 +521,8 @@ def _waveform_topomap(
     data: Any,
     *,
     picks: Sequence[str] | str | None = None,
-    window: tuple[float, float] | None = None,
-    windows: Sequence[tuple[Any, ...]] | None = None,
+    combine: str | None = None,
+    windows: Sequence[tuple[Any, ...]] | tuple[float, float] | None = None,
     component: str | None = None,
     map_placement: str | None = None,
     overlay: str | None = None,
@@ -408,9 +532,7 @@ def _waveform_topomap(
     colors: Sequence[str] | None = None,
     linestyles: Sequence[str] | None = None,
     xlim: tuple[float, float] | None = None,
-    polarity: str | None = None,
     cmap: str | None = None,
-    figsize: tuple[float, float] | None = None,
     gif: Any = None,
     style: Any = None,
     **kwargs: Any,
@@ -423,11 +545,11 @@ def _waveform_topomap(
         ``{group: {cond_key: mne.Evoked}}`` or single-group ``{cond_key: mne.Evoked}``.
     picks : str | sequence of str | None, optional
         ROI channel name(s) averaged for the waveform panels.
-    window : tuple of float | None, optional
-        Component window ``(tmin, tmax)`` in seconds (or ms if > 10).
-    windows : sequence of tuple | None, optional
-        ``[(tmin, tmax, name)]``. Several windows make a table of maps on one scale: a column per window in the
-        order given, a row per condition.
+    combine : {"mean", None}, optional
+        Explicitly average all EEG channels when ``picks`` is omitted or selects a channel type.
+    windows : tuple or sequence of tuples | None, optional
+        One window ``(tmin, tmax)`` or ``[(tmin, tmax, name), ...]`` in seconds. Several windows make a table
+        of maps on one scale: a column per window in the order given, a row per condition.
     component : str | None, optional
         Component label (e.g. ``'N400'``) placed above the window band / panel.
     map_placement : {'side', 'below', 'inset'} | None, optional
@@ -443,14 +565,13 @@ def _waveform_topomap(
     gif : path | None, optional
         Write an animation instead and return its path: the maps move through time above the waveform of ``picks``.
         ``data`` is then one Evoked or ``{name: Evoked}``; without ``picks`` the lower panel is the butterfly plot of
-        the Evoked, or one GFP curve per name. Takes ``times``, ``average``, ``band``, ``vlim``, ``ms_per_frame``, ``dpi``.
+        the Evoked, or one GFP curve per name. Takes ``times``, ``average``, ``ci``, ``vlim``, ``ms_per_frame``, ``dpi``.
     parts : dict, optional
         Looks of one panel by figure name, ``{"waveform": {"line": {"width": 2}}, "topomap.2": {"head": False}}``;
         ``.2`` is the second map drawn. Arguments such as ``head_width=1`` go to every panel that has the part.
     """
     if gif is not None:
         still = {
-            "window": window,
             "component": component,
             "overlay": overlay,
             "cond_labels": cond_labels,
@@ -458,8 +579,6 @@ def _waveform_topomap(
             "grid": grid,
             "linestyles": linestyles,
             "xlim": xlim,
-            "polarity": polarity,
-            "figsize": figsize,
         }
         unused = [name for name, value in still.items() if value is not None]
         if unused:
@@ -475,7 +594,7 @@ def _waveform_topomap(
         disp = plot_erp_combo(
             data,
             picks=picks,
-            window=window,
+            combine=combine,
             windows=windows,
             component=component,
             map_placement=map_placement,
@@ -486,9 +605,7 @@ def _waveform_topomap(
             colors=colors,
             linestyles=linestyles,
             xlim=xlim,
-            polarity=polarity,
             cmap=cmap,
-            figsize=figsize,
             style=style,
         )
         return apply_post_plot_options(disp, post_opts, active=active)

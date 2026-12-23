@@ -5,7 +5,7 @@ distribution diagnostics, and connectivity matrices::
 
     import brainplot as bp
 
-    disp = bp.stats.raster(tvals, times=times, channels=ch_names, sig_mask=mask)
+    disp = bp.stats.raster(tvals, times=times, ch_names=ch_names, mask=mask)
     disp = bp.stats.scatter(df, x="rt", y="acc")
     disp = bp.stats.connectivity(corr_mat, labels=roi_names)
 """
@@ -107,8 +107,6 @@ def plot(
 
             from .compute import compute_paired_or_onesample_stats
 
-            if "ch_names" in kwargs and "channels" not in kwargs:
-                kwargs["channels"] = kwargs.pop("ch_names")
             stat_method = kwargs.pop("stat_method", "fdr")
             alpha = float(kwargs.pop("alpha", 0.05))
 
@@ -134,11 +132,11 @@ def plot(
                 if a_arr.ndim == 3 and b_arr.ndim == 3:
                     stat_res = compute_paired_or_onesample_stats(a_arr, b_arr, method=stat_method, alpha=alpha)
                     plot_vals = stat_res["tvals"]
-                    kwargs.setdefault("sig_mask", stat_res["sig_mask"])
+                    kwargs.setdefault("mask", stat_res["sig_mask"])
                     if t_a is not None and "times" not in kwargs:
                         kwargs["times"] = t_a
-                    if ch_a is not None and "channels" not in kwargs:
-                        kwargs["channels"] = ch_a
+                    if ch_a is not None and "ch_names" not in kwargs:
+                        kwargs["ch_names"] = ch_a
                     cond_traces = {
                         "Condition A": np.mean(a_arr, axis=0),
                         "Condition B": np.mean(b_arr, axis=0),
@@ -149,11 +147,11 @@ def plot(
                 if arr_3d.ndim == 3:
                     stat_res = compute_paired_or_onesample_stats(arr_3d, method=stat_method, alpha=alpha)
                     plot_vals = stat_res["tvals"]
-                    kwargs.setdefault("sig_mask", stat_res["sig_mask"])
+                    kwargs.setdefault("mask", stat_res["sig_mask"])
                     if t_a is not None and "times" not in kwargs:
                         kwargs["times"] = t_a
-                    if ch_a is not None and "channels" not in kwargs:
-                        kwargs["channels"] = ch_a
+                    if ch_a is not None and "ch_names" not in kwargs:
+                        kwargs["ch_names"] = ch_a
                     cond_traces = {"Grand mean": np.mean(arr_3d, axis=0)}
 
             if kind == "topomap":
@@ -172,23 +170,16 @@ def plot(
                 )
                 return disp
 
+            from ._masks import normalize_windows
             from ._render._axes import style_colorbar
             from ._render.spectral import plot_cluster_raster
 
-            highlight_window = kwargs.pop("highlight_window", None)
+            windows_arg = kwargs.pop("windows", None)
             quantity = kwargs.pop("quantity", None)  # colour-bar name when the cells are not a statistic, e.g. "µV"
             external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
-            ax_out = plot_cluster_raster(plot_vals, **kwargs)
-            if highlight_window is not None:
-                ax_out.axvspan(
-                    float(highlight_window[0]),
-                    float(highlight_window[1]),
-                    color="none",
-                    ec=active.ink,
-                    lw=0.6,
-                    ls="--",
-                    zorder=5,
-                )
+            ax_out = plot_cluster_raster(plot_vals, alpha=alpha, **kwargs)
+            for win in normalize_windows(windows_arg) or ():
+                ax_out.axvspan(float(win[0]), float(win[1]), color="none", ec=active.ink, lw=0.6, ls="--", zorder=5)
             stat_lbl = quantity or str(kwargs.get("statistic", "t"))
             if external_cax is not None and ax_out.images:
                 cb = root_figure(ax_out).colorbar(ax_out.images[0], cax=external_cax)
@@ -464,6 +455,20 @@ def _window_cluster_pvalue(
     return None
 
 
+def _resolve_cluster_mask(mask: Any, shape: tuple[int, int], alpha: float, transposed: bool) -> Any:
+    from ._masks import resolve_mask
+    from ._parts import note
+
+    if mask is None:
+        return None
+    mask_arr, mask_note = resolve_mask(
+        mask, expected_shape=shape, alpha=alpha, allow_transpose=True, transposed=transposed
+    )
+    if mask_note:
+        note(mask_note)
+    return mask_arr
+
+
 def _plot_cluster_topomap_impl(
     values: Any,
     *,
@@ -474,8 +479,8 @@ def _plot_cluster_topomap_impl(
     post_opts: dict[str, Any] | None = None,
     info: Any = None,
     times: Any = None,
-    channels: Any = None,
-    sig_mask: Any = None,
+    ch_names: Any = None,
+    mask: Any = None,
     statistic: str = "t",
     windows: Any = None,
     n_maps: int = 4,
@@ -494,48 +499,45 @@ def _plot_cluster_topomap_impl(
     style: Any = None,
     **kwargs: Any,
 ) -> Display:
-    """Render cluster-permutation scalp topomap sequence with optional cluster-averaged waveform."""
+    """Render cluster-permutation scalp topomap sequence with optional cluster-averaged waveform.
+
+    Accepts both ``(n_channels, n_times)`` and MNE-style ``(n_times, n_channels)`` arrays when
+    ``n_times != n_channels``; square matrices are interpreted as ``(n_channels, n_times)``.
+    """
     import mne
     import numpy as np
 
     from ._house import MM
     from ._inputs import seconds
+    from ._masks import normalize_windows, orient_channel_time
     from ._render._axes import apply_style, house_font, set_tick_fonts, time_axis
     from ._render.topomap import plot_topomap_row
 
     if info is None or not isinstance(info, mne.Info):
         raise ValueError(
-            "kind='cluster_topomap' requires info= (an mne.Info with sensor coordinates). "
+            "bp.stats.topomap() requires info= (an mne.Info with sensor coordinates). "
             "Pass info=info or supply lists of mne.Evoked objects."
         )
     if len(info["ch_names"]) < 2:
         raise ValueError(
-            f"kind='cluster_topomap' requires at least 2 channels with sensor coordinates; got {len(info['ch_names'])}."
+            f"bp.stats.topomap() requires at least 2 channels with sensor coordinates; got {len(info['ch_names'])}."
         )
-
-    mat = np.asarray(values, dtype=float)
-    if mat.ndim != 2:
-        raise ValueError(
-            f"cluster_topomap expects a 2-D (n_channels, n_times) statistic matrix; got shape {mat.shape}."
-        )
+    if times is None:
+        raise ValueError("bp.stats.topomap() requires times= (1-D array in seconds).")
+    times_s = seconds(times)
+    mat, _ch_list, transposed = orient_channel_time(values, times=times_s, ch_names=ch_names, info=info)
     if mat.shape[0] != len(info["ch_names"]):
         raise ValueError(
             f"Statistic channel count ({mat.shape[0]}) does not match info channel count ({len(info['ch_names'])})."
         )
-    if times is None:
-        raise ValueError("kind='cluster_topomap' requires times= (1-D array in seconds).")
-    times_s = seconds(times, size=mat.shape[1])
 
-    mask_arr: np.ndarray | None = None
-    if sig_mask is not None:
-        mask_arr = np.asarray(sig_mask, dtype=bool)
-        if mask_arr.shape != mat.shape:
-            raise ValueError(f"sig_mask shape {mask_arr.shape} must match statistic matrix shape {mat.shape}.")
+    mask_arr = _resolve_cluster_mask(mask, mat.shape, alpha, transposed)
+    norm_windows = [(float(w[0]), float(w[1])) for w in normalize_windows(windows) or ()] or None
 
     stat_name = str(statistic or "t").strip()
     stat_unit = "F" if stat_name.upper() == "F" else "t"
 
-    win_bounds, has_sig = _select_cluster_windows(times_s, mask_arr, windows=windows, n_maps=n_maps)
+    win_bounds, has_sig = _select_cluster_windows(times_s, mask_arr, windows=norm_windows, n_maps=n_maps)
     n_win = len(win_bounds)
     win_maps = np.zeros((n_win, mat.shape[0]), dtype=float)
     win_masks = np.zeros((n_win, mat.shape[0]), dtype=bool)

@@ -33,7 +33,7 @@ bp.erp.waveform(two, by="electrode")
 
 table = bp.datasets.n170()
 bp.erp.waveform(
-    table, picks=roi, hue="condition", condition=["Face", "Car"], band="ci95"
+    table, picks=roi, hue="condition", condition=["Face", "Car"], ci=0.95
 )
 
 # %%
@@ -80,5 +80,5 @@ bp.erp.waveform(
     bp.difference(table, condition=("Face", "Car")),
     picks=roi,
     hue="sex",
-    band="ci95",
+    ci=0.95,
 )

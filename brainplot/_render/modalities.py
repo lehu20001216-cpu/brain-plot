@@ -142,6 +142,7 @@ def plot_erp_image(
     *,
     times: Any = None,
     picks: Any = None,
+    combine: Any = None,
     unit: str | None = None,
     sort_by: Sequence[float] | np.ndarray | None = None,
     overlay_times: Sequence[float] | np.ndarray | None = None,
@@ -202,7 +203,7 @@ def plot_erp_image(
     >>> ax = bp.plot_erp_image(trials, times=t, unit="uV")
     """
     check_time_unit(time_unit)
-    mat, t_sec = extract_epochs_matrix(data, times=times, picks=picks, unit=unit)
+    mat, t_sec = extract_epochs_matrix(data, times=times, picks=picks, unit=unit, combine=combine)
     n_trials = mat.shape[0]
     sort_idx = None
     sorted_sort_vals = None
@@ -282,24 +283,32 @@ def plot_erp_image(
     return ax
 
 
-def _mean_ci95(vals: np.ndarray) -> tuple[float, float]:
-    """Return (mean, half_width_of_95_ci) for finite 1-D observations."""
+def _mean_ci95(vals: np.ndarray, ci: Any = True) -> tuple[float, float]:
+    """Return (mean, half_width) for finite 1-D observations according to ``ci`` (default 95% CI)."""
+    from .._masks import parse_ci_spec
+
     arr = np.asarray(vals, dtype=float)
     arr = arr[np.isfinite(arr)]
     n = arr.size
     if n == 0:
         return np.nan, 0.0
     m = float(np.mean(arr))
-    if n < 2:
+    kind, level = parse_ci_spec(ci)
+    if n < 2 or kind == "none":
         return m, 0.0
     se = float(np.std(arr, ddof=1) / np.sqrt(n))
-    try:
-        from scipy.stats import t as student_t
+    if kind == "se":
+        return m, se
+    if kind == "ci":
+        lvl = float(level or 0.95)
+        try:
+            from scipy.stats import t as student_t
 
-        crit = float(student_t.ppf(0.975, df=n - 1))
-    except Exception:
-        crit = 1.96
-    return m, crit * se
+            crit = float(student_t.ppf(0.5 + 0.5 * lvl, df=n - 1))
+        except Exception:
+            crit = 1.96
+        return m, crit * se
+    return m, 0.0
 
 
 def _quartile_mark(ax, at: float, vals: np.ndarray, col: str, i: int) -> None:
@@ -358,7 +367,9 @@ def _estimate(ax, xs, means, halves, mean, bar, i: int, n: int, col, *, z: float
     return [tuple(drawn)] if drawn else []
 
 
-def _note_points(dots, mean, bar, counts: Mapping[str, int], data: Any = None) -> None:
+def _note_points(dots, mean, bar, counts: Mapping[str, int], data: Any = None, ci: Any = True) -> None:
+    from .._masks import parse_ci_spec
+
     attrs = getattr(data, "attrs", {})
     if attrs.get(NOTE):
         note(attrs[NOTE])
@@ -372,7 +383,13 @@ def _note_points(dots, mean, bar, counts: Mapping[str, int], data: Any = None) -
         }
         text = what[mean is not None, bar is not None]
         inside = " within subjects (Cousineau–Morey)" if ERRORS in getattr(data, "columns", ()) else ""
-        note(f"{text}{' 95% confidence interval of the mean' + inside if bar is not None else ''}.")
+        ci_kind, ci_level = parse_ci_spec(ci)
+        if ci_kind == "se":
+            desc = " SE" + inside
+        else:
+            pct = f"{(ci_level or 0.95) * 100:g}%"
+            desc = f" {pct} confidence interval of the mean" + inside
+        note(f"{text}{desc if bar is not None else ''}.")
     note_counts(counts)
 
 
@@ -410,12 +427,16 @@ def _name_categories(ax: Axes, names: Sequence[str]) -> None:
     ax.set_xticks(range(len(names)), two)
 
 
-def _groups_with_ci(data: Any, x: Any, y: Any, order: Any):
-    """Groups, their values, half of each 95% interval (within subjects when asked for), and the axis names."""
+def _ci_bar(look: Any, ci: Any) -> Any:
+    return None if ci in (False, None) else look("errorbar")
+
+
+def _groups_with_ci(data: Any, x: Any, y: Any, order: Any, ci: Any = True):
+    """Groups, their values, half of each interval (within subjects when asked for), and the axis names."""
     groups, arrays, x_name, y_name = _grouped_arrays(data, x=x, y=y, order=order, name="behavior data")
     own = ERRORS in getattr(data, "columns", ())
     spread = _grouped_arrays(data, x=x, y=ERRORS, order=order, name="behavior data")[1] if own else arrays
-    return groups, arrays, [_mean_ci95(v)[1] for v in spread], x_name, y_name
+    return groups, arrays, [_mean_ci95(v, ci)[1] for v in spread], x_name, y_name
 
 
 def plot_behavior(
@@ -429,7 +450,7 @@ def plot_behavior(
     order: Sequence[str] | None = None,
     hue_order: Sequence[str] | None = None,
     show_points: bool = True,
-    ci: bool = True,
+    ci: bool | float | str | None = True,
     colors: Sequence[Any] | Mapping[str, Any] | None = None,
     ax: Axes | None = None,
     style: str | Style | None = None,
@@ -487,7 +508,7 @@ def plot_behavior(
         active = with_colors(apply_style(ax, style, n_series=len(hues)), colors, hues)
         look = part_looks("points by hue" if dodge else "interaction", active)
         dots = look("point") if show_points else None
-        mean, bar = look("estimate"), look("errorbar")
+        mean, bar = look("estimate"), _ci_bar(look, ci)
         joined = None if dodge else look("line")  # x levels without an order are not joined
         pos = np.arange(len(groups), dtype=float)
         rng = np.random.default_rng(0)
@@ -511,9 +532,9 @@ def plot_behavior(
                         else rng.uniform(-0.045, 0.045, size=vals.size)
                     )
                     _dots(ax, xs_h[g_i] + jitter, vals, dots, h_i, len(hues), col)
-                m, ci = np.mean(vals) if vals.size else np.nan, _mean_ci95(cell[spread])[1]
+                m, ci_w = np.mean(vals) if vals.size else np.nan, _mean_ci95(cell[spread], ci)[1]
                 means_h.append(m)
-                cis_h.append(ci)
+                cis_h.append(ci_w)
             keys += _estimate(
                 ax, xs_h, means_h, cis_h, mean, bar, h_i, len(hues), col, z=4, line=joined, label=str(h_val)
             )
@@ -525,11 +546,11 @@ def plot_behavior(
         key = look("legend") if keys else None
         if key is not None:
             styled_legend(ax, active, key, handles=keys, labels=[str(h) for h in hues])
-        _note_points(dots, mean, bar, counts, data)
+        _note_points(dots, mean, bar, counts, data, ci=ci)
         return ax
 
     if kind == "paired_points":
-        groups, arrays, halves, x_lbl, y_lbl = _groups_with_ci(data, x, y, order)
+        groups, arrays, halves, x_lbl, y_lbl = _groups_with_ci(data, x, y, order, ci=ci)
 
         beh_w_mm = min(
             88.0, max(45.0, len(groups) * LAYOUT_TOKENS.behavior_cond_step_mm + LAYOUT_TOKENS.behavior_margin_mm)
@@ -589,7 +610,7 @@ def plot_behavior(
             tag("errorbar", *mean[1], *mean[2], item=i)
         note("Grey lines join the values of one subject.")
         _note_points(
-            True, True if ci else None, True if ci else None, {g: v.size for g, v in zip(groups, arrays)}, data
+            True, True if ci else None, True if ci else None, {g: v.size for g, v in zip(groups, arrays)}, data, ci=ci
         )
 
         ax.set_xlim(-0.42, len(groups) - 0.58)
@@ -599,7 +620,7 @@ def plot_behavior(
         return ax
 
     if kind == "point_ci":
-        groups, arrays, halves, x_lbl, y_lbl = _groups_with_ci(data, x, y, order)
+        groups, arrays, halves, x_lbl, y_lbl = _groups_with_ci(data, x, y, order, ci=ci)
 
         beh_w_mm = min(
             88.0, max(45.0, len(groups) * LAYOUT_TOKENS.behavior_cond_step_mm + LAYOUT_TOKENS.behavior_margin_mm)
@@ -614,7 +635,7 @@ def plot_behavior(
         ax = new_ax(ax, figsize=(beh_w_mm * MM, beh_h_mm * MM), mode="behavior", style=style)
         active = with_colors(apply_style(ax, style, n_series=len(groups)), colors, groups)
         look = part_looks("points", active)
-        dots, mean, bar = look("point") if show_points else None, look("estimate"), look("errorbar")
+        dots, mean, bar = look("point") if show_points else None, look("estimate"), _ci_bar(look, ci)
         pos = np.arange(len(groups), dtype=float)
         rng = np.random.default_rng(0)
 
@@ -625,7 +646,7 @@ def plot_behavior(
                 _dots(ax, pos[i] + jitter, vals, dots, i, len(groups), col)
             m, half = float(np.mean(vals)), halves[i]
             _estimate(ax, [pos[i]], [m], [half], mean, bar, i, len(groups), col, z=5)
-        _note_points(dots, mean, bar, {str(g): v.size for g, v in zip(groups, arrays)}, data)
+        _note_points(dots, mean, bar, {str(g): v.size for g, v in zip(groups, arrays)}, data, ci=ci)
 
         ax.set_xlim(-0.45, len(groups) - 0.55)
         _name_categories(ax, groups)
@@ -633,7 +654,7 @@ def plot_behavior(
         ax.set_ylabel(_axis_label(y_lbl), fontproperties=house_font(active.font_size))
         return ax
 
-    groups, arrays, halves, x_lbl, y_lbl = _groups_with_ci(data, x, y, order)
+    groups, arrays, halves, x_lbl, y_lbl = _groups_with_ci(data, x, y, order, ci=ci)
 
     if kind == "raincloud":
         beh_w_mm = min(88.0, max(54.0, len(groups) * 13.0 + 22.0))

@@ -38,11 +38,11 @@ def _grid_rows(grid: Any) -> list[list[str]]:
 
 
 def _normalize_window(first: Any, component: str | None) -> tuple[float, float, str]:
-    """Return ``(tmin_ms, tmax_ms, comp_name)`` of one window."""
+    """Return ``(tmin_ms, tmax_ms, comp_name)`` of one window (input in seconds)."""
     if first is None:
-        raise ValueError("plot_erp_combo requires window=(tmin_s, tmax_s) or windows=[(tmin_s, tmax_s, name)].")
+        raise ValueError("waveform_topomap requires windows=(tmin_s, tmax_s) or windows=[(tmin_s, tmax_s, name)].")
     if isinstance(first, str) or len(first) not in (2, 3):
-        raise ValueError("A window must be (tmin, tmax) or (tmin, tmax, name).")
+        raise ValueError("A window must be (tmin, tmax) or (tmin, tmax, name) in seconds.")
     lo, hi, name = float(first[0]), float(first[1]), str(first[2]) if len(first) == 3 else component or ""
     if abs(lo) <= 10.0 and abs(hi) <= 10.0:
         lo *= 1000.0
@@ -84,12 +84,40 @@ def _normalize_erp_combo_data(
     return groups, conds, ev_map, info, ms
 
 
+def _resolve_combo_roi(ref_ev: Any, info: Any, picks: Any, combine: Any) -> list[str]:
+    from .._masks import check_multi_channel_picks, validate_combine
+
+    validate_combine(combine)
+    check_multi_channel_picks(ref_ev, picks, combine, caller="bp.erp.waveform_topomap")
+    if picks is None:
+        return list(info["ch_names"])
+    if isinstance(picks, str):
+        return list(ref_ev.copy().pick(picks).ch_names) if picks not in info["ch_names"] else [picks]
+    return list(picks)
+
+
+def _combo_xlim_ms(ms: np.ndarray, xlim: Any) -> tuple[float, float]:
+    if xlim is None:
+        return float(ms[0]), float(ms[-1])
+    from .._pipeline import _parse_axis_limits
+
+    lo_s, hi_s = _parse_axis_limits(xlim, "xlim")
+    data_span_s = abs(float(ms[-1] - ms[0])) / 1000.0
+    req_span_s = abs(hi_s - lo_s)
+    if data_span_s > 0 and req_span_s > 20.0 * data_span_s:
+        raise ValueError(
+            f"xlim=({lo_s:g}, {hi_s:g}) spans {req_span_s:g} s, more than 20x the data time span ({data_span_s:g} s). "
+            f"xlim is in seconds; use xlim=({lo_s / 1000:g}, {hi_s / 1000:g})."
+        )
+    return lo_s * 1000.0, hi_s * 1000.0
+
+
 def plot_erp_combo(
     data: Any,
     *,
     picks: Sequence[str] | str | None = None,
-    window: tuple[float, float] | None = None,
-    windows: Sequence[tuple[Any, ...]] | None = None,
+    combine: Any = None,
+    windows: tuple[Any, ...] | Sequence[tuple[Any, ...]] | None = None,
     component: str | None = None,
     map_placement: str | None = None,
     overlay: str | None = None,
@@ -99,26 +127,22 @@ def plot_erp_combo(
     colors: Sequence[str] | None = None,
     linestyles: Sequence[str] | None = None,
     xlim: tuple[float, float] | None = None,
-    polarity: str | None = None,
     cmap: str | None = None,
-    figsize: tuple[float, float] | None = None,
     style: Any = None,
 ) -> Display:
     """Waveforms and their scalp maps: ``bp.compose`` panels, or maps inside the waveforms (``inset``)."""
-    if figsize is not None:
-        raise ValueError(
-            "figsize= has no effect on waveform_topomap: its panels set the size. Use max width in a mosaic."
-        )
     from .. import erp as _erp
     from .. import topo as _topo
     from .._assemble import compose
+    from .._masks import normalize_windows
 
     if map_placement not in (None, "side", "below", "inset"):
         raise ValueError(f"map_placement must be 'side', 'below' or 'inset'; got {map_placement!r}.")
     groups, conds, ev_map, info, ms = _normalize_erp_combo_data(data)
-    wins = [_normalize_window(w, component) for w in ([window] if windows is None else windows)]
-    if not wins:
-        raise ValueError("windows= is empty; it needs at least one (tmin, tmax) or (tmin, tmax, name).")
+    win_norm = normalize_windows(windows)
+    if not win_norm:
+        raise ValueError("windows= needs at least one (tmin, tmax) or (tmin, tmax, name) in seconds.")
+    wins = [_normalize_window(w, component) for w in win_norm]
     if len(wins) > 1 and map_placement == "inset":
         raise ValueError(
             "map_placement='inset' has room for the maps of one window; use 'side' or 'below' for several."
@@ -126,19 +150,12 @@ def plot_erp_combo(
     comp_name = wins[0][2]
     active = resolve_style(style)
     use_cmap = cmap if cmap is not None else active.cmap
-    use_polarity = polarity or active.polarity
-    negative_up = use_polarity == "negative_up"
+    negative_up = active.polarity == "negative_up"
 
-    if picks is None:
-        roi_names = list(info["ch_names"])
-    elif isinstance(picks, str):
-        roi_names = [picks]
-    else:
-        roi_names = list(picks)
+    roi_names = _resolve_combo_roi(ev_map[(groups[0], conds[0])], info, picks, combine)
     roi_idx = [info["ch_names"].index(ch) for ch in roi_names]
 
-    lo_ms = float(ms[0]) if xlim is None else (float(xlim[0]) * (1000.0 if abs(xlim[1]) <= 10.0 else 1.0))
-    hi_ms = float(ms[-1]) if xlim is None else (float(xlim[1]) * (1000.0 if abs(xlim[1]) <= 10.0 else 1.0))
+    lo_ms, hi_ms = _combo_xlim_ms(ms, xlim)
     t_mask = _sample_mask(ms, lo_ms, hi_ms)
     for lo, hi, _ in wins:
         w_mask = _sample_mask(ms, lo, hi)
@@ -162,13 +179,13 @@ def plot_erp_combo(
         if grid is not None:
             raise ValueError("grid= has no effect here; it belongs to map_placement='inset'.")
         sets = [{lab: get_ev(p, l) for l, lab in lines} for p, _ in panels_meta]
-        look = dict(colors=colors, linestyles=linestyles, polarity=use_polarity, xlim=(lo_ms / 1000.0, hi_ms / 1000.0))
+        look = dict(colors=colors, linestyles=linestyles, invert_y=negative_up, xlim=(lo_ms / 1000.0, hi_ms / 1000.0))
         waves = [
             _erp.waveform.panel(s, title=label or None, picks=roi_names, **look)
             for s, (_, label) in zip(sets, panels_meta)
         ]
         spans = [(lo / 1000.0, hi / 1000.0, *([name] if name else [])) for lo, hi, name in wins]
-        maps = [_topo.topomap.panel(s, window=spans if len(spans) > 1 else spans[0], cmap=use_cmap) for s in sets]
+        maps = [_topo.topomap.panel(s, windows=spans if len(spans) > 1 else spans[0], cmap=use_cmap) for s in sets]
         if map_placement is None:  # a block as high as the waveform goes beside it, a larger one below
             beside = len(lines) <= 4 if len(wins) == 1 else len(lines) == 2 and len(wins) <= 4
             map_placement = "side" if beside else "below"
@@ -236,7 +253,7 @@ def plot_erp_combo(
                         windows=None,
                         colors=colors,
                         linestyles=linestyles,
-                        polarity=use_polarity,
+                        invert_y=negative_up,
                         group_label=lbl,
                         roi_label=roi_text if first else False,
                         ylim=ylim_shared,
@@ -295,6 +312,15 @@ def plot_erp_combo(
     )
 
 
+def _first_window_ms(windows: Any) -> tuple[float, float]:
+    from .._masks import normalize_windows
+
+    win_norm = normalize_windows(windows)
+    if not win_norm or len(win_norm) != 1:
+        raise ValueError("windows must be a single (tmin, tmax) pair in seconds.")
+    return (float(win_norm[0][0]) * 1000.0, float(win_norm[0][1]) * 1000.0)
+
+
 def plot_microstate_states(
     data: Any,
     centers: Any,
@@ -302,7 +328,7 @@ def plot_microstate_states(
     info: Any = None,
     cond_labels: Mapping[str, str] | None = None,
     grid: Sequence[Sequence[str]] | None = None,
-    window_ms: tuple[float, float] = (0.0, 800.0),
+    windows: tuple[float, float] = (0.0, 0.8),
     min_segment_ms: float = 30.0,
     polarity: str = "sensitive",
     blocks: Sequence[str] = ("topo", "butterfly", "ribbon"),
@@ -320,7 +346,7 @@ def plot_microstate_states(
     ``centers`` is one set of templates, or ``{condition: templates}``: then each condition is a row with its own maps,
     such as averages of 1, 2, 4 and 8 trials. ``reference`` is a set of templates that gives these states their order;
     ``correlation=True`` writes the correlation with it below each map. ``layout="stacked"`` puts the maps of a row close above its GFP instead of
-    beside it.
+    beside it. ``windows`` is ``(tmin, tmax)`` in seconds.
     """
     from .. import microstate as _ms
     from ..mosaic import (
@@ -331,6 +357,7 @@ def plot_microstate_states(
         templates_panel_spec,
     )
 
+    window_ms = _first_window_ms(windows)
     tok = COMPOSE_CELL_MM["microstate_states"]
     if isinstance(data, Mapping):
         cond_keys = list(data.keys())
@@ -376,7 +403,7 @@ def plot_microstate_states(
     lo_ms, hi_ms = float(window_ms[0]), float(window_ms[1])
     w_mask = _sample_mask(ms, lo_ms, hi_ms)
     if w_mask.sum() < 2:
-        raise ValueError(f"window_ms {window_ms} lies outside data range ({ms[0]:g}–{ms[-1]:g} ms).")
+        raise ValueError(f"windows {windows} lies outside data range ({ms[0] / 1000:g}–{ms[-1] / 1000:g} s).")
     t_s = ms[w_mask] / 1000.0
 
     c_mat = np.asarray(centers, dtype=float)
@@ -552,7 +579,7 @@ def plot_topo_table(
         start, stop = map(float, span)
         in_ms = isinstance(comp, Mapping) or max(abs(start), abs(stop)) > 10.0
         spans.append((start / 1000, stop / 1000, name) if in_ms else (start, stop, name))
-    return compose([_topo.topomap.panel(rows, window=spans, **({"cmap": cmap} if cmap else {}))], style=style)
+    return compose([_topo.topomap.panel(rows, windows=spans, **({"cmap": cmap} if cmap else {}))], style=style)
 
 
 def plot_erpimage_waveform(
@@ -560,12 +587,12 @@ def plot_erpimage_waveform(
     *,
     times: Any = None,
     picks: Any = None,
+    combine: Any = None,
     unit: str | None = None,
     sort_by: Any = None,
     time_unit: str = "ms",
     erp_split: str = "all",
-    show_ci: bool = False,
-    polarity: str | None = None,
+    ci: Any = False,
     xlabel: str | None = None,
     style: Any = None,
     **image: Any,
@@ -573,26 +600,43 @@ def plot_erpimage_waveform(
     """The trials as rows of colour, and below them their average on the same time axis.
 
     ``erp_split="extremes"`` averages the first and the last fifth of the trials in the order of ``sort_by``;
-    ``show_ci`` shades the standard error.
+    ``ci`` shades an uncertainty band (``False``/``None`` none, ``True``/``0.95`` 95% CI, ``"se"`` SE).
     """
     from .. import erp as _erp
     from .._adapters import extract_epochs_matrix
+    from .._masks import ci_caption_text, ci_half_width, parse_ci_spec
     from .._page import compose_mosaic
     from .._compose import panel_spec
 
     if erp_split not in ("all", "extremes"):
         raise ValueError(f"erp_split must be 'all' or 'extremes'; got {erp_split!r}.")
-    trials, t = extract_epochs_matrix(data, times=times, picks=picks, unit=unit)
+    trials, t = extract_epochs_matrix(data, times=times, picks=picks, unit=unit, combine=combine)
     if sort_by is not None:
         trials = trials[np.argsort(np.asarray(sort_by, dtype=float).ravel())]
     split = erp_split == "extremes" and len(trials) >= 5
     fifth = max(1, round(0.2 * len(trials)))
     groups = {"Fast 20%": trials[:fifth], "Slow 20%": trials[-fifth:]} if split else {"": trials}
     no_unit = unit in ("a.u.", "au")
+    ci_kind, _ = parse_ci_spec(ci)
+    band_arr = (
+        np.array([ci_half_width(g, ci) for g in groups.values()])
+        if ci_kind in ("se", "ci") and fifth > 1
+        else (ci if ci_kind == "precomputed" else None)
+    )
+    band_lbl = ci_caption_text(ci) if ci_kind in ("se", "ci") and fifth > 1 else None
 
     def draw_image(ax):
         out = _erp.erpimage(
-            data, times=times, picks=picks, unit=unit, sort_by=sort_by, time_unit=time_unit, ax=ax, style=style, **image
+            data,
+            times=times,
+            picks=picks,
+            combine=combine,
+            unit=unit,
+            sort_by=sort_by,
+            time_unit=time_unit,
+            ax=ax,
+            style=style,
+            **image,
         )
         ax.tick_params(axis="x", labelbottom=False)
         ax.set_xlabel("")
@@ -604,9 +648,9 @@ def plot_erpimage_waveform(
         times=t,
         unit="uV",
         labels=list(groups) if split else None,
-        band=np.array([g.std(0, ddof=1) / np.sqrt(len(g)) for g in groups.values()]) if show_ci and fifth > 1 else None,
+        ci=band_arr,
+        band_label=band_lbl,
         time_unit=time_unit,
-        polarity=polarity,
         style=style,
         **({"ylabel": "Amplitude (a.u.)"} if no_unit else {}),
         **({"xlabel": xlabel} if xlabel else {}),
@@ -641,7 +685,7 @@ def plot_erp_tfr(
 
     disp = compose(
         [_erp.waveform.panel(evoked, picks=picks, windows=windows)],
-        [_tfr.tfr.panel(tfr, picks=picks, reduce="mean", unit=unit)],
+        [_tfr.tfr.panel(tfr, picks=picks, combine="mean", unit=unit)],
         style=style,
     )
     stacked = [ax for ax in disp.fig.axes if not hasattr(ax, "_colorbar")]
@@ -655,39 +699,55 @@ def plot_cluster_summary(
     stat_data: Any,
     *,
     times: Any,
-    channels: Sequence[str],
     info: Any,
-    window: tuple[float, float] | None = None,
-    sig_mask: Any = None,
+    ch_names: Sequence[str] | None = None,
+    windows: tuple[float, float] | Sequence[tuple[float, float]] | None = None,
+    mask: Any = None,
+    alpha: float = 0.05,
     vlim: tuple[float, float] | None = None,
     cmap: str | None = None,
     style: Any = None,
 ) -> Display:
-    """Cluster-permutation raster (left) + mean statistic topomap (right) via mosaic."""
+    """Cluster-permutation raster (left) + mean statistic topomap (right) via mosaic.
+
+    When ``info=`` is supplied, ``ch_names`` is optional and MNE ``(n_times, n_channels)`` arrays
+    are transposed automatically whenever ``n_times != n_channels``. When both dimensions are equal,
+    ``(n_channels, n_times)`` orientation is assumed.
+    """
     from .. import stats as _stats
     from .. import topo as _topo
     from .._assemble import compose
+    from .._masks import normalize_windows, orient_channel_time, resolve_mask
     from .._panels import panel_maker
+    from .._parts import note
     from ._axes import house_font
 
     active = resolve_style(style)
-    arr = np.asarray(stat_data, dtype=float)
     ts = np.asarray(times, dtype=float)
+    arr, resolved_ch, transposed = orient_channel_time(stat_data, times=ts, ch_names=ch_names, info=info)
+    if resolved_ch is None:
+        raise ValueError("raster_topomap requires info= (or ch_names=).")
+    sig_bool, mask_note = (
+        resolve_mask(mask, expected_shape=arr.shape, times=ts, alpha=alpha, allow_transpose=True, transposed=transposed)
+        if mask is not None
+        else (None, None)
+    )
     if vlim is None:
         vmax = round_symmetric_limit(max(float(np.nanmax(np.abs(arr))), 1e-6))
         vlim = (-vmax, vmax)
-    if window is None:
-        if sig_mask is not None and np.any(sig_mask):
-            t_idx = np.where(np.asarray(sig_mask, dtype=bool).any(axis=0))[0]
+    win_norm = normalize_windows(windows)
+    if not win_norm:
+        if sig_bool is not None and np.any(sig_bool):
+            t_idx = np.where(sig_bool.any(axis=0))[0]
             w_lo, w_hi = float(ts[t_idx[0]]), float(ts[t_idx[-1]])
         else:
             w_lo, w_hi = float(ts[len(ts) // 2]), float(ts[-1])
     else:
-        w_lo, w_hi = float(window[0]), float(window[1])
+        w_lo, w_hi = float(win_norm[0][0]), float(win_norm[0][1])
     w_mask = (ts >= w_lo - 1e-9) & (ts <= w_hi + 1e-9)
     topo_vec = np.nanmean(arr[:, w_mask], axis=1)
 
-    ch = [str(c) for c in channels]
+    ch = [str(c) for c in resolved_ch]
     stride = max(1, int(np.ceil(len(ch) / 14)))
 
     def _raster(ax):
@@ -695,9 +755,9 @@ def plot_cluster_summary(
             arr,
             kind="raster",
             times=ts,
-            channels=ch,
-            sig_mask=sig_mask,
-            highlight_window=(w_lo, w_hi),
+            ch_names=ch,
+            mask=sig_bool,
+            windows=(w_lo, w_hi),
             vlim=vlim,
             cmap=cmap,
             compose=True,
@@ -709,13 +769,18 @@ def plot_cluster_summary(
         return disp
 
     span = f"{w_lo * 1000:.0f}–{w_hi * 1000:.0f} ms".replace("-", "−")
-    return compose(
+    out = compose(
         [
             panel_maker("stats.raster", _raster)(size=(66.0, 44.0)),
             _topo.topomap.panel(topo_vec, info=info, unit="t", vlim=vlim, cmap=cmap or active.cmap, title=span),
         ],
         style=style,
     )
+    if mask_note is not None:
+        note(mask_note)
+        if out.caption() is None:
+            out.caption(mask_note)
+    return out
 
 
 def plot_source_wave(
@@ -800,7 +865,7 @@ def plot_microstate_compare_grid(
     *,
     reference: Any = None,
     correlation: bool = False,
-    window_ms: tuple[float, float] = (0.0, 1000.0),
+    windows: tuple[float, float] = (0.0, 1.0),
     min_segment_ms: float = 30.0,
     polarity: str = "sensitive",
     cmap: str | None = None,
@@ -809,10 +874,13 @@ def plot_microstate_compare_grid(
     """One cell per solution: its templates above the GFP coloured by them, with the variance they explain.
 
     ``evoked`` is one recording, or one per solution under the same names. ``reference`` is a set of templates that
-    gives the states their order; ``correlation=True`` writes the correlation with it below each map.
+    gives the states their order; ``correlation=True`` writes the correlation with it below each map. ``windows`` is
+    ``(tmin, tmax)`` in seconds.
     """
     from .. import microstate as _ms
     from ..mosaic import compose_mosaic, panel_spec, shared_rounded_vlim, templates_panel_spec
+
+    window_ms = _first_window_ms(windows)
 
     methods = list(templates_by_method)
     if not methods:
@@ -965,7 +1033,8 @@ def plot_tanova_combo(
     *,
     windows: Sequence[tuple[Any, ...]],
     times: Any = None,
-    sig_mask: Any = None,
+    mask: Any = None,
+    alpha: float = 0.05,
     difference_colors: Sequence[Any] | None = None,
     colors: Sequence[Any] | None = None,
     cmap: str | None = None,
@@ -973,15 +1042,17 @@ def plot_tanova_combo(
 ) -> Display:
     """Where the maps of conditions differ: dissimilarity, GFP, and the maps in the windows of interest.
 
-    ``dissimilarity`` is a curve or ``{comparison: curve}`` computed before; ``sig_mask`` marks its significant times.
-    ``evokeds`` is ``{condition: Evoked}``. ``windows`` is ``[(start, end)]`` or ``[(start, end, name)]`` in seconds.
+    ``dissimilarity`` is a curve or ``{comparison: curve}`` computed before; ``mask`` marks its significant times.
+    ``evokeds`` is ``{condition: Evoked}``. ``windows`` is ``(start, end)`` or ``[(start, end[, name])]`` in seconds.
     """
     from .. import erp as _erp
     from .. import microstate as _ms
     from .. import topo as _topo
     from .._assemble import compose
+    from .._masks import normalize_windows
 
-    if not evokeds or not windows:
+    spans = normalize_windows(windows)
+    if not evokeds or not spans:
         raise ValueError("evokeds= and windows= need at least one entry.")
     active = resolve_style(style)
     use_cmap = cmap if cmap is not None else active.cmap
@@ -990,15 +1061,14 @@ def plot_tanova_combo(
     others = [c for c in own if c not in colors] or own  # comparisons are not conditions
     times = next(iter(evokeds.values())).times if times is None else times
     curves = _ms.tanova.panel(
-        dissimilarity, times=times, sig_mask=sig_mask, colors=list(difference_colors or others), size=(50.0, 30.0)
+        dissimilarity, times=times, mask=mask, alpha=alpha, colors=list(difference_colors or others), size=(50.0, 30.0)
     )
     power = _erp.gfp.panel(evokeds, colors=colors, size=(50.0, 30.0))
     look = dict(cmap=use_cmap)
-    spans = [tuple(w) for w in windows]
     if len(evokeds) <= 2:  # side by side, each under its name
         rows = [
-            [_topo.topomap.panel(ev, window=spans, title=n, **look) for n, ev in zip(shown(evokeds), evokeds.values())]
+            [_topo.topomap.panel(ev, windows=spans, title=n, **look) for n, ev in zip(shown(evokeds), evokeds.values())]
         ]
     else:  # a row per window
-        rows = [[_topo.topomap.panel(evokeds, window=w, **look)] for w in spans]
+        rows = [[_topo.topomap.panel(evokeds, windows=w, **look)] for w in spans]
     return compose([curves, power], *rows, style=style)

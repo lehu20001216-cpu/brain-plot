@@ -82,12 +82,12 @@ def test_plot_topomap_preserves_external_figure_state(layout_engine: str | None)
     subfig = fig.add_subfigure(gs[0, 2])
     before = _snapshot_fig_state(fig)
 
-    out_ax = plot_topomap(evoked, time=0.25, ax=ax, cax=cax)
+    out_ax = plot_topomap(evoked, times=0.25, ax=ax, cax=cax)
     assert out_ax is ax
     _assert_fig_state_preserved(fig, before)
     assert len(cax.get_yticks()) >= 2
 
-    out_ax2 = plot_topomap(evoked, time=0.35, subfig=subfig)
+    out_ax2 = plot_topomap(evoked, times=0.35, subfig=subfig)
     assert out_ax2 in subfig.axes
     _assert_fig_state_preserved(fig, before)
 
@@ -102,7 +102,7 @@ def test_plot_topomap_row_preserves_external_figure_state(layout_engine: str | N
     cax_ext = sf_top.add_axes([0.92, 0.15, 0.02, 0.7]) if layout_engine is None else None
     before = _snapshot_fig_state(fig)
 
-    ret1 = plot_topomap_row(evoked, times=[0.1, 0.25, 0.4], axes=row_axes, cax=cax_ext)
+    ret1 = plot_topomap_row(evoked, times=[0.1, 0.25, 0.4], ax=row_axes, cax=cax_ext)
     assert ret1 is fig
     _assert_fig_state_preserved(fig, before)
 
@@ -186,7 +186,7 @@ def test_conflicting_ax_and_subfig_raises() -> None:
     ax = fig.add_subplot(121)
     sf = fig.add_subfigure(fig.add_gridspec(1, 2)[0, 1])
     with pytest.raises(ValueError, match="Cannot specify both"):
-        plot_topomap(evoked, time=0.2, ax=ax, subfig=sf)
+        plot_topomap(evoked, times=0.2, ax=ax, subfig=sf)
     with pytest.raises(ValueError, match="Cannot specify both"):
         bp.erp.plot(evoked, picks=["Cz"], ax=ax, subfig=sf)
     with pytest.raises(ValueError, match="Cannot specify both"):
@@ -323,9 +323,9 @@ def test_tfr_significance_mask_boolean_and_intervals() -> None:
 def test_significance_mask_validation_errors() -> None:
     times = np.linspace(-0.2, 0.6, 41)
     wave = np.zeros_like(times)
-    with pytest.raises(ValueError, match="length"):
+    with pytest.raises(ValueError, match="does not match expected shape"):
         bp.erp.plot(wave, times=times, unit="uV", significance_mask=np.ones(10, dtype=bool))
-    with pytest.raises(ValueError, match="t_start <= t_end"):
+    with pytest.raises(ValueError, match="start <= stop"):
         bp.erp.plot(wave, times=times, unit="uV", significance_mask=[(0.4, 0.1)])
 
 

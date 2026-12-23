@@ -32,8 +32,8 @@ significant = (times > 0.13) & (times < 0.2)
 bp.erp.difference(
     {"Face − Car": rows(gap.evoked)},
     times=times,
-    band="ci95",
-    sig_mask=significant,
+    ci=0.95,
+    mask=significant,
 )
 
 # %%

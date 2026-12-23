@@ -92,7 +92,7 @@ def half_height(x, within=False):
 
 @pytest.mark.parametrize("within", [None, "condition"])
 def test_a_panel_per_group_shows_means_and_errors_as_counted_by_hand(sixty, table, within):
-    d = bp.erp.waveform(table, picks="Pz", hue="condition", split="group", band="ci95", within=within)
+    d = bp.erp.waveform(table, picks="Pz", hue="condition", split="group", ci=0.95, within=within)
     panels = [ax for ax in d.fig.axes if bands(ax)]
     assert len(panels) == 3
     for ax, name in zip(panels, SIZES):
@@ -106,7 +106,7 @@ def test_a_panel_per_group_shows_means_and_errors_as_counted_by_hand(sixty, tabl
 
 
 def test_groups_in_one_panel(sixty, table):
-    d = bp.erp.waveform(table, picks="Pz", hue="group", condition="Target", band="ci95")
+    d = bp.erp.waveform(table, picks="Pz", hue="group", condition="Target", ci=0.95)
     for shown, name in zip(bands(d.ax), SIZES, strict=True):
         right = half_height(cube(*sixty, name, "Target")[None])[0]
         assert np.allclose(np.sort(shown), np.sort(right), atol=1e-6)
@@ -128,7 +128,7 @@ def test_the_order_of_rows_and_channels_changes_nothing(table):
 
 
 def test_a_column_chooses_rows_and_their_order(table):
-    panel = bp.topo.topomap.panel(table, window=WINDOW, split="group", group=["AD", "HC"], condition="Target")
+    panel = bp.topo.topomap.panel(table, windows=WINDOW, split="group", group=["AD", "HC"], condition="Target")
     assert panel.names == ["AD", "HC"]
     with pytest.raises(ValueError, match=r"group='Controls': the table has \['HC', 'MCI', 'AD'\]"):
         bp.erp.waveform(table, picks="Pz", hue="condition", group="Controls")
@@ -155,7 +155,7 @@ def test_who_lacks_a_condition(table):
     how = {"picks": "Pz", "hue": "condition", "split": "group"}
     said = bp.erp.waveform(fewer, **how).caption()  # ordinary means keep them
     assert "18 (Target, AD)" in said and "17 (Standard, AD)" in said and "Left out" not in said
-    said = bp.erp.waveform(fewer, within="condition", band="ci95", **how).caption()
+    said = bp.erp.waveform(fewer, within="condition", ci=0.95, **how).caption()
     assert "17 (AD)" in said and "Left out (no Standard): sub-60." in said
     gap = bp.difference(fewer, condition=("Target", "Standard"))
     said = bp.erp.waveform(gap, picks="Pz", hue="group").caption()
@@ -175,7 +175,7 @@ def test_who_differs_is_named(table, change, message):
     i = odd.index[(odd.subject == "sub-07") & (odd.condition == "Target")][0]
     odd.at[i, "evoked"] = change(odd.at[i, "evoked"].copy())
     with pytest.raises(ValueError, match=message):
-        bp.topo.topomap(odd, window=WINDOW, split=("condition", "group"))
+        bp.topo.topomap(odd, windows=WINDOW, split=("condition", "group"))
 
 
 def test_a_channel_that_is_not_shown_does_not_matter(table):
@@ -187,11 +187,11 @@ def test_a_channel_that_is_not_shown_does_not_matter(table):
 def test_maps_show_the_mean_over_people(sixty, table):
     times = table.evoked[0].times
     inside = (times >= WINDOW[0] - 1e-9) & (times <= WINDOW[1] + 1e-9)
-    panel = bp.topo.topomap.panel(table, window=WINDOW, split="group", condition="Target")
+    panel = bp.topo.topomap.panel(table, windows=WINDOW, split="group", condition="Target")
     assert panel.names == list(SIZES)
     for shown, name in zip(panel.maps, SIZES, strict=True):
         assert shown[2] == pytest.approx(cube(*sixty, name, "Target")[:, inside].mean())
-    d = bp.topo.topomap(table, window=WINDOW, split=("group", "condition"))
+    d = bp.topo.topomap(table, windows=WINDOW, split=("group", "condition"))
     said = " ".join(t.get_text() for t in d.fig.findobj(matplotlib.text.Text))
     assert all(name in said for name in [*SIZES, "Target", "Standard"])
     assert "n = 22 (HC); 20 (MCI); 18 (AD)" in d.caption()
@@ -200,7 +200,7 @@ def test_maps_show_the_mean_over_people(sixty, table):
 def test_differences_within_people(sixty, table):
     gap = bp.difference(table, condition=("Target", "Standard"))
     assert list(gap.columns) == list(table.columns) and len(gap) == 60
-    d = bp.erp.waveform(gap, picks="Pz", hue="group", band="ci95")
+    d = bp.erp.waveform(gap, picks="Pz", hue="group", ci=0.95)
     for curve, band, name in zip(curves(d.ax, 70), bands(d.ax), SIZES, strict=True):
         x = cube(*sixty, name, "Target") - cube(*sixty, name, "Standard")
         assert np.allclose(curve, x.mean(axis=0))
@@ -218,13 +218,13 @@ def test_every_figure_of_averages_takes_the_table(table, tmp_path):
     drawn = {
         "waveform": bp.erp.waveform(table, picks="Pz", **two),
         "gfp": bp.erp.gfp(table, hue="group", **one),
-        "maps": bp.topo.topomap(table, window=WINDOW, split="group", **one),
+        "maps": bp.topo.topomap(table, windows=WINDOW, split="group", **one),
         "butterfly": bp.erp.butterfly(table, split="group", **one),
-        "waveform_topomap": bp.erp.waveform_topomap(table, picks="Pz", window=WINDOW, **two),
+        "waveform_topomap": bp.erp.waveform_topomap(table, picks="Pz", windows=WINDOW, **two),
         "compose": bp.compose(
             [
                 bp.erp.waveform.panel(table, picks="Pz", hue="group", **one),
-                bp.topo.topomap.panel(table, window=WINDOW, split="group", **one),
+                bp.topo.topomap.panel(table, windows=WINDOW, split="group", **one),
             ],
             [bp.erp.waveform.panel(gap, picks="Pz", hue="group")],
         ),
@@ -240,8 +240,8 @@ def test_averages_in_memory_need_no_table(sixty, table):
     data, group = sixty
     names = [(g, c) for g in SIZES for c in ("Target", "Standard")]
     by_name = {f"{g}/{c}": [data[p][c] for p in data if group[p] == g] for g, c in names}
-    old = bp.erp.waveform(by_name, picks="Pz", split=0, band="ci95")
-    new = bp.erp.waveform(table, picks="Pz", hue="condition", split="group", band="ci95")
+    old = bp.erp.waveform(by_name, picks="Pz", split=0, ci=0.95)
+    new = bp.erp.waveform(table, picks="Pz", hue="condition", split="group", ci=0.95)
     for a, b in zip(old.fig.axes, new.fig.axes, strict=True):
         assert np.allclose(curves(a, 70), curves(b, 70)) and np.allclose(bands(a), bands(b))
     with pytest.raises(TypeError, match="hue= names a column"):

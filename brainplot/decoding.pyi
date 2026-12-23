@@ -22,7 +22,7 @@ def plot(
     ----------
     data : array-like
         - ``times`` array (in seconds) when ``scores`` is passed as the second positional argument.
-        - ``{condition: (n_subjects, n_times)}`` with ``times=...``: one curve each, the mean (``band='ci95'`` adds its interval).
+        - ``{condition: (n_subjects, n_times)}`` with ``times=...``: one curve each, the mean (``ci=0.95`` adds its interval).
         - ``scores`` array when ``times=...`` is passed as a keyword argument.
         - Class × class counts or shares for ``kind='confusion'``.
     scores : array-like | None, optional
@@ -35,8 +35,8 @@ def plot(
     style : str | Style | None, optional
         Optional style preset override.
     **kwargs
-        Forwarded to the underlying renderer (e.g. ``sem``, ``chance``, ``sig_mask``,
-        ``metric``, ``vlim``, ``cmap``, ``stat_test``, ``auto_sem``, ``alpha``)
+        Forwarded to the underlying renderer (e.g. ``ci``, ``chance``, ``mask``,
+        ``metric``, ``vlim``, ``cmap``, ``stat_test``, ``alpha``)
         plus post-plot options (``title``, ``xlabel``, ``ylabel``, ``xlim``, ``ylim``,
         ``caption``, ``save``).
 
@@ -50,19 +50,17 @@ def decoding(
     data: Any,
     scores: Any = ...,
     *,
-    sem: Any = ...,
+    ci: Any = ...,
     chance: Any = ...,
-    sig_mask: Any = ...,
+    mask: Any = ...,
+    alpha: Any = ...,
     metric: Any = ...,
     labels: Any = ...,
     time_unit: Any = ...,
-    band: Any = ...,
     band_label: Any = ...,
     ax: Any = ...,
     style: Any = ...,
     stat_test: Any = ...,
-    alpha: Any = ...,
-    auto_sem: Any = ...,
     split: Any = ...,
     factors: Any = ...,
     within: Any = ...,
@@ -71,6 +69,7 @@ def decoding(
     line_width: float | list[float] | None = ...,
     line_style: str | list[str] | None = ...,
     line_alpha: float | list[float] | None = ...,
+    band: bool | None = ...,
     band_color: Any = ...,
     band_alpha: float | list[float] | None = ...,
     event_line: bool | None = ...,
@@ -115,7 +114,7 @@ def decoding(
     parts: Any = ...,
 ) -> Display:
     r"""
-    Draw 1-D MVPA decoding time-course(s) with chance line, SEM band, and significance bars.
+    Draw 1-D MVPA decoding time-course(s) with chance line, error band, and significance bars.
 
     Parameters
     ----------
@@ -123,18 +122,21 @@ def decoding(
         Strictly increasing sample times in seconds.
     scores : array-like of float, shape (n_times,) or (n_curves, n_times)
         Prepared decoding scores (e.g. ROC AUC, accuracy, correlation).
-    sem : array-like of float | None
-        Optional non-negative standard error matching ``scores`` shape.
+    ci : bool, float, {'se'}, array-like, or None
+        Uncertainty band around each curve: ``False``/``None`` draws none; ``True``/float in ``(0, 1)`` or ``'se'``
+        for subject arrays; or a precomputed non-negative half-width array matching ``scores``.
     chance : float | None, default 0.5
         Theoretical chance level drawn as a horizontal dashed reference line.
-    sig_mask : array-like of bool | None
-        Optional 1-D ``(n_times,)`` or 2-D ``(n_curves, n_times)`` significance mask.
+    mask : array-like of bool, (start, stop) intervals, or MNE cluster result | None
+        Optional 1-D ``(n_times,)`` or 2-D ``(n_curves, n_times)`` significance mask or MNE cluster test result.
+    alpha : float, default 0.05
+        Significance threshold used when ``mask`` is an MNE cluster test result.
     metric : str, default "AUC"
         Metric label for the y-axis.
     labels : sequence of str | None
         Optional curve labels for the legend.
-    band : {'ci95', 'sem', None}, default None, for ``{name: (n_subjects, n_times)}``
-        Spread across subjects; ``band_label`` says in the caption what it is, when it is not the plain one.
+    band_label : str | None
+        Optional caption description for the ``ci`` band.
     time_unit : {"ms", "s"}, default "ms"
         Display milliseconds or seconds (input ``times`` is always in seconds).
     ax : matplotlib.axes.Axes | None
@@ -189,7 +191,8 @@ def generalization(
     scores: Any = ...,
     *,
     chance: Any = ...,
-    sig_mask: Any = ...,
+    mask: Any = ...,
+    alpha: Any = ...,
     vlim: Any = ...,
     metric: Any = ...,
     cmap: Any = ...,
@@ -245,8 +248,10 @@ def generalization(
         Temporal generalization matrix indexed as ``[train_idx, test_idx]``.
     chance : float, default 0.5
         Chance level used to center the default symmetric diverging color scale.
-    sig_mask : array-like of bool | None
-        Optional ``(n_times, n_times)`` significance mask drawn as stepped contours.
+    mask : array-like of bool or MNE cluster result | None
+        Optional ``(n_times, n_times)`` significance mask or MNE cluster test result drawn as stepped contours.
+    alpha : float, default 0.05
+        Significance threshold used when ``mask`` is an MNE cluster test result.
     vlim : (float, float) | None
         Explicit color limits ``(vmin, vmax)``.
     metric : str, default "AUC"
@@ -301,7 +306,8 @@ def confusion(
     *,
     row_labels: Any = ...,
     col_labels: Any = ...,
-    sig_mask: Any = ...,
+    mask: Any = ...,
+    alpha: Any = ...,
     annotate: Any = ...,
     fmt: Any = ...,
     vlim: Any = ...,
@@ -343,7 +349,7 @@ def confusion(
     parts: Any = ...,
 ) -> Display:
     r"""
-    Draw a rectangular table of effects as coloured cells. Cells in ``sig_mask`` get a dark frame.
+    Draw a rectangular table of effects as coloured cells. Cells in ``mask`` get a dark frame.
 
     Factorial designs
     -----------------

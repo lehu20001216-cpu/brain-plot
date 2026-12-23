@@ -69,13 +69,13 @@ IMAGE_MASK = np.zeros(IMAGE.shape, bool)
 IMAGE_MASK[1:3, 20:30] = True
 
 DRAW = {
-    "difference": lambda **k: bp.erp.difference(curves(), times=T, sig_mask=LATE, **{"band": "ci95", **k}),
-    "gfp": lambda **k: bp.erp.gfp(curves(5.0), times=T, sig_mask=LATE, **{"band": "ci95", **k}),
-    "timecourse": lambda **k: bp.stats.timecourse(curves(), times=T, sig_mask=LATE, **{"band": "ci95", **k}),
-    "tanova": lambda **k: bp.microstate.tanova(curves(), times=T, sig_mask=LATE, baseline=0.0, **{"band": "ci95", **k}),
-    "quantiles": lambda **k: bp.behavior.quantiles(
-        curves(), times=np.arange(41), sig_mask=LATE, **{"band": "ci95", **k}
+    "difference": lambda **k: bp.erp.difference(
+        curves(), times=T, mask=LATE, windows=[(0.1, 0.2, "N170")], **{"ci": 0.95, **k}
     ),
+    "gfp": lambda **k: bp.erp.gfp(curves(5.0), times=T, mask=LATE, **{"ci": 0.95, **k}),
+    "timecourse": lambda **k: bp.stats.timecourse(curves(), times=T, mask=LATE, **{"ci": 0.95, **k}),
+    "tanova": lambda **k: bp.microstate.tanova(curves(), times=T, mask=LATE, baseline=0.0, **{"ci": 0.95, **k}),
+    "quantiles": lambda **k: bp.behavior.quantiles(curves(), times=np.arange(41), mask=LATE, **{"ci": 0.95, **k}),
     "butterfly": lambda **k: bp.erp.butterfly(CHANNELS, times=T, unit="uV", show_gfp=True, **k),
     "microstate.gfp": lambda **k: bp.microstate.gfp(
         CHANNELS, times=T, unit="uV", labels=STATES, show_dividers=True, gev=0.8, **k
@@ -83,9 +83,9 @@ DRAW = {
     "erpimage": lambda **k: bp.erp.erpimage(
         rng().normal(size=(20, T.size)), times=T, unit="uV", sort_by=np.linspace(0.1, 0.5, 20), **k
     ),
-    "tfr": lambda **k: bp.tfr.tfr(IMAGE, times=T, freqs=FREQS, sig_mask=IMAGE_MASK, **k),
+    "tfr": lambda **k: bp.tfr.tfr(IMAGE, times=T, freqs=FREQS, mask=IMAGE_MASK, **k),
     "psd": lambda **k: bp.tfr.psd(
-        np.arange(2.0, 40), 1 + rng().random((2, 38)), sem=np.full((2, 38), 0.1), labels=["A", "B"], bands=True, **k
+        np.arange(2.0, 40), 1 + rng().random((2, 38)), ci=np.full((2, 38), 0.1), labels=["A", "B"], bands=True, **k
     ),
     "psd fit": lambda **k: bp.tfr.psd(
         np.arange(2.0, 40),
@@ -103,20 +103,20 @@ DRAW = {
     "qq": lambda **k: bp.behavior.qq(table(), value="y", **k),
     "scatter": lambda **k: bp.stats.scatter(table(), x="x", y="y", hue="cond", annotate_stats=True, **k),
     "forest": lambda **k: bp.stats.forest({"effect": [0.2, 0.5], "ci": [0.1, 0.2]}, **k),
-    "heatmap": lambda **k: bp.stats.heatmap(rng().normal(size=(4, 5)), sig_mask=MASK, **k),
+    "heatmap": lambda **k: bp.stats.heatmap(rng().normal(size=(4, 5)), mask=MASK, **k),
     "sweep": lambda **k: bp.stats.sweep(
-        {n: rng().random((6, 5)) for n in "AB"}, x=[2, 3, 4, 5, 6], threshold=0.5, **{"band": "sd", "mark": 4, **k}
+        {n: rng().random((6, 5)) for n in "AB"}, x=[2, 3, 4, 5, 6], threshold=0.5, **{"ci": "sd", "mark": 4, **k}
     ),
     "null": lambda **k: bp.stats.null(rng().exponential(size=300), observed=4.0, **k),
-    "raster": lambda **k: bp.stats.raster(IMAGE, times=T, channels=NAMES[:6], sig_mask=IMAGE_MASK, **k),
+    "raster": lambda **k: bp.stats.raster(IMAGE, times=T, ch_names=NAMES[:6], mask=IMAGE_MASK, **k),
     "connectivity": lambda **k: bp.stats.connectivity(link_matrix(), **k),
     "connectogram": lambda **k: bp.stats.connectogram(link_matrix(), top_k=12, **k),
     "network": lambda **k: bp.stats.network(link_matrix(), info=info(), n_edges=8, **k),
     "decoding": lambda **k: bp.decoding.decoding(
         T,
         0.5 + rng().random((2, 41)) / 5,
-        sem=np.full((2, 41), 0.02),
-        sig_mask=np.stack([LATE, LATE]),
+        ci=np.full((2, 41), 0.02),
+        mask=np.stack([LATE, LATE]),
         labels=["A", "B"],
         **k,
     ),
@@ -134,8 +134,8 @@ DRAW = {
     "fixations": lambda **k: bp.eye.fixations(FIX, screen=(800, 600), areas={"Text": (50, 50, 300, 200)}, **k),
     "position": lambda **k: bp.eye.position(CHANNELS[:2], times=T, saccades=[(0.1, 0.2)], **k),
     "saccades": lambda **k: bp.eye.saccades(SACCADES, hue="cond", **k),
-    "pupil": lambda **k: bp.eye.pupil(curves(), times=T, sig_mask=LATE, **{"band": "ci95", **k}),
-    "looks": lambda **k: bp.eye.looks(LOOKS, times=T, sig_mask=LATE, chance=0.4, **{"band": "ci95", **k}),
+    "pupil": lambda **k: bp.eye.pupil(curves(), times=T, mask=LATE, **{"ci": 0.95, **k}),
+    "looks": lambda **k: bp.eye.looks(LOOKS, times=T, mask=LATE, chance=0.4, **{"ci": 0.95, **k}),
     "slice": lambda **k: bp.source.slice(rng().normal(size=(12, 14)), **k),
 }
 
@@ -162,7 +162,7 @@ COMBINED = {
         unit="uV",
         sort_by=np.linspace(0.1, 0.5, 20),
         erp_split="extremes",
-        show_ci=True,
+        ci="se",
         **k,
     ),
     "waveform_tfr": lambda **k: bp.tfr.waveform_tfr(
@@ -173,7 +173,7 @@ COMBINED = {
         **k,
     ),
     "raster_topomap": lambda **k: bp.stats.raster_topomap(
-        CHANNELS, times=T, channels=NAMES, info=info(), sig_mask=np.abs(CHANNELS) > 1.0, **k
+        CHANNELS, times=T, ch_names=NAMES, info=info(), mask=np.abs(CHANNELS) > 1.0, **k
     ),
     "envelope_waveform": lambda **k: bp.source.envelope_waveform(
         mne.SourceEstimate(np.abs(CHANNELS), [np.arange(7), np.arange(6)], T[0], T[1] - T[0]),
@@ -182,11 +182,11 @@ COMBINED = {
         **k,
     ),
     "templates_butterfly_ribbon": lambda **k: bp.microstate.templates_butterfly_ribbon(
-        {"A": evoked(), "B": evoked(1.0)}, CENTERS, window_ms=(-200, 600), **k
+        {"A": evoked(), "B": evoked(1.0)}, CENTERS, windows=(-0.2, 0.6), **k
     ),
     "templates_gfp": lambda **k: bp.microstate.templates_gfp(evoked(), {"Run 1": CENTERS, "Run 2": CENTERS[::-1]}, **k),
     "tanova_gfp_topomap": lambda **k: bp.microstate.tanova_gfp_topomap(
-        {"A": evoked(), "B": evoked(1.0)}, {"A − B": T**2}, windows=[(0.1, 0.2), (0.3, 0.4)], sig_mask=LATE, **k
+        {"A": evoked(), "B": evoked(1.0)}, {"A − B": T**2}, windows=[(0.1, 0.2), (0.3, 0.4)], mask=LATE, **k
     ),
     "topomap_erpimage_psd_variance": lambda **k: bp.ica.topomap_erpimage_psd_variance(*ica_sources(), **k),
 }

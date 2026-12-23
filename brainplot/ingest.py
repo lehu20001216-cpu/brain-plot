@@ -1025,7 +1025,7 @@ def plot_loaded(
             if t_kw is None and "times" not in kwargs:
                 t_kw = float(evoked.times[len(evoked.times) // 2])
             disp = (
-                bp.topo.plot(evoked, time=t_kw, **kwargs) if "times" not in kwargs else bp.topo.plot(evoked, **kwargs)
+                bp.topo.plot(evoked, times=t_kw, **kwargs) if "times" not in kwargs else bp.topo.plot(evoked, **kwargs)
             )
             return _apply_ppt_sizing(disp, ppt)
         return _dispatch_erp_bundle(bp, bundle, payload, chosen, ppt, kwargs)
@@ -1088,8 +1088,8 @@ def plot_loaded(
             payload["values"],
             kind=chosen,
             times=payload["times"],
-            channels=payload["channels"],
-            sig_mask=payload["sig_mask"],
+            ch_names=payload["channels"],
+            mask=payload["sig_mask"],
             statistic=payload["statistic"],
             **stat_kw,
         )

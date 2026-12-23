@@ -251,9 +251,8 @@ def _templates(
     sub_labels: Any = None,
     vlim: tuple[float, float] | None = None,
     cmap: str | None = None,
-    axes: Any = None,
+    ax: Any = None,
     subfig: Any = None,
-    figsize: tuple[float, float] | None = None,
     frame_lw: float = 0.9,
     reference: Any = None,
     correlation: bool = False,
@@ -283,12 +282,10 @@ def _templates(
         Symmetric color limit ``(-vmax, vmax)``; auto-computed over all maps when None.
     cmap : str | None, optional
         Diverging colormap; defaults to the active style cmap (``RdBu_r``).
-    axes : sequence of Axes | None, optional
+    ax : sequence of Axes | None, optional
         Optional row of K Matplotlib Axes.
     subfig : matplotlib.figure.SubFigure | None, optional
         Optional target SubFigure slot inside ``bp.mosaic``.
-    figsize : tuple of float | None, optional
-        Figure size in inches when creating a standalone figure (defaults to 180 × 40 mm).
     frame_lw : float, default 0.9
         Rounded border line width in points.
     reference : array-like, shape (K, n_channels), optional
@@ -317,7 +314,7 @@ def _templates(
     if info is None:
         raise ValueError("bp.microstate.templates() requires info= (mne.Info).")
     if isinstance(centers, Mapping):
-        given = {"labels": labels, "colors": colors, "sub_labels": sub_labels, "axes": axes, "subfig": subfig}
+        given = {"labels": labels, "colors": colors, "sub_labels": sub_labels, "ax": ax, "subfig": subfig}
         if lost := [n for n, v in given.items() if v is not None]:
             raise ValueError(f"{', '.join(lost)} has no effect on several solutions; reference= numbers their states.")
         look = {"cmap": cmap, "frame_lw": frame_lw, "vlim": vlim, "style": style}
@@ -350,8 +347,8 @@ def _templates(
     else:
         vmax = max(float(np.max(np.abs(mat))), float(shared_vmax(mat, info, sphere)), 1e-6)
 
-    if axes is not None and subfig is not None:
-        raise ValueError("Cannot specify both 'axes' and 'subfig'.")
+    if ax is not None and subfig is not None:
+        raise ValueError("Cannot specify both 'ax' and 'subfig'.")
 
     if subfig is not None:
         if not isinstance(subfig, SubFigure):
@@ -359,10 +356,10 @@ def _templates(
         fig = root_figure(subfig)
         row_axes = list(subfig.subplots(1, k, squeeze=False)[0])
         subfig._brainplot_map_axes = row_axes
-    elif axes is not None:
-        row_axes = list(axes)
+    elif ax is not None:
+        row_axes = list(ax)
         if len(row_axes) != k:
-            raise ValueError(f"axes length ({len(row_axes)}) must match number of templates ({k}).")
+            raise ValueError(f"ax length ({len(row_axes)}) must match number of templates ({k}).")
         fig = root_figure(row_axes[0])
     else:
         from ._tokens import LAYOUT_TOKENS, snap_width_mm
@@ -373,10 +370,9 @@ def _templates(
         side_mm = 4.0
         w_mm = snap_width_mm(k * topo_s + max(0, k - 1) * gap_mm + 2 * side_mm)
         h_mm = 38.0 if has_sub else 34.0
-        if figsize is None:
-            figsize = size_in((w_mm * MM, h_mm * MM))
-        w_mm, h_mm = figsize[0] / MM, figsize[1] / MM
-        fig = Figure(figsize=figsize, dpi=300, facecolor=active.facecolor)
+        fig_size = size_in((w_mm * MM, h_mm * MM))
+        w_mm, h_mm = fig_size[0] / MM, fig_size[1] / MM
+        fig = Figure(figsize=fig_size, dpi=300, facecolor=active.facecolor)
         FigureCanvasAgg(fig)
         top_mm = 6.5
         bot_mm = 7.5 if has_sub else 3.0
@@ -442,7 +438,7 @@ def _template_rows(
             labels=[f"S{i + 1}" for i in number],
             colors=[STATE_COLOURS[i % len(STATE_COLOURS)] for i in number],
             sub_labels=r_text(r, correlation),
-            axes=axes,
+            ax=axes,
             **look,
         )
         font = {"fontproperties": house_font(active.title_size), "color": active.ink}

@@ -36,7 +36,7 @@ NOTE = "brainplot_note"
 PERSON = "_brainplot_person"  # column that names every person, when one column of the table does not
 _SUBJECT = ("subject", "sub", "participant", "participant_id", "id")
 _ENDINGS = (r"[-_]ave\.fif(\.gz)?$", r"[-_]epo\.fif(\.gz)?$", r"\.set$")  # averages first, then epochs
-_CURVES = ("waveform", "gfp")  # one curve per person
+_CURVES = ("waveform", "difference", "gfp")  # one curve per person
 _MAPS = ("topomap", "butterfly", "waveform_topomap", "butterfly_topomap")  # the mean over people
 
 
@@ -453,8 +453,12 @@ def for_figure(table: Any, figure: str, options: dict[str, Any]) -> tuple[Any, d
             cells[cell] = dict(zip(rows[who], rows[value]))
     names = {cell: "/".join(levels[c][v] for c, v in zip(used, cell)) or _only_name(table) for cell in cells}
     flat = [(p, names[cell], ev) for cell, has in cells.items() for p, ev in has.items()]
-    same = iter(_alike(flat, options.get("picks") if figure == "waveform" and "inset" not in options else None))
+    same = iter(
+        _alike(flat, options.get("picks") if figure in ("waveform", "difference") and "inset" not in options else None)
+    )
     data: Any = {names[cell]: [next(same) for _ in has] for cell, has in cells.items()}
+    if figure == "difference":
+        options["_from_table"] = True
     if figure in _MAPS:
         data = {name: mean_evoked(evs, name) for name, evs in data.items()}
         if len(data) == 1 and figure != "waveform_topomap":
@@ -464,7 +468,7 @@ def for_figure(table: Any, figure: str, options: dict[str, Any]) -> tuple[Any, d
         n = next(iter(levels[c].values())).count("/") + 1
         places[c] = tuple(range(at, at + n))
         at += n
-    if split and not (figure == "topomap" and options.get("window") is not None):  # maps of a window name every cell
+    if split and not (figure == "topomap" and options.get("windows") is not None):  # maps of a window name every cell
         options["split"] = tuple(i for c in split for i in places[c])
     if within:
         options["within"] = tuple(i for c in within for i in places[c])

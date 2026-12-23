@@ -47,8 +47,8 @@ def test_old_kinds_lead_to_an_existing_figure(domain):
 def test_old_names_draw_and_name_the_new_one():
     y = RNG.normal(size=(6, 61))
     for call, new in (
-        (lambda: bp.stats.cluster(y, times=T, channels=list("abcdef")), "bp.stats.raster"),
-        (lambda: bp.stats.plot(y, kind="cluster", times=T, channels=list("abcdef")), "bp.stats.raster"),
+        (lambda: bp.stats.cluster(y, times=T, ch_names=list("abcdef")), "bp.stats.raster"),
+        (lambda: bp.stats.plot(y, kind="cluster", times=T, ch_names=list("abcdef")), "bp.stats.raster"),
         (lambda: bp.plot(T, 0.5 + 0.1 * T, kind="timecourse"), "bp.decoding.decoding"),
         (lambda: bp.erp.image(y, times=T, unit="uV", bottom_erp=False), "bp.erp.erpimage("),
     ):
@@ -63,7 +63,7 @@ def test_kept_aliases_and_new_names_are_silent():
     assert QUIET == {("erp", "joint"), ("ica", "properties"), ("topo", "auto")}
     with warnings.catch_warnings():
         warnings.simplefilter("error", FutureWarning)
-        bp.stats.raster(RNG.normal(size=(6, 61)), times=T, channels=list("abcdef")).close()
+        bp.stats.raster(RNG.normal(size=(6, 61)), times=T, ch_names=list("abcdef")).close()
 
 
 def test_psd_topomap_says_what_to_use():

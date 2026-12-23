@@ -327,7 +327,7 @@ def test_hard_gate_qa_across_domain_and_polymorphic_entrypoints(tmp_path: Path) 
     displays = [
         ("bp.plot(evoked)", bp.plot(ev_l, picks=["Cz", "Pz"])),
         ("bp.erp.plot", bp.erp.plot({"Left": ev_l, "Right": ev_r}, picks=["C3", "C4"])),
-        ("bp.topo.plot(single)", bp.topo.plot(ev_l, time=0.30)),
+        ("bp.topo.plot(single)", bp.topo.plot(ev_l, times=0.30)),
         ("bp.topo.plot(row)", bp.topo.plot(ev_l, times=[0.10, 0.30, 0.50])),
         (
             "bp.tfr.plot(power)",
@@ -345,7 +345,7 @@ def test_hard_gate_qa_across_domain_and_polymorphic_entrypoints(tmp_path: Path) 
         ),
         (
             "bp.stats.plot(cluster)",
-            bp.stats.plot(d["cl_t"], kind="raster", times=times, channels=d["cl_chs"], sig_mask=d["cl_p"] < 0.05),
+            bp.stats.plot(d["cl_t"], kind="raster", times=times, ch_names=d["cl_chs"], mask=d["cl_p"] < 0.05),
         ),
         ("bp.source.plot", bp.source.plot(d["src_tc"], times=times)),
         ("bp.behavior.plot", bp.behavior.plot(df_beh, x="condition", y="alpha_db")),

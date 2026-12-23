@@ -152,10 +152,19 @@ def topomap(
     if ax is not None and subfig is not None:
         raise ValueError("Cannot specify both 'ax' and 'subfig'.")
 
+    from ._aliases import mne_hint, resolve_aliases
+
+    resolve_aliases("ica.topomap", kwargs, caller="topomap")
     if style is not None:
         kwargs["style"] = style
     post_opts = collect_post_plot_options(kwargs)
     style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}))
+    if kwargs:
+        bad = next(iter(kwargs))
+        hint = mne_hint("ica.topomap", bad, kwargs[bad], ())
+        if hint:
+            raise TypeError(f"topomap(){hint}")
+        raise TypeError(f"topomap() got an unexpected keyword argument {bad!r}")
 
     pick_indices = _resolve_ica_picks(ica, picks, default_first=False)
     excluded = _excluded_set(ica)

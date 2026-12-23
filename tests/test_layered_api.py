@@ -80,12 +80,12 @@ def test_layered_namespaces_zero_warnings_and_no_subprocess(real_eeg: dict):
         assert isinstance(d5, bp.Display) and d5.kind == "psd"
         d5.close()
 
-        d6 = bp.stats.plot(d["cluster_tvals"], kind="raster", times=d["erp_times"], channels=d["cluster_chs"])
+        d6 = bp.stats.plot(d["cluster_tvals"], kind="raster", times=d["erp_times"], ch_names=d["cluster_chs"])
         assert isinstance(d6, bp.Display) and d6.kind == "cluster"
         d6.close()
 
         # bp.topo
-        d7 = bp.topo.plot(d["grand_left"], time=0.36)
+        d7 = bp.topo.plot(d["grand_left"], times=0.36)
         assert isinstance(d7, bp.Display) and d7.kind == "topomap"
         d7.close()
 
@@ -130,7 +130,7 @@ def test_layered_namespaces_zero_warnings_and_no_subprocess(real_eeg: dict):
         d15.close()
 
         # bp.stats
-        d16 = bp.stats.plot(d["cluster_tvals"], kind="raster", times=d["erp_times"], channels=d["cluster_chs"])
+        d16 = bp.stats.plot(d["cluster_tvals"], kind="raster", times=d["erp_times"], ch_names=d["cluster_chs"])
         assert isinstance(d16, bp.Display) and d16.kind == "cluster"
         d16.close()
 
@@ -217,7 +217,7 @@ def test_polymorphic_bp_plot_auto_dispatch(real_eeg: dict):
     r1.close()
 
     # Evoked + time -> topomap
-    r2 = bp.plot(d["grand_left"], time=0.36)
+    r2 = bp.plot(d["grand_left"], times=0.36)
     assert isinstance(r2, bp.Display) and r2.kind == "topomap"
     r2.close()
 

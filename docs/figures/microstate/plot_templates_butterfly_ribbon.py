@@ -7,7 +7,7 @@ from demo import cluster, faces, speeds, templates, trials, two
 
 import brainplot as bp
 
-bp.microstate.templates_butterfly_ribbon(two, templates, window_ms=(0, 600))
+bp.microstate.templates_butterfly_ribbon(two, templates, windows=(0.0, 0.6))
 
 # %%
 # One person, averages of more and more trials, each with its own templates
@@ -18,7 +18,7 @@ bp.microstate.templates_butterfly_ribbon(
     averages,
     {name: cluster(ev, 4) for name, ev in averages.items()},
     reference=templates,
-    window_ms=(0, 600),
+    windows=(0.0, 0.6),
 )
 
 # %%
@@ -29,7 +29,7 @@ bp.microstate.templates_butterfly_ribbon(
     averages,
     {name: cluster(ev, 4) for name, ev in averages.items()},
     reference=templates,
-    window_ms=(0, 600),
+    windows=(0.0, 0.6),
     layout="stacked",
 )
 
@@ -38,11 +38,11 @@ bp.microstate.templates_butterfly_ribbon(
 # ---------------
 
 bp.microstate.templates_butterfly_ribbon(
-    {"Face": faces}, templates, window_ms=(0, 600)
+    {"Face": faces}, templates, windows=(0.0, 0.6)
 )
 
 # %%
 # Six steps of response time
 # ----------------------------
 
-bp.microstate.templates_butterfly_ribbon(speeds, templates, window_ms=(0, 600))
+bp.microstate.templates_butterfly_ribbon(speeds, templates, windows=(0.0, 0.6))

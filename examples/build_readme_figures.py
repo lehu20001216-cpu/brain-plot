@@ -91,7 +91,7 @@ def example_erp():
         rows.append(
             [
                 bp.erp.waveform.panel(both, picks=SITE[comp], title=comp),
-                bp.topo.topomap.panel(both, window=window, difference=True, mask=cluster_sites(comp)),
+                bp.topo.topomap.panel(both, windows=window, difference=True, mask=cluster_sites(comp)),
             ]
         )
     return bp.compose(*rows)
@@ -108,7 +108,7 @@ def example_microstate():
         {n: evoked(g, t) for n, g in zip(NAMES["N170"], x)},
         centers[np.argsort(first)],
         grid=[list(NAMES["N170"])],
-        window_ms=(0, 600),
+        windows=(0.0, 0.6),
     )
 
 
@@ -143,8 +143,8 @@ def example_decoding():
     return bp.compose(
         [
             power(D["tfr"][0, ch][:, kt], times=tt[kt], freqs=D["tfr_f"], unit="dB", title="Faces, PO8"),
-            decoding(t, diag.mean(0), sem=sem, sig_mask=above_chance(diag), title="Faces vs cars", **auc),
-            generalization(t, g.mean(0), sig_mask=above_chance(g), title="Generalization", **auc),
+            decoding(t, diag.mean(0), ci=sem, mask=above_chance(diag), title="Faces vs cars", **auc),
+            generalization(t, g.mean(0), mask=above_chance(g), title="Generalization", **auc),
         ]
     )
 

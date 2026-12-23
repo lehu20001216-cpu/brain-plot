@@ -5,6 +5,7 @@ import re
 import numpy as np
 
 from .._inputs import check_channels, scale_eeg, seconds
+from .._masks import validate_combine
 from .._house import (
     BUTTERFLY_GFP,
     BUTTERFLY_TRACE,
@@ -79,28 +80,27 @@ def draw_gfp(ax, x, gfp, **kwargs):
     return ax.plot(x, gfp, **kwargs)
 
 
-def _amplitudes(data, times, info, picks, unit, reduce, *, allow_trace):
+def _amplitudes(data, times, info, picks, unit, combine, *, allow_trace):
     from mne import BaseEpochs, Evoked
 
+    validate_combine(combine)
     names = None
     if isinstance(data, (Evoked, BaseEpochs)):
         if times is not None or info is not None or unit is not None:
-            raise ValueError(
-                "MNE objects provide times, info and amplitude in volts; times 单位为秒 (times are in seconds)"
-            )
+            raise ValueError("MNE objects provide times (in seconds), info, and amplitude in volts.")
         if isinstance(data, BaseEpochs):
-            if reduce != "mean":
-                raise ValueError("Epochs require reduce='mean' to average epochs before drawing")
+            if combine != "mean":
+                raise ValueError("Epochs require combine='mean' to average epochs before drawing")
             selected = _pick_instance(data, picks)
             selected = selected.average(picks=selected.ch_names)
         else:
-            if reduce is not None:
-                raise ValueError("reduce is only meaningful for Epochs")
+            if combine is not None:
+                raise ValueError("combine is only meaningful for Epochs")
             selected = _pick_instance(data, picks)
         values, times, unit, names = selected.data, selected.times, "V", selected.ch_names
     else:
-        if reduce is not None:
-            raise ValueError("reduce is only meaningful for Epochs")
+        if combine is not None:
+            raise ValueError("combine is only meaningful for Epochs")
         if np.iscomplexobj(data):
             raise ValueError("EEG amplitudes must be real")
         values = np.asarray(data, dtype=float)
@@ -124,7 +124,7 @@ def plot_butterfly(
     info=None,
     picks=None,
     unit=None,
-    reduce=None,
+    combine=None,
     show_gfp=False,
     time_unit="ms",
     ax=None,
@@ -145,7 +145,7 @@ def plot_butterfly(
         EEG channels by name/index, or 'eeg'. Mixed-channel data need explicit picks.
     unit : {'V', 'mV', 'µV'}, optional
         Array amplitude units, required for arrays. Values are displayed in µV.
-    reduce : {"mean", None}, optional
+    combine : {"mean", None}, optional
         Required for Epochs: average epochs equally before drawing channel traces.
     show_gfp : bool, optional
         If True, overlay the population standard deviation across selected
@@ -170,7 +170,7 @@ def plot_butterfly(
     ...                        times=[-0.1, 0, 0.1], unit="uV", show_gfp=True)
     """
     check_time_unit(time_unit)
-    t, amplitude = _amplitudes(data, times, info, picks, unit, reduce, allow_trace=False)
+    t, amplitude = _amplitudes(data, times, info, picks, unit, combine, allow_trace=False)
     ax = new_ax(ax, mode="butterfly", style=style)
     active = apply_style(ax, style, mode="microstate")
     house = active.name in ("brain-paper", "nature", "cell")
@@ -232,7 +232,7 @@ def plot_gfp(
     info=None,
     picks=None,
     unit=None,
-    reduce=None,
+    combine=None,
     labels=None,
     state_order=None,
     state_colors=None,
@@ -269,7 +269,7 @@ def plot_gfp(
         EEG channels by name/index or 'eeg'; mixed data need explicit picks.
     unit : {'V', 'mV', 'µV'}, optional
         Array amplitude units, required for arrays. Values are displayed in µV.
-    reduce : {"mean", None}, optional
+    combine : {"mean", None}, optional
         Required for Epochs: average epochs before computing GFP.
     labels : array-like, optional
         One precomputed state per sample; None entries are not filled. No
@@ -296,7 +296,7 @@ def plot_gfp(
     ...                  times=[-0.1, 0, 0.1], unit="uV")
     """
     check_time_unit(time_unit)
-    t, amplitude = _amplitudes(data, times, info, picks, unit, reduce, allow_trace=True)
+    t, amplitude = _amplitudes(data, times, info, picks, unit, combine, allow_trace=True)
     if amplitude.ndim == 2 and amplitude.shape[0] < 2:
         raise ValueError("GFP requires at least two EEG channels or a precomputed 1-D trace")
     gfp = amplitude.std(axis=0) if amplitude.ndim == 2 else amplitude
@@ -306,7 +306,7 @@ def plot_gfp(
     if labels is not None:
         labels = np.asarray(labels, dtype=object)
         if labels.shape != gfp.shape:
-            raise ValueError("labels must have one state per sample; times 单位为秒 (times are in seconds)")
+            raise ValueError("labels must have one state per sample (matching times in seconds).")
         if state_order is not None:
             resolved_order = list(state_order)
         else:

@@ -22,7 +22,7 @@ def plot(
     ----------
     data : AverageTFR | EpochsTFR | Spectrum | np.ndarray
         Precomputed MNE spectral/TFR object or NumPy array.
-        For ``'psd'`` also ``{condition: (n_subjects, n_freqs)}`` with ``freqs=``: the mean (``band='ci95'`` adds its interval).
+        For ``'psd'`` also ``{condition: (n_subjects, n_freqs)}`` with ``freqs=``: the mean (``ci=0.95`` adds its interval).
     values : array-like | mne.Info | None, optional
         PSD values when ``data`` is ``freqs``.
     kind : {'tfr', 'psd', 'tfr_topomap'}, default 'tfr'
@@ -50,12 +50,13 @@ def tfr(
     times: Any = ...,
     freqs: Any = ...,
     picks: Any = ...,
-    reduce: Any = ...,
+    combine: Any = ...,
     measure: Any = ...,
     unit: Any = ...,
     vlim: Any = ...,
     cmap: Any = ...,
-    sig_mask: Any = ...,
+    mask: Any = ...,
+    alpha: Any = ...,
     time_unit: Any = ...,
     ax: Any = ...,
     cax: Any = ...,
@@ -64,7 +65,6 @@ def tfr(
     baseline: Any = ...,
     baseline_mode: Any = ...,
     force: Any = ...,
-    significance_mask: Any = ...,
     quantity: Any = ...,
     split: Any = ...,
     factors: Any = ...,
@@ -122,11 +122,10 @@ def tfr(
     picks : str | array-like | None
         MNE channel selection. Select one physical channel type at a time.
         Applied to a copy; never changes the input.
-    reduce : {'mean', None}
+    combine : {'mean', None}
         With MNE objects, 'mean' computes an arithmetic mean over selected
-        channels and, for EpochsTFR, over epochs. Without an explicit reducer,
-        only singleton channel and epoch dimensions may be squeezed. The
-        reducer acts on the supplied values, not on complex coefficients.
+        channels and, for EpochsTFR, over epochs. Without an explicit combiner,
+        only singleton channel and epoch dimensions may be squeezed.
     measure : {'power', 'itc'}
         Meaning of the plotted values. ITC must already be a fraction in
         [0, 1]; it does not represent phase or complex coefficients.
@@ -139,6 +138,11 @@ def tfr(
         upper limit is rounded up to 0.01.
     cmap : str | matplotlib.colors.Colormap | None
         Override the scientific colormap; unrelated to the theme palette.
+    mask : array-like or MNE cluster result | None
+        Optional 2-D ``(n_freqs, n_times)`` boolean mask or MNE cluster test result
+        drawn as stepped contours (or 1-D time mask / intervals drawn as a bar).
+    alpha : float, default 0.05
+        Significance threshold used when ``mask`` is an MNE cluster test result.
     time_unit : {"ms", "s"}, optional
         Display milliseconds (default) or seconds. Input and plotted
         coordinates remain in seconds.
@@ -188,7 +192,7 @@ def psd(
     data: Any,
     psd_values: Any = ...,
     *,
-    sem: Any = ...,
+    ci: Any = ...,
     labels: Any = ...,
     bands: Any = ...,
     fmin: Any = ...,
@@ -198,14 +202,13 @@ def psd(
     info: Any = ...,
     spatial_colors: Any = ...,
     unit: Any = ...,
-    band: Any = ...,
     band_label: Any = ...,
     ax: Any = ...,
     style: Any = ...,
     aperiodic: Any = ...,
     fit_range: Any = ...,
     fits: Any = ...,
-    average_channels: Any = ...,
+    combine: Any = ...,
     picks: Any = ...,
     split: Any = ...,
     factors: Any = ...,
@@ -215,6 +218,7 @@ def psd(
     line_width: float | list[float] | None = ...,
     line_style: str | list[str] | None = ...,
     line_alpha: float | list[float] | None = ...,
+    band: bool | None = ...,
     band_color: Any = ...,
     band_alpha: float | list[float] | None = ...,
     fit: bool | None = ...,
@@ -258,7 +262,7 @@ def psd(
     parts: Any = ...,
 ) -> Display:
     r"""
-    Draw 1-D power spectral density curve(s) with optional SEM ribbons, log-x, spatial colors, and band shading.
+    Draw 1-D power spectral density curve(s) with optional error ribbons, log-x, spatial colors, and band shading.
 
     Parameters
     ----------
@@ -268,8 +272,9 @@ def psd(
         Prepared PSD values. When ``db=True`` and all finite values are strictly
         positive, values are converted via ``10 * log10(psd)``; if negative values
         are already present, values are treated as already in dB.
-    sem : array-like of float | None
-        Optional standard error matching ``psd`` shape for shaded uncertainty bands.
+    ci : bool, float, {'se'}, array-like, or None
+        Uncertainty band around each curve: ``False``/``None`` draws none; ``True``/float in ``(0, 1)`` or ``'se'``
+        for ``{name: (n_subjects, n_freqs)}``; or a precomputed half-width array matching ``psd``.
     labels : sequence of str | None
         Optional curve labels for the legend.
     bands : dict[str, tuple[float, float]] | sequence[tuple[str, float, float]] | bool | None
@@ -289,8 +294,8 @@ def psd(
         color each channel curve by its 3-D scalp position and draw a compact sensor legend inset.
     unit : str | None
         Optional y-axis unit string (defaults to ``'dB'`` when ``db=True`` else ``'µV²/Hz'``).
-    band : {'ci95', 'sem', None}, default None, for ``{name: (n_subjects, n_freqs)}``
-        Spread across subjects; ``band_label`` says in the caption what it is, when it is not the plain one.
+    band_label : str | None
+        Optional caption description for the ``ci`` band.
     ax : matplotlib.axes.Axes | None
         Target axes, or None to create one.
     style : brainplot.Style | str | None
@@ -356,7 +361,6 @@ def tfr_topomap(
     sensors: Any = ...,
     title: Any = ...,
     subfig: Any = ...,
-    figsize: Any = ...,
     style: Any = ...,
     topomap_args: Any = ...,
     baseline: Any = ...,
@@ -522,11 +526,11 @@ def waveform_tfr(
     facecolor: Any = ...,
     font_size: Any = ...,
     grid: Any = ...,
+    invert_y: Any = ...,
     linewidth: Any = ...,
     mode: Any = ...,
     palette: Any = ...,
     panel_label_case: Any = ...,
-    polarity: Any = ...,
     ppt_theme: Any = ...,
     ppt_transparent: Any = ...,
     size_mm: Any = ...,

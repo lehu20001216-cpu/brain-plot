@@ -271,7 +271,7 @@ def set_tick_fonts(ax):
 
 def check_time_unit(time_unit):
     if time_unit not in ("ms", "s"):
-        raise ValueError("time_unit must be 'ms' or 's' (display only); times 单位为秒 (input is in seconds).")
+        raise ValueError("time_unit must be 'ms' or 's' (display only; input times are in seconds).")
 
 
 def time_axis(ax, times, time_unit, *, mode=None, style=None):

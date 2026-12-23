@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+- **Changed:** Unified parameter names across figure families to follow MNE-Python conventions: `mask` (replaces
+  `sig_mask` and `significance_mask`), `ci` (replaces semantic `band`, `sem`, `auto_sem`, and `show_ci`; accepts
+  `False`/`None`, `True`/float confidence level, `"se"`, or precomputed bounds), `times` (replaces `time` on
+  `bp.topo.topomap` and accepts a single float as well as a sequence), `windows` (replaces `window`,
+  `highlight_window`, and `window_ms`, always in seconds, accepting one tuple or a list), `ax` (replaces `axes` on
+  `topomap` and `microstate.templates`), `size_mm` (replaces `figsize`), `vlim` (replaces `vmax` and `clim`),
+  `ch_names` (replaces `channels` on stats figures), `invert_y` (replaces `polarity` on ERP/curve figures; theme
+  `polarity` and microstate `polarity="sensitive"/"insensitive"` stay), and `combine` (replaces `reduce` and
+  `average_channels`; `combine="gfp"` points to `bp.erp.gfp`). Old parameter names still work with a `FutureWarning`
+  and draw identical figures; passing old and new together raises `TypeError`.
+- **Changed:** `bp.erp.waveform` (and `waveform_topomap`, `difference`, `erpimage`, `erpimage_waveform`) now requires
+  explicit `picks=` on multi-channel MNE EEG data instead of silently averaging all electrodes (unless `by="electrode"`
+  or `combine="mean"` is requested).
+- **Changed:** `bp.erp.difference` and `bp.erp.gfp` reject volt-scale raw arrays (`max|x| < 1e-3`) when `unit=` is
+  omitted, and convert volts to µV when `unit="V"` is given.
+- **Changed:** Time-in-seconds figures raise `ValueError` with the converted limits when `xlim=` is clearly given in
+  milliseconds (> 20× the data span).
+- **Changed:** `Display.save()` now defaults to `bbox_inches=None` so exported files match `size_mm` exactly; pass
+  `bbox_inches="tight"` explicitly if tight cropping is wanted. Export QA blocks text or legends clipped outside the
+  canvas and states how to fix them.
+- **New:** `bp.erp.difference` accepts an `mne.Evoked`, a 2-condition `{name: Evoked}` dict (drawing first minus second
+  in the legend), or a grouped table from `bp.difference(...)` (with `hue=`, `split=`, `ci=`), and works in `.panel()`
+  and `bp.compose()`.
+- **New:** `mask=` accepts MNE permutation cluster outputs `(clusters, p_values)` and
+  `(t_obs, clusters, p_values, h0)` directly (both `out_type="mask"` and `out_type="indices"`) with threshold `alpha=`
+  (default `0.05`) recorded in the caption.
+- **New:** `bp.stats.raster`, `bp.stats.raster_topomap`, and `bp.stats.topomap` accept `info=` without `ch_names=` and
+  auto-transpose MNE `(n_times, n_channels)` arrays when `n_times != n_channels`.
+- **Improved:** Error messages name the user-called function (never internal helpers like `plot_timecourse` or
+  `plot_cluster_summary`), give targeted brainplot equivalents for common MNE keywords (`tmin`, `tmax`, `show`,
+  `styles`, `linestyles`, `vlines`, `axes`, `contours`, `show_names`, `figsize`, `ci`, `combine`), reject lists of
+  `Evoked` and dict `ylim`/`xlim` clearly, and remove mixed-language strings.
 - **New:** `bp.datasets.n170()`, `n170_average()`, `n170_speeds()` and `n170_trials()`: real recordings of the ERP CORE to
   try the figures on.
 - **New:** colour theme `lagoon`: blue and green lines, blue-green-yellow scalp maps. There are eleven themes now.

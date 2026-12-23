@@ -139,7 +139,7 @@ def test_condition_maps_leave_no_empty_cell(n, n_groups, info):
     rng = np.random.default_rng(n)
     evs = lambda: {f"c{i}": mne.EvokedArray(rng.normal(size=(32, 150)) * 1e-6, info, tmin=-0.1) for i in range(n)}
     data = {f"g{g}": evs() for g in range(n_groups)} if n_groups > 1 else evs()
-    d = bp.erp.waveform_topomap(data, picks=info["ch_names"][:1], window=(0.2, 0.4))
+    d = bp.erp.waveform_topomap(data, picks=info["ch_names"][:1], windows=(0.2, 0.4))
     d.fig.canvas.draw()
     slots, clims = _slots(d), set()
     key = slots["0.0"][0].get_legend()  # a lone waveform holds its key, several share one outside
@@ -191,8 +191,8 @@ def _wave_and_maps(two, info, **maps):
     wave, topo = bp.erp.waveform.panel, bp.topo.topomap.panel
     names = info.ch_names
     return bp.compose(
-        [wave(two, picks=names[0]), topo(two, window=(0.1, 0.2), **maps)],
-        [wave(two, picks=names[5]), topo(two, window=(0.3, 0.4), **maps)],
+        [wave(two, picks=names[0]), topo(two, windows=(0.1, 0.2), **maps)],
+        [wave(two, picks=names[5]), topo(two, windows=(0.3, 0.4), **maps)],
     )
 
 
@@ -223,7 +223,7 @@ def test_compose_lines_up_rows_letters_and_names(two, info):
 def test_compose_shades_the_windows_of_the_maps_unless_told_otherwise(two, info):
     wave, maps = (
         partial(bp.erp.waveform.panel, two, picks=info.ch_names[0]),
-        bp.topo.topomap.panel(two, window=(0.1, 0.2)),
+        bp.topo.topomap.panel(two, windows=(0.1, 0.2)),
     )
     beside, above, told = [wave(), maps], [wave()], [wave(windows=[]), maps]
     shaded = [len(_slots(bp.compose(*rows))["0.0"][0].patches) for rows in ([beside], [above, [maps]], [told])]
@@ -232,7 +232,7 @@ def test_compose_shades_the_windows_of_the_maps_unless_told_otherwise(two, info)
 
 def test_rows_end_at_one_edge_with_the_bars_outside(two, info):
     """A waveform above maps or an image is as wide as they are; the bar stands to the right of both."""
-    wave, maps = bp.erp.waveform.panel(two, picks=info.ch_names[0]), bp.topo.topomap.panel(two, window=(0.1, 0.2))
+    wave, maps = bp.erp.waveform.panel(two, picks=info.ch_names[0]), bp.topo.topomap.panel(two, windows=(0.1, 0.2))
     power = bp.tfr.tfr.panel(np.outer(np.ones(8), T), times=T, freqs=np.arange(4, 12), unit="dB")
     for below in (maps, power):
         d = bp.compose([wave], [below])
@@ -245,7 +245,7 @@ def test_rows_end_at_one_edge_with_the_bars_outside(two, info):
 
 
 def test_named_windows_of_all_rows_of_maps_are_shaded(two, info):
-    maps = [[bp.topo.topomap.panel(two, window=(a, a + 0.05, f"P{i}"))] for i, a in enumerate((0.1, 0.2, 0.3))]
+    maps = [[bp.topo.topomap.panel(two, windows=(a, a + 0.05, f"P{i}"))] for i, a in enumerate((0.1, 0.2, 0.3))]
     d = bp.compose([bp.erp.waveform.panel(two, picks=info.ch_names[0])], *maps)
     ax = _slots(d)["0.0"][0]
     assert len(ax.patches) == 3 and {"P0", "P1", "P2"} <= {t.get_text() for t in ax.texts}
@@ -253,14 +253,14 @@ def test_named_windows_of_all_rows_of_maps_are_shaded(two, info):
 
 
 def test_compose_makes_heads_smaller_until_a_row_fits(two):
-    maps = [bp.topo.topomap.panel(two, window=(a, a + 0.05)) for a in (0.1, 0.2, 0.3)]
+    maps = [bp.topo.topomap.panel(two, windows=(a, a + 0.05)) for a in (0.1, 0.2, 0.3)]
     d = bp.compose(maps)
     assert d.fig.get_figwidth() * 25.4 <= 180.01 and len(_bars(d)) == 1
 
 
 def test_the_bars_of_images_stand_level_with_the_images():
     auc = 0.5 + 0.2 * np.eye(20)
-    square = bp.decoding.generalization.panel(np.linspace(0, 0.5, 20), auc, sig_mask=auc > 0.6, chance=0.5)
+    square = bp.decoding.generalization.panel(np.linspace(0, 0.5, 20), auc, mask=auc > 0.6, chance=0.5)
     power = bp.tfr.tfr.panel(np.outer(np.ones(8), T), times=T, freqs=np.arange(4, 12), unit="dB")
     d = bp.compose([power, square])
     d.fig.canvas.draw()
@@ -280,7 +280,7 @@ def test_keys_of_different_conditions_go_into_their_panels_and_follow_the_settin
 
 def test_maps_beside_a_lone_waveform_are_a_block_of_its_height(two, info):
     """In a figure of one row the waveform keeps its shape; in several rows each component stays on its line."""
-    row = [bp.erp.waveform.panel(two, picks=info.ch_names[0]), bp.topo.topomap.panel(two, window=(0.1, 0.2))]
+    row = [bp.erp.waveform.panel(two, picks=info.ch_names[0]), bp.topo.topomap.panel(two, windows=(0.1, 0.2))]
     d = bp.compose(row)
     d.fig.canvas.draw()
     s, r = _slots(d), d.fig.canvas.get_renderer()
@@ -296,7 +296,7 @@ def test_maps_beside_a_lone_waveform_are_a_block_of_its_height(two, info):
 def test_a_panel_of_several_windows_is_a_table(two, info):
     spans = [(0.1, 0.15, "N1"), (0.2, 0.25, "P2"), (0.3, 0.35)]
     d = bp.compose(
-        [bp.erp.waveform.panel(two, picks=info.ch_names[0]), bp.topo.topomap.panel(two, window=spans, difference=True)]
+        [bp.erp.waveform.panel(two, picks=info.ch_names[0]), bp.topo.topomap.panel(two, windows=spans, difference=True)]
     )
     s = _slots(d)
     assert len(s["0.0"][0].patches) == 3 and len(s["0.1"]) == 9
@@ -305,7 +305,7 @@ def test_a_panel_of_several_windows_is_a_table(two, info):
     names = [t.get_text() for m in s["0.1"] for t in m.texts if t.get_text()]
     assert {"N1\n100–150 ms", "P2\n200–250 ms", "300–350 ms", "A", "B", "A − B"} <= set(names)
     with pytest.raises(ValueError, match="one window"):
-        bp.compose([bp.topo.topomap.panel(two, window=spans, mask=[info.ch_names[0]])])
+        bp.compose([bp.topo.topomap.panel(two, windows=spans, mask=[info.ch_names[0]])])
 
 
 def test_microstate_templates_are_a_panel_and_the_key_of_the_states(two, info, tmp_path):
@@ -317,14 +317,14 @@ def test_microstate_templates_are_a_panel_and_the_key_of_the_states(two, info, t
     d.save(tmp_path / "a.png", dpi=80)
     with pytest.raises(ValueError, match="labels="):
         bp.compose([ms.templates.panel(centers, info, title="Maps")])
-    ms.templates_gfp(two["A"], {"K-means": centers, "AAHC": centers}, window_ms=(0, 400)).save(
+    ms.templates_gfp(two["A"], {"K-means": centers, "AAHC": centers}, windows=(0.0, 0.4)).save(
         tmp_path / "b.png", dpi=80
     )
 
 
 def test_microstate_conditions_are_named_and_as_wide_as_the_templates(two, info):
     centers = np.random.default_rng(3).normal(size=(4, 32))
-    draw = partial(bp.microstate.templates_butterfly_ribbon, centers=centers, window_ms=(0, 400))
+    draw = partial(bp.microstate.templates_butterfly_ribbon, centers=centers, windows=(0.0, 0.4))
     d = draw(two, blocks=("topo", "butterfly"))
     assert {"A", "B"} <= {t.get_text() for ax in d.fig.axes for t in ax.findobj(matplotlib.text.Text)}
     d = draw({"A": two["A"]})
@@ -357,7 +357,7 @@ def test_solutions_with_more_states_are_rows_and_keep_the_numbers_of_the_states(
 
 def test_methods_and_trial_counts_are_compared_with_a_reference(two, tmp_path):
     ms, ref = bp.microstate, np.random.default_rng(3).normal(size=(4, 32))
-    look = {"reference": ref, "window_ms": (0, 400)}
+    look = {"reference": ref, "windows": (0.0, 0.4)}
     sets = {f"M{i}": ref[np.roll(range(4), i)] for i in range(6)}
     d = ms.templates_gfp(two["A"], sets, **look)
     s = _slots(d)
@@ -384,7 +384,7 @@ def test_methods_and_trial_counts_are_compared_with_a_reference(two, tmp_path):
 def test_tanova_stands_above_the_maps_of_its_windows(two, tmp_path):
     times = two["A"].times
     d = bp.microstate.tanova_gfp_topomap(
-        two, {"A − B": np.abs(np.sin(times))}, windows=[(0.1, 0.15), (0.2, 0.3), (0.3, 0.4)], sig_mask=times > 0.2
+        two, {"A − B": np.abs(np.sin(times))}, windows=[(0.1, 0.15), (0.2, 0.3), (0.3, 0.4)], mask=times > 0.2
     )
     s = _slots(d)
     assert len(s["1.0"]) == len(s["1.1"]) == 3
@@ -406,8 +406,8 @@ def test_compose_names_a_wrong_panel(two):
 
 
 def test_the_maps_of_a_window_can_be_drawn_alone(two):
-    d = bp.topo.topomap(two, window=(0.1, 0.2), difference=True)
+    d = bp.topo.topomap(two, windows=(0.1, 0.2), difference=True)
     a, b, diff = (np.asarray(ax.images[0].get_array()) for ax in _slots(d)["0.0"])
     assert np.nanmax(np.abs(a - b - diff)) < 1e-6
     with pytest.raises(ValueError, match="whole figure"):
-        bp.topo.topomap(two, window=(0.1, 0.2), ax=plt.figure().add_subplot())
+        bp.topo.topomap(two, windows=(0.1, 0.2), ax=plt.figure().add_subplot())

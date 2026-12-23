@@ -45,8 +45,8 @@ def wave(data=None, **options):
     return bp.erp.waveform.panel(data or two(), picks=["O1", "O2"], **options)
 
 
-def topo(data=None, window=(0.1, 0.2), **options):
-    return bp.topo.topomap.panel(data or two(), window=window, **options)
+def topo(data=None, windows=(0.1, 0.2), **options):
+    return bp.topo.topomap.panel(data or two(), windows=windows, **options)
 
 
 PANELS = {
@@ -88,7 +88,7 @@ CASES = {
         [topo(d)],
     ],
     "nothing but zeros": lambda: [[wave(flat := {"Face": evoked(0.0), "Car": evoked(0.0)}), topo(flat)]],
-    "one sample": lambda: [[topo(window=(0.1, 0.101))]],
+    "one sample": lambda: [[topo(windows=(0.1, 0.101))]],
     "four in a row": lambda: [[wave() for _ in range(3)]],
     "one column": lambda: [[wave()], [topo()]],
 }
@@ -125,7 +125,7 @@ def test_rows_end_at_the_same_edges_whatever_they_hold(tmp_path):
 
 def test_windows_go_on_in_the_next_row(tmp_path):
     windows = [(k / 25, k / 25 + 0.03) for k in range(12)]
-    d = saved(bp.compose([wave()], [topo(window=windows)]), tmp_path)
+    d = saved(bp.compose([wave()], [topo(windows=windows)]), tmp_path)
     assert [len(axes) for axes in d.fig._brainplot_compose_slots.values()] == [1, 12, 12]
     assert sum(getattr(t, "_brainplot_letter", False) for ax in d.fig.axes for t in ax.texts) == 2
 

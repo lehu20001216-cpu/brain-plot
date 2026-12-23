@@ -359,28 +359,33 @@ def _extract_stc_hemi_values(
     stc: Any,
     *,
     time: float | None = None,
-    window: tuple[float, float] | None = None,
+    windows: Any = None,
 ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], str]:
     """Extract per-hemisphere 1-D vertex values and vertex indices from an ``mne.SourceEstimate``."""
+    from .._masks import normalize_windows
+
     if not (hasattr(stc, "vertices") and hasattr(stc, "data") and hasattr(stc, "times")):
         raise TypeError(
             "3-D cortical plotting requires an mne.SourceEstimate with 'vertices', 'data', and 'times' attributes."
         )
-    if time is not None and window is not None:
-        raise ValueError("Specify either 'time' or 'window', not both.")
+    if time is not None and windows is not None:
+        raise ValueError("Specify either 'time' or 'windows', not both.")
 
     times = np.asarray(stc.times, dtype=float)
     data = np.asarray(stc.data, dtype=float)
     if data.ndim != 2 or data.shape[1] != times.size:
         raise ValueError(f"SourceEstimate data shape {data.shape} does not match times length {times.size}.")
 
-    if window is not None:
-        tmin, tmax = float(window[0]), float(window[1])
+    if windows is not None:
+        win_list = normalize_windows(windows)
+        if not win_list or len(win_list) != 1:
+            raise ValueError("windows must be one (tmin, tmax) pair in seconds.")
+        tmin, tmax = float(win_list[0][0]), float(win_list[0][1])
         if not np.isfinite([tmin, tmax]).all() or tmin > tmax:
-            raise ValueError("window must be a finite (tmin, tmax) pair in seconds with tmin <= tmax.")
+            raise ValueError("windows must be a finite (tmin, tmax) pair in seconds with tmin <= tmax.")
         sel = (times >= tmin) & (times <= tmax)
         if not np.any(sel):
-            raise ValueError(f"window ({tmin}, {tmax}) s contains no samples in stc.times.")
+            raise ValueError(f"windows ({tmin}, {tmax}) s contains no samples in stc.times.")
         vec = data[:, sel].mean(axis=1)
         time_label = f"{tmin * 1000:g}–{tmax * 1000:g} ms"
     elif time is not None:
@@ -458,7 +463,7 @@ def plot_source_3d(
     views: str | Sequence[str] = "lateral",
     surface: str = "inflated",
     time: float | None = None,
-    window: tuple[float, float] | None = None,
+    windows: tuple[float, float] | Sequence[tuple[float, float]] | None = None,
     threshold_pct: float = 90.0,
     max_pct: float = 99.5,
     cmap: str | None = None,
@@ -467,7 +472,7 @@ def plot_source_3d(
     subject: str | None = None,
     size: int = 800,
     colorbar_label: str = "Source amplitude",
-    clim: tuple[float, float] | None = None,
+    vlim: tuple[float, float] | None = None,
     ax: Any = None,
     cax: Any = None,
     subfig: Any = None,
@@ -488,7 +493,7 @@ def plot_source_3d(
         FreeSurfer surface mesh.
     time : float | None, optional
         Single timepoint in seconds to plot.
-    window : tuple of (float, float) | None, optional
+    windows : tuple of (float, float) | None, optional
         Time window ``(tmin, tmax)`` in seconds to average.
     threshold_pct : float, default 90.0
         Percentile for ``fmin`` below which the cortex remains grey.
@@ -507,7 +512,7 @@ def plot_source_3d(
         Offscreen screenshot resolution in pixels.
     colorbar_label : str, default 'Source amplitude'
         Label for the horizontal colorbar.
-    clim : tuple of (float, float) | None, optional
+    vlim : tuple of (float, float) | None, optional
         Fixed ``(fmin, fmax)``, so several windows or conditions share one scale. Overrides both percentiles.
     ax, cax, subfig : matplotlib containers, optional
         Optional target containers for composition inside ``bp.mosaic``.
@@ -532,12 +537,12 @@ def plot_source_3d(
         raise ValueError("Cannot specify both 'ax' and 'subfig'.")
 
     hemis = ["lh", "rh"] if hemi == "both" else [hemi]
-    values_by_hemi, verts_by_hemi, _time_label = _extract_stc_hemi_values(data, time=time, window=window)
+    values_by_hemi, verts_by_hemi, _time_label = _extract_stc_hemi_values(data, time=time, windows=windows)
     fmin, fmid, fmax = _compute_clim(values_by_hemi, hemis, threshold_pct=threshold_pct, max_pct=max_pct)
-    if clim is not None:
-        fmin, fmax = map(float, clim)
+    if vlim is not None:
+        fmin, fmax = map(float, vlim)
         if not fmin < fmax:
-            raise ValueError(f"clim must be (fmin, fmax) with fmin < fmax; got {clim!r}.")
+            raise ValueError(f"vlim must be (fmin, fmax) with fmin < fmax; got {vlim!r}.")
         fmid = 0.5 * (fmin + fmax)
     if signed and not 0 <= fmin < fmax:
         raise ValueError(f"signed maps need 0 <= fmin < fmax; got ({fmin}, {fmax}).")

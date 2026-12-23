@@ -6,7 +6,8 @@ from matplotlib.axes import Axes
 from .._design import design_colors, design_dashes, shown
 from .._inputs import seconds, uniform_centers
 from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, format_tick_value
-from .._parts import tag
+from .._masks import orient_channel_time, parse_ci_spec, resolve_mask, validate_combine
+from .._parts import note, tag
 from .._style import resolve_style
 from .._tokens import MAGNITUDE_CMAP
 from ._axes import (
@@ -138,15 +139,14 @@ def _validate_colorbar(ax, cax):
         raise ValueError("cax must be a separate Matplotlib Axes in the same figure as ax")
 
 
-def _tfr_values(data, times, freqs, picks, reduce):
-    if reduce not in (None, "mean"):
-        raise ValueError("reduce must be None or 'mean'")
+def _tfr_values(data, times, freqs, picks, combine):
+    validate_combine(combine)
     # Don't import MNE just to draw an ordinary array.
     if not (hasattr(data, "times") and hasattr(data, "freqs") and hasattr(data, "info")):
-        if picks is not None or reduce is not None:
-            raise ValueError("picks and reduce apply only to MNE TFR objects; pass a prepared 2-D array")
+        if picks is not None or combine is not None:
+            raise ValueError("picks and combine apply only to MNE TFR objects; pass a prepared 2-D array")
         if times is None or freqs is None:
-            raise ValueError("array input requires times (times 单位为秒 / times unit: seconds) and freqs in Hz")
+            raise ValueError("array input requires times (in seconds) and freqs (in Hz)")
         return _real_matrix(data, "data"), times, freqs
 
     from mne.time_frequency import AverageTFR, EpochsTFR
@@ -154,10 +154,10 @@ def _tfr_values(data, times, freqs, picks, reduce):
     if not isinstance(data, (AverageTFR, EpochsTFR)):
         raise TypeError("data must be an MNE AverageTFR/EpochsTFR or a frequency × time array")
     if times is not None or freqs is not None:
-        raise ValueError("MNE TFR objects already supply times (times 单位为秒 / times unit: seconds) and freqs in Hz")
+        raise ValueError("MNE TFR objects already supply times (in seconds) and freqs (in Hz)")
     obj = data.copy().pick(picks) if picks is not None else data
     if len(set(obj.get_channel_types())) > 1:
-        raise ValueError("picks must select channels of one physical type before reducing TFR data")
+        raise ValueError("picks must select channels of one physical type before combining TFR data")
     values = np.asarray(obj.data)
     expected_ndim = 4 if isinstance(obj, EpochsTFR) else 3
     if values.ndim != expected_ndim or values.shape[-2:] != (len(obj.freqs), len(obj.times)):
@@ -166,9 +166,9 @@ def _tfr_values(data, times, freqs, picks, reduce):
         raise ValueError("TFR input is complex; compute power or ITC explicitly before plotting")
     if not all(values.shape):
         raise ValueError("TFR input must contain at least one observation, channel, frequency and time point")
-    if reduce is None and any(n > 1 for n in values.shape[:-2]):
-        raise ValueError("select one channel with picks and/or use reduce='mean' for channels and epochs")
-    mat = values.mean(axis=tuple(range(values.ndim - 2))) if reduce == "mean" else values.reshape(values.shape[-2:])
+    if combine is None and any(n > 1 for n in values.shape[:-2]):
+        raise ValueError("select one channel with picks and/or use combine='mean' for channels and epochs")
+    mat = values.mean(axis=tuple(range(values.ndim - 2))) if combine == "mean" else values.reshape(values.shape[-2:])
     return _real_matrix(mat, "data"), obj.times, obj.freqs
 
 
@@ -176,7 +176,7 @@ def _validate_tfr_measure_and_freqs(values, freqs, *, measure, unit):
     if measure not in ("power", "itc"):
         raise ValueError("measure must be 'power' or 'itc'")
     if measure == "itc" and unit not in (None, "fraction"):
-        raise ValueError("ITC must be a fraction, not a percent or dB; times 单位为秒 (seconds)")
+        raise ValueError("ITC must be a fraction, not a percent or dB.")
     freqs_arr = np.asarray(freqs, dtype=float)
     if (
         freqs_arr.ndim != 1
@@ -308,12 +308,13 @@ def plot_tfr(
     times=None,
     freqs=None,
     picks=None,
-    reduce=None,
+    combine=None,
     measure="power",
     unit=None,
     vlim=None,
     cmap=None,
-    sig_mask=None,
+    mask=None,
+    alpha=0.05,
     time_unit="ms",
     ax=None,
     cax=None,
@@ -338,11 +339,10 @@ def plot_tfr(
     picks : str | array-like | None
         MNE channel selection. Select one physical channel type at a time.
         Applied to a copy; never changes the input.
-    reduce : {'mean', None}
+    combine : {'mean', None}
         With MNE objects, 'mean' computes an arithmetic mean over selected
-        channels and, for EpochsTFR, over epochs. Without an explicit reducer,
-        only singleton channel and epoch dimensions may be squeezed. The
-        reducer acts on the supplied values, not on complex coefficients.
+        channels and, for EpochsTFR, over epochs. Without an explicit combiner,
+        only singleton channel and epoch dimensions may be squeezed.
     measure : {'power', 'itc'}
         Meaning of the plotted values. ITC must already be a fraction in
         [0, 1]; it does not represent phase or complex coefficients.
@@ -355,6 +355,11 @@ def plot_tfr(
         upper limit is rounded up to 0.01.
     cmap : str | matplotlib.colors.Colormap | None
         Override the scientific colormap; unrelated to the theme palette.
+    mask : array-like or MNE cluster result | None
+        Optional 2-D ``(n_freqs, n_times)`` boolean mask or MNE cluster test result
+        drawn as stepped contours (or 1-D time mask / intervals drawn as a bar).
+    alpha : float, default 0.05
+        Significance threshold used when ``mask`` is an MNE cluster test result.
     time_unit : {"ms", "s"}, optional
         Display milliseconds (default) or seconds. Input and plotted
         coordinates remain in seconds.
@@ -378,20 +383,13 @@ def plot_tfr(
     ...                  freqs=[4, 8, 12], unit="dB")
     """
     check_time_unit(time_unit)
-    mat, times, freqs = _tfr_values(data, times, freqs, picks, reduce)
+    mat, times, freqs = _tfr_values(data, times, freqs, picks, combine)
     times = seconds(times, size=mat.shape[1])
     freqs = _validate_tfr_measure_and_freqs(mat, freqs, measure=measure, unit=unit)
     sig = None
-    if sig_mask is not None:
-        raw_sig = np.asarray(sig_mask)
-        if raw_sig.shape != mat.shape:
-            raise ValueError(f"sig_mask shape {raw_sig.shape} must match data shape {mat.shape}")
-        if raw_sig.dtype.kind == "b":
-            sig = raw_sig
-        elif np.issubdtype(raw_sig.dtype, np.number) and np.isin(raw_sig, [0, 1]).all():
-            sig = raw_sig.astype(bool)
-        else:
-            raise ValueError("sig_mask must be boolean or binary (0/1)")
+    mask_note = None
+    if mask is not None:
+        sig, mask_note = resolve_mask(mask, expected_shape=mat.shape, times=times, alpha=alpha)
     low, high = _resolve_tfr_vlim(mat, measure, vlim)
     ax = new_ax(ax, mode="tfr", style=style)
     _validate_colorbar(ax, cax)
@@ -412,6 +410,8 @@ def plot_tfr(
     _configure_tfr_axes(ax, times, freqs, time_unit=time_unit, active=active)
     if sig is not None and sig.any():
         draw_tfr_mask_outline(ax, sig, times, freqs, color="black", lw=0.8)
+    if mask_note is not None:
+        note(mask_note)
     if cax is not None:
         label = _tfr_colorbar_label(measure, unit)
         bar = ax.figure.colorbar(artist, cax=cax)
@@ -501,7 +501,6 @@ def plot_tfr_joint(
     sensors=None,
     title=None,
     subfig=None,
-    figsize=None,
     style=None,
     topomap_args=None,
 ):
@@ -561,7 +560,7 @@ def plot_tfr_joint(
     use_cmap = _resolve_tfr_cmap(measure, cmap, active)
     cbar_label = _tfr_colorbar_label(measure, unit)
 
-    slots = maps_above_panel(n_maps, subfig=subfig, figsize=figsize, title=title, facecolor=active.facecolor)
+    slots = maps_above_panel(n_maps, subfig=subfig, title=title, facecolor=active.facecolor)
     container, root = slots.container, slots.root
 
     sphere = common_sphere(picked_info)
@@ -820,8 +819,10 @@ def plot_cluster_raster(
     values,
     *,
     times,
-    channels,
-    sig_mask=None,
+    ch_names=None,
+    info=None,
+    mask=None,
+    alpha=0.05,
     vlim=None,
     display="full",
     cmap=None,
@@ -835,23 +836,30 @@ def plot_cluster_raster(
 
     Parameters
     ----------
-    values : array-like, shape (n_channels, n_times)
-        Prepared statistic/effect matrix. It is not subjected to a test,
-        thresholding procedure or multiple-comparisons correction.
+    values : array-like, shape (n_channels, n_times) or (n_times, n_channels)
+        Prepared statistic/effect matrix. When ``info=`` is supplied and ``values`` has
+        MNE's ``(n_times, n_channels)`` orientation with ``n_times != n_channels``, it is
+        transposed automatically. When both dimensions are equal, ``(n_channels, n_times)``
+        is assumed.
     times : array-like of float, shape (n_times,)
         Strictly increasing, equally spaced sample centers (at least two).
         Times are in seconds, not milliseconds.
-    channels : sequence of str
-        Unique channel labels in the supplied matrix's row order.
-    sig_mask : array-like of bool | None
-        Shape identical to values. True cells indicate significance in
-        an externally computed result. The contour outlines the true cells.
+    ch_names : sequence of str | None
+        Unique channel labels in the supplied matrix's row order. Optional when ``info=`` is given.
+    info : mne.Info | None
+        Sensor metadata supplying ``ch_names`` and enabling automatic transposition of
+        MNE ``(n_times, n_channels)`` arrays.
+    mask : array-like of bool or MNE cluster result | None
+        Boolean mask matching ``values``, or MNE cluster test output ``(clusters, p_values)`` /
+        ``(t_obs, clusters, p_values, h0)`` (filtered at ``p < alpha``).
+    alpha : float, default 0.05
+        Significance threshold used when ``mask`` is an MNE cluster test result.
     vlim : (float, float) | None
         Optional explicit lower and upper color limits. The default limits
         follow the displayed values, rounded up to 0.1 and symmetric except for F.
     display : {'full', 'masked'}
         Show all cells with an optional outline, or color only the true cells
-        of a supplied significance mask. ``'masked'`` requires ``sig_mask``.
+        of a supplied significance mask. ``'masked'`` requires ``mask``.
     cmap : str, matplotlib.colors.Colormap, or None, optional
         Override the spec colormap for the supplied statistic.
     statistic : {"t", "F"}, optional
@@ -876,34 +884,36 @@ def plot_cluster_raster(
     --------
     >>> import brainplot as bp
     >>> ax = bp.plot_cluster_raster([[0, 1, 2], [1, 0, -1]],
-    ...                             times=[-0.1, 0, 0.1], channels=["Fz", "Cz"],
-    ...                             sig_mask=[[False, True, True], [False, False, False]])
+    ...                             times=[-0.1, 0, 0.1], ch_names=["Fz", "Cz"],
+    ...                             mask=[[False, True, True], [False, False, False]])
     """
     check_time_unit(time_unit)
     if statistic not in ("t", "F"):
         raise ValueError("statistic must be 't' (signed) or 'F'")
-    mat = _real_matrix(values, "values")
+    raw_mat = _real_matrix(values, "values")
+    mat, resolved_names, transposed = orient_channel_time(raw_mat, times=times, ch_names=ch_names, info=info)
     times = seconds(times, size=mat.shape[1])
-    uniform_centers(times, name="times 单位为秒")
-    if isinstance(channels, str):
-        raise ValueError("channels must contain one unique string per matrix row")
-    channels = tuple(channels)
+    uniform_centers(times, name="times")
+    if resolved_names is None or isinstance(ch_names, str):
+        raise ValueError("ch_names (or info=) must supply one unique string per matrix row")
+    channels = tuple(resolved_names)
     if (
         len(channels) != mat.shape[0]
         or not all(isinstance(ch, str) and ch for ch in channels)
         or (len(set(channels)) != len(channels))
     ):
-        raise ValueError("channels must contain one unique string per matrix row")
+        raise ValueError("ch_names must contain one unique string per matrix row")
     if display not in ("full", "masked"):
         raise ValueError("display must be 'full' or 'masked'")
-    if sig_mask is None:
+    mask_note = None
+    if mask is None:
         if display == "masked":
             raise ValueError("display='masked' requires a significance mask")
         sig = np.zeros(mat.shape, dtype=bool)
     else:
-        sig = np.asarray(sig_mask)
-        if sig.shape != mat.shape or sig.dtype.kind != "b":
-            raise ValueError("sig_mask must be boolean and have the same shape as values")
+        sig, mask_note = resolve_mask(
+            mask, expected_shape=mat.shape, times=times, alpha=alpha, allow_transpose=True, transposed=transposed
+        )
     if vlim is None:
         shown = mat[sig] if display == "masked" else mat.ravel()
         finite = shown[np.isfinite(shown)]
@@ -920,6 +930,8 @@ def plot_cluster_raster(
     palette = palette.with_extremes(bad="white")
     artist = draw_cluster_raster(ax, mat, sig, display, times, palette, low, high)
     tag("image", artist)
+    if mask_note is not None:
+        note(mask_note)
     ytick_size = max(5.5, active.tick_size)
     n_ch = len(channels)
     if n_ch > 20:
@@ -1019,7 +1031,7 @@ def plot_psd(
     freqs,
     psd,
     *,
-    sem=None,
+    ci=None,
     labels=None,
     bands=None,
     fmin=None,
@@ -1029,13 +1041,12 @@ def plot_psd(
     info=None,
     spatial_colors=False,
     unit=None,
-    band=None,
     band_label=None,
     counts=None,
     ax=None,
     style=None,
 ):
-    """Draw 1-D power spectral density curve(s) with optional SEM ribbons, log-x, spatial colors, and band shading.
+    """Draw 1-D power spectral density curve(s) with optional error ribbons, log-x, spatial colors, and band shading.
 
     Parameters
     ----------
@@ -1045,8 +1056,9 @@ def plot_psd(
         Prepared PSD values. When ``db=True`` and all finite values are strictly
         positive, values are converted via ``10 * log10(psd)``; if negative values
         are already present, values are treated as already in dB.
-    sem : array-like of float | None
-        Optional standard error matching ``psd`` shape for shaded uncertainty bands.
+    ci : bool, float, {'se'}, array-like, or None
+        Uncertainty band around each curve: ``False``/``None`` draws none; ``True``/float in ``(0, 1)`` or ``'se'``
+        for ``{name: (n_subjects, n_freqs)}``; or a precomputed half-width array matching ``psd``.
     labels : sequence of str | None
         Optional curve labels for the legend.
     bands : dict[str, tuple[float, float]] | sequence[tuple[str, float, float]] | bool | None
@@ -1066,15 +1078,16 @@ def plot_psd(
         color each channel curve by its 3-D scalp position and draw a compact sensor legend inset.
     unit : str | None
         Optional y-axis unit string (defaults to ``'dB'`` when ``db=True`` else ``'µV²/Hz'``).
-    band : {'ci95', 'sem', None}, default None, for ``{name: (n_subjects, n_freqs)}``
-        Spread across subjects; ``band_label`` says in the caption what it is, when it is not the plain one.
+    band_label : str | None
+        Optional caption description for the ``ci`` band.
     ax : matplotlib.axes.Axes | None
         Target axes, or None to create one.
     style : brainplot.Style | str | None
         Per-call style or preset.
     """
+    ci_kind, _ = parse_ci_spec(ci)
     if counts is not None:
-        note_band(band, band_label, counts)
+        note_band(ci, band_label, counts)
     if xscale not in ("linear", "log"):
         raise ValueError(f"xscale must be 'linear' or 'log'; got {xscale!r}.")
 
@@ -1099,11 +1112,11 @@ def plot_psd(
         raise ValueError("psd must match freqs length and contain finite values")
 
     sem_2d = None
-    if sem is not None:
-        sem_arr = np.asarray(sem, dtype=float)
+    if ci_kind == "precomputed":
+        sem_arr = np.asarray(ci, dtype=float)
         sem_2d = sem_arr[None, :] if sem_arr.ndim == 1 else sem_arr
         if sem_2d.shape != psd_2d.shape or not np.isfinite(sem_2d).all() or (sem_2d < 0).any():
-            raise ValueError("sem must be non-negative finite and match psd shape")
+            raise ValueError("ci must be non-negative finite and match psd shape")
 
     n_curves = psd_2d.shape[0]
     if labels is not None:
@@ -1123,7 +1136,7 @@ def plot_psd(
         if n_curves != len(info["ch_names"]):
             raise ValueError(
                 f"spatial_colors=True requires one PSD curve per channel in info "
-                f"(got {n_curves} curves vs {len(info['ch_names'])} channels; pass average_channels=False)."
+                f"(got {n_curves} curves vs {len(info['ch_names'])} channels; pass combine=False)."
             )
         spatial_rgb, spatial_xy = _spatial_sensor_rgb(info)
 
@@ -1341,7 +1354,7 @@ def plot_psd_topomap_row(
     names=None,
     mask_params=None,
     highlight_channels=None,
-    axes=None,
+    ax=None,
     cax=None,
     subfig=None,
     style=None,
@@ -1376,7 +1389,7 @@ def plot_psd_topomap_row(
         default_cmap = "brainplot_diverging" if low < 0 < high else MAGNITUDE_CMAP
 
     active = resolve_style(style)
-    fig, row, active_cax = _row_axes(axes, len(band_items), cax, subfig=subfig)
+    fig, row, active_cax = _row_axes(ax, len(band_items), cax, subfig=subfig)
 
     sphere = common_sphere(picked)
     sensor_kw = _resolve_sensor_kwargs(
@@ -1443,7 +1456,6 @@ def plot_psd_topomap(
     mask_params=None,
     highlight_channels=None,
     ax=None,
-    axes=None,
     cax=None,
     subfig=None,
     style=None,
@@ -1471,7 +1483,7 @@ def plot_psd_topomap(
                 names=names,
                 mask_params=mask_params,
                 highlight_channels=highlight_channels,
-                axes=axes,
+                ax=ax,
                 cax=cax,
                 subfig=subfig,
                 style=style,
@@ -1499,7 +1511,7 @@ def plot_psd_topomap(
             names=names,
             mask_params=mask_params,
             highlight_channels=highlight_channels,
-            axes=axes,
+            ax=ax,
             cax=cax,
             subfig=subfig,
             style=style,

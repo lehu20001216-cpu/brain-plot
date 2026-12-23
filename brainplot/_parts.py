@@ -119,7 +119,7 @@ _LEGEND = dict.fromkeys(("loc", "ncol", "size", "color"))
 _CURVES = {"line": _STROKE, "band": _AREA, "event_line": _STROKE, "zero_line": _STROKE}
 _CURVES |= {"significance": _RULE, "legend": _LEGEND}
 AS_DRAWN: dict[str, dict[str, dict[str, Any]]] = {
-    "difference": _CURVES,
+    "difference": {**_CURVES, "window": _AREA, "window_name": _TEXT_LOOK},
     "gfp": _CURVES,
     "timecourse": _CURVES,
     "tanova": _CURVES,
@@ -254,7 +254,7 @@ OLD_ARGS = {
 
 # Style arguments that cannot show in a figure; giving one to that figure's own call is an error
 _NEVER = {"panel_label_case", "topomap_sensors"}
-_PLAIN = _NEVER | {"polarity", "accessible"}
+_PLAIN = _NEVER | {"invert_y", "accessible"}
 _CURVE = _PLAIN | {"cmap"}
 _DOTS = _CURVE | {"linewidth"}
 _CELLS = _PLAIN | {"palette", "axes_facecolor", "linewidth"}
@@ -262,8 +262,8 @@ _NO_EFFECT: dict[str, set[str]] = {
     "waveform": _NEVER | {"cmap"},
     "topomap": _CELLS - {"topomap_sensors"} | {"grid", "spines"},
     "interaction": _CURVE,
-    "difference": _CURVE - {"polarity"},
-    "butterfly": _DOTS - {"polarity"},
+    "difference": _CURVE - {"invert_y"},
+    "butterfly": _DOTS - {"invert_y"},
     "microstate.gfp": _DOTS - {"accessible"},
     **dict.fromkeys(("gfp", "timecourse", "tanova", "quantiles", "psd", "decoding", "pupil", "looks"), _CURVE),
     **dict.fromkeys(("points", "points by hue", "raincloud", "box", "violin", "bar", "paired"), _DOTS),
@@ -284,8 +284,10 @@ _NO_EFFECT: dict[str, set[str]] = {
     "butterfly_topomap": {"palette", "panel_label_case", "accessible"},
     "tfr_topomap": _CELLS - {"topomap_sensors"} | {"grid"},
     "erpimage_waveform": {"panel_label_case", "accessible", "topomap_sensors"},
-    "topomap_erpimage_psd_variance": {"panel_label_case", "polarity", "accessible"},
-    **dict.fromkeys(("templates_butterfly_ribbon", "templates_gfp"), {"palette", "topomap_sensors", "linewidth"}),
+    "topomap_erpimage_psd_variance": {"panel_label_case", "invert_y", "accessible"},
+    **dict.fromkeys(
+        ("templates_butterfly_ribbon", "templates_gfp"), {"palette", "topomap_sensors", "linewidth", "invert_y"}
+    ),
     "templates": _CELLS | {"tone", "visual_tone", "text_color", "grid", "spines"},
 }
 
@@ -377,7 +379,16 @@ def take_flat(kwargs: dict[str, Any], figure: str, takes: Iterable[str] = ()) ->
             parts[part] = {**(parts[part] if isinstance(parts.get(part), dict) else {}), prop: value}
     for key in kwargs if takes else ():
         if key not in takes:
-            raise TypeError(f"{figure} does not take {key!r}{_nearest(key, [*flat, *takes])}.")
+            from ._aliases import current_caller, mne_hint
+
+            who = current_caller.get() or figure
+            fig_key = who if "." in who else figure
+            short = who.split(".")[-1]
+            allowed = [*flat, *takes]
+            hint = mne_hint(fig_key, key, kwargs[key], allowed)
+            if hint is not None:
+                raise TypeError(f"{short} does not take {key!r}{hint}.")
+            raise TypeError(f"{short} does not take {key!r}{_nearest(key, allowed)}.")
     given = kwargs.pop("parts", None) or {}
     if not isinstance(given, Mapping):
         return given  # call_scope explains
@@ -464,11 +475,25 @@ def call_scope(parts=None, style_args: Iterable[str] = (), *, size_mm=None, figu
         yield call
         check_call()
     except TypeError as exc:  # an unknown argument of the renderer: name the nearest right one
-        wrong = re.search(r"unexpected keyword argument '(\w+)'", str(exc))
-        if not (wrong and figure):
+        from ._aliases import current_caller, mne_hint, rewrite_type_error
+
+        who = current_caller.get() or figure
+        if not who:
             raise
-        hint = _nearest(wrong[1], flat_names(figure.split(" by ")[0]))
-        raise TypeError(f"{figure} does not take {wrong[1]!r}{hint}.") from exc
+        short = who.split(".")[-1]
+        base = figure.split(" by ")[0] if figure else short
+        allowed = list(flat_names(base)) if base in LOOKS else []
+        wrong = re.search(r"unexpected keyword argument '(\w+)'", str(exc))
+        if wrong:
+            key = wrong[1]
+            hint = mne_hint(who, key, None, allowed)
+            if hint is not None:
+                raise TypeError(f"{short} does not take {key!r}{hint}.") from exc
+            raise TypeError(f"{short} does not take {key!r}{_nearest(key, allowed)}.") from exc
+        rewritten = rewrite_type_error(exc, short, figure_key=who, allowed=allowed)
+        if rewritten is not None:
+            raise rewritten from exc
+        raise
     finally:
         _call.reset(token)
 

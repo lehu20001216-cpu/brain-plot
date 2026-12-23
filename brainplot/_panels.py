@@ -106,11 +106,11 @@ class Shares(States):
 class Maps(Panel):
     """Scalp maps of one or several time windows, a map per condition."""
 
-    extra: dict[str, Any] = field(default_factory=dict)  # window=, difference=
+    extra: dict[str, Any] = field(default_factory=dict)  # windows=, difference=
 
     @cached_property
     def spans(self) -> list[tuple[Any, ...]]:
-        window = self.extra.get("window")
+        window = self.extra.get("windows")
         if window is None:
             return []
         return [tuple(window)] if np.isscalar(window[0]) else [tuple(w) for w in window]
@@ -120,16 +120,16 @@ class Maps(Panel):
         data, spans, info = self.args[0], self.spans, self.options.get("info")
         data = dict(data) if isinstance(data, Mapping) else {"": data}
         if len(spans) > 1 and self.options.get("mask") is not None:
-            raise ValueError("mask= marks electrodes of one window; give the panel one window=(start, end).")
+            raise ValueError("mask= marks electrodes of one window; give the panel one windows=(start, end).")
         if all(hasattr(v, "times") for v in data.values()):
             if not spans:
-                raise ValueError("a topomap panel of Evoked data needs window=(start, end) in seconds.")
+                raise ValueError("a topomap panel of Evoked data needs windows=(start, end) in seconds.")
             info = next(iter(data.values())).info
             for name, ev in data.items():
                 inside = [(ev.times >= w[0] - 1e-9) & (ev.times <= w[1] + 1e-9) for w in spans]
                 for w, samples in zip(spans, inside):
                     if not samples.any():
-                        raise ValueError(f"window={w} holds no sample.")
+                        raise ValueError(f"windows={w} holds no sample.")
                 data[name] = [ev.data[:, samples].mean(1) * 1e6 for samples in inside]
         elif info is None:
             raise ValueError("a topomap panel of arrays needs info=, the mne.Info of the channels.")
@@ -189,7 +189,7 @@ class Maps(Panel):
         if len(spans) <= most:
             return [self]
         n = math.ceil(len(spans) / math.ceil(len(spans) / most))
-        parts = [replace(self, extra={**self.extra, "window": spans[i : i + n]}) for i in range(0, len(spans), n)]
+        parts = [replace(self, extra={**self.extra, "windows": spans[i : i + n]}) for i in range(0, len(spans), n)]
         return [parts[0], *(replace(p, title=None, continues=True) for p in parts[1:])]
 
     def spec(self, found: Mapping[str, Any], *, head: float, rows: int, flush: bool, style: Any, **_: Any) -> Any:
@@ -248,6 +248,7 @@ class Templates(Panel):
 
 _KINDS: dict[str, type[Panel]] = {
     "erp.waveform": Waveform,
+    "erp.difference": Waveform,
     "topo.topomap": Maps,
     "tfr.tfr": Spectrogram,
     "behavior.points": Points,
@@ -260,10 +261,12 @@ _KINDS: dict[str, type[Panel]] = {
 
 def panel_maker(figure: str, draw: Callable[..., Any]) -> Callable[..., Panel]:
     """What ``bp.<domain>.<figure>.panel`` is; ``figure`` is ``"<domain>.<figure>"``."""
+    from ._aliases import canonical_figure, resolve_aliases
     from ._compose import wrong_arguments
     from ._namespace import loaded_as_evoked
 
-    name, kind = figure.split(".")[1], _KINDS.get(figure, Panel)
+    domain, name = figure.split(".")
+    kind = _KINDS.get(figure, Panel)
     if "_" in name:
 
         def refuse(*args: Any, **options: Any) -> Panel:
@@ -275,6 +278,7 @@ def panel_maker(figure: str, draw: Callable[..., Any]) -> Callable[..., Panel]:
     def panel(*args: Any, title: str | None = None, size: tuple[float, float] | None = None, **options: Any) -> Panel:
         if wrong := wrong_arguments(draw, args):
             raise TypeError(f"{name}.panel{wrong}")
+        resolve_aliases(canonical_figure(domain, name), options, caller=f"{name}.panel")
         args = loaded_as_evoked(args)
         own = {}
         if args and holds_evokeds(args[0]):
@@ -282,12 +286,12 @@ def panel_maker(figure: str, draw: Callable[..., Any]) -> Callable[..., Panel]:
             args = (data, *args[1:])
         if kind is Maps:
             args = tuple(averaged(a) for a in args[:1]) + args[1:]
-            own["extra"] = {k: options.pop(k) for k in ("window", "difference") if k in options}
+            own["extra"] = {k: options.pop(k) for k in ("windows", "difference") if k in options}
         if kind is Waveform and (window := options.pop("inset", None)) is not None:
             means = averaged(args[0])
             if not all(hasattr(v, "info") for v in (means.values() if isinstance(means, Mapping) else [means])):
                 raise ValueError("inset= needs Evoked data: the scalp maps show all channels.")
-            own["inset"] = Maps("topomap", None, (means,), {}, extra={"window": window})
+            own["inset"] = Maps("topomap", None, (means,), {}, extra={"windows": window})
         return kind(name, draw, args, options, title, size, **own)
 
     panel.__doc__ = f"""The figure as a panel for ``bp.compose``; the arguments are those of ``{name}``.

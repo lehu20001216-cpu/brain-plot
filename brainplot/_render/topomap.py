@@ -187,7 +187,7 @@ def _factor(unit, kind, is_evoked):
         if is_evoked:
             return 1e6
         if unit is None:
-            raise ValueError("Set unit='V', unit='mV' or unit='µV' for EEG arrays; times 单位为秒.")
+            raise ValueError("Set unit='V', unit='mV', or unit='uV' for EEG arrays.")
         return scale_eeg(unit)
     native = {"mag": "T", "grad": "T/m"}
     if not is_evoked and (kind not in native or unit != native[kind]):
@@ -199,13 +199,13 @@ def _window_average(value):
     if value is None:
         return 0.0
     if isinstance(value, (bool, np.bool_)):
-        raise ValueError("average must be a non-negative width in seconds; times 单位为秒.")
+        raise ValueError("average must be a non-negative width in seconds.")
     try:
         width = float(value)
     except (TypeError, ValueError):
-        raise ValueError("average must be a non-negative width in seconds; times 单位为秒.") from None
+        raise ValueError("average must be a non-negative width in seconds.") from None
     if not np.isfinite(width) or width < 0:
-        raise ValueError("average must be a non-negative width in seconds; times 单位为秒.")
+        raise ValueError("average must be a non-negative width in seconds.")
     return width
 
 
@@ -231,10 +231,10 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_ch
     scale = _factor(unit, kind, is_evoked)
     if is_evoked:
         if centers is None:
-            raise ValueError("Specify a time or times for Evoked input; times 单位为秒 (times are in seconds).")
+            raise ValueError("Specify times= (in seconds) for Evoked input.")
         t = np.asarray(data.times)
         if np.any(centers < t[0] - 1e-10) or np.any(centers > t[-1] + 1e-10):
-            raise ValueError(f"times 单位为秒 (times are in seconds) and must fall within [{t[0]:g}, {t[-1]:g}] s.")
+            raise ValueError(f"times must be in seconds and fall within [{t[0]:g}, {t[-1]:g}] s.")
         width = _window_average(average)
         selected = data.data[idx]
         rows = []
@@ -243,9 +243,7 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_ch
             if width:
                 inside = np.abs(t - center) <= width / 2 + 1e-10
                 if not inside.any():
-                    raise ValueError(
-                        "An averaging window contains no samples; times 单位为秒 (times are in seconds), as is average."
-                    )
+                    raise ValueError("An averaging window contains no samples; times and average are in seconds.")
                 rows.append(selected[:, inside].mean(axis=1))
             else:
                 rows.append(selected[:, nearest])
@@ -411,13 +409,15 @@ def _house_maps(vlim, values, picked, kind, cmap):
 def _time_centers(times):
     if times is None:
         return None
+    if isinstance(times, (int, float, np.integer, np.floating)) and not isinstance(times, (bool, np.bool_)):
+        return np.array([seconds([float(times)], size=1, name="times")[0]], dtype=float)
     # Values are sampling requests, not a time series; repeats and explicit ordering are allowed.
     try:
         arr = np.asarray(times)
     except (TypeError, ValueError) as exc:
-        raise ValueError("times must be a 1D sequence; times 单位为秒 (times are in seconds).") from exc
+        raise ValueError("times must be a number or 1D sequence of map centers in seconds.") from exc
     if arr.ndim != 1 or not arr.size:
-        raise ValueError("times must be a non-empty 1D array of map centers; times 单位为秒 (times are in seconds).")
+        raise ValueError("times must be a number or non-empty 1D array of map centers in seconds.")
     return np.array([seconds([value], size=1, name="times")[0] for value in arr], dtype=float)
 
 
@@ -425,7 +425,7 @@ def plot_topomap(
     data,
     *,
     info=None,
-    time=None,
+    times=None,
     average=None,
     picks=None,
     ch_type=None,
@@ -453,12 +453,12 @@ def plot_topomap(
         Evoked containing sensor locations, or prepared values ordered as ``info``.
     info : mne.Info | None
         Channel and montage metadata. Required for arrays, not accepted for Evoked.
-    time : float | None
+    times : float | None
         Requested center in seconds, required for Evoked.
         Unless averaging, the nearest sample is used. For a prepared array,
         the center is optional and only sets the title, displayed in ms.
     average : float | None
-        Width in seconds of a window centered on ``time``; available sample values
+        Width in seconds of a window centered on ``times``; available sample values
         in the window are averaged. If None or zero, use the nearest sample.
     picks : str, int, sequence of str or int, or None, optional
         Channels to draw. By default use unmarked channels of the chosen type.
@@ -497,9 +497,9 @@ def plot_topomap(
     >>> info = mne.create_info(channels, sfreq=100, ch_types="eeg")
     >>> _ = info.set_montage("biosemi64")
     >>> ax = bp.plot_topomap([-2, -1, 1, 3, 1, 2, 2], info=info,
-    ...                      time=0.3, unit="uV")
+    ...                      times=0.3, unit="uV")
     """
-    centers = None if time is None else _time_centers([time])
+    centers = None if times is None else _time_centers(times)
     values, picked, kind, masks, idx, n_channels = _maps(
         data, info, picks, ch_type, unit, centers, average, mask, highlight_channels=highlight_channels
     )
@@ -761,7 +761,7 @@ def plot_topomap_row(
     names=None,
     mask_params=None,
     highlight_channels=None,
-    axes=None,
+    ax=None,
     cax=None,
     subfig=None,
     group_title=None,
@@ -797,7 +797,7 @@ def plot_topomap_row(
         A shared sensor mask, or one per map, aligned to the input channel order.
     cmap : str or matplotlib.colors.Colormap | None
         Color map override. None uses the ERP spec's diverging colormap.
-    axes : matplotlib.axes.Axes, sequence of matplotlib.axes.Axes, or None
+    ax : matplotlib.axes.Axes, sequence of matplotlib.axes.Axes, or None
         One row of distinct Axes in the same Figure (one Axes for a single
         map), or None to create a Figure.
     cax : matplotlib.axes.Axes | None
@@ -865,7 +865,7 @@ def plot_topomap_row(
         unit_lbl = "µV"
     elif kind in {"mag", "grad"}:
         unit_lbl = "T" if kind == "mag" else "T/m"
-    fig, row, active_cax = _row_axes(axes, len(values), cax, subfig=subfig)
+    fig, row, active_cax = _row_axes(ax, len(values), cax, subfig=subfig)
     for ax, val, name, marked in zip(row, values, labels, masks):
         apply_style(ax, style, mode="topomap")
         im, _ = draw_topomap(val, picked, axes=ax, ch_type=kind, mask=_shown_mask(styled, marked), look=styled, **house)

@@ -22,7 +22,7 @@ bp.erp.gfp(two)
 # ---------------------------------
 
 table = bp.datasets.n170()
-bp.erp.gfp(table, hue="condition", condition=["Face", "Car"], band="ci95")
+bp.erp.gfp(table, hue="condition", condition=["Face", "Car"], ci=0.95)
 
 # %%
 # Six steps of response time

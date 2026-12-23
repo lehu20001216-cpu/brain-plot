@@ -380,7 +380,7 @@ def test_single_band_psd_topomap_single_colorbar_no_uv() -> None:
 
 def test_erp_image_paired_bottom_erp_rt_curve_and_colorbar() -> None:
     epochs, rts = _make_epochs()
-    disp = bp.erp.plot(epochs, kind="erpimage_waveform", sort_by=rts)
+    disp = bp.erp.plot(epochs, kind="erpimage_waveform", combine="mean", sort_by=rts)
     try:
         assert isinstance(disp, bp.Display)
         assert disp.kind == "erp_image"
@@ -399,6 +399,7 @@ def test_erp_image_paired_bottom_erp_rt_curve_and_colorbar() -> None:
     # show_sort_curve=False hides the RT curve; erp_split="extremes" + negative_up works
     disp2 = bp.erp.erpimage_waveform(
         epochs,
+        combine="mean",
         sort_by=rts,
         show_sort_curve=False,
         erp_split="extremes",
@@ -439,7 +440,7 @@ def test_erp_image_single_axes_contract_and_overlay_times() -> None:
 
     # Top-level bp.plot forwards overlay_times to kind="image"
     epochs, rts = _make_epochs()
-    disp = bp.plot(epochs, overlay_times=rts)
+    disp = bp.plot(epochs, combine="mean", overlay_times=rts)
     try:
         assert disp.kind == "erp_image"
         assert any(ln.get_label() == "_sort_curve" for ln in disp.ax.lines)

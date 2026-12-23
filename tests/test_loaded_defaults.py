@@ -46,7 +46,7 @@ def test_loaded_files_of_several_formats_make_one_figure(tmp_path):
     epochs = mne.EpochsArray(np.repeat(evoked.data[None], 3, 0), info, tmin=-0.2, verbose="ERROR")
     epochs.save(tmp_path / "b-epo.fif", verbose="ERROR")
     data = {"A": bp.load(tmp_path / "a-ave.fif"), "B": bp.load(tmp_path / "b-epo.fif")}
-    fig = bp.compose([bp.erp.waveform.panel(data, picks="Pz"), bp.topo.topomap.panel(data, window=(0.1, 0.2))]).fig
+    fig = bp.compose([bp.erp.waveform.panel(data, picks="Pz"), bp.topo.topomap.panel(data, windows=(0.1, 0.2))]).fig
     curves = [line.get_ydata() for ax in fig.axes for line in ax.lines if len(line.get_xdata()) == 100]
     assert len(curves) == 2 and all(np.allclose(c, evoked.data[2] * 1e6, atol=1e-3) for c in curves)
     assert bp.erp.waveform(data, picks="Pz").fig.axes

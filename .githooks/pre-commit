@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ast
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
 import shutil
@@ -61,13 +62,16 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_tiered_qa_and_display.py",
         "tests/test_parts.py",
     ),
-    "brainplot/_parts.py": ("tests/test_parts.py", "tests/test_layout_rules.py"),
+    "brainplot/_aliases.py": ("tests/test_first_use.py", "tests/test_parts.py"),
+    "brainplot/_masks.py": ("tests/test_first_use.py",),
+    "brainplot/_parts.py": ("tests/test_parts.py", "tests/test_layout_rules.py", "tests/test_first_use.py"),
     "brainplot/_design.py": (
         "tests/test_design.py",
         "tests/test_parts.py",
         "tests/test_layout_rules.py",
         "tests/test_wrong_input.py",
         "tests/test_people.py",
+        "tests/test_first_use.py",
     ),
     "brainplot/_svg.py": ("tests/test_svg_groups.py",),
     "brainplot/eye.py": ("tests/test_eye.py",),
@@ -111,13 +115,22 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_erp_topo_grid.py",
         "tests/test_layered_api.py",
         "tests/test_wave5_plotting_parity.py",
+        "tests/test_first_use.py",
     ),
     "brainplot/tfr.py": ("tests/test_wave5_plotting_parity.py", "tests/test_wave3_mne_api.py"),
     "brainplot/look.py": ("tests/test_look.py",),
-    "brainplot/topo.py": ("tests/test_wave5_plotting_parity.py", "tests/test_layered_api.py"),
+    "brainplot/topo.py": (
+        "tests/test_wave5_plotting_parity.py",
+        "tests/test_layered_api.py",
+        "tests/test_first_use.py",
+    ),
     "brainplot/ica.py": ("tests/test_p2_parity_ica.py",),
     "brainplot/source.py": ("tests/test_p2_parity_nilearn_ortho.py", "tests/test_p2_parity_source_3d.py"),
-    "brainplot/stats.py": ("tests/test_p2_parity_cluster_topomap.py", "tests/test_wave3_mne_api.py"),
+    "brainplot/stats.py": (
+        "tests/test_p2_parity_cluster_topomap.py",
+        "tests/test_wave3_mne_api.py",
+        "tests/test_first_use.py",
+    ),
     "brainplot/_render/joint.py": ("tests/test_erp_joint.py",),
     "brainplot/_render/source_3d.py": ("tests/test_p2_parity_source_3d.py",),
     "brainplot/_render/topomap.py": (
@@ -373,6 +386,7 @@ def main() -> int:
 
         has_pytest = subprocess.run([sys.executable, "-m", "pytest", "--version"], capture_output=True).returncode == 0
         reported_missing_pytest = False
+        commands: dict[str, list[str]] = {}
         for test in scheduled_tests:
             if test == "tests/test_brainplot_api.py" and not demo_ready:
                 continue
@@ -384,10 +398,21 @@ def main() -> int:
                     reported_missing_pytest = True
                 fail = True
                 continue
-            print(f"pre-commit: running {test}")
-            if subprocess.run(cmd, cwd=snap.name, env=snap_env).returncode:
-                print(f"pre-commit: {test} failed", file=sys.stderr)
-                fail = True
+            commands[test] = cmd
+
+        def run(test: str) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                commands[test], cwd=snap.name, env=snap_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+            )
+
+        with ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:
+            for test, done in zip(commands, pool.map(run, commands)):
+                print(f"pre-commit: ran {test}", flush=True)
+                sys.stdout.buffer.write(done.stdout or b"")
+                sys.stdout.flush()
+                if done.returncode:
+                    print(f"pre-commit: {test} failed", file=sys.stderr)
+                    fail = True
     finally:
         snap.cleanup()
 

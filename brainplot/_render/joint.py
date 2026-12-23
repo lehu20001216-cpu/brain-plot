@@ -18,7 +18,7 @@ import numpy as np
 from .._house import ERP_CMAP, MM, TOPO, common_sphere
 from .._tokens import LAYOUT_TOKENS, snap_width_mm
 from .._inputs import require_voltage, scale_eeg, seconds
-from .._parts import tag
+from .._parts import size_in, tag
 from .._style import resolve_style
 from ._axes import apply_style, house_font, set_tick_fonts, style_colorbar, time_axis
 from .topomap import _root_figure, draw_topomap
@@ -118,7 +118,7 @@ def _extract_joint_inputs(
     return ch_data, t_s, info
 
 
-def maps_above_panel(n_maps: int, *, subfig: Any, figsize: Any, title: Any, facecolor: Any) -> SimpleNamespace:
+def maps_above_panel(n_maps: int, *, subfig: Any, title: Any, facecolor: Any) -> SimpleNamespace:
     """Slots of a row of scalp maps above one wide panel; each slot is a function that makes its Axes."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure, SubFigure
@@ -146,9 +146,8 @@ def maps_above_panel(n_maps: int, *, subfig: Any, figsize: Any, title: Any, face
     panel_h = LAYOUT_TOKENS.ts_panel_h_mm
     map_d = panel_h * LAYOUT_TOKENS.topo_to_wave_ratio
     top, gap, bottom, left, right = 11.0 if title else 7.0, 7.0, 10.0, 13.0, 16.0
-    if figsize is None:
-        width = snap_width_mm(max(LAYOUT_TOKENS.ts_panel_w_mm, n_maps * (map_d + 4.0)) + left + right - 5.0)
-        figsize = (width * MM, (top + map_d + gap + panel_h + bottom) * MM)
+    width = snap_width_mm(max(LAYOUT_TOKENS.ts_panel_w_mm, n_maps * (map_d + 4.0)) + left + right - 5.0)
+    figsize = size_in((width * MM, (top + map_d + gap + panel_h + bottom) * MM))
     fig = Figure(figsize=figsize, dpi=300, facecolor=facecolor)
     FigureCanvasAgg(fig)
     width, height = (v / MM for v in fig.get_size_inches())
@@ -199,11 +198,9 @@ def plot_erp_joint(
     show_gfp: bool = True,
     vlim: tuple[float, float] | None = None,
     cmap: str | None = None,
-    polarity: str | None = None,
     sensors: bool | str | None = None,
     title: str | None = None,
     subfig: Any = None,
-    figsize: tuple[float, float] | None = None,
     style: Any = None,
     topomap_args: dict[str, Any] | None = None,
 ) -> Any:
@@ -215,8 +212,8 @@ def plot_erp_joint(
         Preprocessed ``mne.Evoked`` or 2-D ``(n_channels, n_times)`` array (with ``info``,
         ``times``, and ``unit``).
     times : sequence of float | float | 'peaks' | None, optional
-        Latencies in seconds for the scalp topomaps. When ``None`` or ``'peaks'``,
-        up to ``n_peaks`` GFP peaks are auto-detected.
+        Latencies in seconds for the scalp topomaps (for ``Evoked``), or sample grid in seconds
+        (for arrays). When ``None`` or ``'peaks'``, up to ``n_peaks`` GFP peaks are auto-detected.
     info : mne.Info | None, optional
         Sensor info required when ``data`` is a NumPy array.
     picks : str | sequence of str | None, optional
@@ -233,16 +230,12 @@ def plot_erp_joint(
         Shared symmetric color limits ``(vmin, vmax)`` in µV across all topomaps.
     cmap : str | None, optional
         Diverging colormap name (defaults to active style or ``'RdBu_r'``).
-    polarity : {'positive_up', 'negative_up'} | None, optional
-        ERP y-axis polarity (defaults to active style ``'positive_up'``).
     sensors : bool | str | None, optional
         Whether to draw sensor markers on the topomaps (defaults to active style).
     title : str | None, optional
         Optional overall title for the joint panel.
     subfig : matplotlib.figure.SubFigure | None, optional
         Optional ``SubFigure`` container (e.g. from ``bp.mosaic(..., subfigure_keys=...)``).
-    figsize : tuple[float, float] | None, optional
-        Figure size ``(width_in, height_in)`` when creating a standalone Figure.
     style : str | Style | None, optional
         Optional style preset override.
     topomap_args : dict | None, optional
@@ -286,7 +279,7 @@ def plot_erp_joint(
     is_dark = active.ppt_theme == "dark"
     is_transparent = bool(active.ppt_transparent)
 
-    slots = maps_above_panel(n_maps, subfig=subfig, figsize=figsize, title=title, facecolor=active.facecolor)
+    slots = maps_above_panel(n_maps, subfig=subfig, title=title, facecolor=active.facecolor)
     container, root = slots.container, slots.root
 
     if is_dark:
@@ -395,7 +388,7 @@ def plot_erp_joint(
     for i, tv in enumerate(peak_times):
         tag("mark", ax_bf.axvline(tv, color="#9AA4AF", lw=0.5, zorder=3), item=i)
 
-    use_pol = polarity or active.polarity
+    use_pol = active.polarity
     y_min = float(np.min(ch_data))
     y_max = float(max(np.max(ch_data), np.max(gfp) if show_gfp else np.max(ch_data)))
     pad = max(0.12 * (y_max - y_min), 0.5)

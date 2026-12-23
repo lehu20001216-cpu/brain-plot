@@ -125,8 +125,12 @@ def extract_epochs_matrix(
     times: Any = None,
     picks: Any = None,
     unit: str | None = None,
+    combine: Any = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Normalize ``mne.BaseEpochs`` or 2-D ``(n_trials, n_times)`` array into ``(trials_uV, times_s)``."""
+    from ._masks import check_multi_channel_picks, validate_combine
+
+    validate_combine(combine)
     mod = type(data).__module__ or ""
     if mod.startswith("mne.") and hasattr(data, "get_data") and hasattr(data, "times") and hasattr(data, "info"):
         import mne
@@ -137,6 +141,7 @@ def extract_epochs_matrix(
             raise ValueError("MNE Epochs already supply times in seconds; do not pass times=.")
         if unit not in (None, "V"):
             raise ValueError("MNE Epochs EEG data are in volts; omit unit or pass unit='V'.")
+        check_multi_channel_picks(data, picks, combine, caller="bp.erp.erpimage")
         inst = data.copy().pick(picks if picks is not None else "eeg")
         if not inst.ch_names:
             raise ValueError("picks selected no channels from Epochs.")

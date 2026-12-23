@@ -334,7 +334,7 @@ def _plot_dispatch_impl(data: Any, *args: Any, kind: str | None = None, **kwargs
         return _get_lazy("tfr").plot(data, kind="psd", **kwargs)
     if "info" in kwargs or "uncertainty" in kwargs:
         return _get_lazy("topo").plot(data, **kwargs)
-    if "channels" in kwargs:
+    if {"channels", "ch_names"} & kwargs.keys():
         return _get_lazy("stats").plot(data, kind="raster", **kwargs)
     if "chance" in kwargs or "metric" in kwargs:
         return _get_lazy("decoding").plot(data, kind="auto", **kwargs)

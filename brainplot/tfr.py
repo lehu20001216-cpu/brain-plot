@@ -35,14 +35,17 @@ _TFR_KINDS = ("tfr", "psd", "tfr_topomap")
 
 
 def _plot_psd_direct(data: Any, psd_values: Any = None, **kwargs: Any) -> Any:
+    from ._masks import validate_combine
     from ._render.spectral import plot_psd
 
     if hasattr(data, "freqs") and hasattr(data, "get_data"):
         picks = kwargs.pop("picks", None)
-        average_channels = kwargs.pop("average_channels", not bool(kwargs.get("spatial_colors", False)))
+        combine = kwargs.pop("combine", None)
+        validate_combine(combine, allow_false=True)
+        average_channels = (not bool(kwargs.get("spatial_colors", False))) if combine is None else (combine == "mean")
         freqs, values, sem, spec_info = extract_spectrum(data, picks=picks, average_channels=average_channels)
-        if sem is not None and "sem" not in kwargs:
-            kwargs["sem"] = sem
+        if sem is not None and "ci" not in kwargs:
+            kwargs["ci"] = sem
         if spec_info is not None and "info" not in kwargs:
             kwargs["info"] = spec_info
         return plot_psd(freqs, values, **kwargs)
@@ -53,7 +56,8 @@ def _plot_psd_direct(data: Any, psd_values: Any = None, **kwargs: Any) -> Any:
         if isinstance(data, Mapping):  # one spectrum per condition
             from ._render.group_panels import named_curves
 
-            curves = named_curves(data, kwargs.get("band"))
+            ci_req = kwargs.pop("ci", None)
+            curves = named_curves(data, ci_req)
             data, kwargs = curves.pop("means"), {**curves, **kwargs}
         return plot_psd(freqs, data, **kwargs)
 
@@ -61,6 +65,58 @@ def _plot_psd_direct(data: Any, psd_values: Any = None, **kwargs: Any) -> Any:
         "Direct bp.tfr.plot(..., kind='psd') requires a precomputed MNE Spectrum, "
         "(freqs, psd), or (psd, freqs=freqs). Compute PSD upstream in MNE/FieldTrip/EEGLAB."
     )
+
+
+def _pop_1d_tfr_mask(plot_data: Any, kwargs: dict[str, Any]) -> Any:
+    """Pop ``mask`` from *kwargs* when it represents a 1-D time bar / intervals rather than a 2-D TFR mask."""
+    import numpy as np
+
+    mask_arg = kwargs.get("mask")
+    if mask_arg is None:
+        return None
+    t_check = kwargs.get("times")
+    if t_check is None and hasattr(plot_data, "times"):
+        t_check = np.asarray(plot_data.times, dtype=float)
+    n_t = len(t_check) if t_check is not None else None
+    is_1d = isinstance(mask_arg, np.ndarray) and mask_arg.ndim == 1
+    if not is_1d and isinstance(mask_arg, (list, tuple)) and len(mask_arg) > 0:
+        first = mask_arg[0]
+        if isinstance(first, (bool, np.bool_)):
+            is_1d = True
+        elif (
+            isinstance(first, (tuple, list))
+            and len(first) == 2
+            and all(isinstance(v, (int, float, np.integer, np.floating)) for v in first)
+        ):
+            is_1d = True
+        elif (
+            len(mask_arg) == 2
+            and all(isinstance(v, (int, float, np.integer, np.floating)) for v in mask_arg)
+            and n_t != 2
+        ):
+            is_1d = True
+    return kwargs.pop("mask") if is_1d else None
+
+
+def _draw_tfr_time_bar(ax_tfr: Any, plot_data: Any, mask: Any, active: Any, kwargs: Mapping[str, Any]) -> None:
+    import numpy as np
+
+    from ._render.waveform import draw_significance_mask_bar
+
+    t_for_sig = kwargs.get("times")
+    if t_for_sig is None and hasattr(plot_data, "times"):
+        t_for_sig = np.asarray(plot_data.times, dtype=float)
+    bars = draw_significance_mask_bar(
+        ax_tfr,
+        t_for_sig,
+        mask,
+        alpha=float(kwargs.get("alpha", 0.05)),
+        color=active.ink,
+        lw=2.6,
+        y_frac=0.04,
+        zorder=6.0,
+    )
+    tag("significance", *bars)
 
 
 def plot(
@@ -80,7 +136,7 @@ def plot(
     ----------
     data : AverageTFR | EpochsTFR | Spectrum | np.ndarray
         Precomputed MNE spectral/TFR object or NumPy array.
-        For ``'psd'`` also ``{condition: (n_subjects, n_freqs)}`` with ``freqs=``: the mean (``band='ci95'`` adds its interval).
+        For ``'psd'`` also ``{condition: (n_subjects, n_freqs)}`` with ``freqs=``: the mean (``ci=0.95`` adds its interval).
     values : array-like | mne.Info | None, optional
         PSD values when ``data`` is ``freqs``.
     kind : {'tfr', 'psd', 'tfr_topomap'}, default 'tfr'
@@ -203,29 +259,13 @@ def plot(
         from ._render._axes import own_colorbar, style_colorbar
         from ._render.spectral import _tfr_colorbar_label, plot_tfr
 
-        significance_mask = kwargs.pop("significance_mask", None)
+        time_bar_mask = _pop_1d_tfr_mask(plot_data, kwargs)
         kwargs.setdefault("measure", "power")
         external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
 
         ax_tfr = plot_tfr(plot_data, **kwargs)
-        if significance_mask is not None:
-            import numpy as np
-
-            from ._render.waveform import draw_significance_mask_bar
-
-            t_for_sig = kwargs.get("times")
-            if t_for_sig is None and hasattr(plot_data, "times"):
-                t_for_sig = np.asarray(plot_data.times, dtype=float)
-            bars = draw_significance_mask_bar(
-                ax_tfr,
-                t_for_sig,
-                significance_mask,
-                color=active.ink,
-                lw=2.6,
-                y_frac=0.04,
-                zorder=6.0,
-            )
-            tag("significance", *bars)
+        if time_bar_mask is not None:
+            _draw_tfr_time_bar(ax_tfr, plot_data, time_bar_mask, active, kwargs)
 
         label = _tfr_colorbar_label(kwargs["measure"], kwargs.get("unit"))
         if external_cax is not None and ax_tfr.collections:

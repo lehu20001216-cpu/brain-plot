@@ -474,13 +474,13 @@ def test_topomap_direct_mode_positional_vmax_and_strict_args():
         d_row.close()
 
     # Conflict between vmax and vlim
-    with pytest.raises(ValueError, match="vmax.*vlim"):
+    with pytest.raises(TypeError, match="vmax.*vlim"):
         bp.topo.plot(evoked, time=0.35, vmax=5.0, vlim=(-3.0, 3.0))
 
     # Conflict between time (positional or keyword) and times
-    with pytest.raises(ValueError, match="Cannot specify both 'time' and 'times'"):
+    with pytest.raises(TypeError, match="Cannot specify 'times' both positionally and by keyword"):
         bp.topo.plot(evoked, 0.2, times=[0.1, 0.2])
-    with pytest.raises(ValueError, match="Cannot specify both 'time' and 'times'"):
+    with pytest.raises(TypeError, match="cannot pass both 'time' and 'times'"):
         bp.topo.plot(evoked, time=0.2, times=[0.1, 0.2])
 
     # Unexpected second positional argument

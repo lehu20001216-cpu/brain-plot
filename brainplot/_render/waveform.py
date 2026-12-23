@@ -9,8 +9,19 @@ from matplotlib.ticker import MaxNLocator
 import numpy as np
 
 from .._guides import name_width_mm
+from .._aliases import current_caller
 from .._design import design_dashes, shown
 from .._inputs import check_channels, require_voltage, scale_eeg, seconds
+from .._masks import (
+    check_multi_channel_picks,
+    ci_caption_text,
+    ci_half_width,
+    normalize_windows,
+    parse_ci_spec,
+    resolve_mask,
+    validate_combine,
+)
+from .._pipeline import _parse_axis_limits
 from .._house import (
     LEGEND_KW,
     MM,
@@ -85,84 +96,47 @@ def _root_figure(obj):
     return fig
 
 
-def _normalize_significance_intervals(significance_mask, times) -> list[tuple[float, float]]:
-    """Convert a 1D boolean mask or sequence of (t_start, t_end) pairs into time intervals (seconds)."""
-    if significance_mask is None:
-        return []
+def _normalize_significance_intervals(
+    mask, times, *, alpha: float = 0.05
+) -> tuple[list[tuple[float, float]], str | None]:
+    """Convert a 1D boolean mask, ``(t_start, t_end)`` intervals, or MNE cluster result into intervals (seconds)."""
+    if mask is None:
+        return [], None
     ts = np.asarray(times, dtype=float) if times is not None else None
     t_lo = float(ts[0]) if ts is not None and ts.size > 0 else -np.inf
     t_hi = float(ts[-1]) if ts is not None and ts.size > 0 else np.inf
-
-    # Distinguish sequence of (t0, t1) intervals from a 1D boolean/binary mask.
-    if isinstance(significance_mask, (list, tuple)) and len(significance_mask) == 0:
-        return []
-
-    is_interval_seq = False
-    if isinstance(significance_mask, (list, tuple)):
-        first = significance_mask[0]
-        if isinstance(first, (tuple, list, np.ndarray)) and len(first) == 2:
-            is_interval_seq = True
-    elif isinstance(significance_mask, np.ndarray) and significance_mask.ndim == 2 and significance_mask.shape[1] == 2:
-        if significance_mask.dtype.kind != "b":
-            is_interval_seq = True
-
-    if is_interval_seq:
-        intervals: list[tuple[float, float]] = []
-        for item in significance_mask:
-            if not isinstance(item, (tuple, list, np.ndarray)) or len(item) != 2:
-                raise ValueError("Each significance_mask interval must be a (t_start, t_end) pair in seconds.")
-            a, b = float(item[0]), float(item[1])
-            if not (np.isfinite(a) and np.isfinite(b)) or a > b:
-                raise ValueError(f"significance_mask interval ({a!r}, {b!r}) must be finite with t_start <= t_end.")
-            if ts is not None and ts.size > 0:
-                a_c = max(t_lo, a)
-                b_c = min(t_hi, b)
-                if a_c <= b_c:
-                    intervals.append((a_c, b_c))
-            else:
-                intervals.append((a, b))
-        return intervals
-
-    arr = np.asarray(significance_mask)
-    if arr.ndim != 1:
-        raise ValueError(
-            "significance_mask must be a 1D boolean mask matching times or a sequence of (t_start, t_end) tuples."
-        )
-    if arr.dtype.kind == "b":
-        mask = arr
-    elif np.issubdtype(arr.dtype, np.number) and np.isin(arr, [0, 1]).all():
-        mask = arr.astype(bool)
-    else:
-        raise ValueError("1D significance_mask must contain boolean or binary (0/1) values.")
-    if ts is None or mask.size != ts.size:
-        raise ValueError(
-            f"1D significance_mask length ({mask.size}) must match times length ({0 if ts is None else ts.size})."
-        )
-    if not mask.any():
-        return []
-    dt = float(np.median(np.diff(ts))) if ts.size > 1 else 0.01
-    idx = np.flatnonzero(mask)
+    n_t = int(ts.size) if ts is not None else 0
+    resolved, caption = resolve_mask(mask, expected_shape=(n_t,), times=ts, alpha=alpha, allow_intervals=True)
+    if resolved is None:
+        return [], caption
+    if isinstance(resolved, list):
+        return resolved, caption
+    if not resolved.any():
+        return [], caption
+    dt = float(np.median(np.diff(ts))) if ts is not None and ts.size > 1 else 0.01
+    idx = np.flatnonzero(resolved)
     splits = np.where(np.diff(idx) > 1)[0] + 1
     intervals = []
     for run in np.split(idx, splits):
         a = max(t_lo, float(ts[run[0]]) - 0.5 * dt)
         b = min(t_hi, float(ts[run[-1]]) + 0.5 * dt)
         intervals.append((a, b))
-    return intervals
+    return intervals, caption
 
 
 def draw_significance_mask_bar(
     ax,
     times,
-    significance_mask,
+    mask,
     *,
+    alpha: float = 0.05,
     color: str = "#1E293B",
     lw: float = 2.4,
     y_frac: float = 0.04,
     zorder: float = 6.0,
 ):
     """Draw publication-grade horizontal significance bar(s) along the time axis without computing stats."""
-    intervals = _normalize_significance_intervals(significance_mask, times)
+    intervals, caption = _normalize_significance_intervals(mask, times, alpha=alpha)
     lines = []
     trans = ax.get_xaxis_transform()
     for a, b in intervals:
@@ -184,6 +158,8 @@ def draw_significance_mask_bar(
         )[0]
         ln._brainplot_sig_bar = True
         lines.append(ln)
+    if caption is not None:
+        note(caption)
     return lines
 
 
@@ -213,10 +189,11 @@ def _pick_instance(inst, picks):
     return picked
 
 
-def _evoked_trace(evoked, picks, reduce):
+def _evoked_trace(evoked, picks, combine):
+    validate_combine(combine)
+    who = f"bp.{current_caller.get()}" if current_caller.get() else "bp.erp.waveform"
+    check_multi_channel_picks(evoked, picks, combine, caller=who)
     evoked = _pick_instance(evoked, picks)
-    if reduce not in (None, "mean"):
-        raise ValueError("Evoked waveform reduce must be None or 'mean' (EEG ROI average).")
     ts = seconds(evoked.times, size=evoked.data.shape[-1])
     check_channels(evoked.data, evoked.ch_names, "Waveform")
     curve = np.asarray(evoked.data, dtype=float).mean(axis=0) * scale_eeg("V")
@@ -235,28 +212,21 @@ class _Curves:
     scale: float = 1.0  # from the unit of the input to µV
 
 
-def _limits_around(observations, band, what):
-    """Mean of the rows minus and plus the standard error (``"se"``) or half the 95 % interval (``"ci95"``)."""
-    n = len(observations)
-    if n < 2:
-        raise ValueError(f"{what} for band={band!r}.")
-    mean, half = observations.mean(axis=0), observations.std(axis=0, ddof=1) / np.sqrt(n)
-    if band == "ci95":
-        from scipy.stats import t as student_t
-
-        half = half * student_t.ppf(0.975, df=n - 1)
+def _limits_around(observations, ci, what):
+    """Mean of the rows minus and plus the requested interval ('se', True, or confidence level in (0, 1))."""
+    half = ci_half_width(observations, ci, what=what)
+    mean = observations.mean(axis=0)
     return mean - half, mean + half
 
 
-def _evoked_groups(data, mne, picks, reduce, band):
+def _evoked_groups(data, mne, picks, combine, ci):
     if not data:
         raise ValueError("Provide at least one named Evoked condition.")
-    tails = {"se", "ci95"}
-    if isinstance(band, str) and band not in tails:
-        raise ValueError("band must be 'se', 'ci95', None, or precomputed values.")
+    ci_kind, _ = parse_ci_spec(ci)
+    estimated = ci_kind in ("se", "ci")
     output, limits, group_names = [], [], []
-    if isinstance(band, str) and not any(isinstance(v, list) for v in data.values()):
-        raise ValueError("An estimated band ('se' or 'ci95') requires a dict containing Evoked lists.")
+    if estimated and not any(isinstance(v, list) for v in data.values()):
+        raise ValueError("An estimated ci ('se', True, or confidence level) requires a dict containing Evoked lists.")
     reference_times = reference_names = None
     for name, value in data.items():
         if not isinstance(name, str) or not name.strip():
@@ -266,7 +236,7 @@ def _evoked_groups(data, mne, picks, reduce, band):
             raise TypeError(f"Condition {name!r} must contain an Evoked or a non-empty list of Evoked objects.")
         curves = []
         for evoked in values:
-            ts, names, curve = _evoked_trace(evoked, picks, reduce)
+            ts, names, curve = _evoked_trace(evoked, picks, combine)
             if reference_times is None:
                 reference_times, reference_names = ts, names
             elif ts.shape != reference_times.shape or not np.allclose(ts, reference_times, rtol=0, atol=1e-12):
@@ -277,12 +247,12 @@ def _evoked_groups(data, mne, picks, reduce, band):
         observations = np.asarray(curves)
         group_names.append(name)
         output.append(observations.mean(axis=0))
-        if isinstance(band, str) and isinstance(value, list):
+        if estimated and isinstance(value, list):
             what = f"Condition {name!r} needs at least two Evoked observations"
-            limits.append(_limits_around(observations, band, what))
+            limits.append(_limits_around(observations, ci, what))
         else:
             limits.append(None)
-    return reference_times, reference_names, np.asarray(output), group_names, limits if isinstance(band, str) else None
+    return reference_times, reference_names, np.asarray(output), group_names, limits if estimated else None
 
 
 def _array_channels(info, n_rows, picks):
@@ -324,35 +294,39 @@ def _array_channels(info, n_rows, picks):
     return idx, [names[i] for i in idx]
 
 
-def _precomputed(band, y, scale):
+def _precomputed(ci, y, scale):
     def as_matrix(raw):
         arr = np.asarray(raw, dtype=float)
         if y.shape[0] == 1 and arr.ndim == 1:
             arr = arr[np.newaxis, :]
         if arr.shape != y.shape or not np.isfinite(arr).all():
-            raise ValueError("Precomputed band must have one finite value per plotted series and sample.")
+            raise ValueError("Precomputed ci must have one finite value per plotted series and sample.")
         return arr * scale
 
-    if band is None:
+    ci_kind, _ = parse_ci_spec(ci)
+    if ci_kind == "none":
         return None
-    if isinstance(band, str):
-        raise ValueError("An estimated band ('se' or 'ci95') requires a dict of Evoked lists.")
-    if isinstance(band, tuple) and len(band) == 2:
-        lo, hi = map(as_matrix, band)
+    if ci_kind in ("se", "ci"):
+        raise ValueError(
+            "An estimated ci ('se', True, or confidence level) requires a dict of Evoked lists or 2-D arrays."
+        )
+    if isinstance(ci, tuple) and len(ci) == 2:
+        lo, hi = map(as_matrix, ci)
         if np.any(lo > hi):
-            raise ValueError("Precomputed band lower bounds must not exceed upper bounds.")
+            raise ValueError("Precomputed ci lower bounds must not exceed upper bounds.")
         return lo, hi
-    err = as_matrix(band)
+    err = as_matrix(ci)
     if np.any(err < 0):
-        raise ValueError("Precomputed symmetric band errors must be non-negative.")
+        raise ValueError("Precomputed symmetric ci errors must be non-negative.")
     return y - err, y + err
 
 
 def _windows(windows, x):
-    if windows is None:
+    norm = normalize_windows(windows)
+    if norm is None:
         return []
     out = []
-    for window in windows:
+    for window in norm:
         if len(window) not in (2, 3):
             raise ValueError("Each window needs (start, stop[, label]); times are in seconds.")
         a, b = seconds(window[:2], size=2, name="windows")
@@ -362,26 +336,26 @@ def _windows(windows, x):
     return out
 
 
-def _read_mne(data, picks, reduce, band):
+def _read_mne(data, picks, combine, ci):
     import mne
 
     if isinstance(data, Mapping):
-        ts, channels, values, names, limits = _evoked_groups(data, mne, picks, reduce, band)
+        ts, channels, values, names, limits = _evoked_groups(data, mne, picks, combine, ci)
         return _Curves(ts, values, names, limits, channels)
     if isinstance(data, mne.BaseEpochs):
-        if reduce != "mean":
-            raise ValueError("Epochs waveform input requires reduce='mean' to average epochs.")
+        if combine != "mean":
+            raise ValueError("Epochs waveform input requires combine='mean' to average epochs.")
         selected = _pick_instance(data, picks)
         data = selected.average(picks=selected.ch_names)
         picks = data.ch_names
-    ts, channels, curve = _evoked_trace(data, picks, reduce)
+    ts, channels, curve = _evoked_trace(data, picks, combine)
     return _Curves(ts, curve[np.newaxis, :], channels=channels)
 
 
-def _read_conditions(data, ts, info, picks, band, scale):
+def _read_conditions(data, ts, info, picks, ci, scale):
     """A mapping of arrays: a curve, or observations (channels with ``info``) in rows, per condition."""
-    if isinstance(band, str) and band not in ("se", "ci95"):
-        raise ValueError("String band must be 'se' or 'ci95'.")
+    ci_kind, _ = parse_ci_spec(ci)
+    estimated = ci_kind in ("se", "ci")
     channels, values, limits = None, [], []
     for name, value in data.items():
         if not isinstance(name, str) or not name.strip():
@@ -396,24 +370,24 @@ def _read_conditions(data, ts, info, picks, band, scale):
         if arr.shape[-1] != ts.size:
             size = "length" if arr.ndim == 1 else "time axis"
             raise ValueError(f"Condition {name!r} {size} ({arr.shape[-1]}) must match times length ({ts.size}).")
-        if arr.ndim == 1 and isinstance(band, str):
-            raise ValueError(f"Condition {name!r} needs a 2-D (n_observations, n_times) array for band={band!r}.")
+        if arr.ndim == 1 and estimated:
+            raise ValueError(f"Condition {name!r} needs a 2-D (n_observations, n_times) array for ci={ci!r}.")
         if arr.ndim == 2 and info is not None:
             idx, names = _array_channels(info, arr.shape[0], picks)
             arr, channels = arr[idx], channels or names
         rows = np.atleast_2d(arr * scale)
         values.append(rows.mean(axis=0))
-        if isinstance(band, str):
-            limits.append(_limits_around(rows, band, f"Condition {name!r} needs at least two observations"))
+        if estimated:
+            limits.append(_limits_around(rows, ci, f"Condition {name!r} needs at least two observations"))
     return _Curves(ts, np.asarray(values, dtype=float), list(data), limits or None, channels, scale)
 
 
-def _read_rows(data, times, info, picks, reduce, scale):
+def _read_rows(data, times, info, picks, combine, scale):
     """An array with a series per row."""
     raw = np.atleast_2d(np.asarray(data, dtype=float))
     ts = seconds(times, size=raw.shape[-1])
     idx, names = _array_channels(info, raw.shape[0], picks)
-    if reduce == "mean":
+    if combine == "mean":
         return _Curves(ts, raw[idx].mean(axis=0, keepdims=True) * scale, channels=names, scale=scale)
     return _Curves(ts, raw[idx] * scale, names, scale=scale)
 
@@ -426,16 +400,22 @@ def _from_mne(data):
     return (type(data).__module__ or "").split(".", 1)[0] == "mne"
 
 
-def _read(data, *, times, info, picks, reduce, unit, band):
+def _read(data, *, times, info, picks, combine, unit, ci):
     """The curves in µV with their bounds."""
-    if reduce not in (None, "mean"):
-        raise ValueError("reduce must be None or 'mean'.")
+    validate_combine(combine)
+    if isinstance(data, (list, tuple)) and data and (type(data[0]).__module__ or "").split(".", 1)[0] == "mne":
+        who = f"bp.{current_caller.get()}" if current_caller.get() else "bp.erp.waveform"
+        raise TypeError(
+            f"{who}() takes a dict mapping condition names to Evoked objects, "
+            'such as {"Face": ev1, "Car": ev2} (or {"Face": [ev_sub1, ev_sub2]} for multiple subjects); '
+            f"got a {type(data).__name__} of {type(data[0]).__name__}."
+        )
     if _from_mne(data):
         if times is not None or info is not None:
             raise ValueError("MNE data supply times and info; do not override the time grid.")
         if unit not in (None, "V"):
             raise ValueError("MNE EEG data already use volts; omit unit or use 'V'.")
-        curves = _read_mne(data, picks, reduce, band)
+        curves = _read_mne(data, picks, combine, ci)
         curves.scale = scale_eeg("V")
     else:
         conditions = isinstance(data, Mapping)
@@ -453,13 +433,13 @@ def _read(data, *, times, info, picks, reduce, unit, band):
             raise ValueError("Array input needs an explicit EEG unit such as 'V' or 'uV'.")
         scale = scale_eeg(unit)
         if conditions:
-            curves = _read_conditions(data, seconds(times), info, picks, band, scale)
+            curves = _read_conditions(data, seconds(times), info, picks, ci, scale)
         else:
-            curves = _read_rows(data, times, info, picks, reduce, scale)
+            curves = _read_rows(data, times, info, picks, combine, scale)
     if not np.isfinite(curves.values).all():
         raise ValueError("ERP waveform values must be finite.")
     if curves.limits is None:
-        bounds = _precomputed(band, curves.values, curves.scale)
+        bounds = _precomputed(ci, curves.values, curves.scale)
         curves.limits = [None] * len(curves.values) if bounds is None else list(zip(*bounds))
     return curves
 
@@ -586,12 +566,18 @@ def _room_for(ax, ts, reach, names, renderer, negative_up):
     return room_for_names(ylim, ts, low, high, windows, size, (width_pt, height_pt), negative_up)
 
 
-def _draw_significance(ax, ts, mask, look):
-    bars = draw_significance_mask_bar(ax, ts, mask, color=look["color"], lw=look["width"], y_frac=look["y"])
+def _draw_significance(ax, ts, mask, look, alpha=0.05):
+    from .._parts import notes as _notes
+
+    n_before = len(_notes())
+    bars = draw_significance_mask_bar(
+        ax, ts, mask, alpha=alpha, color=look["color"], lw=look["width"], y_frac=look["y"]
+    )
     tag("significance", *bars)
     for line in bars:
         line.set_alpha(look["alpha"])
-    note("Bars along the time axis: time points marked as significant by the author's test.")
+    if len(_notes()) == n_before and bars:
+        note("Bars along the time axis: time points marked as significant by the author's test.")
 
 
 def plot_erp_waveform(
@@ -600,12 +586,11 @@ def plot_erp_waveform(
     times=None,
     info=None,
     picks=None,
-    reduce=None,
+    combine=None,
     unit=None,
     labels=None,
-    band=None,
+    ci=None,
     windows=None,
-    polarity=None,
     invert_y=None,
     dash_redundancy=None,
     linestyles=None,
@@ -615,7 +600,8 @@ def plot_erp_waveform(
     roi_label=True,
     colors=None,
     band_label=None,
-    significance_mask=None,
+    mask=None,
+    alpha=0.05,
     compose=False,
     ax=None,
     subfig=None,
@@ -627,10 +613,10 @@ def plot_erp_waveform(
     ----------
     data : mne.Evoked, mne.BaseEpochs, mapping, or array-like
         An Evoked gives one mean waveform over its selected EEG channels.
-        Epochs requires `reduce="mean"` and is first averaged over epochs.
+        Epochs requires `combine="mean"` and is first averaged over epochs.
         A mapping (for example, a dict) maps condition names to Evoked objects or non-empty lists of
         Evoked objects. Each list item is one independent, equally weighted
-        observation; `nave` does not weight the condition mean or band. All
+        observation; `nave` does not weight the condition mean or ci. All
         selected channels and sample times must match across conditions.
         Array data are shaped `(n_times,)` or `(n_series, n_times)`.
     times : array-like, optional
@@ -641,39 +627,30 @@ def plot_erp_waveform(
         For arrays with channel rows, supply one channel per row. Do not
         pass it when `data` already contains MNE metadata.
     picks : str, int, array-like, or slice, optional
-        Select EEG channels. For mixed channel types an explicit selection
-        is required. Arrays need `info` to resolve these picks.
-    reduce : {"mean", None}, optional
+        Select EEG channels. Required for multi-channel MNE EEG data unless
+        `combine="mean"` is explicitly passed. Arrays need `info` to resolve picks.
+    combine : {"mean", None}, optional
         Compute an EEG ROI mean. Mandatory for Epochs; Evoked already
-        averages the selected ROI. For arrays, the default retains each
-        selected row, and "mean" averages selected rows into one series.
+        averages explicit channel picks, and requires `combine="mean"` to average
+        all channels when `picks` is omitted or selects a channel type. For arrays,
+        the default retains each selected row, and "mean" averages selected rows.
     unit : str, optional
         Physical unit of array input. Required for arrays. MNE objects
         naturally supply EEG values in volts. Output uses microvolts.
     labels : str or sequence of str, optional
         One legend label per plotted curve. Dict keys and array channel
         names (when provided) supply default labels.
-    band : {"se", "ci95"}, array-like, tuple of array-like, or None, optional
-        For each condition and time point, first average the selected
-        channels within each Evoked. For a list of ``n`` independent Evoked
-        objects, take the arithmetic mean of those ``n`` traces and compute
-        ``SE = sample_sd / sqrt(n)``, using ``ddof=1``.
-        ``"se"`` shades mean ± SE; ``"ci95"`` shades mean ±
-        ``scipy.stats.t.ppf(0.975, df=n - 1) * SE``. The intervals
-        are pointwise, not simultaneous or corrected across time. Both
-        methods require two or more observations per list; a single Evoked
-        in a mixed mapping is plotted without an estimated band.
-
-        For precomputed bands, supply nonnegative symmetric half-widths as
-        an array, or a ``(lower, upper)`` tuple of absolute bounds. Use the
-        input amplitude unit (volts for MNE) and the shape of the final
-        plotted series (rows follow plotting order; 1-D for one series is
-        accepted). With None the means are plotted without a band.
-    windows : iterable of tuple, optional
-        ``(start, stop)`` or ``(start, stop, label)`` within the sample grid.
-        Times are in seconds.
-    polarity : {"negative_up", "positive_up"}, optional
-        Direction of the physical EEG amplitude axis.
+    ci : bool, float, {"se"}, array-like, tuple of array-like, or None, optional
+        Confidence interval or error band around each curve. ``False`` or ``None``
+        draws no band; ``True`` draws a 95% confidence interval; a float between 0
+        and 1 sets the confidence level (e.g. ``0.95`` or ``0.90``); ``"se"`` draws
+        mean ± SE. Precomputed symmetric half-widths or ``(lower, upper)`` bounds
+        are also accepted in the input amplitude unit.
+    windows : tuple or iterable of tuple, optional
+        ``(start, stop)`` or ``(start, stop, label)`` (single window or sequence)
+        within the sample grid. Times are in seconds.
+    invert_y : bool | None, optional
+        When True, draw negative voltages upward. Defaults to the active style polarity.
     time_unit : {"ms", "s"}, optional
         Display milliseconds (default) or seconds without changing the input
         time vector, windows, or plotted coordinates.
@@ -682,9 +659,12 @@ def plot_erp_waveform(
     colors : sequence or mapping, optional
         One color per condition, in order or as ``{name: color}``.
     band_label : str, optional
-        What a precomputed ``band`` is, e.g. ``"95% CI, within subjects"``; written into the automatic caption.
-    significance_mask : array-like, optional
-        Boolean mask over time, or ``(start, stop)`` intervals; drawn as a bar, not computed here.
+        What a precomputed ``ci`` is, e.g. ``"95% CI, within subjects"``; written into the automatic caption.
+    mask : array-like, sequence of (start, stop), or MNE cluster result, optional
+        1-D boolean mask over time, ``(start, stop)`` intervals, or MNE cluster test output
+        ``(clusters, p_values)`` / ``(t_obs, clusters, p_values, h0)`` (filtered at ``p < alpha``).
+    alpha : float, default 0.05
+        Significance threshold used when ``mask`` is an MNE cluster test result.
     ax : matplotlib.axes.Axes, optional
         Draw on this axes without clearing it; otherwise create one.
     style : str or Style, optional
@@ -699,35 +679,34 @@ def plot_erp_waveform(
     --------
     >>> import brainplot as bp
     >>> ax = bp.plot_erp_waveform([0, 2, 0], times=[-0.1, 0, 0.1],
-    ...                           unit="uV", band=[0.1, 0.2, 0.1])
+    ...                           unit="uV", ci=[0.1, 0.2, 0.1])
 
     >>> import mne
     >>> info = mne.create_info(["Cz"], sfreq=10, ch_types="eeg")
     >>> first = mne.EvokedArray([[0, 1e-6, 0]], info, tmin=-0.1)
     >>> second = mne.EvokedArray([[0, 2e-6, 0]], info, tmin=-0.1)
-    >>> ax = bp.plot_erp_waveform({"Target": [first, second]}, band="ci95")
+    >>> ax = bp.plot_erp_waveform({"Target": [first, second]}, ci=0.95)
     """
     check_time_unit(time_unit)
-    if polarity is not None and polarity not in ("negative_up", "positive_up"):
-        raise ValueError("polarity must be 'negative_up' or 'positive_up'.")
     if invert_y is not None and not isinstance(invert_y, bool):
         raise ValueError("invert_y must be a boolean or None.")
     if ax is not None and subfig is not None:
         raise ValueError("Cannot specify both 'ax' and 'subfig'.")
-    curves = _read(data, times=times, info=info, picks=picks, reduce=reduce, unit=unit, band=band)
+    curves = _read(data, times=times, info=info, picks=picks, combine=combine, unit=unit, ci=ci)
     ts, n = curves.times, len(curves.values)
     labels = [labels] if isinstance(labels, str) else (list(labels) if labels is not None else curves.names)
     if labels is not None and (len(labels) != n or any(not isinstance(s, str) for s in labels)):
         raise ValueError("labels must contain one string per plotted series.")
     window_list = _windows(windows, ts)
-    if band_label is not None and band is None:
-        raise ValueError("band_label names the band; pass band= as well.")
+    ci_kind, _ = parse_ci_spec(ci)
+    if band_label is not None and ci_kind == "none":
+        raise ValueError("band_label names the band; pass ci= as well.")
 
     ax = _axes_in(ax, subfig, style)
     theme = with_colors(apply_style(ax, style, n_series=n), colors, labels or range(n))
     look = part_looks("waveform", theme)
     font = {"fontfamily": house_families(), "color": theme.ink}
-    negative_up = invert_y if invert_y is not None else (polarity or theme.polarity) == "negative_up"
+    negative_up = invert_y if invert_y is not None else theme.polarity == "negative_up"
 
     where = roi_label if isinstance(roi_label, str) else ", ".join(curves.channels or ()) if roi_label else ""
     name = look("name") if where else None
@@ -745,7 +724,8 @@ def plot_erp_waveform(
         names = (window_list, window_name["size"]) if window_name else None
         ylim = _room_for(ax, ts, reach, names, renderer, negative_up)
     else:
-        ylim = [float(min(ylim)), float(max(ylim))]
+        lo_y, hi_y = _parse_axis_limits(ylim, "ylim")
+        ylim = [min(lo_y, hi_y), max(lo_y, hi_y)]
     key = look("legend") if not compose and labels and n > 1 and stroke else None
     if key is not None:
         styled_legend(ax, theme, key, labelspacing=0.25)
@@ -774,9 +754,9 @@ def plot_erp_waveform(
         if rule is not None:
             tag(part, draw(0.0, zorder=1, **{MPL_LINE[k]: v for k, v in rule.items()}))
     set_tick_fonts(ax)
-    bar = look("significance") if significance_mask is not None else None
+    bar = look("significance") if mask is not None else None
     if bar is not None:
-        _draw_significance(ax, ts, significance_mask, bar)
+        _draw_significance(ax, ts, mask, bar, alpha=alpha)
     if electrodes is not None and (compose or name["loc"] is not None):
         x, y, ha, va = _ROI_SPOTS[name["loc"] or "above"]  # one spot in every combined figure, whatever the data
         electrodes.set(x=x, y=y, ha=ha, va=va)
@@ -785,17 +765,17 @@ def plot_erp_waveform(
     if group_label:
         _name_group(ax, group_label, theme, electrodes, renderer, inside=compose)
     if shade is not None:
-        counts = data.items() if isinstance(band, str) and isinstance(data, Mapping) else ()
-        note_band(band, band_label, {k: len(v) for k, v in counts if isinstance(v, (list, np.ndarray)) and len(v) > 1})
+        counts = data.items() if ci_kind in ("se", "ci") and isinstance(data, Mapping) else ()
+        note_band(ci, band_label, {k: len(v) for k, v in counts if isinstance(v, (list, np.ndarray)) and len(v) > 1})
     return ax
 
 
-def note_band(band, band_label, counts):
+def note_band(ci, band_label, counts):
     """Say in the caption what the shading is, if there is any, and how many observations each curve averages."""
-    known = {"ci95": "95% confidence interval of the mean, pointwise"}
-    kind = band_label or (known.get(band, "standard error of the mean") if isinstance(band, str) else None)
-    if band is not None:
-        note(f"Shading: {kind or 'interval supplied by the author (name it with band_label=)'}.")
+    ci_kind, _ = parse_ci_spec(ci, allow_spread=True)
+    if ci_kind != "none":
+        desc = band_label or ci_caption_text(ci) or "interval supplied by the author (name it with band_label=)"
+        note(f"Shading: {desc}.")
     note_counts(counts)
 
 
@@ -881,10 +861,10 @@ def _attach_topo_grid_click_handler(
             times=t_sec,
             unit="uV",
             labels=list(labels) if labels is not None else None,
-            band=band_arg,
+            ci=band_arg,
             windows=win_sec or None,
             linestyles=list(linestyles) if linestyles is not None else None,
-            polarity="negative_up" if negative_up else "positive_up",
+            invert_y=bool(negative_up),
             time_unit=time_unit,
             style=style,
         )
@@ -1269,9 +1249,7 @@ def plot_erp_topo_grid(
         if times is not None or info is not None:
             raise ValueError("MNE data supply times and info; do not override the time grid.")
         if unit not in (None, "V"):
-            raise ValueError(
-                "MNE EEG data already use volts; omit unit or use 'V'; times 单位为秒 (times are in seconds)."
-            )
+            raise ValueError("MNE EEG data already use volts; omit unit or use 'V'; times are in seconds.")
         if is_mapping:
             ts, picked_info, means, default_labels, bands_err = _evoked_topo_groups(data, mne, picks, band)
         else:

@@ -28,14 +28,14 @@ def plot(
         MNE ``Evoked``, 1-D/2-D channel array, ``{condition: Evoked}`` with ``components``, or an
         ``Axes`` to draw one framed map on, followed by ``vec, info, sphere, vmax, colour``.
     second : mne.Info | float | None, optional
-        Optional positional ``mne.Info`` (for arrays) or scalar ``time`` in seconds (for ``Evoked``).
+        Optional positional ``mne.Info`` (for arrays) or scalar ``times`` in seconds (for ``Evoked``).
     kind : {'topomap'}, default 'topomap'
         The only figure of this domain.
     by : {'time', 'band'} | None, optional
         Lay the maps out by time or show band power; follows from ``times``, ``bands`` or a Spectrum when left out.
     components : sequence | None, optional
         ``[(name, tmin, tmax), ...]`` for one map per condition and component.
-    window : (start, end) | None, optional
+    windows : (start, end) | list of (start, end) | None, optional
         Seconds; the mean map of an ``Evoked``, or one per condition of ``{condition: Evoked}``, on one scale.
         ``difference=True`` adds first minus second, or with more conditions each minus the first; ``mask`` then marks
         electrodes on the last map.
@@ -62,7 +62,7 @@ def topomap(
     second: Any = ...,
     *,
     info: Any = ...,
-    time: Any = ...,
+    times: Any = ...,
     average: Any = ...,
     picks: Any = ...,
     ch_type: Any = ...,
@@ -80,9 +80,7 @@ def topomap(
     cax: Any = ...,
     subfig: Any = ...,
     style: Any = ...,
-    times: Any = ...,
     labels: Any = ...,
-    axes: Any = ...,
     group_title: Any = ...,
     by: Any = ...,
     components: Any = ...,
@@ -92,8 +90,7 @@ def topomap(
     method: Any = ...,
     quantity: Any = ...,
     diameter_mm: Any = ...,
-    vmax: Any = ...,
-    window: Any = ...,
+    windows: Any = ...,
     difference: Any = ...,
     split: Any = ...,
     factors: Any = ...,
@@ -155,12 +152,12 @@ def topomap(
         Evoked containing sensor locations, or prepared values ordered as ``info``.
     info : mne.Info | None
         Channel and montage metadata. Required for arrays, not accepted for Evoked.
-    time : float | None
+    times : float | None
         Requested center in seconds, required for Evoked.
         Unless averaging, the nearest sample is used. For a prepared array,
         the center is optional and only sets the title, displayed in ms.
     average : float | None
-        Width in seconds of a window centered on ``time``; available sample values
+        Width in seconds of a window centered on ``times``; available sample values
         in the window are averaged. If None or zero, use the nearest sample.
     picks : str, int, sequence of str or int, or None, optional
         Channels to draw. By default use unmarked channels of the chosen type.

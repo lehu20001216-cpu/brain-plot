@@ -5,7 +5,8 @@ from matplotlib.axes import Axes
 
 from .._design import design_colors, design_dashes, shown
 from .._inputs import seconds
-from .._parts import tag
+from .._masks import parse_ci_spec, resolve_mask
+from .._parts import note, tag
 from ._axes import (
     apply_style,
     check_time_unit,
@@ -20,17 +21,6 @@ from .spectral import draw_tfr_mask_outline
 from .waveform import note_band
 
 
-def _validate_sig_mask(sig_mask, expected_shape):
-    raw = np.asarray(sig_mask)
-    if raw.shape != expected_shape:
-        raise ValueError(f"sig_mask shape {raw.shape} must match scores shape {expected_shape}")
-    if raw.dtype.kind == "b":
-        return raw
-    if np.issubdtype(raw.dtype, np.number) and np.isin(raw, [0, 1]).all():
-        return raw.astype(bool)
-    raise ValueError("sig_mask must be boolean or binary (0/1)")
-
-
 def _validate_colorbar(ax, cax):
     if cax is not None and (not isinstance(cax, Axes) or cax is ax or cax.figure is not ax.figure):
         raise ValueError("cax must be a separate Matplotlib Axes in the same figure as ax")
@@ -40,19 +30,19 @@ def plot_mvpa_timecourse(
     times,
     scores,
     *,
-    sem=None,
+    ci=None,
     chance=0.5,
-    sig_mask=None,
+    mask=None,
+    alpha=0.05,
     metric="AUC",
     labels=None,
     time_unit="ms",
-    band=None,
     band_label=None,
     counts=None,
     ax=None,
     style=None,
 ):
-    """Draw 1-D MVPA decoding time-course(s) with chance line, SEM band, and significance bars.
+    """Draw 1-D MVPA decoding time-course(s) with chance line, error band, and significance bars.
 
     Parameters
     ----------
@@ -60,18 +50,21 @@ def plot_mvpa_timecourse(
         Strictly increasing sample times in seconds.
     scores : array-like of float, shape (n_times,) or (n_curves, n_times)
         Prepared decoding scores (e.g. ROC AUC, accuracy, correlation).
-    sem : array-like of float | None
-        Optional non-negative standard error matching ``scores`` shape.
+    ci : bool, float, {'se'}, array-like, or None
+        Uncertainty band around each curve: ``False``/``None`` draws none; ``True``/float in ``(0, 1)`` or ``'se'``
+        for subject arrays; or a precomputed non-negative half-width array matching ``scores``.
     chance : float | None, default 0.5
         Theoretical chance level drawn as a horizontal dashed reference line.
-    sig_mask : array-like of bool | None
-        Optional 1-D ``(n_times,)`` or 2-D ``(n_curves, n_times)`` significance mask.
+    mask : array-like of bool, (start, stop) intervals, or MNE cluster result | None
+        Optional 1-D ``(n_times,)`` or 2-D ``(n_curves, n_times)`` significance mask or MNE cluster test result.
+    alpha : float, default 0.05
+        Significance threshold used when ``mask`` is an MNE cluster test result.
     metric : str, default "AUC"
         Metric label for the y-axis.
     labels : sequence of str | None
         Optional curve labels for the legend.
-    band : {'ci95', 'sem', None}, default None, for ``{name: (n_subjects, n_times)}``
-        Spread across subjects; ``band_label`` says in the caption what it is, when it is not the plain one.
+    band_label : str | None
+        Optional caption description for the ``ci`` band.
     time_unit : {"ms", "s"}, default "ms"
         Display milliseconds or seconds (input ``times`` is always in seconds).
     ax : matplotlib.axes.Axes | None
@@ -93,20 +86,31 @@ def plot_mvpa_timecourse(
     t_sec = seconds(times, size=scores_2d.shape[1])
     n_curves = scores_2d.shape[0]
 
+    ci_kind, _ = parse_ci_spec(ci)
     sem_2d = None
-    if sem is not None:
-        sem_arr = np.asarray(sem, dtype=float)
+    if ci_kind == "precomputed":
+        sem_arr = np.asarray(ci, dtype=float)
         sem_2d = sem_arr[None, :] if sem_arr.ndim == 1 else sem_arr
         if sem_2d.shape != scores_2d.shape or not np.isfinite(sem_2d).all() or (sem_2d < 0).any():
-            raise ValueError("sem must be non-negative finite and match scores shape")
+            raise ValueError("ci must be non-negative finite and match scores shape")
 
     sig_2d = None
-    if sig_mask is not None:
-        raw_sig = np.asarray(sig_mask)
-        if raw_sig.ndim == 1:
-            sig_2d = _validate_sig_mask(raw_sig, (scores_2d.shape[1],))[None, :]
-        else:
-            sig_2d = _validate_sig_mask(raw_sig, scores_2d.shape)
+    mask_note = None
+    if mask is not None:
+        try:
+            res_1d, mask_note = resolve_mask(
+                mask, expected_shape=(scores_2d.shape[1],), times=t_sec, alpha=alpha, allow_intervals=True
+            )
+            if isinstance(res_1d, list):
+                b = np.zeros(scores_2d.shape[1], dtype=bool)
+                for a, e in res_1d:
+                    b |= (t_sec >= a - 1e-12) & (t_sec <= e + 1e-12)
+                sig_2d = b[None, :]
+            else:
+                sig_2d = res_1d[None, :]
+        except ValueError:
+            res_2d, mask_note = resolve_mask(mask, expected_shape=scores_2d.shape, times=t_sec, alpha=alpha)
+            sig_2d = res_2d
 
     if labels is not None:
         if isinstance(labels, str):
@@ -170,13 +174,15 @@ def plot_mvpa_timecourse(
                 x1 = t_sec[run[-1]] + 0.5 * dt
                 run_bar = ax.plot([x0, x1], [y_bar, y_bar], color=color, lw=1.8, solid_capstyle="butt", zorder=4)
                 tag("significance", *run_bar, item=i)
+    if mask_note is not None:
+        note(mask_note)
 
     time_axis(ax, t_sec, time_unit, mode="waveform")
     ax.set_ylabel(f"Decoding ({metric})" if metric else "Decoding", fontproperties=house_font(), labelpad=2)
     if effective_labels is not None:
         legend_above(ax, active)
     if counts is not None:
-        note_band(band, band_label, counts)
+        note_band(ci, band_label, counts)
     return ax
 
 
@@ -185,7 +191,8 @@ def plot_mvpa_generalization(
     scores,
     *,
     chance=0.5,
-    sig_mask=None,
+    mask=None,
+    alpha=0.05,
     vlim=None,
     metric="AUC",
     cmap=None,
@@ -204,8 +211,10 @@ def plot_mvpa_generalization(
         Temporal generalization matrix indexed as ``[train_idx, test_idx]``.
     chance : float, default 0.5
         Chance level used to center the default symmetric diverging color scale.
-    sig_mask : array-like of bool | None
-        Optional ``(n_times, n_times)`` significance mask drawn as stepped contours.
+    mask : array-like of bool or MNE cluster result | None
+        Optional ``(n_times, n_times)`` significance mask or MNE cluster test result drawn as stepped contours.
+    alpha : float, default 0.05
+        Significance threshold used when ``mask`` is an MNE cluster test result.
     vlim : (float, float) | None
         Explicit color limits ``(vmin, vmax)``.
     metric : str, default "AUC"
@@ -227,7 +236,9 @@ def plot_mvpa_generalization(
         raise ValueError("scores must contain finite values")
 
     t_sec = seconds(times, size=mat.shape[0])
-    sig = _validate_sig_mask(sig_mask, mat.shape) if sig_mask is not None else None
+    sig, mask_note = (
+        resolve_mask(mask, expected_shape=mat.shape, times=t_sec, alpha=alpha) if mask is not None else (None, None)
+    )
 
     chance_f = float(chance) if chance is not None else 0.0
     if vlim is None:
@@ -261,6 +272,8 @@ def plot_mvpa_generalization(
             tag("event_line", draw(0.0, color="#475569", lw=0.5, ls=":", zorder=3))
     if sig is not None and sig.any():
         draw_tfr_mask_outline(ax, sig, t_sec, t_sec, color="black", lw=0.8)
+    if mask_note is not None:
+        note(mask_note)
 
     time_axis(ax, t_sec, time_unit, mode="tfr")
     ax.set_ylim(t_sec[0], t_sec[-1])

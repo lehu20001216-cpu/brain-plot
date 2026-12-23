@@ -272,7 +272,7 @@ def test_topomap_vlim_none_renders_each_map_once_without_scratch_figure(monkeypa
 
     # Single plot_topomap calls draw_topomap exactly once
     draw_calls = 0
-    plot_topomap(evoked, time=0.25)
+    plot_topomap(evoked, times=0.25)
     assert draw_calls == 1
 
     # Row plot_topomap_row with 4 maps calls draw_topomap exactly 4 times

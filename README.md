@@ -191,8 +191,8 @@ For paper figures, `bp.compose` takes one list of panels per row. Every figure h
 wave, maps = bp.erp.waveform.panel, bp.topo.topomap.panel        # conditions = {"Faces": Evoked, "Cars": Evoked}
 
 fig = bp.compose(
-    [wave(conditions, picks="PO8"), maps(conditions, window=(0.11, 0.15), difference=True)],
-    [wave(conditions, picks="Cz"), maps(conditions, window=(0.20, 0.30), difference=True)],
+    [wave(conditions, picks="PO8"), maps(conditions, windows=(0.11, 0.15), difference=True)],
+    [wave(conditions, picks="Cz"), maps(conditions, windows=(0.20, 0.30), difference=True)],
 )
 fig.save("figure.png")
 ```

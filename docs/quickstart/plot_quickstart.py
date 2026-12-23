@@ -24,7 +24,7 @@ bp.erp.waveform(two, picks=roi, windows=[(0.13, 0.20, "N170")])
 # Scalp maps
 # ----------
 
-bp.topo.topomap(two, window=(0.13, 0.20))
+bp.topo.topomap(two, windows=(0.13, 0.20))
 
 # %%
 
@@ -40,7 +40,7 @@ bp.compose(
     [
         bp.erp.waveform.panel(two, picks=roi),
         bp.topo.topomap.panel(
-            two, window=(0.13, 0.20, "N170"), difference=True
+            two, windows=(0.13, 0.20, "N170"), difference=True
         ),
     ]
 )
@@ -70,15 +70,15 @@ bp.erp.waveform(
 )
 
 # %%
-# ``band="ci95"`` is the interval over people; ``within="condition"`` takes the differences between people out of it.
+# ``ci=0.95`` is the interval over people; ``within="condition"`` takes the differences between people out of it.
 
-bp.erp.waveform(table, picks=roi, hue="sex", condition="Face", band="ci95")
+bp.erp.waveform(table, picks=roi, hue="sex", condition="Face", ci=0.95)
 
 # %%
 # Whether the groups differ in the effect:
 
 gap = bp.difference(table, condition=("Face", "Car"))
-bp.erp.waveform(gap, picks=roi, hue="sex", band="ci95")
+bp.erp.waveform(gap, picks=roi, hue="sex", ci=0.95)
 
 # %%
 # Colours
@@ -88,7 +88,7 @@ bp.set_style(theme="lagoon")
 bp.compose(
     [
         bp.erp.waveform.panel(two, picks=roi),
-        bp.topo.topomap.panel(two, window=(0.13, 0.20)),
+        bp.topo.topomap.panel(two, windows=(0.13, 0.20)),
     ]
 )
 

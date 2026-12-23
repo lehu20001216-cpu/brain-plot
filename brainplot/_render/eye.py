@@ -330,8 +330,9 @@ def plot_looks(
     *,
     times: Any,
     chance: float | None = None,
-    band: str | None = None,
-    sig_mask: Any = None,
+    ci: Any = None,
+    mask: Any = None,
+    alpha: float = 0.05,
     colors: Sequence[str] | None = None,
     time_unit: str | None = "ms",
     ax: Any = None,
@@ -347,14 +348,16 @@ def plot_looks(
         Time in seconds.
     chance : float | None
         Level expected without a preference, drawn as a dashed line.
-    band : {'ci95', 'sem', None}, default None
+    ci : bool | float | {'se'} | None, default None
         Error band of the mean.
+    mask : array-like | sequence | MNE cluster result | None
+        Optional significance mask over time.
     """
     from .group_panels import plot_timecourse
 
     if any(np.nanmin(v) < 0 or np.nanmax(v) > 1 for v in data.values()):
         raise ValueError("looks are proportions: values must lie between 0 and 1.")
-    how = {"times": times, "band": band, "sig_mask": sig_mask, "colors": colors, "time_unit": time_unit}
+    how = {"times": times, "ci": ci, "mask": mask, "alpha": alpha, "colors": colors, "time_unit": time_unit}
     ax = plot_timecourse(data, ylabel="Proportion of looks", ax=ax, style=style, **how)
     if chance is not None:
         tag("reference", ax.axhline(chance, color="0.45", lw=0.7, ls="--", zorder=1))

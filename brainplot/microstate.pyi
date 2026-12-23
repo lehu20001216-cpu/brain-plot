@@ -48,9 +48,8 @@ def templates(
     sub_labels: Any = ...,
     vlim: Any = ...,
     cmap: Any = ...,
-    axes: Any = ...,
+    ax: Any = ...,
     subfig: Any = ...,
-    figsize: Any = ...,
     frame_lw: Any = ...,
     reference: Any = ...,
     correlation: Any = ...,
@@ -108,12 +107,10 @@ def templates(
         Symmetric color limit ``(-vmax, vmax)``; auto-computed over all maps when None.
     cmap : str | None, optional
         Diverging colormap; defaults to the active style cmap (``RdBu_r``).
-    axes : sequence of Axes | None, optional
+    ax : sequence of Axes | None, optional
         Optional row of K Matplotlib Axes.
     subfig : matplotlib.figure.SubFigure | None, optional
         Optional target SubFigure slot inside ``bp.mosaic``.
-    figsize : tuple of float | None, optional
-        Figure size in inches when creating a standalone figure (defaults to 180 × 40 mm).
     frame_lw : float, default 0.9
         Rounded border line width in points.
     reference : array-like, shape (K, n_channels), optional
@@ -540,7 +537,7 @@ def gfp(
     info: Any = ...,
     picks: Any = ...,
     unit: Any = ...,
-    reduce: Any = ...,
+    combine: Any = ...,
     labels: Any = ...,
     state_order: Any = ...,
     state_colors: Any = ...,
@@ -632,7 +629,7 @@ def gfp(
         EEG channels by name/index or 'eeg'; mixed data need explicit picks.
     unit : {'V', 'mV', 'µV'}, optional
         Array amplitude units, required for arrays. Values are displayed in µV.
-    reduce : {"mean", None}, optional
+    combine : {"mean", None}, optional
         Required for Epochs: average epochs before computing GFP.
     labels : array-like, optional
         One precomputed state per sample; None entries are not filled. No
@@ -690,9 +687,11 @@ def tanova(
     data: Any,
     *,
     times: Any = ...,
-    band: Any = ...,
+    ci: Any = ...,
     baseline: Any = ...,
-    sig_mask: Any = ...,
+    mask: Any = ...,
+    alpha: Any = ...,
+    windows: Any = ...,
     colors: Any = ...,
     ylabel: Any = ...,
     time_unit: Any = ...,
@@ -708,6 +707,7 @@ def tanova(
     line_width: float | list[float] | None = ...,
     line_style: str | list[str] | None = ...,
     line_alpha: float | list[float] | None = ...,
+    band: bool | None = ...,
     band_color: Any = ...,
     band_alpha: float | list[float] | None = ...,
     event_line: bool | None = ...,
@@ -752,11 +752,12 @@ def tanova(
     r"""
     Draw one or more quantities over time (difference wave, band power, GFP, map dissimilarity ...).
 
-    ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``band`` = ``"ci95"`` or ``"sem"`` across
-    subjects) or to an ``(n_times,)`` curve without band. ``sig_mask`` is one mask, or ``{name: mask}``; each series
-    gets its own bar under the curves. ``time_unit=None`` draws ``times`` as given, for other ordered settings such as
-    percentiles or blocks; name that axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel.
-    ``band_label`` says in the caption what the band is, when it is not the plain one across subjects.
+    ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``ci`` = ``True``/``0.95``/``"se"`` across
+    subjects) or to an ``(n_times,)`` curve without band. ``mask`` is a 1-D boolean mask, ``(start, stop)`` intervals,
+    an MNE cluster result ``(clusters, p_values)``, or ``{name: mask}``; each series gets its own bar under the curves.
+    ``time_unit=None`` draws ``times`` as given, for other ordered settings such as percentiles or blocks; name that
+    axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel. ``band_label`` says in the
+    caption what the band is, when it is not the plain one across subjects.
 
     Factorial designs
     -----------------
@@ -807,7 +808,7 @@ def templates_butterfly_ribbon(
     info: Any = ...,
     cond_labels: Any = ...,
     grid: Any = ...,
-    window_ms: Any = ...,
+    windows: Any = ...,
     min_segment_ms: Any = ...,
     polarity: Any = ...,
     blocks: Any = ...,
@@ -887,7 +888,7 @@ def templates_butterfly_ribbon(
     ``centers`` is one set of templates, or ``{condition: templates}``: then each condition is a row with its own maps,
     such as averages of 1, 2, 4 and 8 trials. ``reference`` is a set of templates that gives these states their order;
     ``correlation=True`` writes the correlation with it below each map. ``layout="stacked"`` puts the maps of a row close above its GFP instead of
-    beside it.
+    beside it. ``windows`` is ``(tmin, tmax)`` in seconds.
 
     Parts
     -----
@@ -935,7 +936,7 @@ def templates_gfp(
     *,
     reference: Any = ...,
     correlation: Any = ...,
-    window_ms: Any = ...,
+    windows: Any = ...,
     min_segment_ms: Any = ...,
     polarity: Any = ...,
     cmap: Any = ...,
@@ -1008,7 +1009,8 @@ def templates_gfp(
     One cell per solution: its templates above the GFP coloured by them, with the variance they explain.
 
     ``evoked`` is one recording, or one per solution under the same names. ``reference`` is a set of templates that
-    gives the states their order; ``correlation=True`` writes the correlation with it below each map.
+    gives the states their order; ``correlation=True`` writes the correlation with it below each map. ``windows`` is
+    ``(tmin, tmax)`` in seconds.
 
     Parts
     -----
@@ -1056,7 +1058,8 @@ def tanova_gfp_topomap(
     *,
     windows: Any = ...,
     times: Any = ...,
-    sig_mask: Any = ...,
+    mask: Any = ...,
+    alpha: Any = ...,
     difference_colors: Any = ...,
     colors: Any = ...,
     cmap: Any = ...,
@@ -1144,8 +1147,8 @@ def tanova_gfp_topomap(
     r"""
     Where the maps of conditions differ: dissimilarity, GFP, and the maps in the windows of interest.
 
-    ``dissimilarity`` is a curve or ``{comparison: curve}`` computed before; ``sig_mask`` marks its significant times.
-    ``evokeds`` is ``{condition: Evoked}``. ``windows`` is ``[(start, end)]`` or ``[(start, end, name)]`` in seconds.
+    ``dissimilarity`` is a curve or ``{comparison: curve}`` computed before; ``mask`` marks its significant times.
+    ``evokeds`` is ``{condition: Evoked}``. ``windows`` is ``(start, end)`` or ``[(start, end[, name])]`` in seconds.
 
     Parts
     -----

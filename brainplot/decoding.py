@@ -31,6 +31,50 @@ __all__ = ["plot"]
 _DECODING_KINDS = ("auto", *FIGURES["decoding"])
 
 
+def _prepare_decoding_group(
+    arr: Any, t_arr: Any, kwargs: dict[str, Any], stat_test: Any, alpha: float
+) -> tuple[Any, Any, list[dict[str, Any]]]:
+    """Collapse a 2-D ``(n_subjects, n_times)`` score stack when ``ci`` or ``stat_test`` is requested."""
+    from ._masks import ci_half_width, parse_ci_spec
+    from .compute import compute_paired_or_onesample_stats
+
+    ci_arg = kwargs.get("ci")
+    ci_kind, _ = parse_ci_spec(ci_arg)
+    if not (arr.ndim == 2 and arr.shape[1] == t_arr.size and (stat_test is not None or ci_kind in ("se", "ci"))):
+        return arr, None, []
+    plot_scores = arr.mean(axis=0)
+    prov: list[dict[str, Any]] = [
+        {
+            "step": "decoding_group_mean",
+            "status": "applied",
+            "params": {"n_subjects": int(arr.shape[0]), "kind": "timecourse"},
+        }
+    ]
+    if arr.shape[0] >= 2 and (ci_kind in ("se", "ci") or (ci_arg is None and stat_test is not None)):
+        use_ci = "se" if ci_arg is None else ci_arg
+        kwargs["ci"] = ci_half_width(arr, use_ci)
+        if use_ci == "se":
+            kwargs.setdefault("band_label", "±1 SE")
+    stat_res = None
+    if stat_test is not None and kwargs.get("mask") is None:
+        method_key = "fdr" if str(stat_test).strip().lower() == "fdr" else "none"
+        stat_res = compute_paired_or_onesample_stats(
+            arr,
+            chance=float(kwargs.get("chance", 0.5)),
+            method=method_key,
+            alpha=alpha,
+        )
+        kwargs["mask"] = stat_res["sig_mask"]
+        prov.append(
+            {
+                "step": "decoding_stat_test",
+                "status": "applied",
+                "params": {"method": method_key, "chance": float(kwargs.get("chance", 0.5)), "alpha": alpha},
+            }
+        )
+    return plot_scores, stat_res, prov
+
+
 def plot(
     data: Any,
     scores: Any = None,
@@ -48,7 +92,7 @@ def plot(
     ----------
     data : array-like
         - ``times`` array (in seconds) when ``scores`` is passed as the second positional argument.
-        - ``{condition: (n_subjects, n_times)}`` with ``times=...``: one curve each, the mean (``band='ci95'`` adds its interval).
+        - ``{condition: (n_subjects, n_times)}`` with ``times=...``: one curve each, the mean (``ci=0.95`` adds its interval).
         - ``scores`` array when ``times=...`` is passed as a keyword argument.
         - Class × class counts or shares for ``kind='confusion'``.
     scores : array-like | None, optional
@@ -61,8 +105,8 @@ def plot(
     style : str | Style | None, optional
         Optional style preset override.
     **kwargs
-        Forwarded to the underlying renderer (e.g. ``sem``, ``chance``, ``sig_mask``,
-        ``metric``, ``vlim``, ``cmap``, ``stat_test``, ``auto_sem``, ``alpha``)
+        Forwarded to the underlying renderer (e.g. ``ci``, ``chance``, ``mask``,
+        ``metric``, ``vlim``, ``cmap``, ``stat_test``, ``alpha``)
         plus post-plot options (``title``, ``xlabel``, ``ylabel``, ``xlim``, ``ylim``,
         ``caption``, ``save``).
 
@@ -107,7 +151,8 @@ def plot(
     if isinstance(data, Mapping):  # one curve per condition
         from ._render.group_panels import named_curves
 
-        curves = named_curves(data, kwargs.get("band"))
+        ci_req = kwargs.pop("ci", None)
+        curves = named_curves(data, ci_req)
         data, kind = curves.pop("means"), "decoding"
         kwargs = {**curves, **kwargs}
     if scores is not None and not isinstance(scores, bool):
@@ -123,7 +168,6 @@ def plot(
 
     post_opts = collect_post_plot_options(kwargs)
     stat_test = kwargs.pop("stat_test", None)
-    auto_sem = bool(kwargs.pop("auto_sem", False))
     alpha = float(kwargs.pop("alpha", 0.05))
     kwargs.pop("compose", None)  # accepted so every panel is called alike
 
@@ -146,7 +190,7 @@ def plot(
             stat_res = None
             if is_subj_gen:
                 plot_scores = arr.mean(axis=0)
-                if stat_test is not None and kwargs.get("sig_mask") is None:
+                if stat_test is not None and kwargs.get("mask") is None:
                     method_key = "fdr" if str(stat_test).strip().lower() == "fdr" else "none"
                     stat_res = compute_paired_or_onesample_stats(
                         arr,
@@ -154,9 +198,9 @@ def plot(
                         method=method_key,
                         alpha=alpha,
                     )
-                    kwargs["sig_mask"] = stat_res["sig_mask"]
+                    kwargs["mask"] = stat_res["sig_mask"]
 
-            ax_out = plot_mvpa_generalization(times_arg, plot_scores, **kwargs)
+            ax_out = plot_mvpa_generalization(times_arg, plot_scores, alpha=alpha, **kwargs)
             metric_lbl = str(kwargs.get("metric", "AUC"))
             mappable = ax_out.images[0] if ax_out.images else (ax_out.collections[0] if ax_out.collections else None)
             if external_cax is not None and mappable is not None:
@@ -201,38 +245,8 @@ def plot(
         from ._render.decoding import plot_mvpa_timecourse
 
         prepare_axes_and_cax(kwargs, with_cax=False)
-        plot_scores = arr
-        stat_res = None
-        prov_steps_tc: list[dict[str, Any]] = []
-        if arr.ndim == 2 and arr.shape[1] == t_arr.size and (stat_test is not None or auto_sem):
-            plot_scores = arr.mean(axis=0)
-            prov_steps_tc.append(
-                {
-                    "step": "decoding_group_mean",
-                    "status": "applied",
-                    "params": {"n_subjects": int(arr.shape[0]), "kind": "timecourse"},
-                }
-            )
-            if kwargs.get("sem") is None and arr.shape[0] >= 2:
-                kwargs["sem"] = arr.std(axis=0, ddof=1) / np.sqrt(arr.shape[0])
-            if stat_test is not None and kwargs.get("sig_mask") is None:
-                method_key = "fdr" if str(stat_test).strip().lower() == "fdr" else "none"
-                stat_res = compute_paired_or_onesample_stats(
-                    arr,
-                    chance=float(kwargs.get("chance", 0.5)),
-                    method=method_key,
-                    alpha=alpha,
-                )
-                kwargs["sig_mask"] = stat_res["sig_mask"]
-                prov_steps_tc.append(
-                    {
-                        "step": "decoding_stat_test",
-                        "status": "applied",
-                        "params": {"method": method_key, "chance": float(kwargs.get("chance", 0.5)), "alpha": alpha},
-                    }
-                )
-
-        ax_out = plot_mvpa_timecourse(times_arg, plot_scores, **kwargs)
+        plot_scores, stat_res, prov_steps_tc = _prepare_decoding_group(arr, t_arr, kwargs, stat_test, alpha)
+        ax_out = plot_mvpa_timecourse(times_arg, plot_scores, alpha=alpha, **kwargs)
         if stat_res is not None:
             ax_out._brainplot_stats = stat_res
         if prov_steps_tc:
