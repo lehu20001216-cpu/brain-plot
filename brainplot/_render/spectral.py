@@ -5,7 +5,7 @@ from matplotlib.axes import Axes
 
 from .._design import design_colors, design_dashes, shown
 from .._inputs import seconds, uniform_centers
-from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO_LEGACY
+from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO_LEGACY, format_tick_value
 from .._parts import tag
 from .._style import resolve_style
 from .._tokens import MAGNITUDE_CMAP
@@ -671,7 +671,7 @@ def plot_tfr_topo_grid(
     cmap=None,
     time_unit="ms",
     title=None,
-    figsize_mm=(180.0, 130.0),
+    figsize_mm=None,
     dpi=150,
     style=None,
     fig=None,
@@ -683,9 +683,10 @@ def plot_tfr_topo_grid(
 
     from ._axes import house_families
     from ._scalp import (
-        _compute_topo_inset_boxes,
         _draw_topo_grid_head_background,
-        _place_topo_scale_axes,
+        _electrode_grid,
+        _fit_electrodes,
+        _name_electrode,
         _project_scalp_positions,
         _resolve_topo_grid_canvas,
     )
@@ -705,29 +706,24 @@ def plot_tfr_topo_grid(
     use_cmap = _resolve_tfr_cmap(measure, cmap, active)
     cbar_label = _tfr_colorbar_label(measure, unit)
 
+    grid = _electrode_grid(picked_info["ch_names"], xy_norm)
+    bar_mm = 20.0  # the colorbar and the scale take the two bottom corners, outside the head
+
+    def _fit(size_mm=None):
+        return _fit_electrodes(
+            grid,
+            np.ones(grid[:, 1].max() + 1),
+            scale_mm=(9.0, 6.0),
+            key_mm=(13.0, bar_mm + 4.0),
+            top_mm=7.0 if title else 1.5,
+            size_mm=size_mm,
+        )
+
     w_mm, h_mm, container, host_ax, root_fig, _add_slot_axes = _resolve_topo_grid_canvas(
-        fig,
-        subfig,
-        ax,
-        figsize_mm=figsize_mm,
-        dpi=dpi,
-        style=active,
+        fig, subfig, ax, figsize_mm=figsize_mm or _fit()[0], dpi=dpi, style=active
     )
-
-    top_margin_mm = 9.0 if title else 3.5
-    bottom_margin_mm = 4.0
-    left_margin_mm = 4.0
-    right_cbar_mm = 16.0
-    avail_mm = (
-        left_margin_mm,
-        bottom_margin_mm,
-        max(20.0, w_mm - left_margin_mm - right_cbar_mm),
-        max(20.0, h_mm - top_margin_mm - bottom_margin_mm),
-    )
-
-    boxes_fig, boxes_mm, (cx_head, cy_head, r_head), (bw_mm, bh_mm) = _compute_topo_inset_boxes(
-        xy_norm, avail_mm, w_mm, h_mm, target_aspect=1.3
-    )
+    _, (cx_head, cy_head, r_head), boxes_mm = _fit((w_mm, h_mm))
+    canvas = np.array([w_mm, h_mm, w_mm, h_mm])
 
     # 1. Background head outline
     _draw_topo_grid_head_background(
@@ -742,11 +738,9 @@ def plot_tfr_topo_grid(
     )
 
     # 2. Per-channel spectrogram insets
-    ch_font_pt = float(np.clip(bh_mm * 0.40, 3.6, 6.2))
-    font_kw = {"fontfamily": house_families(legacy=is_legacy), "color": active.ink}
     channel_axes = []
     last_mesh = None
-    for ch_idx, (ch_name, rect) in enumerate(zip(picked_info["ch_names"], boxes_fig)):
+    for ch_idx, (ch_name, rect) in enumerate(zip(picked_info["ch_names"], boxes_mm / canvas)):
         ch_ax = _add_slot_axes(rect, zorder=2)
         ch_ax._brainplot_topo_inset = True
         last_mesh = draw_tfr_mesh(
@@ -779,36 +773,12 @@ def plot_tfr_topo_grid(
             ch_ax.spines[side].set_visible(True)
             ch_ax.spines[side].set_linewidth(0.35)
             ch_ax.spines[side].set_edgecolor(active.spine)
-        ch_ax.text(
-            0.04,
-            0.95,
-            ch_name,
-            transform=ch_ax.transAxes,
-            ha="left",
-            va="top",
-            fontsize=ch_font_pt,
-            fontweight="bold",
-            bbox={"boxstyle": "square,pad=0.06", "fc": active.facecolor, "ec": "none", "alpha": 0.82},
-            clip_on=True,
-            zorder=5,
-            **font_kw,
-        )
+        _name_electrode(ch_ax, ch_name, active, legacy=is_legacy)
         channel_axes.append(ch_ax)
 
-    # 3. Shared scale key in bottom-left corner (non-overlapping with channel insets)
-    scale_ax = _place_topo_scale_axes(
-        _add_slot_axes,
-        boxes_mm=boxes_mm,
-        w_mm=w_mm,
-        h_mm=h_mm,
-        origin_x_mm=left_margin_mm + 4.0,
-        origin_y_mm=bottom_margin_mm + 4.0,
-        width_frac=0.13,
-        width_bounds_mm=(14.0, 22.0),
-        height_frac=0.11,
-        height_bounds_mm=(10.0, 16.0),
-        style=active,
-    )
+    # 3. The scale, one empty panel with its axes labelled
+    scale_ax = _add_slot_axes(np.array([9.0, 6.0, *boxes_mm[0, 2:]]) / canvas, zorder=3)
+    scale_ax._brainplot_topo_scale = True
     scale_ax.set_yscale("log")
     scale_ax.set_xlim(float(t_s[0]), float(t_s[-1]))
     if len(f_hz) > 1:
@@ -823,7 +793,7 @@ def plot_tfr_topo_grid(
     scale_x = 1000.0 if time_unit == "ms" else 1.0
     scale_ax.set_xticks([float(t_s[0]), float(t_s[-1])])
     scale_ax.set_xticklabels(
-        [f"{t_s[0] * scale_x:g}", f"{t_s[-1] * scale_x:g} {time_unit}"],
+        [format_tick_value(t_s[0] * scale_x), f"{t_s[-1] * scale_x:g} {time_unit}"],
         fontsize=active.tick_size,
         color=active.muted,
         fontfamily=house_families(legacy=is_legacy),
@@ -844,12 +814,7 @@ def plot_tfr_topo_grid(
 
     avoid_corner_tick_overlap(scale_ax, min_pad_px=0.5)
 
-    # 4. Shared vertical colorbar on the right margin
-    cbar_w_mm = 3.2
-    cbar_h_mm = min(0.55 * (h_mm - top_margin_mm - bottom_margin_mm), 64.0)
-    cbar_x0 = w_mm - right_cbar_mm + 2.5
-    cbar_y0 = bottom_margin_mm + 0.5 * ((h_mm - top_margin_mm - bottom_margin_mm) - cbar_h_mm)
-    cax = _add_slot_axes([cbar_x0 / w_mm, cbar_y0 / h_mm, cbar_w_mm / w_mm, cbar_h_mm / h_mm], zorder=3)
+    cax = _add_slot_axes(np.array([w_mm - 12.0, 2.0, 2.2, bar_mm]) / canvas, zorder=3)
     if last_mesh is not None:
         cb = root_fig.colorbar(last_mesh, cax=cax)
         style_colorbar(cb, vlim=None if is_legacy else (low, high), label=cbar_label)

@@ -1,0 +1,52 @@
+/* Figures are shown at one scale, so sizes compare between pages */
+img.figure {
+  background: #fff;
+  max-width: 100%;
+  height: auto;
+}
+p.size {
+  color: var(--pst-color-text-muted);
+  font-size: 0.8rem;
+  margin: 0.25rem 0 0.5rem;
+}
+textarea.note {
+  display: block;
+  width: 100%;
+  max-width: 47rem;
+  margin-bottom: 2rem;
+  padding: 0.4rem 0.6rem;
+  resize: none;
+  overflow: hidden;
+  border: 1px solid var(--pst-color-border);
+  border-radius: 4px;
+  background: var(--pst-color-surface);
+  color: var(--pst-color-text-base);
+}
+.notes-export {
+  position: fixed;
+  right: 1.5rem;
+  bottom: 1.5rem;
+  z-index: 20;
+  padding: 0.5rem 1rem;
+  border: 0;
+  border-radius: 4px;
+  background: #0f7f72;
+  color: #fff;
+}
+details.source {
+  margin-bottom: 1rem;
+}
+details.source pre {
+  max-height: 32rem;
+  overflow: auto;
+}
+.sphx-glr-timing,
+.sphx-glr-footer,
+.sphx-glr-signature,
+.sphx-glr-download-link-note {
+  display: none;
+}
+.sphx-glr-thumbcontainer {
+  background: #fff;
+}
+.sphx-glr-thumbcontainer { overflow-wrap: anywhere; font-size: 0.85rem; text-align: center; }

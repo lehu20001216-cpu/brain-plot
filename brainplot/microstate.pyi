@@ -117,7 +117,8 @@ def templates(
     frame_lw : float, default 0.9
         Rounded border line width in points.
     reference : array-like, shape (K, n_channels), optional
-        For several solutions: templates that number the states. Without it the solution with most states does.
+        For several solutions: templates that number the states. Without it the smallest solution
+        numbers its states first, and larger ones add theirs.
     correlation : bool
         Write the correlation with ``reference`` below each map.
     polarity : {"sensitive", "insensitive"}

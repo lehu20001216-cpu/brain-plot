@@ -21,8 +21,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[2] if "__file__" in globals() else
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-_GOLDEN = _REPO_ROOT / "brain-plot" / "test" / "data" / "golden_ingestion"
-_EEGLAB = _REPO_ROOT / "brain-plot" / "test" / "data" / "eeglab" / "G1" / "sub01.set"
+_GOLDEN = _REPO_ROOT / "tests" / "data" / "golden_ingestion"
+_EEGLAB = _REPO_ROOT / "tests" / "data" / "eeglab" / "G1" / "sub01.set"
 
 # 1. Inspect and load real golden fixtures (lossless, recomputed=False)
 ft_v73_path = _GOLDEN / "fieldtrip" / "eegbci_timelock_v73.mat"
@@ -54,9 +54,9 @@ with bp.house_context():
     bp.erp.plot(
         {"FieldTrip v7.3": b_ft.to_mne_evoked(), "Cartool .sef": b_car.to_mne_evoked()},
         picks=["Cz"],
+        title=f"A. {rep_ft.software.title()} v7.3 & Cartool (Cz)",
         ax=axes[0],
     )
-    axes[0].set_title(f"A. {rep_ft.software.title()} v7.3 & Cartool (Cz)", loc="left")
 
     # Panel B: BESA .avr derived GFP (bp.compute.compute_gfp)
     bp.microstate.plot(besa_gfp, kind="gfp", times=times_s, unit="uV", ax=axes[1])

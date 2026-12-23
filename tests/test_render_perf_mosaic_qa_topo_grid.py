@@ -25,7 +25,6 @@ from brainplot._house import TOPO, common_sphere
 from brainplot._qa import evaluate_figure
 from brainplot._render._scalp import (
     _draw_topo_grid_head_background,
-    _place_topo_scale_axes,
     _resolve_topo_grid_canvas,
 )
 from brainplot._render.modalities import plot_conn
@@ -164,7 +163,7 @@ def test_four_builtin_renderers_pass_default_strict_save_qa(tmp_path: FsPath) ->
 # ===========================================================================
 
 
-def test_shared_topo_grid_helpers_and_erp_tfr_scale_parity() -> None:
+def test_shared_topo_grid_helpers() -> None:
     active = resolve_style()
 
     # Mutual exclusivity check
@@ -192,46 +191,6 @@ def test_shared_topo_grid_helpers_and_erp_tfr_scale_parity() -> None:
     )
     assert getattr(head_ax, "_brainplot_is_background", False) is True
     assert head_ax.get_zorder() == 0
-
-    # ERP vs TFR scale bounds & offsets
-    erp_scale = _place_topo_scale_axes(
-        add_slot,
-        boxes_mm=[],
-        w_mm=180.0,
-        h_mm=130.0,
-        origin_x_mm=8.5,
-        origin_y_mm=14.0,
-        width_frac=0.14,
-        width_bounds_mm=(14.0, 24.0),
-        height_frac=0.11,
-        height_bounds_mm=(10.0, 17.0),
-        style=active,
-    )
-    assert getattr(erp_scale, "_brainplot_topo_scale", False) is True
-    assert erp_scale.get_zorder() == 3
-    erp_pos = erp_scale.get_position()
-    assert erp_pos.x0 == pytest.approx(8.5 / 180.0, abs=1e-6)
-    assert erp_pos.width == pytest.approx(24.0 / 180.0, abs=1e-6)
-    assert erp_pos.height == pytest.approx(0.11, abs=1e-6)
-
-    tfr_scale = _place_topo_scale_axes(
-        add_slot,
-        boxes_mm=[],
-        w_mm=180.0,
-        h_mm=130.0,
-        origin_x_mm=8.0,
-        origin_y_mm=8.0,
-        width_frac=0.13,
-        width_bounds_mm=(14.0, 22.0),
-        height_frac=0.11,
-        height_bounds_mm=(10.0, 16.0),
-        style=active,
-    )
-    assert getattr(tfr_scale, "_brainplot_topo_scale", False) is True
-    tfr_pos = tfr_scale.get_position()
-    assert tfr_pos.x0 == pytest.approx(8.0 / 180.0, abs=1e-6)
-    assert tfr_pos.width == pytest.approx(22.0 / 180.0, abs=1e-6)
-    assert tfr_pos.height == pytest.approx(0.11, abs=1e-6)
 
     # Full ERP & TFR topo grids preserve all 3 QA flags
     evoked = _make_evoked()

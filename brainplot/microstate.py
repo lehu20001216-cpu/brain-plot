@@ -292,7 +292,8 @@ def _templates(
     frame_lw : float, default 0.9
         Rounded border line width in points.
     reference : array-like, shape (K, n_channels), optional
-        For several solutions: templates that number the states. Without it the solution with most states does.
+        For several solutions: templates that number the states. Without it the smallest solution
+        numbers its states first, and larger ones add theirs.
     correlation : bool
         Write the correlation with ``reference`` below each map.
     polarity : {"sensitive", "insensitive"}
@@ -421,7 +422,7 @@ def _template_rows(
     from ._compose import compose_mosaic, templates_panel_spec
     from ._parts import tag
     from ._render._axes import house_font
-    from ._render.presets import match_states, r_text
+    from ._render.presets import number_states, r_text
     from ._slide_helpers import common_sphere, shared_vmax
     from ._style import resolve_style
     from ._tokens import COMPOSE_CELL_MM
@@ -429,8 +430,7 @@ def _template_rows(
     if not solutions:
         raise ValueError("centers= needs at least one solution.")
     active = resolve_style(look["style"])
-    first = max(solutions.values(), key=len) if reference is None else reference
-    rows = {n: match_states(c, first, sensitive) for n, c in solutions.items()}
+    rows = number_states(solutions, reference, sensitive)
     if look["vlim"] is None:
         vmax = max(float(shared_vmax(c, info, common_sphere(info))) for c, _, _ in rows.values())
         look["vlim"] = (-vmax, vmax)
@@ -442,7 +442,7 @@ def _template_rows(
             info,
             labels=[f"S{i + 1}" for i in number],
             colors=[STATE_COLOURS[i % len(STATE_COLOURS)] for i in number],
-            sub_labels=r_text(None if reference is None else r, correlation),
+            sub_labels=r_text(r, correlation),
             axes=axes,
             **look,
         )

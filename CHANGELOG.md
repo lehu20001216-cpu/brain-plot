@@ -27,6 +27,12 @@
   templates, and `correlation=True` writes the correlation with them below each map. `bp.microstate.gfp` takes `gev=`.
 - `bp.erp.gfp({name: Evoked})` works; it asked for `times=`.
 - The fifth house colour is a little darker (`#9A7FDF`): figures with five states or conditions named in it can be saved.
+- `bp.erp.waveform(by="electrode")` and `bp.tfr.tfr(by="electrode")` fill the head: electrodes stand in level,
+  symmetric rows, every row is as tall as its waveforms need at one common scale, and the scale and the key take the
+  bottom corners. `title`, `xlim` and `ylim` now reach the panels, and a flat reference electrode can be saved.
+- `bp.microstate.templates` gives the same map the same number and colour in every row, also without `reference=`.
+- `bp.microstate.tanova_gfp_topomap` with more than two conditions draws one row of maps per window.
+- The manual has a page per figure (ERP and microstates so far), drawn by the code on the page.
 - Scalp maps of one row stand close together; below plots they are as wide as these, and gaps stay below half a head.
 - **Removed:** `bp.microstate.templates_ribbon` (`subject_ribbons`). `bp.microstate.ribbon(labels, by="subject")` draws a
   row per subject.

@@ -440,7 +440,8 @@ def plot(
                     plot_data = {k: _align_topo_ref(v) for k, v in data.items()}
                 else:
                     plot_data = _align_topo_ref(data)
-            fig = plot_erp_topo_grid(plot_data, **kwargs)
+            shared = {k: post_opts.pop(k) for k in ("title", "xlim", "ylim") if k in post_opts}
+            fig = plot_erp_topo_grid(plot_data, **shared, **kwargs)
             if prov_steps:
                 fig._brainplot_provenance = {"steps": prov_steps}
             axes_out = (

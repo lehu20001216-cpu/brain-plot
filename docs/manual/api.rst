@@ -21,10 +21,6 @@ Polymorphic entrypoint & shared verbs
 Display handle, styling & export
 --------------------------------
 
-.. image:: gallery/images/sphx_glr_plot_08_compare_spec_001.png
-   :width: 183mm
-   :align: center
-
 .. autoclass:: brainplot.Display
    :members: ax, add_window, caption, qa, save, close
 
@@ -233,7 +229,6 @@ Single ingestion entry point supporting Cartool, FieldTrip, EEGLAB, BESA, MNE,
 and standard tabular exports with lossless pass-through (``recomputed=False``)
 and strict zero-guess validation (:class:`brainplot.ingest.IngestionValidationError`).
 
-.. autofunction:: brainplot.load
 .. autofunction:: brainplot.ingest.inspect_path
 .. autofunction:: brainplot.ingest.load_analysis
 .. autofunction:: brainplot.ingest.plot_loaded

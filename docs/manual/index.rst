@@ -19,6 +19,7 @@ EEG recordings from the **PhysioNet EEG Motor Movement/Imagery Dataset
 .. toctree::
    :maxdepth: 2
 
+   figures/index
    quickstart
    api
    gallery/index

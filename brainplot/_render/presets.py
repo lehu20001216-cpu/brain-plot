@@ -843,16 +843,31 @@ def match_states(centers: Any, reference: Any, sensitive: bool) -> tuple[np.ndar
     return c[[*own, *rest]], number, [*corr[ref, own], *(float("nan") for _ in rest)]
 
 
-def _fit_states(
-    x_uv: np.ndarray, centers: Any, reference: Any, sfreq: float, min_ms: float, sensitive: bool
-) -> tuple[np.ndarray, list[str], np.ndarray, float, list[float] | None]:
-    """Matched templates, their names, the state of every sample, the variance explained and r with ``reference``."""
-    c, number, r = match_states(centers, reference, sensitive)
-    names = [f"S{i + 1}" for i in number]
+def number_states(
+    solutions: Mapping[Any, Any], reference: Any, sensitive: bool
+) -> dict[Any, tuple[np.ndarray, list[int], list[float] | None]]:
+    """``match_states`` for several solutions: the same map has the same number in all of them.
+
+    Without a reference the smallest solution numbers its states first, and larger ones add theirs.
+    """
+    if reference is not None:
+        return {n: match_states(c, reference, sensitive) for n, c in solutions.items()}
+    known, out = None, {}
+    for name in sorted(solutions, key=lambda n: len(np.atleast_2d(solutions[n]))):
+        c, number, _ = match_states(solutions[name], known, sensitive)
+        new = [i for i, k in enumerate(number) if known is None or k >= len(known)]
+        known = c if known is None else np.vstack([known, c[new]])
+        out[name] = c, number, None
+    return {n: out[n] for n in solutions}
+
+
+def _back_fit(
+    x_uv: np.ndarray, c: np.ndarray, names: list[str], sfreq: float, min_ms: float, sensitive: bool
+) -> tuple[np.ndarray, float]:
+    """The state of every sample, and the variance the states explain."""
     lab = np.asarray(segment(x_uv, c, sfreq, min_ms, sensitive), dtype=int)
     u = x_uv - x_uv.mean(axis=0)
-    gev = float(((u * c[lab].T).sum(axis=0) ** 2).sum() / (u**2).sum())
-    return c, names, np.array(names)[lab], gev, r
+    return np.array(names)[lab], float(((u * c[lab].T).sum(axis=0) ** 2).sum() / (u**2).sum())
 
 
 def r_text(r: Sequence[float] | None, shown: bool) -> list[str] | None:
@@ -898,14 +913,10 @@ def plot_microstate_compare_grid(
     w_mask = _sample_mask(ms, float(window_ms[0]), float(window_ms[1]))
     sens = polarity == "sensitive"
     x = {m: np.asarray(evokeds[m].data, dtype=float)[:, w_mask] * 1e6 for m in methods}
-    fits = {
-        m: _fit_states(x[m], templates_by_method[m], reference, info["sfreq"], min_segment_ms, sens) for m in methods
-    }
-
-    # Same map, same colour in every cell, whatever its number in that solution.
-    colors = _ms.match_state_colours([fits[m][0] for m in methods], sensitive=sens)
-    if reference is not None:
-        colors = [[STATE_COLOURS[(int(n[1:]) - 1) % len(STATE_COLOURS)] for n in fits[m][1]] for m in methods]
+    fits = {}
+    for m, (c, number, r) in number_states({m: templates_by_method[m] for m in methods}, reference, sens).items():
+        names = [f"S{i + 1}" for i in number]
+        fits[m] = c, names, *_back_fit(x[m], c, names, info["sfreq"], min_segment_ms, sens), r
     vlim = shared_rounded_vlim(np.concatenate([fits[m][0] for m in methods]), info)
     top = 1.2 * max(float(v.std(axis=0).max()) for v in x.values())  # room for the GEV
 
@@ -922,8 +933,9 @@ def plot_microstate_compare_grid(
         layout += [[f"{kind}_{i}" if i else "." for i in cells] for kind in ("tpl", "gfp")]
     for i, m in enumerate(methods):
         c, names, seq, gev, corr = fits[m]
+        colors = [STATE_COLOURS[(int(n[1:]) - 1) % len(STATE_COLOURS)] for n in names]
         look = dict(
-            info=info, labels=names, sub_labels=r_text(corr, correlation), colors=colors[i], vlim=vlim, cmap=use_cmap
+            info=info, labels=names, sub_labels=r_text(corr, correlation), colors=colors, vlim=vlim, cmap=use_cmap
         )
         specs[f"tpl_{i}"] = templates_panel_spec(
             partial(_ms.plot, c, kind="templates", style=style, **look),
@@ -931,7 +943,7 @@ def plot_microstate_compare_grid(
             diameter_mm=d_map,
             title=m.replace("K=", "K = "),
         )
-        states = dict(labels=seq, state_order=names, state_colors=colors[i], fill_alpha=0.55)
+        states = dict(labels=seq, state_order=names, state_colors=colors, fill_alpha=0.55)
         gfp = partial(
             _ms.plot, x[m], kind="gfp", times=ms[w_mask] / 1000.0, unit="uV", ylim=(0.0, top), gev=gev, **states
         )
@@ -970,7 +982,10 @@ def _plot_states_by_row(
     w_mask = _sample_mask(ms, *map(float, window_ms))
     t_s = ms[w_mask] / 1000.0
     x = {n: np.asarray(evokeds[n].data, dtype=float)[:, w_mask] * 1e6 for n in names}
-    fits = {n: _fit_states(x[n], centers[n], reference, info["sfreq"], min_segment_ms, sensitive) for n in names}
+    fits = {}
+    for n, (c, number, r) in number_states({n: centers[n] for n in names}, reference, sensitive).items():
+        labels = [f"S{i + 1}" for i in number]
+        fits[n] = c, labels, *_back_fit(x[n], c, labels, info["sfreq"], min_segment_ms, sensitive), r
     vlim = shared_rounded_vlim(np.concatenate([f[0] for f in fits.values()]), info)
     top = 1.25 * max(float(v.std(axis=0).max()) for v in x.values())
     amp = 1.08 * max(float(np.abs(v).max()) for v in x.values())
@@ -1064,12 +1079,12 @@ def plot_tanova_combo(
         dissimilarity, times=times, sig_mask=sig_mask, colors=list(difference_colors or others), size=(50.0, 30.0)
     )
     power = _erp.gfp.panel(evokeds, colors=colors, size=(50.0, 30.0))
+    look = dict(cmap=use_cmap)
     spans = [tuple(w) for w in windows]
     if len(evokeds) <= 2:  # side by side, each under its name
-        maps = [
-            _topo.topomap.panel(ev, window=spans, title=n, cmap=use_cmap)
-            for n, ev in zip(shown(evokeds), evokeds.values())
+        rows = [
+            [_topo.topomap.panel(ev, window=spans, title=n, **look) for n, ev in zip(shown(evokeds), evokeds.values())]
         ]
-    else:
-        maps = [_topo.topomap.panel(evokeds, window=spans, cmap=use_cmap)]
-    return compose([curves, power], maps, style=style)
+    else:  # a row per window
+        rows = [[_topo.topomap.panel(evokeds, window=w, **look)] for w in spans]
+    return compose([curves, power], *rows, style=style)

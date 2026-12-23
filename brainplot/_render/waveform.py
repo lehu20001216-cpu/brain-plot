@@ -3,14 +3,15 @@
 from collections.abc import Mapping
 import warnings
 
+from matplotlib.ticker import MaxNLocator
 import numpy as np
 
 from .._color import tint
+from .._compose import name_width_mm
 from .._design import design_dashes, shown
 from .._inputs import require_voltage, scale_eeg, seconds
 from .._house import (
     ERP_BAND,
-    ERP_WINDOW,
     LEGEND_KW,
     MM,
     STYLE,
@@ -939,9 +940,10 @@ def _pick_topo_eeg_instance(inst, picks):
 
 
 from ._scalp import (
-    _compute_topo_inset_boxes,
     _draw_topo_grid_head_background,
-    _place_topo_scale_axes,
+    _electrode_grid,
+    _fit_electrodes,
+    _name_electrode,
     _project_scalp_positions,
     _resolve_topo_grid_canvas,
 )
@@ -1052,7 +1054,7 @@ def render_erp_topo_grid(
     time_unit="ms",
     times_in_ms=False,
     title=None,
-    figsize_mm=(180.0, 130.0),
+    figsize_mm=None,
     dpi=150,
     style=None,
     fig=None,
@@ -1109,243 +1111,156 @@ def render_erp_topo_grid(
             MULTI_CONDITION_DASHES[i % len(MULTI_CONDITION_DASHES)] if use_dash else "-" for i in range(n_series)
         ]
 
-    # Compute shared y-limits across all channels and uncertainty bands.
+    # Every row gets the range it needs, at one scale; a ylim holds for all of them.
+    grid = _electrode_grid(info["ch_names"], xy_norm)
     if ylim is not None:
         y_lo, y_hi = float(ylim[0]), float(ylim[1])
         if y_lo >= y_hi:
             raise ValueError("ylim must satisfy ymin < ymax.")
+        lows, highs = np.full(n_ch, y_lo), np.full(n_ch, y_hi)
     else:
-        lo_vals = [float(np.min(y_means))]
-        hi_vals = [float(np.max(y_means))]
-        for b in bands_err:
-            if b is not None:
-                lo_vals.append(float(np.min(b[0])))
-                hi_vals.append(float(np.max(b[1])))
-        raw_lo, raw_hi = min(lo_vals), max(hi_vals)
-        span = max(raw_hi - raw_lo, 1e-3)
-        pad = 0.08 * span
-        y_lo = min(raw_lo - pad, 0.0) if raw_lo <= 0 <= raw_hi else raw_lo - pad
-        y_hi = max(raw_hi + pad, 0.0) if raw_lo <= 0 <= raw_hi else raw_hi + pad
-        # Round to a clean step for legible shared scale ticks.
-        raw_step = (y_hi - y_lo) / 4.0
-        mag = 10.0 ** np.floor(np.log10(max(raw_step, 1e-6)))
-        norm_step = raw_step / mag
-        step = (1.0 if norm_step <= 1.5 else 2.0 if norm_step <= 3.0 else 5.0 if norm_step <= 7.0 else 10.0) * mag
-        y_lo = float(np.floor(y_lo / step) * step)
-        y_hi = float(np.ceil(y_hi / step) * step)
-        if y_lo == y_hi:
-            y_lo, y_hi = y_lo - 1.0, y_hi + 1.0
+        inside = (ts >= lo_x) & (ts <= hi_x)
+        drawn = np.concatenate([y_means, *(np.asarray(b, dtype=float) for b in bands_err if b is not None)])[
+            ..., inside
+        ]
+        lows, highs = np.minimum(drawn.min((0, 2)), 0.0), np.maximum(drawn.max((0, 2)), 0.0)
+        full = max(highs.max() - lows.min(), 1e-3)
+        rows = [grid[:, 1] == r for r in np.unique(grid[:, 1])]
+        for here in rows:
+            lows[here], highs[here] = lows[here].min(), highs[here].max()
+        least = 0.65 * (highs - lows).max()  # rows of very different height look ragged
+        for here in rows:
+            spare = max(0.0, least - (highs - lows)[here][0]) / 2
+            lows[here] -= spare
+            highs[here] += spare
+        lows, highs = lows - 0.04 * full, highs + 0.04 * full
+        y_lo, y_hi = float(lows.min()), float(highs.max())
+
+    # The scale and the key take the two bottom corners, outside the head.
+    names = [str(n) for n in labels] if n_series > 1 else []
+    key_mm = (name_width_mm(names, active_style.legend_size) + 9.0, 3.2 * len(names) + 1.5) if names else (0.0, 0.0)
+    top_mm = 7.0 if title else 1.5
+    axis_mm = (8.0, 7.0)  # room for the scale's tick and axis labels
+    tallest = int(np.argmax(highs - lows))
+
+    def _fit(size_mm=None):
+        spans = np.array([(highs - lows)[grid[:, 1] == r][0] for r in range(grid[:, 1].max() + 1)])
+        return _fit_electrodes(grid, spans, scale_mm=axis_mm, key_mm=key_mm, top_mm=top_mm, size_mm=size_mm)
 
     w_mm, h_mm, container, host_ax, root_fig, _add_slot_axes = _resolve_topo_grid_canvas(
-        fig,
-        subfig,
-        ax,
-        figsize_mm=figsize_mm,
-        dpi=dpi,
-        style=active_style,
+        fig, subfig, ax, figsize_mm=figsize_mm or _fit()[0], dpi=dpi, style=active_style
     )
-
-    # Reserve margins for optional title (top) and shared legend (bottom).
-    top_margin_mm = 9.0 if title else 3.5
-    leg_cols = min(len(labels), 4) if labels else 1
-    leg_rows = max(1, -(-len(labels) // leg_cols)) if labels else 0
-    bottom_margin_mm = (5.0 + 4.5 * leg_rows) if labels else 3.5
-    side_margin_mm = 4.0
-    avail_mm = (
-        side_margin_mm,
-        bottom_margin_mm,
-        max(20.0, w_mm - 2.0 * side_margin_mm),
-        max(20.0, h_mm - top_margin_mm - bottom_margin_mm),
-    )
-
-    boxes_fig, boxes_mm, (cx_head, cy_head, r_head), (bw_mm, bh_mm) = _compute_topo_inset_boxes(
-        xy_norm, avail_mm, w_mm, h_mm, target_aspect=1.55, min_box_mm=(14.0, 9.0)
-    )
+    _, head, boxes_mm = _fit((w_mm, h_mm))
+    bw_mm, bh_mm = map(float, boxes_mm[tallest, 2:])
 
     layout_warnings = []
-    if bh_mm < 4.0:
+    if bh_mm < 3.0:
         msg = (
-            f"topo_grid channel insets are {bh_mm:.1f} mm tall for {n_ch} channels on a "
-            f"{w_mm:.0f}×{h_mm:.0f} mm canvas; increase figure width_mm/height_mm for more legible traces."
+            f"The panels are {bh_mm:.1f} mm tall for {n_ch} electrodes on a {w_mm:.0f}×{h_mm:.0f} mm canvas; "
+            "a larger figsize or fewer picks makes the waveforms readable."
         )
         layout_warnings.append(msg)
         warnings.warn(msg, UserWarning, stacklevel=3)
 
-    # 1. Background head outline Axes centered at (cx_head, cy_head) with radius r_head.
     head_ax = _draw_topo_grid_head_background(
         _add_slot_axes,
-        cx_head=cx_head,
-        cy_head=cy_head,
-        r_head=r_head,
+        cx_head=head[0],
+        cy_head=head[1],
+        r_head=head[2],
         w_mm=w_mm,
         h_mm=h_mm,
         style=active_style,
         legacy=is_legacy,
     )
 
-    # 2. Per-channel inset Axes.
-    win_style = (
-        ERP_WINDOW
-        if is_legacy
-        else dict(color=active_style.window_color, alpha=active_style.window_alpha, lw=0, zorder=0)
-    )
-    sem_alpha = ERP_BAND["alpha"] if is_legacy else active_style.sem_alpha
-    lw_trace = float(np.clip(bh_mm * 0.065, 0.45, 0.95))
-    ch_font_pt = 5.0
     font_kw = {"fontfamily": house_families(legacy=is_legacy), "color": active_style.ink}
+    sem_alpha = ERP_BAND["alpha"] if is_legacy else active_style.sem_alpha
+    lw_trace = float(np.clip(bw_mm * 0.05, 0.45, 0.9))
+
+    def _panel(x, y, w, h, low, high):
+        """One panel with its axes through zero; the scale and every electrode share it."""
+        panel = _add_slot_axes([x / w_mm, y / h_mm, w / w_mm, h / h_mm], zorder=2)
+        panel.set_facecolor("none")
+        for start, end, _name in windows:
+            panel.axvspan(start, end, color=active_style.window_color, alpha=active_style.window_alpha, lw=0, zorder=0)
+        zero = {"color": active_style.zero_h_color, "lw": 0.5, "zorder": 1}
+        if lo_x <= 0.0 <= hi_x:
+            panel.axvline(0.0, **zero)
+        if low <= 0.0 <= high:
+            panel.axhline(0.0, **zero)
+        panel.set(xlim=(lo_x, hi_x), ylim=(high, low) if negative_up else (low, high), xticks=[], yticks=[])
+        panel.spines[:].set_visible(False)
+        return panel
 
     channel_axes = []
-    legend_handles = []
-    n_lines = 0
-    for ch_idx, (ch_name, rect) in enumerate(zip(info["ch_names"], boxes_fig)):
-        ax = _add_slot_axes(rect, zorder=2)
-        ax.set_facecolor("none")
-        ax._brainplot_topo_inset = True
-        for start, end, _wlab in windows:
-            ax.axvspan(start, end, **win_style)
-        if lo_x <= 0.0 <= hi_x:
-            ax.axvline(
-                0.0, color=active_style.zero_v_color, lw=max(0.35, active_style.zero_v_lw * 0.6), ls="--", zorder=1
-            )
-        if y_lo <= 0.0 <= y_hi:
-            ax.axhline(0.0, color=active_style.zero_h_color, lw=max(0.3, active_style.zero_h_lw * 0.6), zorder=1)
+    for ch_idx, ch_name in enumerate(info["ch_names"]):
+        ch_ax = _panel(*boxes_mm[ch_idx], lows[ch_idx], highs[ch_idx])
+        ch_ax._brainplot_topo_inset = True
         for k in range(n_series):
             col = colors[k % len(colors)]
-            ls = linestyles[k % len(linestyles)]
-            band_k = None
-            if bands_err[k] is not None:
-                band_k = (bands_err[k][0][ch_idx], bands_err[k][1][ch_idx])
-            ln = draw_waveform_trace(
-                ax,
+            draw_waveform_trace(
+                ch_ax,
                 ts,
                 y_means[k, ch_idx],
-                line_kw={"color": col, "ls": ls, "lw": lw_trace, "label": labels[k], "zorder": 3},
-                band=band_k,
-                fill_kw={"color": col, "alpha": sem_alpha, "lw": 0, "zorder": 2},
-                band_first=True,
+                line_kw={"color": col, "ls": linestyles[k % len(linestyles)], "lw": lw_trace, "label": labels[k]},
+                band=None if bands_err[k] is None else (bands_err[k][0][ch_idx], bands_err[k][1][ch_idx]),
+                fill_kw={"color": col, "alpha": sem_alpha, "lw": 0, "zorder": 1.5},
             )
-            n_lines += 1
-            if ch_idx == 0:
-                legend_handles.append(ln)
-        ax.set_xlim(lo_x, hi_x)
-        ax.set_ylim(*((y_hi, y_lo) if negative_up else (y_lo, y_hi)))
-        ax.set_xticks([])
-        ax.set_yticks([])
-        for side in ("top", "right", "bottom", "left"):
-            ax.spines[side].set_visible(False)
-        ax.text(
-            0.03,
-            0.96,
-            ch_name,
-            transform=ax.transAxes,
-            ha="left",
-            va="top",
-            fontsize=ch_font_pt,
-            fontweight="bold",
-            bbox={"boxstyle": "square,pad=0.06", "fc": active_style.facecolor, "ec": "none", "alpha": 1.0},
-            clip_on=True,
-            zorder=5,
-            **font_kw,
-        )
-        channel_axes.append(ax)
+        _name_electrode(ch_ax, ch_name, active_style, legacy=is_legacy)
+        channel_axes.append(ch_ax)
 
-    # 3. Shared scale reference Axes in the bottom-left corner (non-overlapping with channel insets).
-    scale_ax = _place_topo_scale_axes(
-        _add_slot_axes,
-        boxes_mm=boxes_mm,
-        w_mm=w_mm,
-        h_mm=h_mm,
-        origin_x_mm=side_margin_mm + 4.5,
-        origin_y_mm=bottom_margin_mm + 4.5,
-        width_frac=0.14,
-        width_bounds_mm=(14.0, 24.0),
-        height_frac=0.11,
-        height_bounds_mm=(10.0, 17.0),
-        style=active_style,
-    )
-    for start, end, _wlab in windows:
-        scale_ax.axvspan(start, end, **win_style)
-    if lo_x <= 0.0 <= hi_x:
-        scale_ax.axvline(0.0, color=active_style.zero_v_color, lw=active_style.zero_v_lw, ls="--", zorder=1)
-    if y_lo <= 0.0 <= y_hi:
-        scale_ax.axhline(0.0, color=active_style.zero_h_color, lw=active_style.zero_h_lw, zorder=1)
-    scale_ax.set_xlim(lo_x, hi_x)
-    scale_ax.set_ylim(*((y_hi, y_lo) if negative_up else (y_lo, y_hi)))
-    scale_ax.spines["top"].set_visible(False)
-    scale_ax.spines["right"].set_visible(False)
+    y_lo, y_hi = float(lows[tallest]), float(highs[tallest])
+    scale_ax = _panel(*axis_mm, bw_mm, bh_mm, y_lo, y_hi)
+    scale_ax._brainplot_topo_scale = True
     for side in ("left", "bottom"):
-        scale_ax.spines[side].set_color(active_style.spine)
-        scale_ax.spines[side].set_linewidth(active_style.axes_linewidth)
+        scale_ax.spines[side].set(visible=True, color=active_style.spine, linewidth=active_style.axes_linewidth)
 
     # Sampling rarely ends on a round time: label the last tenth of a second inside the range.
     tenth = 100.0 if times_in_ms else 0.1
     x0_t, x1_t = np.ceil(lo_x / tenth - 0.05) * tenth, np.floor(hi_x / tenth + 0.05) * tenth
     if x0_t >= x1_t:
         x0_t, x1_t = lo_x, hi_x
-    x_ticks_vals = [x0_t, 0.0, x1_t] if x0_t < 0.0 < x1_t else [x0_t, x1_t]
-    scale_factor = 1.0 if times_in_ms else (1000.0 if time_unit == "ms" else 1.0)
-    x_unit_lbl = "ms" if (times_in_ms or time_unit == "ms") else "s"
-    scale_ax.set_xticks(x_ticks_vals)
-    scale_ax.set_xticklabels(
-        [format_tick_value(v * scale_factor) for v in x_ticks_vals],
-        fontsize=active_style.tick_size,
-        fontfamily=house_families(legacy=is_legacy),
-        color=active_style.muted,
-    )
-    y_ticks_vals = [y_lo, 0.0, y_hi] if y_lo < 0.0 < y_hi else [y_lo, y_hi]
-    scale_ax.set_yticks(y_ticks_vals)
-    scale_ax.set_yticklabels(
-        [format_tick_value(v) for v in y_ticks_vals],
-        fontsize=active_style.tick_size,
-        fontfamily=house_families(legacy=is_legacy),
-        color=active_style.muted,
-    )
-    scale_ax.tick_params(length=1.8, width=0.45, pad=2.8, colors=active_style.muted)
-    scale_ax.set_xlabel(f"Time ({x_unit_lbl})", fontsize=active_style.tick_size, labelpad=1.5, **font_kw)
-    pol_lbl = "−µV up" if negative_up else "+µV up"
-    scale_ax.set_ylabel(f"µV ({pol_lbl})", fontsize=active_style.tick_size, labelpad=1.5, **font_kw)
+    x_ticks = [x0_t, 0.0, x1_t] if x0_t < 0.0 < x1_t else [x0_t, x1_t]
+    if len(x_ticks) == 3 and -x0_t / (hi_x - lo_x) * bw_mm < 3.2:  # no room for both labels
+        x_ticks = x_ticks[1:]
+    y_ticks = [v for v in MaxNLocator(4, steps=[1, 2, 5, 10]).tick_values(y_lo, y_hi) if y_lo <= v <= y_hi]
+    ends = {y_ticks[0], y_ticks[-1]}
+    if 0.0 in y_ticks and min(abs(v) for v in ends) / (y_hi - y_lo) * bh_mm > 2.6:  # room for a label between them
+        ends.add(0.0)
+    y_ticks = sorted(ends)
+    in_ms = times_in_ms or time_unit == "ms"
+    factor = 1000.0 if in_ms and not times_in_ms else 1.0
+    tick_kw = {"fontsize": active_style.tick_size, "fontfamily": font_kw["fontfamily"], "color": active_style.muted}
+    scale_ax.set_xticks(x_ticks, [format_tick_value(v * factor) for v in x_ticks], **tick_kw)
+    scale_ax.set_yticks(y_ticks, [format_tick_value(v) for v in y_ticks], **tick_kw)
+    scale_ax.tick_params(length=1.8, width=active_style.axes_linewidth, pad=1.5, colors=active_style.muted)
+    scale_ax.set_xlabel(f"Time ({'ms' if in_ms else 's'})", fontsize=active_style.tick_size, labelpad=1.0, **font_kw)
+    scale_ax.set_ylabel("µV", fontsize=active_style.tick_size, labelpad=1.0, **font_kw)
     from ._axes import avoid_corner_tick_overlap
 
     avoid_corner_tick_overlap(scale_ax, min_pad_px=0.5)
 
-    # 4. Shared legend centered at the bottom.
-    if legend_handles and labels:
-        leg_target = host_ax if host_ax is not None else container
-        leg_target.legend(
-            legend_handles,
-            list(labels),
-            loc="lower center",
-            bbox_to_anchor=(0.5, 1.0 / h_mm),
-            ncol=leg_cols,
-            prop=house_font(active_style.legend_size if not is_legacy else STYLE["legend.fontsize"], legacy=is_legacy),
+    whole = host_ax if host_ax is not None else container
+    if names:
+        whole.legend(
+            channel_axes[0].lines[-n_series:],
+            names,
+            loc="lower right",
+            bbox_to_anchor=(1.0 - 1.0 / w_mm, 1.0 / h_mm),
+            prop=house_font(active_style.legend_size, legacy=is_legacy),
             **LEGEND_KW,
         )
-
-    # 5. Optional title.
     if title:
-        if host_ax is not None:
-            host_ax.text(
-                0.5,
-                1.0 - 2.5 / h_mm,
-                str(title),
-                transform=host_ax.transAxes,
-                ha="center",
-                va="top",
-                fontsize=active_style.title_size,
-                fontweight="bold",
-                **font_kw,
-            )
-        else:
-            container.text(
-                0.5,
-                1.0 - 2.5 / h_mm,
-                str(title),
-                ha="center",
-                va="top",
-                fontsize=active_style.title_size,
-                fontweight="bold",
-                **font_kw,
-            )
+        whole.text(
+            0.5,
+            1.0 - 1.5 / h_mm,
+            str(title),
+            ha="center",
+            va="top",
+            fontsize=active_style.title_size,
+            **({"transform": host_ax.transAxes} if host_ax is not None else {}),
+            **font_kw,
+        )
 
     use_interactive = _is_interactive_backend() if interactive is None else bool(interactive)
     if use_interactive and channel_axes:
@@ -1371,7 +1286,7 @@ def render_erp_topo_grid(
         "channel_axes": channel_axes,
         "head_ax": head_ax,
         "scale_ax": scale_ax,
-        "n_lines": n_lines,
+        "n_lines": n_series * n_ch,
         "ylim": (y_lo, y_hi),
         "xlim": (lo_x, hi_x),
         "sphere": sphere,
@@ -1575,7 +1490,7 @@ def plot_erp_topo_grid(
     elif str(size).lower() == "full":
         figsize_mm = (180.0, 240.0)
     else:
-        figsize_mm = (180.0, 180.0)
+        figsize_mm = None  # as small as the panels allow
 
     fig, _meta = render_erp_topo_grid(
         picked_info,

@@ -40,7 +40,7 @@ run through the lightweight 4-command ``brainplot`` CLI:
    brainplot inspect path/to/bids_or_mne_or_eeg_folder
 
 ERP Joint Butterfly + Peak Topomaps (``bp.erp.butterfly_topomap``)
-------------------------------------------------------
+------------------------------------------------------------------
 
 Render a publication-grade joint figure combining a GFP-highlighted butterfly
 waveform with auto-detected (or explicit ``times=``) scalp topomaps, callout

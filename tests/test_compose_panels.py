@@ -342,9 +342,12 @@ def test_solutions_with_more_states_are_rows_and_keep_the_numbers_of_the_states(
     six = np.random.default_rng(3).normal(size=(6, 32))
     d = bp.microstate.templates({3: six[[3, 0, 2]], 5: six[[4, 1, 0, 3, 2]], 6: six}, info)
     s = _slots(d)
-    assert _texts(s["0"]) == ["S1", "K = 3", "S3", "S4"]
+    assert _texts(s["0"]) == ["S1", "K = 3", "S2", "S3"]
     assert [t for t in _texts(s["1"]) if t[0] == "S"] == ["S1", "S2", "S3", "S4", "S5"]
     assert s["0"][0].get_position().x0 == pytest.approx(s["2"][0].get_position().x0)
+    shown = {n: [m.get_array().data for m in (ax.images[0] for ax in s[n])] for n in ("0", "2")}
+    for i in range(3):  # the same map has the same number in all rows
+        np.testing.assert_allclose(shown["0"][i], shown["2"][i], atol=1e-6)
     d.save(tmp_path / "k.png", dpi=80)
     r = _texts(_slots(bp.microstate.templates({"K = 3": six[:3]}, info, reference=six, correlation=True))["0"])
     assert r.count("r = 1.00") == 3
@@ -387,6 +390,9 @@ def test_tanova_stands_above_the_maps_of_its_windows(two, tmp_path):
     assert len(s["1.0"]) == len(s["1.1"]) == 3
     curve, face = s["0.0"][0].lines[0].get_color(), s["0.1"][0].lines[0].get_color()
     assert matplotlib.colors.to_hex(curve) != matplotlib.colors.to_hex(face)
+    four = {**two, "C": two["A"], "D": two["B"]}
+    more = bp.microstate.tanova_gfp_topomap(four, np.abs(np.sin(times)), windows=[(0.1, 0.15), (0.2, 0.3)])
+    assert [len(_slots(more)[k]) for k in ("1.0", "2.0")] == [4, 4]
     head = s["1.0"][0].get_position().width * d.fig.get_size_inches()[0] * 25.4
     assert head < 22
     d.save(tmp_path / "t.png", dpi=80)

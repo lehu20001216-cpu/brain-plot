@@ -17,6 +17,8 @@ __pycache__/
 !tests/baseline_legacy/*.png
 !docs/atlas/pdf/*.pdf
 docs/atlas/_build/
+docs/_build/
+docs/manual/figures/
 docs/atlas/figures/
 examples/demo_data/
 examples/demo_templates/

@@ -2045,7 +2045,12 @@ def evaluate_figure(
                 )
                 structural_results.append((ax, is_dp, n_tot, n_fin, reason))
 
-            raster_candidates = [ax for ax, is_dp, _nt, _nf, reason in structural_results if is_dp and reason is None]
+            # A flat electrode among many is data too: its trace lies on the zero line.
+            raster_candidates = [
+                ax
+                for ax, is_dp, _nt, _nf, reason in structural_results
+                if is_dp and reason is None and not getattr(ax, "_brainplot_topo_inset", False)
+            ]
             ref_axes_with_refs: set[int] = set()
             if rgba_buf is not None and raster_candidates:
                 for ax in visible_non_cbar_axes:
