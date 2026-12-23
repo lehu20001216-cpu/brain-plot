@@ -283,3 +283,16 @@ def test_a_cumulative_curve_ends_at_one():
     assert d.ax.get_ylim()[1] < 1.05
     colors = [to_hex(line.get_color()) for line in d.ax.lines]
     assert colors == design_colors(FOUR, [colors[0], colors[2]])
+
+
+def test_limits_leave_negative_up_alone():
+    t = np.linspace(-0.1, 0.5, 61)
+    data = {f"{a}/{b}": np.sin(9 * t + i)[None] for i, (a, b) in enumerate((a, b) for a in "XY" for b in "AB")}
+    look = {"times": t, "unit": "uV", "polarity": "negative_up"}
+    one = {k[2:]: v for k, v in data.items() if k[0] == "X"}
+    drawn = [
+        bp.erp.waveform(one, ylim=(-3, 2), **look),
+        bp.erp.waveform(data, split=0, **look),
+        bp.compose([bp.erp.waveform.panel(one, **look), bp.erp.waveform.panel(one, **look)]),
+    ]
+    assert all(ax.yaxis_inverted() for d in drawn for ax in d.fig.axes)

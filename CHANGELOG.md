@@ -25,6 +25,7 @@
 - **Fixed:** `bp.microstate.share` names its states; it had no key. Panels of `bp.eye.scanpath` for several
   conditions no longer stand upside down, and numbers of close fixations move apart. `bp.stats.null` breaks its axis name and its p value in narrow panels. `bp.stats.connectivity` names fewer nodes
   when they would touch. `save()` no longer refuses slanted names that only their upright boxes make overlap.
+- **Fixed:** `polarity="negative_up"` holds with `ylim=`, `split=` and in `bp.compose`; the limits used to turn the axis back.
 - **Fixed:** a figure called by its own name (`bp.decoding.decoding`) works as a panel of `compose_mosaic` again.
 - **Fixed:** `ecdf`, `histogram` and `qq` colour crossed conditions like every other figure, and the axis of `ecdf` ends at 1.
   Categories with crossed names have a line per factor.

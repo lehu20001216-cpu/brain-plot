@@ -184,6 +184,8 @@ def apply_post_plot_options(
         target_ax.set_xlim(lo, hi)
     if "ylim" in opts:
         lo, hi = opts["ylim"]
+        if target_ax.yaxis_inverted() and lo < hi:  # limits do not turn an axis that points down
+            lo, hi = hi, lo
         target_ax.set_ylim(lo, hi)
     settle_keys(grow=0.0 if "ylim" in opts else 0.3)
     if "title" in opts:
