@@ -904,6 +904,12 @@ def _validate_builtin_plugin_payload(plugin: str, payload: dict[str, Any]) -> No
 _MAX_WAVEFORM_LEGEND_CHANNELS = 8
 
 
+def _default_erp_kind(bundle: AnalysisBundle, kwargs: dict[str, Any]) -> str:
+    """Channels nobody asked for by name, too many for a legend, are one butterfly rather than a colour each."""
+    many = np.asarray(bundle.data).shape[-2:-1] > (_MAX_WAVEFORM_LEGEND_CHANNELS,)
+    return "butterfly" if many and not {"picks", "by", "labels", "colors"} & kwargs.keys() else "waveform"
+
+
 def _dispatch_erp_bundle(
     bp: Any,
     bundle: AnalysisBundle,
@@ -1000,7 +1006,7 @@ def plot_loaded(
                 "Cannot plot waveforms without a time axis (times_ms is missing). "
                 "Pass sfreq= when loading (e.g. load_analysis(path, sfreq=250.0)) or pair a header file such as .eph."
             )
-        chosen = kind or "waveform"
+        chosen = kind or _default_erp_kind(bundle, kwargs)
         if chosen in ("gfp", "butterfly"):
             disp = bp.erp.plot(
                 payload["data"],
@@ -1026,7 +1032,7 @@ def plot_loaded(
 
     if art == "epochs":
         payload = bundle.to_erp_payload()
-        chosen = kind or "waveform"
+        chosen = kind or _default_erp_kind(bundle, kwargs)
         if chosen in ("image", "erpimage", "erpimage_waveform"):
             # ERP image expects (n_trials, n_times); average across channels if 3-D
             ch_idx = kwargs.pop("channel_index", 0)

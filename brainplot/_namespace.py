@@ -219,6 +219,19 @@ def validate_kind(
     raise ValueError(f"Unsupported kind={kind!r} for brainplot.{domain}.plot(); expected one of {opts}.")
 
 
+def loaded_as_evoked(args: tuple[Any, ...]) -> tuple[Any, ...]:
+    """Averages for what ``bp.load`` returned, alone or by condition; everything else as it is."""
+
+    def one(value: Any) -> Any:
+        loaded = type(value).__name__ == "AnalysisBundle" and value.artifact_type in ("waveforms", "epochs")
+        return value.to_mne_evoked() if loaded else value
+
+    if not args:
+        return args
+    data = {k: one(v) for k, v in args[0].items()} if type(args[0]) is dict else one(args[0])
+    return (data, *args[1:])
+
+
 def figure_getattr(module_name: str) -> Callable[[str], Any]:
     """Module ``__getattr__`` that offers every figure of the domain as a function, old names included."""
     from ._panels import panel_maker
@@ -240,12 +253,12 @@ def figure_getattr(module_name: str) -> Callable[[str], Any]:
         elif own := vars(module).get(f"_draw_{name}"):  # takes more than the data by place
 
             def draw(*args: Any, **kwargs: Any) -> Any:
-                return designed(own, domain, name)(*args, **kwargs)
+                return designed(own, domain, name)(*loaded_as_evoked(args), **kwargs)
 
         elif name in getattr(module, f"_{domain.upper()}_KINDS") or name in OLD_KINDS[domain]:
 
             def draw(*args: Any, **kwargs: Any) -> Any:
-                return module.plot(*args, kind=name, **kwargs)
+                return module.plot(*loaded_as_evoked(args), kind=name, **kwargs)
 
         else:
             raise AttributeError(f"module {module_name!r} has no attribute {name!r}")

@@ -261,6 +261,7 @@ _KINDS: dict[str, type[Panel]] = {
 def panel_maker(figure: str, draw: Callable[..., Any]) -> Callable[..., Panel]:
     """What ``bp.<domain>.<figure>.panel`` is; ``figure`` is ``"<domain>.<figure>"``."""
     from ._compose import wrong_arguments
+    from ._namespace import loaded_as_evoked
 
     name, kind = figure.split(".")[1], _KINDS.get(figure, Panel)
     if "_" in name:
@@ -274,6 +275,7 @@ def panel_maker(figure: str, draw: Callable[..., Any]) -> Callable[..., Panel]:
     def panel(*args: Any, title: str | None = None, size: tuple[float, float] | None = None, **options: Any) -> Panel:
         if wrong := wrong_arguments(draw, args):
             raise TypeError(f"{name}.panel{wrong}")
+        args = loaded_as_evoked(args)
         own = {}
         if args and holds_evokeds(args[0]):
             data, options, own["about"] = for_figure(args[0], name, options)

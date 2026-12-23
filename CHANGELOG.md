@@ -3,6 +3,10 @@
 ## Unreleased
 
 - **New:** colour theme `lagoon`: blue and green lines, blue-green-yellow scalp maps. There are eleven themes now.
+- **New:** what `bp.load` returns goes straight into every figure and into `bp.compose`, alone or as one file per condition,
+  whatever the format of each file.
+- **Changed:** `bp.plot(bp.load(file))` draws more than eight unnamed channels as a butterfly, not a colour and dash each.
+- **Fixed:** butterfly and GFP figures of recordings longer than 2.4 s have time labels that keep apart.
 - **New:** `bp.erp.waveform.panel(data, picks="Pz", inset=(0.3, 0.6))` puts the scalp maps of every condition inside the
   frame of the waveform, where the curves leave it empty; a list of windows gives one group each. The curves keep the
   frame: what does not fit beside them is refused.

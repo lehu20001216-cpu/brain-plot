@@ -282,7 +282,7 @@ def time_axis(ax, times, time_unit, *, mode=None, style=None):
     if lo != hi:
         if mode != "cluster":
             ax.set_xlim(lo, hi)
-        if mode == "microstate":
+        if mode == "microstate" and hi - lo <= 2.4:  # longer recordings need a wider step than 200 ms
             step = 200 if (hi - lo) * 1000 >= 600 - 1e-8 else 100
             xt = np.arange(np.ceil((lo * 1000 - 1e-9) / step) * step, hi * 1000 + 1e-9, step) / 1000
             if len(xt) < 2:
