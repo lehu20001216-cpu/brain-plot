@@ -15,11 +15,11 @@
   bars 2 mm wide with their real limits on the ends. Power-spectrum bands are thin named rules instead of grey blocks.
 - Rows of scalp maps on one scale cover every value on show (98 % of the scalp before, which cut the strongest patches).
 - **Changed:** `bp.erp.waveform_topomap`, `bp.tfr.waveform_tfr`, `bp.stats.raster_topomap` and
-  `bp.source.envelope_waveform` are laid out by `bp.compose`: larger heads (up to 26 mm) and one short bar per row, and a
-  spectrogram is exactly as wide as the waveform above it. Up to four maps of one window stand beside the waveform,
-  more below it.
-- **Changed:** `bp.erp.waveform_topomap(..., windows=[...])` draws the maps of every window in time order, one panel per
-  window. It used to draw the first window only. `map_placement="inset"` takes one window.
+  `bp.source.envelope_waveform` are laid out by `bp.compose`, and a spectrogram is exactly as wide as the waveform above it.
+- `bp.compose`: beside a lone waveform scalp maps stand in a block as high as it. `topomap.panel(..., window=[...])` with
+  several windows is a table, a row per condition and a column per window.
+- **Changed:** `bp.erp.waveform_topomap(..., windows=[...])` draws the maps of every window: a column per window in time
+  order, a row per condition, one scale. It used to draw the first window only. `map_placement="inset"` takes one window.
 - A window of `bp.topo.topomap(window=)` can have a name, `(0.11, 0.15, "N170")`; it stands above the maps and in the waveform.
 - Names of windows that lie close together (P1, N170) move apart instead of overlapping, in every waveform.
 - `image_steps=10` draws a scalp map and its colour bar in flat colours with dotted contours, the look before ADR 0002;

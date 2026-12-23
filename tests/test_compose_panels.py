@@ -278,6 +278,36 @@ def test_keys_of_different_conditions_go_into_their_panels_and_follow_the_settin
         assert {t.get_size() for t in _slots(bp.compose(*rows))["0.0"][0].get_legend().get_texts()} == {9.5}
 
 
+def test_maps_beside_a_lone_waveform_are_a_block_of_its_height(two, info):
+    """In a figure of one row the waveform keeps its shape; in several rows each component stays on its line."""
+    row = [bp.erp.waveform.panel(two, picks=info.ch_names[0]), bp.topo.topomap.panel(two, window=(0.1, 0.2))]
+    d = bp.compose(row)
+    d.fig.canvas.draw()
+    s, r = _slots(d), d.fig.canvas.get_renderer()
+    wave, mm = s["0.0"][0].get_window_extent(), d.fig.dpi / 25.4
+    heads = [measure_head_outline_bbox_px(m, r) for m in s["0.1"]]
+    assert heads[0][1] > heads[1][3] and abs(heads[0][0] - heads[1][0]) < 1  # one above the other
+    assert abs(heads[0][3] - heads[1][1] - wave.height) < 2 * mm and wave.width > 1.7 * wave.height
+    assert abs(_bars(d)[0].get_window_extent().height - (heads[0][3] - heads[1][1])) < 2 * mm
+    maps = _slots(bp.compose(row, row))["0.1"]
+    assert maps[0].get_position().y0 == pytest.approx(maps[1].get_position().y0)
+
+
+def test_a_panel_of_several_windows_is_a_table(two, info):
+    spans = [(0.1, 0.15, "N1"), (0.2, 0.25, "P2"), (0.3, 0.35)]
+    d = bp.compose(
+        [bp.erp.waveform.panel(two, picks=info.ch_names[0]), bp.topo.topomap.panel(two, window=spans, difference=True)]
+    )
+    s = _slots(d)
+    assert len(s["0.0"][0].patches) == 3 and len(s["0.1"]) == 9
+    a, b, diff = (np.asarray(s["0.1"][i].images[0].get_array()) for i in (1, 4, 7))
+    np.testing.assert_allclose(a - b, diff, atol=1e-6)
+    names = [t.get_text() for m in s["0.1"] for t in m.texts if t.get_text()]
+    assert {"N1\n100–150 ms", "P2\n200–250 ms", "300–350 ms", "A", "B", "A − B"} <= set(names)
+    with pytest.raises(ValueError, match="one window"):
+        bp.compose([bp.topo.topomap.panel(two, window=spans, mask=[info.ch_names[0]])])
+
+
 def test_compose_names_a_wrong_panel(two):
     with pytest.raises(TypeError, match="one list of panels per row"):
         bp.compose([bp.erp.waveform])

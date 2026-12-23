@@ -19,6 +19,8 @@ _HEIGHT = 34.0
 _WIDTH = {"waveform": 62.0, "tfr": 46.0, "points": 40.0, "generalization": _HEIGHT, "confusion": _HEIGHT}
 _SQUARE = {"generalization", "confusion", "transitions", "connectivity"}
 _HEAD, _SMALLEST_HEAD = 26.0, 14.0
+_ROW_GAP = 5.0
+_BLOCK_HEAD = (_HEIGHT - _ROW_GAP) / 2  # two rows of maps are as high as the waveform beside them
 
 
 @dataclass(frozen=True)
@@ -47,28 +49,43 @@ def panel_maker(figure: str, draw: Any):
     return panel
 
 
+def _spans(p: Panel) -> list[tuple[Any, ...]]:
+    """The time windows of a topomap panel; ``window=`` is one of them or a list."""
+    window = p.extra.get("window")
+    if window is None:
+        return []
+    return [tuple(window)] if np.isscalar(window[0]) else [tuple(w) for w in window]
+
+
 def _maps(p: Panel) -> tuple[list[np.ndarray], Any, list[str]]:
-    """The maps of a topomap panel, one per condition and one for the difference, with their names."""
+    """The maps of a topomap panel, a row per condition with one map per window, and the names of these rows."""
     data = p.args[0]
     data = dict(data) if isinstance(data, Mapping) else {"": data}
-    window, info = p.extra.get("window"), p.options.get("info")
+    spans, info = _spans(p), p.options.get("info")
+    if len(spans) > 1 and p.options.get("mask") is not None:
+        raise ValueError("mask= marks electrodes of one window; give the panel one window=(start, end).")
     if all(hasattr(v, "times") for v in data.values()):
-        if window is None:
+        if not spans:
             raise ValueError("a topomap panel of Evoked data needs window=(start, end) in seconds.")
         info = next(iter(data.values())).info
         for name, ev in data.items():
-            inside = (ev.times >= window[0] - 1e-9) & (ev.times <= window[1] + 1e-9)
-            if not inside.any():
-                raise ValueError(f"window={window} holds no sample.")
-            data[name] = ev.data[:, inside].mean(1) * 1e6
+            inside = [(ev.times >= w[0] - 1e-9) & (ev.times <= w[1] + 1e-9) for w in spans]
+            for w, samples in zip(spans, inside):
+                if not samples.any():
+                    raise ValueError(f"window={w} holds no sample.")
+            data[name] = [ev.data[:, samples].mean(1) * 1e6 for samples in inside]
     elif info is None:
         raise ValueError("a topomap panel of arrays needs info=, the mne.Info of the channels.")
-    maps, names = [np.asarray(v, dtype=float) for v in data.values()], list(data)
+    elif len(spans) > 1:
+        raise ValueError("arrays hold one map per condition; several windows need Evoked data.")
+    else:
+        data = {name: [np.asarray(v, dtype=float)] for name, v in data.items()}
+    rows, names = list(data.values()), list(data)
     if p.extra.get("difference"):
-        if len(maps) != 2:
-            raise ValueError(f"difference=True needs two conditions; got {len(maps)}.")
-        maps, names = [*maps, maps[0] - maps[1]], [*names, f"{names[0]} − {names[1]}"]
-    return maps, info, shown(names)
+        if len(rows) != 2:
+            raise ValueError(f"difference=True needs two conditions; got {len(rows)}.")
+        rows, names = [*rows, [a - b for a, b in zip(*rows)]], [*names, f"{names[0]} − {names[1]}"]
+    return [m for row in rows for m in row], info, shown(names)
 
 
 def full_rows(n: int) -> int:
@@ -85,10 +102,13 @@ def map_rows(names: Sequence[str]) -> int:
 
 
 def _title(p: Panel) -> str | None:
-    if p.title is not None or "window" not in p.extra:
-        return p.title
-    start, stop, *name = p.extra["window"]
-    return "  ".join([*name, f"{1000 * start:g}–{1000 * stop:g} ms"])
+    spans = _spans(p)
+    return "  ".join(_span_name(spans[0])) if p.title is None and len(spans) == 1 else p.title
+
+
+def _span_name(span: Sequence[Any]) -> list[str]:
+    start, stop, *name = span
+    return [*name, f"{1000 * start:g}–{1000 * stop:g} ms"]
 
 
 def _without_name(draw: Any, axis: str):
@@ -112,9 +132,13 @@ def compose(*rows: Sequence[Panel], style: Any = None, max_width_mm: float = 180
     """Put single figures together, one list per row: ``bp.compose([bp.erp.waveform.panel(...), ...], [...])``.
 
     Every row reaches from the left edge to the right one, and letters follow reading order. What panels have in common
-    is found and drawn once: scalp maps share one colour scale and one head size, and each row of them has one short bar;
+    is found and drawn once: scalp maps share one colour scale and one head size, and each row of them has one bar;
     waveforms of the same conditions share the voltage axis; conditions shown by several panels have one key below, those
     of one panel are named inside it. A waveform beside or above scalp maps shades their time windows.
+
+    In a figure of one row, scalp maps stand in a block as high as the waveform beside them; in one of several rows, up to
+    three stand side by side. ``topomap.panel(data, window=[...])`` with several windows is a table: a row per condition,
+    a column per window.
     """
     from ._compose import (
         ColorGuide,
@@ -122,6 +146,7 @@ def compose(*rows: Sequence[Panel], style: Any = None, max_width_mm: float = 180
         _measure_spec,
         compose_mosaic,
         extract_legend_guide,
+        name_width_mm,
         panel_spec,
         shared_rounded_vlim,
         topo_maps_panel_spec,
@@ -150,27 +175,42 @@ def compose(*rows: Sequence[Panel], style: Any = None, max_width_mm: float = 180
     for r, keys in enumerate(grid):
         rows_of_maps = takewhile(lambda row: all(k in maps for k in row), grid[r + 1 :])
         near = [*keys, *(k for row in rows_of_maps for k in row)]
-        windows = list(dict.fromkeys(panels[k].extra["window"] for k in near if "window" in panels[k].extra))
+        windows = list(dict.fromkeys(w for k in near for w in _spans(panels[k])))
         for k in keys:
             if panels[k].figure == "waveform":
                 found[k] = {"windows": windows} if windows else {}
 
+    flanked = {k for keys in grid if not set(keys) <= set(maps) for k in keys if k in maps}  # not in rows of maps alone
+
     def rows_of(k: str) -> int:
-        """One row up to six maps, then as many full ones as the conditions call for."""
+        """One row for a few maps, else as many full ones as the conditions call for."""
         names = maps[k][2]
-        return panels[k].options.get("nrow", 1 if len(names) <= 6 else map_rows(names))
+        if len(_spans(panels[k])) > 1:
+            return len(names)
+        if "nrow" in panels[k].options:
+            return panels[k].options["nrow"]
+        if k in flanked and len(grid) == 1 and len(names) == 2:
+            return 2
+        return 1 if len(names) <= (3 if k in flanked else 5) else map_rows(names)
 
     def spec_of(k: str, head: float = _HEAD):
         p = panels[k]
         if k in maps:
             ms, info, names = maps[k]
-            look = {
+            active = resolve_style(style)
+            look: dict[str, Any] = {
                 "nrow": rows_of(k),
-                "col_gap_mm": 5.0,
-                "flush": True,
+                "row_gap_mm": _ROW_GAP,
+                "flush": k not in flanked or rows_of(k) == 1,  # a block keeps clear of the waveform
                 "middle": True,
-                "name_size": resolve_style(style).tick_size,
+                "name_size": active.tick_size,
             }
+            widest = name_width_mm(names, active.tick_size)
+            if len(spans := _spans(p)) > 1:
+                above = [_span_name(w) for w in spans]
+                look["columns"] = ["\n".join(lines) for lines in above]
+                widest = name_width_mm([line for lines in above for line in lines], active.title_size)
+            look["col_gap_mm"] = max(5.0, widest + 1.0 - head)  # names must not touch
             look |= {"diameter_mm": head, **found[k], **p.options}
             look["masks"] = [None] * (len(ms) - 1) + [look.pop("mask", None)]
             look.pop("info", None)
@@ -206,7 +246,8 @@ def compose(*rows: Sequence[Panel], style: Any = None, max_width_mm: float = 180
             found[k]["vlim"] = (min(n.vmin for n in norms), max(n.vmax for n in norms))
 
     # Heads as large as the fullest row allows with its other panels at three quarters of their width
-    bars_mm = [_measure_color_guide_mm(g, bar_height_mm=0.6 * _HEAD, style=style) for g in colours.values()]
+    largest = _BLOCK_HEAD if any(rows_of(k) > 1 for k in maps) else _HEAD
+    bars_mm = [_measure_color_guide_mm(g, bar_height_mm=0.6 * largest, style=style) for g in colours.values()]
     bar = max((LAYOUT_TOKENS.cbar_gap_mm + w + right for w, right, *_ in bars_mm), default=0.0)
     first, last = (
         max(getattr(measured[keys[i]], side) for keys in grid) for i, side in ((0, "left_mm"), (-1, "right_mm"))
@@ -214,15 +255,15 @@ def compose(*rows: Sequence[Panel], style: Any = None, max_width_mm: float = 180
     columns = {k: -(-len(maps[k][0]) // rows_of(k)) for k in maps}
     heads = [sum(columns.get(k, 0) for k in keys) for keys in grid]
 
-    room = [0.0]
+    room = [largest]
     for keys, n in zip(grid, heads):
         row = [measured[k] for k in keys]
         beside = sum(a.right_mm + LAYOUT_TOKENS.combo_gap_mm + b.left_mm for a, b in zip(row, row[1:]))
         boxes = sum(measured[k].data_w_mm * (0.75 if k in flexible else 1.0) for k in keys)
         if n:
             full = 2 * LAYOUT_TOKENS.outer_margin_mm + first + boxes + beside + last + bar
-            room.append((max_width_mm - full) / n)
-    head = min(_HEAD, max(_SMALLEST_HEAD, _HEAD + min(room)))
+            room.append(_HEAD + (max_width_mm - full) / n)
+    head = max(_SMALLEST_HEAD, min(room))
 
     specs = {k: spec_of(k, head) for k in panels}
 
@@ -253,12 +294,19 @@ def compose(*rows: Sequence[Panel], style: Any = None, max_width_mm: float = 180
     layout = [[c for k in keys for c in ([k, f"cbar:{k}"] if k in bars else [k])] for keys in grid]
     layout += [[f"legend:{i}"] for i in range(len(groups))]
     cells = max(map(len, layout))
+
+    def bar_height(k: str) -> float:
+        """Short beside one row of maps, as high as the heads beside a block; never higher than two rows of them."""
+        if k not in maps:
+            return 0.7 * _HEIGHT
+        return 0.6 * head if rows_of(k) == 1 else 2 * head + _ROW_GAP
+
     out = compose_mosaic(
         [r * cells if r[0].startswith("legend") else r + ["."] * (cells - len(r)) for r in layout],
         specs,
         style=resolve_style(style),
         max_width_mm=max_width_mm,
-        cbar_height_by_group={f"cbar:{k}": 0.6 * head * rows_of(k) if k in maps else 0.7 * _HEIGHT for k in bars},
+        cbar_height_by_group={f"cbar:{k}": bar_height(k) for k in bars},
         justify=flexible,
         legend_inside=True,
         beside_bar={k: outer for k in ends if outer and k not in bars},

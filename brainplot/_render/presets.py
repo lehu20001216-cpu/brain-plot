@@ -12,7 +12,6 @@ Follows ``docs/review/compose-layout-spec.md`` v2 (R1–R4):
 
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping, Sequence
 from functools import partial
 from typing import Any
@@ -174,23 +173,16 @@ def plot_erp_combo(
             for s, (_, label) in zip(sets, panels_meta)
         ]
         spans = [(lo / 1000.0, hi / 1000.0, *([name] if name else [])) for lo, hi, name in wins]
-        maps = [[_topo.topomap.panel(s, window=w, cmap=use_cmap) for w in spans] for s in sets]
-        fit = max(1, 6 // len(lines))  # windows whose maps stand in one row
-        if map_placement is None:
-            map_placement = "side" if len(wins) == 1 and len(lines) <= 4 else "below"
+        maps = [_topo.topomap.panel(s, window=spans if len(spans) > 1 else spans[0], cmap=use_cmap) for s in sets]
+        if map_placement is None:  # a block as high as the waveform goes beside it, a larger one below
+            beside = len(lines) <= 4 if len(wins) == 1 else len(lines) == 2 and len(wins) <= 4
+            map_placement = "side" if beside else "below"
         if map_placement == "side":
-            rows = [[wave, *m] for wave, m in zip(waves, maps)]
-        elif len(wins) == 1 and len(sets) <= fit:
-            rows = [waves, [m for (m,) in maps]]
+            rows = [list(row) for row in zip(waves, maps)]
+        elif len(sets) * len(lines) * len(wins) <= 6:
+            rows = [waves, maps]
         else:
-            beside = 1 if len(wins) % math.ceil(len(wins) / fit) else 0  # one beside the waveform if a row were short
-            left = range(beside, len(wins))
-            parts = np.array_split(left, math.ceil(len(left) / fit))
-            rows = [
-                row
-                for wave, m in zip(waves, maps)
-                for row in ([wave, *m[:beside]], *([m[i] for i in part] for part in parts))
-            ]
+            rows = [[panel] for row in zip(waves, maps) for panel in row]
         return compose(*rows, style=style)
 
     from matplotlib.colors import Normalize

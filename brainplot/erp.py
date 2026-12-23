@@ -611,13 +611,14 @@ def _waveform_topomap(
     window : tuple of float | None, optional
         Component window ``(tmin, tmax)`` in seconds (or ms if > 10).
     windows : sequence of tuple | None, optional
-        ``[(tmin, tmax, name)]``. Several windows make one panel of maps each, in the order given, on one scale.
+        ``[(tmin, tmax, name)]``. Several windows make a table of maps on one scale: a column per window in the
+        order given, a row per condition.
     component : str | None, optional
         Component label (e.g. ``'N400'``) placed above the window band / panel.
     map_placement : {'side', 'below', 'inset'} | None, optional
         ``'side'`` places the maps beside each waveform, ``'below'`` in rows under it with the same left and right
-        edge. By default up to four maps of one window go beside, more or several windows below. ``'inset'`` places
-        group topomaps inside each condition waveform panel avoiding curves.
+        edge. By default up to four maps of one window go beside, and up to four windows of two conditions; more
+        go below. ``'inset'`` places group topomaps inside each condition waveform panel avoiding curves.
     overlay : {'conditions', 'groups'} | None, optional
         Which factor is overlaid as curves within each panel.
     cond_labels, group_labels : Mapping | None, optional

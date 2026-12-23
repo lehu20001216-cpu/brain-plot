@@ -177,7 +177,8 @@ def name_width_mm(names: Sequence[str], size: float = 5.5) -> float:
 
     from ._render._axes import house_font
 
-    return max(TextPath((0, 0), n or " ", prop=house_font(size), size=size).get_extents().width for n in names) * 0.3528
+    widths = [TextPath((0, 0), n, prop=house_font(size), size=size).get_extents().width for n in names if n.strip()]
+    return max(widths, default=0.0) * 0.3528
 
 
 def measure_head_outline_bbox_px(ax: Any, renderer: Any) -> tuple[float, float, float, float] | None:
@@ -454,6 +455,7 @@ def topo_maps_panel_spec(
     nrow: int = 1,
     diameter_mm: float | None = None,
     name_size: float = 5.5,
+    columns: Sequence[str] = (),
     style: Any = None,
     **grid: Any,
 ) -> PanelSpec:
@@ -461,25 +463,39 @@ def topo_maps_panel_spec(
 
     Without ``vlim`` the maps set the scale themselves. To share it with other panels, take ``vlim, cmap`` from
     :func:`shared_topo_scale`. ``quantity`` tells scales with the same unit apart (``cbar:<quantity>`` in the layout).
+    ``columns`` makes a table: these names stand above its columns, and ``labels`` name the rows.
     ``grid`` goes to :func:`topo_grid_panel_spec` (``group_header``, ``label_panel``, gaps).
     """
     from ._render.topomap import _factor, _picked_info
     from .topo import plot
 
     n = len(maps)
+    bold = {"name_size": resolve_style(style).title_size, "name_weight": "bold"}
+    if columns:
+        looks = [
+            {"label": column, "name_loc": "above"} if row == 0 else {}
+            for row in range(n // len(columns))
+            for column in columns
+        ]
+        for look, name in zip(looks[:: len(columns)], labels or ()):
+            look |= {"row_label": name} if name else {}
+        looks = [look | bold if look else look for look in looks]
+        labels, nrow = None, n // len(columns)
     labels = [None] * n if labels is None else labels
     masks = [None] * n if masks is None else masks
     if not n or len(labels) != n or len(masks) != n:
         raise ValueError(f"Need one label and one mask for each map; got {n}, {len(labels)} and {len(masks)}.")
+    if not columns:
+        looks = [{} if name in (None, "") else {"label": name, "name_size": name_size} for name in labels]
     if vlim is None:
         shown = _factor(unit, _picked_info(info, None, None)[2], False)  # EEG arrays in V are drawn in µV
         vlim, cmap = scale_for([shown * np.asarray(v, dtype=float) for v in maps], info, cmap, style)
     common = dict(info=info, unit=unit, quantity=quantity, vlim=vlim, cmap=cmap, diameter_mm=diameter_mm, style=style)
-    draw = [
-        partial(plot, v, label=name, mask=m, **({} if name in (None, "") else {"name_size": name_size}), **common)
-        for v, name, m in zip(maps, labels, masks)
-    ]
-    return topo_grid_panel_spec(draw, nrow=nrow, ncol=-(-n // nrow), diameter_mm=diameter_mm, **grid)
+    draw = [partial(plot, v, mask=m, **look, **common) for v, look, m in zip(maps, looks, masks)]
+    spec = topo_grid_panel_spec(draw, nrow=nrow, ncol=-(-n // nrow), diameter_mm=diameter_mm, **grid)
+    if columns and grid.get("flush"):  # the name of the first column starts left of the panel edge, where the letter is
+        spec.meta["letter_up"] = 1.25 * max(c.count("\n") + 1 for c in columns) * bold["name_size"]
+    return spec
 
 
 def templates_panel_spec(

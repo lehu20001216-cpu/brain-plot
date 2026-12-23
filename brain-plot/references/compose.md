@@ -16,9 +16,9 @@ fig = bp.compose(
 fig.save("figure.png")
 ```
 
-What it decides, so do not write it: sizes (at most 180 mm), rows flush left and right, one voltage axis for waveforms of the same conditions, one scale and head size for all scalp maps, one short bar per row of maps outside the right edge, one row up to six maps, the key (inside a lone waveform, below when panels share it), axis names once, and the shaded windows, with their names, of the maps beside or below a waveform. An argument given to a panel wins.
+What it decides, so do not write it: sizes (at most 180 mm), rows flush left and right, one voltage axis for waveforms of the same conditions, one scale and head size for all scalp maps, one bar per row of maps outside the right edge, the arrangement of the maps (a block as high as a lone waveform; side by side when every row of the figure is a component), the key (inside a lone waveform, below when panels share it), axis names once, and the shaded windows, with their names, of the maps beside or below a waveform. An argument given to a panel wins.
 
-`topomap.panel` takes `{name: Evoked}` with `window=(start, end)` or `(start, end, "N170")` in seconds, or `{name: array}` with `info=`. `difference=True` adds first minus second; `mask=` marks electrodes on the last map.
+`topomap.panel` takes `{name: Evoked}` with `window=(start, end)` or `(start, end, "N170")` in seconds, a list of windows for a table (a row per condition, a column per window), or `{name: array}` with `info=`. `difference=True` adds first minus second; `mask=` marks electrodes on the last map.
 
 ## `compose_mosaic`
 
