@@ -1,7 +1,6 @@
 """Data for the figure pages: ERP CORE N170 (39 people see faces, cars and scrambled versions of both).
 
-Averages are real; anything a figure needs that the averages lack (single trials, reaction times, noisy averages) is
-simulated from them. Kappenman et al. (2021), CC BY 4.0, https://osf.io/thsqg/
+Everything here is recorded data. Kappenman et al. (2021), CC BY 4.0, https://osf.io/thsqg/
 """
 
 from pathlib import Path
@@ -12,7 +11,8 @@ import numpy as np
 import brainplot as bp
 
 mne.set_log_level("ERROR")
-_FILE = np.load(Path(__file__).resolve().parents[2] / "examples" / "data" / "erpcore.npz")
+_DATA = Path(__file__).resolve().parents[2] / "examples" / "data"
+_FILE = np.load(_DATA / "erpcore.npz")
 
 times = _FILE["N170_t"]
 info = mne.create_info([str(c) for c in _FILE["names"]], 1 / np.diff(times).mean(), "eeg")
@@ -39,28 +39,12 @@ crossed = {
     "Face/Scrambled": average["Scrambled face"],
     "Car/Scrambled": average["Scrambled car"],
 }
-# Six levels between a face and a scrambled car
-delays = {
-    f"{ms} ms": _evoked((1 - k / 5) * faces.data + k / 5 * average["Scrambled car"].data)
-    for k, ms in enumerate([0, 50, 100, 200, 400, 800])
-}
-
-
-def noisy(evoked, sd, seed=0):
-    """The recording with slow noise of ``sd`` µV added, as in an average of few trials."""
-    x = np.random.default_rng(seed).normal(size=evoked.data.shape).cumsum(axis=1)
-    x -= np.linspace(0, 1, x.shape[1]) * x[:, -1:]
-    return _evoked(evoked.data + sd * 1e-6 * x / x.std())
-
-
-# Simulated single trials, slower responses with a later wave
-_rng = np.random.default_rng(1)
-reaction_times = np.sort(_rng.gamma(9, 0.03, 80) + 0.22)
-trials = mne.EpochsArray(
-    np.array([noisy(faces, 4, seed=i).data * (1.3 - rt) for i, rt in enumerate(reaction_times)]),
-    info,
-    tmin=times[0],
-)
+_ONE = np.load(_DATA / "erpcore_trials.npz")
+# Faces in six steps of response time, named by the mean of the step
+speeds = {f"{1000 * rt:.0f} ms": _evoked(x * 1e-8) for rt, x in zip(_ONE["step_response"], _ONE["steps"])}
+# The face trials of one person, low-pass as the averages, and the response time of each in seconds
+trials = mne.EpochsArray(_ONE["trials"] * 1e-8, info, tmin=times[0]).filter(None, 20)
+response_times = _ONE["response"]
 
 
 def cluster(evoked, k, tmin=0.0, tmax=0.6):

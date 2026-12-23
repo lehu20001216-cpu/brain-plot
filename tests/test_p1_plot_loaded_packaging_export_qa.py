@@ -407,6 +407,6 @@ def test_pre_commit_routes_four_previously_missing_regression_suites() -> None:
 
     assert "tests/test_hard_gate_qa.py" in mod.route_tests(["brainplot/_qa.py"])
     assert "tests/test_erp_topo_grid.py" in mod.route_tests(["brainplot/_render/_scalp.py"])
-    assert "tests/test_legacy_pixel_parity.py" in mod.route_tests(["brainplot/_render/_scalp.py"])
+    assert "tests/test_figure_baselines.py" in mod.route_tests(["brainplot/_render/_scalp.py"])
     assert "tests/test_short_segment_merge.py" in mod.route_tests(["brainplot/compute.py"])
     assert "tests/test_p1_plot_loaded_packaging_export_qa.py" in mod.route_tests(["pyproject.toml"])

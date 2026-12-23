@@ -18,6 +18,13 @@ from sphinx.errors import ExtensionError
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PAGES = REPO_ROOT / "docs" / "figures"
 DONE = [d for d in FIGURES if (PAGES / d).is_dir()]  # every figure of these domains must have a page
+DATA = """
+Data: ERP CORE. Kappenman, E. S., Farrens, J. L., Zhang, W., Stewart, A. X., & Luck, S. J. (2021). ERP CORE: An open
+resource for human event-related potential research. *NeuroImage*, 225, 117465.
+`doi:10.1016/j.neuroimage.2020.117465 <https://doi.org/10.1016/j.neuroimage.2020.117465>`__.
+Recordings: `osf.io/thsqg <https://osf.io/thsqg/>`__, `CC BY 4.0 <https://creativecommons.org/licenses/by/4.0/>`__,
+averaged for these pages.
+"""  # at the end of the examples of every page
 PX_PER_MM = 4.2  # a two-column figure (180 mm) fills the text column
 
 
@@ -116,6 +123,7 @@ def _source(domain: str, name: str) -> list[str]:
 def complete(app: Any, docname: str, source: list[str]) -> None:
     """Add arguments, source and related figures to a figure page, and to the overview what has no page yet."""
     if docname == "figures/index":
+        source[0] += DATA
         left = {d: names for d, names in FIGURES.items() if d not in DONE}
         rows = [f"* **{d}**: " + ", ".join(f"``{n}``" for n in names) for d, names in left.items()]
         if rows:
@@ -133,7 +141,21 @@ def complete(app: Any, docname: str, source: list[str]) -> None:
         if n != name and (words < set(n.split("_")) or (len(words) > 1 and {n} < words))
     ]
     doc = inspect.getdoc(getattr(getattr(brainplot, domain), name)) or ""
-    out = ["", "Arguments", "---------", "", *_sections(doc), "", "Source", "------", "", *_source(domain, name)]
+    out = [
+        "",
+        ".. rst-class:: size",
+        *DATA.splitlines(),
+        "",
+        "Arguments",
+        "---------",
+        "",
+        *_sections(doc),
+        "",
+        "Source",
+        "------",
+        "",
+        *_source(domain, name),
+    ]
     if related:
         title = "Its panels" if len(words) > 1 else "Combined figures with it"
         out += [title, "-" * len(title), "", *(f"* :doc:`{target}`" for target in related), ""]

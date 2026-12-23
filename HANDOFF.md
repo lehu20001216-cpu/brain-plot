@@ -52,4 +52,4 @@ Only 4 inspection and diagnostic commands exist:
 - **Paper figures**: condition names only in titles/legends (never sample size `N`); no electrode marks on standard maps; fixed physical canvas dimensions; PNG + editable SVG export (`validate_qa=True` hard-gate QA).
 - **Microstate**: no `"GFP"` text label on butterfly panels (thick black line = GFP); low-GFP hatching opt-in (`hatch=True`).
 - **Subject data**: read-only; never overwrite existing outputs; leave no scratch artifacts in repo root.
-- **Cross-font testing**: Linux CI uses `Liberation Sans` / `DejaVu Sans` (no Arial); layout and pixel-parity assertions must hold cleanly without Arial (`tests/test_legacy_pixel_parity.py` enforces chromatic, achromatic ink, dark-ink overlay, and legend label-to-color parity on Linux, and strict 0% parity when Arial is installed).
+- **Cross-font testing**: Linux CI uses `Liberation Sans` / `DejaVu Sans` (no Arial); layout and pixel-parity assertions must hold cleanly without Arial (`tests/test_figure_baselines.py` compares pixels only with the versions and the font its pictures were made with).

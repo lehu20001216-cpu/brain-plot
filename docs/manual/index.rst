@@ -12,7 +12,8 @@ three publication style presets (``brain-paper``, ``seaborn-paper``,
 ``fieldtrip``), free-aspect PPT presentation mode (``bp.ppt``) with Slide 14 /
 Slide 15 microstate plugins (``bp.plugins``), and a unified ``brainplot`` CLI.
 
-All figures in this guide are generated from real open-source 64-channel human
+The figure pages show **ERP CORE** (Kappenman et al., 2021, *NeuroImage*, 225,
+117465; https://osf.io/thsqg/; CC BY 4.0). The other pages show 64-channel human
 EEG recordings from the **PhysioNet EEG Motor Movement/Imagery Dataset
 (EEGBCI v1.0.0)** (Schalk et al., 2004; ODC-By 1.0 license).
 

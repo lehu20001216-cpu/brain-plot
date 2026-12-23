@@ -12,7 +12,7 @@ __pycache__/
 *-ave.fif
 !docs/images/*.png
 !examples/data/eegbci_real_fixture.npz
-!examples/data/erpcore.npz
+!examples/data/erpcore*.npz
 !docs/house-style-v4/before_after/*.png
 !tests/baseline/figures/*.png
 !docs/atlas/pdf/*.pdf

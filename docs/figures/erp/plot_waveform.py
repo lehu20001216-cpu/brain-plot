@@ -3,7 +3,7 @@ waveform
 ========
 """
 
-from demo import cars, crossed, delays, faces, people, roi, two
+from demo import cars, crossed, faces, people, roi, speeds, two
 
 import brainplot as bp
 
@@ -28,10 +28,10 @@ bp.erp.waveform(two, by="electrode")
 bp.erp.waveform({"Face": people["Face"], "Car": people["Car"]}, picks=roi, band="ci95")
 
 # %%
-# Six conditions
-# ----------------
+# Six steps of response time
+# ----------------------------
 
-bp.erp.waveform(delays, picks=roi)
+bp.erp.waveform(speeds, picks=roi)
 
 # %%
 # Two factors

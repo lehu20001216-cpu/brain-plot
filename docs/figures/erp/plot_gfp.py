@@ -3,7 +3,7 @@ gfp
 ===
 """
 
-from demo import delays, faces, people, two
+from demo import faces, people, speeds, two
 
 import brainplot as bp
 
@@ -22,7 +22,7 @@ bp.erp.gfp(two)
 bp.erp.gfp({"Face": people["Face"], "Car": people["Car"]}, band="ci95")
 
 # %%
-# Six conditions
-# ----------------
+# Six steps of response time
+# ----------------------------
 
-bp.erp.gfp(delays)
+bp.erp.gfp(speeds)

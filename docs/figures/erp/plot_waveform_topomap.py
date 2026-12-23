@@ -3,7 +3,7 @@ waveform_topomap
 ================
 """
 
-from demo import crossed, delays, faces, roi, two
+from demo import crossed, faces, roi, speeds, two
 
 import brainplot as bp
 
@@ -28,7 +28,7 @@ bp.erp.waveform_topomap({"Face": faces}, picks=roi, window=(0.13, 0.20))
 bp.erp.waveform_topomap(crossed, picks=roi, window=(0.13, 0.20))
 
 # %%
-# Six conditions
-# ----------------
+# Six steps of response time
+# ----------------------------
 
-bp.erp.waveform_topomap(delays, picks=roi, window=(0.13, 0.20))
+bp.erp.waveform_topomap(speeds, picks=roi, window=(0.13, 0.20))

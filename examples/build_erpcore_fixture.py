@@ -27,7 +27,7 @@ def averages(folder, comp):
     for s in (s for s in range(1, 41) if s not in TOO_FEW.get(comp, ())):
         f = folder / f"{s}_{comp}_erp_ar_diff_waves_lpfilt.erp"
         if not f.exists():  # participant 3 has no average for N170: same trials, same 20 Hz low-pass
-            x, code, _ = epochs(folder, s)
+            x, code, *_ = epochs(folder, s)
             x = np.stack([x[code == b + 1].mean(0) for b in CONDS[comp]])
             out.append(filtfilt(*butter(2, 20, fs=256), x))
             continue
@@ -38,7 +38,8 @@ def averages(folder, comp):
 
 
 def epochs(folder, s):
-    """Kept N170 trials in µV and their bins (1 faces, 2 cars, 3 scrambled faces, 4 scrambled cars)."""
+    """Kept N170 trials in µV, their bins (1 faces, 2 cars, 3 scrambled faces, 4 scrambled cars), the time axis, and
+    the time of the correct response in seconds (NaN without one)."""
     f = next(folder.glob(f"{s}_N170_*_interp_ar.set"))
     e = loadmat(f, squeeze_me=True, struct_as_record=False)
     e = e["EEG"] if "EEG" in e else type("E", (), e)
@@ -48,8 +49,13 @@ def epochs(folder, s):
         m = re.match(r"B(\d)\(", str(ev.type))
         if m:
             code[int(ev.epoch) - 1] = int(m[1])
+    response = np.full(e.trials, np.nan)
+    for i, epoch in enumerate(e.epoch):
+        times = np.atleast_1d(epoch.eventlatency)[np.atleast_1d(epoch.eventtype).astype(str) == "201"]
+        if len(times):
+            response[i] = float(times[0]) / 1000
     keep = (np.atleast_1d(e.reject.rejmanual) == 0) & (code > 0)
-    return x[keep].astype(float), code[keep], np.linspace(e.xmin, e.xmax, e.pnts)
+    return x[keep].astype(float), code[keep], np.linspace(e.xmin, e.xmax, e.pnts), response[keep]
 
 
 def decode(x, y, seed=0):
@@ -80,7 +86,7 @@ def main(folder):
     freqs = np.geomspace(6, 40, 24)
     gen, power, itc = [], [], []
     for s in (s for s in range(1, 41) if s not in TOO_FEW["N170"]):
-        x, code, t = epochs(folder, s)
+        x, code, t, _ = epochs(folder, s)
         two = code <= 2
         # 32 ms averages: one estimate for every eighth sample
         y = x[two][..., : x.shape[-1] // 8 * 8].reshape(two.sum(), N_CH, -1, 8).mean(-1)

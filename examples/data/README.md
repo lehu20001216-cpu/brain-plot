@@ -38,6 +38,10 @@ Averages are participant × condition × channel × time, in units of 0.01 µV; 
 the channels. Conditions: N170 faces, cars, scrambled faces, scrambled cars; P3 rare, frequent; N400 unrelated, related;
 ERN error, correct.
 
+`erpcore_trials.npz`, also from N170: the 73 kept face trials of participant 4 with a correct response (`trials`,
+`response` in seconds), and the average of 39 participants for faces in six steps of response time (`steps`,
+`step_response`: mean response time of each step). Rebuild with `python examples/build_erpcore_trials.py DIR`.
+
 - **Source**: https://osf.io/thsqg/
 - **Citation**: Kappenman, E. S., Farrens, J. L., Zhang, W., Stewart, A. X., & Luck, S. J. (2021).
   *ERP CORE: An open resource for human event-related potential research.* NeuroImage, 225, 117465.

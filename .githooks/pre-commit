@@ -185,6 +185,10 @@ PATTERN_TEST_RULES: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...] = (
     (re.compile(r"^brainplot/[^/]+\.py$"), ("tests/test_brainplot_api.py", "tests/test_layered_api.py")),
 )
 
+# Anything that can change how a figure looks
+PICTURES = re.compile(r"^(brainplot/.+[.]py|docs/figures/.+|examples/data/erpcore.*[.]npz|tests/baseline/.+)$")
+LOOK_TEST = "tests/test_figure_baselines.py"
+
 _CONTRACT_EXACT_FILES: frozenset[str] = frozenset(
     {
         "SKILL.md",
@@ -226,12 +230,14 @@ def route_tests(staged_files: list[str] | tuple[str, ...]) -> list[str]:
             if pattern.match(f):
                 tests_to_run.extend(targets)
                 break
+    if any(PICTURES.match(Path(f).as_posix()) for f in staged_files):
+        tests_to_run.append(LOOK_TEST)
     return list(dict.fromkeys(tests_to_run))
 
 
 def all_routed_test_targets() -> set[str]:
     """Return the union of all test targets declared in explicit and pattern routing rules."""
-    out: set[str] = set()
+    out: set[str] = {LOOK_TEST}
     for targets in EXPLICIT_TEST_MAP.values():
         if isinstance(targets, str):
             out.add(targets)

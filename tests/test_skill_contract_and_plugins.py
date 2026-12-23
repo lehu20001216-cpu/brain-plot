@@ -699,7 +699,6 @@ def test_pre_commit_routing_coverage_guard():
         "tests/test_layered_api.py",
         "tests/test_layout.py",
         "tests/test_layout_and_regressions.py",
-        "tests/test_legacy_pixel_parity.py",
         "tests/test_scientific_ingestion_fixes.py",
         "tests/test_short_segment_merge.py",
         "tests/test_slide_and_unified_entry.py",
