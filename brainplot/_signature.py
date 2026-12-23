@@ -13,7 +13,7 @@ from typing import Any
 
 from ._design import ARGS, design_args
 from ._display import Display
-from ._parts import LISTED, OLD_ARGS, PARTS, PROPS, flat_names, useless_style
+from ._parts import OLD_ARGS, PARTS, flat_names, useless_style
 from ._pipeline import POST_PLOT_KEYS, STYLE_OVERRIDE_KEYS
 
 # figure, or domain.figure where a name means something else there:
@@ -125,14 +125,201 @@ def arguments(figure: str) -> set[str]:
     return {*takes(figure), *signature(figure, []).parameters, "subject"}
 
 
+_CORE_WHOLE = (
+    "invert_y",
+    "cmap",
+    "style",
+    "style_mode",
+    "size_mm",
+    "title",
+    "xlabel",
+    "ylabel",
+    "xlim",
+    "ylim",
+    "caption",
+    "save",
+    "ax",
+    "parts",
+)
+
+# Common MNE-aligned parameter order (followed by any remaining figure-specific parameters).
+_COMMON_ORDER = (
+    "picks",
+    "combine",
+    "times",
+    "windows",
+    "ci",
+    "mask",
+    "alpha",
+    "vlim",
+    "cmap",
+    "unit",
+    "time_unit",
+    "baseline",
+    "mode",
+    "measure",
+    "db",
+    "fmin",
+    "fmax",
+    "xscale",
+    "bands",
+    "freqs",
+    "info",
+    "ch_names",
+    "sensors",
+    "names",
+    "colors",
+    "labels",
+    "invert_y",
+    "average",
+    "by",
+    "style",
+)
+
+_PARAM_TYPES: dict[str, str] = {
+    "picks": "str | int | builtins.slice | Sequence[str | int] | np.ndarray | None",
+    "combine": "Literal['mean', 'median'] | bool | None",
+    "times": "float | Sequence[float] | ArrayLike | None",
+    "windows": "tuple[float, float] | tuple[float, float, str] | Sequence[tuple[Any, ...]] | None",
+    "ci": "bool | float | Literal['se'] | ArrayLike | None",
+    "mask": "ArrayLike | tuple[Any, ...] | Sequence[tuple[float, float]] | None",
+    "alpha": "float | None",
+    "vlim": "Sequence[float | None] | None",
+    "xlim": "Sequence[float] | None",
+    "ylim": "Sequence[float] | None",
+    "size_mm": "Sequence[float] | None",
+    "cmap": "str | Colormap | None",
+    "unit": "str | None",
+    "time_unit": "Literal['ms', 's']",
+    "baseline": "tuple[float | None, float | None] | None",
+    "mode": "Literal['mean', 'ratio', 'logratio', 'percent', 'zscore', 'zlogratio'] | None",
+    "measure": "Literal['power', 'itc']",
+    "db": "bool",
+    "fmin": "float | None",
+    "fmax": "float | None",
+    "xscale": "Literal['linear', 'log']",
+    "bands": "bool | Mapping[str, tuple[float, float]] | Sequence[tuple[str, float, float]] | None",
+    "freqs": "ArrayLike | None",
+    "info": "mne.Info | None",
+    "ch_names": "Sequence[str] | None",
+    "sensors": "bool | str | None",
+    "names": "bool | Sequence[str] | None",
+    "colors": "Sequence[Any] | Mapping[str, Any] | None",
+    "labels": "str | Sequence[str] | Mapping[str, str] | ArrayLike | None",
+    "ch_type": "str | None",
+    "average": "float | None",
+    "sigma": "float | None",
+    "sfreq": "float | None",
+    "min_ms": "float | None",
+    "min_segment_ms": "float | None",
+    "smooth_window": "int | None",
+    "smooth_lambda": "float | None",
+    "diameter_mm": "float | None",
+    "fill_alpha": "float | None",
+    "butterfly_alpha": "float | None",
+    "butterfly_lw": "float | None",
+    "invert_y": "bool | None",
+    "average_ref": "bool | None",
+    "force": "bool | None",
+    "normalize": "bool | None",
+    "spatial_colors": "bool | None",
+    "aperiodic": "bool | None",
+    "difference": "bool | None",
+    "dash_redundancy": "bool | None",
+    "show_butterfly": "bool | None",
+    "show_dividers": "bool | None",
+    "grayscale": "bool | None",
+    "hatch": "bool | None",
+    "polarity_sensitive": "bool | None",
+    "annotate_stats": "bool | None",
+    "nonparametric": "bool | None",
+    "stat_test": "bool | str | None",
+    "stat_method": "str | None",
+    "by": "str | None",
+    "style": "str | Any | None",
+    "style_mode": "Literal['house', 'fidelity'] | None",
+    "title": "str | None",
+    "xlabel": "str | None",
+    "ylabel": "str | None",
+    "caption": "str | None",
+    "save": "str | Path | dict[str, Any] | None",
+    "group_label": "str | None",
+    "roi_label": "bool | str | None",
+    "band_label": "str | None",
+    "label": "str | None",
+    "row_label": "str | None",
+    "group_title": "str | None",
+    "quantity": "str | None",
+    "ax": "Axes | None",
+    "cax": "Axes | None",
+    "subfig": "SubFigure | None",
+    "parts": "Mapping[str, Any] | None",
+    "hue": "str | Sequence[str] | None",
+    "split": "str | int | Sequence[str | int] | None",
+    "factors": "Sequence[str] | None",
+    "within": "bool | str | Sequence[str] | None",
+    "cond_labels": "Mapping[str, str] | None",
+    "state_order": "Sequence[str] | None",
+    "state_colors": "Sequence[str] | Mapping[str, str] | None",
+    "state_labels": "Sequence[str] | None",
+    "blocks": "Sequence[str] | None",
+    "fit_range": "tuple[float, float] | None",
+    "fits": "Mapping[str, tuple[float, float]] | None",
+    "highlight_channels": "Sequence[str] | None",
+    "linestyles": "str | Sequence[Any] | Mapping[str, Any] | None",
+    "mask_params": "Mapping[str, Any] | None",
+    "topomap_args": "Mapping[str, Any] | None",
+    "timefreqs": "Sequence[tuple[float, ...]] | None",
+    "layout": "str",
+    "correlation": "bool",
+    "polarity": "str",
+    "metric": "str | None",
+}
+
+_PART_EXAMPLES: dict[str, str] = {
+    "color": "'#0072B2'",
+    "edge_color": "'#0072B2'",
+    "width": "1.2",
+    "edge_width": "0.8",
+    "cap_width": "0.8",
+    "cap_size": "2.5",
+    "alpha": "0.6",
+    "y": "0.5",
+    "size": "4.0",
+    "style": "'--'",
+    "weight": "'bold'",
+    "marker": "'o'",
+    "ncol": "2",
+    "length": "0.7",
+    "label": "'Value'",
+    "cmap": "'viridis'",
+    "steps": "10",
+    "loc": "'upper right'",
+}
+
+
+def _param_type(name: str, figure: str, default: Any = inspect.Parameter.empty) -> str:
+    if name == "mode" and figure not in ("tfr", "tfr_topomap"):
+        return "Any"
+    if name == "baseline" and figure not in ("tfr", "tfr_topomap"):
+        return "float | None"
+    if name == "times" and figure == "butterfly_topomap":
+        return "Literal['peaks'] | float | Sequence[float] | ArrayLike | None"
+    ann = _PARAM_TYPES.get(name, "Any")
+    if default is None and ann != "Any" and "None" not in ann:
+        ann = f"{ann} | None"
+    return ann
+
+
 def _whole_figure(figure: str) -> list[str]:
-    """Style arguments that show in the figure, then the arguments applied to the finished axes."""
-    style = sorted(STYLE_OVERRIDE_KEYS - useless_style(figure) - {"parts", "visual_tone"})
-    return [*style, *POST_PLOT_KEYS, "parts"]
+    """Core style and post-plot arguments exposed in the public signature."""
+    style_allowed = STYLE_OVERRIDE_KEYS - useless_style(figure) - {"visual_tone"}
+    post_set = set(POST_PLOT_KEYS)
+    return [k for k in _CORE_WHOLE if k in style_allowed or k in post_set or k in ("ax", "parts")]
 
 
 def signature(figure: str, first: list[inspect.Parameter]) -> inspect.Signature:
-    """``(<data>, *, <data and layout>, <every part>, <whole figure>)``; ``first`` are the arguments given by place."""
+    """``(<data>, *, <common & data args>, <design args>, <core layout/style>, **style_kwargs)``."""
     params = {p.name: p.replace(annotation="Any") for p in first}
     by_place = {
         p.name
@@ -140,43 +327,51 @@ def signature(figure: str, first: list[inspect.Parameter]) -> inspect.Signature:
         for p in inspect.signature(draw).parameters.values()
         if p.kind is p.POSITIONAL_OR_KEYWORD
     }
-    skip = {*_INTERNAL, *OLD_ARGS, *by_place}
-    known = {k: v for k, v in takes(figure).items() if k not in skip}
-    for name, default in known.items():
-        params.setdefault(name, inspect.Parameter(name, _KEYWORD, default=default, annotation="Any"))
-    for name in design_args(figure):
-        params.setdefault(name, inspect.Parameter(name, _KEYWORD, default=None, annotation="Any"))
-    for name, (part, prop) in flat_names(figure).items():
-        kind = PROPS[prop][0] if prop else "bool | str" if part == "legend" else "bool"
-        note = f"{kind} | list[{kind}] | None" if prop and part in LISTED else f"{kind} | None"
+    flat = set(flat_names(figure))
+    skip = {*_INTERNAL, *OLD_ARGS, *by_place, *flat}
+    known = {
+        k: v for k, v in takes(figure).items() if k not in skip and (k not in STYLE_OVERRIDE_KEYS or k in _CORE_WHOLE)
+    }
+    order = {k: i for i, k in enumerate(_COMMON_ORDER)}
+    ordered_known = sorted(known.items(), key=lambda item: order.get(item[0], len(order)))
+    for name, default in ordered_known:
         params.setdefault(
-            name, inspect.Parameter(name, _KEYWORD, default=None, annotation="Any" if kind == "Any" else note)
+            name, inspect.Parameter(name, _KEYWORD, default=default, annotation=_param_type(name, figure, default))
+        )
+    for name in design_args(figure):
+        params.setdefault(
+            name, inspect.Parameter(name, _KEYWORD, default=None, annotation=_param_type(name, figure, None))
         )
     for name in _whole_figure(figure):
-        params.setdefault(name, inspect.Parameter(name, _KEYWORD, default=None, annotation="Any"))
+        params.setdefault(
+            name, inspect.Parameter(name, _KEYWORD, default=None, annotation=_param_type(name, figure, None))
+        )
+    params["style_kwargs"] = inspect.Parameter("style_kwargs", inspect.Parameter.VAR_KEYWORD, annotation="Any")
     return inspect.Signature(list(params.values()), return_annotation="Display")
 
 
 def parts_doc(figure: str) -> str:
-    """One entry per part: what it is and the arguments that change it."""
+    """Concise list of parts, their properties, and a runnable ``parts=`` example."""
     lines = ["Parts", "-----"]
     parts: dict[str, list[str]] = {}
     for name, (part, prop) in flat_names(figure).items():
         parts.setdefault(part, [])
         if prop is not None:
-            parts[part].append(name)
-    for part, names in parts.items():
-        lines += [f"{part} : {PARTS[part]}", f"    {', '.join(names)}"]
-    used = {prop for _, prop in flat_names(figure).values() if prop}
+            parts[part].append(prop)
+    example = None
+    for part, props in parts.items():
+        prop_text = ", ".join(props) if props else "True/False"
+        lines.append(f"{part} : {PARTS[part]} ({prop_text})")
+        if example is None and props:
+            p0 = props[0]
+            val = _PART_EXAMPLES.get(p0, "1.0")
+            example = f"parts={{{part!r}: {{{p0!r}: {val}}}}}"
+    example = example or "parts={'legend': False}"
     lines += [
         "",
-        "Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per",
-        "condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined",
-        "figure (``parts={'topomap.2': {...}}``) or for a whole paper (``bp.theme(parts=...)``).",
-        "",
-        "Settings",
-        "--------",
-        *(f"{p} : {text}" for p, (_, text) in PROPS.items() if p in used),
+        f"Style any part via ``{example}`` (or pass ``False`` to hide it, e.g. ``parts={{'legend': False}}``).",
+        "Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides",
+        "(``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.",
     ]
     return "\n".join(lines)
 

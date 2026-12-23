@@ -34,9 +34,40 @@ from typing import TYPE_CHECKING, Any
 from ._tokens import SELECTABLE_STYLE_PRESETS, VISUAL_TONES
 
 if TYPE_CHECKING:
-    from ._display import Display
-    from ._readers.schema import AnalysisBundle
-    from ._style import Style
+    from . import (
+        behavior as behavior,
+        compute as compute,
+        datasets as datasets,
+        decoding as decoding,
+        erp as erp,
+        eye as eye,
+        ica as ica,
+        ingest as ingest,
+        look as look,
+        microstate as microstate,
+        mosaic as mosaic,
+        plugins as plugins,
+        ppt as ppt,
+        source as source,
+        stats as stats,
+        tfr as tfr,
+        topo as topo,
+    )
+    from ._assemble import compose as compose
+    from ._display import Display as Display
+    from ._people import difference as difference, read_evokeds as read_evokeds
+    from ._readers.schema import AnalysisBundle as AnalysisBundle
+    from ._style import (
+        Style as Style,
+        active_style_context as active_style_context,
+        format_panel_label as panel_label,
+        house_context as house_context,
+        ppt_context as ppt_context,
+        set_style as set_style,
+        theme as theme,
+    )
+    from ._themes import COLOR_THEMES as COLOR_THEMES
+    from .ingest import load_analysis as load
 
 __version__ = "5.0.0"
 
@@ -441,4 +472,4 @@ def __getattr__(name: str) -> Any:
 
 
 def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(__all__))
+    return sorted(__all__)

@@ -33,7 +33,7 @@ from ._pipeline import (
     scoped_style,
 )
 
-__all__ = ["plot", "topomap", "properties"]
+__all__ = ["plot", "topomap"]
 
 _ICA_KINDS = ("auto", *FIGURES["ica"])
 

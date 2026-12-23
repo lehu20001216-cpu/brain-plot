@@ -30,7 +30,7 @@ from ._pipeline import (
     root_figure,
     scoped_style,
 )
-from ._slide_helpers import STATE_COLOURS, match_state_colours, segment, state_colour
+from ._slide_helpers import STATE_COLOURS, match_state_colours, segment, state_colour  # noqa: F401
 from .compute import (
     align_templates,
     backfit_microstates as backfit,
@@ -40,10 +40,8 @@ from .compute import (
 
 __all__ = [
     "plot",
-    "match_state_colours",
     "segment",
     "state_colour",
-    "STATE_COLOURS",
     "align_templates",
     "backfit",
     "compare_approaches",

@@ -239,7 +239,9 @@ def figure_getattr(module_name: str) -> Callable[[str], Any]:
 
     domain = module_name.rsplit(".", 1)[-1]
     sys.modules[module_name].plot = designed(sys.modules[module_name].plot, domain)
-    sys.modules[module_name].__dir__ = lambda: sorted({*vars(sys.modules[module_name]), *FIGURES[domain]})
+    sys.modules[module_name].__dir__ = lambda: sorted(
+        {*getattr(sys.modules[module_name], "__all__", ()), *FIGURES[domain]}
+    )
 
     def __getattr__(name: str) -> Any:
         module, own = sys.modules[module_name], None

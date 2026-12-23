@@ -943,3 +943,242 @@ def test_psd_epochs_spectrum_ci_and_raw_array_labels():
     d_multi = bp.tfr.psd({"A": np.vstack([raw, raw * 1.1]), "B": np.vstack([raw * 0.9, raw])}, freqs=freqs, db=False)
     assert d_multi.ax.get_ylabel() == "PSD"
     plt.close("all")
+
+
+# ============================================================================
+# 7. Clean signatures, parts= parity, real type hints, clean dir()
+# ============================================================================
+
+_EXPECTED_POSITIONAL: dict[str, list[str]] = {
+    "erp.waveform": ["data"],
+    "erp.difference": ["data"],
+    "erp.butterfly": ["data"],
+    "erp.gfp": ["data"],
+    "erp.erpimage": ["data"],
+    "erp.waveform_topomap": ["data"],
+    "erp.butterfly_topomap": ["data"],
+    "erp.erpimage_waveform": ["data"],
+    "topo.topomap": ["data", "second"],
+    "tfr.tfr": ["data", "values"],
+    "tfr.psd": ["data", "psd_values"],
+    "tfr.tfr_topomap": ["data", "values"],
+    "tfr.waveform_tfr": ["evoked", "tfr"],
+    "microstate.templates": ["centers", "info"],
+    "microstate.ribbon": ["data"],
+    "microstate.share": ["data"],
+    "microstate.coverage": ["data"],
+    "microstate.transitions": ["data"],
+    "microstate.gfp": ["data"],
+    "microstate.tanova": ["data"],
+    "microstate.templates_butterfly_ribbon": ["data", "centers"],
+    "microstate.templates_gfp": ["evoked", "templates_by_method"],
+    "microstate.tanova_gfp_topomap": ["evokeds", "dissimilarity"],
+    "decoding.decoding": ["data", "scores"],
+    "decoding.generalization": ["data", "scores"],
+    "decoding.confusion": ["data", "scores"],
+    "stats.raster": ["data"],
+    "stats.null": ["data"],
+    "stats.timecourse": ["data"],
+    "stats.heatmap": ["data"],
+    "stats.forest": ["data"],
+    "stats.scatter": ["data"],
+    "stats.sweep": ["data"],
+    "stats.connectivity": ["data"],
+    "stats.network": ["matrix", "info"],
+    "stats.connectogram": ["data"],
+    "stats.raster_topomap": ["stat_data"],
+    "behavior.raincloud": ["data"],
+    "behavior.box": ["data"],
+    "behavior.violin": ["data"],
+    "behavior.bar": ["data"],
+    "behavior.points": ["data"],
+    "behavior.paired": ["data"],
+    "behavior.interaction": ["data"],
+    "behavior.histogram": ["data"],
+    "behavior.ecdf": ["data"],
+    "behavior.qq": ["data"],
+    "behavior.quantiles": ["data"],
+    "eye.scanpath": ["data"],
+    "eye.fixations": ["data"],
+    "eye.position": ["data"],
+    "eye.saccades": ["data"],
+    "eye.pupil": ["data"],
+    "eye.looks": ["data"],
+    "eye.dwell": ["data"],
+    "eye.regions": ["data"],
+    "source.slice": ["data"],
+    "source.envelope": ["data"],
+    "source.traces": ["data"],
+    "source.envelope_waveform": ["stc", "evoked"],
+    "ica.topomap": ["ica"],
+    "ica.topomap_erpimage_psd_variance": ["ica", "inst"],
+}
+
+_SIG_OVER_35_ALLOWED = {"topo.topomap", "microstate.gfp", "erp.waveform"}
+
+
+def test_signatures_hide_flat_parts_and_obscure_style_kwargs():
+    import inspect
+
+    from brainplot._namespace import FIGURES
+    from brainplot._parts import flat_names
+    from brainplot._signature import entry
+
+    obscure_style = {"facecolor", "axes_facecolor", "text_color", "ppt_theme", "ppt_transparent", "visual_tone"}
+    for domain, names in FIGURES.items():
+        mod = getattr(bp, domain)
+        for name in names:
+            key = f"{domain}.{name}"
+            fn = getattr(mod, name)
+            sig = inspect.signature(fn)
+            params = list(sig.parameters.values())
+            pos = [p.name for p in params if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+            assert pos == _EXPECTED_POSITIONAL.get(key, []), f"{key} positional args changed: {pos}"
+
+            fig = entry(domain, name)
+            if not fig:
+                continue
+            names_set = {p.name for p in params if p.kind is not p.VAR_KEYWORD}
+            assert any(p.kind is p.VAR_KEYWORD and p.name == "style_kwargs" for p in params), (
+                f"{key} missing **style_kwargs"
+            )
+            flat = set(flat_names(fig))
+            assert not (names_set & flat), f"{key} still exposes flat part args: {sorted(names_set & flat)[:5]}"
+            assert not (names_set & obscure_style), f"{key} still exposes style args: {names_set & obscure_style}"
+            if key not in _SIG_OVER_35_ALLOWED:
+                assert len(names_set) <= 35, f"{key} has {len(names_set)} exposed params (>35)"
+
+
+def test_flat_part_args_still_work_without_warning_and_match_parts(n170_avg):
+    two = {"Face": n170_avg["Face"], "Car": n170_avg["Car"]}
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        d_flat = bp.erp.waveform(two, picks=ROI, line_width=2.1)
+    assert not [w for w in caught if issubclass(w.category, FutureWarning)]
+    d_parts = bp.erp.waveform(two, picks=ROI, parts={"line": {"width": 2.1}})
+    assert np.array_equal(_rgba(d_flat), _rgba(d_parts))
+    plt.close("all")
+
+
+def test_misspelled_kwarg_still_raises_with_suggestion(n170_avg):
+    two = {"Face": n170_avg["Face"], "Car": n170_avg["Car"]}
+    with pytest.raises(TypeError, match=r"line_width"):
+        bp.erp.waveform(two, picks=ROI, line_wdth=2.0)
+    with pytest.raises(TypeError, match=r"picks"):
+        bp.erp.waveform(two, pikcs=ROI)
+
+
+@pytest.mark.parametrize("by", [None, "electrode"])
+def test_linestyles_by_name_as_in_mne(by):
+    two = {k: v for k, v in bp.datasets.n170_average().items() if k in ("Face", "Car")}
+    picks = {"picks": "PO8"} if by is None else {"by": by}
+    drawn = [
+        [ln.get_linestyle() for ln in bp.erp.waveform(two, linestyles=ls, **picks).fig.findobj(plt.Line2D)]
+        for ls in ({"Car": "--", "Face": ":"}, [":", "--"])
+    ]
+    assert drawn[0] == drawn[1] and ":" in drawn[0]
+    with pytest.raises(ValueError, match="Cars"):
+        bp.erp.waveform(two, linestyles={"Cars": "--"}, **picks)
+
+
+def test_dir_is_clean_and_documented_in_api_rst():
+    from pathlib import Path
+
+    from brainplot._namespace import FIGURES
+
+    api_text = (Path(__file__).resolve().parents[1] / "docs" / "manual" / "api.rst").read_text(encoding="utf-8")
+    junk = {"os", "sys", "Any", "TYPE_CHECKING", "annotations", "partial", "import_module", "scoped_style"}
+    pub_bp = [n for n in dir(bp) if not n.startswith("_")]
+    assert not (set(pub_bp) & junk), f"dir(bp) contains internals: {set(pub_bp) & junk}"
+    for n in pub_bp:
+        obj = getattr(bp, n)
+        assert getattr(obj, "__doc__", None) or n in ("COLOR_THEMES", "SELECTABLE_STYLE_PRESETS", "VISUAL_TONES"), n
+        assert (
+            n in api_text
+            or n in FIGURES
+            or n in ("ingest", "mosaic", "look", "compute", "plugins", "ppt", "datasets", "check_env")
+        ), f"bp.{n} missing from api.rst"
+
+    for domain in FIGURES:
+        mod = getattr(bp, domain)
+        pub = [n for n in dir(mod) if not n.startswith("_")]
+        assert not (set(pub) & junk), f"dir(bp.{domain}) contains internals: {set(pub) & junk}"
+        for n in pub:
+            obj = getattr(mod, n)
+            assert getattr(obj, "__doc__", None), f"bp.{domain}.{n} has no doc"
+            assert n in api_text, f"bp.{domain}.{n} missing from api.rst"
+
+
+def test_figure_doc_includes_parts_table_and_example():
+    import ast
+    import re
+
+    from brainplot._namespace import FIGURES
+    from brainplot._parts import _check_value, flat_names
+    from brainplot._signature import entry
+
+    for domain, names in FIGURES.items():
+        for name in names:
+            fig = entry(domain, name)
+            if not fig:
+                continue
+            doc = getattr(getattr(bp, domain), name).__doc__ or ""
+            assert "Parts" in doc and "parts=" in doc, f"{domain}.{name} missing Parts/parts= example"
+            m = re.search(r"Style any part via ``parts=(\{.*?\})``", doc)
+            assert m, f"{domain}.{name} missing parseable parts= example in docstring"
+            parsed = ast.literal_eval(m.group(1))
+            assert isinstance(parsed, dict) and parsed, f"{domain}.{name} example parsed empty"
+            flat = flat_names(fig)
+            for part, val in parsed.items():
+                assert part in flat, f"{domain}.{name} example uses unknown part {part!r}"
+                if isinstance(val, dict):
+                    for prop, pval in val.items():
+                        assert f"{part}_{prop}" in flat, f"{domain}.{name} example uses unknown {part}.{prop}"
+                        _check_value(f"{domain}.{name}", prop, pval)
+                else:
+                    assert isinstance(val, bool)
+
+
+def test_pyright_sees_real_types_and_catches_bad_calls(tmp_path):
+    from pathlib import Path
+    import shutil
+    import subprocess
+    import sys
+
+    pyright = shutil.which("pyright")
+    if not pyright:
+        pytest.skip("pyright not installed")
+    root = str(Path(__file__).resolve().parents[1])
+    ok_file = tmp_path / "ok.py"
+    ok_file.write_text(
+        "import brainplot as bp\n"
+        "ev = bp.datasets.n170_average()['Face']\n"
+        "d = bp.erp.waveform(ev, picks='PO8', time_unit='ms', roi_label=True, style_mode='house')\n",
+        encoding="utf-8",
+    )
+    bad_file = tmp_path / "bad.py"
+    bad_file.write_text(
+        "import brainplot as bp\n"
+        "ev = bp.datasets.n170_average()['Face']\n"
+        "bp.erp.waveform(ev, picks=3.5)\n"
+        "bp.erp.waveform(ev, time_unit='min')\n"
+        "bp.erp.waveform(ev, style_mode='ppt')\n",
+        encoding="utf-8",
+    )
+    env = {**__import__("os").environ, "PYTHONPATH": root}
+    res_ok = subprocess.run(
+        [pyright, "--pythonpath", sys.executable, str(ok_file)],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert res_ok.returncode == 0, f"Expected 0 pyright errors for valid call:\n{res_ok.stdout}\n{res_ok.stderr}"
+    res_bad = subprocess.run(
+        [pyright, "--pythonpath", sys.executable, str(bad_file)],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert res_bad.returncode != 0
+    for line_no in (":3:", ":4:", ":5:"):
+        assert line_no in res_bad.stdout, f"Expected pyright error on line {line_no}:\n{res_bad.stdout}"

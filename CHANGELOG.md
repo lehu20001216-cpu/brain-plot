@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Changed:** Figure signatures and `help()` list the data, statistics, axis and layout arguments only
+  (`bp.erp.waveform`: 93 to about 40). Part styling is documented as `parts={"line": {"width": 1.2}}`; flat names such
+  as `line_width=` and the other style overrides still work, without a warning, through `**style_kwargs`.
+- **New:** Type hints. The package ships `py.typed` and real parameter types, so editors and pyright check `bp.*` calls.
+- **Changed:** `dir(bp)` and `dir(bp.<domain>)` list public names only. `STATE_COLOURS`, `match_state_colours`, `TOPO`,
+  `bp.erp.joint` and `bp.ica.properties` can still be reached but are no longer listed.
 - **Fixed:** `bp.tfr.psd` (and `extract_spectrum` callers including band-power topomaps) now scales MNE `Spectrum` /
   `EpochsSpectrum` values by channel type before plotting or converting to dB (EEG by `1e12` to `µV²/Hz`, MEG/other
   types from `mne.defaults`, rejecting mixed or unsupported channel types). Default y-axis labels are

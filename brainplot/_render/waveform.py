@@ -473,9 +473,23 @@ def _draw_windows(ax, windows, look, name_look, theme, font, span):
             tag("window_name", text)
 
 
+def _styles_in_order(linestyles, names):
+    """``linestyles=`` as one per curve: a list, one style for all, or ``{name: style}`` as in MNE."""
+    if isinstance(linestyles, str):
+        return [linestyles]
+    if not isinstance(linestyles, Mapping):
+        return list(linestyles)
+    names = [str(n) for n in names or ()]
+    unknown = [k for k in linestyles if k not in names]
+    if unknown:
+        raise ValueError(f"linestyles names {unknown!r}, which this figure does not show; it shows: {names}.")
+    return [linestyles.get(n, "-") for n in names]
+
+
 def _line_kinds(n, theme, names, colors, linestyles, dash_redundancy):
     """How each curve is told apart from the others: dashes, and markers where the style asks for them."""
     if linestyles is not None:
+        linestyles = _styles_in_order(linestyles, names)
         return [{"ls": linestyles[i % len(linestyles)]} for i in range(n)]
     if theme.redundant:
         markers, dashes = ("o", "s", "^", "D", "P", "X"), MULTI_CONDITION_DASHES
@@ -863,7 +877,7 @@ def _attach_topo_grid_click_handler(
             labels=list(labels) if labels is not None else None,
             ci=band_arg,
             windows=win_sec or None,
-            linestyles=list(linestyles) if linestyles is not None else None,
+            linestyles=linestyles,
             invert_y=bool(negative_up),
             time_unit=time_unit,
             style=style,
@@ -1322,7 +1336,7 @@ def plot_erp_topo_grid(
     n_series = means.shape[0]
     auto_dash = dash_redundancy is True or (dash_redundancy is None and n_series >= 4)
     if linestyles is not None:
-        use_ls = list(linestyles)
+        use_ls = _styles_in_order(linestyles, use_labels)
     else:
         use_ls = [
             MULTI_CONDITION_DASHES[i % len(MULTI_CONDITION_DASHES)] if auto_dash else "-" for i in range(n_series)

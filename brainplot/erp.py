@@ -32,7 +32,7 @@ from ._pipeline import (
 )
 from ._signature import takes
 
-__all__ = ["plot", "joint"]
+__all__ = ["plot"]
 
 _ERP_KINDS = FIGURES["erp"]
 

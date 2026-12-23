@@ -26,13 +26,12 @@ from ._pipeline import (
     scoped_style,
 )
 from ._signature import takes
-from ._slide_helpers import TOPO, common_sphere, shared_vmax, to_info_order, without_bads
+from ._slide_helpers import TOPO, common_sphere, shared_vmax, to_info_order, without_bads  # noqa: F401
 from ._slide_helpers import topomap as _template
 from ._tokens import MAGNITUDE_CMAP
 
 __all__ = [
     "plot",
-    "TOPO",
     "common_sphere",
     "to_info_order",
     "shared_vmax",

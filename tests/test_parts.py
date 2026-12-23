@@ -290,8 +290,10 @@ def test_old_argument_names_still_work(old, new):
 def test_signature_and_help_list_every_argument(draw):
     known = inspect.signature(draw).parameters
     flat = flat_names(draw.__name__)
-    assert set(flat) <= set(known) and not set(OLD_ARGS) & set(known)
-    assert all(name in draw.__doc__ for name in flat)
+    assert not (set(flat) & set(known)) and not (set(OLD_ARGS) & set(known))
+    assert "style_kwargs" in known
+    parts = {part for part, _ in flat.values()}
+    assert all(part in draw.__doc__ for part in parts)
 
 
 def test_editor_stubs_are_current():

@@ -227,6 +227,7 @@ Style and export
 
    Display
    Style
+   BrainPlotError
    theme
    set_style
    house_context
