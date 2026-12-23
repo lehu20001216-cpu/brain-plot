@@ -61,6 +61,97 @@ def _unpack_paired_input(data: Any) -> tuple[str, Any, str, Any] | None:
     return None
 
 
+def _as_3d_subject_tensor(obj: Any, kind: str, cond_name: str = "data") -> tuple[Any, Any, Any, Any]:
+    """Validate and stack a list of MNE Evoked objects into a 3-D subject tensor."""
+    import numpy as np
+
+    if (
+        isinstance(obj, list)
+        and obj
+        and (type(obj[0]).__module__ or "").startswith("mne")
+        and "Evoked" in type(obj[0]).__name__
+    ):
+        first = obj[0]
+        first_chs = list(first.ch_names)
+        first_times = np.asarray(first.times, dtype=float)
+        first_bads = set(first.info.get("bads") or [])
+        for i, ev in enumerate(obj[1:], start=1):
+            ev_chs = list(ev.ch_names)
+            if ev_chs != first_chs:
+                if set(ev_chs) == set(first_chs):
+                    raise ValueError(
+                        f"bp.stats.{kind}(): {cond_name!r} subject {i} channel order differs from "
+                        f"subject 0; reorder with ev.reorder_channels({first_chs!r})."
+                    )
+                only_0 = sorted(set(first_chs) - set(ev_chs))
+                only_i = sorted(set(ev_chs) - set(first_chs))
+                raise ValueError(
+                    f"bp.stats.{kind}(): {cond_name!r} subject {i} channels differ from subject 0 "
+                    f"(only in subject 0: {only_0}, only in subject {i}: {only_i})."
+                )
+            ev_times = np.asarray(ev.times, dtype=float)
+            if ev_times.shape != first_times.shape or not np.allclose(ev_times, first_times, rtol=0, atol=1e-9):
+                raise ValueError(
+                    f"bp.stats.{kind}(): {cond_name!r} subject {i} time grid "
+                    f"({ev_times[0]:g}..{ev_times[-1]:g} s, {ev_times.size} samples) differs from "
+                    f"subject 0 ({first_times[0]:g}..{first_times[-1]:g} s, {first_times.size} samples)."
+                )
+            ev_bads = set(ev.info.get("bads") or [])
+            if ev_bads != first_bads:
+                diff_bads = sorted(ev_bads ^ first_bads)
+                raise ValueError(
+                    f"bp.stats.{kind}(): {cond_name!r} subject {i} bad channels differ from subject 0 "
+                    f"(differing: {diff_bads}). Interpolate or align info['bads'] across subjects."
+                )
+        tensor = np.stack([np.asarray(ev.data, dtype=float) for ev in obj], axis=0)
+        return tensor, first_times, first_chs, first.info.copy()
+    return np.asarray(obj, dtype=float), None, None, None
+
+
+def _validate_paired_evokeds(
+    kind: str,
+    name_a: str,
+    ch_a: Any,
+    t_a: Any,
+    info_a: Any,
+    name_b: str,
+    ch_b: Any,
+    t_b: Any,
+    info_b: Any,
+) -> None:
+    """Reject paired conditions with mismatched channel order, time grid, or bad channels."""
+    import numpy as np
+
+    if ch_a is not None and ch_b is not None and ch_a != ch_b:
+        if set(ch_a) == set(ch_b):
+            raise ValueError(
+                f"bp.stats.{kind}(): channel order of {name_a!r} and {name_b!r} does not match; "
+                f"reorder with ev.reorder_channels({ch_a!r})."
+            )
+        only_a = sorted(set(ch_a) - set(ch_b))
+        only_b = sorted(set(ch_b) - set(ch_a))
+        raise ValueError(
+            f"bp.stats.{kind}(): channels of {name_a!r} and {name_b!r} do not match "
+            f"(only in {name_a!r}: {only_a}, only in {name_b!r}: {only_b})."
+        )
+    if t_a is not None and t_b is not None and (t_a.shape != t_b.shape or not np.allclose(t_a, t_b, rtol=0, atol=1e-9)):
+        raise ValueError(
+            f"bp.stats.{kind}(): time grids of {name_a!r} and {name_b!r} do not match "
+            f"({name_a!r}: {t_a[0]:g}..{t_a[-1]:g} s, {t_a.size} samples; "
+            f"{name_b!r}: {t_b[0]:g}..{t_b[-1]:g} s, {t_b.size} samples)."
+        )
+    if info_a is not None and info_b is not None:
+        bads_a = set(info_a.get("bads") or [])
+        bads_b = set(info_b.get("bads") or [])
+        if bads_a != bads_b:
+            diff_bads = sorted(bads_a ^ bads_b)
+            raise ValueError(
+                f"bp.stats.{kind}(): bad channels of {name_a!r} and {name_b!r} do not match "
+                f"({name_a!r}: {sorted(bads_a)}, {name_b!r}: {sorted(bads_b)}; differing: {diff_bads}). "
+                "Interpolate bad channels or align info['bads'] in both conditions."
+            )
+
+
 def plot(
     data: Any,
     *,
@@ -122,17 +213,6 @@ def plot(
             stat_method = kwargs.pop("stat_method", "fdr")
             alpha = float(kwargs.pop("alpha", 0.05))
 
-            def _as_3d_subject_tensor(obj: Any) -> tuple[np.ndarray, Any, Any, Any]:
-                if (
-                    isinstance(obj, list)
-                    and obj
-                    and (type(obj[0]).__module__ or "").startswith("mne")
-                    and "Evoked" in type(obj[0]).__name__
-                ):
-                    tensor = np.stack([np.asarray(ev.data, dtype=float) for ev in obj], axis=0)
-                    return tensor, np.asarray(obj[0].times, dtype=float), list(obj[0].ch_names), obj[0].info.copy()
-                return np.asarray(obj, dtype=float), None, None, None
-
             plot_vals = data
             stat_res = None
             cond_traces: dict[str, np.ndarray] | None = None
@@ -140,8 +220,9 @@ def plot(
             paired = _unpack_paired_input(data)
             if paired is not None:
                 name_a, raw_a, name_b, raw_b = paired
-                a_arr, t_a, ch_a, info_a = _as_3d_subject_tensor(raw_a)
-                b_arr, _, _, info_b = _as_3d_subject_tensor(raw_b)
+                a_arr, t_a, ch_a, info_a = _as_3d_subject_tensor(raw_a, kind, name_a)
+                b_arr, t_b, ch_b, info_b = _as_3d_subject_tensor(raw_b, kind, name_b)
+                _validate_paired_evokeds(kind, name_a, ch_a, t_a, info_a, name_b, ch_b, t_b, info_b)
                 extracted_info = info_a if info_a is not None else info_b
                 if a_arr.ndim == 3 and b_arr.ndim == 3:
                     stat_res = compute_paired_or_onesample_stats(a_arr, b_arr, method=stat_method, alpha=alpha)
@@ -153,7 +234,7 @@ def plot(
                         kwargs["ch_names"] = ch_a
                     cond_traces = {name_a: np.mean(a_arr, axis=0), name_b: np.mean(b_arr, axis=0)}
             else:
-                arr_3d, t_a, ch_a, info_a = _as_3d_subject_tensor(data)
+                arr_3d, t_a, ch_a, info_a = _as_3d_subject_tensor(data, kind)
                 extracted_info = info_a
                 if arr_3d.ndim == 3:
                     stat_res = compute_paired_or_onesample_stats(arr_3d, method=stat_method, alpha=alpha)

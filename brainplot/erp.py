@@ -246,11 +246,12 @@ def plot(
         import numpy as np
 
         from ._render.waveform import plot_erp_waveform
-        from .compute import compute_paired_or_onesample_stats, ensure_average_ref
+        from .compute import compute_paired_or_onesample_stats, ensure_average_ref, resolve_stat_test
 
         average_ref = bool(kwargs.pop("average_ref", False))
         force = bool(kwargs.pop("force", False))
         stat_test = kwargs.pop("stat_test", None)
+        stat_method = resolve_stat_test(stat_test)
         alpha = float(kwargs.pop("alpha", 0.05))
         prov_steps_wf: list[dict[str, Any]] = []
 
@@ -270,7 +271,7 @@ def plot(
 
         stat_result = None
         stat_times = None
-        if stat_test is not None:
+        if stat_method is not None:
             if not isinstance(plot_data, Mapping) or len(plot_data) != 2:
                 raise ValueError(
                     "stat_test in bp.erp.plot() requires a 2-condition dict of subject Evoked lists or 2-D arrays."
@@ -299,7 +300,7 @@ def plot(
             arr_a, ts_a = _extract_subject_traces(cond_vals[0])
             arr_b, _ = _extract_subject_traces(cond_vals[1])
             stat_times = ts_a
-            method_key = "fdr" if str(stat_test).strip().lower() == "fdr" else "none"
+            method_key = stat_method
             stat_result = compute_paired_or_onesample_stats(arr_a, arr_b, method=method_key, alpha=alpha)
             prov_steps_wf.append(
                 {
@@ -370,14 +371,38 @@ def joint(data: Any, **kwargs: Any) -> Display:
     return plot(data, kind="butterfly_topomap", **kwargs)
 
 
-def _subtract_evoked(ev_a: Any, ev_b: Any, name_a: str, name_b: str) -> Any:
-    """Return a copy of *ev_a* with ``ev_a.data - ev_b.data``, checking channels and times match."""
+def _subtract_evoked(ev_a: Any, ev_b: Any, name_a: str, name_b: str, *, subj_idx: int | None = None) -> Any:
+    """Return a copy of *ev_a* with ``ev_a.data - ev_b.data``, checking channels, times, and bads match."""
     import numpy as np
 
+    where = f" (subject {subj_idx})" if subj_idx is not None else ""
     if list(ev_a.ch_names) != list(ev_b.ch_names):
-        raise ValueError(f"bp.erp.difference(): channels of {name_a!r} and {name_b!r} do not match.")
+        if set(ev_a.ch_names) == set(ev_b.ch_names):
+            raise ValueError(
+                f"bp.erp.difference(): channel order of {name_a!r} and {name_b!r}{where} does not match; "
+                f"reorder with ev.reorder_channels({list(ev_a.ch_names)!r})."
+            )
+        only_a = sorted(set(ev_a.ch_names) - set(ev_b.ch_names))
+        only_b = sorted(set(ev_b.ch_names) - set(ev_a.ch_names))
+        raise ValueError(
+            f"bp.erp.difference(): channels of {name_a!r} and {name_b!r}{where} do not match "
+            f"(only in {name_a!r}: {only_a}, only in {name_b!r}: {only_b})."
+        )
     if ev_a.times.shape != ev_b.times.shape or not np.allclose(ev_a.times, ev_b.times, atol=1e-9):
-        raise ValueError(f"bp.erp.difference(): time grids of {name_a!r} and {name_b!r} do not match.")
+        raise ValueError(
+            f"bp.erp.difference(): time grids of {name_a!r} and {name_b!r}{where} do not match "
+            f"({name_a!r}: {ev_a.times[0]:g}..{ev_a.times[-1]:g} s, {ev_a.times.size} samples; "
+            f"{name_b!r}: {ev_b.times[0]:g}..{ev_b.times[-1]:g} s, {ev_b.times.size} samples)."
+        )
+    bads_a = set(ev_a.info.get("bads") or [])
+    bads_b = set(ev_b.info.get("bads") or [])
+    if bads_a != bads_b:
+        diff_bads = sorted(bads_a ^ bads_b)
+        raise ValueError(
+            f"bp.erp.difference(): bad channels of {name_a!r} and {name_b!r}{where} do not match "
+            f"({name_a!r}: {sorted(bads_a)}, {name_b!r}: {sorted(bads_b)}; differing: {diff_bads}). "
+            "Interpolate bad channels or align info['bads'] in both conditions."
+        )
     diff = ev_a.copy()
     diff.data = np.asarray(ev_a.data, dtype=float) - np.asarray(ev_b.data, dtype=float)
     return diff
@@ -417,7 +442,11 @@ def _draw_difference(data: Any, *, compose: bool = False, **kwargs: Any) -> Disp
                     raise ValueError(
                         f"bp.erp.difference(): {name_a!r} has {len(val_a)} subjects and {name_b!r} has {len(val_b)}."
                     )
-                plot_data = {diff_label: [_subtract_evoked(a, b, name_a, name_b) for a, b in zip(val_a, val_b)]}
+                plot_data = {
+                    diff_label: [
+                        _subtract_evoked(a, b, name_a, name_b, subj_idx=i) for i, (a, b) in enumerate(zip(val_a, val_b))
+                    ]
+                }
             else:
                 plot_data = _subtract_evoked(val_a, val_b, name_a, name_b)
 

@@ -228,6 +228,8 @@ def _evoked_groups(data, mne, picks, combine, ci):
     if estimated and not any(isinstance(v, list) for v in data.values()):
         raise ValueError("An estimated ci ('se', True, or confidence level) requires a dict containing Evoked lists.")
     reference_times = reference_names = None
+    reference_bads: set[str] | None = None
+    reference_cond: str | None = None
     for name, value in data.items():
         if not isinstance(name, str) or not name.strip():
             raise ValueError("Each Evoked condition name must be a non-empty string.")
@@ -235,14 +237,23 @@ def _evoked_groups(data, mne, picks, combine, ci):
         if not values or any(not isinstance(item, mne.Evoked) for item in values):
             raise TypeError(f"Condition {name!r} must contain an Evoked or a non-empty list of Evoked objects.")
         curves = []
-        for evoked in values:
+        for subj_i, evoked in enumerate(values):
             ts, names, curve = _evoked_trace(evoked, picks, combine)
+            selected_bads = set(evoked.info.get("bads") or []) & set(names)
             if reference_times is None:
                 reference_times, reference_names = ts, names
+                reference_bads, reference_cond = selected_bads, name
             elif ts.shape != reference_times.shape or not np.allclose(ts, reference_times, rtol=0, atol=1e-12):
                 raise ValueError("All Evoked objects must share the same sample grid; times are in seconds.")
             elif names != reference_names:
                 raise ValueError("All Evoked objects must have identical ordered EEG channels after picks.")
+            elif selected_bads != reference_bads:
+                diff_bads = sorted(selected_bads ^ (reference_bads or set()))
+                raise ValueError(
+                    f"Condition {name!r} (subject {subj_i}) and {reference_cond!r} disagree on bad channels "
+                    f"within selected picks (differing: {diff_bads}). "
+                    "Interpolate bad channels, drop them from picks, or align info['bads']."
+                )
             curves.append(curve)
         observations = np.asarray(curves)
         group_names.append(name)

@@ -36,11 +36,12 @@ def _prepare_decoding_group(
 ) -> tuple[Any, Any, list[dict[str, Any]]]:
     """Collapse a 2-D ``(n_subjects, n_times)`` score stack when ``ci`` or ``stat_test`` is requested."""
     from ._masks import ci_half_width, parse_ci_spec
-    from .compute import compute_paired_or_onesample_stats
+    from .compute import compute_paired_or_onesample_stats, resolve_stat_test
 
+    stat_method = resolve_stat_test(stat_test)
     ci_arg = kwargs.get("ci")
     ci_kind, _ = parse_ci_spec(ci_arg)
-    if not (arr.ndim == 2 and arr.shape[1] == t_arr.size and (stat_test is not None or ci_kind in ("se", "ci"))):
+    if not (arr.ndim == 2 and arr.shape[1] == t_arr.size and (stat_method is not None or ci_kind in ("se", "ci"))):
         return arr, None, []
     plot_scores = arr.mean(axis=0)
     prov: list[dict[str, Any]] = [
@@ -50,14 +51,14 @@ def _prepare_decoding_group(
             "params": {"n_subjects": int(arr.shape[0]), "kind": "timecourse"},
         }
     ]
-    if arr.shape[0] >= 2 and (ci_kind in ("se", "ci") or (ci_arg is None and stat_test is not None)):
+    if arr.shape[0] >= 2 and (ci_kind in ("se", "ci") or (ci_arg is None and stat_method is not None)):
         use_ci = "se" if ci_arg is None else ci_arg
         kwargs["ci"] = ci_half_width(arr, use_ci)
         if use_ci == "se":
             kwargs.setdefault("band_label", "±1 SE")
     stat_res = None
-    if stat_test is not None and kwargs.get("mask") is None:
-        method_key = "fdr" if str(stat_test).strip().lower() == "fdr" else "none"
+    if stat_method is not None and kwargs.get("mask") is None:
+        method_key = stat_method
         stat_res = compute_paired_or_onesample_stats(
             arr,
             chance=float(kwargs.get("chance", 0.5)),
@@ -164,10 +165,11 @@ def plot(
 
     import numpy as np
 
-    from .compute import compute_paired_or_onesample_stats
+    from .compute import compute_paired_or_onesample_stats, resolve_stat_test
 
     post_opts = collect_post_plot_options(kwargs)
     stat_test = kwargs.pop("stat_test", None)
+    stat_method = resolve_stat_test(stat_test)
     alpha = float(kwargs.pop("alpha", 0.05))
     kwargs.pop("compose", None)  # accepted so every panel is called alike
 
@@ -190,8 +192,8 @@ def plot(
             stat_res = None
             if is_subj_gen:
                 plot_scores = arr.mean(axis=0)
-                if stat_test is not None and kwargs.get("mask") is None:
-                    method_key = "fdr" if str(stat_test).strip().lower() == "fdr" else "none"
+                if stat_method is not None and kwargs.get("mask") is None:
+                    method_key = stat_method
                     stat_res = compute_paired_or_onesample_stats(
                         arr,
                         chance=float(kwargs.get("chance", 0.5)),
@@ -225,7 +227,7 @@ def plot(
                             "step": "decoding_stat_test",
                             "status": "applied",
                             "params": {
-                                "method": str(stat_test),
+                                "method": stat_method,
                                 "chance": float(kwargs.get("chance", 0.5)),
                                 "alpha": alpha,
                             },

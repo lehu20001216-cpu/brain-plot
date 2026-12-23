@@ -930,6 +930,24 @@ def compare_microstate_approaches(
 # ---------------------------------------------------------------------------
 
 
+def resolve_stat_test(stat_test: Any) -> str | None:
+    """Normalize ``stat_test`` to a correction method key for :func:`compute_paired_or_onesample_stats`, or ``None``."""
+    if stat_test is None or stat_test is False:
+        return None
+    if stat_test is True:
+        return "fdr"
+    if isinstance(stat_test, str):
+        key = stat_test.strip().lower()
+        if key in ("fdr", "bonferroni"):
+            return key
+        if key in ("none", "uncorrected", "ttest"):
+            return "none"
+    raise ValueError(
+        f"Unsupported stat_test={stat_test!r}; expected None, False, True, "
+        "'fdr', 'bonferroni', 'none', 'uncorrected', or 'ttest'."
+    )
+
+
 def compute_paired_or_onesample_stats(
     cond_a: Any,
     cond_b: Any = None,
