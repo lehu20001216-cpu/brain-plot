@@ -1,4 +1,4 @@
-"""Build examples/data/erpcore_trials.npz from ERP CORE N170 (Kappenman et al., 2021; CC BY 4.0).
+"""Build brainplot/_data/erpcore_trials.npz from ERP CORE N170 (Kappenman et al., 2021; CC BY 4.0).
 
 ``python build_erpcore_trials.py DIR`` with the DIR of ``build_erpcore_fixture.py``. It holds two things the averages lack:
 the face trials of one participant with their response times, and the average response of all participants to faces in
@@ -13,7 +13,7 @@ import sys
 from build_erpcore_fixture import TOO_FEW, epochs
 import numpy as np
 
-OUT = Path(__file__).resolve().parent / "data" / "erpcore_trials.npz"
+OUT = Path(__file__).resolve().parents[1] / "brainplot" / "_data" / "erpcore_trials.npz"
 PARTICIPANT = 4
 STEPS = 6
 

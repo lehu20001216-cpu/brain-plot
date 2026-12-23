@@ -28,7 +28,7 @@ from brainplot.mosaic import (
 from examples.build_real_eeg_fixture import _fit_microstates_kmeans
 
 OUT_DIR = REPO_ROOT / "docs" / "images"
-D = np.load(Path(__file__).resolve().parent / "data" / "erpcore.npz")
+D = np.load(Path(__file__).resolve().parents[1] / "brainplot" / "_data" / "erpcore.npz")
 CH = [str(c) for c in D["names"]]
 MONTAGE = next(
     m for m in ("colin27_1005", "standard_1005") if m in mne.channels.get_builtin_montages()

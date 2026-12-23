@@ -262,7 +262,7 @@ def figure_getattr(module_name: str) -> Callable[[str], Any]:
 
         else:
             raise AttributeError(f"module {module_name!r} has no attribute {name!r}")
-        draw.__name__ = draw.__qualname__ = name
+        draw.__name__, draw.__qualname__, draw.__module__ = name, name, module_name
         draw.panel = panel_maker(f"{domain}.{name}", draw)
         draw.__doc__ = f"Same as ``bp.{domain}.plot(..., kind={name!r})``."
         if name in FIGURES[domain]:
@@ -270,6 +270,7 @@ def figure_getattr(module_name: str) -> Callable[[str], Any]:
 
             if figure := entry(domain, name):
                 describe(draw, figure, own or module.plot)
+            setattr(module, name, draw)  # the same function every time
         return draw
 
     return __getattr__

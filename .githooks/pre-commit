@@ -82,6 +82,7 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_wrong_input.py",
     ),
     "brainplot/_panels.py": ("tests/test_compose_panels.py", "tests/test_compose_matrix.py"),
+    "brainplot/datasets.py": ("tests/test_datasets.py",),
     "brainplot/_inset.py": ("tests/test_inset_maps.py",),
     "brainplot/_page.py": ("tests/test_compose_panels.py", "tests/test_compose_matrix.py"),
     "brainplot/_guides.py": ("tests/test_compose_panels.py", "tests/test_compose_matrix.py"),
@@ -202,7 +203,7 @@ PATTERN_TEST_RULES: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...] = (
 )
 
 # Anything that can change how a figure looks
-PICTURES = re.compile(r"^(brainplot/.+[.]py|docs/figures/.+|examples/data/erpcore.*[.]npz|tests/baseline/.+)$")
+PICTURES = re.compile(r"^(brainplot/.+[.]py|docs/figures/.+|brainplot/_data/.+|tests/baseline/.+)$")
 LOOK_TEST = "tests/test_figure_baselines.py"
 SIZE_TEST = "tests/test_branch_budget.py"
 

@@ -1,12 +1,13 @@
 """
-erpimage_waveform
-=================
-"""
+Single trials above their average
+=================================
 
-from demo import response_times, trials
+The image of all trials with their average below.
+"""
 
 import brainplot as bp
 
+trials, response_times = bp.datasets.n170_trials()
 bp.erp.erpimage_waveform(trials, picks="PO8")
 
 # %%
@@ -14,5 +15,10 @@ bp.erp.erpimage_waveform(trials, picks="PO8")
 # ---------------------------------------------------------------
 
 bp.erp.erpimage_waveform(
-    trials, picks="PO8", sort_by=response_times, show_sort_curve=True, erp_split="extremes", sigma=2
+    trials,
+    picks="PO8",
+    sort_by=response_times,
+    show_sort_curve=True,
+    erp_split="extremes",
+    sigma=2,
 )

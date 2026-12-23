@@ -1,6 +1,6 @@
 """
-share
-=====
+Share of people in each microstate
+==================================
 """
 
 from demo import state_rows, state_times

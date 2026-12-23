@@ -690,6 +690,7 @@ class Mosaic:
         """Enforce deterministic house composition rules across all mosaic slots.
 
         Rules applied purely in code (no AI):
+
         - **Legends**: when two or more child axes carry identical legend entries
           (label, color, linestyle), remove the per-axis legends and draw one
           shared figure-level legend at a fixed position.
@@ -991,7 +992,7 @@ def mosaic(
     style: Any = None,
     **kwargs: Any,
 ) -> Mosaic:
-    """Create an in-memory multi-panel :class:`Mosaic` without mutating global Matplotlib state.
+    """Create an in-memory multi-panel :class:`brainplot.mosaic.Mosaic` without mutating global Matplotlib state.
 
     Parameters
     ----------

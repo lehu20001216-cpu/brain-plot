@@ -137,7 +137,7 @@ def plot_butterfly(
     data : mne.Evoked, mne.BaseEpochs or array-like, shape (n_channels, n_times)
         Channel amplitudes. Evoked/Epochs use their own times, info and volts.
     times : array-like, optional
-        Strictly increasing array time axis. Times are in seconds (times 单位为秒).
+        Strictly increasing array time axis. Times are in seconds.
         Required for arrays.
     info : mne.Info, optional
         Metadata corresponding to array rows. Required when using picks.
@@ -262,7 +262,7 @@ def plot_gfp(
         at each time point (ddof=0). Supply at least two channels.
     times : array-like, optional
         Required strictly increasing vector for arrays. MNE objects supply
-        their own time grid. Times are in seconds (times 单位为秒).
+        their own time grid. Times are in seconds.
     info : mne.Info, optional
         Metadata matching the channel rows for arrays, required with picks.
     picks : str, int or sequence, optional

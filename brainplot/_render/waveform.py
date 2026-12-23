@@ -270,9 +270,7 @@ def _evoked_groups(data, mne, picks, reduce, band):
             if reference_times is None:
                 reference_times, reference_names = ts, names
             elif ts.shape != reference_times.shape or not np.allclose(ts, reference_times, rtol=0, atol=1e-12):
-                raise ValueError(
-                    "All Evoked objects must share the same sample grid; times are in seconds (times 单位为秒)."
-                )
+                raise ValueError("All Evoked objects must share the same sample grid; times are in seconds.")
             elif names != reference_names:
                 raise ValueError("All Evoked objects must have identical ordered EEG channels after picks.")
             curves.append(curve)
@@ -356,10 +354,10 @@ def _windows(windows, x):
     out = []
     for window in windows:
         if len(window) not in (2, 3):
-            raise ValueError("Each window needs (start, stop[, label]); times are in seconds (times 单位为秒).")
+            raise ValueError("Each window needs (start, stop[, label]); times are in seconds.")
         a, b = seconds(window[:2], size=2, name="windows")
         if a < x[0] or b > x[-1]:
-            raise ValueError("Windows must fit the sample grid; times are in seconds (times 单位为秒).")
+            raise ValueError("Windows must fit the sample grid; times are in seconds.")
         out.append((a, b, None if len(window) == 2 else str(window[2])))
     return out
 
@@ -638,7 +636,7 @@ def plot_erp_waveform(
     times : array-like, optional
         Strictly increasing sample times for arrays; do not pass for MNE
         objects, which provide their own time grid.
-        Times are in seconds (times 单位为秒). See ``time_unit`` for display.
+        Times are in seconds. See ``time_unit`` for display.
     info : mne.Info, optional
         For arrays with channel rows, supply one channel per row. Do not
         pass it when `data` already contains MNE metadata.
@@ -673,7 +671,7 @@ def plot_erp_waveform(
         accepted). With None the means are plotted without a band.
     windows : iterable of tuple, optional
         ``(start, stop)`` or ``(start, stop, label)`` within the sample grid.
-        Times are in seconds (times 单位为秒).
+        Times are in seconds.
     polarity : {"negative_up", "positive_up"}, optional
         Direction of the physical EEG amplitude axis.
     time_unit : {"ms", "s"}, optional
@@ -1192,9 +1190,7 @@ def _evoked_topo_groups(data, mne, picks, band):
             if reference_times is None:
                 reference_times, reference_info, reference_names = ts, picked.info, names
             elif ts.shape != reference_times.shape or not np.allclose(ts, reference_times, rtol=0, atol=1e-12):
-                raise ValueError(
-                    "All Evoked objects must share the same sample grid; times are in seconds (times 单位为秒)."
-                )
+                raise ValueError("All Evoked objects must share the same sample grid; times are in seconds.")
             elif names != reference_names:
                 raise ValueError("All Evoked objects must have identical ordered EEG channels after picks.")
             obs.append(np.asarray(picked.data, dtype=float) * scale)
@@ -1271,7 +1267,7 @@ def plot_erp_topo_grid(
 
     if is_mapping or is_mne_obj:
         if times is not None or info is not None:
-            raise ValueError("MNE data supply times and info; do not override the time grid (times 单位为秒).")
+            raise ValueError("MNE data supply times and info; do not override the time grid.")
         if unit not in (None, "V"):
             raise ValueError(
                 "MNE EEG data already use volts; omit unit or use 'V'; times 单位为秒 (times are in seconds)."
@@ -1299,7 +1295,7 @@ def plot_erp_topo_grid(
         if info is None or not isinstance(info, mne.Info):
             raise ValueError("Array input for topo_grid requires an mne.Info with montage positions.")
         if times is None:
-            raise ValueError("Array input needs a sample grid in seconds (times 单位为秒).")
+            raise ValueError("Array input needs a sample grid in seconds.")
         if unit is None:
             raise ValueError("Array input needs an explicit EEG unit such as 'V' or 'uV'.")
         raw = np.asarray(data, dtype=float)

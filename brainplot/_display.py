@@ -291,7 +291,7 @@ class Display:
         preset_name : str, default 'brain-paper'
             Publication preset used for QA evaluation.
         spec : dict | None, optional
-            Optional spec dict forwarded to :func:`brainplot._qa.evaluate_figure`.
+            Optional spec dict forwarded to ``brainplot._qa.evaluate_figure``.
         mode : str | None, optional
             Optional mode override (e.g. ``'ppt'``).
         free_aspect : bool | None, optional
@@ -306,7 +306,7 @@ class Display:
         Returns
         -------
         dict
-            Structured QA report from :func:`brainplot._qa.evaluate_figure`.
+            Structured QA report from ``brainplot._qa.evaluate_figure``.
         """
         from ._qa import evaluate_figure
         from ._style import active_style_context

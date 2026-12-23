@@ -105,7 +105,7 @@ def raster(
         thresholding procedure or multiple-comparisons correction.
     times : array-like of float, shape (n_times,)
         Strictly increasing, equally spaced sample centers (at least two).
-        Times are in seconds (times 单位为秒), not milliseconds.
+        Times are in seconds, not milliseconds.
     channels : sequence of str
         Unique channel labels in the supplied matrix's row order.
     sig_mask : array-like of bool | None

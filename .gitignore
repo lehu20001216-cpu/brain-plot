@@ -12,13 +12,15 @@ __pycache__/
 *-ave.fif
 !docs/images/*.png
 !examples/data/eegbci_real_fixture.npz
-!examples/data/erpcore*.npz
+!brainplot/_data/*.npz
 !docs/house-style-v4/before_after/*.png
 !tests/baseline/figures/*.png
 !docs/atlas/pdf/*.pdf
 docs/atlas/_build/
 docs/_build/
-docs/manual/figures/
+docs/manual/auto_examples/
+docs/manual/quickstart/
+docs/manual/generated/
 docs/atlas/figures/
 examples/demo_data/
 examples/demo_templates/

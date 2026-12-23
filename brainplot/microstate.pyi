@@ -625,7 +625,7 @@ def gfp(
         at each time point (ddof=0). Supply at least two channels.
     times : array-like, optional
         Required strictly increasing vector for arrays. MNE objects supply
-        their own time grid. Times are in seconds (times 单位为秒).
+        their own time grid. Times are in seconds.
     info : mne.Info, optional
         Metadata matching the channel rows for arrays, required with picks.
     picks : str, int or sequence, optional

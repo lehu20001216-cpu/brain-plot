@@ -113,7 +113,7 @@ def tfr(
         epoch axes. No time-frequency transform, baseline, power conversion,
         ITC computation or logarithm is applied.
     times : array-like of float | None
-        Strictly increasing sample times for arrays, in seconds (times 单位为秒),
+        Strictly increasing sample times for arrays, in seconds,
         not milliseconds. MNE objects supply their own time grid.
     freqs : array-like of float | None
         Strictly increasing positive frequency bin centers in Hertz for

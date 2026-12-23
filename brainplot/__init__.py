@@ -44,6 +44,7 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset(
     {
         "behavior",
         "compute",
+        "datasets",
         "decoding",
         "erp",
         "eye",
@@ -111,6 +112,7 @@ __all__ = [
     "compute",
     "plugins",
     "ppt",
+    "datasets",
     "AnalysisBundle",
     # Shared verbs & layout
     "plot",

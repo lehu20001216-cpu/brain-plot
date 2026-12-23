@@ -227,7 +227,7 @@ disp.save("checked.png", dpi=600, validate_qa=True) # raises ValueError if fail_
 
 Every plotting call executes directly in-process, returns a fluent `Display` handle (`.add_window(...)`, `.caption(...)`, `.qa(...)`, `.save(path, dpi=600, validate_qa=True)`), and accepts shared ergonomic options (`title`, `xlabel`, `ylabel`, `xlim`, `ylim`, `caption`, `save`, `style`, `palette`, `tone`, `mode`, `ax`, `subfig`, `cax`).
 
-The lightweight `brainplot` CLI intentionally exposes only 4 inspection/diagnostic commands: `brainplot version`, `brainplot check-env`, `brainplot list-types`, and `brainplot inspect <path>`. Legacy v4 flat top-level aliases, JSON spec workers (`brainplot._worker`), and plotting CLI subcommands were removed in v5.0 (see [docs/manual/migration.rst](docs/manual/migration.rst)). Reference-to-Figure guide: [`brain-plot/references/customize.md`](brain-plot/references/customize.md).
+The lightweight `brainplot` CLI intentionally exposes only 4 inspection/diagnostic commands: `brainplot version`, `brainplot check-env`, `brainplot list-types`, and `brainplot inspect <path>`. Legacy v4 flat top-level aliases, JSON spec workers (`brainplot._worker`), and plotting CLI subcommands were removed in v5.0. Reference-to-Figure guide: [`brain-plot/references/customize.md`](brain-plot/references/customize.md).
 
 ---
 

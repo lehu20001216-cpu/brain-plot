@@ -1,2 +1,2 @@
-Figures
-=======
+Examples
+========

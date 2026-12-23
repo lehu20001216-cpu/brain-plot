@@ -1,6 +1,6 @@
 """
-templates_butterfly_ribbon
-==========================
+Templates, butterfly and sequence
+=================================
 """
 
 from demo import cluster, faces, speeds, templates, trials, two
@@ -15,7 +15,10 @@ bp.microstate.templates_butterfly_ribbon(two, templates, window_ms=(0, 600))
 
 averages = {f"{n} trials": trials[:n].average() for n in (10, 30, 73)}
 bp.microstate.templates_butterfly_ribbon(
-    averages, {name: cluster(ev, 4) for name, ev in averages.items()}, reference=templates, window_ms=(0, 600)
+    averages,
+    {name: cluster(ev, 4) for name, ev in averages.items()},
+    reference=templates,
+    window_ms=(0, 600),
 )
 
 # %%
@@ -34,7 +37,9 @@ bp.microstate.templates_butterfly_ribbon(
 # One condition
 # ---------------
 
-bp.microstate.templates_butterfly_ribbon({"Face": faces}, templates, window_ms=(0, 600))
+bp.microstate.templates_butterfly_ribbon(
+    {"Face": faces}, templates, window_ms=(0, 600)
+)
 
 # %%
 # Six steps of response time

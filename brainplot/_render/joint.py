@@ -246,7 +246,7 @@ def plot_erp_joint(
     style : str | Style | None, optional
         Optional style preset override.
     topomap_args : dict | None, optional
-        Extra keyword arguments forwarded to :func:`brainplot._render.topomap.draw_topomap`.
+        Extra keyword arguments forwarded to the scalp maps.
 
     Returns
     -------

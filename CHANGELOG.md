@@ -2,7 +2,11 @@
 
 ## Unreleased
 
+- **New:** `bp.datasets.n170()`, `n170_average()`, `n170_speeds()` and `n170_trials()`: real recordings of the ERP CORE to
+  try the figures on.
 - **New:** colour theme `lagoon`: blue and green lines, blue-green-yellow scalp maps. There are eleven themes now.
+- The documentation is a page per function and a page per figure. Every call in an example leads to its function, and
+  every function lists the examples that use it.
 - **New:** what `bp.load` returns goes straight into every figure and into `bp.compose`, alone or as one file per condition,
   whatever the format of each file.
 - **Changed:** `bp.plot(bp.load(file))` draws more than eight unnamed channels as a butterfly, not a colour and dash each.
@@ -28,7 +32,7 @@
 - Tick labels stand 2.5 points from the axis in every figure, so neighbours in a combined figure line up.
 - Figures are named by what they show: one word is a single figure, a combined figure joins the names of its single
   figures (`bp.erp.combo` is now `bp.erp.waveform_topomap`). Old names still work with a `FutureWarning` that gives the
-  new one, except `kind="psd_topomap"`, which raises. Table in `docs/manual/migration.rst`.
+  new one, except `kind="psd_topomap"`, which raises.
 - New entries `bp.erp.difference`, `bp.erp.gfp`, `bp.microstate.tanova` and `bp.behavior.quantiles`; every figure is also a function.
 - Single figures share one set of rules: a dashed event line and thin zero line, GFP from 0, colour
   bars 2 mm wide with their real limits on the ends. Power-spectrum bands are thin named rules instead of grey blocks.

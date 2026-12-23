@@ -195,7 +195,7 @@ def read_mne(
     _discovered_files: list[Path] | None = None,
     **kwargs: Any,
 ) -> AnalysisBundle:
-    """Load an MNE or native EEG/MEG file or nested group folder into an :class:`AnalysisBundle`.
+    """Load an MNE or native EEG/MEG file or nested group folder into an :class:`brainplot.AnalysisBundle`.
 
     Supported formats: ``*-ave.fif``, ``*-epo.fif``, ``*-raw.fif`` / ``*_eeg.fif`` /
     raw ``*.fif``, ``*-tfr.h5``, ``*-psd.h5`` / ``*-spectrum.h5``, BrainVision
@@ -525,7 +525,7 @@ def read_mne(
 def read_tabular(
     path: str | Path, *, sheet: str | int | None = 0, time_unit: str | None = None, **kwargs: Any
 ) -> AnalysisBundle:
-    """Load a standard tabular file (``.csv``, ``.tsv``, ``.xlsx``, ``.xls``) into an :class:`AnalysisBundle`."""
+    """Load a standard tabular file (``.csv``, ``.tsv``, ``.xlsx``, ``.xls``) into an :class:`brainplot.AnalysisBundle`."""
     import pandas as pd
 
     from ._readers import tabular
@@ -672,7 +672,7 @@ def read_tabular(
 
 
 def read_nifti(path: str | Path, **kwargs: Any) -> AnalysisBundle:
-    """Load a NIfTI volumetric file (``.nii`` / ``.nii.gz``) into an :class:`AnalysisBundle`."""
+    """Load a NIfTI volumetric file (``.nii`` / ``.nii.gz``) into an :class:`brainplot.AnalysisBundle`."""
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(f"NIfTI file not found: {p}")
@@ -729,7 +729,7 @@ def load_analysis(
     fdt_path: str | Path | None = None,
     **kwargs: Any,
 ) -> AnalysisBundle:
-    """Load an external analysis output (Cartool, FieldTrip, EEGLAB, BESA, MNE, or tabular) into an :class:`AnalysisBundle`."""
+    """Load an external analysis output (Cartool, FieldTrip, EEGLAB, BESA, MNE, or tabular) into an :class:`brainplot.AnalysisBundle`."""
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(f"Path does not exist: {p}")
@@ -968,7 +968,7 @@ def plot_loaded(
     ppt: bool = False,
     **kwargs: Any,
 ) -> Display:
-    """Route a loaded :class:`AnalysisBundle` directly into ``brainplot``'s plotting modules or plugins."""
+    """Route a loaded :class:`brainplot.AnalysisBundle` directly into ``brainplot``'s plotting modules or plugins."""
     import brainplot as bp
 
     if plugin is not None:

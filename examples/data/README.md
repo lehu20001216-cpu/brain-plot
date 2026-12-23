@@ -30,6 +30,8 @@ python examples/build_real_eeg_fixture.py
 
 ## ERP CORE
 
+These three files are in `brainplot/_data/`; `bp.datasets` reads them.
+
 `erpcore.npz` holds the averages of 40 participants (28 channels, 256 Hz) for four ERP CORE components
 (N170, P3, N400, ERN), plus decoding, power and cluster permutation tests computed from the N170 recordings.
 N170 has 39: participant 16 kept only two face trials.

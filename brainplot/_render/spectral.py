@@ -329,7 +329,7 @@ def plot_tfr(
         epoch axes. No time-frequency transform, baseline, power conversion,
         ITC computation or logarithm is applied.
     times : array-like of float | None
-        Strictly increasing sample times for arrays, in seconds (times 单位为秒),
+        Strictly increasing sample times for arrays, in seconds,
         not milliseconds. MNE objects supply their own time grid.
     freqs : array-like of float | None
         Strictly increasing positive frequency bin centers in Hertz for
@@ -840,7 +840,7 @@ def plot_cluster_raster(
         thresholding procedure or multiple-comparisons correction.
     times : array-like of float, shape (n_times,)
         Strictly increasing, equally spaced sample centers (at least two).
-        Times are in seconds (times 单位为秒), not milliseconds.
+        Times are in seconds, not milliseconds.
     channels : sequence of str
         Unique channel labels in the supplied matrix's row order.
     sig_mask : array-like of bool | None

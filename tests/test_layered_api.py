@@ -353,8 +353,8 @@ def test_no_personal_research_conditions_in_readme_docs_or_pdf():
         REPO_ROOT / "README.md",
         REPO_ROOT / "README.zh-CN.md",
         *sorted((REPO_ROOT / "docs" / "manual").glob("*.rst")),
-        *sorted((REPO_ROOT / "docs" / "gallery_examples").glob("*.py")),
-        REPO_ROOT / "docs" / "gallery_examples" / "README.rst",
+        *sorted((REPO_ROOT / "docs" / "figures").rglob("*.py")),
+        *sorted((REPO_ROOT / "docs" / "quickstart").glob("*.py")),
     ]
     for path in text_targets:
         content = path.read_text(encoding="utf-8")

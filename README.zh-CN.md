@@ -225,7 +225,7 @@ disp.save("checked.png", dpi=600, validate_qa=True) # 若 fail_count > 0 则抛 
 
 所有绘图调用均直接在进程内执行，返回支持链式操作的 `Display` 句柄（`.add_window(...)`、`.caption(...)`、`.qa(...)`、`.save(path, dpi=600, validate_qa=True)`），并统一支持人体工学参数（`title`、`xlabel`、`ylabel`、`xlim`、`ylim`、`caption`、`save`、`style`、`palette`、`tone`、`mode`、`ax`、`subfig`、`cax`）。
 
-轻量化 `brainplot` CLI 仅保留 4 个检查与诊断子命令：`brainplot version`、`brainplot check-env`、`brainplot list-types` 与 `brainplot inspect <path>`。旧版 v4 扁平顶层别名、JSON spec 子进程引擎（`brainplot._worker`）与旧绘图 CLI 子命令已在 v5.0 中移除（迁移对照表见 [docs/manual/migration.rst](docs/manual/migration.rst)）。参考图复刻指南见 [`brain-plot/references/customize.md`](brain-plot/references/customize.md)。
+轻量化 `brainplot` CLI 仅保留 4 个检查与诊断子命令：`brainplot version`、`brainplot check-env`、`brainplot list-types` 与 `brainplot inspect <path>`。旧版 v4 扁平顶层别名、JSON spec 子进程引擎（`brainplot._worker`）与旧绘图 CLI 子命令已在 v5.0 中移除。参考图复刻指南见 [`brain-plot/references/customize.md`](brain-plot/references/customize.md)。
 
 ---
 

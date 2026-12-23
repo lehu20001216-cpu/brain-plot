@@ -1,29 +1,47 @@
 """
-difference
-==========
+Difference waves
+================
+
+One condition minus another, with the zero line as the reference.
 """
 
 import numpy as np
-from demo import cars, faces, info, people, roi, times
 
 import brainplot as bp
 
-wave = (faces.data - cars.data)[[info.ch_names.index(c) for c in roi]].mean(axis=0) * 1e6
-bp.erp.difference({"Face − Car": wave}, times=times)
+roi = ["PO7", "PO8", "P7", "P8"]
+table = bp.datasets.n170()
+gap = bp.difference(table, condition=("Face", "Car"))
+times = gap.evoked[0].times
+
+
+def rows(evokeds):
+    """One row per person: the mean of the channels, in µV."""
+    return np.array(
+        [ev.get_data(picks=roi).mean(axis=0) * 1e6 for ev in evokeds]
+    )
+
+
+bp.erp.difference({"Face − Car": rows(gap.evoked).mean(axis=0)}, times=times)
 
 # %%
 # One row per person, with a 95 % interval and significant times
 # ----------------------------------------------------------------
 
-index = [info.ch_names.index(c) for c in roi]
-rows = np.array([(f.data - c.data)[index].mean(axis=0) * 1e6 for f, c in zip(people["Face"], people["Car"])])
-bp.erp.difference({"Face − Car": rows}, times=times, band="ci95", sig_mask=(times > 0.13) & (times < 0.2))
+significant = (times > 0.13) & (times < 0.2)
+bp.erp.difference(
+    {"Face − Car": rows(gap.evoked)},
+    times=times,
+    band="ci95",
+    sig_mask=significant,
+)
 
 # %%
 # Two differences
 # -----------------
 
-scrambled = np.array(
-    [(f.data - c.data)[index].mean(axis=0) * 1e6 for f, c in zip(people["Scrambled face"], people["Scrambled car"])]
+scrambled = bp.difference(table, condition=("Scrambled face", "Scrambled car"))
+bp.erp.difference(
+    {"Intact": rows(gap.evoked), "Scrambled": rows(scrambled.evoked)},
+    times=times,
 )
-bp.erp.difference({"Intact": rows, "Scrambled": scrambled}, times=times)

@@ -1,6 +1,6 @@
 """
-tanova_gfp_topomap
-==================
+TANOVA with field power and maps
+================================
 """
 
 import numpy as np
@@ -26,5 +26,7 @@ bp.microstate.tanova_gfp_topomap(
 # -----------------
 
 bp.microstate.tanova_gfp_topomap(
-    average, {"Face − Car": dissimilarity(faces, cars)}, windows=[(0.08, 0.12, "P1"), (0.13, 0.20, "N170")]
+    average,
+    {"Face − Car": dissimilarity(faces, cars)},
+    windows=[(0.08, 0.12, "P1"), (0.13, 0.20, "N170")],
 )

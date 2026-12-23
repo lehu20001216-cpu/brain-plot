@@ -1,6 +1,6 @@
 """
-coverage
-========
+Time covered by each microstate
+===============================
 """
 
 from demo import state_rows
@@ -13,4 +13,6 @@ bp.microstate.coverage(state_rows["Face"].ravel())
 # Two conditions
 # ----------------
 
-bp.microstate.coverage({name: rows.ravel() for name, rows in state_rows.items()})
+bp.microstate.coverage(
+    {name: rows.ravel() for name, rows in state_rows.items()}
+)

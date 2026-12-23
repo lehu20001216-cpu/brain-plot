@@ -156,7 +156,7 @@ def topomap(
     info : mne.Info | None
         Channel and montage metadata. Required for arrays, not accepted for Evoked.
     time : float | None
-        Requested center in seconds (times 单位为秒), required for Evoked.
+        Requested center in seconds, required for Evoked.
         Unless averaging, the nearest sample is used. For a prepared array,
         the center is optional and only sets the title, displayed in ms.
     average : float | None

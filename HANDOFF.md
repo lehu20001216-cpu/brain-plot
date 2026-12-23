@@ -41,7 +41,6 @@ Only 4 inspection and diagnostic commands exist:
 | `brain-plot/references/*.md` | Per-domain agent references (`erp.md`, `microstate.md`, `tfr.md`, `cluster.md`, `source.md`, `plugins.md`, `customize.md`, etc.) |
 | `docs/rules.md` | Canonical house-style & layout rule list |
 | `docs/testing.md` | Local & headless CI testing guide |
-| `docs/manual/migration.rst` | v4-to-v5 API migration table |
 | `brainplot/__init__.py` | Lazy PEP 562 public API exports |
 | `brainplot/cli.py` | 4-command inspection/diagnostic CLI |
 | `.githooks/pre-commit` | Staged-snapshot Ruff, Skill contract, and routed pytest gate |

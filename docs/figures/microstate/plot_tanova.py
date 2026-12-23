@@ -1,5 +1,5 @@
 """
-tanova
+TANOVA
 ======
 """
 
@@ -15,7 +15,9 @@ def dissimilarity(a, b):
 
 
 late = times > 0
-bp.microstate.tanova({"Face − Car": dissimilarity(faces, cars)[late]}, times=times[late])
+bp.microstate.tanova(
+    {"Face − Car": dissimilarity(faces, cars)[late]}, times=times[late]
+)
 
 # %%
 # Significant times
@@ -34,7 +36,9 @@ bp.microstate.tanova(
 bp.microstate.tanova(
     {
         "Intact": dissimilarity(faces, cars)[late],
-        "Scrambled": dissimilarity(average["Scrambled face"], average["Scrambled car"])[late],
+        "Scrambled": dissimilarity(
+            average["Scrambled face"], average["Scrambled car"]
+        )[late],
     },
     times=times[late],
 )

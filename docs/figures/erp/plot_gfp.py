@@ -1,13 +1,15 @@
 """
-gfp
-===
-"""
+Global field power
+==================
 
-from demo import faces, people, speeds, two
+How far the voltage spreads over the scalp at each time.
+"""
 
 import brainplot as bp
 
-bp.erp.gfp({"Face": faces})
+evokeds = bp.datasets.n170_average()
+two = {"Face": evokeds["Face"], "Car": evokeds["Car"]}
+bp.erp.gfp({"Face": evokeds["Face"]})
 
 # %%
 # Two conditions
@@ -16,13 +18,14 @@ bp.erp.gfp({"Face": faces})
 bp.erp.gfp(two)
 
 # %%
-# People as lists, with a 95 % interval
-# ---------------------------------------
+# Everybody, with a 95 % interval
+# ---------------------------------
 
-bp.erp.gfp({"Face": people["Face"], "Car": people["Car"]}, band="ci95")
+table = bp.datasets.n170()
+bp.erp.gfp(table, hue="condition", condition=["Face", "Car"], band="ci95")
 
 # %%
 # Six steps of response time
 # ----------------------------
 
-bp.erp.gfp(speeds)
+bp.erp.gfp(bp.datasets.n170_speeds())

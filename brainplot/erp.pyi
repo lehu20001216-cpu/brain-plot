@@ -169,7 +169,7 @@ def waveform(
     times : array-like, optional
         Strictly increasing sample times for arrays; do not pass for MNE
         objects, which provide their own time grid.
-        Times are in seconds (times 单位为秒). See ``time_unit`` for display.
+        Times are in seconds. See ``time_unit`` for display.
     info : mne.Info, optional
         For arrays with channel rows, supply one channel per row. Do not
         pass it when `data` already contains MNE metadata.
@@ -204,7 +204,7 @@ def waveform(
         accepted). With None the means are plotted without a band.
     windows : iterable of tuple, optional
         ``(start, stop)`` or ``(start, stop, label)`` within the sample grid.
-        Times are in seconds (times 单位为秒).
+        Times are in seconds.
     polarity : {"negative_up", "positive_up"}, optional
         Direction of the physical EEG amplitude axis.
     time_unit : {"ms", "s"}, optional
@@ -455,7 +455,7 @@ def butterfly(
     data : mne.Evoked, mne.BaseEpochs or array-like, shape (n_channels, n_times)
         Channel amplitudes. Evoked/Epochs use their own times, info and volts.
     times : array-like, optional
-        Strictly increasing array time axis. Times are in seconds (times 单位为秒).
+        Strictly increasing array time axis. Times are in seconds.
         Required for arrays.
     info : mne.Info, optional
         Metadata corresponding to array rows. Required when using picks.
@@ -1093,7 +1093,7 @@ def butterfly_topomap(
     style : str | Style | None, optional
         Optional style preset override.
     topomap_args : dict | None, optional
-        Extra keyword arguments forwarded to :func:`brainplot._render.topomap.draw_topomap`.
+        Extra keyword arguments forwarded to the scalp maps.
 
     Parts
     -----

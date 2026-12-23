@@ -1,4 +1,4 @@
-"""Build examples/data/erpcore.npz from ERP CORE (Kappenman et al., 2021; CC BY 4.0): python build_erpcore_fixture.py DIR
+"""Build brainplot/_data/erpcore.npz from ERP CORE (Kappenman et al., 2021; CC BY 4.0): python build_erpcore_fixture.py DIR
 
 DIR holds, for every participant, the files of https://osf.io/thsqg/ named
 ``<n>_<N170|P3|N400|ERN>_erp_ar_diff_waves_lpfilt.erp`` and ``<n>_N170_…_epoch_interp_ar.set/.fdt``.
@@ -16,7 +16,7 @@ import numpy as np
 from scipy.io import loadmat
 from scipy.signal import butter, filtfilt
 
-OUT = Path(__file__).resolve().parent / "data" / "erpcore.npz"
+OUT = Path(__file__).resolve().parents[1] / "brainplot" / "_data" / "erpcore.npz"
 CONDS = {"N170": (0, 1, 2, 3), "P3": (0, 1), "N400": (0, 1), "ERN": (0, 1)}  # bins that hold conditions
 N_CH = 28
 TOO_FEW = {"N170": (16,)}  # two face trials survived artifact rejection

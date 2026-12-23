@@ -103,14 +103,9 @@ def raincloud(
     r"""
     Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
 
-    Recommended publication-ready geometries (Okabe-Ito, 95% CI, no heavy fills):
-    - ``'paired_points'``: within-subject dots linked by thin gray lines + mean & 95% CI (``ci=False`` leaves these out).
-      Without a subject column, groups of equal size are joined row by row.
-    - ``'point_ci'``: individual jittered dots + mean & 95% CI; with ``hue``, one dodged point per level.
-    - ``'interaction'``: group (``hue``) × condition (``x``) means with 95% CI and optional raw dots.
-
-    Other geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
-    ``'violin'``, ``'scatter'``) remain available for backwards compatibility.
+    ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); without a subject column,
+    groups of equal size are joined row by row. ``points`` shows every person beside the mean; with ``hue``, one point per
+    level. ``interaction`` shows the means of group (``hue``) × condition (``x``).
 
     ``colors`` gives one color per condition, in order or by name.
 
@@ -210,14 +205,9 @@ def box(
     r"""
     Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
 
-    Recommended publication-ready geometries (Okabe-Ito, 95% CI, no heavy fills):
-    - ``'paired_points'``: within-subject dots linked by thin gray lines + mean & 95% CI (``ci=False`` leaves these out).
-      Without a subject column, groups of equal size are joined row by row.
-    - ``'point_ci'``: individual jittered dots + mean & 95% CI; with ``hue``, one dodged point per level.
-    - ``'interaction'``: group (``hue``) × condition (``x``) means with 95% CI and optional raw dots.
-
-    Other geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
-    ``'violin'``, ``'scatter'``) remain available for backwards compatibility.
+    ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); without a subject column,
+    groups of equal size are joined row by row. ``points`` shows every person beside the mean; with ``hue``, one point per
+    level. ``interaction`` shows the means of group (``hue``) × condition (``x``).
 
     ``colors`` gives one color per condition, in order or by name.
 
@@ -312,14 +302,9 @@ def violin(
     r"""
     Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
 
-    Recommended publication-ready geometries (Okabe-Ito, 95% CI, no heavy fills):
-    - ``'paired_points'``: within-subject dots linked by thin gray lines + mean & 95% CI (``ci=False`` leaves these out).
-      Without a subject column, groups of equal size are joined row by row.
-    - ``'point_ci'``: individual jittered dots + mean & 95% CI; with ``hue``, one dodged point per level.
-    - ``'interaction'``: group (``hue``) × condition (``x``) means with 95% CI and optional raw dots.
-
-    Other geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
-    ``'violin'``, ``'scatter'``) remain available for backwards compatibility.
+    ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); without a subject column,
+    groups of equal size are joined row by row. ``points`` shows every person beside the mean; with ``hue``, one point per
+    level. ``interaction`` shows the means of group (``hue``) × condition (``x``).
 
     ``colors`` gives one color per condition, in order or by name.
 
@@ -413,14 +398,9 @@ def bar(
     r"""
     Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
 
-    Recommended publication-ready geometries (Okabe-Ito, 95% CI, no heavy fills):
-    - ``'paired_points'``: within-subject dots linked by thin gray lines + mean & 95% CI (``ci=False`` leaves these out).
-      Without a subject column, groups of equal size are joined row by row.
-    - ``'point_ci'``: individual jittered dots + mean & 95% CI; with ``hue``, one dodged point per level.
-    - ``'interaction'``: group (``hue``) × condition (``x``) means with 95% CI and optional raw dots.
-
-    Other geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
-    ``'violin'``, ``'scatter'``) remain available for backwards compatibility.
+    ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); without a subject column,
+    groups of equal size are joined row by row. ``points`` shows every person beside the mean; with ``hue``, one point per
+    level. ``interaction`` shows the means of group (``hue``) × condition (``x``).
 
     ``colors`` gives one color per condition, in order or by name.
 
@@ -523,14 +503,9 @@ def points(
     r"""
     Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
 
-    Recommended publication-ready geometries (Okabe-Ito, 95% CI, no heavy fills):
-    - ``'paired_points'``: within-subject dots linked by thin gray lines + mean & 95% CI (``ci=False`` leaves these out).
-      Without a subject column, groups of equal size are joined row by row.
-    - ``'point_ci'``: individual jittered dots + mean & 95% CI; with ``hue``, one dodged point per level.
-    - ``'interaction'``: group (``hue``) × condition (``x``) means with 95% CI and optional raw dots.
-
-    Other geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
-    ``'violin'``, ``'scatter'``) remain available for backwards compatibility.
+    ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); without a subject column,
+    groups of equal size are joined row by row. ``points`` shows every person beside the mean; with ``hue``, one point per
+    level. ``interaction`` shows the means of group (``hue``) × condition (``x``).
 
     ``colors`` gives one color per condition, in order or by name.
 
@@ -647,14 +622,9 @@ def paired(
     r"""
     Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
 
-    Recommended publication-ready geometries (Okabe-Ito, 95% CI, no heavy fills):
-    - ``'paired_points'``: within-subject dots linked by thin gray lines + mean & 95% CI (``ci=False`` leaves these out).
-      Without a subject column, groups of equal size are joined row by row.
-    - ``'point_ci'``: individual jittered dots + mean & 95% CI; with ``hue``, one dodged point per level.
-    - ``'interaction'``: group (``hue``) × condition (``x``) means with 95% CI and optional raw dots.
-
-    Other geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
-    ``'violin'``, ``'scatter'``) remain available for backwards compatibility.
+    ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); without a subject column,
+    groups of equal size are joined row by row. ``points`` shows every person beside the mean; with ``hue``, one point per
+    level. ``interaction`` shows the means of group (``hue``) × condition (``x``).
 
     ``colors`` gives one color per condition, in order or by name.
 
@@ -769,14 +739,9 @@ def interaction(
     r"""
     Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
 
-    Recommended publication-ready geometries (Okabe-Ito, 95% CI, no heavy fills):
-    - ``'paired_points'``: within-subject dots linked by thin gray lines + mean & 95% CI (``ci=False`` leaves these out).
-      Without a subject column, groups of equal size are joined row by row.
-    - ``'point_ci'``: individual jittered dots + mean & 95% CI; with ``hue``, one dodged point per level.
-    - ``'interaction'``: group (``hue``) × condition (``x``) means with 95% CI and optional raw dots.
-
-    Other geometries (``'raincloud'``, ``'box'``, ``'bar'``, ``'line'``,
-    ``'violin'``, ``'scatter'``) remain available for backwards compatibility.
+    ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); without a subject column,
+    groups of equal size are joined row by row. ``points`` shows every person beside the mean; with ``hue``, one point per
+    level. ``interaction`` shows the means of group (``hue``) × condition (``x``).
 
     ``colors`` gives one color per condition, in order or by name.
 

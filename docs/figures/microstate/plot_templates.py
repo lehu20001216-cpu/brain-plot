@@ -1,6 +1,6 @@
 """
-templates
-=========
+Microstate templates
+====================
 """
 
 from demo import cars, cluster, faces, info, templates
@@ -20,7 +20,12 @@ bp.microstate.templates(solutions, info)
 # Correlation with a reference
 # ------------------------------
 
-bp.microstate.templates({"Face": templates, "Car": cluster(cars, 4)}, info, reference=templates, correlation=True)
+bp.microstate.templates(
+    {"Face": templates, "Car": cluster(cars, 4)},
+    info,
+    reference=templates,
+    correlation=True,
+)
 
 # %%
 # Named states

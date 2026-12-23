@@ -1,12 +1,13 @@
 """
-butterfly_topomap
-=================
-"""
+Butterfly plot with scalp maps
+==============================
 
-from demo import faces
+Maps at the peaks of the global field power.
+"""
 
 import brainplot as bp
 
+faces = bp.datasets.n170_average()["Face"]
 bp.erp.butterfly_topomap(faces)
 
 # %%

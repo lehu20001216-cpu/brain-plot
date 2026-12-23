@@ -1,6 +1,6 @@
 """
-gfp
-===
+Global field power by microstate
+================================
 """
 
 from demo import faces, states, two

@@ -11,12 +11,14 @@
     button.hidden = !n;
   };
 
-  const page = location.pathname.match(/figures\/(\w+)\/plot_(\w+)\.html/);
+  const page = location.pathname.match(/(?:auto_examples\/)?(\w+)\/plot_(\w+)\.html/);
   if (page) {
+    const name = page[1] === "quickstart" ? "Quickstart" : `bp.${page[1]}.${page[2]}`;
     document.querySelectorAll("img.figure").forEach((img) => {
       const heading = img.closest("section").querySelector("h1, h2");
       const state = heading.tagName === "H1" ? "shortest call" : heading.firstChild.textContent.trim();
-      const id = `bp.${page[1]}.${page[2]} / ${state}`;
+      const nth = [...img.closest("section").querySelectorAll("img.figure")].indexOf(img) + 1;
+      const id = `${name} / ${state}${nth > 1 ? ` (${nth})` : ""}`;
       const note = document.createElement("textarea");
       note.className = "note";
       note.rows = 1;
@@ -35,8 +37,9 @@
         fit();
         count();
       });
-      const size = img.closest("section").querySelector("p.size");
-      (size || img).after(note);
+      const figure = img.closest("a") || img;
+      const size = figure.nextElementSibling;
+      (size?.matches("p.size") ? size : figure).after(note);
       fit();
     });
   }

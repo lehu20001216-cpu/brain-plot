@@ -1,7 +1,0 @@
-[TEMPLATE_CONFIGURATION]
-name = EEG plotting guide
-template = article
-
-[contents_page]
-top_margin = 1.55cm
-bottom_margin = 1.40cm

@@ -261,7 +261,7 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_ch
         if raw.ndim != 2 or not len(raw) or raw.shape[1] != n_channels:
             raise ValueError("Map data require shape (n_channels,) or (n_maps, n_channels) matching info.")
         if centers is not None and len(centers) != len(raw):
-            raise ValueError("The number of times (times 单位为秒) must match the number of array maps.")
+            raise ValueError("The number of times must match the number of array maps.")
         values = raw[:, idx]
     # MNE receives prepared values and private channel metadata only.
     values = values * scale
@@ -454,7 +454,7 @@ def plot_topomap(
     info : mne.Info | None
         Channel and montage metadata. Required for arrays, not accepted for Evoked.
     time : float | None
-        Requested center in seconds (times 单位为秒), required for Evoked.
+        Requested center in seconds, required for Evoked.
         Unless averaging, the nearest sample is used. For a prepared array,
         the center is optional and only sets the title, displayed in ms.
     average : float | None
@@ -777,7 +777,7 @@ def plot_topomap_row(
     info : mne.Info | None
         Channel and montage metadata. Required for arrays, not accepted for Evoked.
     times : array-like of float | None
-        Map centers; times are in seconds (times 单位为秒). Required for Evoked where order
+        Map centers; times are in seconds. Required for Evoked where order
         determines panel order. For prepared arrays, these are optional centers
         used only in titles (displayed in ms unless ``labels`` overrides them).
     average : float | None

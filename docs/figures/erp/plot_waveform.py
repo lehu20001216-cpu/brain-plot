@@ -1,11 +1,15 @@
 """
-waveform
-========
+Waveforms of conditions and groups
+==================================
+
+Averages by name, or a table with a row per person and condition.
 """
 
-from demo import cars, crossed, faces, people, roi, speeds, table, two
-
 import brainplot as bp
+
+evokeds = bp.datasets.n170_average()
+two = {"Face": evokeds["Face"], "Car": evokeds["Car"]}
+roi = ["PO7", "PO8", "P7", "P8"]
 
 bp.erp.waveform(two, picks=roi)
 
@@ -22,39 +26,59 @@ bp.erp.waveform(two, picks=roi, windows=[(0.13, 0.20, "N170")])
 bp.erp.waveform(two, by="electrode")
 
 # %%
-# People as lists, with a 95 % interval
-# ---------------------------------------
+# Everybody, with a 95 % interval
+# ---------------------------------
+#
+# :func:`brainplot.datasets.n170` has a row per person and condition, like the table of :func:`brainplot.read_evokeds`.
 
-bp.erp.waveform({"Face": people["Face"], "Car": people["Car"]}, picks=roi, band="ci95")
+table = bp.datasets.n170()
+bp.erp.waveform(
+    table, picks=roi, hue="condition", condition=["Face", "Car"], band="ci95"
+)
 
 # %%
 # Six steps of response time
 # ----------------------------
 
-bp.erp.waveform(speeds, picks=roi)
+bp.erp.waveform(bp.datasets.n170_speeds(), picks=roi)
 
 # %%
 # Two factors
 # -------------
 
+crossed = {
+    "Face/Intact": evokeds["Face"],
+    "Car/Intact": evokeds["Car"],
+    "Face/Scrambled": evokeds["Scrambled face"],
+    "Car/Scrambled": evokeds["Scrambled car"],
+}
 bp.erp.waveform(crossed, picks=roi, split=1)
 
 # %%
 # Long names
 # ------------
 
-bp.erp.waveform({"Upright photographs of faces": faces, "Upright photographs of cars": cars}, picks=roi)
+long = {
+    "Upright photographs of faces": evokeds["Face"],
+    "Upright photographs of cars": evokeds["Car"],
+}
+bp.erp.waveform(long, picks=roi)
 
 # %%
 # Groups of people
 # ------------------
-#
-# A table with a row per person and condition; see ``bp.read_evokeds``.
 
-bp.erp.waveform(table, picks=roi, hue="condition", split="sex", condition=["Face", "Car"])
+bp.erp.waveform(
+    table, picks=roi, hue="condition", split="sex", condition=["Face", "Car"]
+)
 
 # %%
 # The difference of two conditions, compared between groups
 # -----------------------------------------------------------
 
-bp.erp.waveform(bp.difference(table, condition=("Face", "Car")), picks=roi, hue="sex", band="ci95")
+bp.erp.waveform(
+    bp.difference(table, condition=("Face", "Car")),
+    picks=roi,
+    hue="sex",
+    band="ci95",
+)
