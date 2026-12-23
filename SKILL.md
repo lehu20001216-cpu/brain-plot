@@ -38,7 +38,7 @@ Route first, then read the corresponding reference doc before running:
 |---|---|---|
 | Check environment, version, or supported plot types | `brainplot check-env` / `brainplot version` / `brainplot list-types` | `references/spec.md` |
 | Inspect a data file or folder (BIDS, MNE, Cartool, FieldTrip, EEGLAB, BESA, CSV) | `brainplot inspect` / `bp.inspect(path)` / `bp.load(path)` | `references/spec.md` |
-| Multi-panel / composite figure (any mix of modalities) | `bp.mosaic.compose_mosaic(...)`; own axes: `bp.mosaic(...)` | `references/compose.md` |
+| Multi-panel / composite figure (any mix of modalities) | `bp.compose([panel, ...], [...])`; exact placement: `bp.mosaic.compose_mosaic(...)`; own axes: `bp.mosaic(...)` | `references/compose.md` |
 | ERP waveforms, joint butterfly + peak topomaps, ERP images | `bp.erp.waveform(...)` / `bp.erp.butterfly_topomap(...)` / `bp.erp.erpimage(...)` | `references/erp.md` |
 | Scalp topomaps (single, row, PSD band, uncertainty) | `bp.topo.plot(...)` | `references/erp.md` |
 | Microstate templates, butterfly, GFP, segmentation ribbon, approach grids | `bp.microstate.plot(...)` | `references/microstate.md` |
