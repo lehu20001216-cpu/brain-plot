@@ -259,6 +259,7 @@ def plot_gfp(
     hatch=None,
     time_unit="ms",
     ylim=None,
+    gev=None,
     compose=False,
     ax=None,
     style=None,
@@ -285,6 +286,8 @@ def plot_gfp(
     labels : array-like, optional
         One precomputed state per sample; None entries are not filled. No
         labels are fitted, reordered by amplitude, or smoothed.
+    gev : float, optional
+        Global explained variance of the states, 0 to 1, written in the upper right corner.
     time_unit : {"ms", "s"}, optional
         Display milliseconds (default) or seconds; input and plotted
         coordinates remain in seconds.
@@ -409,6 +412,9 @@ def plot_gfp(
         color=active.ink,
         labelpad=1 if is_legacy else 3,
     )
+    if gev is not None:
+        look = {"fontproperties": house_font(active.tick_size, legacy=is_legacy), "color": active.ink}
+        tag("stat_text", ax.text(1.0, 0.99, f"GEV {gev:.2f}", transform=ax.transAxes, ha="right", va="top", **look))
     return ax
 
 

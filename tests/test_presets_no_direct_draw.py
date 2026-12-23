@@ -18,7 +18,8 @@ REFACTORED_PRESETS = (
     "plot_cluster_summary",
     "plot_source_wave",
     "plot_microstate_compare_grid",
-    "plot_microstate_subject_ribbons",
+    "_plot_states_by_row",
+    "plot_tanova_combo",
 )
 
 FORBIDDEN_ATTR_CALLS = {

@@ -16,11 +16,12 @@ from ._tokens import LAYOUT_TOKENS
 
 # mm; data boxes have one height, and "square" figures are as wide as high
 _HEIGHT = 34.0
-_WIDTH = {"waveform": 62.0, "tfr": 46.0, "points": 40.0, "generalization": _HEIGHT, "confusion": _HEIGHT}
 _SQUARE = {"generalization", "confusion", "transitions", "connectivity"}
+_WIDTH = {"waveform": 62.0, "tfr": 46.0, "points": 40.0, **dict.fromkeys(_SQUARE, _HEIGHT)}
 _HEAD, _SMALLEST_HEAD = 26.0, 14.0
+TEMPLATE_BOX = 1.2  # side of the axes of a microstate template, in heads: the ears are inside
 _ROW_GAP = 5.0
-_BLOCK_HEAD = (_HEIGHT - _ROW_GAP) / 2  # two rows of maps are as high as the waveform beside them
+BLOCK_HEAD_MM = (_HEIGHT - _ROW_GAP) / 2  # two rows of maps are as high as the waveform beside them
 
 
 @dataclass(frozen=True)
@@ -88,6 +89,16 @@ def _maps(p: Panel) -> tuple[list[np.ndarray], Any, list[str]]:
     return [m for row in rows for m in row], info, shown(names)
 
 
+def _states(p: Panel) -> list[str]:
+    """The names of the maps of a templates panel."""
+    if p.title is not None:
+        raise ValueError("title= has no effect on a templates panel; its maps carry their names, set with labels=.")
+    centers = p.args[0] if p.args else p.options["centers"]
+    if isinstance(centers, Mapping):
+        raise TypeError("a templates panel takes one set of templates; bp.microstate.templates draws several as rows.")
+    return list(p.options.get("labels") or (f"S{i + 1}" for i in range(len(np.atleast_2d(centers)))))
+
+
 def full_rows(n: int) -> int:
     """Rows for ``n`` equal panels with no empty cell, never taller than wide: 4 is 2 by 2, 6 is 2 by 3, 5 one row."""
     return max(r for r in range(1, math.isqrt(n) + 1) if n % r == 0)
@@ -149,6 +160,7 @@ def compose(*rows: Sequence[Panel], style: Any = None, max_width_mm: float = 180
         name_width_mm,
         panel_spec,
         shared_rounded_vlim,
+        templates_panel_spec,
         topo_maps_panel_spec,
     )
     from ._parts import trial
@@ -164,7 +176,12 @@ def compose(*rows: Sequence[Panel], style: Any = None, max_width_mm: float = 180
     grid = [[f"{r}.{i}" for i in range(len(row))] for r, row in enumerate(given)]
     panels = {k: p for keys, row in zip(grid, given) for k, p in zip(keys, row)}
     maps = {k: _maps(p) for k, p in panels.items() if p.figure == "topomap"}
+    states = {k: _states(p) for k, p in panels.items() if p.figure == "templates"}
     found: dict[str, dict[str, Any]] = {k: {} for k in panels}  # arguments that follow from the other panels
+    if states:  # the named maps are the key of the states; without states in colour their names stay black
+        found |= {k: {"legend": False} for k, p in panels.items() if p.figure == "share"}
+        if not any(p.figure in ("share", "ribbon", "coverage") or "labels" in p.options for p in panels.values()):
+            found |= {k: {"colors": [resolve_style(style).ink] * len(names)} for k, names in states.items()}
 
     units: dict[str, list[str]] = {}
     for k in maps:
@@ -215,6 +232,13 @@ def compose(*rows: Sequence[Panel], style: Any = None, max_width_mm: float = 180
             look["masks"] = [None] * (len(ms) - 1) + [look.pop("mask", None)]
             look.pop("info", None)
             return topo_maps_panel_spec(ms, info, labels=names, group_header=_title(p), style=style, **look)
+        if k in states:
+            return templates_panel_spec(
+                partial(p.draw, *p.args, **{**found[k], **p.options}),
+                n_templates=len(states[k]),
+                diameter_mm=TEMPLATE_BOX * min(head, BLOCK_HEAD_MM),  # a key, not the subject of the figure
+                gap_mm=3.0,
+            )
         size = p.size or (_WIDTH.get(p.figure, 50.0), _HEIGHT)
         return panel_spec(partial(p.draw, *p.args, **{**found[k], **p.options}), size, title=_title(p))
 
@@ -228,7 +252,8 @@ def compose(*rows: Sequence[Panel], style: Any = None, max_width_mm: float = 180
     groups: dict[Any, list[str]] = {}
     for k, ax in axes.items():
         guide = extract_legend_guide(ax)
-        if guide is not None and len(guide.entries) > 1:
+        named = any({e[0] for e in guide.entries} <= set(names) for names in states.values()) if guide else True
+        if not named and len(guide.entries) > 1:  # template maps name the states themselves
             groups.setdefault(guide.entries, []).append(k)
     for members in groups.values():
         waves = [k for k in members if panels[k].figure == "waveform" and "ylim" not in panels[k].options]
@@ -246,14 +271,23 @@ def compose(*rows: Sequence[Panel], style: Any = None, max_width_mm: float = 180
             found[k]["vlim"] = (min(n.vmin for n in norms), max(n.vmax for n in norms))
 
     # Heads as large as the fullest row allows with its other panels at three quarters of their width
-    largest = _BLOCK_HEAD if any(rows_of(k) > 1 for k in maps) else _HEAD
+    columns = {k: -(-len(maps[k][0]) // rows_of(k)) for k in maps} | {
+        k: TEMPLATE_BOX * len(names) for k, names in states.items()
+    }
+    heads = [sum(columns.get(k, 0) for k in keys) for keys in grid]
+    largest = _HEAD
+    blocks = {k for k in maps if rows_of(k) > 1}
+    plots_w = max((sum(measured[k].data_w_mm for k in keys) for keys in grid if set(keys) - set(maps)), default=0)
+    if blocks or (plots_w and any(len(keys) > 1 and set(keys) <= set(maps) for keys in grid)):
+        largest = BLOCK_HEAD_MM
+        if not blocks & flanked:  # below the plots, heads grow with the width of these and stay close together
+            most = max(n for keys, n in zip(grid, heads) if set(keys) <= set(maps))
+            largest = min(_HEAD, max(BLOCK_HEAD_MM, plots_w / (1.3 * most - 0.3)))
     bars_mm = [_measure_color_guide_mm(g, bar_height_mm=0.6 * largest, style=style) for g in colours.values()]
     bar = max((LAYOUT_TOKENS.cbar_gap_mm + w + right for w, right, *_ in bars_mm), default=0.0)
     first, last = (
         max(getattr(measured[keys[i]], side) for keys in grid) for i, side in ((0, "left_mm"), (-1, "right_mm"))
     )
-    columns = {k: -(-len(maps[k][0]) // rows_of(k)) for k in maps}
-    heads = [sum(columns.get(k, 0) for k in keys) for keys in grid]
 
     room = [largest]
     for keys, n in zip(grid, heads):

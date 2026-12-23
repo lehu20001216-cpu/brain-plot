@@ -289,7 +289,8 @@ def _group_tight_deco_mm(
     return (lx, rx, tx, bx)
 
 
-_MAX_SPREAD = 1.8  # widest gap between maps of one row, in map diameters
+# Widest gap between maps of one row, in map diameters; templates have some room around the head already
+_MAX_SPREAD = {"grid": 0.5, "templates": 0.25}
 
 
 @dataclass
@@ -504,13 +505,15 @@ def templates_panel_spec(
     n_templates: int,
     diameter_mm: float | None = None,
     gap_mm: float | None = None,
+    title: str | None = None,
     group: str | None = None,
     label_panel: bool = True,
     panel_label: str | None = None,
 ) -> PanelSpec:
     """Create a declarative row of microstate template topomaps (24 mm including colored frame).
 
-    Without ``gap_mm`` the row spreads to the width of the panels above or below it.
+    Without ``gap_mm`` the row spreads to the width of the panels above or below it. ``title`` stands above the names of
+    the maps.
     """
     spread = gap_mm is None
     gap_mm = 3.5 if gap_mm is None else gap_mm
@@ -522,7 +525,13 @@ def templates_panel_spec(
         label_panel=label_panel,
         panel_label=panel_label,
         kind="templates",
-        meta={"n_templates": int(n_templates), "diameter_mm": d, "gap_mm": float(gap_mm), "spread": spread},
+        meta={
+            "n_templates": int(n_templates),
+            "diameter_mm": d,
+            "gap_mm": float(gap_mm),
+            "spread": spread,
+            "title": title,
+        },
     )
 
 
@@ -811,6 +820,11 @@ def _measure_spec(key: Any, spec: PanelSpec, *, style: Any, dpi: int = 300) -> M
         FigureCanvasAgg(fig)
         t_axes = [fig.add_axes([(pad + i * (d + gap)) / fw_mm, pad / fh_mm, d / fw_mm, d / fh_mm]) for i in range(n_t)]
         res = spec.draw(t_axes)
+        if spec.meta["title"]:
+            named = any(getattr(t, "_brainplot_part", None) == "name" for ax in t_axes for t in ax.texts)
+            spec.meta["letter_up"] = 1.6 * active.title_size if named else 0.0  # above the names of the maps
+            look = {"size": active.title_size, "color": active.ink, "legacy": is_legacy}
+            panel_name(t_axes[0], spec.meta["title"], up=spec.meta["letter_up"], **look)
         guides = list(getattr(res, "guides", ()) or ())
         fig.canvas.draw()
         _rp0 = t_axes[0].get_position()
@@ -820,12 +834,12 @@ def _measure_spec(key: Any, spec: PanelSpec, *, style: Any, dpi: int = 300) -> M
             key=key,
             data_w_mm=gw,
             data_h_mm=gh,
-            left_mm=l_mm,
+            left_mm=max(l_mm, 1.5) if spec.label_panel else l_mm,  # the letter stands left of the first map
             right_mm=r_mm,
             top_mm=t_mm,
             bottom_mm=b_mm,
             guides=guides,
-            extra={"d_mm": d, "gap_mm": gap, "n_templates": n_t, "ax_nat_mm": nat_t},
+            extra={"templates": True, "head_diameter_mm": d, "step_x": d + gap, "ncol": n_t, "ax_nat_mm": nat_t},
         )
 
     if spec.kind == "stack":
@@ -956,7 +970,8 @@ def _justify_rows(
         for k, n in between.items():
             m = measured[k]
             step, d = m.extra["step_x"], m.extra["head_diameter_mm"]
-            wider = max(0.0, min(spare / sum(between.values()), (1 + _MAX_SPREAD) * d - step))
+            most = _MAX_SPREAD["templates" if "templates" in m.extra else "grid"]
+            wider = max(0.0, min(spare / sum(between.values()), (1 + most) * d - step))
             measured[k] = replace(m, data_w_mm=m.data_w_mm + n * wider, extra={**m.extra, "step_x": step + wider})
         x = margin
         for i, k in enumerate(row):
@@ -970,7 +985,16 @@ def _justify_rows(
                 m = measured[k]
                 measured[k] = replace(m, data_w_mm=w, extra={**m.extra, "x0_mm": x})
             x += w + right[r, i]
+        if len(row) == 1 and "templates" in measured[row[0]].extra:
+            _centre(measured, row[0], x - right[r, 0], width - margin - right[r, 0])
     return width, bars
+
+
+def _centre(measured: dict[Any, MeasuredSlot], key: Any, end: float, edge: float) -> None:
+    """Set a row of maps that ends at ``end`` in the middle of the room up to ``edge``; its letter stays at the left."""
+    m = measured[key]
+    aside = 0.5 * (edge - end)
+    measured[key] = replace(m, extra={**m.extra, "x0_mm": m.extra["x0_mm"] + aside, "inset_mm": -aside})
 
 
 def _assign_colorbars(
@@ -1356,11 +1380,16 @@ def compose_mosaic(
         if any(max(x0 - right, left - x1) < 1.5 * gap_new for left, right in beside):
             gap_new = (x1 - x0) / n - d
             inset = 0.5 * gap_new
-        if not float(spec.meta.get("gap_mm", spec.meta.get("col_gap_mm"))) < gap_new <= _MAX_SPREAD * d:
+        gap = float(spec.meta.get("gap_mm", spec.meta.get("col_gap_mm")))
+        if spec.kind == "templates" and gap_new > _MAX_SPREAD["templates"] * d and not beside:
+            measured[k] = replace(m, extra={**m.extra, "x0_mm": x0})
+            _centre(measured, k, x0 + n * d + (n - 1) * gap, x1)
             return
-        extra = {"gap_mm": gap_new, "x0_mm": x0 + inset}
+        if not gap < gap_new <= _MAX_SPREAD[spec.kind] * d:
+            return
+        extra = {"step_x": d + gap_new, "x0_mm": x0 + inset}
         if spec.kind == "grid":
-            extra |= {"step_x": d + gap_new, "inset_mm": 0.5 * (m.extra["ax_side_mm"] - d)}
+            extra["inset_mm"] = 0.5 * (m.extra["ax_side_mm"] - d)
         measured[k] = replace(m, extra={**m.extra, **extra})
 
     for k in specs:
@@ -1446,16 +1475,17 @@ def compose_mosaic(
             lead_axes[k] = g_axes[0]
 
         elif spec.kind == "templates":
-            n_t = int(m.extra["n_templates"])
-            d_t = float(m.extra["d_mm"])
-            gap_t = float(m.extra["gap_mm"])
+            n_t, d_t, step_x = m.extra["ncol"], m.extra["head_diameter_mm"], m.extra["step_x"]
             t_axes = [
                 fig.add_axes(
-                    [sc(dx0 + i * (d_t + gap_t)) / fig_w_mm, sc(dy0) / fig_h_mm, sc(d_t) / fig_w_mm, sc(d_t) / fig_h_mm]
+                    [sc(dx0 + i * step_x) / fig_w_mm, sc(dy0) / fig_h_mm, sc(d_t) / fig_w_mm, sc(d_t) / fig_h_mm]
                 )
                 for i in range(n_t)
             ]
             spec.draw(t_axes)
+            if spec.meta["title"]:
+                look = {"size": active.title_size, "color": active.ink, "legacy": is_legacy}
+                panel_name(t_axes[0], spec.meta["title"], right=letter_shift(k), up=letter_rise(k), **look)
             for tax in t_axes:
                 fig._brainplot_natural_sizes_mm[id(tax)] = m.extra.get("ax_nat_mm", (d_t, d_t))
             placed_axes[k] = t_axes
@@ -1499,6 +1529,15 @@ def compose_mosaic(
                             if ck not in cbar_assign:
                                 cbar_assign[ck] = item
                                 break
+
+    # Named template maps are the key of the states in the other panels.
+    states = {
+        t.get_text() for k, s in specs.items() if s.kind == "templates" for ax in placed_axes[k] for t in ax.texts
+    }
+    for ax in fig.axes if states else ():
+        names = [n for n in ax.get_legend_handles_labels()[1] if not n.startswith("_")]
+        if set(names) <= states:
+            ax._brainplot_inline_legend_labels = tuple(names)
 
     # Step 3: Draw deduplicated guides into their reserved slots.
     if any(

@@ -125,7 +125,10 @@ AS_DRAWN: dict[str, dict[str, dict[str, Any]]] = {
     "tanova": _CURVES,
     "quantiles": {k: v for k, v in _CURVES.items() if k != "event_line"},
     "butterfly": {"line": _STROKE, "gfp": _STROKE, "name": _TEXT_LOOK, "event_line": _STROKE},
-    "microstate.gfp": {"line": _STROKE, "state": _AREA, "divider": _STROKE, "event_line": _STROKE, "legend": _LEGEND},
+    "microstate.gfp": {
+        **{"line": _STROKE, "state": _AREA, "divider": _STROKE, "event_line": _STROKE, "legend": _LEGEND},
+        "stat_text": _TEXT_LOOK,
+    },
     "erpimage": {"image": _IMAGE, "overlay": _STROKE, "event_line": _STROKE, "colorbar": _SCALE},
     "tfr": {"image": _IMAGE, "significance": _RULE, "event_line": _STROKE, "colorbar": _SCALE},
     "psd": {
@@ -210,6 +213,7 @@ LOOKS.update(AS_DRAWN)
 _PANELS = {
     "templates_gfp": ("templates", "microstate.gfp"),
     "templates_butterfly_ribbon": ("templates", "microstate.gfp", "ribbon"),
+    "tanova_gfp_topomap": ("tanova", "gfp", "topomap"),
 }
 # Parts drawn once per condition, window or state
 LISTED = {"line", "band", "window", "point", "estimate", "errorbar", "bar", "box", "median", "whisker", "density"}

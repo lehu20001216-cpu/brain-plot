@@ -36,7 +36,7 @@ FIGURES: dict[str, tuple[str, ...]] = {
         "tanova",
         "templates_butterfly_ribbon",
         "templates_gfp",
-        "templates_ribbon",
+        "tanova_gfp_topomap",
     ),
     "decoding": ("decoding", "generalization", "confusion"),
     "stats": (
@@ -161,7 +161,6 @@ OLD_FUNCTIONS: dict[str, dict[str, tuple[str, str]]] = {
     "microstate": {
         "states": ("bp.microstate.templates_butterfly_ribbon(...)", "templates_butterfly_ribbon"),
         "compare_grid": ("bp.microstate.templates_gfp(...)", "templates_gfp"),
-        "subject_ribbons": ("bp.microstate.templates_ribbon(...)", "templates_ribbon"),
     },
     "stats": {"cluster_summary": ("bp.stats.raster_topomap(...)", "raster_topomap")},
     "source": {"wave": ("bp.source.envelope_waveform(...)", "envelope_waveform")},

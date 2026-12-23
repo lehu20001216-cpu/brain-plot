@@ -308,6 +308,90 @@ def test_a_panel_of_several_windows_is_a_table(two, info):
         bp.compose([bp.topo.topomap.panel(two, window=spans, mask=[info.ch_names[0]])])
 
 
+def test_microstate_templates_are_a_panel_and_the_key_of_the_states(two, info, tmp_path):
+    ms, centers = bp.microstate, np.random.default_rng(3).normal(size=(4, 32))
+    labels = np.repeat(["S1", "S2", "S3", "S4"], -(-two["A"].times.size // 4))[: two["A"].times.size]
+    gfp = [ms.gfp.panel(ev, labels=labels, title=name) for name, ev in two.items()]
+    d = bp.compose([ms.templates.panel(centers, info)], gfp)
+    assert len(_slots(d)["0.0"]) == 4 and not d.fig.legends
+    d.save(tmp_path / "a.png", dpi=80)
+    with pytest.raises(ValueError, match="labels="):
+        bp.compose([ms.templates.panel(centers, info, title="Maps")])
+    ms.templates_gfp(two["A"], {"K-means": centers, "AAHC": centers}, window_ms=(0, 400)).save(
+        tmp_path / "b.png", dpi=80
+    )
+
+
+def test_microstate_conditions_are_named_and_as_wide_as_the_templates(two, info):
+    centers = np.random.default_rng(3).normal(size=(4, 32))
+    draw = partial(bp.microstate.templates_butterfly_ribbon, centers=centers, window_ms=(0, 400))
+    d = draw(two, blocks=("topo", "butterfly"))
+    assert {"A", "B"} <= {t.get_text() for ax in d.fig.axes for t in ax.findobj(matplotlib.text.Text)}
+    d = draw({"A": two["A"]})
+    d.fig.canvas.draw()
+    s = _slots(d)
+    maps, plot = [ax.get_window_extent() for ax in s["topo"]], s["cell_0_0"][0].get_window_extent()
+    assert abs(plot.x0 - maps[0].x0) < 0.02 * d.fig.dpi and abs(plot.x1 - maps[-1].x1) < 0.02 * d.fig.dpi
+
+
+def _texts(axes):
+    return [t.get_text() for ax in axes for t in ax.texts if t.get_text()]
+
+
+def test_solutions_with_more_states_are_rows_and_keep_the_numbers_of_the_states(info, tmp_path):
+    six = np.random.default_rng(3).normal(size=(6, 32))
+    d = bp.microstate.templates({3: six[[3, 0, 2]], 5: six[[4, 1, 0, 3, 2]], 6: six}, info)
+    s = _slots(d)
+    assert _texts(s["0"]) == ["S1", "K = 3", "S3", "S4"]
+    assert [t for t in _texts(s["1"]) if t[0] == "S"] == ["S1", "S2", "S3", "S4", "S5"]
+    assert s["0"][0].get_position().x0 == pytest.approx(s["2"][0].get_position().x0)
+    d.save(tmp_path / "k.png", dpi=80)
+    r = _texts(_slots(bp.microstate.templates({"K = 3": six[:3]}, info, reference=six, correlation=True))["0"])
+    assert r.count("r = 1.00") == 3
+    with pytest.raises(ValueError, match="labels has no effect"):
+        bp.microstate.templates({3: six[:3]}, info, labels=["A", "B", "C"])
+
+
+def test_methods_and_trial_counts_are_compared_with_a_reference(two, tmp_path):
+    ms, ref = bp.microstate, np.random.default_rng(3).normal(size=(4, 32))
+    look = {"reference": ref, "window_ms": (0, 400)}
+    sets = {f"M{i}": ref[np.roll(range(4), i)] for i in range(6)}
+    d = ms.templates_gfp(two["A"], sets, **look)
+    s = _slots(d)
+    assert all([t for t in _texts(s[f"tpl_{i}"]) if t[0] == "S"] == ["S1", "S2", "S3", "S4"] for i in range(6))
+    assert _texts(s["gfp_0"])[0].startswith("GEV ")
+    assert s["tpl_0"][0].get_position().y0 == pytest.approx(s["tpl_2"][0].get_position().y0)  # two rows of three
+    d.save(tmp_path / "a.png", dpi=80)
+    d = ms.templates_butterfly_ribbon(two, {"A": ref, "B": ref[::-1]}, **look)
+    assert not any(t.startswith("r = ") for t in _texts(_slots(d)["tpl_1"]))
+    shown = ms.templates_butterfly_ribbon(two, {"A": ref, "B": ref[::-1]}, correlation=True, **look)
+    assert _texts(_slots(shown)["tpl_1"]).count("r = 1.00") == 4
+    with pytest.raises(ValueError, match="needs reference="):
+        ms.templates_gfp(two["A"], sets, correlation=True)
+    d.save(tmp_path / "b.png", dpi=80)
+    d = ms.templates_butterfly_ribbon(two, {"A": ref, "B": ref[::-1]}, layout="stacked", **look)
+    s = _slots(d)
+    maps, gfp, wave = (s[k][0].get_position() for k in ("tpl_0", "gfp_0", "wave_0"))
+    assert maps.y0 > gfp.y1 and wave.x0 > gfp.x1 and wave.y1 == pytest.approx(maps.y1, abs=0.01)
+    d.save(tmp_path / "c.png", dpi=80)
+    with pytest.raises(ValueError, match="one set of templates per condition"):
+        ms.templates_butterfly_ribbon(two, {"A": ref}, **look)
+
+
+def test_tanova_stands_above_the_maps_of_its_windows(two, tmp_path):
+    times = two["A"].times
+    d = bp.microstate.tanova_gfp_topomap(
+        two, {"A − B": np.abs(np.sin(times))}, windows=[(0.1, 0.15), (0.2, 0.3), (0.3, 0.4)], sig_mask=times > 0.2
+    )
+    s = _slots(d)
+    assert len(s["1.0"]) == len(s["1.1"]) == 3
+    curve, face = s["0.0"][0].lines[0].get_color(), s["0.1"][0].lines[0].get_color()
+    assert matplotlib.colors.to_hex(curve) != matplotlib.colors.to_hex(face)
+    head = s["1.0"][0].get_position().width * d.fig.get_size_inches()[0] * 25.4
+    assert head < 22
+    d.save(tmp_path / "t.png", dpi=80)
+
+
 def test_compose_names_a_wrong_panel(two):
     with pytest.raises(TypeError, match="one list of panels per row"):
         bp.compose([bp.erp.waveform])

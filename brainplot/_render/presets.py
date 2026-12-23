@@ -18,13 +18,13 @@ from typing import Any
 
 import numpy as np
 
-from .._assemble import full_rows
+from .._assemble import BLOCK_HEAD_MM, TEMPLATE_BOX, full_rows
 from .._design import shown
 from .._display import Display
 from .._slide_helpers import STATE_COLOURS, segment
 from .._style import resolve_style
 from .._compose import round_symmetric_limit, scale_for
-from .._tokens import COMPOSE_CELL_MM, LAYOUT_TOKENS
+from .._tokens import COMPOSE_CELL_MM
 
 
 def _sample_mask(ms: np.ndarray, lo: float, hi: float) -> np.ndarray:
@@ -315,6 +315,9 @@ def plot_microstate_states(
     polarity: str = "sensitive",
     blocks: Sequence[str] = ("topo", "butterfly", "ribbon"),
     state_labels: Sequence[str] | None = None,
+    reference: Any = None,
+    correlation: bool = False,
+    layout: str = "side",
     colors: Sequence[str] | None = None,
     axes_style: str | None = None,
     figsize: tuple[float, float] | None = None,
@@ -322,7 +325,13 @@ def plot_microstate_states(
     style: Any = None,
     **kwargs: Any,
 ) -> Display:
-    """Declarative 3-in-1 microstate figure composed via ``compose_mosaic`` (3 cols × 2 rows)."""
+    """Templates above the channels, GFP and state ribbon of each condition.
+
+    ``centers`` is one set of templates, or ``{condition: templates}``: then each condition is a row with its own maps,
+    such as averages of 1, 2, 4 and 8 trials. ``reference`` is a set of templates that gives these states their order;
+    ``correlation=True`` writes the correlation with it below each map. ``layout="stacked"`` puts the maps of a row close above its GFP instead of
+    beside it.
+    """
     from .. import microstate as _ms
     from ..mosaic import (
         compose_mosaic,
@@ -339,6 +348,37 @@ def plot_microstate_states(
     else:
         cond_keys = ["All"]
         ev_map = {"All": data}
+
+    if layout not in ("side", "stacked"):
+        raise ValueError(f"layout must be 'side' or 'stacked'; got {layout!r}.")
+    if isinstance(centers, Mapping):
+        if set(centers) != set(ev_map):
+            raise ValueError(f"centers= needs one set of templates per condition: {cond_keys}; got {list(centers)}.")
+        lost = {"state_labels": state_labels, "colors": colors, "grid": grid}
+        if lost := [n for n, v in lost.items() if v is not None]:
+            raise ValueError(f"{', '.join(lost)} has no effect when each condition has its own templates.")
+        return _plot_states_by_row(
+            {(cond_labels or {}).get(c, s): ev_map[c] for c, s in zip(cond_keys, shown(cond_keys))},
+            {(cond_labels or {}).get(c, s): centers[c] for c, s in zip(cond_keys, shown(cond_keys))},
+            reference=reference,
+            correlation=correlation,
+            window_ms=window_ms,
+            min_segment_ms=min_segment_ms,
+            sensitive=polarity == "sensitive",
+            stacked=layout == "stacked",
+            cmap=cmap if cmap is not None else resolve_style(style).cmap,
+            style=style,
+        )
+    if correlation:
+        raise ValueError(
+            "correlation= is for conditions with their own templates; give centers={condition: templates}."
+        )
+    if layout != "side":
+        raise ValueError("layout= arranges conditions with their own templates; give centers={condition: templates}.")
+    if reference is not None:
+        raise ValueError(
+            "reference= orders templates that differ between conditions; give centers={condition: templates}."
+        )
 
     ref_ev = ev_map[cond_keys[0]]
     use_info = info if info is not None else ref_ev.info
@@ -376,6 +416,15 @@ def plot_microstate_states(
         rows = [cond_keys[i : i + ncol] for i in range(0, len(cond_keys), ncol)]
     r_cnt, c_cnt = len(rows), max(len(r) for r in rows)
 
+    # Small maps, close together; a lone plot is as wide as they are
+    gfp_sz, rib_sz = tuple(tok["gfp"]), tuple(tok["ribbon"])
+    d_map, gaps, between = TEMPLATE_BOX * BLOCK_HEAD_MM, 4.0 * (k - 1), 8.3
+    if "topo" in blocks:
+        room = c_cnt * gfp_sz[0] + (c_cnt - 1) * between
+        d_map = max(14.0, min(d_map, (room - gaps) / k)) if c_cnt > 1 else d_map
+        plot_w = max(gfp_sz[0], (k * d_map + gaps - (c_cnt - 1) * between) / c_cnt)
+        gfp_sz, rib_sz = (plot_w, gfp_sz[1]), (plot_w, rib_sz[1])
+
     has_topo = "topo" in blocks
     has_ribbon = "ribbon" in blocks
     vlim_map = shared_rounded_vlim(c_mat, use_info)
@@ -384,10 +433,10 @@ def plot_microstate_states(
         1.08 * max(float(x.max()) for x in data_by_cond.values()),
     )
 
-    layout: list[list[str]] = []
+    mosaic: list[list[str]] = []
     panel_specs: dict[Any, Any] = {}
     if has_topo:
-        layout.append(["topo"] * c_cnt)
+        mosaic.append(["topo"] * c_cnt)
         panel_specs["topo"] = templates_panel_spec(
             partial(
                 _ms.plot,
@@ -402,11 +451,9 @@ def plot_microstate_states(
                 style=style,
             ),
             n_templates=k,
-            diameter_mm=float(tok["template"]),
+            diameter_mm=d_map,
         )
 
-    gfp_sz = tuple(tok["gfp"])
-    rib_sz = tuple(tok["ribbon"])
     rib_gap = float(tok["ribbon_gap"])
 
     for r_i, row in enumerate(rows):
@@ -443,8 +490,6 @@ def plot_microstate_states(
                             style=style,
                         )
                         ax.set_ylabel("Amplitude (µV)" if fc else "")
-                        if "topo" in blocks:  # the named template maps are the legend
-                            ax._brainplot_inline_legend_labels = tuple(use_slabels)
                         if has_r:
                             ax.set_xlabel("")
                             ax.tick_params(axis="x", labelbottom=False)
@@ -483,12 +528,12 @@ def plot_microstate_states(
                         title=c_lab[ck],
                     )
                 else:
-                    panel_specs[ckey] = panel_spec(_make_gfp(), natural_size_mm=gfp_sz)
+                    panel_specs[ckey] = panel_spec(_make_gfp(), natural_size_mm=gfp_sz, title=c_lab[ck])
             else:
                 row_keys.append(".")
-        layout.append(row_keys)
+        mosaic.append(row_keys)
 
-    return compose_mosaic(layout, panel_specs, style=style, kind="microstate_states")
+    return compose_mosaic(mosaic, panel_specs, style=style, kind="microstate_states")
 
 
 def plot_topo_table(
@@ -776,10 +821,55 @@ def plot_source_wave(
     )
 
 
+def match_states(centers: Any, reference: Any, sensitive: bool) -> tuple[np.ndarray, list[int], list[float] | None]:
+    """Unit templates, the number of each state and its r with ``reference``.
+
+    With a reference the states take the order and the numbers of its best one-to-one matches; others come after.
+    """
+    from scipy.optimize import linear_sum_assignment
+
+    def unit(m: Any) -> np.ndarray:
+        m = np.atleast_2d(np.asarray(m, dtype=float))
+        m = m - m.mean(axis=1, keepdims=True)
+        return m / np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-12)
+
+    c = unit(centers)
+    if reference is None:
+        return c, list(range(len(c))), None
+    corr = unit(reference) @ c.T
+    ref, own = linear_sum_assignment(-corr if sensitive else -np.abs(corr))
+    rest = [i for i in range(len(c)) if i not in own]
+    number = [*map(int, ref), *range(len(corr), len(corr) + len(rest))]
+    return c[[*own, *rest]], number, [*corr[ref, own], *(float("nan") for _ in rest)]
+
+
+def _fit_states(
+    x_uv: np.ndarray, centers: Any, reference: Any, sfreq: float, min_ms: float, sensitive: bool
+) -> tuple[np.ndarray, list[str], np.ndarray, float, list[float] | None]:
+    """Matched templates, their names, the state of every sample, the variance explained and r with ``reference``."""
+    c, number, r = match_states(centers, reference, sensitive)
+    names = [f"S{i + 1}" for i in number]
+    lab = np.asarray(segment(x_uv, c, sfreq, min_ms, sensitive), dtype=int)
+    u = x_uv - x_uv.mean(axis=0)
+    gev = float(((u * c[lab].T).sum(axis=0) ** 2).sum() / (u**2).sum())
+    return c, names, np.array(names)[lab], gev, r
+
+
+def r_text(r: Sequence[float] | None, shown: bool) -> list[str] | None:
+    """What stands below the maps: nothing, or the correlation with the reference."""
+    if not shown:
+        return None
+    if r is None:
+        raise ValueError("correlation=True needs reference=, the templates to correlate with.")
+    return ["" if np.isnan(v) else f"r = {v:.2f}".replace("-", "−") for v in r]
+
+
 def plot_microstate_compare_grid(
     evoked: Any,
     templates_by_method: Mapping[str, Any],
     *,
+    reference: Any = None,
+    correlation: bool = False,
     window_ms: tuple[float, float] = (0.0, 1000.0),
     min_segment_ms: float = 30.0,
     polarity: str = "sensitive",
@@ -787,156 +877,199 @@ def plot_microstate_compare_grid(
     figsize: tuple[float, float] | None = None,
     style: Any = None,
 ) -> Display:
-    """Declarative multi-method/multi-K template row + GFP grid via ``compose_mosaic`` (side-by-side)."""
+    """One cell per solution: its templates above the GFP coloured by them, with the variance they explain.
+
+    ``evoked`` is one recording, or one per solution under the same names. ``reference`` is a set of templates that
+    gives the states their order; ``correlation=True`` writes the correlation with it below each map.
+    """
     from .. import microstate as _ms
     from ..mosaic import compose_mosaic, panel_spec, shared_rounded_vlim, templates_panel_spec
 
-    tok = COMPOSE_CELL_MM["microstate_compare_grid"]
-    active = resolve_style(style)
-    use_cmap = cmap if cmap is not None else active.cmap
-    methods = list(templates_by_method.keys())
+    methods = list(templates_by_method)
     if not methods:
         raise ValueError("templates_by_method must be a non-empty {label: centers} mapping.")
-    info = evoked.info
-    ms = np.asarray(evoked.times, dtype=float) * 1000.0
-    lo_ms, hi_ms = float(window_ms[0]), float(window_ms[1])
-    w_mask = _sample_mask(ms, lo_ms, hi_ms)
-    t_s = ms[w_mask] / 1000.0
-    x_uv = np.asarray(evoked.data, dtype=float)[:, w_mask] * 1e6
+    evokeds = dict(evoked) if isinstance(evoked, Mapping) else dict.fromkeys(methods, evoked)
+    if missing := set(methods) - set(evokeds):
+        raise ValueError(f"no recording for {sorted(missing)}; give one Evoked, or one under each name.")
+    tok = COMPOSE_CELL_MM["microstate_compare_grid"]
+    use_cmap = cmap if cmap is not None else resolve_style(style).cmap
+    info = evokeds[methods[0]].info
+    ms = np.asarray(evokeds[methods[0]].times, dtype=float) * 1000.0
+    w_mask = _sample_mask(ms, float(window_ms[0]), float(window_ms[1]))
     sens = polarity == "sensitive"
-
-    gfp_sz = tuple(tok["gfp"])
-    tpl_d = float(tok["template"])
-    tpl_gap = float(tok["template_gap"])
-
-    # Same map, same colour in every row, whatever its number in that solution.
-    colors_by_method = _ms.match_state_colours([templates_by_method[m] for m in methods], sensitive=sens)
-
-    layout: list[list[str]] = []
-    panel_specs: dict[Any, Any] = {}
-    for i, label in enumerate(methods):
-        c_mat = np.asarray(templates_by_method[label], dtype=float)
-        c_mat = c_mat - c_mat.mean(axis=1, keepdims=True)
-        c_mat = c_mat / np.maximum(np.linalg.norm(c_mat, axis=1, keepdims=True), 1e-12)
-        k = c_mat.shape[0]
-        s_labs = [f"S{j + 1}" for j in range(k)]
-        colors = colors_by_method[i]
-        vlim = shared_rounded_vlim(c_mat, info)
-        idx_lab = segment(x_uv, c_mat, info["sfreq"], min_segment_ms, sens)
-        lab_strs = [s_labs[int(v)] for v in idx_lab]
-
-        layout.append([f"tpl_{i}", f"gfp_{i}"])
-
-        maps = partial(
-            _ms.plot,
-            c_mat,
-            kind="templates",
-            info=info,
-            labels=s_labs,
-            colors=colors,
-            vlim=vlim,
-            cmap=use_cmap,
-            frame_lw=0.9,
-            style=style,
-        )
-        gfp = partial(
-            _ms.plot,
-            x_uv,
-            kind="gfp",
-            times=t_s,
-            unit="uV",
-            labels=lab_strs,
-            state_order=s_labs,
-            state_colors=colors,
-            fill_alpha=0.55,
-            style=style,
-        )
-        panel_specs[f"tpl_{i}"] = templates_panel_spec(maps, n_templates=k, diameter_mm=tpl_d, gap_mm=tpl_gap)
-        panel_specs[f"gfp_{i}"] = panel_spec(gfp, gfp_sz, title=label.replace("K=", "K = "))
-
-    return compose_mosaic(layout, panel_specs, outer_labels="x", style=style, kind="microstate_compare_grid")
-
-
-def plot_microstate_subject_ribbons(
-    subject_evokeds: Sequence[Any],
-    centers: Any,
-    *,
-    subject_labels: Sequence[str] | None = None,
-    window_ms: tuple[float, float] = (0.0, 1000.0),
-    min_segment_ms: float = 30.0,
-    polarity: str = "sensitive",
-    cmap: str | None = None,
-    figsize: tuple[float, float] | None = None,
-    style: Any = None,
-) -> Display:
-    """Declarative template maps row + per-subject segmentation ribbons via ``compose_mosaic``."""
-    from .. import microstate as _ms
-    from ..mosaic import compose_mosaic, panel_spec, shared_rounded_vlim, templates_panel_spec
-
-    tok = COMPOSE_CELL_MM["microstate_subject_ribbons"]
-    active = resolve_style(style)
-    use_cmap = cmap if cmap is not None else active.cmap
-    ev_list = list(subject_evokeds)
-    if not ev_list:
-        raise ValueError("subject_evokeds must be non-empty.")
-    info = ev_list[0].info
-    ms = np.asarray(ev_list[0].times, dtype=float) * 1000.0
-    lo_ms, hi_ms = float(window_ms[0]), float(window_ms[1])
-    w_mask = _sample_mask(ms, lo_ms, hi_ms)
-    t_s = ms[w_mask] / 1000.0
-    c_mat = np.asarray(centers, dtype=float)
-    c_mat = c_mat - c_mat.mean(axis=1, keepdims=True)
-    c_mat = c_mat / np.maximum(np.linalg.norm(c_mat, axis=1, keepdims=True), 1e-12)
-    k = c_mat.shape[0]
-    s_order = [f"S{j + 1}" for j in range(k)]
-    colors = [STATE_COLOURS[j % len(STATE_COLOURS)] for j in range(k)]
-    vlim = shared_rounded_vlim(c_mat, info)
-    sens = polarity == "sensitive"
-    s_labs = list(subject_labels) if subject_labels is not None else [f"S{i + 1:02d}" for i in range(len(ev_list))]
-
-    ribbon_rows = [
-        [
-            s_order[int(v)]
-            for v in segment(
-                np.asarray(ev.data, dtype=float)[:, w_mask] * 1e6, c_mat, info["sfreq"], min_segment_ms, sens
-            )
-        ]
-        for ev in ev_list
-    ]
-
-    row_w = float(tok["ribbons"][0])
-    map_d = min(LAYOUT_TOKENS.topo_row_mm, max(float(tok["template"]), (row_w - (k - 1) * 6.0) / k))
-    layout = [["topo"], ["ribbons"]]
-    panel_specs = {
-        "topo": templates_panel_spec(
-            partial(
-                _ms.plot,
-                c_mat,
-                kind="templates",
-                info=info,
-                labels=s_order,
-                colors=colors,
-                vlim=vlim,
-                cmap=use_cmap,
-                frame_lw=0.9,
-                style=style,
-            ),
-            n_templates=k,
-            diameter_mm=map_d,
-        ),
-        "ribbons": panel_spec(
-            partial(
-                _ms.plot,
-                ribbon_rows,
-                kind="ribbon",
-                times=t_s,
-                state_order=s_order,
-                state_colors=colors,
-                row_labels=s_labs,
-                style=style,
-            ),
-            natural_size_mm=tuple(tok["ribbons"]),
-        ),
+    x = {m: np.asarray(evokeds[m].data, dtype=float)[:, w_mask] * 1e6 for m in methods}
+    fits = {
+        m: _fit_states(x[m], templates_by_method[m], reference, info["sfreq"], min_segment_ms, sens) for m in methods
     }
 
-    return compose_mosaic(layout, panel_specs, style=style, kind="microstate_subject_ribbons")
+    # Same map, same colour in every cell, whatever its number in that solution.
+    colors = _ms.match_state_colours([fits[m][0] for m in methods], sensitive=sens)
+    if reference is not None:
+        colors = [[STATE_COLOURS[(int(n[1:]) - 1) % len(STATE_COLOURS)] for n in fits[m][1]] for m in methods]
+    vlim = shared_rounded_vlim(np.concatenate([fits[m][0] for m in methods]), info)
+    top = 1.2 * max(float(v.std(axis=0).max()) for v in x.values())  # room for the GEV
+
+    n = len(methods)
+    ncol = next((c for c in (3, 2) if n % c == 0), min(n, 3))
+    width, height = tok["gfp_narrow" if ncol == 3 else "gfp"]
+    k = max(len(fits[m][0]) for m in methods)
+    gap = float(tok["template_gap"])
+    d_map = min(float(tok["template"]), (width - (k - 1) * gap) / k)
+    layout: list[list[str]] = []
+    specs: dict[Any, Any] = {}
+    for r in range(0, n, ncol):
+        cells = [str(i) if i < n else None for i in range(r, r + ncol)]
+        layout += [[f"{kind}_{i}" if i else "." for i in cells] for kind in ("tpl", "gfp")]
+    for i, m in enumerate(methods):
+        c, names, seq, gev, corr = fits[m]
+        look = dict(
+            info=info, labels=names, sub_labels=r_text(corr, correlation), colors=colors[i], vlim=vlim, cmap=use_cmap
+        )
+        specs[f"tpl_{i}"] = templates_panel_spec(
+            partial(_ms.plot, c, kind="templates", style=style, **look),
+            n_templates=len(c),
+            diameter_mm=d_map,
+            title=m.replace("K=", "K = "),
+        )
+        states = dict(labels=seq, state_order=names, state_colors=colors[i], fill_alpha=0.55)
+        gfp = partial(
+            _ms.plot, x[m], kind="gfp", times=ms[w_mask] / 1000.0, unit="uV", ylim=(0.0, top), gev=gev, **states
+        )
+        specs[f"gfp_{i}"] = panel_spec(partial(gfp, style=style), (width, height), label_panel=False)
+    return compose_mosaic(layout, specs, outer_labels="xy", style=style, kind="microstate_compare_grid")
+
+
+def _plot_states_by_row(
+    evokeds: Mapping[str, Any],
+    centers: Mapping[str, Any],
+    *,
+    reference: Any,
+    correlation: bool,
+    window_ms: tuple[float, float],
+    min_segment_ms: float,
+    sensitive: bool,
+    stacked: bool,
+    cmap: Any,
+    style: Any,
+) -> Display:
+    """A row per recording with templates of its own: maps, GFP, and channels above the ribbon.
+
+    They stand side by side, or ``stacked``: the maps close above the GFP, the channels as high as both.
+    """
+    from .. import erp as _erp
+    from .. import microstate as _ms
+    from ..mosaic import compose_mosaic, panel_spec, shared_rounded_vlim, stack_panel_spec, templates_panel_spec
+
+    tok = COMPOSE_CELL_MM["microstate_stacked" if stacked else "microstate_rows"]
+    wave_w, wave_h = tok["wave"]
+    if stacked and correlation:
+        wave_h += float(tok["r"])
+    names = list(evokeds)
+    info = evokeds[names[0]].info
+    ms = np.asarray(evokeds[names[0]].times, dtype=float) * 1000.0
+    w_mask = _sample_mask(ms, *map(float, window_ms))
+    t_s = ms[w_mask] / 1000.0
+    x = {n: np.asarray(evokeds[n].data, dtype=float)[:, w_mask] * 1e6 for n in names}
+    fits = {n: _fit_states(x[n], centers[n], reference, info["sfreq"], min_segment_ms, sensitive) for n in names}
+    vlim = shared_rounded_vlim(np.concatenate([f[0] for f in fits.values()]), info)
+    top = 1.25 * max(float(v.std(axis=0).max()) for v in x.values())
+    amp = 1.08 * max(float(np.abs(v).max()) for v in x.values())
+
+    span = t_s[0], t_s[-1] + 1.0 / info["sfreq"]  # to the end of the last sample
+    same = all(f[1] == fits[names[0]][1] for f in fits.values())  # then the first row names the columns of maps
+    layout = []
+    for i in range(len(names)):
+        tpl, gfp, wave = f"tpl_{i}", f"gfp_{i}", f"wave_{i}"
+        layout += [[tpl, wave], [gfp, wave]] if stacked else [[tpl, gfp, wave]]
+    specs: dict[Any, Any] = {}
+    for i, name in enumerate(names):
+        c, labels, seq, gev, corr = fits[name]
+        colors = [STATE_COLOURS[(int(s[1:]) - 1) % len(STATE_COLOURS)] for s in labels]
+        states = dict(state_order=labels, state_colors=colors, style=style)
+        last = i == len(names) - 1
+        shown_names = [""] * len(c) if same and i else labels
+        maps = dict(
+            info=info, labels=shown_names, sub_labels=r_text(corr, correlation), colors=colors, vlim=vlim, cmap=cmap
+        )
+        gap = float(tok["template_gap"])
+        d_map = min(float(tok["template"]), (tok["templates_w"] - (len(c) - 1) * gap) / len(c))
+        specs[f"tpl_{i}"] = templates_panel_spec(
+            partial(_ms.plot, c, kind="templates", style=style, **maps),
+            n_templates=len(c),
+            diameter_mm=d_map,
+            gap_mm=gap,
+            title=name,
+        )
+        power = partial(_ms.plot, x[name], kind="gfp", times=t_s, unit="uV", labels=seq, fill_alpha=0.55, gev=gev)
+        specs[f"gfp_{i}"] = panel_spec(partial(power, ylim=(0.0, top), **states), tok["gfp"], label_panel=False)
+
+        def channels(ax, name=name):
+            disp = _erp.plot(x[name], kind="butterfly", times=t_s, unit="uV", ax=ax, style=style)
+            ax.set(ylim=(-amp, amp), xlabel="", xlim=span)
+            ax.tick_params(axis="x", labelbottom=False)
+            return disp
+
+        def ribbon(ax, seq=seq, states=states, last=last):
+            disp = _ms.plot(seq, kind="ribbon", times=t_s, compose=True, ax=ax, **states)
+            ax.set_xlim(span)
+            if not last:
+                ax.set_xlabel("")
+                ax.tick_params(axis="x", labelbottom=False)
+            return disp
+
+        specs[f"wave_{i}"] = stack_panel_spec(
+            channels,
+            ribbon,
+            top_size_mm=(wave_w, wave_h),
+            label_panel=False,
+            bottom_size_mm=tok["ribbon"],
+            gap_mm=float(tok["ribbon_gap"]),
+        )
+    return compose_mosaic(
+        layout, specs, outer_labels="x", panel_gap_mm=float(tok["gap"]), style=style, kind="microstate_states"
+    )
+
+
+def plot_tanova_combo(
+    evokeds: Mapping[str, Any],
+    dissimilarity: Any,
+    *,
+    windows: Sequence[tuple[Any, ...]],
+    times: Any = None,
+    sig_mask: Any = None,
+    difference_colors: Sequence[Any] | None = None,
+    colors: Sequence[Any] | None = None,
+    cmap: str | None = None,
+    style: Any = None,
+) -> Display:
+    """Where the maps of conditions differ: dissimilarity, GFP, and the maps in the windows of interest.
+
+    ``dissimilarity`` is a curve or ``{comparison: curve}`` computed before; ``sig_mask`` marks its significant times.
+    ``evokeds`` is ``{condition: Evoked}``. ``windows`` is ``[(start, end)]`` or ``[(start, end, name)]`` in seconds.
+    """
+    from .. import erp as _erp
+    from .. import microstate as _ms
+    from .. import topo as _topo
+    from .._assemble import compose
+
+    if not evokeds or not windows:
+        raise ValueError("evokeds= and windows= need at least one entry.")
+    active = resolve_style(style)
+    use_cmap = cmap if cmap is not None else active.cmap
+    own = list(active.colors)
+    colors = list(colors) if colors is not None else own[: len(evokeds)]
+    others = [c for c in own if c not in colors] or own  # comparisons are not conditions
+    times = next(iter(evokeds.values())).times if times is None else times
+    curves = _ms.tanova.panel(
+        dissimilarity, times=times, sig_mask=sig_mask, colors=list(difference_colors or others), size=(50.0, 30.0)
+    )
+    power = _erp.gfp.panel(evokeds, colors=colors, size=(50.0, 30.0))
+    spans = [tuple(w) for w in windows]
+    if len(evokeds) <= 2:  # side by side, each under its name
+        maps = [
+            _topo.topomap.panel(ev, window=spans, title=n, cmap=use_cmap)
+            for n, ev in zip(shown(evokeds), evokeds.values())
+        ]
+    else:
+        maps = [_topo.topomap.panel(evokeds, window=spans, cmap=use_cmap)]
+    return compose([curves, power], maps, style=style)

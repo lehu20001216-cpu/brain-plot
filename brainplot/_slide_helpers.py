@@ -555,9 +555,10 @@ def topomap(
         _style_head_outline(ax)
     tag("image", im)
     tag("contour", cn)
-    x0, x1, y0, y1 = *ax.get_xlim(), *ax.get_ylim()
-    ax.set_xlim(x0 - 0.08 * (x1 - x0), x1 + 0.08 * (x1 - x0))
-    ax.set_ylim(y0 - 0.08 * (y1 - y0), y1 + 0.08 * (y1 - y0))
+    if legacy:  # room for the frame
+        x0, x1, y0, y1 = *ax.get_xlim(), *ax.get_ylim()
+        ax.set_xlim(x0 - 0.08 * (x1 - x0), x1 + 0.08 * (x1 - x0))
+        ax.set_ylim(y0 - 0.08 * (y1 - y0), y1 + 0.08 * (y1 - y0))
     from ._render._axes import house_font
     from ._tokens import get_tokens
 

@@ -52,6 +52,9 @@ def templates(
     subfig: Any = ...,
     figsize: Any = ...,
     frame_lw: Any = ...,
+    reference: Any = ...,
+    correlation: Any = ...,
+    polarity: Any = ...,
     style: Any = ...,
     image: bool | None = ...,
     image_cmap: Any = ...,
@@ -86,9 +89,12 @@ def templates(
     r"""
     Plot a row of microstate template topomaps with colored rounded frames and ``S`` labels.
 
+    ``{name: centers}``, such as solutions with 3, 4, 5 and 6 states, gives a row per solution. The same map then has the
+    same number and colour in all rows.
+
     Parameters
     ----------
-    centers : array-like, shape (K, n_channels)
+    centers : array-like, shape (K, n_channels), or mapping of them
         Pre-fitted microstate template maps ordered as ``info['ch_names']``.
     info : mne.Info
         Sensor metadata with head-frame montage positions.
@@ -110,6 +116,12 @@ def templates(
         Figure size in inches when creating a standalone figure (defaults to 180 × 40 mm).
     frame_lw : float, default 0.9
         Rounded border line width in points.
+    reference : array-like, shape (K, n_channels), optional
+        For several solutions: templates that number the states. Without it the solution with most states does.
+    correlation : bool
+        Write the correlation with ``reference`` below each map.
+    polarity : {"sensitive", "insensitive"}
+        For several solutions: whether a map and its inverse are different states.
     style : str | Style | None, optional
         Optional style preset override.
 
@@ -542,6 +554,7 @@ def gfp(
     hatch: Any = ...,
     time_unit: Any = ...,
     ylim: Any = ...,
+    gev: Any = ...,
     ax: Any = ...,
     style: Any = ...,
     templates: Any = ...,
@@ -576,6 +589,10 @@ def gfp(
     legend_ncol: int | None = ...,
     legend_size: float | None = ...,
     legend_color: Any = ...,
+    stat_text: bool | None = ...,
+    stat_text_color: Any = ...,
+    stat_text_size: float | None = ...,
+    stat_text_weight: str | None = ...,
     axes_facecolor: Any = ...,
     facecolor: Any = ...,
     font_size: Any = ...,
@@ -619,6 +636,8 @@ def gfp(
     labels : array-like, optional
         One precomputed state per sample; None entries are not filled. No
         labels are fitted, reordered by amplitude, or smoothed.
+    gev : float, optional
+        Global explained variance of the states, 0 to 1, written in the upper right corner.
     time_unit : {"ms", "s"}, optional
         Display milliseconds (default) or seconds; input and plotted
         coordinates remain in seconds.
@@ -647,6 +666,8 @@ def gfp(
         event_line_color, event_line_width, event_line_style, event_line_alpha
     legend : key
         legend_loc, legend_ncol, legend_size, legend_color
+    stat_text : p value, correlation or similar
+        stat_text_color, stat_text_size, stat_text_weight
 
     Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
     condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
@@ -659,6 +680,7 @@ def gfp(
     width : line width in points
     style : line style, such as '--'
     size : diameter of a dot or size of the text, in points
+    weight : 'normal' or 'bold'
     loc : place, such as 'upper right' or 'above'
     ncol : number of columns
     """
@@ -788,6 +810,9 @@ def templates_butterfly_ribbon(
     polarity: Any = ...,
     blocks: Any = ...,
     state_labels: Any = ...,
+    reference: Any = ...,
+    correlation: Any = ...,
+    layout: Any = ...,
     colors: Any = ...,
     axes_style: Any = ...,
     figsize: Any = ...,
@@ -816,6 +841,10 @@ def templates_butterfly_ribbon(
     legend_ncol: int | None = ...,
     legend_size: float | None = ...,
     legend_color: Any = ...,
+    stat_text: bool | None = ...,
+    stat_text_color: Any = ...,
+    stat_text_size: float | None = ...,
+    stat_text_weight: str | None = ...,
     name: bool | None = ...,
     name_color: Any = ...,
     name_size: float | None = ...,
@@ -853,7 +882,12 @@ def templates_butterfly_ribbon(
     parts: Any = ...,
 ) -> Display:
     r"""
-    Declarative 3-in-1 microstate figure composed via ``compose_mosaic`` (3 cols × 2 rows).
+    Templates above the channels, GFP and state ribbon of each condition.
+
+    ``centers`` is one set of templates, or ``{condition: templates}``: then each condition is a row with its own maps,
+    such as averages of 1, 2, 4 and 8 trials. ``reference`` is a set of templates that gives these states their order;
+    ``correlation=True`` writes the correlation with it below each map. ``layout="stacked"`` puts the maps of a row close above its GFP instead of
+    beside it.
 
     Parts
     -----
@@ -867,6 +901,8 @@ def templates_butterfly_ribbon(
         event_line_color, event_line_width, event_line_style, event_line_alpha
     legend : key
         legend_loc, legend_ncol, legend_size, legend_color
+    stat_text : p value, correlation or similar
+        stat_text_color, stat_text_size, stat_text_weight
     name : name of an electrode, condition, state or region
         name_color, name_size, name_weight
     image : surface that shows values as colour
@@ -897,6 +933,8 @@ def templates_gfp(
     evoked: Any,
     templates_by_method: Any,
     *,
+    reference: Any = ...,
+    correlation: Any = ...,
     window_ms: Any = ...,
     min_segment_ms: Any = ...,
     polarity: Any = ...,
@@ -926,6 +964,10 @@ def templates_gfp(
     legend_ncol: int | None = ...,
     legend_size: float | None = ...,
     legend_color: Any = ...,
+    stat_text: bool | None = ...,
+    stat_text_color: Any = ...,
+    stat_text_size: float | None = ...,
+    stat_text_weight: str | None = ...,
     image: bool | None = ...,
     image_cmap: Any = ...,
     image_alpha: float | None = ...,
@@ -964,7 +1006,10 @@ def templates_gfp(
     parts: Any = ...,
 ) -> Display:
     r"""
-    Declarative multi-method/multi-K template row + GFP grid via ``compose_mosaic`` (side-by-side).
+    One cell per solution: its templates above the GFP coloured by them, with the variance they explain.
+
+    ``evoked`` is one recording, or one per solution under the same names. ``reference`` is a set of templates that
+    gives the states their order; ``correlation=True`` writes the correlation with it below each map.
 
     Parts
     -----
@@ -978,6 +1023,8 @@ def templates_gfp(
         event_line_color, event_line_width, event_line_style, event_line_alpha
     legend : key
         legend_loc, legend_ncol, legend_size, legend_color
+    stat_text : p value, correlation or similar
+        stat_text_color, stat_text_size, stat_text_weight
     image : surface that shows values as colour
         image_cmap, image_alpha
     contour : contour lines of a scalp map
@@ -1004,48 +1051,80 @@ def templates_gfp(
     cmap : colour map
     """
 
-def templates_ribbon(
-    subject_evokeds: Any,
-    centers: Any,
+def tanova_gfp_topomap(
+    evokeds: Any,
+    dissimilarity: Any,
     *,
-    subject_labels: Any = ...,
-    window_ms: Any = ...,
-    min_segment_ms: Any = ...,
-    polarity: Any = ...,
+    windows: Any = ...,
+    times: Any = ...,
+    sig_mask: Any = ...,
+    difference_colors: Any = ...,
+    colors: Any = ...,
     cmap: Any = ...,
-    figsize: Any = ...,
     style: Any = ...,
-    state: bool | None = ...,
-    state_color: Any = ...,
-    state_alpha: float | list[float] | None = ...,
+    image: bool | None = ...,
+    image_cmap: Any = ...,
+    image_alpha: float | None = ...,
+    image_steps: int | None = ...,
+    contour: bool | None = ...,
+    contour_color: Any = ...,
+    contour_width: float | None = ...,
+    contour_style: str | None = ...,
+    contour_alpha: float | None = ...,
+    head: bool | None = ...,
+    head_color: Any = ...,
+    head_width: float | None = ...,
+    sensor: bool | None = ...,
+    sensor_color: Any = ...,
+    sensor_size: float | None = ...,
+    sensor_alpha: float | None = ...,
+    significance: bool | None = ...,
+    significance_color: Any = ...,
+    significance_edge_color: Any = ...,
+    significance_edge_width: float | None = ...,
+    significance_size: float | None = ...,
+    significance_marker: str | None = ...,
     name: bool | None = ...,
     name_color: Any = ...,
     name_size: float | None = ...,
     name_weight: str | None = ...,
-    divider: bool | None = ...,
-    divider_color: Any = ...,
-    divider_width: float | None = ...,
-    divider_alpha: float | None = ...,
+    name_loc: str | None = ...,
+    colorbar: bool | None = ...,
+    colorbar_size: float | None = ...,
+    colorbar_length: float | None = ...,
+    colorbar_label: str | None = ...,
+    line: bool | None = ...,
+    line_color: Any = ...,
+    line_width: float | list[float] | None = ...,
+    line_style: str | list[str] | None = ...,
+    line_alpha: float | list[float] | None = ...,
+    band: bool | None = ...,
+    band_color: Any = ...,
+    band_alpha: float | list[float] | None = ...,
+    event_line: bool | None = ...,
+    event_line_color: Any = ...,
+    event_line_width: float | None = ...,
+    event_line_style: str | None = ...,
+    event_line_alpha: float | None = ...,
+    zero_line: bool | None = ...,
+    zero_line_color: Any = ...,
+    zero_line_width: float | None = ...,
+    zero_line_style: str | None = ...,
+    zero_line_alpha: float | None = ...,
+    significance_width: float | None = ...,
+    significance_alpha: float | None = ...,
     legend: bool | str | None = ...,
     legend_loc: str | None = ...,
     legend_ncol: int | None = ...,
     legend_size: float | None = ...,
     legend_color: Any = ...,
-    image: bool | None = ...,
-    image_cmap: Any = ...,
-    image_alpha: float | None = ...,
-    contour: bool | None = ...,
-    contour_color: Any = ...,
-    contour_width: float | None = ...,
-    contour_alpha: float | None = ...,
-    head: bool | None = ...,
-    head_color: Any = ...,
-    head_width: float | None = ...,
-    head_alpha: float | None = ...,
-    accessible: Any = ...,
+    axes_facecolor: Any = ...,
     facecolor: Any = ...,
     font_size: Any = ...,
+    grid: Any = ...,
+    linewidth: Any = ...,
     mode: Any = ...,
+    palette: Any = ...,
     panel_label_case: Any = ...,
     ppt_theme: Any = ...,
     ppt_transparent: Any = ...,
@@ -1053,6 +1132,7 @@ def templates_ribbon(
     spines: Any = ...,
     text_color: Any = ...,
     tone: Any = ...,
+    topomap_sensors: Any = ...,
     title: Any = ...,
     xlabel: Any = ...,
     ylabel: Any = ...,
@@ -1063,24 +1143,37 @@ def templates_ribbon(
     parts: Any = ...,
 ) -> Display:
     r"""
-    Declarative template maps row + per-subject segmentation ribbons via ``compose_mosaic``.
+    Where the maps of conditions differ: dissimilarity, GFP, and the maps in the windows of interest.
+
+    ``dissimilarity`` is a curve or ``{comparison: curve}`` computed before; ``sig_mask`` marks its significant times.
+    ``evokeds`` is ``{condition: Evoked}``. ``windows`` is ``[(start, end)]`` or ``[(start, end, name)]`` in seconds.
 
     Parts
     -----
-    state : block or area of a microstate
-        state_color, state_alpha
+    image : surface that shows values as colour
+        image_cmap, image_alpha, image_steps
+    contour : contour lines of a scalp map
+        contour_color, contour_width, contour_style, contour_alpha
+    head : head outline, nose and ears
+        head_color, head_width
+    sensor : electrode
+        sensor_color, sensor_size, sensor_alpha
+    significance : mark of significant times, cells or electrodes
+        significance_color, significance_edge_color, significance_edge_width, significance_size, significance_marker, significance_width, significance_alpha
     name : name of an electrode, condition, state or region
-        name_color, name_size, name_weight
-    divider : line between cells, groups or states
-        divider_color, divider_width, divider_alpha
+        name_color, name_size, name_weight, name_loc
+    colorbar : colour bar
+        colorbar_size, colorbar_length, colorbar_label
+    line : main curve
+        line_color, line_width, line_style, line_alpha
+    band : shaded interval around a curve
+        band_color, band_alpha
+    event_line : vertical line at time zero
+        event_line_color, event_line_width, event_line_style, event_line_alpha
+    zero_line : line at value zero
+        zero_line_color, zero_line_width, zero_line_style, zero_line_alpha
     legend : key
         legend_loc, legend_ncol, legend_size, legend_color
-    image : surface that shows values as colour
-        image_cmap, image_alpha
-    contour : contour lines of a scalp map
-        contour_color, contour_width, contour_alpha
-    head : head outline, nose and ears
-        head_color, head_width, head_alpha
 
     Give a part ``False`` to leave it out, such as ``legend=False``. Parts drawn once per
     condition or window also take a list, one value each. ``parts={'line': {'width': 2}}`` says the same as ``line_width=2``; use it for one panel of a combined
@@ -1091,11 +1184,18 @@ def templates_ribbon(
     color : colour
     alpha : opacity, 0 to 1
     width : line width in points
+    style : line style, such as '--'
     size : diameter of a dot or size of the text, in points
     weight : 'normal' or 'bold'
     loc : place, such as 'upper right' or 'above'
+    marker : marker shape, such as 'o'
+    edge_color : colour of the outline
+    edge_width : width of the outline in points
     ncol : number of columns
+    length : length as a share of the panel height
+    label : text
     cmap : colour map
+    steps : number of flat colours, such as 10; 256 is smooth
     """
 
 def __getattr__(name: str) -> Any: ...

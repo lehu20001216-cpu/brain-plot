@@ -89,7 +89,7 @@ _FIGURES |= {
     "envelope_waveform": ("presets", ("plot_source_wave",), ()),
     "templates_butterfly_ribbon": ("presets", ("plot_microstate_states",), ()),
     "templates_gfp": ("presets", ("plot_microstate_compare_grid",), ()),
-    "templates_ribbon": ("presets", ("plot_microstate_subject_ribbons",), ()),
+    "tanova_gfp_topomap": ("presets", ("plot_tanova_combo",), ()),
     "topomap_erpimage_psd_variance": (".ica", ("_draw_topomap_erpimage_psd_variance",), ()),
 }
 _SAME = {"dwell": "points", "regions": "interaction"}  # drawn as these

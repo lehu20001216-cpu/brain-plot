@@ -78,7 +78,7 @@ DRAW = {
     ),
     "butterfly": lambda **k: bp.erp.butterfly(CHANNELS, times=T, unit="uV", show_gfp=True, **k),
     "microstate.gfp": lambda **k: bp.microstate.gfp(
-        CHANNELS, times=T, unit="uV", labels=STATES, show_dividers=True, **k
+        CHANNELS, times=T, unit="uV", labels=STATES, show_dividers=True, gev=0.8, **k
     ),
     "erpimage": lambda **k: bp.erp.erpimage(
         rng().normal(size=(20, T.size)), times=T, unit="uV", sort_by=np.linspace(0.1, 0.5, 20), **k
@@ -184,7 +184,9 @@ COMBINED = {
         {"A": evoked(), "B": evoked(1.0)}, CENTERS, window_ms=(-200, 600), **k
     ),
     "templates_gfp": lambda **k: bp.microstate.templates_gfp(evoked(), {"Run 1": CENTERS, "Run 2": CENTERS[::-1]}, **k),
-    "templates_ribbon": lambda **k: bp.microstate.templates_ribbon([evoked(), evoked(1.0)], CENTERS, **k),
+    "tanova_gfp_topomap": lambda **k: bp.microstate.tanova_gfp_topomap(
+        {"A": evoked(), "B": evoked(1.0)}, {"A − B": T**2}, windows=[(0.1, 0.2), (0.3, 0.4)], sig_mask=LATE, **k
+    ),
     "topomap_erpimage_psd_variance": lambda **k: bp.ica.topomap_erpimage_psd_variance(*ica_sources(), **k),
 }
 DRAW |= COMBINED
@@ -203,12 +205,13 @@ ABSENT = {
     "transitions": {"colorbar"},  # with more than eight states
     "waveform_tfr": {"band", "significance", "legend_loc"},
     "envelope_waveform": {"band_edge_width", "window", "window_name", "significance"},
+    "tanova_gfp_topomap": {"sensor", "band", "zero_line", "name_loc"}
+    | {f"significance_{p}" for p in ("edge_color", "edge_width", "size", "marker")},  # those of electrodes
     "raster_topomap": {"sensor", "event_line"}  # the window of its one map stands beside the letter
     | {f"name{p}" for p in ("", "_size", "_color", "_weight", "_italic", "_loc")}
     | {f"significance_{p}" for p in ("edge_color", "edge_width", "size", "marker")},
-    "templates_butterfly_ribbon": {"legend"},  # the named maps are the key
+    "templates_butterfly_ribbon": {"legend", "stat_text"},  # the named maps are the key
     "templates_gfp": {"legend", "divider", "event_line"},
-    "templates_ribbon": {"legend", "divider"},
     "topomap_erpimage_psd_variance": {
         *("sensor", "significance", "name", "overlay", "band", "fit", "window", "window_name", "legend")
     },

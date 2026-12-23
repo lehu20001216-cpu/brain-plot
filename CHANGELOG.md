@@ -16,6 +16,20 @@
 - Rows of scalp maps on one scale cover every value on show (98 % of the scalp before, which cut the strongest patches).
 - **Changed:** `bp.erp.waveform_topomap`, `bp.tfr.waveform_tfr`, `bp.stats.raster_topomap` and
   `bp.source.envelope_waveform` are laid out by `bp.compose`, and a spectrogram is exactly as wide as the waveform above it.
+- `bp.compose` takes `bp.microstate.templates.panel(centers, info)`; the named maps are the key of the states.
+- Microstate figures: `templates_gfp` can be saved again (its key was reported missing), conditions keep their names
+  without the ribbon, and maps and plots share both edges.
+- **New:** `bp.microstate.tanova_gfp_topomap` (map dissimilarity, GFP, and the maps of the windows of interest).
+  `bp.microstate.templates({3: k3, 4: k4}, info)` draws a row per number of states, the same map with the same number and
+  colour. `templates_butterfly_ribbon` takes templates per condition, such as averages of 1, 2, 4 and 8 trials;
+  `layout="stacked"` puts the maps of a row above its GFP.
+- `templates_gfp` writes the explained variance in every cell. `reference=` orders and numbers the states like those
+  templates, and `correlation=True` writes the correlation with them below each map. `bp.microstate.gfp` takes `gev=`.
+- `bp.erp.gfp({name: Evoked})` works; it asked for `times=`.
+- The fifth house colour is a little darker (`#9A7FDF`): figures with five states or conditions named in it can be saved.
+- Scalp maps of one row stand close together; below plots they are as wide as these, and gaps stay below half a head.
+- **Removed:** `bp.microstate.templates_ribbon` (`subject_ribbons`). `bp.microstate.ribbon(labels, by="subject")` draws a
+  row per subject.
 - `bp.compose`: beside a lone waveform scalp maps stand in a block as high as it. `topomap.panel(..., window=[...])` with
   several windows is a table, a row per condition and a column per window.
 - **Changed:** `bp.erp.waveform_topomap(..., windows=[...])` draws the maps of every window: a column per window in time

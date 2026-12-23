@@ -1,7 +1,8 @@
 """EEG microstate domain namespace (``brainplot.microstate`` / ``bp.microstate``).
 
 Single figures: ``templates``, ``gfp`` (state-coloured), ``ribbon``, ``share``, ``coverage``, ``transitions``,
-``tanova``. Combined: ``templates_butterfly_ribbon``, ``templates_gfp``, ``templates_ribbon``::
+``tanova``. Combined: ``templates_butterfly_ribbon``, ``templates_gfp``,
+``tanova_gfp_topomap``::
 
     import brainplot as bp
 
@@ -13,6 +14,8 @@ Single figures: ``templates``, ``gfp`` (state-coloured), ``ribbon``, ``share``, 
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from functools import partial
 from typing import Any
 
 from ._display import Display
@@ -252,15 +255,21 @@ def _templates(
     subfig: Any = None,
     figsize: tuple[float, float] | None = None,
     frame_lw: float = 0.9,
+    reference: Any = None,
+    correlation: bool = False,
+    polarity: str = "sensitive",
     compose: bool = False,
     style: Any = None,
     **kwargs: Any,
 ) -> Display:
     """Plot a row of microstate template topomaps with colored rounded frames and ``S`` labels.
 
+    ``{name: centers}``, such as solutions with 3, 4, 5 and 6 states, gives a row per solution. The same map then has the
+    same number and colour in all rows.
+
     Parameters
     ----------
-    centers : array-like, shape (K, n_channels)
+    centers : array-like, shape (K, n_channels), or mapping of them
         Pre-fitted microstate template maps ordered as ``info['ch_names']``.
     info : mne.Info
         Sensor metadata with head-frame montage positions.
@@ -282,6 +291,12 @@ def _templates(
         Figure size in inches when creating a standalone figure (defaults to 180 × 40 mm).
     frame_lw : float, default 0.9
         Rounded border line width in points.
+    reference : array-like, shape (K, n_channels), optional
+        For several solutions: templates that number the states. Without it the solution with most states does.
+    correlation : bool
+        Write the correlation with ``reference`` below each map.
+    polarity : {"sensitive", "insensitive"}
+        For several solutions: whether a map and its inverse are different states.
     style : str | Style | None, optional
         Optional style preset override.
 
@@ -300,6 +315,14 @@ def _templates(
 
     if info is None:
         raise ValueError("bp.microstate.templates() requires info= (mne.Info).")
+    if isinstance(centers, Mapping):
+        given = {"labels": labels, "colors": colors, "sub_labels": sub_labels, "axes": axes, "subfig": subfig}
+        if lost := [n for n, v in given.items() if v is not None]:
+            raise ValueError(f"{', '.join(lost)} has no effect on several solutions; reference= numbers their states.")
+        look = {"cmap": cmap, "frame_lw": frame_lw, "vlim": vlim, "style": style}
+        return _template_rows(centers, info, reference, correlation, polarity == "sensitive", **look)
+    if reference is not None or correlation:
+        raise ValueError("reference= and correlation= are for several solutions; give {name: centers}.")
     mat = np.asarray(centers, dtype=float)
     if mat.ndim == 1:
         mat = mat[np.newaxis, :]
@@ -391,6 +414,54 @@ def _templates(
     return Display(fig, row_axes, kind="microstate_templates", natural_size_mm=nat_size)
 
 
+def _template_rows(
+    solutions: Mapping[Any, Any], info: Any, reference: Any, correlation: bool, sensitive: bool, **look: Any
+) -> Display:
+    """A row of template maps per solution, its name on the left."""
+    from ._compose import compose_mosaic, templates_panel_spec
+    from ._parts import tag
+    from ._render._axes import house_font
+    from ._render.presets import match_states, r_text
+    from ._slide_helpers import common_sphere, shared_vmax
+    from ._style import resolve_style
+    from ._tokens import COMPOSE_CELL_MM
+
+    if not solutions:
+        raise ValueError("centers= needs at least one solution.")
+    active = resolve_style(look["style"])
+    first = max(solutions.values(), key=len) if reference is None else reference
+    rows = {n: match_states(c, first, sensitive) for n, c in solutions.items()}
+    if look["vlim"] is None:
+        vmax = max(float(shared_vmax(c, info, common_sphere(info))) for c, _, _ in rows.values())
+        look["vlim"] = (-vmax, vmax)
+
+    def row(axes: Any, name: Any) -> Display:
+        maps, number, r = rows[name]
+        out = _templates(
+            maps,
+            info,
+            labels=[f"S{i + 1}" for i in number],
+            colors=[STATE_COLOURS[i % len(STATE_COLOURS)] for i in number],
+            sub_labels=r_text(None if reference is None else r, correlation),
+            axes=axes,
+            **look,
+        )
+        font = {"fontproperties": house_font(active.title_size, legacy=active.name == "legacy"), "color": active.ink}
+        text = f"K = {name}" if isinstance(name, int) else str(name)
+        at = {"xycoords": "axes fraction", "xytext": (-7, 0), "textcoords": "offset points", "annotation_clip": False}
+        tag("name", axes[0].annotate(text, (0, 0.5), ha="right", va="center", **at, **font), item=len(maps))
+        return out
+
+    d_map = COMPOSE_CELL_MM["microstate_rows"]["template"]
+    specs = {
+        str(i): templates_panel_spec(
+            partial(row, name=n), n_templates=len(rows[n][0]), diameter_mm=d_map, gap_mm=2.0, label_panel=False
+        )
+        for i, n in enumerate(rows)
+    }
+    return compose_mosaic([[k] for k in specs], specs, style=look["style"], kind="microstate_templates")
+
+
 def _draw_templates_butterfly_ribbon(data: Any, centers: Any, **kwargs: Any) -> Display:
     from ._render.presets import plot_microstate_states
 
@@ -403,10 +474,10 @@ def _draw_templates_gfp(evoked: Any, templates_by_method: Any, **kwargs: Any) ->
     return draw_combined("templates_gfp", plot_microstate_compare_grid, evoked, templates_by_method, **kwargs)
 
 
-def _draw_templates_ribbon(subject_evokeds: Any, centers: Any, **kwargs: Any) -> Display:
-    from ._render.presets import plot_microstate_subject_ribbons
+def _draw_tanova_gfp_topomap(evokeds: Any, dissimilarity: Any, **kwargs: Any) -> Display:
+    from ._render.presets import plot_tanova_combo
 
-    return draw_combined("templates_ribbon", plot_microstate_subject_ribbons, subject_evokeds, centers, **kwargs)
+    return draw_combined("tanova_gfp_topomap", plot_tanova_combo, evokeds, dissimilarity, **kwargs)
 
 
 __getattr__ = figure_getattr(__name__)

@@ -16,7 +16,7 @@ OKABE_ITO_PRINT: tuple[str, ...] = ("#D55E00", "#0072B2", "#009E73", "#B86092", 
 
 # House palette. Red and blue are reserved for signed values (voltage, t, dB), so conditions and microstates never
 # use them. Any two of the first five stay at least 37 CIELAB units apart, also under deuteranopia and protanopia.
-HOUSE_COLORS: tuple[str, ...] = ("#12A594", "#D08400", "#4B2E83", "#7A3B1A", "#A78FE6", "#6B7785", "#6A8F2F")
+HOUSE_COLORS: tuple[str, ...] = ("#12A594", "#D08400", "#4B2E83", "#7A3B1A", "#9A7FDF", "#6B7785", "#6A8F2F")
 
 # Unsigned magnitudes (ITC, probability, standard error) use one hue that is neither red nor blue.
 # The colour theme (brainplot._themes) decides what these two registered maps hold.
@@ -283,9 +283,8 @@ COMPOSE_CELL_MM: dict[str, dict[str, Any]] = {
         "shared_ylim_floor": -6.0,
     },
     "microstate_states": {
-        "template": 18.0,
-        "gfp": (46.0, 34.0),
-        "ribbon": (46.0, 3.8),
+        "gfp": (36.0, 26.0),
+        "ribbon": (36.0, 3.6),
         "ribbon_gap": 0.8,
     },
     "topo_table": {
@@ -298,13 +297,31 @@ COMPOSE_CELL_MM: dict[str, dict[str, Any]] = {
         "cbar_h": 14.0,
     },
     "microstate_compare_grid": {
-        "gfp": (69.2, 19.0),
-        "template": 15.2,
-        "template_gap": 2.0,
+        "gfp": (62.0, 15.0),
+        "gfp_narrow": (46.0, 13.0),
+        "template": 13.0,
+        "template_gap": 1.5,
     },
-    "microstate_subject_ribbons": {
-        "template": 12.7,
-        "ribbons": (110.8, 33.9),
+    "microstate_stacked": {
+        "template": 10.0,
+        "template_gap": 2.0,
+        "templates_w": 46.0,
+        "gap": 0.5,
+        "gfp": (46.0, 9.0),
+        "wave": (46.0, 16.5),
+        "r": 2.4,
+        "ribbon": (46.0, 3.0),
+        "ribbon_gap": 0.8,
+    },
+    "microstate_rows": {
+        "template": 11.5,
+        "template_gap": 1.5,
+        "templates_w": 51.0,
+        "gap": 1.5,
+        "gfp": (46.0, 13.0),
+        "wave": (46.0, 9.2),
+        "ribbon": (46.0, 3.0),
+        "ribbon_gap": 0.8,
     },
 }
 

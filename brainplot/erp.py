@@ -123,6 +123,8 @@ def plot(
     if kind == "difference" or (kind == "gfp" and isinstance(data, Mapping)):
         from . import stats
 
+        if kind == "gfp":
+            data, kwargs["times"] = _gfp_curves(data, kwargs.get("times"))
         kwargs.setdefault("ylabel", "Difference (µV)" if kind == "difference" else "GFP (µV)")
         return stats.plot(data, kind="timecourse", **kwargs)
 
@@ -575,6 +577,26 @@ def plot(
 def joint(data: Any, **kwargs: Any) -> Display:
     """The name MNE users look for: :func:`butterfly_topomap`."""
     return plot(data, kind="butterfly_topomap", **kwargs)
+
+
+def _gfp_curves(data: Mapping[str, Any], times: Any) -> tuple[dict[str, Any], Any]:
+    """GFP in µV of each ``Evoked``, or one row per subject of a list of them; curves pass through."""
+    import numpy as np
+
+    from ._render.microstate import _amplitudes
+
+    out = {}
+    for name, value in data.items():
+        group = value if isinstance(value, (list, tuple)) else [value]
+        if not all(hasattr(ev, "info") for ev in group):
+            out[name] = value
+            continue
+        curves = []
+        for ev in group:
+            times, amplitude = _amplitudes(ev, None, None, None, None, None, allow_trace=False)
+            curves.append(amplitude.std(axis=0))
+        out[name] = np.array(curves) if group is value else curves[0]
+    return out, times
 
 
 def _waveform_topomap(
