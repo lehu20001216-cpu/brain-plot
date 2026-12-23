@@ -22,6 +22,7 @@ TIER1_HARD_CHECKS: frozenset[str] = frozenset(
         "canvas_clip",
         "legend_clip",
         "text_overlap",
+        "text_colorbar_overlap",
         "axes_overlap",
         "text_contrast",
         "topomap_circularity",
@@ -1816,6 +1817,64 @@ def _check_text_apart(drawn: _Drawn) -> QACheck:
     )
 
 
+def _check_text_off_colorbars(drawn: _Drawn) -> QACheck:
+    """Fail when any visible text substantially overlaps a colorbar fill area."""
+    bar_boxes = []
+    for ax in drawn.axes:
+        if not ax.get_visible() or id(ax) not in drawn.bars:
+            continue
+        box = drawn.box(ax)
+        if box.width > 1.0 and box.height > 1.0:
+            bar_boxes.append((drawn.name(ax), box))
+    if not bar_boxes:
+        return _verdict(
+            "text_colorbar_overlap",
+            [],
+            seen="",
+            clean="0 text-colorbar overlaps",
+            expected="no visible text overlapping colorbar fill areas",
+            fix="none",
+        )
+    tol = max(1.5, 1.5 * drawn.dpi / 100.0)
+    faults = []
+    for start, tbox, _, _, panel, role in drawn.texts:
+        tx0, ty0, tx1, ty1 = float(tbox.x0), float(tbox.y0), float(tbox.x1), float(tbox.y1)
+        tcx, tcy = 0.5 * (tx0 + tx1), 0.5 * (ty0 + ty1)
+        t_area = max(0.0, tx1 - tx0) * max(0.0, ty1 - ty0)
+        for bar_panel, bbox in bar_boxes:
+            bx0, by0, bx1, by1 = float(bbox.x0), float(bbox.y0), float(bbox.x1), float(bbox.y1)
+            w = min(tx1, bx1) - max(tx0, bx0)
+            h = min(ty1, by1) - max(ty0, by0)
+            if w <= 0 or h <= 0:
+                continue
+            b_area = max(0.0, bx1 - bx0) * max(0.0, by1 - by0)
+            min_area = min(t_area, b_area)
+            share = (w * h / min_area) if min_area > 0 else 0.0
+            center_inside = bx0 <= tcx <= bx1 and by0 <= tcy <= by1
+            if center_inside or (w > tol and h > tol and share > 0.02):
+                faults.append(
+                    {
+                        "panel_id": panel,
+                        "role": role,
+                        "text": start,
+                        "colorbar_panel": bar_panel,
+                        "overlap_w_px": round(w, 1),
+                        "overlap_h_px": round(h, 1),
+                        "overlap_fraction": round(share, 3),
+                        "center_inside": bool(center_inside),
+                    }
+                )
+    named = [f"{d['panel_id']}.{d['role']}:{d['text']!r} on {d['colorbar_panel']}" for d in faults]
+    return _verdict(
+        "text_colorbar_overlap",
+        faults,
+        seen=f"{len(faults)} text-colorbar overlap(s): {named[:3]}",
+        clean="0 text-colorbar overlaps",
+        expected="no visible text overlapping colorbar fill areas",
+        fix="increase colorbar labelpad/tickpad or move overlapping text outside the colorbar axis",
+    )
+
+
 def _belong_together(a: Any, b: Any) -> bool:
     """Twin axes, or a scalp map on the background made for it."""
 
@@ -2249,6 +2308,7 @@ def evaluate_figure(
             _check_text_inside(drawn),
             _check_keys_inside(drawn),
             _check_text_apart(drawn),
+            _check_text_off_colorbars(drawn),
             _check_axes_apart(drawn),
             *_check_heads_round(drawn, is_free),
             _check_data_shown(drawn),

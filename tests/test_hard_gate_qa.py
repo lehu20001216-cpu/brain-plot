@@ -458,3 +458,40 @@ def test_slanted_names_overlap_only_when_their_letters_do():
     assert a.get_window_extent(r).overlaps(far.get_window_extent(r))
     assert _slanted_overlap(a, near, r) and not _slanted_overlap(a, far, r)
     assert a.get_rotation() == 45
+
+
+def test_text_overlapping_colorbar_fails_and_normal_colorbar_passes() -> None:
+    """Any visible text substantially overlapping a colorbar fill must FAIL hard-gate QA."""
+    trials, _ = bp.datasets.n170_trials()
+    freqs = np.arange(4, 21, 1.0)
+    power = trials.compute_tfr(
+        "morlet",
+        freqs=freqs,
+        n_cycles=freqs / 2.0,
+        average=True,
+        verbose="ERROR",
+    )
+    disp = bp.tfr.tfr_topomap(
+        power,
+        baseline=(-0.2, 0.0),
+        mode="logratio",
+        timefreqs=[(0.13, 6), (0.13, 10), (0.25, 8)],
+    )
+    try:
+        fig = disp.fig
+        # Normal colorbar: ticks and label sit outside the bar -> must PASS (no false positive).
+        qa_clean = brain_qa.evaluate_figure(fig)
+        by_id_clean = {c["check_id"]: c for c in qa_clean["checks"]}
+        assert "text_colorbar_overlap" in brain_qa.TIER1_HARD_CHECKS
+        assert by_id_clean["text_colorbar_overlap"]["severity"] == "PASS", qa_clean
+
+        # Move colorbar ylabel back onto the colorbar fill -> must FAIL.
+        cb_ids = brain_qa._colorbar_axis_ids(fig)
+        cax = next(ax for ax in fig.axes if id(ax) in cb_ids)
+        cax.set_ylabel("log10 ratio", labelpad=-20)
+        qa_bad = brain_qa.evaluate_figure(fig)
+        by_id_bad = {c["check_id"]: c for c in qa_bad["checks"]}
+        assert by_id_bad["text_colorbar_overlap"]["severity"] == "FAIL", qa_bad
+        assert qa_bad["fail_count"] >= 1
+    finally:
+        disp.close()

@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 import brainplot as bp
 
@@ -43,7 +44,7 @@ def test_microstates_and_ica():
     assert len(ica.ch_names) == 28
 
 
-def test_decoding_and_source_datasets():
+def test_decoding_dataset():
     dec = bp.datasets.n170_decoding()
     n_t = len(dec["times"])
     assert dec["face_car"].shape == (5, n_t)
@@ -56,6 +57,9 @@ def test_decoding_and_source_datasets():
     assert len(dec["labels"]) == 4
     np.testing.assert_allclose(dec["confusion"].sum(axis=1), 1.0, atol=1e-5)
 
+
+def test_source_dataset():
+    pytest.importorskip("nibabel")
     source = bp.datasets.n170_source()
     stc, vol = source["surface"], source["volume"]
     assert stc.subject == "fsaverage"

@@ -20,6 +20,8 @@ import numpy as np
 from PIL import Image
 import pytest
 
+from brainplot import _qa as brain_qa
+
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = sorted((ROOT / "docs" / "figures").glob("*/plot_*.py"))
 BASELINE = Path(__file__).parent / "baseline" / "figures"
@@ -31,7 +33,7 @@ def _versions():
     return {"matplotlib": matplotlib.__version__, "mne": mne.__version__, "font": font}
 
 
-def figures(page: Path):
+def figures(page: Path, *, qa_results: dict | None = None):
     """The name and the pixels of each figure a page draws, one per block between ``# %%`` lines."""
     sys.path.insert(0, str(ROOT / "docs" / "figures"))
     space = {}
@@ -45,7 +47,11 @@ def figures(page: Path):
             fig = eval(compile(ast.Expression(shown.value), str(page), "eval"), space).fig
             fig.set_dpi(100)
             fig.canvas.draw()
-            yield f"{page.parent.name}_{page.stem[5:]}_{i}.png", np.asarray(fig.canvas.buffer_rgba())[..., :3].copy()
+            name = f"{page.parent.name}_{page.stem[5:]}_{i}.png"
+            pixels = np.asarray(fig.canvas.buffer_rgba())[..., :3].copy()
+            if qa_results is not None:
+                qa_results[name] = brain_qa.evaluate_figure(fig)
+            yield name, pixels
             plt.close("all")
     finally:
         sys.path.pop(0)
@@ -56,7 +62,8 @@ def figures(page: Path):
 def test_the_figures_of_a_page_have_not_changed(page, tmp_path):
     if json.loads(MADE_WITH.read_text()) != _versions():
         pytest.skip("the pictures were made with other versions")
-    drawn = dict(figures(page))
+    qa_results: dict[str, dict] = {}
+    drawn = dict(figures(page, qa_results=qa_results))
     assert {p.name for p in BASELINE.glob(f"{page.parent.name}_{page.stem[5:]}_[0-9]*.png")} == set(drawn)
     for name, now in drawn.items():
         before = np.asarray(Image.open(BASELINE / name))
@@ -65,6 +72,21 @@ def test_the_figures_of_a_page_have_not_changed(page, tmp_path):
         assert before.shape == now.shape, f"other size, {before.shape} and {now.shape}. {where}"
         moved = np.abs(before.astype(int) - now).max(axis=2) > 8
         assert not moved.any(), f"{moved.sum()} pixels differ. {where}"
+    qa_failures = []
+    for name, report in qa_results.items():
+        if report["fail_count"]:
+            failed = [
+                {
+                    "check_id": c["check_id"],
+                    "panel_id": c["panel_id"],
+                    "observed": c["observed"],
+                    "diagnostics": c["diagnostics"],
+                }
+                for c in report["checks"]
+                if c["severity"] == "FAIL"
+            ]
+            qa_failures.append(f"{name}: {failed}")
+    assert not qa_failures, "Hard-gate QA failed:\n" + "\n".join(qa_failures)
 
 
 if __name__ == "__main__":
