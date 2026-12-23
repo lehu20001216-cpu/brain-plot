@@ -271,5 +271,6 @@ def test_every_style_argument_shows_or_is_refused(name):
 )
 def test_signature_and_help_list_every_argument(draw, mine):
     known = inspect.signature(draw).parameters
-    assert set(flat_names(mine)) <= set(known) and not set(OLD_ARGS) & set(known)
-    assert all(name in draw.__doc__ for name in flat_names(mine))
+    flat = flat_names(mine)
+    assert "style_kwargs" in known and not {*flat, *OLD_ARGS} & set(known)
+    assert all(part in draw.__doc__ for part, _ in flat.values())
