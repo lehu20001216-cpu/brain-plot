@@ -4,6 +4,7 @@ distribution, connections drawn on the head, and the aperiodic part of a power s
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from textwrap import fill
 from typing import Any
 
 import numpy as np
@@ -13,7 +14,7 @@ from .._house import ERP_CMAP
 from .._tokens import MAGNITUDE_CMAP
 from .._parts import call_figure, tag
 from ..compute import p_text
-from ._axes import apply_style, house_font, legend_above, new_ax, time_axis, zero_lines
+from ._axes import apply_style, house_font, legend_above, measure_on, new_ax, time_axis, zero_lines
 
 __all__ = ["plot_timecourse", "plot_null", "plot_network", "plot_aperiodic", "fit_aperiodic"]
 
@@ -163,6 +164,9 @@ def plot_null(
     tag("reference", ax.axvline(cut, color=active.muted, lw=0.8, ls=(0, (4, 3))))
     top = float(n.max())
     ax.set_ylim(0, top * 1.28)
+    end = max(x.max(), obs.max()) * 1.05
+    ax.set_xlim(0, end)
+    renderer, wide = measure_on(ax), ax.get_window_extent().width
     limit = ax.annotate(
         f"{100 * (1 - alpha):g}%",
         (cut, top * 1.0),
@@ -181,20 +185,25 @@ def plot_null(
         tag(
             "mark", *ax.plot([o, o], [0, top * 0.72], color=active.ink, lw=1.6, solid_capstyle="butt", zorder=4), item=i
         )
-        right = o > 0.6 * max(x.max(), obs.max())
         text = ax.annotate(
             txt.replace("0.", "."),
             (o, top * 0.72),
             xytext=(0, 3),
             textcoords="offset points",
-            ha="right" if right else "left",
+            ha="left",
             va="bottom",
             color=active.ink,
             fontproperties=house_font(active.tick_size, legacy=legacy),
         )
+        one_line, room = text.get_text(), (1 - o / end) * wide  # to its right
+        if text.get_window_extent(renderer).width > room:
+            text.set_text(one_line.replace(", ", "\n"))
+            if text.get_window_extent(renderer).width > room:
+                text.set(text=one_line, ha="right")
         tag("stat_text", text)
-    ax.set_xlim(0, max(x.max(), obs.max()) * 1.05)
-    ax.set_xlabel(xlabel, fontproperties=house_font(active.font_size, legacy=legacy))
+    label = ax.set_xlabel(xlabel, fontproperties=house_font(active.font_size, legacy=legacy))
+    if label.get_window_extent(renderer).width > wide:
+        label.set_text(fill(xlabel, len(xlabel) // 2 + 2))
     ax.set_ylabel("Permutations", fontproperties=house_font(active.font_size, legacy=legacy))
     return ax
 

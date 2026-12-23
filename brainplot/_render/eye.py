@@ -13,7 +13,7 @@ import numpy as np
 from .._house import MM, PANEL_SIZE_MM
 from .._parts import note, tag
 from .._tokens import MAGNITUDE_CMAP
-from ._axes import apply_style, house_font, legend_above, new_ax, set_tick_fonts, time_axis, zero_lines
+from ._axes import apply_style, house_font, legend_above, measure_on, new_ax, set_tick_fonts, time_axis, zero_lines
 
 # column names of common event tables (EyeLink Data Viewer, Tobii Pro Lab, SMI BeGaze), lower case
 _NAMES = {
@@ -130,11 +130,21 @@ def plot_scanpath(
     dots.set_edgecolor("white")
     tag("point", dots)
     if len(fx) <= 40:  # more numbers than that only hide the path
-        for i, (px, py) in enumerate(zip(fx, fy), 1):
-            text = ax.text(
-                px, py, str(i), ha="center", va="center_baseline", color=active.ink, fontproperties=house_font(5.5)
-            )
-            text.set_zorder(5)
+        look = {"color": active.ink, "fontproperties": house_font(5.5), "ha": "center", "va": "center_baseline"}
+        around = ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1))
+        places = [(0, 0), *((r * a, r * b) for r in (7, 12) for a, b in around)]
+        ax.apply_aspect()  # the box as it will be drawn
+        renderer, taken = measure_on(ax), []
+        for i, at in enumerate(zip(fx, fy), 1):
+            text = ax.annotate(str(i), at, xytext=(0, 0), textcoords="offset points", zorder=5, **look)
+            for step in places:
+                text.set_position(step)  # beside its dot where another number stands on it
+                box = text.get_window_extent(renderer)
+                if not any(box.overlaps(b) for b in taken):
+                    break
+            else:
+                text.set_position((0, 0))
+            taken.append(box)
             tag("value", text)
     sizes = [v for v in (100, 200, 500, 1000, 2000) if ms.min() <= v <= 1.3 * ms.max()][-3:] or [round(ms.max())]
     keys = [

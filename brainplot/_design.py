@@ -476,6 +476,7 @@ def _split(plot, domain, kind, data, rest, places, table, kwargs, *, fixed):
                     names = (s for a in bars for s in (a.get_title(), a.get_ylabel(), a.get_xlabel()))
                     unit = unit or next((s for s in names if s), "")
                 spans.append((sorted(ax.get_xlim()), sorted(ax.get_ylim())))
+                downward = ax.yaxis_inverted() and "ylim" not in known  # else the figure turns its axis itself
                 ax.apply_aspect()
                 fixed_shape = ax.get_aspect() != "auto"
                 box = ax.get_window_extent()
@@ -487,7 +488,7 @@ def _split(plot, domain, kind, data, rest, places, table, kwargs, *, fixed):
         if not clims:
             (x0, x1), (y0, y1) = (zip(*(s[i] for s in spans)) for i in (0, 1))
             if kwargs.get("ylim") is None:
-                same["ylim"] = (min(y0), max(y1))
+                same["ylim"] = (max(y1), min(y0)) if downward else (min(y0), max(y1))
             if kwargs.get("xlim") is None and "order" not in known:  # not the places of categories
                 same["xlim"] = (min(x0), max(x1))
 

@@ -1152,6 +1152,24 @@ def _legend_covers_labels(required_labels: list[str], legend_labels: set[str]) -
     return True
 
 
+def _slanted_overlap(a, b, renderer, tol: float = 1.5) -> bool:
+    """Whether two texts overlap as drawn; the upright boxes around slanted names overlap long before the names do."""
+    corners, axes = [], []
+    for text in (a, b):
+        box, angle = text.get_window_extent(renderer), text.get_rotation()
+        text.set_rotation(0)
+        flat = text.get_window_extent(renderer)
+        text.set_rotation(angle)
+        c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+        along, across = np.array([c, s]), np.array([-s, c])
+        half = 0.5 * flat.width * along, 0.5 * flat.height * across
+        middle = np.array([box.x0 + box.x1, box.y0 + box.y1]) / 2
+        corners.append(np.array([middle + i * half[0] + j * half[1] for i in (-1, 1) for j in (-1, 1)]))
+        axes += [along, across]
+    spans = [(corners[0] @ axis, corners[1] @ axis) for axis in axes]
+    return all(min(p.max(), q.max()) - max(p.min(), q.min()) > tol for p, q in spans)
+
+
 def _distinct_colored_data_curves(ax, bg_hex: str) -> int:
     """Count distinct non-neutral colored multi-point data curves on an axis."""
     if getattr(ax, "_brainplot_is_topomap", False):
@@ -1818,6 +1836,8 @@ def evaluate_figure(
         for i, j, ow, oh in raw_pairs:
             name_a, _ba, ta, oa, pid_a, role_a = boxes[i]
             name_b, _bb, tb, ob, pid_b, role_b = boxes[j]
+            if (ta.get_rotation() % 90 or tb.get_rotation() % 90) and not _slanted_overlap(ta, tb, renderer):
+                continue
             # Only exempt diagonal x-tick labels separated along x; never exempt overlapping rotated texts at same anchor
             ra, rb = abs(ta.get_rotation() % 90), abs(tb.get_rotation() % 90)
             if oa is not None and oa is ob and 15 < ra < 75 and 15 < rb < 75:

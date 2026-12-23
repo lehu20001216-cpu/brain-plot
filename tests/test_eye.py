@@ -62,3 +62,19 @@ def test_dwell_and_regions_draw_like_their_behaviour_figures():
     for draw in (bp.eye.dwell, bp.eye.regions):
         d = draw(df, x="area", y="ms", hue="cond", estimate_color=["red", "blue"])
         assert [t.get_text() for t in d.ax.get_xticklabels()] == ["Text", "Picture"]
+
+
+def test_numbers_of_close_fixations_move_apart():
+    events = pd.DataFrame({"x": [400, 405, 398, 100], "y": [300, 303, 296, 100], "duration": [200] * 4})
+    d = bp.eye.scanpath(events, screen=(800, 600))
+    d.fig.canvas.draw()
+    boxes = [t.get_window_extent() for t in d.ax.texts if t.get_text() in "1234"]
+    assert len(boxes) == 4
+    assert not any(a.overlaps(b) for i, a in enumerate(boxes) for b in boxes[i + 1 :])
+
+
+def test_a_scanpath_per_condition_keeps_the_top_of_the_screen_on_top():
+    fix = pd.DataFrame({"x": [100, 700, 400], "y": [50, 90, 550], "duration": [200, 250, 300]})
+    both = pd.concat([fix.assign(cond=c) for c in "AB"], ignore_index=True)
+    d = bp.eye.scanpath(both, screen=(800, 600), split="cond")
+    assert [ax.get_ylim() for ax in d.fig.axes] == [(600, 0)] * 2

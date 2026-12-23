@@ -446,3 +446,15 @@ def test_hard_gate_qa_slide14_and_slide15_plugins() -> None:
     fig15 = plugins.render_plugin("templates_ribbon_share", data15, ppt={"size": "16:9"}, validate_qa=True)
     assert fig15._brainplot_qa["fail_count"] == 0
     plt.close(fig15)
+
+
+def test_slanted_names_overlap_only_when_their_letters_do():
+    """The upright boxes of slanted names cross long before the names touch."""
+    from brainplot._qa import _slanted_overlap
+
+    fig = plt.figure(figsize=(4, 2), dpi=100)
+    r = fig.canvas.get_renderer()
+    a, near, far = (fig.text(x, 0.5, "Channel", rotation=45, fontsize=8) for x in (0.3, 0.31, 0.35))
+    assert a.get_window_extent(r).overlaps(far.get_window_extent(r))
+    assert _slanted_overlap(a, near, r) and not _slanted_overlap(a, far, r)
+    assert a.get_rotation() == 45

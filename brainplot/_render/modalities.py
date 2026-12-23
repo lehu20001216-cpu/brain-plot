@@ -1117,8 +1117,10 @@ def plot_conn(
         shown = np.ma.masked_where(np.abs(mat) < float(threshold), mat) if threshold is not None else mat
         im = ax.imshow(shown, cmap=use_cmap, vmin=lo, vmax=hi, aspect="equal", interpolation="nearest")
         tag("image", im)
+        ax.apply_aspect()
         cell = ax.get_window_extent().height / ax.figure.dpi * 72.0 / n
-        named = np.arange(0, n, max(1, int(np.ceil(active.tick_size * 1.05 / cell))))  # as many as fit
+        need = active.tick_size * 2**0.5  # slanted names stand closer than their ticks
+        named = np.arange(0, n, max(1, int(np.ceil(need / cell))))  # as many as fit
         ax.set_xticks(named, [node_labels[i] for i in named], rotation=45, ha="right", fontsize=active.tick_size)
         ax.set_yticks(named, [node_labels[i] for i in named], fontsize=active.tick_size)
         if cax is not None:

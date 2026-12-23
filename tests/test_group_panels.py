@@ -234,3 +234,17 @@ def test_topo_grid_scale_ticks_are_round_times():
     )
     ticks = [[t.get_text() for t in a.get_xticklabels()] for a in d.fig.axes]
     assert ["−200", "0", "800"] in ticks
+
+
+def test_null_fits_a_narrow_panel_and_shares_name_their_states():
+    from brainplot.mosaic import compose_mosaic, panel_spec
+
+    draw = lambda ax: bp.stats.null(
+        np.random.default_rng(0).exponential(100, 1000), observed=300.0, ax=ax, compose=True
+    )
+    d = compose_mosaic([["a", "b"]], {k: panel_spec(draw, (32, 30)) for k in "ab"})
+    d.fig.canvas.draw()
+    names = [ax.xaxis.label.get_window_extent() for ax in d.fig.axes]
+    assert not names[0].overlaps(names[1])
+    share = bp.microstate.share(np.random.default_rng(0).integers(0, 3, (10, 20)), times=np.linspace(0, 0.5, 20))
+    assert len(share.ax.get_legend().get_texts()) == 3

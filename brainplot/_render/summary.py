@@ -145,6 +145,7 @@ def plot_state_share(
     ax.set_ylim(0, 100)
     ax.set_yticks([0, 50, 100])
     ax.set_ylabel("Subjects (%)", fontproperties=house_font(active.font_size, legacy=legacy))
+    legend_above(ax, active)
     return ax
 
 
