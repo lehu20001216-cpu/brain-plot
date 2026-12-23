@@ -453,7 +453,7 @@ def for_figure(table: Any, figure: str, options: dict[str, Any]) -> tuple[Any, d
             cells[cell] = dict(zip(rows[who], rows[value]))
     names = {cell: "/".join(levels[c][v] for c, v in zip(used, cell)) or _only_name(table) for cell in cells}
     flat = [(p, names[cell], ev) for cell, has in cells.items() for p, ev in has.items()]
-    same = iter(_alike(flat, options.get("picks") if figure == "waveform" else None))
+    same = iter(_alike(flat, options.get("picks") if figure == "waveform" and "inset" not in options else None))
     data: Any = {names[cell]: [next(same) for _ in has] for cell, has in cells.items()}
     if figure in _MAPS:
         data = {name: mean_evoked(evs, name) for name, evs in data.items()}

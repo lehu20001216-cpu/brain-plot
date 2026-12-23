@@ -182,6 +182,15 @@ def apply_post_plot_options(
     if "xlim" in opts:
         lo, hi = opts["xlim"]
         target_ax.set_xlim(lo, hi)
+        unit = target_ax.get_xlabel()
+        if unit in ("Time (ms)", "Time (s)") and lo < hi:  # the ticks were chosen for the samples, not for these limits
+            from ._house import x_ticks
+            from ._render._axes import set_tick_fonts
+
+            ms = unit == "Time (ms)"
+            at, names, _ = x_ticks(target_ax, target_ax.figure, lo, hi, zero=True, scale=1000, ms_labels=ms)
+            target_ax.set_xticks(at, names)
+            set_tick_fonts(target_ax)
     if "ylim" in opts:
         lo, hi = opts["ylim"]
         if target_ax.yaxis_inverted() and lo < hi:  # limits do not turn an axis that points down

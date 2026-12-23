@@ -3,6 +3,10 @@
 ## Unreleased
 
 - **New:** colour theme `lagoon`: blue and green lines, blue-green-yellow scalp maps. There are eleven themes now.
+- **New:** `bp.erp.waveform.panel(data, picks="Pz", inset=(0.3, 0.6))` puts the scalp maps of every condition inside the
+  frame of the waveform, where the curves leave it empty; a list of windows gives one group each. The curves keep the
+  frame: what does not fit beside them is refused.
+- **Fixed:** a waveform with `xlim=` beyond its samples now has ticks up to those limits.
 - **New:** `bp.read_evokeds(folder, groups=...)` reads everybody's averages into one table; groups are given in the code,
   in the path (`"data/{group}/{subject}-ave.fif"`) or by a file. ERP and scalp-map figures and `bp.compose` take the table
   with the names of its columns: `hue="condition"`, `split="group"`, `condition="Target"`. `bp.difference(t,

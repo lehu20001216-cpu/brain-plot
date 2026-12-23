@@ -58,8 +58,32 @@ class Panel:
         return panel_spec(draw, self.size or size, title=self.title)
 
 
+@dataclass(frozen=True)
 class Waveform(Panel):
+    inset: Maps | None = None  # scalp maps in the empty part of the frame
+
     width_mm, shares, shades_windows = 62.0, "ylim", True
+
+    def spec(self, found: Mapping[str, Any], *, inset: Mapping[str, Any], **look: Any) -> Any:
+        """``inset`` has the scale of the maps, the largest head, and whether bar and key are drawn here."""
+        spec = super().spec(found, **look)
+        if self.inset is None:
+            return spec
+        from ._inset import with_key_below, with_maps_inside
+
+        maps, n = self.inset, len(self.inset.spans)
+        draw = with_maps_inside(
+            spec.draw,
+            [maps.maps[i::n] for i in range(n)],
+            ["  ".join(name) for name in maps.span_names()],
+            maps.names,
+            inset["bar"],
+            inset["largest"],
+            info=maps.info,
+            unit=maps.unit,
+            vlim=inset["vlim"],
+        )
+        return replace(spec, draw=with_key_below(draw) if inset["key"] else draw)
 
 
 class Spectrogram(Panel):
@@ -181,7 +205,7 @@ class Maps(Panel):
             "name_size": active.tick_size,
             "label_panel": not self.continues,
         }
-        widest, title, above = name_width_mm(self.names, active.tick_size), self.title, self._span_names()
+        widest, title, above = name_width_mm(self.names, active.tick_size), self.title, self.span_names()
         if len(above) > 1:
             look["columns"] = ["\n".join(lines) for lines in above]
             widest = name_width_mm([line for lines in above for line in lines], active.title_size)
@@ -193,7 +217,7 @@ class Maps(Panel):
         look.pop("info", None)
         return topo_maps_panel_spec(self.maps, self.info, labels=self.names, group_header=title, style=style, **look)
 
-    def _span_names(self) -> list[list[str]]:
+    def span_names(self) -> list[list[str]]:
         return [[*name, f"{1000 * start:g}–{1000 * stop:g} ms"] for start, stop, *name in self.spans]
 
 
@@ -257,11 +281,19 @@ def panel_maker(figure: str, draw: Callable[..., Any]) -> Callable[..., Panel]:
         if kind is Maps:
             args = tuple(averaged(a) for a in args[:1]) + args[1:]
             own["extra"] = {k: options.pop(k) for k in ("window", "difference") if k in options}
+        if kind is Waveform and (window := options.pop("inset", None)) is not None:
+            means = averaged(args[0])
+            if not all(hasattr(v, "info") for v in (means.values() if isinstance(means, Mapping) else [means])):
+                raise ValueError("inset= needs Evoked data: the scalp maps show all channels.")
+            own["inset"] = Maps("topomap", None, (means,), {}, extra={"window": window})
         return kind(name, draw, args, options, title, size, **own)
 
     panel.__doc__ = f"""The figure as a panel for ``bp.compose``; the arguments are those of ``{name}``.
 
     ``title`` stands beside the panel letter, ``size=(width, height)`` in mm fixes the data box."""
+    if kind is Waveform:
+        panel.__doc__ += """ ``inset=(start, end)`` or a list of
+    such windows, in seconds, puts the scalp maps of every condition inside the frame, where the curves leave it empty."""
     return panel
 
 

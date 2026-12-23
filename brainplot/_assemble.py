@@ -13,13 +13,14 @@ import numpy as np
 from ._compose import measure
 from ._guides import ColorGuide, LegendGuide, extract_legend_guide, measure_bar_mm, shared_rounded_vlim
 from ._page import compose_mosaic
-from ._panels import BLOCK_HEAD_MM, HEIGHT_MM, ROW_GAP_MM, TEMPLATE_BOX, Maps, Panel, Templates
+from ._panels import BLOCK_HEAD_MM, HEIGHT_MM, ROW_GAP_MM, TEMPLATE_BOX, Maps, Panel, Templates, Waveform
 from ._parts import trial
 from ._style import resolve_style
 from ._tokens import LAYOUT_TOKENS
 
 _HEAD, _SMALLEST_HEAD = 26.0, 14.0  # mm
 _PAGE_HEIGHT_MM = 240.0
+_INSET_FRAME = {1: (110.0, 58.0), 2: (76.0, 48.0)}  # mm, of waveforms with maps inside, by panels in their row
 _ALIKE = 10.0  # panels share a scale unless one holds values this many times larger
 
 
@@ -34,7 +35,8 @@ def compose(*rows: Sequence[Panel], style: Any = None, max_width_mm: float = 180
 
     In a figure of one row, scalp maps stand in a block as high as the waveform beside them; in one of several rows, up to
     three stand side by side. ``topomap.panel(data, window=[...])`` with several windows is a table: a row per condition,
-    a column per window, in as many rows as the width needs.
+    a column per window, in as many rows as the width needs. Waveforms with maps in their frame (``inset=``) stay wide:
+    more than two in a row go on in further rows.
     """
     figure = _Figure(_checked(rows), resolve_style(style), style, max_width_mm)
     figure.share_before_drawing()
@@ -65,13 +67,25 @@ class _Figure:
         rows: list[list[Panel]] = []
         for row in given:
             alone = len(row) == 1 and isinstance(row[0], Maps)
-            rows += [[p] for p in row[0].broken_into_rows(max_width_mm)] if alone else [row]
+            if alone:
+                rows += [[p] for p in row[0].broken_into_rows(max_width_mm)]
+            elif len(row) > 2 and all(isinstance(p, Waveform) and p.inset for p in row):
+                n = 1 if len(row) % 2 else 2  # rows of equal length
+                rows += [row[i : i + n] for i in range(0, len(row), n)]
+            else:
+                rows.append(row)
         self.grid = [[f"{r}.{i}" for i in range(len(row))] for r, row in enumerate(rows)]
         self.panels = {k: p for keys, row in zip(self.grid, rows) for k, p in zip(keys, row)}
         self.maps = {k: p for k, p in self.panels.items() if isinstance(p, Maps)}
         self.templates = {k: p for k, p in self.panels.items() if isinstance(p, Templates)}
         self.found: dict[str, dict[str, Any]] = {k: {} for k in self.panels}  # arguments that follow from the others
         self.sizes = {k: (p.width_mm, HEIGHT_MM) for k, p in self.panels.items()}
+        self.inside = {k: p.inset for k, p in self.panels.items() if isinstance(p, Waveform) and p.inset}
+        self.insets = {k: {"bar": False, "key": False, "largest": _HEAD} for k in self.panels}
+        for keys in self.grid:
+            if self.inside.keys() & set(keys):  # a plot beside one with maps inside is as high
+                width, height = _INSET_FRAME[min(len(keys), 2)]
+                self.sizes |= {k: (width if k in self.inside else self.panels[k].width_mm, height) for k in keys}
         self.notes: list[str] = []
         self.keys: list[tuple[LegendGuide, list[str]]] = []
         # maps with plots in their row; rows of maps alone may be larger
@@ -93,6 +107,8 @@ class _Figure:
             if k in self.maps
             else {}
         )
+        if isinstance(self.panels[k], Waveform):
+            maps = {"inset": self.insets[k]}
         return self.panels[k].spec(self.found[k], size=self.sizes[k], head=head, style=self.style, **maps)
 
     # ------------------------------------------------------------ what panels have in common
@@ -106,10 +122,13 @@ class _Figure:
             if not any(p.shows_states for p in self.panels.values()):
                 for k, p in self.templates.items():
                     self.found[k]["colors"] = [self.active.ink] * len(p.names)
-        for same in self._alike({k: p.largest for k, p in self.maps.items()}, lambda k: self.maps[k].unit):
-            vlim = shared_rounded_vlim([m for k in same for m in self.maps[k].maps], self.maps[same[0]].info)
+        every = self.maps | self.inside
+        for same in self._alike({k: p.largest for k, p in every.items()}, lambda k: every[k].unit):
+            vlim = shared_rounded_vlim([m for k in same for m in every[k].maps], every[same[0]].info)
             for k in same:
-                self.found[k]["vlim"] = vlim
+                (self.insets if k in self.inside else self.found)[k]["vlim"] = vlim
+            if inside := [k for k in self.panels if k in same and k in self.inside]:
+                self.insets[inside[-1]]["bar"] = True
         for r, keys in enumerate(self.grid):
             near = [*keys, *(k for row in takewhile(self._only_maps, self.grid[r + 1 :]) for k in row)]
             if windows := list(dict.fromkeys(w for k in near for w in self.panels[k].spans)):
@@ -128,6 +147,8 @@ class _Figure:
                     box = self.axes[k].get_window_extent()
                     self.sizes[k] = tuple(25.4 * v / self.axes[k].figure.dpi for v in (box.width, box.height))
                     self.measured[k] = measure(self.spec(k), self.style)
+        for k in self.inside:  # as large as each frame allows, then all as the smallest
+            self.insets[k]["largest"] = min(self.axes[j]._brainplot_head for j in self.inside)
         self.flexible = {k for k in self.axes if k not in fixed and self.panels[k].size is None}
         self.colours = {k: g for k, m in self.measured.items() for g in m.guides if isinstance(g, ColorGuide)}
 
@@ -200,6 +221,10 @@ class _Figure:
             for k in own:
                 self.found[k]["legend"] = False
             self.keys.append((guide, members))
+        if len(self.keys) > 1:  # with maps in the frame a corner is seldom free: conditions of one panel go below it
+            for key in [key for key in self.keys if len(key[1]) == 1 and key[1][0] in self.inside]:
+                self.insets[key[1][0]]["key"] = True
+                self.keys.remove(key)
 
     # ------------------------------------------------------------ the page
 

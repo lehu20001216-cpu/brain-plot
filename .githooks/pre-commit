@@ -82,6 +82,7 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_wrong_input.py",
     ),
     "brainplot/_panels.py": ("tests/test_compose_panels.py", "tests/test_compose_matrix.py"),
+    "brainplot/_inset.py": ("tests/test_inset_maps.py",),
     "brainplot/_page.py": ("tests/test_compose_panels.py", "tests/test_compose_matrix.py"),
     "brainplot/_guides.py": ("tests/test_compose_panels.py", "tests/test_compose_matrix.py"),
     "brainplot/_inputs.py": ("tests/test_wrong_input.py", "tests/test_people.py"),
