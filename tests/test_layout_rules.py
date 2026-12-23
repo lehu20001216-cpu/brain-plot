@@ -27,7 +27,10 @@ def evokeds(n, seed=0):
 
 @pytest.mark.parametrize("name", [*DRAW, *AS_DRAWN])
 def test_single_figures_are_tidy(name):
-    assert layout_faults({**AS_DRAWN, **DRAW}[name]().fig) == []
+    faults = layout_faults({**AS_DRAWN, **DRAW}[name]().fig)
+    if name == "topomap_erpimage_psd_variance":  # weights on the scalp and activity over time, both without a unit
+        faults = [f for f in faults if f != "a.u.: colour bars show 2 ranges"]
+    assert faults == []
 
 
 @pytest.mark.parametrize("groups", [1, 2])

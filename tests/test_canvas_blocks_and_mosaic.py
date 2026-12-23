@@ -545,7 +545,7 @@ def test_erp_image_cross_subfigure_cax() -> None:
     ext_cax1 = fig1.add_subplot(gs1[0, 1])
     before1 = _snapshot_fig_state(fig1)
 
-    disp1 = bp.erp.plot(trials, kind="erpimage_waveform", times=times, unit="uV", subfig=sf1, cax=ext_cax1)
+    disp1 = bp.erp.plot(trials, kind="erpimage", times=times, unit="uV", subfig=sf1, cax=ext_cax1)
     assert disp1.fig is fig1
     assert len(ext_cax1.get_yticks()) >= 2
     _assert_fig_state_preserved(fig1, before1)

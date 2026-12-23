@@ -286,15 +286,6 @@ COMPOSE_CELL_MM: dict[str, dict[str, Any]] = {
         "ribbon": (36.0, 3.6),
         "ribbon_gap": 0.8,
     },
-    "topo_table": {
-        "topo_head": 18.75,
-        "cbar_h_main": 40.0,
-        "cbar_h_diff": 37.8,
-    },
-    "topo_timeseries": {
-        "topo_head": 15.8,
-        "cbar_h": 14.0,
-    },
     "microstate_compare_grid": {
         "gfp": (62.0, 15.0),
         "gfp_narrow": (46.0, 13.0),

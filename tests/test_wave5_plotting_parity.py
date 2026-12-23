@@ -419,8 +419,7 @@ def test_erp_image_paired_bottom_erp_rt_curve_and_colorbar() -> None:
     trials = np.sin(2.0 * np.pi * 2.0 * t)[None, :] + np.zeros((10, 1))
     disp3 = bp.erp.plot(trials, kind="erpimage", times=t, unit="uV", colorbar=False)
     try:
-        assert "erp" not in disp3.axes
-        assert "cbar" not in disp3.axes
+        assert disp3.fig.axes == [disp3.ax]
     finally:
         disp3.close()
 

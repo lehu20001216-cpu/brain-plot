@@ -13,7 +13,7 @@ REFACTORED_PRESETS = (
     "plot_erp_combo",
     "plot_microstate_states",
     "plot_topo_table",
-    "plot_topo_timeseries",
+    "plot_erpimage_waveform",
     "plot_erp_tfr",
     "plot_cluster_summary",
     "plot_source_wave",

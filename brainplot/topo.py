@@ -540,64 +540,12 @@ def _animate(data: Any, path: Any, **kwargs: Any) -> Any:
     return write(data, path, **kwargs)
 
 
-def _table(
-    data: Any,
-    components: Any,
-    *,
-    info: Any = None,
-    cond_labels: Any = None,
-    differences: Any = None,
-    topo_scale: str = "global",
-    cmap: str | None = None,
-    figsize: tuple[float, float] | None = None,
-    style: Any = None,
-    **kwargs: Any,
-) -> Display:
-    """Plot a condition × component topomap table with shared colorbars."""
-    from ._render.presets import plot_topo_table
-
-    return plot_topo_table(
-        data,
-        components,
-        info=info,
-        cond_labels=cond_labels,
-        differences=differences,
-        topo_scale=topo_scale,
-        cmap=cmap,
-        figsize=figsize,
-        style=style,
-        **kwargs,
-    )
+def _table(data: Any, components: Any, **kwargs: Any) -> Display:
+    return plot(data, components=components, **kwargs)
 
 
-def _timeseries(
-    data: Any,
-    times: Any,
-    *,
-    info: Any = None,
-    labels: Any = None,
-    average: float | None = None,
-    vlim: tuple[float, float] | None = None,
-    cmap: str | None = None,
-    figsize: tuple[float, float] | None = None,
-    style: Any = None,
-    **kwargs: Any,
-) -> Display:
-    """Plot a topomap time-series row with one shared rounded colorbar via mosaic."""
-    from ._render.presets import plot_topo_timeseries
-
-    return plot_topo_timeseries(
-        data,
-        times,
-        info=info,
-        labels=labels,
-        average=average,
-        vlim=vlim,
-        cmap=cmap,
-        figsize=figsize,
-        style=style,
-        **kwargs,
-    )
+def _timeseries(data: Any, times: Any, **kwargs: Any) -> Display:
+    return plot(data, times=times, **kwargs)
 
 
 __getattr__ = figure_getattr(__name__)

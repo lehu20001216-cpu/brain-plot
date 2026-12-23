@@ -162,6 +162,7 @@ COMBINED = {
         unit="uV",
         sort_by=np.linspace(0.1, 0.5, 20),
         erp_split="extremes",
+        show_ci=True,
         **k,
     ),
     "waveform_tfr": lambda **k: bp.tfr.waveform_tfr(

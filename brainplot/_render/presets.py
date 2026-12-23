@@ -23,7 +23,7 @@ from .._design import shown
 from .._display import Display
 from .._slide_helpers import STATE_COLOURS, segment
 from .._style import resolve_style
-from .._guides import round_symmetric_limit, scale_for
+from .._guides import round_symmetric_limit
 from .._tokens import COMPOSE_CELL_MM
 
 
@@ -531,168 +531,99 @@ def plot_topo_table(
     data: Mapping[str, Any],
     components: Sequence[Any],
     *,
-    info: Any = None,
     cond_labels: Mapping[str, str] | None = None,
     differences: Sequence[tuple[str, str]] | None = None,
-    topo_scale: str = "global",
     cmap: str | None = None,
-    figsize: tuple[float, float] | None = None,
     style: Any = None,
-    **kwargs: Any,
 ) -> Display:
-    """Declarative condition × component topomap table via ``compose_mosaic``."""
+    """Scalp maps with a row per condition or difference and a column per component, all on one colour scale."""
     from .. import topo as _topo
-    from ..mosaic import compose_mosaic, topo_panel_spec
+    from .._assemble import compose
 
-    tok = COMPOSE_CELL_MM["topo_table"]
     if not isinstance(data, Mapping) or not data:
         raise ValueError("bp.topo.topomap(components=...) expects a non-empty {cond_key: Evoked} mapping.")
-    conds = list(data.keys())
-    c_lab = {c: (cond_labels[c] if cond_labels and c in cond_labels else c) for c in conds}
-    ref_ev = data[conds[0]]
-    use_info = info if info is not None else ref_ev.info
-    ms = np.asarray(ref_ev.times, dtype=float) * 1000.0
-    active = resolve_style(style)
-    use_cmap = cmap if cmap is not None else active.cmap
-
-    norm_comps = []
+    names = {c: (cond_labels or {}).get(c, c) for c in data}
+    rows = {names[c]: ev for c, ev in data.items()}
+    for a, b in differences or ():
+        rows[f"{names[a]} − {names[b]}"] = data[a].copy()
+        rows[f"{names[a]} − {names[b]}"].data -= data[b].data
+    spans = []
     for comp in components:
-        if isinstance(comp, Mapping):
-            norm_comps.append((str(comp.get("name", "")), float(comp["tmin_ms"]), float(comp["tmax_ms"])))
-        else:
-            name, lo, hi = comp[0], float(comp[1]), float(comp[2])
-            if abs(lo) <= 10.0 and abs(hi) <= 10.0:
-                lo, hi = lo * 1000.0, hi * 1000.0
-            norm_comps.append((str(name), lo, hi))
-
-    diffs = list(differences) if differences else []
-    rows_meta: list[tuple[str, np.ndarray]] = []
-    for c in conds:
-        rows_meta.append((c_lab[c], np.asarray(data[c].data, dtype=float) * 1e6))
-    for a, b in diffs:
-        rows_meta.append(
-            (
-                f"{c_lab[a]}\n− {c_lab[b]}",
-                (np.asarray(data[a].data, dtype=float) - np.asarray(data[b].data, dtype=float)) * 1e6,
-            )
-        )
-    n_main = len(conds)
-    nr, ncmp = len(rows_meta), len(norm_comps)
-    vals = [[arr[:, _sample_mask(ms, lo, hi)].mean(axis=1) for _, lo, hi in norm_comps] for _, arr in rows_meta]
-
-    vlim_main, cmap_main = scale_for([vals[i][j] for i in range(n_main) for j in range(ncmp)], use_info, use_cmap)
-    vlim_diff, cmap_diff = (
-        scale_for([vals[i][j] for i in range(n_main, nr) for j in range(ncmp)], use_info, use_cmap)
-        if diffs
-        else (vlim_main, cmap_main)
-    )
-
-    layout = [[f"c_{i}_{j}" for j in range(ncmp)] + ["cbar:main"] for i in range(n_main)]
-    for i in range(len(diffs)):
-        layout.append([f"d_{i}_{j}" for j in range(ncmp)] + ["cbar:diff"])
-
-    d_cell = float(tok["topo_head"])
-    panel_specs: dict[Any, Any] = {}
-    for i, (r_lbl, _) in enumerate(rows_meta):
-        is_diff = i >= n_main
-        vl, cm = (vlim_diff, cmap_diff) if is_diff else (vlim_main, cmap_main)
-        qty = "diff" if is_diff else "main"
-        for j, (c_name, lo, hi) in enumerate(norm_comps):
-            slot_key = f"d_{i - n_main}_{j}" if is_diff else f"c_{i}_{j}"
-            hdr = (f"{c_name}\n{lo:g}–{hi:g} ms" if c_name else f"{lo:g}–{hi:g} ms") if i == 0 else None
-            lbl_b = r_lbl if j == 0 else None
-
-            cell = partial(
-                _topo.plot,
-                vals[i][j],
-                info=use_info,
-                unit="µV",
-                vlim=vl,
-                cmap=cm,
-                label=hdr,
-                **({} if hdr is None else {"name_loc": "above", "name_weight": "bold"}),
-                row_label=lbl_b,
-                diameter_mm=d_cell,
-                quantity=qty,
-                style=style,
-            )
-            panel_specs[slot_key] = topo_panel_spec(cell, diameter_mm=d_cell, quantity=qty)
-
-    cbar_titles = {"cbar:main": "µV", "cbar:diff": "µV"}
-    cbar_h = {"cbar:main": float(tok["cbar_h_main"]), "cbar:diff": float(tok["cbar_h_diff"])}
-    return compose_mosaic(
-        layout,
-        panel_specs,
-        cbar_titles=cbar_titles,
-        cbar_height_by_group=cbar_h,
-        label_panels=False,
-        style=style,
-        kind="topo_table",
-    )
+        name, *span = [comp[k] for k in ("name", "tmin_ms", "tmax_ms")] if isinstance(comp, Mapping) else comp
+        start, stop = map(float, span)
+        in_ms = isinstance(comp, Mapping) or max(abs(start), abs(stop)) > 10.0
+        spans.append((start / 1000, stop / 1000, name) if in_ms else (start, stop, name))
+    return compose([_topo.topomap.panel(rows, window=spans, **({"cmap": cmap} if cmap else {}))], style=style)
 
 
-def plot_topo_timeseries(
+def plot_erpimage_waveform(
     data: Any,
-    times: Sequence[float],
     *,
-    info: Any = None,
-    labels: Sequence[str] | None = None,
-    average: float | None = None,
-    vlim: tuple[float, float] | None = None,
-    cmap: str | None = None,
-    figsize: tuple[float, float] | None = None,
+    times: Any = None,
+    picks: Any = None,
+    unit: str | None = None,
+    sort_by: Any = None,
+    time_unit: str = "ms",
+    erp_split: str = "all",
+    show_ci: bool = False,
+    polarity: str | None = None,
+    xlabel: str | None = None,
     style: Any = None,
+    **image: Any,
 ) -> Display:
-    """Declarative row of scalp topomaps with one shared colorbar via ``compose_mosaic``."""
-    from .. import topo as _topo
-    from ..mosaic import compose_mosaic, topo_panel_spec
+    """The trials as rows of colour, and below them their average on the same time axis.
 
-    tok = COMPOSE_CELL_MM["topo_timeseries"]
-    t_list = [float(t) for t in times]
-    n = len(t_list)
-    if n < 1:
-        raise ValueError("times must contain at least one latency in seconds.")
-    use_info = info if info is not None else data.info
-    if vlim is None:
-        vals = []
-        for t in t_list:
-            idx = int(np.argmin(np.abs(data.times - t)))
-            if average:
-                m_win = np.abs(data.times - t) <= average / 2.0 + 1e-10
-                vals.append(np.asarray(data.data[:, m_win].mean(axis=1), dtype=float) * 1e6)
-            else:
-                vals.append(np.asarray(data.data[:, idx], dtype=float) * 1e6)
-        vlim, cmap = scale_for(vals, use_info, cmap, style)
+    ``erp_split="extremes"`` averages the first and the last fifth of the trials in the order of ``sort_by``;
+    ``show_ci`` shades the standard error.
+    """
+    from .. import erp as _erp
+    from .._adapters import extract_epochs_matrix
+    from .._page import compose_mosaic
+    from .._compose import panel_spec
 
-    use_labels = list(labels) if labels is not None else [f"{t * 1000:g} ms" for t in t_list]
-    d_cell = float(tok["topo_head"])
-    layout = [[f"t_{i}" for i in range(n)] + ["cbar"]]
-    panel_specs = {}
-    for i, (t, lab) in enumerate(zip(t_list, use_labels)):
-        draw = partial(
-            _topo.plot,
-            data,
-            info=info,
-            time=t,
-            average=average,
-            vlim=vlim,
-            cmap=cmap,
-            label=lab,
-            diameter_mm=d_cell,
-            quantity="µV",
-            style=style,
+    if erp_split not in ("all", "extremes"):
+        raise ValueError(f"erp_split must be 'all' or 'extremes'; got {erp_split!r}.")
+    trials, t = extract_epochs_matrix(data, times=times, picks=picks, unit=unit)
+    if sort_by is not None:
+        trials = trials[np.argsort(np.asarray(sort_by, dtype=float).ravel())]
+    split = erp_split == "extremes" and len(trials) >= 5
+    fifth = max(1, round(0.2 * len(trials)))
+    groups = {"Fast 20%": trials[:fifth], "Slow 20%": trials[-fifth:]} if split else {"": trials}
+    no_unit = unit in ("a.u.", "au")
+
+    def draw_image(ax):
+        out = _erp.erpimage(
+            data, times=times, picks=picks, unit=unit, sort_by=sort_by, time_unit=time_unit, ax=ax, style=style, **image
         )
-        panel_specs[f"t_{i}"] = topo_panel_spec(draw, diameter_mm=d_cell, quantity="µV")
+        ax.tick_params(axis="x", labelbottom=False)
+        ax.set_xlabel("")
+        return out
 
-    return compose_mosaic(
-        layout,
-        panel_specs,
-        cbar_titles={"cbar": "µV"},
-        cbar_height_by_group={"cbar": float(tok["cbar_h"])},
-        label_panels=False,
+    draw_average = partial(
+        _erp.waveform,
+        np.array([g.mean(0) for g in groups.values()]),
+        times=t,
+        unit="uV",
+        labels=list(groups) if split else None,
+        band=np.array([g.std(0, ddof=1) / np.sqrt(len(g)) for g in groups.values()]) if show_ci and fifth > 1 else None,
+        time_unit=time_unit,
+        polarity=polarity,
         style=style,
-        kind="topo_timeseries",
+        **({"ylabel": "Amplitude (a.u.)"} if no_unit else {}),
+        **({"xlabel": xlabel} if xlabel else {}),
     )
+    bar = image.get("colorbar") is not False
+    out = compose_mosaic(
+        [["image", *["cbar"] * bar], ["erp", *["."] * bar], *([["legend"] * (1 + bar)] if split else [])],
+        {"image": panel_spec(draw_image, (61.0, 40.0)), "erp": panel_spec(draw_average, (61.0, 27.0))},
+        panel_gap_mm=2.5,
+        label_panels=False,
+        legend_inside=True,
+        style=style,
+    )
+    axes = {k: placed[0] for k, placed in out.fig._brainplot_compose_slots.items()}
+    axes |= {"cbar": ax for ax in out.fig.axes if hasattr(ax, "_colorbar")}
+    return Display(out.fig, axes, kind="erp_image")
 
 
 def plot_erp_tfr(

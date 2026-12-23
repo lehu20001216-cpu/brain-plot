@@ -68,10 +68,11 @@ def test_the_figures_of_a_page_have_not_changed(page, tmp_path):
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))  # this copy of brainplot, not an installed one
+    drawn = {name: picture for page in PAGES for name, picture in figures(page)}
     os.makedirs(BASELINE, exist_ok=True)
     for old in BASELINE.glob("*.png"):
         old.unlink()
-    for page in PAGES:
-        for name, picture in figures(page):
-            Image.fromarray(picture).save(BASELINE / name, optimize=True)
+    for name, picture in drawn.items():
+        Image.fromarray(picture).save(BASELINE / name, optimize=True)
     MADE_WITH.write_text(json.dumps(_versions(), indent=2) + "\n", newline="\n")

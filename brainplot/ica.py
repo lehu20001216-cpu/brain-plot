@@ -24,9 +24,7 @@ import numpy as np
 from ._display import Display
 from ._house import MM
 from ._namespace import FIGURES, figure_getattr, validate_kind
-from ._restyle import apply_look
 from ._signature import takes
-from ._parts import shared_colorbar
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
@@ -108,7 +106,7 @@ def plot(
     picks : int | sequence of int | None, optional
         Component index or indices to plot.
     ax, subfig, cax : matplotlib Axes / SubFigure, optional
-        Optional target containers for composition inside ``bp.mosaic``.
+        Optional target containers of the scalp maps, for composition inside ``bp.mosaic``.
     style : str | Style | None, optional
         Optional style preset override.
     **kwargs
@@ -122,7 +120,9 @@ def plot(
     kind = validate_kind(kind, _ICA_KINDS, "ica", kwargs)
     kwargs.pop("compose", None)  # accepted so every panel is called alike
     if kind == "topomap_erpimage_psd_variance" or (kind == "auto" and inst is not None):
-        return _draw_topomap_erpimage_psd_variance(ica, inst=inst, picks=picks, subfig=subfig, style=style, **kwargs)
+        if not ax is subfig is cax is None:
+            raise ValueError("the four-panel sheet makes its own figure; leave out ax=, subfig= and cax=.")
+        return _draw_topomap_erpimage_psd_variance(ica, inst=inst, picks=picks, style=style, **kwargs)
     return topomap(ica, picks=picks, ax=ax, subfig=subfig, cax=cax, style=style, **kwargs)
 
 
@@ -337,7 +337,6 @@ def _draw_topomap_erpimage_psd_variance(
     psd_fmax: float | None = None,
     cmap: Any = None,
     sensors: Any = None,
-    subfig: Any = None,
     style: Any = None,
     **kwargs: Any,
 ) -> Display:
@@ -390,6 +389,11 @@ def _draw_topomap_erpimage_psd_variance(
 
     from scipy.signal import welch
 
+    from . import erp, tfr, topo
+    from ._assemble import compose
+    from ._panels import panel_maker
+    from ._render._axes import apply_style, house_font, set_tick_fonts
+
     nperseg = min(comp_epochs.shape[1], max(16, int(round(sfreq))))
     freqs, psd_ep = welch(comp_epochs, fs=sfreq, nperseg=nperseg, axis=-1)
     psd_mean = np.mean(psd_ep, axis=0)
@@ -401,92 +405,33 @@ def _draw_topomap_erpimage_psd_variance(
     psd_db = 10.0 * np.log10(np.maximum(psd_mean, 1e-20))
     epoch_var = np.var(comp_epochs, axis=1)
 
+    def draw_variance(ax: Any, **_: Any) -> None:
+        apply_style(ax, None, mode="erp")
+        col, at = active.colors[0], np.arange(1, epoch_var.size + 1)
+        ax.scatter(at, epoch_var, s=12, color=col, alpha=0.8, linewidths=0, zorder=3)
+        ax.plot(at, epoch_var, color=col, lw=0.75, alpha=0.45, zorder=2)
+        ax.set_xlabel("Epoch", fontproperties=house_font())
+        ax.set_ylabel("Variance (a.u.)", fontproperties=house_font())
+        set_tick_fonts(ax)
+
+    maps = {k: v for k, v in (("cmap", cmap), ("sensors", sensors)) if v is not None}
+    name = f"ICA{comp_idx:03d}" + (" (excluded)" if is_excl else "")
     with scoped_style(style_ov) as active:
-        from matplotlib.backends.backend_agg import FigureCanvasAgg
-        from matplotlib.figure import Figure, SubFigure
-
-        from . import erp, tfr, topo
-        from ._render._axes import apply_style, house_font, set_tick_fonts, style_colorbar
-
-        if subfig is not None:
-            if not isinstance(subfig, SubFigure):
-                raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
-            fig = root_figure(subfig)
-            gs = subfig.add_gridspec(2, 2, wspace=0.42, hspace=0.42)
-        else:
-            subfig = fig = Figure(figsize=(150.0 * MM, 104.0 * MM), dpi=300, facecolor=active.facecolor)
-            FigureCanvasAgg(fig)
-            top = 0.86 if "title" in post_opts else 0.94
-            gs = fig.add_gridspec(2, 2, wspace=0.42, hspace=0.42, left=0.095, right=0.92, bottom=0.1, top=top)
-        topo_ax, img_ax, psd_ax, var_ax = (subfig.add_subplot(gs[i, j]) for i in (0, 1) for j in (0, 1))
-
-        bar_look = shared_colorbar()
-
-        def bar_beside(ax: Any, height: float) -> None:
-            """Colour bar outside the panel, so the panel stays as wide as the one below it."""
-            ax.apply_aspect()
-            width_mm = ax.get_window_extent().width / fig.dpi / MM
-            cax = ax.inset_axes((1 + 2.5 / width_mm, 0.5 - height / 2, 2.0 / width_mm, height))
-            image = ax.images[0]
-            style_colorbar(fig.colorbar(image, cax=cax), vlim=image.get_clim(), label="a.u.")
-            if bar_look is None:
-                cax.remove()
-            elif bar_look:
-                apply_look(cax, bar_look, "colorbar")
-
-        # Panel 1: Scalp topomap
-        topo.topomap(comp_map, info=info, unit="a.u.", ax=topo_ax, cmap=cmap, sensors=sensors, colorbar=False)
-        bar_beside(topo_ax, 0.62)
-        topo_ax.set_title(
-            f"ICA{comp_idx:03d}" + (" (excluded)" if is_excl else ""),
-            color="#777777" if is_excl else active.ink,
-            fontproperties=house_font(active.title_size),
-            fontstyle="italic" if is_excl else "normal",
-            pad=3,
+        disp = compose(
+            [
+                topo.topomap.panel(comp_map, info=info, unit="a.u.", title=name, **maps),
+                erp.erpimage.panel(
+                    comp_epochs, times=times_s, unit="a.u.", vlim=(-img_lim, img_lim), title="Epoch activity"
+                ),
+            ],
+            [
+                tfr.psd.panel(freqs, psd_db, ylabel="Power (dB)", title="Spectrum"),
+                panel_maker("ica.variance", draw_variance)(title="Epoch variance"),
+            ],
         )
-
-        # Panel 2: Single-trial image
-        erp.erpimage(comp_epochs, times=times_s, unit="a.u.", ax=img_ax, vlim=(-img_lim, img_lim))
-        bar_beside(img_ax, 1.0)
-        img_ax.set_title("Epoch activity", fontproperties=house_font(active.title_size), color=active.ink, pad=3)
-
-        # Panel 3: Power spectral density
-        tfr.psd(freqs, psd_db, ax=psd_ax, ylabel="Power (dB)")
-        psd_ax.set_title("Spectrum", fontproperties=house_font(active.title_size), color=active.ink, pad=3)
-
-        # Panel 4: Epoch variance
-        apply_style(var_ax, style, mode="erp")
-        ep_idx = np.arange(1, epoch_var.size + 1)
-        col = active.colors[0]
-        var_ax.scatter(ep_idx, epoch_var, s=12, color=col, alpha=0.8, linewidths=0, zorder=3)
-        var_ax.plot(ep_idx, epoch_var, color=col, lw=0.75, alpha=0.45, zorder=2)
-        var_ax.set_xlabel("Epoch", fontproperties=house_font())
-        var_ax.set_ylabel("Variance (a.u.)", fontproperties=house_font())
-        var_ax.set_title("Epoch variance", fontproperties=house_font(active.title_size), color=active.ink, pad=3)
-        set_tick_fonts(var_ax)
-
-        fig._brainplot_provenance = {
-            "steps": [
-                {
-                    "step": "ica_properties",
-                    "status": "applied",
-                    "params": {
-                        "pick": comp_idx,
-                        "excluded": is_excl,
-                        "n_epochs": int(comp_epochs.shape[0]),
-                    },
-                }
-            ]
-        }
-
-        if "title" in post_opts:
-            fig.suptitle(
-                str(post_opts.pop("title")),
-                color=active.ink,
-                fontproperties=house_font(8.5),
-                fontweight="bold",
-            )
-        disp = Display(fig, topo_ax, kind="ica_properties")
+        params = {"pick": comp_idx, "excluded": is_excl, "n_epochs": int(comp_epochs.shape[0])}
+        disp.fig._brainplot_provenance = {"steps": [{"step": "ica_properties", "status": "applied", "params": params}]}
+        disp = Display(disp.fig, disp.ax, kind="ica_properties")
         return apply_post_plot_options(disp, post_opts, active=active)
 
 

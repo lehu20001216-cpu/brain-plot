@@ -82,7 +82,7 @@ _FIGURES |= {
 }
 _FIGURES |= {
     "butterfly_topomap": ("joint", ("plot_erp_joint",), ()),
-    "erpimage_waveform": ("modalities", ("plot_erp_image",), ("bottom_erp", "erp_split", "show_ci", "polarity")),
+    "erpimage_waveform": ("modalities", ("plot_erp_image",), ("erp_split", "show_ci", "polarity")),
     "waveform_tfr": ("presets", ("plot_erp_tfr",), ()),
     "tfr_topomap": ("spectral", ("plot_tfr_joint",), ("baseline", "baseline_mode", "force")),
     "raster_topomap": ("presets", ("plot_cluster_summary",), ()),

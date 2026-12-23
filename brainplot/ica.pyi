@@ -32,7 +32,7 @@ def plot(
     picks : int | sequence of int | None, optional
         Component index or indices to plot.
     ax, subfig, cax : matplotlib Axes / SubFigure, optional
-        Optional target containers for composition inside ``bp.mosaic``.
+        Optional target containers of the scalp maps, for composition inside ``bp.mosaic``.
     style : str | Style | None, optional
         Optional style preset override.
     **kwargs
@@ -66,7 +66,6 @@ def topomap_erpimage_psd_variance(
     psd_fmax: Any = ...,
     cmap: Any = ...,
     sensors: Any = ...,
-    subfig: Any = ...,
     style: Any = ...,
     image: bool | None = ...,
     image_cmap: Any = ...,

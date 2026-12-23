@@ -1140,7 +1140,6 @@ def erpimage_waveform(
     ax: Any = ...,
     cax: Any = ...,
     style: Any = ...,
-    bottom_erp: Any = ...,
     erp_split: Any = ...,
     show_ci: Any = ...,
     polarity: Any = ...,
