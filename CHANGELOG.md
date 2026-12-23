@@ -27,6 +27,11 @@
   templates, and `correlation=True` writes the correlation with them below each map. `bp.microstate.gfp` takes `gev=`.
 - `bp.erp.gfp({name: Evoked})` works; it asked for `times=`.
 - The fifth house colour is a little darker (`#9A7FDF`): figures with five states or conditions named in it can be saved.
+- `bp.compose` copes with more: values that differ more than tenfold keep their own scale (with a warning), rows without
+  a panel that can stretch reach both edges, too many time windows go on in the next row, a long title wraps clear of the
+  electrode name, conditions in figures of different kinds have one key, and a figure higher than a page says where to
+  split it.
+- Data that cannot be drawn is refused by name: a function, `None`, only NaN, states of the wrong type, NaN electrodes.
 - `bp.erp.waveform(by="electrode")` and `bp.tfr.tfr(by="electrode")` fill the head: electrodes stand in level,
   symmetric rows, every row is as tall as its waveforms need at one common scale, and the scale and the key take the
   bottom corners. `title`, `xlim` and `ylim` now reach the panels, and a flat reference electrode can be saved.

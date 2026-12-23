@@ -108,6 +108,32 @@ def panel_name(ax, text, *, size, color, bold=True, right=0.0, up=0.0):
     )
 
 
+def wrapped_name(ax, text, *, size, color):
+    """``panel_name`` in as many lines as the panel is wide, above an electrode name it would run into.
+
+    Returns how far its first line stands above the usual one, in points.
+    """
+    renderer = measure_on(ax)
+    above = [t.get_window_extent(renderer) for t in ax.texts if t.get_text() and t.get_visible()]
+    box, pt = ax.get_window_extent(), ax.figure.dpi / 72
+    note = panel_name(ax, text, size=size, color=color)
+    mine = note.get_window_extent(renderer)
+    meets = [b for b in above if b.overlaps(mine) and b.y0 > box.y1 - 1]
+    if not meets and mine.x1 <= box.x1 + 2 * pt:
+        return 0.0
+    up = 1.3 * size if any(b.x0 < box.x1 and b.y0 > box.y1 - 1 for b in above) else 0.0
+    lines = [""]
+    for word in str(text).split():
+        note.set_text(f"{lines[-1]} {word}".strip())
+        if lines[-1] and note.get_window_extent(renderer).x1 > box.x1:
+            lines.append(word)
+        else:
+            lines[-1] = note.get_text()
+    note.set(text="\n".join(lines), linespacing=1.15)
+    note.xyann = (note.xyann[0], note.xyann[1] + up)
+    return up + (len(lines) - 1) * 1.3 * size
+
+
 def measure_on(ax):
     # Text measurement without drawing/replacing the caller's GUI/SVG canvas.
     # A tiny buffer suffices: the renderer is used only for font metrics.

@@ -18,7 +18,7 @@ from typing import Any
 
 import numpy as np
 
-from .._assemble import BLOCK_HEAD_MM, TEMPLATE_BOX, full_rows
+from .._panels import BLOCK_HEAD_MM, TEMPLATE_BOX, full_rows
 from .._design import shown
 from .._display import Display
 from .._slide_helpers import STATE_COLOURS, segment
@@ -738,7 +738,8 @@ def plot_cluster_summary(
     """Cluster-permutation raster (left) + mean statistic topomap (right) via mosaic."""
     from .. import stats as _stats
     from .. import topo as _topo
-    from .._assemble import compose, panel_maker
+    from .._assemble import compose
+    from .._panels import panel_maker
     from ._axes import house_font
 
     active = resolve_style(style)
@@ -782,7 +783,7 @@ def plot_cluster_summary(
     span = f"{w_lo * 1000:.0f}–{w_hi * 1000:.0f} ms".replace("-", "−")
     return compose(
         [
-            panel_maker("raster", _raster)(size=(66.0, 44.0)),
+            panel_maker("stats.raster", _raster)(size=(66.0, 44.0)),
             _topo.topomap.panel(topo_vec, info=info, unit="t", vlim=vlim, cmap=cmap or active.cmap, title=span),
         ],
         style=style,

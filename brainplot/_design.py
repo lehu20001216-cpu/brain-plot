@@ -197,7 +197,8 @@ def _check_data(data: Any, figure: str) -> None:
 
 def _window_maps(draw: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
     """Mean maps of one time window: a ``bp.compose`` figure of one panel."""
-    from ._assemble import compose, panel_maker
+    from ._assemble import compose
+    from ._panels import panel_maker
     from ._pipeline import apply_post_plot_options, collect_post_plot_options
 
     if kwargs.get("ax") is not None or kwargs.get("subfig") is not None:
@@ -206,7 +207,7 @@ def _window_maps(draw: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[s
     kwargs = {k: v for k, v in kwargs.items() if v is not None and k != "kind"}
     options = collect_post_plot_options(kwargs)
     return apply_post_plot_options(
-        compose([panel_maker("topomap", draw)(*args, title=title, **kwargs)], style=style), options
+        compose([panel_maker("topo.topomap", draw)(*args, title=title, **kwargs)], style=style), options
     )
 
 

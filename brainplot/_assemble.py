@@ -2,139 +2,312 @@
 
 from __future__ import annotations
 
-import math
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
-from functools import partial
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
+from dataclasses import replace
 from itertools import takewhile
 from typing import Any
+import warnings
 
 import numpy as np
 
-from ._design import factors_of, shown
-from ._inputs import check_channels
+from ._compose import (
+    ColorGuide,
+    LegendGuide,
+    _measure_color_guide_mm,
+    _measure_spec,
+    compose_mosaic,
+    extract_legend_guide,
+    shared_rounded_vlim,
+)
+from ._panels import BLOCK_HEAD_MM, HEIGHT_MM, ROW_GAP_MM, TEMPLATE_BOX, Maps, Panel, Templates
+from ._parts import trial
+from ._style import resolve_style
 from ._tokens import LAYOUT_TOKENS
 
-# mm; data boxes have one height, and "square" figures are as wide as high
-_HEIGHT = 34.0
-_SQUARE = {"generalization", "confusion", "transitions", "connectivity"}
-_WIDTH = {"waveform": 62.0, "tfr": 46.0, "points": 40.0, **dict.fromkeys(_SQUARE, _HEIGHT)}
-_HEAD, _SMALLEST_HEAD = 26.0, 14.0
-TEMPLATE_BOX = 1.2  # side of the axes of a microstate template, in heads: the ears are inside
-_ROW_GAP = 5.0
-BLOCK_HEAD_MM = (_HEIGHT - _ROW_GAP) / 2  # two rows of maps are as high as the waveform beside them
+_HEAD, _SMALLEST_HEAD = 26.0, 14.0  # mm
+_PAGE_HEIGHT_MM = 240.0
+_ALIKE = 10.0  # panels share a scale unless one holds values this many times larger
 
 
-@dataclass(frozen=True)
-class Panel:
-    """A figure not drawn yet: ``bp.erp.waveform.panel(data, picks="Pz")``."""
+def compose(*rows: Sequence[Panel], style: Any = None, max_width_mm: float = 180.0):
+    """Put single figures together, one list per row: ``bp.compose([bp.erp.waveform.panel(...), ...], [...])``.
 
-    figure: str
-    draw: Any
-    args: tuple[Any, ...]
-    options: dict[str, Any]
-    title: str | None = None
-    size: tuple[float, float] | None = None
-    extra: dict[str, Any] = field(default_factory=dict)
+    Every row reaches from the left edge to the right one, and letters follow reading order. What panels have in common
+    is found and drawn once: scalp maps share one colour scale and one head size, and each row of them has one bar;
+    waveforms of the same conditions share the voltage axis; conditions shown by several panels have one key below, those
+    of one panel are named inside it. A waveform beside or above scalp maps shades their time windows. Panels whose values
+    differ more than tenfold keep their own scale.
 
-
-def panel_maker(figure: str, draw: Any):
-    """What ``bp.<domain>.<figure>.panel`` is."""
-    from ._compose import wrong_arguments
-
-    if "_" in figure:
-
-        def refuse(*args: Any, **options: Any) -> Panel:
-            singles = ", ".join(f"{name}.panel(...)" for name in figure.split("_"))
-            raise TypeError(f"{figure} is already a combined figure; give bp.compose its single figures: {singles}.")
-
-        return refuse
-
-    def panel(*args: Any, title: str | None = None, size: tuple[float, float] | None = None, **options: Any) -> Panel:
-        if wrong := wrong_arguments(draw, args):
-            raise TypeError(f"{figure}.panel{wrong}")
-        extra = {k: options.pop(k) for k in ("window", "difference") if figure == "topomap" and k in options}
-        return Panel(figure, draw, args, options, title, size, extra)
-
-    panel.__doc__ = f"""The figure as a panel for ``bp.compose``; the arguments are those of ``{figure}``.
-
-    ``title`` stands beside the panel letter, ``size=(width, height)`` in mm fixes the data box."""
-    return panel
+    In a figure of one row, scalp maps stand in a block as high as the waveform beside them; in one of several rows, up to
+    three stand side by side. ``topomap.panel(data, window=[...])`` with several windows is a table: a row per condition,
+    a column per window, in as many rows as the width needs.
+    """
+    figure = _Figure(_checked(rows), resolve_style(style), style, max_width_mm)
+    figure.share_before_drawing()
+    figure.try_out()
+    figure.share_what_was_drawn()
+    out = figure.draw()
+    if notes := [*figure.notes, *_too_high(out.fig, figure.grid)]:
+        warnings.warn("bp.compose: " + " ".join(notes), stacklevel=2)
+    return out
 
 
-def _spans(p: Panel) -> list[tuple[Any, ...]]:
-    """The time windows of a topomap panel; ``window=`` is one of them or a list."""
-    window = p.extra.get("window")
-    if window is None:
-        return []
-    return [tuple(window)] if np.isscalar(window[0]) else [tuple(w) for w in window]
+def _checked(rows: Sequence[Any]) -> list[list[Panel]]:
+    given = [[row] if isinstance(row, Panel) else list(row) for row in rows]
+    wrong = [p for row in given for p in row if not isinstance(p, Panel)]
+    if wrong or not given or not all(given):
+        raise TypeError(
+            "bp.compose takes one list of panels per row, such as [bp.erp.waveform.panel(...)]"
+            + (f"; got {type(wrong[0]).__name__}." if wrong else ".")
+        )
+    return given
 
 
-def _maps(p: Panel) -> tuple[list[np.ndarray], Any, list[str]]:
-    """The maps of a topomap panel, a row per condition with one map per window, and the names of these rows."""
-    data = p.args[0]
-    data = dict(data) if isinstance(data, Mapping) else {"": data}
-    spans, info = _spans(p), p.options.get("info")
-    if len(spans) > 1 and p.options.get("mask") is not None:
-        raise ValueError("mask= marks electrodes of one window; give the panel one window=(start, end).")
-    if all(hasattr(v, "times") for v in data.values()):
-        if not spans:
-            raise ValueError("a topomap panel of Evoked data needs window=(start, end) in seconds.")
-        info = next(iter(data.values())).info
-        for name, ev in data.items():
-            inside = [(ev.times >= w[0] - 1e-9) & (ev.times <= w[1] + 1e-9) for w in spans]
-            for w, samples in zip(spans, inside):
-                if not samples.any():
-                    raise ValueError(f"window={w} holds no sample.")
-            data[name] = [ev.data[:, samples].mean(1) * 1e6 for samples in inside]
-    elif info is None:
-        raise ValueError("a topomap panel of arrays needs info=, the mne.Info of the channels.")
-    elif len(spans) > 1:
-        raise ValueError("arrays hold one map per condition; several windows need Evoked data.")
-    else:
-        data = {name: [np.asarray(v, dtype=float)] for name, v in data.items()}
-    good = [i for i, ch in enumerate(info["ch_names"]) if ch not in info["bads"]]
-    for name, row in data.items():
-        check_channels(np.stack(row, axis=1)[good], [info["ch_names"][i] for i in good], f"Scalp map {name!r}")
-    rows, names = list(data.values()), list(data)
-    if p.extra.get("difference"):
-        if len(rows) != 2:
-            raise ValueError(f"difference=True needs two conditions; got {len(rows)}.")
-        rows, names = [*rows, [a - b for a, b in zip(*rows)]], [*names, f"{names[0]} − {names[1]}"]
-    return [m for row in rows for m in row], info, shown(names)
+class _Figure:
+    """The panels by place (``"row.column"``) and what each takes over from the others."""
+
+    def __init__(self, given: list[list[Panel]], active: Any, style: Any, max_width_mm: float) -> None:
+        self.active, self.style, self.max_width_mm = active, style, max_width_mm
+        rows: list[list[Panel]] = []
+        for row in given:
+            alone = len(row) == 1 and isinstance(row[0], Maps)
+            rows += [[p] for p in row[0].broken_into_rows(max_width_mm)] if alone else [row]
+        self.grid = [[f"{r}.{i}" for i in range(len(row))] for r, row in enumerate(rows)]
+        self.panels = {k: p for keys, row in zip(self.grid, rows) for k, p in zip(keys, row)}
+        self.maps = {k: p for k, p in self.panels.items() if isinstance(p, Maps)}
+        self.templates = {k: p for k, p in self.panels.items() if isinstance(p, Templates)}
+        self.found: dict[str, dict[str, Any]] = {k: {} for k in self.panels}  # arguments that follow from the others
+        self.sizes = {k: (p.width_mm, HEIGHT_MM) for k, p in self.panels.items()}
+        self.notes: list[str] = []
+        self.keys: list[tuple[LegendGuide, list[str]]] = []
+        # maps with plots in their row; rows of maps alone may be larger
+        self.flanked = {k for keys in self.grid if not self._only_maps(keys) for k in keys if k in self.maps}
+
+    def _only_maps(self, keys: Iterable[str]) -> bool:
+        return set(keys) <= set(self.maps)
+
+    def _place(self, k: str) -> str:
+        row, column = k.split(".")
+        return f"row {int(row) + 1}, panel {int(column) + 1}"
+
+    def map_rows(self, k: str) -> int:
+        return self.maps[k].rows(beside_plots=k in self.flanked, only_row=len(self.grid) == 1)
+
+    def spec(self, k: str, head: float = _HEAD) -> Any:
+        maps = (
+            {"rows": self.map_rows(k), "flush": k not in self.flanked or self.map_rows(k) == 1}
+            if k in self.maps
+            else {}
+        )
+        return self.panels[k].spec(self.found[k], size=self.sizes[k], head=head, style=self.style, **maps)
+
+    # ------------------------------------------------------------ what panels have in common
+
+    def share_before_drawing(self) -> None:
+        """The colour scale of the maps, the colours of the states, and the windows a waveform shades."""
+        if self.templates:  # the named maps are the key of the states; without states in colour their names stay black
+            for k, p in self.panels.items():
+                if p.names_states:
+                    self.found[k]["legend"] = False
+            if not any(p.shows_states for p in self.panels.values()):
+                for k, p in self.templates.items():
+                    self.found[k]["colors"] = [self.active.ink] * len(p.names)
+        for same in self._alike({k: p.largest for k, p in self.maps.items()}, lambda k: self.maps[k].unit):
+            vlim = shared_rounded_vlim([m for k in same for m in self.maps[k].maps], self.maps[same[0]].info)
+            for k in same:
+                self.found[k]["vlim"] = vlim
+        for r, keys in enumerate(self.grid):
+            near = [*keys, *(k for row in takewhile(self._only_maps, self.grid[r + 1 :]) for k in row)]
+            if windows := list(dict.fromkeys(w for k in near for w in self.panels[k].spans)):
+                for k in keys:
+                    if self.panels[k].shades_windows:
+                        self.found[k]["windows"] = windows
+
+    def try_out(self) -> None:
+        """Draw every panel once, to see its shape, its scales and the conditions it names."""
+        with trial():
+            self.measured = {k: _measure_spec(k, self.spec(k), style=self.style) for k in self.panels}
+            self.axes = {k: m.extra["ax"] for k, m in self.measured.items() if "ax" in m.extra}
+            fixed = {k for k, ax in self.axes.items() if ax.get_aspect() != "auto"}
+            for k in fixed:  # the box is as large as what it shows
+                if self.panels[k].size is None:
+                    box = self.axes[k].get_window_extent()
+                    self.sizes[k] = tuple(25.4 * v / self.axes[k].figure.dpi for v in (box.width, box.height))
+                    self.measured[k] = _measure_spec(k, self.spec(k), style=self.style)
+        self.flexible = {k for k in self.axes if k not in fixed and self.panels[k].size is None}
+        self.colours = {k: g for k, m in self.measured.items() for g in m.guides if isinstance(g, ColorGuide)}
+
+    def share_what_was_drawn(self) -> None:
+        """The voltage axes and keys of panels with the same conditions, and the power scale of spectrograms."""
+        named = {}
+        for k, ax in self.axes.items():
+            guide = extract_legend_guide(ax)
+            by_maps = guide and any({e[0] for e in guide.entries} <= set(p.names) for p in self.templates.values())
+            if guide and not by_maps and len(guide.entries) > 1:
+                named[k] = guide
+        self._share_limits("ylim", {k: self.axes[k].get_ylim() for k in named}, lambda k: _look_of(named[k]))
+        norms = {k: (g.norm.vmin, g.norm.vmax) for k, g in self.colours.items()}
+        self._share_limits("vlim", norms, lambda k: self.colours[k].unit)
+        self._share_keys({k: g for k, g in named.items() if self.panels[k].options.get("legend") is not False})
+
+    def _share_limits(self, name: str, limits: dict[str, Any], group: Callable[[str], Hashable]) -> None:
+        mine = {
+            k: sorted(v)
+            for k, v in limits.items()
+            if self.panels[k].shares == name and name not in self.panels[k].options
+        }
+        for same in self._alike({k: max(map(abs, v)) for k, v in mine.items()}, group):
+            if len(same) > 1:
+                for k in same:
+                    self.found[k][name] = (min(mine[j][0] for j in same), max(mine[j][1] for j in same))
+
+    def _alike(self, sizes: Mapping[str, float], group: Callable[[str], Hashable]) -> list[list[str]]:
+        """The panels of each group, apart where the values of one are far larger than those of another."""
+        groups: dict[Hashable, list[str]] = {}
+        for k in sizes:
+            groups.setdefault(group(k), []).append(k)
+        out = []
+        for same in groups.values():
+            while same:
+                largest = max(same, key=sizes.__getitem__)
+                near = [k for k in same if sizes[k] * _ALIKE >= sizes[largest]]
+                out.append(near)
+                same = [k for k in same if k not in near]
+                if same:
+                    self.notes.append(
+                        f"The values in {self._place(same[0])} are {sizes[largest] / (sizes[same[0]] or 1):.2g} "
+                        f"times smaller than those in {self._place(largest)}, so the two do not share a scale. "
+                        "Check the units if you expected the same."
+                    )
+        return out
+
+    def _share_keys(self, named: dict[str, LegendGuide]) -> None:
+        """One key for the panels that show the same names in the same look; a panel alone keeps its own."""
+        groups: list[tuple[LegendGuide, list[str]]] = []
+        for k, guide in named.items():
+            ax, names = self.axes[k], {e[0] for e in guide.entries}
+            own = ax.get_legend() is not None
+            if names <= set(getattr(ax, "_brainplot_inline_legend_labels", ())) and not own:
+                continue  # named beside their curves
+            if own and any(o.startswith("legend") for o in self.panels[k].options):
+                continue
+            for i, (shown, members) in enumerate(groups):
+                if _look_of(guide) <= _look_of(shown) or _look_of(shown) <= _look_of(guide):
+                    # lines tell more than the squares of bars
+                    fuller = max(shown, guide, key=lambda g: (len(g.entries), sum(e[2] != "None" for e in g.entries)))
+                    groups[i] = (fuller, [*members, k])
+                    break
+            else:
+                groups.append((guide, [k]))
+        for guide, members in groups:
+            own = [k for k in members if self.axes[k].get_legend() is not None]
+            if len(members) == 1 and own:
+                continue
+            for k in own:
+                self.found[k]["legend"] = False
+            self.keys.append((guide, members))
+
+    # ------------------------------------------------------------ the page
+
+    def _head(self) -> float:
+        """Heads as large as the fullest row allows with its other panels at three quarters of their width."""
+        rows = {k: self.map_rows(k) for k in self.maps}
+        columns = {k: -(-len(p.maps) // rows[k]) for k, p in self.maps.items()}
+        columns |= {k: TEMPLATE_BOX * len(p.names) for k, p in self.templates.items()}
+        heads = [sum(columns.get(k, 0) for k in keys) for keys in self.grid]
+        blocks = {k for k in self.maps if rows[k] > 1}
+        plots = [sum(self.measured[k].data_w_mm for k in keys) for keys in self.grid if not self._only_maps(keys)]
+        plots_w = max(plots, default=0)
+        largest = _HEAD
+        if blocks or (plots_w and any(len(keys) > 1 and self._only_maps(keys) for keys in self.grid)):
+            largest = BLOCK_HEAD_MM
+            if not blocks & self.flanked:  # below the plots, heads grow with the width of these and stay close together
+                most = max(n for keys, n in zip(self.grid, heads) if self._only_maps(keys))
+                largest = min(_HEAD, max(BLOCK_HEAD_MM, plots_w / (1.3 * most - 0.3)))
+        bars = [
+            _measure_color_guide_mm(g, bar_height_mm=0.6 * largest, style=self.style) for g in self.colours.values()
+        ]
+        bar = max((LAYOUT_TOKENS.cbar_gap_mm + w + right for w, right, *_ in bars), default=0.0)
+        left = max(self.measured[keys[0]].left_mm for keys in self.grid)
+        right = max(self.measured[keys[-1]].right_mm for keys in self.grid)
+        room = [largest]
+        for keys, n in zip(self.grid, heads):
+            row = [self.measured[k] for k in keys]
+            beside = sum(a.right_mm + LAYOUT_TOKENS.combo_gap_mm + b.left_mm for a, b in zip(row, row[1:]))
+            boxes = sum(self.measured[k].data_w_mm * (0.75 if k in self.flexible else 1.0) for k in keys)
+            if n:
+                full = 2 * LAYOUT_TOKENS.outer_margin_mm + left + boxes + beside + right + bar
+                room.append(_HEAD + (self.max_width_mm - full) / n)
+        return max(_SMALLEST_HEAD, min(room))
+
+    def _name_axes_once(self, specs: dict[str, Any]) -> None:
+        """A name stands once below a stack of panels, and once beside neighbours on one axis."""
+
+        def scale_y(k: str) -> Any:
+            return self.panels[k].figure, self.axes[k].get_ylabel(), self.found[k].get("ylim", self.axes[k].get_ylim())
+
+        for r, keys in enumerate(self.grid):
+            under = self.grid[r + 1] if r + 1 < len(self.grid) else []
+            under = under if len(under) == len(keys) else [None] * len(keys)
+            for k, below, before in zip(keys, under, [None, *keys]):
+                if k not in self.axes:
+                    continue
+                if below in self.axes and self.axes[k].get_xlabel() == self.axes[below].get_xlabel():
+                    specs[k] = replace(specs[k], draw=_without_name(specs[k].draw, "x"))
+                if before in self.axes and scale_y(k) == scale_y(before):
+                    specs[k] = replace(specs[k], draw=_without_name(specs[k].draw, "y"))
+
+    def _colour_scale(self, k: str | None) -> Any:
+        if k not in self.colours:
+            return None
+        norm, mine = self.colours[k].norm, {**self.found[k], **self.panels[k].options}
+        return self.colours[k].unit, tuple(mine.get("vlim") or (norm.vmin, norm.vmax))
+
+    def draw(self) -> Any:
+        head = self._head()
+        specs = {k: self.spec(k, head) for k in self.panels}
+        self._name_axes_once(specs)
+        # Neighbours on one colour scale have one bar, after the last of them
+        scale = self._colour_scale
+        bars = {
+            k for keys in self.grid for k, after in zip(keys, [*keys[1:], None]) if scale(k) not in (None, scale(after))
+        }
+        ends = [keys[-1] for keys in self.grid]
+        outer = next((f"cbar:{k}" for k in ends if k in bars), None)  # those at the right end stand outside all rows
+        layout = [[c for k in keys for c in ([k, f"cbar:{k}"] if k in bars else [k])] for keys in self.grid]
+        cells = max(map(len, layout))
+        layout = [[*row, *["."] * (cells - len(row))] for row in layout]
+        keys = {f"legend:{i}": key for i, key in enumerate(self.keys)}
+
+        def bar_height(k: str) -> float:
+            """Short beside one row of maps, as high as the heads beside a block; never higher than two rows of them."""
+            if k not in self.maps:
+                return 0.7 * specs[k].natural_size_mm[1]
+            return 0.6 * head if self.map_rows(k) == 1 else 2 * head + ROW_GAP_MM
+
+        out = compose_mosaic(
+            [*layout, *([slot] * cells for slot in keys)],
+            specs,
+            style=self.active,
+            max_width_mm=self.max_width_mm,
+            cbar_height_by_group={f"cbar:{k}": bar_height(k) for k in self.panels if k in bars},
+            justify=self.flexible,
+            legend_inside=True,
+            keys=keys,
+            beside_bar={k: outer for k in ends if outer and k not in bars},
+        )
+        placed = out.fig._brainplot_compose_slots
+        first = [placed[row[0]][0] for row in self.grid if row[0] in self.axes]
+        left = min((ax.get_position().x0 for ax in first), default=0)
+        _level_names(out.fig, [ax for ax in first if ax.get_position().x0 - left < 0.01], "y")  # not one in the middle
+        for row in self.grid:
+            _level_names(out.fig, [placed[k][0] for k in row if k in self.axes], "x")
+        return out
 
 
-def _states(p: Panel) -> list[str]:
-    """The names of the maps of a templates panel."""
-    if p.title is not None:
-        raise ValueError("title= has no effect on a templates panel; its maps carry their names, set with labels=.")
-    centers = p.args[0] if p.args else p.options["centers"]
-    if isinstance(centers, Mapping):
-        raise TypeError("a templates panel takes one set of templates; bp.microstate.templates draws several as rows.")
-    return list(p.options.get("labels") or (f"S{i + 1}" for i in range(len(np.atleast_2d(centers)))))
-
-
-def full_rows(n: int) -> int:
-    """Rows for ``n`` equal panels with no empty cell, never taller than wide: 4 is 2 by 2, 6 is 2 by 3, 5 one row."""
-    return max(r for r in range(1, math.isqrt(n) + 1) if n % r == 0)
-
-
-def map_rows(names: Sequence[str]) -> int:
-    """Rows for one map per condition: with crossed factors one row per level of the first, if that is not too tall."""
-    parts = factors_of(names)
-    n_first = len({p[0] for p in parts}) if parts else 0
-    crossed = n_first and len(parts) % n_first == 0 and n_first <= len(parts) // n_first
-    return n_first if crossed else full_rows(len(names))
-
-
-def _title(p: Panel) -> str | None:
-    spans = _spans(p)
-    return "  ".join(_span_name(spans[0])) if p.title is None and len(spans) == 1 else p.title
-
-
-def _span_name(span: Sequence[Any]) -> list[str]:
-    start, stop, *name = span
-    return [*name, f"{1000 * start:g}–{1000 * stop:g} ms"]
+def _look_of(guide: LegendGuide) -> frozenset[tuple[str, str]]:
+    """The names of a key with their colours; line width and marker may differ between figures."""
+    return frozenset(e[:2] for e in guide.entries)
 
 
 def _without_name(draw: Any, axis: str):
@@ -154,214 +327,12 @@ def _level_names(fig: Any, axes: Sequence[Any], axis: str) -> None:
         a.labelpad += (v - min(at)) * 72 / fig.dpi
 
 
-def compose(*rows: Sequence[Panel], style: Any = None, max_width_mm: float = 180.0):
-    """Put single figures together, one list per row: ``bp.compose([bp.erp.waveform.panel(...), ...], [...])``.
-
-    Every row reaches from the left edge to the right one, and letters follow reading order. What panels have in common
-    is found and drawn once: scalp maps share one colour scale and one head size, and each row of them has one bar;
-    waveforms of the same conditions share the voltage axis; conditions shown by several panels have one key below, those
-    of one panel are named inside it. A waveform beside or above scalp maps shades their time windows.
-
-    In a figure of one row, scalp maps stand in a block as high as the waveform beside them; in one of several rows, up to
-    three stand side by side. ``topomap.panel(data, window=[...])`` with several windows is a table: a row per condition,
-    a column per window.
-    """
-    from ._compose import (
-        ColorGuide,
-        _measure_color_guide_mm,
-        _measure_spec,
-        compose_mosaic,
-        extract_legend_guide,
-        name_width_mm,
-        panel_spec,
-        shared_rounded_vlim,
-        templates_panel_spec,
-        topo_maps_panel_spec,
-    )
-    from ._parts import trial
-    from ._style import resolve_style
-
-    given = [[row] if isinstance(row, Panel) else list(row) for row in rows]
-    wrong = [p for row in given for p in row if not isinstance(p, Panel)]
-    if wrong or not given or not all(given):
-        raise TypeError(
-            "bp.compose takes one list of panels per row, such as [bp.erp.waveform.panel(...)]"
-            + (f"; got {type(wrong[0]).__name__}." if wrong else ".")
-        )
-    grid = [[f"{r}.{i}" for i in range(len(row))] for r, row in enumerate(given)]
-    panels = {k: p for keys, row in zip(grid, given) for k, p in zip(keys, row)}
-    maps = {k: _maps(p) for k, p in panels.items() if p.figure == "topomap"}
-    states = {k: _states(p) for k, p in panels.items() if p.figure == "templates"}
-    found: dict[str, dict[str, Any]] = {k: {} for k in panels}  # arguments that follow from the other panels
-    if states:  # the named maps are the key of the states; without states in colour their names stay black
-        found |= {k: {"legend": False} for k, p in panels.items() if p.figure == "share"}
-        if not any(p.figure in ("share", "ribbon", "coverage") or "labels" in p.options for p in panels.values()):
-            found |= {k: {"colors": [resolve_style(style).ink] * len(names)} for k, names in states.items()}
-
-    units: dict[str, list[str]] = {}
-    for k in maps:
-        units.setdefault(panels[k].options.get("unit", "µV"), []).append(k)
-    for same in units.values():
-        vlim = shared_rounded_vlim([m for k in same for m in maps[k][0]], maps[same[0]][1])
-        found |= {k: {"vlim": vlim} for k in same}
-    for r, keys in enumerate(grid):
-        rows_of_maps = takewhile(lambda row: all(k in maps for k in row), grid[r + 1 :])
-        near = [*keys, *(k for row in rows_of_maps for k in row)]
-        windows = list(dict.fromkeys(w for k in near for w in _spans(panels[k])))
-        for k in keys:
-            if panels[k].figure == "waveform":
-                found[k] = {"windows": windows} if windows else {}
-
-    flanked = {k for keys in grid if not set(keys) <= set(maps) for k in keys if k in maps}  # not in rows of maps alone
-
-    def rows_of(k: str) -> int:
-        """One row for a few maps, else as many full ones as the conditions call for."""
-        names = maps[k][2]
-        if len(_spans(panels[k])) > 1:
-            return len(names)
-        if "nrow" in panels[k].options:
-            return panels[k].options["nrow"]
-        if k in flanked and len(grid) == 1 and len(names) == 2:
-            return 2
-        return 1 if len(names) <= (3 if k in flanked else 5) else map_rows(names)
-
-    def spec_of(k: str, head: float = _HEAD):
-        p = panels[k]
-        if k in maps:
-            ms, info, names = maps[k]
-            active = resolve_style(style)
-            look: dict[str, Any] = {
-                "nrow": rows_of(k),
-                "row_gap_mm": _ROW_GAP,
-                "flush": k not in flanked or rows_of(k) == 1,  # a block keeps clear of the waveform
-                "middle": True,
-                "name_size": active.tick_size,
-            }
-            widest = name_width_mm(names, active.tick_size)
-            if len(spans := _spans(p)) > 1:
-                above = [_span_name(w) for w in spans]
-                look["columns"] = ["\n".join(lines) for lines in above]
-                widest = name_width_mm([line for lines in above for line in lines], active.title_size)
-            look["col_gap_mm"] = max(5.0, widest + 1.0 - head)  # names must not touch
-            look |= {"diameter_mm": head, **found[k], **p.options}
-            look["masks"] = [None] * (len(ms) - 1) + [look.pop("mask", None)]
-            look.pop("info", None)
-            return topo_maps_panel_spec(ms, info, labels=names, group_header=_title(p), style=style, **look)
-        if k in states:
-            return templates_panel_spec(
-                partial(p.draw, *p.args, **{**found[k], **p.options}),
-                n_templates=len(states[k]),
-                diameter_mm=TEMPLATE_BOX * min(head, BLOCK_HEAD_MM),  # a key, not the subject of the figure
-                gap_mm=3.0,
-            )
-        size = p.size or (_WIDTH.get(p.figure, 50.0), _HEIGHT)
-        return panel_spec(partial(p.draw, *p.args, **{**found[k], **p.options}), size, title=_title(p))
-
-    # A trial drawing tells which conditions, scales and limits the panels have in common
-    with trial():
-        measured = {k: _measure_spec(k, spec_of(k), style=style) for k in panels}
-    axes = {k: m.extra["ax"] for k, m in measured.items() if "ax" in m.extra}
-    flexible = {k for k in axes if panels[k].figure not in _SQUARE and panels[k].size is None}
-    colours = {k: g for k, m in measured.items() for g in m.guides if isinstance(g, ColorGuide)}
-
-    groups: dict[Any, list[str]] = {}
-    for k, ax in axes.items():
-        guide = extract_legend_guide(ax)
-        named = any({e[0] for e in guide.entries} <= set(names) for names in states.values()) if guide else True
-        if not named and len(guide.entries) > 1:  # template maps name the states themselves
-            groups.setdefault(guide.entries, []).append(k)
-    for members in groups.values():
-        waves = [k for k in members if panels[k].figure == "waveform" and "ylim" not in panels[k].options]
-        if len(waves) > 1:
-            lims = [sorted(axes[k].get_ylim()) for k in waves]
-            for k in waves:
-                found[k]["ylim"] = (min(v[0] for v in lims), max(v[1] for v in lims))
-    powers: dict[Any, list[str]] = {}
-    for k, g in colours.items():
-        if panels[k].figure == "tfr" and "vlim" not in panels[k].options:
-            powers.setdefault(g.unit, []).append(k)
-    for same in powers.values():
-        norms = [colours[k].norm for k in same]
-        for k in same:
-            found[k]["vlim"] = (min(n.vmin for n in norms), max(n.vmax for n in norms))
-
-    # Heads as large as the fullest row allows with its other panels at three quarters of their width
-    columns = {k: -(-len(maps[k][0]) // rows_of(k)) for k in maps} | {
-        k: TEMPLATE_BOX * len(names) for k, names in states.items()
-    }
-    heads = [sum(columns.get(k, 0) for k in keys) for keys in grid]
-    largest = _HEAD
-    blocks = {k for k in maps if rows_of(k) > 1}
-    plots_w = max((sum(measured[k].data_w_mm for k in keys) for keys in grid if set(keys) - set(maps)), default=0)
-    if blocks or (plots_w and any(len(keys) > 1 and set(keys) <= set(maps) for keys in grid)):
-        largest = BLOCK_HEAD_MM
-        if not blocks & flanked:  # below the plots, heads grow with the width of these and stay close together
-            most = max(n for keys, n in zip(grid, heads) if set(keys) <= set(maps))
-            largest = min(_HEAD, max(BLOCK_HEAD_MM, plots_w / (1.3 * most - 0.3)))
-    bars_mm = [_measure_color_guide_mm(g, bar_height_mm=0.6 * largest, style=style) for g in colours.values()]
-    bar = max((LAYOUT_TOKENS.cbar_gap_mm + w + right for w, right, *_ in bars_mm), default=0.0)
-    first, last = (
-        max(getattr(measured[keys[i]], side) for keys in grid) for i, side in ((0, "left_mm"), (-1, "right_mm"))
-    )
-
-    room = [largest]
-    for keys, n in zip(grid, heads):
-        row = [measured[k] for k in keys]
-        beside = sum(a.right_mm + LAYOUT_TOKENS.combo_gap_mm + b.left_mm for a, b in zip(row, row[1:]))
-        boxes = sum(measured[k].data_w_mm * (0.75 if k in flexible else 1.0) for k in keys)
-        if n:
-            full = 2 * LAYOUT_TOKENS.outer_margin_mm + first + boxes + beside + last + bar
-            room.append(_HEAD + (max_width_mm - full) / n)
-    head = max(_SMALLEST_HEAD, min(room))
-
-    specs = {k: spec_of(k, head) for k in panels}
-
-    def scale_y(k: str) -> Any:
-        return panels[k].figure, axes[k].get_ylabel(), found[k].get("ylim", axes[k].get_ylim())
-
-    # A name stands once below a stack of panels, and once beside neighbours on one axis
-    for r, keys in enumerate(grid):
-        under = grid[r + 1] if r + 1 < len(grid) and len(grid[r + 1]) == len(keys) else [None] * len(keys)
-        for k, below, before in zip(keys, under, [None, *keys]):
-            if k in axes and below in axes and axes[k].get_xlabel() == axes[below].get_xlabel():
-                specs[k] = replace(specs[k], draw=_without_name(specs[k].draw, "x"))
-            if k in axes and before in axes and scale_y(k) == scale_y(before):
-                specs[k] = replace(specs[k], draw=_without_name(specs[k].draw, "y"))
-
-    # Neighbours on one colour scale have one bar, after the last of them
-    def scale(k: str | None) -> Any:
-        if k not in colours:
-            return None
-        norm = colours[k].norm
-        return colours[k].unit, panels[k].options.get("vlim", found[k].get("vlim", (norm.vmin, norm.vmax)))
-
-    bars = [
-        k for keys in grid for k, after in zip(keys, [*keys[1:], None]) if k in colours and scale(k) != scale(after)
-    ]
-    ends = [keys[-1] for keys in grid]
-    outer = next((f"cbar:{k}" for k in ends if k in bars), None)  # the bars at the right end stand outside all rows
-    layout = [[c for k in keys for c in ([k, f"cbar:{k}"] if k in bars else [k])] for keys in grid]
-    layout += [[f"legend:{i}"] for i in range(len(groups))]
-    cells = max(map(len, layout))
-
-    def bar_height(k: str) -> float:
-        """Short beside one row of maps, as high as the heads beside a block; never higher than two rows of them."""
-        if k not in maps:
-            return 0.7 * _HEIGHT
-        return 0.6 * head if rows_of(k) == 1 else 2 * head + _ROW_GAP
-
-    out = compose_mosaic(
-        [r * cells if r[0].startswith("legend") else r + ["."] * (cells - len(r)) for r in layout],
-        specs,
-        style=resolve_style(style),
-        max_width_mm=max_width_mm,
-        cbar_height_by_group={f"cbar:{k}": bar_height(k) for k in bars},
-        justify=flexible,
-        legend_inside=True,
-        beside_bar={k: outer for k in ends if outer and k not in bars},
-    )
-    placed = out.fig._brainplot_compose_slots
-    _level_names(out.fig, [placed[keys[0]][0] for keys in grid if keys[0] in axes], "y")
-    for keys in grid:
-        _level_names(out.fig, [placed[k][0] for k in keys if k in axes], "x")
-    return out
+def _too_high(fig: Any, grid: list[list[str]]) -> list[str]:
+    height = 25.4 * fig.get_figheight()
+    if height <= _PAGE_HEIGHT_MM:
+        return []
+    slots = fig._brainplot_compose_slots
+    lowest = [(1 - min(ax.get_position().y0 for k in keys for ax in slots[k])) * height for keys in grid]
+    fit = max(1, int(np.searchsorted(lowest, _PAGE_HEIGHT_MM - 10)))  # the names of the last axis need 10 mm
+    how = f"Two figures fit: rows 1 to {fit}, and the others." if fit < len(grid) else "Give its panels size=."
+    return [f"The figure is {height:.0f} mm high, a page holds {_PAGE_HEIGHT_MM:.0f}. {how}"]

@@ -1,0 +1,268 @@
+"""Panels of ``bp.compose``: a single figure that is not drawn yet, and what it says about its place in a figure."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from functools import cached_property, partial
+import math
+from typing import Any, ClassVar
+
+import numpy as np
+
+from ._design import factors_of, shown
+from ._inputs import check_channels
+from ._style import resolve_style
+
+HEIGHT_MM = 34.0  # of every data box
+ROW_GAP_MM = 5.0
+BLOCK_HEAD_MM = (HEIGHT_MM - ROW_GAP_MM) / 2  # two rows of maps are as high as the waveform beside them
+TEMPLATE_BOX = 1.2  # side of the axes of a microstate template, in heads: the ears are inside
+TABLE_COLUMN_MM = 18.0  # least width of a column of maps, with its name
+
+
+@dataclass(frozen=True)
+class Panel:
+    """A figure not drawn yet: ``bp.erp.waveform.panel(data, picks="Pz")``."""
+
+    figure: str
+    draw: Any
+    args: tuple[Any, ...]
+    options: dict[str, Any]
+    title: str | None = None
+    size: tuple[float, float] | None = None
+    continues: bool = False  # goes on from the panel above it, so it has no letter
+
+    width_mm: ClassVar[float] = 50.0
+    shares: ClassVar[str | None] = None  # "ylim" with panels of the same conditions, "vlim" with those of the same unit
+    shades_windows: ClassVar[bool] = False
+    names_states: ClassVar[bool] = False  # has a key of the microstates, which template maps make needless
+
+    @property
+    def spans(self) -> list[tuple[Any, ...]]:
+        """Time windows whose maps the panel shows."""
+        return []
+
+    @property
+    def shows_states(self) -> bool:
+        """Draws microstates in their colours."""
+        return "labels" in self.options
+
+    def spec(self, found: Mapping[str, Any], *, size: tuple[float, float], **_: Any) -> Any:
+        """The panel for ``compose_mosaic``; ``found`` are the arguments that follow from the other panels."""
+        from ._compose import panel_spec
+
+        draw = partial(self.draw, *self.args, **{**found, **self.options})
+        return panel_spec(draw, self.size or size, title=self.title)
+
+
+class Waveform(Panel):
+    width_mm, shares, shades_windows = 62.0, "ylim", True
+
+
+class Spectrogram(Panel):
+    width_mm, shares = 46.0, "vlim"
+
+
+class Points(Panel):
+    width_mm = 40.0
+
+
+class States(Panel):
+    shows_states = True
+
+
+class Shares(States):
+    names_states = True
+
+
+@dataclass(frozen=True)
+class Maps(Panel):
+    """Scalp maps of one or several time windows, a map per condition."""
+
+    extra: dict[str, Any] = field(default_factory=dict)  # window=, difference=
+
+    @cached_property
+    def spans(self) -> list[tuple[Any, ...]]:
+        window = self.extra.get("window")
+        if window is None:
+            return []
+        return [tuple(window)] if np.isscalar(window[0]) else [tuple(w) for w in window]
+
+    @cached_property
+    def _read(self) -> tuple[list[np.ndarray], Any, list[str]]:
+        data, spans, info = self.args[0], self.spans, self.options.get("info")
+        data = dict(data) if isinstance(data, Mapping) else {"": data}
+        if len(spans) > 1 and self.options.get("mask") is not None:
+            raise ValueError("mask= marks electrodes of one window; give the panel one window=(start, end).")
+        if all(hasattr(v, "times") for v in data.values()):
+            if not spans:
+                raise ValueError("a topomap panel of Evoked data needs window=(start, end) in seconds.")
+            info = next(iter(data.values())).info
+            for name, ev in data.items():
+                inside = [(ev.times >= w[0] - 1e-9) & (ev.times <= w[1] + 1e-9) for w in spans]
+                for w, samples in zip(spans, inside):
+                    if not samples.any():
+                        raise ValueError(f"window={w} holds no sample.")
+                data[name] = [ev.data[:, samples].mean(1) * 1e6 for samples in inside]
+        elif info is None:
+            raise ValueError("a topomap panel of arrays needs info=, the mne.Info of the channels.")
+        elif len(spans) > 1:
+            raise ValueError("arrays hold one map per condition; several windows need Evoked data.")
+        else:
+            data = {name: [np.asarray(v, dtype=float)] for name, v in data.items()}
+        good = [i for i, ch in enumerate(info["ch_names"]) if ch not in info["bads"]]
+        for name, row in data.items():
+            check_channels(np.stack(row, axis=1)[good], [info["ch_names"][i] for i in good], f"Scalp map {name!r}")
+        rows, names = list(data.values()), list(data)
+        if self.extra.get("difference"):
+            if len(rows) != 2:
+                raise ValueError(f"difference=True needs two conditions; got {len(rows)}.")
+            rows, names = [*rows, [a - b for a, b in zip(*rows)]], [*names, f"{names[0]} − {names[1]}"]
+        return [m for row in rows for m in row], info, shown(names)
+
+    @property
+    def maps(self) -> list[np.ndarray]:
+        """A row per condition with one map per window."""
+        return self._read[0]
+
+    @property
+    def info(self) -> Any:
+        return self._read[1]
+
+    @property
+    def names(self) -> list[str]:
+        return self._read[2]
+
+    @property
+    def unit(self) -> str:
+        return self.options.get("unit", "µV")
+
+    @property
+    def largest(self) -> float:
+        """The largest value on show."""
+        good = [ch not in self.info["bads"] for ch in self.info["ch_names"]]
+        return max(float(np.abs(m[good]).max()) for m in self.maps)
+
+    def rows(self, *, beside_plots: bool, only_row: bool) -> int:
+        """One row for a few maps, else as many full ones as the conditions call for."""
+        if len(self.spans) > 1:
+            return len(self.names)
+        if "nrow" in self.options:
+            return self.options["nrow"]
+        if beside_plots and only_row and len(self.names) == 2:
+            return 2
+        return 1 if len(self.names) <= (3 if beside_plots else 5) else map_rows(self.names)
+
+    def broken_into_rows(self, max_width_mm: float) -> list[Maps]:
+        """The panel; with more windows than fit side by side, one panel for each row of them."""
+        spans, most = self.spans, max(1, int(max_width_mm / TABLE_COLUMN_MM) - 2)
+        if len(spans) <= most:
+            return [self]
+        n = math.ceil(len(spans) / math.ceil(len(spans) / most))
+        parts = [replace(self, extra={**self.extra, "window": spans[i : i + n]}) for i in range(0, len(spans), n)]
+        return [parts[0], *(replace(p, title=None, continues=True) for p in parts[1:])]
+
+    def spec(self, found: Mapping[str, Any], *, head: float, rows: int, flush: bool, style: Any, **_: Any) -> Any:
+        from ._compose import name_width_mm, topo_maps_panel_spec
+
+        active = resolve_style(style)
+        look: dict[str, Any] = {
+            "nrow": rows,
+            "row_gap_mm": ROW_GAP_MM,
+            "flush": flush,
+            "middle": True,
+            "name_size": active.tick_size,
+            "label_panel": not self.continues,
+        }
+        widest, title, above = name_width_mm(self.names, active.tick_size), self.title, self._span_names()
+        if len(above) > 1:
+            look["columns"] = ["\n".join(lines) for lines in above]
+            widest = name_width_mm([line for lines in above for line in lines], active.title_size)
+        elif above and title is None and not self.continues:
+            title = "  ".join(above[0])
+        look["col_gap_mm"] = max(5.0, widest + 1.0 - head)  # names must not touch
+        look |= {"diameter_mm": head, **found, **self.options}
+        look["masks"] = [None] * (len(self.maps) - 1) + [look.pop("mask", None)]
+        look.pop("info", None)
+        return topo_maps_panel_spec(self.maps, self.info, labels=self.names, group_header=title, style=style, **look)
+
+    def _span_names(self) -> list[list[str]]:
+        return [[*name, f"{1000 * start:g}–{1000 * stop:g} ms"] for start, stop, *name in self.spans]
+
+
+class Templates(Panel):
+    """One row of microstate maps, which name the states of the whole figure."""
+
+    @cached_property
+    def names(self) -> list[str]:
+        if self.title is not None:
+            raise ValueError("title= has no effect on a templates panel; its maps carry their names, set with labels=.")
+        centers = self.args[0] if self.args else self.options["centers"]
+        if isinstance(centers, Mapping):
+            raise TypeError(
+                "a templates panel takes one set of templates; bp.microstate.templates draws several as rows."
+            )
+        return list(self.options.get("labels") or (f"S{i + 1}" for i in range(len(np.atleast_2d(centers)))))
+
+    def spec(self, found: Mapping[str, Any], *, head: float, **_: Any) -> Any:
+        from ._compose import templates_panel_spec
+
+        return templates_panel_spec(
+            partial(self.draw, *self.args, **{**found, **self.options}),
+            n_templates=len(self.names),
+            diameter_mm=TEMPLATE_BOX * min(head, BLOCK_HEAD_MM),  # a key, not the subject of the figure
+            gap_mm=3.0,
+        )
+
+
+_KINDS: dict[str, type[Panel]] = {
+    "erp.waveform": Waveform,
+    "topo.topomap": Maps,
+    "tfr.tfr": Spectrogram,
+    "behavior.points": Points,
+    "microstate.templates": Templates,
+    "microstate.ribbon": States,
+    "microstate.coverage": States,
+    "microstate.share": Shares,
+}
+
+
+def panel_maker(figure: str, draw: Callable[..., Any]) -> Callable[..., Panel]:
+    """What ``bp.<domain>.<figure>.panel`` is; ``figure`` is ``"<domain>.<figure>"``."""
+    from ._compose import wrong_arguments
+
+    name, kind = figure.split(".")[1], _KINDS.get(figure, Panel)
+    if "_" in name:
+
+        def refuse(*args: Any, **options: Any) -> Panel:
+            singles = ", ".join(f"{word}.panel(...)" for word in name.split("_"))
+            raise TypeError(f"{name} is already a combined figure; give bp.compose its single figures: {singles}.")
+
+        return refuse
+
+    def panel(*args: Any, title: str | None = None, size: tuple[float, float] | None = None, **options: Any) -> Panel:
+        if wrong := wrong_arguments(draw, args):
+            raise TypeError(f"{name}.panel{wrong}")
+        own = {}
+        if kind is Maps:
+            own["extra"] = {k: options.pop(k) for k in ("window", "difference") if k in options}
+        return kind(name, draw, args, options, title, size, **own)
+
+    panel.__doc__ = f"""The figure as a panel for ``bp.compose``; the arguments are those of ``{name}``.
+
+    ``title`` stands beside the panel letter, ``size=(width, height)`` in mm fixes the data box."""
+    return panel
+
+
+def full_rows(n: int) -> int:
+    """Rows for ``n`` equal panels with no empty cell, never taller than wide: 4 is 2 by 2, 6 is 2 by 3, 5 one row."""
+    return max(r for r in range(1, math.isqrt(n) + 1) if n % r == 0)
+
+
+def map_rows(names: Sequence[str]) -> int:
+    """Rows for one map per condition: with crossed factors one row per level of the first, if that is not too tall."""
+    parts = factors_of(names)
+    n_first = len({p[0] for p in parts}) if parts else 0
+    crossed = n_first and len(parts) % n_first == 0 and n_first <= len(parts) // n_first
+    return n_first if crossed else full_rows(len(names))

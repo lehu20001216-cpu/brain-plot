@@ -291,6 +291,8 @@ def _group_tight_deco_mm(
 
 # Widest gap between maps of one row, in map diameters; templates have some room around the head already
 _MAX_SPREAD = {"grid": 0.5, "templates": 0.25}
+_NARROWEST = 0.45  # of its natural width, for a panel in a full row
+_MUCH_ROOM = 0.2  # of the width: a panel alone in its row with more than this left goes to the middle
 
 
 @dataclass
@@ -336,7 +338,12 @@ def _in_panel(draw: Callable[..., Any], target: str = "ax") -> Callable[[Any], A
     try:
         params = inspect.signature(draw).parameters.values()
     except ValueError:  # partial() with arguments the function does not take; its message prints all the data
-        raise TypeError(f"panel_spec: {draw.func.__name__}{wrong_arguments(draw.func, draw.args)}") from None
+        wrong = wrong_arguments(draw.func, draw.args)
+        try:
+            inspect.signature(draw.func).bind_partial(*draw.args, **draw.keywords)
+        except TypeError as exc:
+            wrong = wrong or f": {exc}"
+        raise TypeError(f"{draw.func.__name__}{wrong}") from None
     named = (p.name == "compose" or p.kind is p.KEYWORD_ONLY and p.name == target for p in params)
     if any(named) or any(p.kind is p.VAR_KEYWORD for p in params):
         return lambda ax: draw(**{target: ax}, compose=True)
@@ -358,17 +365,19 @@ def panel_spec(
     ``panel_spec(partial(bp.erp.plot, conditions, picks=["Pz"]), (66, 40))``.
     """
     draw = _in_panel(draw)
+    meta: dict[str, Any] = {}
 
     def draw_titled(ax):
-        from ._render._axes import panel_name
+        from ._render._axes import wrapped_name
 
         out = draw(ax)
         active = resolve_style(None)
-        panel_name(ax, title, size=active.title_size, color=active.ink)
+        meta["letter_up"] = wrapped_name(ax, title, size=active.title_size, color=active.ink)
         return out
 
     return PanelSpec(
         draw=draw_titled if title else draw,
+        meta=meta,
         natural_size_mm=natural_size_mm,
         group=group,
         label_panel=label_panel,
@@ -935,7 +944,8 @@ def _justify_rows(
 ) -> tuple[float, dict[Any, float]]:
     """Give all rows the same left and right edge by widening the ``flexible`` panels; places go into ``measured``.
 
-    A row of nothing but scalp maps gets larger gaps between its heads instead.
+    A row without such a panel gets larger gaps instead, first between the heads of its scalp maps, then between its
+    panels; a panel that is alone in its row stands in the middle when much room is left.
 
     Returns the width of the figure and the left edge of each colour bar. Rows with equally many cells line up too;
     a panel in ``beside_bar`` leaves as much room as that bar takes in another row.
@@ -966,11 +976,16 @@ def _justify_rows(
         return 0.0 if i == 0 else float(LAYOUT_TOKENS.cbar_gap_mm) if row[i] in guides else gap
 
     rest = [sum(left[r, i] + right[r, i] + before(row, i) for i in range(len(row))) for r, row in enumerate(rows)]
-    natural = [2 * margin + rest[r] + sum(sides(k)[1] for k in row) for r, row in enumerate(rows)]
+    widths = [sum(sides(k)[1] for k in row) for row in rows]
+    natural = [2 * margin + rest[r] + widths[r] for r in range(len(rows))]
     width, bars = min(max_w, max(natural)), {}
     for r, row in enumerate(rows):
         spare, flex = width - natural[r], [k for k in row if k in flexible]
         room = sum(sides(k)[1] for k in flex)
+        if flex and room + spare < _NARROWEST * room:
+            raise ValueError(
+                f"Row {r + 1} needs {natural[r]:.0f} mm and has {width:.0f}; put its panels on more rows, or give fewer."
+            )
         between = (
             {} if flex else {k: n for k in row if k in measured and (n := measured[k].extra.get("ncol", 1) - 1) > 0}
         )
@@ -980,9 +995,11 @@ def _justify_rows(
             most = _MAX_SPREAD["templates" if "templates" in m.extra else "grid"]
             wider = max(0.0, min(spare / sum(between.values()), (1 + most) * d - step))
             measured[k] = replace(m, data_w_mm=m.data_w_mm + n * wider, extra={**m.extra, "step_x": step + wider})
+        inner = [k for k in row[1:] if k not in guides]
+        left_over = 0.0 if flex else width - natural[r] - sum(sides(k)[1] for k in row) + widths[r]
         x = margin
         for i, k in enumerate(row):
-            x += before(row, i) + left[r, i]
+            x += before(row, i) + left[r, i] + (left_over / len(inner) if k in inner else 0.0)
             w = sides(k)[1]
             if k in flex:
                 w += spare * w / room
@@ -992,16 +1009,21 @@ def _justify_rows(
                 m = measured[k]
                 measured[k] = replace(m, data_w_mm=w, extra={**m.extra, "x0_mm": x})
             x += w + right[r, i]
-        if len(row) == 1 and "templates" in measured[row[0]].extra:
-            _centre(measured, row[0], x - right[r, 0], width - margin - right[r, 0])
+        shown = [k for k in row if k not in guides]
+        if len(shown) == 1 and not flex:
+            m = measured[shown[0]]
+            if "templates" in m.extra or left_over > _MUCH_ROOM * width:
+                _centre(measured, shown[0], x, width - margin, with_letter="ax" in m.extra)
+                bars |= {k: bars[k] + 0.5 * (width - margin - x) for k in row if k in bars}
     return width, bars
 
 
-def _centre(measured: dict[Any, MeasuredSlot], key: Any, end: float, edge: float) -> None:
-    """Set a row of maps that ends at ``end`` in the middle of the room up to ``edge``; its letter stays at the left."""
+def _centre(measured: dict[Any, MeasuredSlot], key: Any, end: float, edge: float, with_letter: bool = False) -> None:
+    """Set a row that ends at ``end`` in the middle of the room up to ``edge``; the letter of maps stays at the left."""
     m = measured[key]
     aside = 0.5 * (edge - end)
-    measured[key] = replace(m, extra={**m.extra, "x0_mm": m.extra["x0_mm"] + aside, "inset_mm": -aside})
+    letter = {} if with_letter else {"letter_mm": m.extra.get("inset_mm", 0.0) - aside}
+    measured[key] = replace(m, extra={**m.extra, "x0_mm": m.extra["x0_mm"] + aside, **letter})
 
 
 def _assign_colorbars(
@@ -1050,6 +1072,7 @@ def compose_mosaic(
     clear_titles: bool = True,
     outer_labels: str = "",
     legend_inside: bool = False,
+    keys: Mapping[str, tuple[LegendGuide, Sequence[Any]]] | None = None,
     justify: Collection[Any] | None = None,
     beside_bar: Mapping[Any, Any] | None = None,
 ) -> Display:
@@ -1067,6 +1090,7 @@ def compose_mosaic(
       column and the leftmost of a row then keep those labels.
     - ``legend_inside``: a key that one panel alone needs goes into a free corner of that panel and its slot is
       dropped; with no corner free it stays in its slot.
+    - ``keys`` gives the key of each legend slot and the panels it is for, instead of one key per different look.
     - ``justify`` names the panels that may become wider or narrower so that all rows end at the same edges; rows then
       no longer share columns, and a bar ``cbar:<panel>`` belongs to the panel of that name (used by ``bp.compose``).
     """
@@ -1132,8 +1156,8 @@ def compose_mosaic(
                 col_guides.append(g)
                 seen_col.add(g.dedup_key)
 
-    if justify is not None:  # one curve needs no key
-        leg_guides = [g for g in leg_guides if len(g.entries) > 1]
+    if keys is not None:
+        leg_guides = [guide for guide, _ in keys.values()]
 
     # Match color guides to cbar slots.
     bar_look = shared_colorbar() if cbar_slots else {}
@@ -1149,7 +1173,11 @@ def compose_mosaic(
     key_loc = key_look.pop("loc") if key_look else None
     alone = {}  # panels that hold the only curves of a key
     for guide in leg_guides if legend_inside else ():
-        holders = [k for k, m in measured.items() if guide.entries in [getattr(g, "entries", None) for g in m.guides]]
+        holders = (
+            [k for k, m in measured.items() if guide.entries in [getattr(g, "entries", None) for g in m.guides]]
+            if keys is None
+            else next(held for g, held in keys.values() if g is guide)
+        )
         if len(holders) == 1 and "ax" in measured[holders[0]].extra:
             alone[holders[0]] = guide
     corners = [key_loc] if key_loc else KEY_CORNERS
@@ -1412,7 +1440,7 @@ def compose_mosaic(
 
     def letter_shift(k: Any) -> float:
         """Points from the axes edge to the panel edge, where letters and names line up."""
-        return sc(measured[k].extra.get("inset_mm", 0.0)) * 72 / 25.4
+        return sc(measured[k].extra.get("letter_mm", measured[k].extra.get("inset_mm", 0.0))) * 72 / 25.4
 
     def letter_rise(k: Any) -> float:
         """Points from the top of a panel set in the middle of its row to the top of the row."""
