@@ -84,7 +84,11 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
     "brainplot/_panels.py": ("tests/test_compose_panels.py", "tests/test_compose_matrix.py"),
     "brainplot/_inset.py": ("tests/test_inset_maps.py",),
     "brainplot/_page.py": ("tests/test_compose_panels.py", "tests/test_compose_matrix.py"),
-    "brainplot/_guides.py": ("tests/test_compose_panels.py", "tests/test_compose_matrix.py"),
+    "brainplot/_guides.py": (
+        "tests/test_bad_channels.py",
+        "tests/test_compose_panels.py",
+        "tests/test_compose_matrix.py",
+    ),
     "brainplot/_inputs.py": ("tests/test_wrong_input.py", "tests/test_people.py"),
     "brainplot/_people.py": ("tests/test_people.py", "tests/test_ingest_mne_and_bids.py"),
     "brainplot/_compose.py": (
@@ -117,7 +121,7 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
     "brainplot/ica.py": ("tests/test_p2_parity_ica.py",),
     "brainplot/source.py": ("tests/test_p2_parity_nilearn_ortho.py", "tests/test_p2_parity_source_3d.py"),
     "brainplot/stats.py": ("tests/test_p2_parity_cluster_topomap.py", "tests/test_wave3_mne_api.py"),
-    "brainplot/_render/joint.py": ("tests/test_erp_joint.py",),
+    "brainplot/_render/joint.py": ("tests/test_erp_joint.py", "tests/test_bad_channels.py"),
     "brainplot/_render/source_3d.py": ("tests/test_p2_parity_source_3d.py",),
     "brainplot/_render/topomap.py": (
         "tests/test_layout_rules.py",
@@ -126,7 +130,11 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_wave5_plotting_parity.py",
         "tests/test_render_perf_mosaic_qa_topo_grid.py",
     ),
-    "brainplot/_render/spectral.py": ("tests/test_wave5_plotting_parity.py", "tests/test_wave3_mne_api.py"),
+    "brainplot/_render/spectral.py": (
+        "tests/test_bad_channels.py",
+        "tests/test_wave5_plotting_parity.py",
+        "tests/test_wave3_mne_api.py",
+    ),
     "brainplot/_render/modalities.py": (
         "tests/test_layout_rules.py",
         "tests/test_parts.py",
@@ -180,7 +188,7 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_last_mile_compute.py",
         "tests/test_short_segment_merge.py",
     ),
-    "brainplot/_slide_helpers.py": ("tests/test_short_segment_merge.py",),
+    "brainplot/_slide_helpers.py": ("tests/test_short_segment_merge.py", "tests/test_bad_channels.py"),
     "brainplot/ppt.py": (
         "tests/test_plugin_registry_and_ppt.py",
         "tests/test_systematic_breakpoints.py",

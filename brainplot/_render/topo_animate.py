@@ -49,7 +49,7 @@ def animate(
     evs = {"": data} if single else dict(data)
     if not evs:
         raise ValueError("data holds no Evoked.")
-    evs = {k: e.copy().pick("eeg") for k, e in evs.items()}
+    evs = {k: e.copy().pick("eeg", exclude="bads") for k, e in evs.items()}
     first = next(iter(evs.values()))
     if any(e.ch_names != first.ch_names or not np.array_equal(e.times, first.times) for e in evs.values()):
         raise ValueError("Every Evoked needs the same EEG channels and the same times.")

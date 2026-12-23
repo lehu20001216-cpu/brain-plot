@@ -525,10 +525,24 @@ def to_info_order(maps: np.ndarray, ch_names, info) -> np.ndarray:
     return np.asarray(maps)[..., [ch_names.index(c) for c in info.ch_names]]
 
 
+def without_bads(maps, info):
+    """``maps`` (… × channels in info order) and ``info`` without the channels marked bad: no map shows them."""
+    maps, bads = np.asarray(maps, dtype=float), set(info["bads"])
+    good = [i for i, name in enumerate(info["ch_names"]) if name not in bads]
+    if len(good) == len(info["ch_names"]) or maps.shape[-1] != len(info["ch_names"]):
+        return maps, info
+    if not good:
+        raise ValueError("Every channel is marked bad in info['bads'].")
+    from mne import pick_info
+
+    return maps[..., good], pick_info(info, good, copy=True)
+
+
 def shared_vmax(maps, info, sphere, image_interp=None, *, interpolator=None, ch_type: str | None = None) -> float:
     """One symmetric colour limit for every map drawn together: the largest ``|value|`` of the interpolated images."""
     maps_list = list(maps)
     if not maps_list:
         return 0.0
+    maps_list, info = without_bads(maps_list, info)
     interp = interpolator or TopomapGridInterpolator(info, sphere, image_interp=image_interp, ch_type=ch_type)
     return max(interp.peak(m) for m in maps_list)

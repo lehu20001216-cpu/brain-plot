@@ -10,7 +10,7 @@ import numpy as np
 
 from ._house import MM, common_sphere, row_major
 from ._parts import tag
-from ._slide_helpers import shared_vmax
+from ._slide_helpers import shared_vmax, without_bads
 from ._style import resolve_style
 from ._tokens import LAYOUT_TOKENS
 
@@ -79,6 +79,9 @@ def shared_rounded_vlim(
 ) -> tuple[float, float]:
     """Compute one symmetric (rounded) vlim across all maps of the same physical quantity."""
     arrs = [np.asarray(v, dtype=float) for v in values]
+    if info is not None and arrs:
+        shown, info = without_bads(arrs, info)
+        arrs = list(shown)
     raw = max(float(np.nanmax(np.abs(a))) for a in arrs) if arrs else 1.0
     if info is not None:
         use_sphere = common_sphere(info) if sphere is None else sphere
@@ -105,8 +108,9 @@ def shared_topo_scale(
     from ._render.topomap import banded_cmap
     from ._slide_helpers import TopomapGridInterpolator
 
+    values, info = without_bads(values, info)
     interp = TopomapGridInterpolator(info, common_sphere(info), ch_type=ch_type)
-    shown = np.concatenate([np.abs(np.ma.compressed(interp.evaluate(np.asarray(v, dtype=float))[0])) for v in values])
+    shown = np.concatenate([np.abs(np.ma.compressed(interp.evaluate(v)[0])) for v in values])
     vmax = round_symmetric_limit(max(float(np.quantile(shown, coverage)), 1e-6))
     own = resolve_style(None).topo_steps
     return (-vmax, vmax), banded_cmap(cmap, steps or (own if own > 32 else 16))

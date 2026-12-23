@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Fixed:** the values of a channel in `info["bads"]` no longer reach a figure. They were drawn by
+  `bp.erp.butterfly_topomap` and by `picks="eeg"`, averaged into `bp.tfr.tfr`, and set the colour scale of maps of a
+  window, of insets, of microstate templates and of uncertainty maps. As in MNE, a bad channel named in `picks` stays.
 - **New:** colour theme `lagoon`: blue and green lines, blue-green-yellow scalp maps. There are eleven themes now.
 - **New:** what `bp.load` returns goes straight into every figure and into `bp.compose`, alone or as one file per condition,
   whatever the format of each file.

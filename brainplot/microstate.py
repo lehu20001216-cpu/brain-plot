@@ -311,7 +311,7 @@ def _templates(
     from matplotlib.figure import Figure, SubFigure
 
     from ._house import MM
-    from ._slide_helpers import common_sphere, shared_vmax, topomap as slide_topomap
+    from ._slide_helpers import common_sphere, shared_vmax, topomap as slide_topomap, without_bads
     from ._style import resolve_style
 
     if info is None:
@@ -331,6 +331,7 @@ def _templates(
         raise ValueError(
             f"centers must have shape (K, n_channels) matching info ({len(info['ch_names'])}); got {mat.shape}."
         )
+    mat, info = without_bads(mat, info)
     k = mat.shape[0]
     active = resolve_style(style)
     use_cmap = cmap if cmap is not None else active.cmap
@@ -422,13 +423,16 @@ def _template_rows(
     from ._parts import tag
     from ._render._axes import house_font
     from ._render.presets import number_states, r_text
-    from ._slide_helpers import common_sphere, shared_vmax
+    from ._slide_helpers import common_sphere, shared_vmax, without_bads
     from ._style import resolve_style
     from ._tokens import COMPOSE_CELL_MM
 
     if not solutions:
         raise ValueError("centers= needs at least one solution.")
     active = resolve_style(look["style"])
+    kept = {name: without_bads(maps, info) for name, maps in solutions.items()}
+    reference = None if reference is None else without_bads(reference, info)[0]
+    solutions, info = {name: maps for name, (maps, _) in kept.items()}, next(iter(kept.values()))[1]
     rows = number_states(solutions, reference, sensitive)
     if look["vlim"] is None:
         vmax = max(float(shared_vmax(c, info, common_sphere(info))) for c, _, _ in rows.values())
