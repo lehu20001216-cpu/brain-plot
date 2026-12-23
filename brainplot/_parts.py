@@ -84,7 +84,7 @@ LOOKS: dict[str, dict[str, dict[str, Any]]] = {
         "legend": _KEY,
     },
     "topomap": {
-        "image": {"cmap": "@cmap", "alpha": None},
+        "image": {"cmap": "@cmap", "alpha": None, "steps": "@topo_steps"},
         "contour": {"color": None, "width": None, "style": None, "alpha": None},
         "head": {"color": "#2B3038", "width": 0.65},
         "sensor": {"show": False, "color": "#1A1D22", "size": 0.9**0.5, "alpha": None},
@@ -235,6 +235,7 @@ PROPS: dict[str, tuple[str, str]] = {
     "length": ("float", "length as a share of the panel height"),
     "label": ("str", "text"),
     "cmap": ("Any", "colour map"),
+    "steps": ("int", "number of flat colours, such as 10; 256 is smooth"),
 }
 
 # Arguments of earlier versions and what they are called now
@@ -397,6 +398,8 @@ def _check_value(where: str, name: str, value: Any) -> None:
         raise ValueError(f"{where}: {value!r} is not a colour.")
     if name in ("alpha", "y") and not (isinstance(value, Real) and 0 <= float(value) <= 1):
         raise ValueError(f"{where}: {name} must be between 0 and 1; got {value!r}.")
+    if name == "steps" and not (isinstance(value, int) and 2 <= value <= 256):
+        raise ValueError(f"{where}: steps must be a whole number from 2 to 256; got {value!r}.")
     if name in ("width", "size", "edge_width", "cap_size", "cap_width", "length", "ncol") and (
         isinstance(value, bool) or not isinstance(value, Real) or not 0 <= float(value) < float("inf")
     ):

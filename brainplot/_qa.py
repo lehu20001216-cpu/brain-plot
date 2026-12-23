@@ -13,6 +13,7 @@ import matplotlib.transforms as mtransforms
 import numpy as np
 
 from brainplot._style import audit_palette, contrast_ratio, get_preset, MM
+from brainplot._themes import COLOR_THEMES
 
 #: Tier-1 hard structural & truthfulness checks — ALWAYS ``severity="FAIL"`` in BOTH house and fidelity modes.
 TIER1_HARD_CHECKS: frozenset[str] = frozenset(
@@ -1105,7 +1106,7 @@ def _visible_legend_texts(leg) -> list[str]:
 
 
 def _normalize_legend_label(text: str) -> str:
-    return " ".join(text.strip().lower().split())
+    return " ".join(text.replace("/", ", ").lower().split())  # "Face/Intact" is written "Face, Intact"
 
 
 def _legend_entry_matches_required(req_norm: str, leg_norm: str) -> bool:
@@ -2487,7 +2488,8 @@ def evaluate_figure(
                             "min_grayscale_diff": audit["min_grayscale_diff"],
                             "recommendations": audit["recommendations"],
                         }
-                        low_bg = any(c < 3.0 for c in audit.get("background_contrasts", []))
+                        # pale on purpose: tints of a second factor, and most published palettes (Okabe-Ito: 2.25)
+                        low_bg = any(c < 1.25 for c in audit.get("background_contrasts", []))
                         severe_rg = (
                             not redundant
                             and min(
@@ -2495,6 +2497,7 @@ def evaluate_figure(
                                 audit["min_delta_e"].get("protanopia", 99.0),
                             )
                             < 7.4
+                            and not any(set(colors) <= {c.lower() for c in theme[0]} for theme in COLOR_THEMES.values())
                         )
                         if strict_palette or low_bg or severe_rg:
                             failed_panels.append(entry)

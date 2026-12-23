@@ -222,6 +222,7 @@ def validate_kind(
 
 def figure_getattr(module_name: str) -> Callable[[str], Any]:
     """Module ``__getattr__`` that offers every figure of the domain as a function, old names included."""
+    from ._assemble import panel_maker
     from ._design import designed
 
     domain = module_name.rsplit(".", 1)[-1]
@@ -250,6 +251,7 @@ def figure_getattr(module_name: str) -> Callable[[str], Any]:
         else:
             raise AttributeError(f"module {module_name!r} has no attribute {name!r}")
         draw.__name__ = draw.__qualname__ = name
+        draw.panel = panel_maker(name, draw)
         draw.__doc__ = f"Same as ``bp.{domain}.plot(..., kind={name!r})``."
         if name in FIGURES[domain]:
             from ._signature import describe, entry

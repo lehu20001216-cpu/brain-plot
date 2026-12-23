@@ -525,12 +525,12 @@ def topomap(
     from matplotlib.patches import FancyBboxPatch
     from mne.viz import plot_topomap
 
-    from ._style import resolve_active_style as _active_style
     from ._render.topomap import (
         _style_head_outline,
         _style_topomap_contours,
         _validate_topomap_min_channels,
         banded_cmap,
+        map_steps,
     )
 
     _validate_topomap_min_channels(vec, info)
@@ -541,7 +541,7 @@ def topomap(
         show=False,
         cmap=cmap if legacy else banded_cmap(cmap),
         vlim=(-vmax, vmax),
-        contours=4 if legacy else np.linspace(-vmax, vmax, 11 if _active_style().topo_steps <= 32 else 9)[1:-1],
+        contours=4 if legacy else np.linspace(-vmax, vmax, map_steps() + 1 if map_steps() <= 32 else 9)[1:-1],
         res=64 if legacy else 256,
         sensors=False,
         extrapolate=TOPO["extrapolate"],
@@ -551,7 +551,7 @@ def topomap(
     ax._brainplot_is_topomap = True
     ax._brainplot_colorbar_optional = True
     if not legacy:
-        _style_topomap_contours(cn)
+        _style_topomap_contours(cn, map_steps() <= 32)
         _style_head_outline(ax)
     tag("image", im)
     tag("contour", cn)

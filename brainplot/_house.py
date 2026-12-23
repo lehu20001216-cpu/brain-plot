@@ -452,14 +452,25 @@ def data_ylim(stats, height_pt=None, negative_up=False):
     return ylim
 
 
+def names_apart(windows, size_pt, width_pt, span):
+    """Where the name of each window goes: its middle, moved sideways just so far that neighbours do not touch."""
+    at = [(w[0] + w[1]) / 2 for w in windows]
+    half = [0.35 * size_pt * len(w[2]) / width_pt * span if len(w) > 2 and w[2] else 0.0 for w in windows]
+    named = sorted((i for i, h in enumerate(half) if h), key=at.__getitem__)
+    for _ in range(50):  # moving one pair may push the next
+        for a, b in zip(named, named[1:]):
+            short = max(0.0, half[a] + half[b] - (at[b] - at[a])) / 2
+            at[a], at[b] = at[a] - short, at[b] + short
+    return at, half
+
+
 def room_for_names(ylim, x, low, high, windows, size_pt, panel_pt, negative_up=False):
     """``ylim`` with its top moved so far up that no curve reaches a window's name, which hangs from the top edge."""
     (width, height), (bottom, top) = panel_pt, ylim[::-1] if negative_up else ylim
     strip = 0.03 + (1.2 * size_pt + 1) / height
-    for start, end, *name in windows:
-        if name and name[0]:
-            reach = 0.35 * size_pt * len(name[0]) / width * (x[-1] - x[0])
-            under = np.abs(x - (start + end) / 2) <= reach
+    for middle, reach in zip(*names_apart(windows, size_pt, width, x[-1] - x[0])):
+        under = np.abs(x - middle) <= reach
+        if reach and under.any():
             curve = low[under].min() if negative_up else high[under].max()
             need = (curve - strip * bottom) / (1 - strip)
             top = min(top, need) if negative_up else max(top, need)

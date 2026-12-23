@@ -35,6 +35,9 @@ def plot(
         Lay the maps out by time or show band power; follows from ``times``, ``bands`` or a Spectrum when left out.
     components : sequence | None, optional
         ``[(name, tmin, tmax), ...]`` for one map per condition and component.
+    window : (start, end) | None, optional
+        Seconds; the mean map of an ``Evoked``, or one per condition of ``{condition: Evoked}``, on one scale.
+        ``difference=True`` adds first minus second, and ``mask`` then marks electrodes on that last map.
     uncertainty : array-like | None, optional
         Per-channel SE or SD drawn beside the mean. For subjects × channels data pass ``error='se'`` or ``'sd'``
         instead. ``method``: ``'adjacent'`` (mean beside SE; the default for papers), ``'ci'`` (lower limit, mean,
@@ -89,11 +92,14 @@ def topomap(
     quantity: Any = ...,
     diameter_mm: Any = ...,
     vmax: Any = ...,
+    window: Any = ...,
+    difference: Any = ...,
     split: Any = ...,
     factors: Any = ...,
     image: bool | None = ...,
     image_cmap: Any = ...,
     image_alpha: float | None = ...,
+    image_steps: int | None = ...,
     contour: bool | None = ...,
     contour_color: Any = ...,
     contour_width: float | None = ...,
@@ -190,7 +196,7 @@ def topomap(
     Parts
     -----
     image : surface that shows values as colour
-        image_cmap, image_alpha
+        image_cmap, image_alpha, image_steps
     contour : contour lines of a scalp map
         contour_color, contour_width, contour_style, contour_alpha
     head : head outline, nose and ears
@@ -223,6 +229,7 @@ def topomap(
     length : length as a share of the panel height
     label : text
     cmap : colour map
+    steps : number of flat colours, such as 10; 256 is smooth
     """
 
 def __getattr__(name: str) -> Any: ...

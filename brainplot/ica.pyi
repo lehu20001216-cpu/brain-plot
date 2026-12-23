@@ -71,6 +71,7 @@ def topomap_erpimage_psd_variance(
     image: bool | None = ...,
     image_cmap: Any = ...,
     image_alpha: float | None = ...,
+    image_steps: int | None = ...,
     contour: bool | None = ...,
     contour_color: Any = ...,
     contour_width: float | None = ...,
@@ -182,7 +183,7 @@ def topomap_erpimage_psd_variance(
     Parts
     -----
     image : surface that shows values as colour
-        image_cmap, image_alpha
+        image_cmap, image_alpha, image_steps
     contour : contour lines of a scalp map
         contour_color, contour_width, contour_style, contour_alpha
     head : head outline, nose and ears
@@ -232,6 +233,7 @@ def topomap_erpimage_psd_variance(
     length : length as a share of the panel height
     label : text
     cmap : colour map
+    steps : number of flat colours, such as 10; 256 is smooth
     """
 
 def __getattr__(name: str) -> Any: ...

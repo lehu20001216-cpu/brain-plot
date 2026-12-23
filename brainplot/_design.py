@@ -152,6 +152,8 @@ def designed(plot: Callable[..., Any], domain: str, name: str | None = None) -> 
             if (split, factors, within) != (None, None, None):
                 raise TypeError(f"{kind} does not take split=, factors= or within=.")
             return plot(*args, **kwargs)
+        if (domain, kind) == ("topo", "topomap") and kwargs.get("window") is not None:
+            return _window_maps(draw, args, kwargs)
         data, *rest = args
         table = hasattr(data, "columns") and hasattr(data, "groupby")
         if within is False:
@@ -177,6 +179,21 @@ def designed(plot: Callable[..., Any], domain: str, name: str | None = None) -> 
         return _split(plot, domain, kind, data, rest, places, table, kwargs, fixed=name is not None)
 
     return draw
+
+
+def _window_maps(draw: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+    """Mean maps of one time window: a ``bp.compose`` figure of one panel."""
+    from ._assemble import compose, panel_maker
+    from ._pipeline import apply_post_plot_options, collect_post_plot_options
+
+    if kwargs.get("ax") is not None or kwargs.get("subfig") is not None:
+        raise ValueError("window= draws a whole figure; with ax= give time= and average= for one map.")
+    style, title = kwargs.pop("style", None), kwargs.pop("title", None)
+    kwargs = {k: v for k, v in kwargs.items() if v is not None and k != "kind"}
+    options = collect_post_plot_options(kwargs)
+    return apply_post_plot_options(
+        compose([panel_maker("topomap", draw)(*args, title=title, **kwargs)], style=style), options
+    )
 
 
 def _several(data: Any, kwargs: Mapping[str, Any]) -> bool:

@@ -22,7 +22,7 @@ from .._adapters import (
     normalize_dataframe,
     validate_times,
 )
-from .._design import ERRORS, NOTE
+from .._design import ERRORS, NOTE, design_dashes, factors_of
 from .._house import ERP_CMAP, MM, PANEL_SIZE_MM, STYLE
 from .._parts import MPL_LINE, note, note_counts, part_looks, picked, tag, with_colors
 from .._slide_helpers import STATE_COLOURS
@@ -387,14 +387,15 @@ def subject_column(df: Any, subject: str | None = None) -> str | None:
 
 
 def _name_categories(ax: Axes, names: Sequence[str]) -> None:
-    """Names under the categories, in two lines where a neighbour would be touched."""
+    """Names under the categories: a line per factor, or two lines where a neighbour would be touched."""
+    names = ["\n".join(p) for p in factors_of(names) or [(str(n),) for n in names]]
     ax.set_xticks(range(len(names)), names)
     room = ax.get_window_extent().width / len(names)
     texts = ax.get_xticklabels()
     if max(t.get_window_extent(measure_on(ax)).width for t in texts) < 0.9 * room:
         return
     two = []
-    for name in map(str, names):
+    for name in names:
         gaps = [i for i, c in enumerate(name) if c == " "]
         at = min(gaps, key=lambda i: abs(i - len(name) / 2), default=None)
         two.append(name if at is None else name[:at] + "\n" + name[at + 1 :])
@@ -531,6 +532,12 @@ def plot_behavior(
         beh_w_mm = min(
             88.0, max(45.0, len(groups) * LAYOUT_TOKENS.behavior_cond_step_mm + LAYOUT_TOKENS.behavior_margin_mm)
         )
+        if factors := factors_of(groups):
+            from .._compose import name_width_mm
+
+            # a line per factor under each category, so no name can wrap
+            widest = name_width_mm([line for parts in factors for line in parts], 6.0) + 1.5
+            beh_w_mm = max(beh_w_mm, min(180.0, len(groups) * widest + LAYOUT_TOKENS.behavior_margin_mm))
         beh_h_mm = 56.0
         ax = new_ax(ax, figsize=(beh_w_mm * MM, beh_h_mm * MM), mode="behavior", style=style)
         active = apply_style(ax, style, n_series=len(groups))
@@ -595,6 +602,12 @@ def plot_behavior(
         beh_w_mm = min(
             88.0, max(45.0, len(groups) * LAYOUT_TOKENS.behavior_cond_step_mm + LAYOUT_TOKENS.behavior_margin_mm)
         )
+        if factors := factors_of(groups):
+            from .._compose import name_width_mm
+
+            # a line per factor under each category, so no name can wrap
+            widest = name_width_mm([line for parts in factors for line in parts], 6.0) + 1.5
+            beh_w_mm = max(beh_w_mm, min(180.0, len(groups) * widest + LAYOUT_TOKENS.behavior_margin_mm))
         beh_h_mm = 56.0
         ax = new_ax(ax, figsize=(beh_w_mm * MM, beh_h_mm * MM), mode="behavior", style=style)
         active = with_colors(apply_style(ax, style, n_series=len(groups)), colors, groups)
@@ -628,6 +641,12 @@ def plot_behavior(
         beh_w_mm = min(
             88.0, max(45.0, len(groups) * LAYOUT_TOKENS.behavior_cond_step_mm + LAYOUT_TOKENS.behavior_margin_mm)
         )
+        if factors := factors_of(groups):
+            from .._compose import name_width_mm
+
+            # a line per factor under each category, so no name can wrap
+            widest = name_width_mm([line for parts in factors for line in parts], 6.0) + 1.5
+            beh_w_mm = max(beh_w_mm, min(180.0, len(groups) * widest + LAYOUT_TOKENS.behavior_margin_mm))
         beh_h_mm = 56.0
     ax = new_ax(ax, figsize=(beh_w_mm * MM, beh_h_mm * MM), mode="behavior", style=style)
     active = apply_style(ax, style, n_series=len(groups))
@@ -1175,14 +1194,18 @@ def plot_distribution(
         groups, arrays, _, val_lbl = _grouped_arrays(data, x=group, y=value, name="distribution data")
     ax = new_ax(ax, mode="erp", style=style)
     active = apply_style(ax, style, n_series=len(groups))
+    dash = design_dashes(groups, active.colors)
+    active = with_colors(active, None, groups)
     is_legacy = active.name == "legacy"
 
     if kind == "ecdf":
+        ax._brainplot_fixed_y = True  # no room for the key above a probability of 1
         for i, (g, vals) in enumerate(zip(groups, arrays)):
             s = np.sort(vals)
             p = np.arange(1, s.size + 1, dtype=float) / s.size
             col = active.colors[i % len(active.colors)]
-            tag("line", *ax.step(s, p, where="post", color=col, lw=1.2, label=g if len(groups) > 1 else None), item=i)
+            name = g if len(groups) > 1 else None
+            tag("line", *ax.step(s, p, where="post", color=col, lw=1.2, ls=dash[i], label=name), item=i)
         ax.set_xlabel(_axis_label(val_lbl), fontproperties=house_font(legacy=is_legacy))
         ax.set_ylabel("Cumulative probability", fontproperties=house_font(legacy=is_legacy))
         ax.set_ylim(0.0, 1.02)

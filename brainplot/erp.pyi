@@ -806,6 +806,7 @@ def waveform_topomap(
     image: bool | None = ...,
     image_cmap: Any = ...,
     image_alpha: float | None = ...,
+    image_steps: int | None = ...,
     contour: bool | None = ...,
     contour_color: Any = ...,
     contour_width: float | None = ...,
@@ -861,7 +862,8 @@ def waveform_topomap(
     window : tuple of float | None, optional
         Component window ``(tmin, tmax)`` in seconds (or ms if > 10).
     windows : sequence of tuple | None, optional
-        Optional ``[(tmin, tmax, name)]`` list; uses the first window for topomaps.
+        ``[(tmin, tmax, name)]``. Several windows make a table of maps on one scale: a column per window in the order
+        given, a row per condition.
     component : str | None, optional
         Component label (e.g. ``'N400'``) placed above the window band / panel.
     map_placement : {'side', 'below', 'inset'} | None, optional
@@ -913,7 +915,7 @@ def waveform_topomap(
     legend : key
         legend_loc, legend_ncol, legend_size, legend_color
     image : surface that shows values as colour
-        image_cmap, image_alpha
+        image_cmap, image_alpha, image_steps
     contour : contour lines of a scalp map
         contour_color, contour_width, contour_style, contour_alpha
     head : head outline, nose and ears
@@ -944,6 +946,7 @@ def waveform_topomap(
     length : length as a share of the panel height
     label : text
     cmap : colour map
+    steps : number of flat colours, such as 10; 256 is smooth
     """
 
 def butterfly_topomap(

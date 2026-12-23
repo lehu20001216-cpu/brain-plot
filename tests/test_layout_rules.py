@@ -87,3 +87,52 @@ def test_untidy_key_and_bars_are_found():
     faults = " ".join(layout_faults(fig))
     for says in ("3 entries in 2 columns", "differ in width", "off the middle", "2 ranges"):
         assert says in faults
+
+
+@pytest.mark.parametrize("n,windows", [(1, 3), (2, 2), (2, 4), (2, 6), (3, 3), (5, 2)])
+def test_several_windows_make_a_table_of_maps(n, windows, tmp_path):
+    """A column per window and a row per condition, all on one scale; neighbouring window names do not touch."""
+    data = evokeds(n, 3)
+    spans = [(0.1 * i, 0.1 * i + 0.04, f"P{i}00") for i in range(windows)]
+    d = bp.erp.waveform_topomap(data, picks=NAMES[:3], windows=spans)
+    assert layout_faults(d.fig) == []
+    maps = [ax for ax in d.fig.axes if getattr(ax, "_brainplot_is_topomap", False)]
+    assert len(maps) == n * windows
+    assert len({m.images[0].get_clim() for m in maps}) == 1
+    assert [m.texts[0].get_text().split("\n")[0] for m in maps[:windows]] == [s[2] for s in spans]
+    one = bp.erp.waveform_topomap(data, picks=NAMES[:3], window=spans[1][:2])
+    alone = [ax for ax in one.fig.axes if getattr(ax, "_brainplot_is_topomap", False)][-1]
+    last_condition_second_window = maps[1 - windows]
+    np.testing.assert_allclose(last_condition_second_window.images[0].get_array(), alone.images[0].get_array())
+    d.save(tmp_path / "a.png", dpi=80)
+
+
+def test_inset_maps_take_one_window_and_can_be_saved(tmp_path):
+    windows = [(0.1, 0.2), (0.3, 0.4)]
+    with pytest.raises(ValueError, match="one window"):
+        bp.erp.waveform_topomap(evokeds(2), picks=NAMES[:1], windows=windows, map_placement="inset")
+    d = bp.erp.waveform_topomap(evokeds(2), picks=NAMES[:1], windows=windows[:1], map_placement="inset")
+    d.save(tmp_path / "a.png", dpi=80)
+
+
+def test_names_of_close_windows_move_apart():
+    from brainplot._house import names_apart
+
+    at, half = names_apart([(0.08, 0.11, "P1"), (0.12, 0.16, "N170"), (0.5, 0.6, "P3"), (0.2, 0.3)], 7, 170, 0.7)
+    assert at[1] - at[0] >= half[0] + half[1] - 1e-9 and at[0] < 0.095 and at[1] > 0.14
+    assert at[2] == pytest.approx(0.55) and at[3] == pytest.approx(0.25)
+
+
+def test_flat_colours_reach_every_map():
+    values = np.random.default_rng(0).normal(size=13)
+
+    def steps(d):
+        return {im.get_cmap().N for ax in d.fig.axes for im in ax.images}
+
+    assert steps(bp.topo.topomap(values, info=info(), unit="uV")) == {256}
+    assert steps(bp.topo.topomap(values, info=info(), unit="uV", image_steps=10)) == {10}
+    with bp.theme(parts={"image": {"steps": 8}}):
+        assert steps(bp.topo.topomap(values, info=info(), unit="uV")) == {8}
+        assert 8 in steps(bp.erp.butterfly_topomap(evokeds(1)["c0"]))
+    with pytest.raises(ValueError, match="2 to 256"):
+        bp.topo.topomap(values, info=info(), unit="uV", image_steps=1)

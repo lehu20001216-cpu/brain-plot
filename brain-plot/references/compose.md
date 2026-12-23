@@ -1,6 +1,28 @@
-# Composed figures (`bp.mosaic.compose_mosaic`)
+# Composed figures
 
-Read after `SKILL.md` for a figure with several panels. Give each panel its size in mm; the figure measures the panels, aligns them, and draws one legend and one colour bar for everything that shares them.
+Read after `SKILL.md` for a figure with several panels. Start with `bp.compose`; use `compose_mosaic` for a layout it cannot make (a panel over several rows, microstate templates, sizes set one by one).
+
+## `bp.compose`
+
+One list per row. `bp.<domain>.<figure>.panel(...)` takes the arguments of the figure, plus `title=` (beside the letter) and `size=(width, height)` in mm.
+
+```python
+wave, maps = bp.erp.waveform.panel, bp.topo.topomap.panel        # conditions = {"Faces": Evoked, "Cars": Evoked}
+
+fig = bp.compose(
+    [wave(conditions, picks="PO8"), maps(conditions, window=(0.11, 0.15), difference=True)],
+    [wave(conditions, picks="Cz"), maps(conditions, window=(0.20, 0.30), difference=True)],
+)
+fig.save("figure.png")
+```
+
+What it decides, so do not write it: sizes (at most 180 mm), rows flush left and right, one voltage axis for waveforms of the same conditions, one scale and head size for all scalp maps, one short bar per row of maps, the key (inside a lone waveform, below when panels share it), axis names once, and the shaded windows of the maps beside or below a waveform. An argument given to a panel wins.
+
+`topomap.panel` takes `{name: Evoked}` with `window=(start, end)` in seconds, or `{name: array}` with `info=`. `difference=True` adds first minus second; `mask=` marks electrodes on the last map.
+
+## `compose_mosaic`
+
+Give each panel its size in mm; the figure measures the panels, aligns them, and draws one legend and one colour bar for everything that shares them.
 
 ```python
 from functools import partial

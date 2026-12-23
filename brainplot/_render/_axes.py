@@ -94,14 +94,14 @@ def shift_key(ax, *, right=0.0, up=0.0) -> None:
         leg.set_bbox_to_anchor((box.x0, box.y0), transform=ax.transAxes + move)
 
 
-def panel_name(ax, text, *, size, color, bold=True, legacy=False, right=0.0):
+def panel_name(ax, text, *, size, color, bold=True, legacy=False, right=0.0, up=0.0):
     """Name of a composed panel, on the baseline of its panel letter and just right of it."""
     shift_key(ax, up=1.3 * size)
     return ax.annotate(
         str(text),
         (0.0, 1.0),
         xycoords="axes fraction",
-        xytext=(5.0 + right, 4.0),
+        xytext=(5.0 + right, 4.0 + up),
         textcoords="offset points",
         annotation_clip=False,
         ha="left",
@@ -153,7 +153,7 @@ def apply_style(ax, style=None, *, n_series=1, mode=None):
                 which="major",
                 length=2.0 if mode == "microstate" else tick_len,
                 width=spine_lw,
-                pad=1.5,
+                pad=1.5 if is_legacy else 2.5,
             )
         else:
             ax.tick_params(
@@ -161,7 +161,7 @@ def apply_style(ax, style=None, *, n_series=1, mode=None):
                 which="major",
                 length=tick_len,
                 width=spine_lw,
-                pad=3.5,
+                pad=3.5 if is_legacy else 2.5,
             )
     ax.tick_params(
         bottom=True,
@@ -402,8 +402,8 @@ def _touches(room, shape, filled):
 def key_inside(ax, handles, labels, *, ncol=None, grow=0.3, corners=KEY_CORNERS, **look):
     """Draw the key in a free corner of the panel; None when every corner holds data.
 
-    With no corner free, the vertical axis grows upwards by at most ``grow`` of its range. The shading of a window is
-    no obstacle, but a corner without it comes first.
+    With no corner free, the vertical axis grows upwards by at most ``grow`` of its range, unless its end is
+    fixed. The shading of a window is no obstacle, but a corner without it comes first.
     """
     renderer, labels, frame = measure_on(ax), shown(labels), ax.get_window_extent()
     pad = 0.8 * MM * ax.figure.dpi
@@ -419,6 +419,7 @@ def key_inside(ax, handles, labels, *, ncol=None, grow=0.3, corners=KEY_CORNERS,
             keys.append((kw, size.width, size.height))
     bottom, top = ax.get_ylim()
     may_grow = keys and ax.get_yscale() == "linear" and ax.get_aspect() == "auto"
+    may_grow = may_grow and not getattr(ax, "_brainplot_fixed_y", False)
     for step in np.arange(0.0, grow + 1e-9, 0.05) if may_grow else [0.0]:
         ax.set_ylim(bottom, top + step * (top - bottom))
         around = _in_the_way(ax, renderer)

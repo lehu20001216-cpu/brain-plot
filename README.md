@@ -7,7 +7,7 @@ from BIDS-EEG, MNE, Cartool, FieldTrip, EEGLAB, BESA, and tidy/wide tables — i
 
 [中文说明](README.zh-CN.md) · [EEG plotting guide](docs/README.md) · [PDF manual](docs/brain-plot-eeg-guide.pdf)
 
-![Four ERP components: conditions with 95 % intervals, each condition on the head, and their difference](docs/images/example-erp.png)
+![Four ERP components: both conditions, each condition on the head, and their difference](docs/images/example-erp.png)
 
 ![Microstate templates, butterfly plot and segmentation for two conditions](docs/images/example-microstate.png)
 
@@ -191,19 +191,16 @@ with bp.mosaic([["erp", "diff"], ["summary", "summary"]], figsize=(7.1, 4.2), su
 
 For heatmaps and topomaps that include colorbars (e.g., `bp.tfr.plot(..., ax=ax, cax=cax)` or `bp.topo.topomap(..., times=[...], subfig=sf)`), supplying `cax=` or `subfig=` keeps layout geometry under the caller's control without stealing neighboring axes.
 
-For paper figures, `compose_mosaic` measures the panels itself: sizes in mm, one shared legend, one colour bar per scale (`brain-plot/references/compose.md`):
+For paper figures, `bp.compose` takes one list of panels per row. Every figure has a `.panel(...)` with the same arguments as the figure. Sizes, alignment, shared colour scale, keys, axis names and shaded windows follow from the panels; to place everything yourself, use `compose_mosaic` (`brain-plot/references/compose.md`):
 
 ```python
-from functools import partial
-from brainplot.mosaic import compose_mosaic, panel_spec, topo_maps_panel_spec
+wave, maps = bp.erp.waveform.panel, bp.topo.topomap.panel        # conditions = {"Faces": Evoked, "Cars": Evoked}
 
-fig = compose_mosaic(
-    [["wave", "maps", "cbar"]],
-    {
-        "wave": panel_spec(partial(bp.erp.plot, conditions, picks=["Pz"]), (62, 40), title="Pz"),
-        "maps": topo_maps_panel_spec([map_a, map_b], info, labels=["Standard", "Target"]),
-    },
+fig = bp.compose(
+    [wave(conditions, picks="PO8"), maps(conditions, window=(0.11, 0.15), difference=True)],
+    [wave(conditions, picks="Cz"), maps(conditions, window=(0.20, 0.30), difference=True)],
 )
+fig.save("figure.png")
 ```
 
 ### 4. Two-tier QA gate (`house` vs. `fidelity`) & `Display.save(..., validate_qa=True)`

@@ -13,7 +13,7 @@ Pipeline:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 import inspect
@@ -320,9 +320,10 @@ class PanelSpec:
 
 
 def _in_panel(draw: Callable[..., Any], target: str = "ax") -> Callable[[Any], Any]:
-    """``draw(ax)`` as it is; anything that takes ``compose``, as every ``bp.*.plot`` does, gets ``ax=`` and ``compose=True``."""
+    """``draw(ax)`` as it is; a ``bp`` figure gets ``ax=`` and ``compose=True``, as does anything that takes ``compose``."""
     params = inspect.signature(draw).parameters.values()
-    if any(p.kind is p.VAR_KEYWORD or p.name == "compose" for p in params):
+    named = (p.name == "compose" or p.kind is p.KEYWORD_ONLY and p.name == target for p in params)
+    if any(named) or any(p.kind is p.VAR_KEYWORD for p in params):
         return lambda ax: draw(**{target: ax}, compose=True)
     return draw
 
@@ -452,6 +453,7 @@ def topo_maps_panel_spec(
     quantity: str | None = None,
     nrow: int = 1,
     diameter_mm: float | None = None,
+    name_size: float = 5.5,
     style: Any = None,
     **grid: Any,
 ) -> PanelSpec:
@@ -474,7 +476,7 @@ def topo_maps_panel_spec(
         vlim, cmap = scale_for([shown * np.asarray(v, dtype=float) for v in maps], info, cmap, style)
     common = dict(info=info, unit=unit, quantity=quantity, vlim=vlim, cmap=cmap, diameter_mm=diameter_mm, style=style)
     draw = [
-        partial(plot, v, label=name, mask=m, **({} if name in (None, "") else {"name_size": 5.5}), **common)
+        partial(plot, v, label=name, mask=m, **({} if name in (None, "") else {"name_size": name_size}), **common)
         for v, name, m in zip(maps, labels, masks)
     ]
     return topo_grid_panel_spec(draw, nrow=nrow, ncol=-(-n // nrow), diameter_mm=diameter_mm, **grid)
@@ -883,6 +885,63 @@ def _outer_labels(
     return out
 
 
+def _justify_rows(
+    grid: Sequence[Sequence[Any]],
+    measured: dict[Any, MeasuredSlot],
+    guides: Mapping[Any, tuple[float, ...]],
+    flexible: Collection[Any],
+    margin: float,
+    gap: float,
+    max_w: float,
+) -> tuple[float, dict[Any, float]]:
+    """Give all rows the same left and right edge by widening the ``flexible`` panels; places go into ``measured``.
+
+    Returns the width of the figure and the left edge of each colour bar. Rows with equally many cells line up too.
+    """
+    rows = [[k for k in row if k in measured or k in guides and str(k).startswith("cbar")] for row in grid]
+    rows = [r for r in rows if r]
+
+    def sides(k: Any) -> tuple[float, float, float]:
+        if k in measured:
+            return measured[k].left_mm, measured[k].data_w_mm, measured[k].right_mm
+        w, _, left, right, *_ = guides[k]
+        return left, w, right
+
+    left = {(r, i): sides(k)[0] for r, row in enumerate(rows) for i, k in enumerate(row)}
+    right = {(r, i): sides(k)[2] for r, row in enumerate(rows) for i, k in enumerate(row)}
+    for side, at in ((left, lambda row, i: i), (right, lambda row, i: i - len(row))):
+        groups: dict[Any, list[tuple[int, int]]] = {}
+        for r, i in side:
+            outer = at(rows[r], i) == (0 if side is left else -1)
+            groups.setdefault("edge" if outer else (len(rows[r]), i), []).append((r, i))
+        for cells in groups.values():
+            most = max(side[c] for c in cells)
+            side.update(dict.fromkeys(cells, most))
+
+    def before(row: Sequence[Any], i: int) -> float:
+        return 0.0 if i == 0 else float(LAYOUT_TOKENS.cbar_gap_mm) if row[i] in guides else gap
+
+    rest = [sum(left[r, i] + right[r, i] + before(row, i) for i in range(len(row))) for r, row in enumerate(rows)]
+    natural = [2 * margin + rest[r] + sum(sides(k)[1] for k in row) for r, row in enumerate(rows)]
+    width, bars = min(max_w, max(natural)), {}
+    for r, row in enumerate(rows):
+        spare, flex = width - natural[r], [k for k in row if k in flexible]
+        room = sum(sides(k)[1] for k in flex)
+        x = margin
+        for i, k in enumerate(row):
+            x += before(row, i) + left[r, i]
+            w = sides(k)[1]
+            if k in flex:
+                w += spare * w / room
+            if k in guides:
+                bars[k] = x
+            else:
+                m = measured[k]
+                measured[k] = replace(m, data_w_mm=w, extra={**m.extra, "x0_mm": x})
+            x += w + right[r, i]
+    return width, bars
+
+
 def _assign_colorbars(
     slots: Sequence[Any],
     guides: Sequence[ColorGuide],
@@ -929,6 +988,7 @@ def compose_mosaic(
     clear_titles: bool = True,
     outer_labels: str = "",
     legend_inside: bool = False,
+    justify: Collection[Any] | None = None,
 ) -> Display:
     """Measure, place, draw guides, and apply house rules for a multi-panel mosaic figure.
 
@@ -944,6 +1004,8 @@ def compose_mosaic(
       column and the leftmost of a row then keep those labels.
     - ``legend_inside``: if one panel alone needs the key, it goes into a free corner of that panel and its slot is
       dropped; with no corner free it stays in its slot.
+    - ``justify`` names the panels that may become wider or narrower so that all rows end at the same edges; rows then
+      no longer share columns, and a bar ``cbar:<panel>`` belongs to the panel of that name (used by ``bp.compose``).
     """
     asked = dict(locals())
     from matplotlib.backends.backend_agg import FigureCanvasAgg
@@ -1011,6 +1073,9 @@ def compose_mosaic(
     # Match color guides to cbar slots.
     bar_look = shared_colorbar() if cbar_slots else {}
     cbar_assign = _assign_colorbars(cbar_slots, col_guides, measured, spans) if bar_look is not None else {}
+    if justify is not None and bar_look is not None:
+        owned = {s: measured[s.partition(":")[2]].guides for s in cbar_slots}
+        cbar_assign = {s: next(g for g in gs if isinstance(g, ColorGuide)) for s, gs in owned.items()}
 
     # Match legend guides to legend slots.
     leg_assign: dict[Any, LegendGuide] = {}
@@ -1190,6 +1255,10 @@ def compose_mosaic(
                 row_total[r_sl.stop - 1] += deficit
                 total_h += deficit
 
+    bar_x: dict[Any, float] = {}
+    if justify is not None:
+        total_w, bar_x = _justify_rows(grid, measured, measured_guides, justify, margin, gap, max_w)
+
     # Scaling guard per compose-layout-spec §3.4.
     scale = 1.0
     if total_w > max_w + 1e-6:
@@ -1267,6 +1336,11 @@ def compose_mosaic(
         """Points from the axes edge to the panel edge, where letters and names line up."""
         return sc(measured[k].extra.get("inset_mm", 0.0)) * 72 / 25.4
 
+    def letter_rise(k: Any) -> float:
+        """Points from the top of a panel set in the middle of its row to the top of the row."""
+        lower = 0.5 * (row_data_h[spans[k][0].start] - measured[k].data_h_mm) if specs[k].meta.get("middle") else 0.0
+        return specs[k].meta.get("letter_up", 0.0) + sc(lower) * 72 / 25.4
+
     # Place panels at exact mm positions (aligned by data-box left edge & top edge).
     for k, spec in specs.items():
         m = measured[k]
@@ -1321,10 +1395,8 @@ def compose_mosaic(
                 )
                 fn(tax)
                 if group_header and j == 0:
-                    right = letter_shift(k)
-                    panel_name(
-                        tax, group_header, size=active.title_size, color=active.ink, legacy=is_legacy, right=right
-                    )
+                    look = {"size": active.title_size, "color": active.ink, "legacy": is_legacy}
+                    panel_name(tax, group_header, right=letter_shift(k), up=letter_rise(k), **look)
                 g_axes.append(tax)
                 fig._brainplot_natural_sizes_mm[id(tax)] = m.extra.get("ax_nat_mm", (ax_side, ax_side))
             placed_axes[k] = g_axes
@@ -1394,7 +1466,7 @@ def compose_mosaic(
         span_x1 = col_x0[c_sl.stop - 1] + col_total[c_sl.stop - 1]
         span_y1 = row_y1[r_sl.start]
         span_y0 = row_y1[r_sl.stop - 1] - row_total[r_sl.stop - 1]
-        cx = sc(0.5 * (span_x0 + span_x1)) / fig_w_mm
+        cx = 0.5 if justify is not None else sc(0.5 * (span_x0 + span_x1)) / fig_w_mm
         cy = sc(0.5 * (span_y0 + span_y1)) / fig_h_mm
         use_ncol = key_ncol[lk]
         handles = _key_handles(lg)
@@ -1418,7 +1490,7 @@ def compose_mosaic(
         meta = cbar_meta[ck]
         bar_w_mm = float(LAYOUT_TOKENS.cbar_width_mm)
         bar_h_mm = float(meta["bar_h_mm"])
-        cx0 = col_x0[c_sl.start]
+        cx0 = bar_x.get(ck, col_x0[c_sl.start])
         span_y1 = row_y1[r_sl.start]
         span_y0 = row_y1[r_sl.stop - 1] - row_total[r_sl.stop - 1]
         cy0 = 0.5 * (span_y0 + span_y1 - bar_h_mm)
@@ -1434,7 +1506,10 @@ def compose_mosaic(
         ]
         heads = [h for h in heads if h is not None]
         px_mm = 25.4 / float(fig.dpi) / scale
-        if cbar_height_by_group and ck in cbar_height_by_group:
+        if justify is not None and specs[ck.partition(":")[2]].kind == "single":  # level with the image it belongs to
+            box = lead_axes[ck.partition(":")[2]].get_window_extent()
+            cy0 = 0.5 * (box.y0 + box.y1) * px_mm - 0.5 * bar_h_mm
+        elif cbar_height_by_group and ck in cbar_height_by_group:
             if heads:
                 cy0 = 0.5 * (min(h[1] for h in heads) + max(h[3] for h in heads)) * px_mm - 0.5 * bar_h_mm
         else:
@@ -1484,7 +1559,7 @@ def compose_mosaic(
                 lbl,
                 (0.0, 1.0),
                 xycoords="axes fraction",
-                xytext=(-4.0 + letter_shift(pk), 4.0),
+                xytext=(-4.0 + letter_shift(pk), 4.0 + letter_rise(pk)),
                 textcoords="offset points",
                 annotation_clip=False,
                 ha="left",

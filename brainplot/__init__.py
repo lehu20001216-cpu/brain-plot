@@ -73,6 +73,7 @@ _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "ppt_context": ("._style", "ppt_context"),
     "set_style": ("._style", "set_style"),
     "theme": ("._style", "theme"),
+    "compose": ("._assemble", "compose"),
     "COLOR_THEMES": ("._themes", "COLOR_THEMES"),
 }
 
@@ -109,6 +110,7 @@ __all__ = [
     "AnalysisBundle",
     # Shared verbs & layout
     "plot",
+    "compose",
     "mosaic",
     # Display, errors, styling & utilities
     "Display",

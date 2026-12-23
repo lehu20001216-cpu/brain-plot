@@ -286,7 +286,7 @@ COMPOSE_CELL_MM: dict[str, dict[str, Any]] = {
         "wave": (38.3, 38.3),
         "inset_head": 8.3,
         "inset_ax": 10.0,
-        "cbar_h": 44.0,
+        "cbar_h": 22.0,
         "shared_ylim_floor": -6.0,
     },
     "microstate_states": {

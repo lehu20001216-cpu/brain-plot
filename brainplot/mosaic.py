@@ -399,6 +399,7 @@ def place_inset_topomaps(
         )
         my_in = bot_in + _INSET_LABEL_MM + (nrow_t - 1 - rr) * (sz_mm + _INSET_MAP_GAP_MM)
         tax = fig.add_axes([mx_in / fw_mm, my_in / fh_mm, sz_mm / fw_mm, sz_mm / fh_mm])
+        tax._brainplot_is_inset = True  # it may lie over the waveform
         _topo.plot(
             vec,
             info=info,

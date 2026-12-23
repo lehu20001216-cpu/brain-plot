@@ -24,20 +24,27 @@ def _root_figure(obj):
 TOPO_BANDS = 10  # colour steps from one end of the scale to the other; even, so zero falls on an edge
 
 
+def map_steps() -> int:
+    """Flat colours in a map: ``bp.theme(parts={"image": {"steps": 10}})``, else the number of the active style."""
+    from .._style import resolve_active_style
+
+    active = resolve_active_style()
+    paper = active.parts.get("image")
+    return (paper.get("steps") if isinstance(paper, dict) else None) or active.topo_steps
+
+
 def banded_cmap(cmap, n: int | None = None):
-    """``cmap`` cut into ``n`` flat steps (the active style's number by default), the same in a map and its colour bar."""
+    """``cmap`` cut into ``n`` flat steps (``map_steps`` by default), the same in a map and its colour bar."""
     from matplotlib import colormaps
     from matplotlib.colors import ListedColormap
 
-    from .._style import resolve_active_style
-
-    n = resolve_active_style().topo_steps if n is None else n
+    n = map_steps() if n is None else n
     cm = colormaps[cmap] if isinstance(cmap, str) else cmap
     return cm if cm.N <= 32 else ListedColormap(cm(np.linspace(0, 1, n)), name=f"{cm.name}_{n}")
 
 
-def _style_topomap_contours(cn) -> None:
-    """Hairline dotted contours on the edges between colour steps; plain black lines when the style asks for them."""
+def _style_topomap_contours(cn, stepped: bool = False) -> None:
+    """Faint contours: dotted on the edges between flat colours, solid on a smooth map; or black if the style says so."""
     from .._style import resolve_active_style
 
     if cn is None or not hasattr(cn, "levels"):
@@ -46,7 +53,7 @@ def _style_topomap_contours(cn) -> None:
     if mode == "solid":
         cn.set(edgecolor="black", linewidth=0.45, linestyle="solid")
         return
-    if mode == "hairline":
+    if mode == "hairline" and not stepped:
         cn.set(edgecolor=(0.10, 0.12, 0.15, 0.30), linewidth=0.3, linestyle="solid")
         return
     try:
@@ -98,9 +105,11 @@ def draw_topomap(values, pos, *, axes, show=False, legacy=False, look=None, **kw
     from .._style import resolve_active_style
 
     _validate_topomap_min_channels(values, pos)
-    vlim = kwargs.get("vlim")
+    vlim, stepped = kwargs.get("vlim"), False
     if not legacy and vlim is not None and None not in vlim:
-        kwargs["cmap"] = banded_cmap(kwargs.get("cmap") or ERP_CMAP)
+        surface = look("image") if look is not None else None
+        kwargs["cmap"] = banded_cmap(kwargs.get("cmap") or ERP_CMAP, surface["steps"] if surface else None)
+        stepped = kwargs["cmap"].N <= 32
         kwargs.setdefault("res", 256)  # 64 pixels leave stairs on the edges between steps
         if resolve_active_style().topo_contours == "none":
             kwargs["contours"] = 0
@@ -122,7 +131,7 @@ def draw_topomap(values, pos, *, axes, show=False, legacy=False, look=None, **kw
     tag("significance", *(ln for ln in axes.lines if ln not in before and ln.get_linestyle() == "None"))
     tag("name", *axes.texts)
     if not legacy:
-        _style_topomap_contours(cn)
+        _style_topomap_contours(cn, stepped)
         if look is not None:
             if surface["alpha"] is not None:
                 im.set_alpha(surface["alpha"])

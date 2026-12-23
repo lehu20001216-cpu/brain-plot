@@ -41,9 +41,8 @@ def _needs_key(evoked: Any) -> bool:
     return isinstance(evoked, Mapping) and len(evoked) > 1
 
 
-def _normalize_window(window: Any, windows: Any, component: str | None) -> tuple[float, float, str]:
-    """Return ``(tmin_ms, tmax_ms, comp_name)`` from window/windows/component arguments."""
-    first = window if windows is None else list(windows)[0]
+def _normalize_window(first: Any, component: str | None) -> tuple[float, float, str]:
+    """Return ``(tmin_ms, tmax_ms, comp_name)`` of one window."""
     if first is None:
         raise ValueError("plot_erp_combo requires window=(tmin_s, tmax_s) or windows=[(tmin_s, tmax_s, name)].")
     if isinstance(first, str) or len(first) not in (2, 3):
@@ -131,21 +130,31 @@ def plot_erp_combo(
     from matplotlib.colors import Normalize
 
     from .. import erp as _erp
+    from .. import topo as _topo
     from .._compose import ColorGuide
     from .topomap import banded_cmap
     from .._house import data_ylim, room_for_names
+    from .._parts import part_looks
     from ..mosaic import (
         compose_mosaic,
         panel_spec,
         place_inset_topomaps,
         shared_rounded_vlim,
+        topo_grid_panel_spec,
         topo_maps_panel_spec,
     )
 
     if map_placement not in (None, "side", "below", "inset"):
         raise ValueError(f"map_placement must be 'side', 'below' or 'inset'; got {map_placement!r}.")
     groups, conds, ev_map, info, ms = _normalize_erp_combo_data(data)
-    tmin_ms, tmax_ms, comp_name = _normalize_window(window, windows, component)
+    wins = [_normalize_window(w, component) for w in ([window] if windows is None else windows)]
+    if not wins:
+        raise ValueError("windows= is empty; it needs at least one (tmin, tmax) or (tmin, tmax, name).")
+    if len(wins) > 1 and map_placement == "inset":
+        raise ValueError(
+            "map_placement='inset' has room for the maps of one window; use 'side' or 'below' for several."
+        )
+    comp_name = wins[0][2]
     active = resolve_style(style)
     is_legacy = active.name == "legacy"
     use_axes_style = axes_style or ("cross" if is_legacy else "box")
@@ -165,14 +174,15 @@ def plot_erp_combo(
     lo_ms = float(ms[0]) if xlim is None else (float(xlim[0]) * (1000.0 if abs(xlim[1]) <= 10.0 else 1.0))
     hi_ms = float(ms[-1]) if xlim is None else (float(xlim[1]) * (1000.0 if abs(xlim[1]) <= 10.0 else 1.0))
     t_mask = _sample_mask(ms, lo_ms, hi_ms)
-    w_mask = _sample_mask(ms, tmin_ms, tmax_ms)
-    if not w_mask.any():
-        raise ValueError(f"Window [{tmin_ms}, {tmax_ms}] ms contains no samples.")
+    w_masks = [_sample_mask(ms, lo, hi) for lo, hi, _ in wins]
+    for (lo, hi, _), w_mask in zip(wins, w_masks):
+        if not w_mask.any():
+            raise ValueError(f"Window [{lo}, {hi}] ms contains no samples.")
 
     c_lab = {c: (cond_labels[c] if cond_labels and c in cond_labels else c) for c in conds}
     g_lab = {g: (group_labels[g] if group_labels and g in group_labels else g) for g in groups}
 
-    use_overlay = overlay or ("groups" if map_placement == "inset" else "conditions")
+    use_overlay = overlay or ("groups" if map_placement == "inset" and len(groups) > 1 else "conditions")
     if use_overlay == "conditions":
         panels_meta = [(g, g_lab[g]) for g in groups]
         lines = [(c, c_lab[c]) for c in conds]
@@ -183,32 +193,42 @@ def plot_erp_combo(
         get_ev = lambda p, l: ev_map[(l, p)]
 
     stats: dict[tuple[str, str], tuple[np.ndarray, np.ndarray | None]] = {}
-    topo: dict[tuple[str, str], np.ndarray] = {}
+    topo: dict[tuple[str, str], list[np.ndarray]] = {}  # one map per window
     for p, _ in panels_meta:
         for l, _ in lines:
             ev = get_ev(p, l)
             arr_uv = np.asarray(ev.data, dtype=float) * 1e6
             stats[(p, l)] = (arr_uv[roi_idx][:, t_mask].mean(axis=0), None)
-            topo[(p, l)] = arr_uv[:, w_mask].mean(axis=1)
+            topo[(p, l)] = [arr_uv[:, w_mask].mean(axis=1) for w_mask in w_masks]
 
     # Step 0: unified symmetric rounded vlim before drawing any panel
-    vlim_shared = shared_rounded_vlim(list(topo.values()), info)
-    win_arg = [(tmin_ms / 1000.0, tmax_ms / 1000.0, comp_name)] if comp_name else [(tmin_ms / 1000.0, tmax_ms / 1000.0)]
+    vlim_shared = shared_rounded_vlim([m for maps in topo.values() for m in maps], info)
+    win_arg = [(lo / 1000.0, hi / 1000.0, *([name] if name else [])) for lo, hi, name in wins]
     times_s = ms[t_mask] / 1000.0
 
+    names_c = shown(n for _, n in lines)
+    heads = [f"{name}\n{lo:g}–{hi:g} ms".strip() for lo, hi, name in wins]
+    tok = COMPOSE_CELL_MM["erp_combo_side"]
     if map_placement is None:  # a block as high as the waveform goes beside it, a wide one below
-        map_placement = "side" if len(lines) in (1, 2, 4) else "below"
+        fits = (
+            tok["wave"][0] + len(wins) * (tok["topo_head"] + tok["topo_col_gap"]) < 135.0
+        )  # leaves room for the names
+        map_placement = "side" if len(lines) in ((1, 2, 4) if len(wins) == 1 else (2,)) and fits else "below"
     if map_placement != "inset":
         lost = [n for n, v in (("axes_style", axes_style), ("grid", grid)) if v is not None]
         if lost:
             raise ValueError(f"{', '.join(lost)} has no effect here; it belongs to map_placement='inset'.")
         below = map_placement == "below"
-        tok = COMPOSE_CELL_MM["erp_combo_side"]
         wave_w, wave_h = tok["wave"]
         d_topo, col_gap = float(tok["topo_head"]), float(tok["topo_col_gap"])
         nrow_t = 2 if len(lines) == 2 and not below else map_rows([n for _, n in lines])  # two: high as the waveform
         ncol_t = len(lines) // nrow_t
-        col_gap = max(col_gap, name_width_mm(shown(n for _, n in lines)) + 1.0 - d_topo)  # names must not touch
+        table = len(wins) > 1  # a row per condition and a column per window, in the order of the time axis
+        if table:
+            nrow_t, ncol_t = len(lines), len(wins)
+        above = [part for h in heads for part in h.split("\n")]
+        widest = name_width_mm(above, active.title_size) if table else name_width_mm(names_c)
+        col_gap = max(col_gap, widest + 1.0 - d_topo)  # names must not touch
         if below:  # maps and waveform share both edges; the waveform widens before the heads shrink
             wave_w = max(wave_w, ncol_t * d_topo + (ncol_t - 1) * col_gap)
             col_gap = (wave_w - ncol_t * d_topo) / max(1, ncol_t - 1)
@@ -220,7 +240,7 @@ def plot_erp_combo(
                 ylim_shared, times_s, curves.min(0), curves.max(0), win_arg, active.title_size, panel_pt, negative_up
             )
         n_panels = len(panels_meta)
-        win_hdr = f"{comp_name}  {tmin_ms:g}–{tmax_ms:g} ms".strip()
+        win_hdr = heads[0].replace("\n", "  ")
 
         # Legend row sits under the first waveform; each head group has its own colorbar.
         if not below:
@@ -262,10 +282,40 @@ def plot_erp_combo(
 
             panel_specs[f"wf_{r_i}"] = panel_spec(_make_wf(), natural_size_mm=wave_sz)
 
+            if table:
+                panel_specs[f"topo_{r_i}"] = topo_grid_panel_spec(
+                    [
+                        partial(
+                            _topo.plot,
+                            m,
+                            info=info,
+                            unit="µV",
+                            vlim=vlim_shared,
+                            cmap=use_cmap,
+                            label=heads[j] if i == 0 else None,
+                            row_label=names_c[i] if j == 0 else None,
+                            **({"name_size": active.title_size, "name_weight": "bold"} if i == 0 or j == 0 else {}),
+                            **({"name_loc": "above"} if i == 0 else {}),
+                            style=style,
+                        )
+                        for i, (l, _) in enumerate(lines)
+                        for j, m in enumerate(topo[(p, l)])
+                    ],
+                    nrow=nrow_t,
+                    ncol=ncol_t,
+                    diameter_mm=d_topo,
+                    col_gap_mm=col_gap,
+                    row_gap_mm=float(tok["topo_row_gap"]),
+                    flush=below,
+                )
+                if below:  # the name of the first column starts left of the panel edge, where the letter is
+                    lines_up = max(h.count("\n") + 1 for h in heads)
+                    panel_specs[f"topo_{r_i}"].meta["letter_up"] = 1.25 * lines_up * active.title_size
+                continue
             panel_specs[f"topo_{r_i}"] = topo_maps_panel_spec(
-                [topo[(p, l)] for l, _ in lines],
+                [topo[(p, l)][0] for l, _ in lines],
                 info,
-                labels=shown(lab for _, lab in lines),
+                labels=names_c,
                 vlim=vlim_shared,
                 cmap=use_cmap,
                 nrow=nrow_t,
@@ -278,9 +328,12 @@ def plot_erp_combo(
                 style=style,
             )
 
+        two_rows = 2 * d_topo + float(tok["topo_row_gap"])
         return compose_mosaic(
             layout,
             panel_specs,
+            # a bar never grows past the two rows it has beside a waveform
+            cbar_height_by_group={f"cbar:{r}": 0.85 * two_rows for r in range(n_panels)} if nrow_t > 2 else None,
             legend_ncol=max(
                 ncol_t, min(len(lines), 2)
             ),  # the key reads like the maps: same rows, same order, no short row
@@ -352,7 +405,7 @@ def plot_erp_combo(
                 ax_wf = lead_axes[f"wf_{key}"]
                 place_inset_topomaps(
                     ax_wf,
-                    [topo[(key, l)] for l, _ in lines],
+                    [topo[(key, l)][0] for l, _ in lines],
                     info,
                     labels=[lab for _, lab in lines],
                     unit="µV",
@@ -368,7 +421,9 @@ def plot_erp_combo(
                 )
 
     shared_cg = ColorGuide(
-        cmap=use_cmap if active.name == "legacy" else banded_cmap(use_cmap),
+        cmap=use_cmap
+        if active.name == "legacy"
+        else banded_cmap(use_cmap, part_looks("topomap", active)("image")["steps"]),
         norm=Normalize(vlim_shared[0], vlim_shared[1]),
         unit="µV",
         quantity="µV",

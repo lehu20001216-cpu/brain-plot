@@ -6,7 +6,7 @@
 
 [English](README.md) · [EEG 绘图指南](docs/README.md) · [PDF 手册](docs/brain-plot-eeg-guide.pdf)
 
-![四个 ERP 成分：两个条件带 95% 区间，下面是各条件的地形图和差异地形图](docs/images/example-erp.png)
+![四个 ERP 成分：左边是两个条件的波形，右边是各条件的地形图和差异地形图](docs/images/example-erp.png)
 
 ![两个条件的微状态模板、蝴蝶图与分段](docs/images/example-microstate.png)
 
@@ -189,19 +189,16 @@ with bp.mosaic([["erp", "diff"], ["summary", "summary"]], figsize=(7.1, 4.2), su
 
 对于带色标的时频图与地形图（如 `bp.tfr.plot(..., ax=ax, cax=cax)` 或 `bp.topo.topomap(..., times=[...], subfig=sf)`），传入 `cax=` 或 `subfig=` 可由调用方完全掌控排版，不侵占相邻子图。
 
-画论文组合图用 `compose_mosaic`：面板大小按毫米给，对齐、共用图例和色条由它完成（见 `brain-plot/references/compose.md`）：
+画论文组合图用 `bp.compose`：一行图写一个列表。每种图都有 `.panel(...)`，参数和单独画时一样。大小、对齐、共用色标、图例、轴名和时间窗阴影由库决定；要自己定位置，用 `compose_mosaic`（见 `brain-plot/references/compose.md`）：
 
 ```python
-from functools import partial
-from brainplot.mosaic import compose_mosaic, panel_spec, topo_maps_panel_spec
+wave, maps = bp.erp.waveform.panel, bp.topo.topomap.panel        # conditions = {"Faces": Evoked, "Cars": Evoked}
 
-fig = compose_mosaic(
-    [["wave", "maps", "cbar"]],
-    {
-        "wave": panel_spec(partial(bp.erp.plot, conditions, picks=["Pz"]), (62, 40), title="Pz"),
-        "maps": topo_maps_panel_spec([map_a, map_b], info, labels=["Standard", "Target"]),
-    },
+fig = bp.compose(
+    [wave(conditions, picks="PO8"), maps(conditions, window=(0.11, 0.15), difference=True)],
+    [wave(conditions, picks="Cz"), maps(conditions, window=(0.20, 0.30), difference=True)],
 )
+fig.save("figure.png")
 ```
 
 ### 4. 双层 QA 门控（`house` vs. `fidelity`）与 `Display.save(..., validate_qa=True)`

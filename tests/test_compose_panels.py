@@ -167,3 +167,94 @@ def test_condition_maps_leave_no_empty_cell(n, n_groups, info):
             edges = min(h[0] for h in heads), max(h[2] for h in heads)
             assert np.allclose(edges, np.array([wave.x0, wave.x1]) * d.fig.bbox.width, atol=0.02 * d.fig.dpi)
     assert len(clims) == 1
+
+
+def test_a_named_figure_is_a_panel_like_its_plot_function():
+    """``bp.decoding.decoding`` lists its arguments, so nothing but ``ax`` says that it can go into a panel."""
+    specs = {
+        "a": partial(bp.decoding.decoding, T, X.mean(0), chance=0.0),
+        "b": partial(bp.erp.waveform, {"A": X[:1], "B": X[1:2]}, times=T, unit="uV"),
+        "c": partial(bp.behavior.points, {"A": X[:, 0], "B": X[:, 1]}),
+    }
+    d = compose_mosaic([["a", "b", "c"]], {k: panel_spec(f, (40, 30)) for k, f in specs.items()})
+    assert all(_slots(d)[k][0].lines for k in "ab")
+
+
+@pytest.fixture(scope="module")
+def two(info):
+    x = np.random.default_rng(3).normal(size=(32, 176)).cumsum(1) * 1e-7
+    return {n: mne.EvokedArray(k * x, info, tmin=-0.1, verbose="ERROR") for n, k in (("A", 1.0), ("B", 2.0))}
+
+
+def _wave_and_maps(two, info, **maps):
+    wave, topo = bp.erp.waveform.panel, bp.topo.topomap.panel
+    names = info.ch_names
+    return bp.compose(
+        [wave(two, picks=names[0]), topo(two, window=(0.1, 0.2), **maps)],
+        [wave(two, picks=names[5]), topo(two, window=(0.3, 0.4), **maps)],
+    )
+
+
+def test_compose_finds_what_the_panels_share(two, info):
+    d = _wave_and_maps(two, info)
+    s = _slots(d)
+    assert len({ax.images[0].get_clim() for k in ("0.1", "1.1") for ax in s[k]}) == 1
+    assert len(_bars(d)) == 2 and len({round(b.get_position().height, 6) for b in _bars(d)}) == 1
+    assert s["0.0"][0].get_ylim() == s["1.0"][0].get_ylim()
+    assert len(d.fig.legends) == 1 and s["0.0"][0].get_legend() is None
+    assert [s[k][0].get_xlabel() for k in ("0.0", "1.0")] == ["", "Time (ms)"]
+    assert d.qa()["fail_count"] == 0
+
+
+def test_compose_lines_up_rows_letters_and_names(two, info):
+    d = _wave_and_maps(two, info, difference=True)
+    d.fig.canvas.draw()
+    s, r = _slots(d), d.fig.canvas.get_renderer()
+    assert np.ptp([s[k][0].get_position().x0 for k in ("0.0", "1.0")]) < 1e-9
+    assert np.ptp([b.get_position().x1 for b in _bars(d)]) < 1e-9
+    texts = [t for ax in d.fig.axes for t in ax.texts if hasattr(t, "_brainplot_letter")]
+    at = {t.get_text(): t.get_window_extent(r).y0 for t in texts}
+    assert abs(at["a"] - at["b"]) < 1 and abs(at["c"] - at["d"]) < 1
+    names = [s[k][0].yaxis.label.get_window_extent(r).x0 for k in ("0.0", "1.0")]
+    assert np.ptp(names) < 1
+
+
+def test_compose_shades_the_windows_of_the_maps_unless_told_otherwise(two, info):
+    wave, maps = (
+        partial(bp.erp.waveform.panel, two, picks=info.ch_names[0]),
+        bp.topo.topomap.panel(two, window=(0.1, 0.2)),
+    )
+    beside, above, told = [wave(), maps], [wave()], [wave(windows=[]), maps]
+    shaded = [len(_slots(bp.compose(*rows))["0.0"][0].patches) for rows in ([beside], [above, [maps]], [told])]
+    assert shaded == [1, 1, 0]
+
+
+def test_compose_makes_heads_smaller_until_a_row_fits(two):
+    maps = [bp.topo.topomap.panel(two, window=(a, a + 0.05)) for a in (0.1, 0.2, 0.3)]
+    d = bp.compose(maps)
+    assert d.fig.get_figwidth() * 25.4 <= 180.01 and len(_bars(d)) == 1
+
+
+def test_the_bars_of_images_stand_level_with_the_images():
+    auc = 0.5 + 0.2 * np.eye(20)
+    square = bp.decoding.generalization.panel(np.linspace(0, 0.5, 20), auc, sig_mask=auc > 0.6, chance=0.5)
+    power = bp.tfr.tfr.panel(np.outer(np.ones(8), T), times=T, freqs=np.arange(4, 12), unit="dB")
+    d = bp.compose([power, square])
+    d.fig.canvas.draw()
+    middle = [np.mean(ax.get_position().intervaly) for ax in (*_slots(d)["0.0"], *_slots(d)["0.1"], *_bars(d))]
+    assert len(middle) == 4 and np.ptp(middle) < 1e-3
+
+
+def test_compose_names_a_wrong_panel(two):
+    with pytest.raises(TypeError, match="one list of panels per row"):
+        bp.compose([bp.erp.waveform])
+    with pytest.raises(ValueError, match="needs window"):
+        bp.compose([bp.topo.topomap.panel(two)])
+
+
+def test_the_maps_of_a_window_can_be_drawn_alone(two):
+    d = bp.topo.topomap(two, window=(0.1, 0.2), difference=True)
+    a, b, diff = (np.asarray(ax.images[0].get_array()) for ax in _slots(d)["0.0"])
+    assert np.nanmax(np.abs(a - b - diff)) < 1e-6
+    with pytest.raises(ValueError, match="whole figure"):
+        bp.topo.topomap(two, window=(0.1, 0.2), ax=plt.figure().add_subplot())

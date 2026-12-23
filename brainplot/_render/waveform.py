@@ -16,6 +16,7 @@ from .._house import (
     STYLE,
     cross_axes,
     data_ylim,
+    names_apart,
     room_for_names,
     format_tick_value,
     journal_l_axes,
@@ -669,6 +670,9 @@ def plot_erp_waveform(
     else:
         negative_up = theme.polarity == "negative_up"
 
+    named = look("window_name") if any(w[2] for w in window_list) else None
+    panel_pt = ax.get_window_extent().width * 72 / _root_figure(ax).dpi
+    middles = names_apart(window_list, named["size"] if named else 0.0, panel_pt, ts[-1] - ts[0])[0]
     for i, (start, end, label) in enumerate(window_list):
         shade = look("window", base={"alpha": None})
         if shade is not None:
@@ -676,10 +680,10 @@ def plot_erp_waveform(
             if shade["alpha"] is None:  # a colour of the caller's own at full strength would hide the curves
                 shade["alpha"] = theme.window_alpha if shade["color"] == theme.window_color else 0.2
             tag("window", ax.axvspan(start, end, lw=0, zorder=0, **shade))
-        name = look("window_name") if label else None
+        name = named if label else None
         if name is not None:
             text = ax.text(
-                (start + end) / 2,
+                middles[i],
                 0.97,
                 label,
                 transform=ax.get_xaxis_transform(),

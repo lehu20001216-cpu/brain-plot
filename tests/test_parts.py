@@ -107,6 +107,7 @@ SAMPLE = {
     "label": "Amplitude",
     "cmap": "viridis",
     "y": 0.5,
+    "steps": 10,
 }
 LOC = {"waveform": "lower right", "topomap": "above"}
 

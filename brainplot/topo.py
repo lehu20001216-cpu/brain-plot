@@ -164,6 +164,9 @@ def plot(
         Lay the maps out by time or show band power; follows from ``times``, ``bands`` or a Spectrum when left out.
     components : sequence | None, optional
         ``[(name, tmin, tmax), ...]`` for one map per condition and component.
+    window : (start, end) | None, optional
+        Seconds; the mean map of an ``Evoked``, or one per condition of ``{condition: Evoked}``, on one scale.
+        ``difference=True`` adds first minus second, and ``mask`` then marks electrodes on that last map.
     uncertainty : array-like | None, optional
         Per-channel SE or SD drawn beside the mean. For subjects × channels data pass ``error='se'`` or ``'sd'``
         instead. ``method``: ``'adjacent'`` (mean beside SE; the default for papers), ``'ci'`` (lower limit, mean,

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **New:** `bp.compose([panel, panel], [panel])` puts single figures together, one list per row. Every figure has a
+  `.panel(...)` with the arguments it takes alone. Sizes, alignment, the shared scale of the scalp maps, voltage axes, keys,
+  bars, axis names and shaded windows follow from the panels. `compose_mosaic` and `bp.mosaic` work as before.
+- `bp.topo.topomap(conditions, window=(0.11, 0.15), difference=True)` draws the mean maps of a window and their difference.
+- Tick labels stand 2.5 points from the axis in every figure, so neighbours in a combined figure line up.
 - Figures are named by what they show: one word is a single figure, a combined figure joins the names of its single
   figures (`bp.erp.combo` is now `bp.erp.waveform_topomap`). Old names still work with a `FutureWarning` that gives the
   new one, except `kind="psd_topomap"`, which raises. Table in `docs/manual/migration.rst`.
@@ -9,6 +14,17 @@
 - Single figures share one set of rules: a dashed event line and thin zero line, GFP from 0, colour
   bars 2 mm wide with their real limits on the ends. Power-spectrum bands are thin named rules instead of grey blocks.
 - Rows of scalp maps on one scale cover every value on show (98 % of the scalp before, which cut the strongest patches).
+- **Changed:** `bp.erp.waveform_topomap(..., windows=[...])` draws the maps of every window: a column per window in time
+  order, a row per condition, one scale. It used to draw the first window only. `map_placement="inset"` takes one window.
+- Names of windows that lie close together (P1, N170) move apart instead of overlapping, in every waveform.
+- `image_steps=10` draws a scalp map and its colour bar in flat colours with dotted contours, the look before ADR 0002;
+  `bp.theme(parts={"image": {"steps": 10}})` does it for a whole paper.
+- **Fixed:** figures that could be drawn but not saved. `save()` refused crossed conditions (their lighter tints), five or
+  more conditions, most colour themes, `ecdf` with crossed names and `map_placement="inset"`. Pale colours now give a
+  warning; `save()` still refuses colours that vanish on the page or that colour-blind readers cannot tell apart.
+- **Fixed:** a figure called by its own name (`bp.decoding.decoding`) works as a panel of `compose_mosaic` again.
+- **Fixed:** `ecdf`, `histogram` and `qq` colour crossed conditions like every other figure, and the axis of `ecdf` ends at 1.
+  Categories with crossed names have a line per factor.
 - `bp.erp.erpimage(..., sigma=...)` no longer repeats the first and last trial into a coloured band at each edge.
 - The key of a figure with one panel sits in a free corner of that panel (upper right, upper left, lower right, lower
   left, whichever holds no curve, band, name or mark). With no corner free the vertical axis grows by up to 30 %; if that

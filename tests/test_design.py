@@ -11,6 +11,7 @@ import pytest
 from matplotlib.colors import to_hex
 
 import brainplot as bp
+from brainplot._themes import COLOR_THEMES
 from brainplot._design import design_colors, design_dashes, factors_of, key_columns, shown, without_subjects
 
 T = np.linspace(-0.2, 0.6, 41)
@@ -250,3 +251,35 @@ def test_decoding_and_psd_take_conditions():
     assert len(bp.decoding.decoding(auc, times=T).parts["line"]) == 2
     freqs = np.arange(2.0, 40.0)
     assert len(bp.tfr.psd({k: r.random((8, freqs.size)) for k in "AB"}, freqs=freqs).parts["line"]) == 2
+
+
+SIX, EIGHT = [f"{a}/{b}" for a in "AB" for b in "123"], [f"{n}/{s}" for n in FOUR for s in "LR"]
+
+
+@pytest.mark.parametrize("names", [FOUR, SIX, EIGHT], ids=len)
+def test_crossed_conditions_can_be_saved(names, tmp_path):
+    """The lighter tint of the second factor is meant to be light; the checks of ``save`` used to refuse it."""
+    data = curves(names)
+    values = {k: v.mean(1) for k, v in data.items()}
+    drawn = [bp.stats.timecourse(data, times=T), bp.erp.waveform(data, times=T, unit="uV"), bp.behavior.ecdf(values)]
+    for i, d in enumerate([*drawn, bp.behavior.points(values)]):
+        d.save(tmp_path / f"{i}.png", dpi=80)
+
+
+@pytest.mark.parametrize("theme", sorted(COLOR_THEMES))
+def test_every_theme_can_be_saved(theme, tmp_path):
+    with bp.theme(theme=theme):
+        bp.stats.timecourse(curves(list("ABCDEF")), times=T).save(tmp_path / "a.png", dpi=80)
+
+
+def test_invisible_colours_of_the_callers_own_are_still_refused(tmp_path):
+    d = bp.stats.timecourse(curves(["A", "B"]), times=T, palette=["#12A594", "#FDF6D0"])
+    with pytest.raises(ValueError, match="palette_accessibility"):
+        d.save(tmp_path / "a.png", dpi=80)
+
+
+def test_a_cumulative_curve_ends_at_one():
+    d = bp.behavior.ecdf({k: np.random.default_rng(i).normal(3 * i, 1, 30) for i, k in enumerate(FOUR)})
+    assert d.ax.get_ylim()[1] < 1.05
+    colors = [to_hex(line.get_color()) for line in d.ax.lines]
+    assert colors == design_colors(FOUR, [colors[0], colors[2]])
