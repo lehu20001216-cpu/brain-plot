@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **New:** colour theme `lagoon`: blue and green lines, blue-green-yellow scalp maps. There are eleven themes now.
 - **New:** `bp.read_evokeds(folder, groups=...)` reads everybody's averages into one table; groups are given in the code,
   in the path (`"data/{group}/{subject}-ave.fif"`) or by a file. ERP and scalp-map figures and `bp.compose` take the table
   with the names of its columns: `hue="condition"`, `split="group"`, `condition="Target"`. `bp.difference(t,

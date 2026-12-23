@@ -10,7 +10,7 @@ from __future__ import annotations
 from ._tokens import DIVERGING_CMAP, HOUSE_COLORS, MAGNITUDE_CMAP
 
 # name: (palette, diverging map, magnitude map); a map is a Matplotlib name or colour anchors from low to high.
-# Diverging maps are white at zero; magnitude maps start at white, except viridis in classic.
+# Diverging maps are white at zero, except the blue-green-yellow one of lagoon, which is teal there; magnitude maps start at white, except viridis in classic.
 COLOR_THEMES: dict[str, tuple[tuple[str, ...], str | tuple[str, ...], str | tuple[str, ...]]] = {
     "house": (HOUSE_COLORS, "RdBu_r", "Purples"),
     "ink": (
@@ -50,6 +50,11 @@ COLOR_THEMES: dict[str, tuple[tuple[str, ...], str | tuple[str, ...], str | tupl
         ("#FFFFFF", "#C6DCE6", "#88C0D0", "#5E81AC", "#3B4252"),
     ),
     "classic": (("#1F77B4", "#FF7F0E", "#2CA02C", "#D62728", "#9467BD", "#8C564B"), "RdBu_r", "viridis"),
+    "lagoon": (
+        ("#0072BD", "#00A03C", "#E8A317", "#D1495B", "#7B4EA3", "#45B5D9"),
+        ("#402BB4", "#464DEE", "#387AF8", "#21A1E5", "#14BDBA", "#5BCB77", "#BBC33B", "#F4CA2F", "#F9F419"),
+        ("#FFFFFF", "#BFE8DC", "#3DBBA8", "#1F73B8", "#2B1F7A"),
+    ),
 }
 STATE_TAIL = ("#1B1919", "#C9A227", "#7A8A8A")  # after the palette: more states than palette colours
 
