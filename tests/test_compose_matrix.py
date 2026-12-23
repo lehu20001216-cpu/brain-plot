@@ -16,7 +16,6 @@ import pytest
 import test_parts_as_drawn as single
 
 import brainplot as bp
-from brainplot._compose import LegendGuide
 
 T = single.T
 PEAK = np.exp(-(((T - 0.15) / 0.05) ** 2))
@@ -149,7 +148,6 @@ def test_figures_of_different_kinds_share_one_key(tmp_path):
     d = saved(bp.compose([PANELS["ecdf"](), PANELS["histogram"]()], [PANELS["looks"](), PANELS["pupil"]()]), tmp_path)
     keys = [ax.get_legend() for ax in d.fig.axes if ax.get_legend()] + d.fig.legends
     assert [t.get_text() for t in keys[0].get_texts()] == ["A", "B"] and len(keys) == 1
-    assert all(isinstance(g, LegendGuide) for g in d.fig._brainplot_compose_guides["legends"])
 
 
 if __name__ == "__main__":

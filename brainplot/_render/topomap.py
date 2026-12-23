@@ -658,7 +658,7 @@ def _note_range(values, vlim, unit, masks) -> None:
 
 def level_with_head(row, cax, length=None):
     """The automatic bar beside a row of maps, moved level with the head circles instead of the boxes with the nose."""
-    from .._compose import head_center_frac
+    from .._guides import head_center_frac
 
     mid = head_center_frac(row[-1]) if cax in row[-1].child_axes else None
     if mid is None:
@@ -844,7 +844,7 @@ def plot_topomap_row(
     if styled is not None:
         use_cmap = (look("image", cmap=cmap) or {"cmap": use_cmap})["cmap"]
     if vlim is None and len(values) >= 4:
-        from .._compose import shared_topo_scale
+        from .._guides import shared_topo_scale
 
         vlim, use_cmap = shared_topo_scale(values, picked, use_cmap, ch_type=kind)
     house = _house_maps(vlim, values, picked, kind, use_cmap)

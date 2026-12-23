@@ -129,7 +129,7 @@ def plot(
         ax_out = plot_behavior(data, kind={"points": "point_ci", "paired": "paired_points"}.get(kind, kind), **kwargs)
         guides = []
         if compose and ax_out.get_legend() is not None:  # the composed figure draws one shared legend
-            from ._compose import extract_legend_guide
+            from ._guides import extract_legend_guide
 
             guides = [extract_legend_guide(ax_out)]
             ax_out.get_legend().remove()

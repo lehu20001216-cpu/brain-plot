@@ -5,7 +5,7 @@ from collections import defaultdict
 import numpy as np
 from matplotlib.collections import QuadMesh
 
-from brainplot._compose import measure_head_outline_bbox_px
+from brainplot._guides import measure_head_outline_bbox_px
 
 MM = 25.4
 

@@ -240,7 +240,7 @@ def plot(
         rfig = root_figure(ax_tfr)
         if prov_steps:
             rfig._brainplot_provenance = {"steps": prov_steps}
-        from ._compose import mappable_guides
+        from ._guides import mappable_guides
 
         unit_lbl = "ITC" if kwargs.get("measure") == "itc" else str(kwargs.get("unit") or "Power")
         guides = mappable_guides(ax_tfr.collections, unit_lbl, quantity)

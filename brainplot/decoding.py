@@ -188,7 +188,7 @@ def plot(
                         }
                     )
                 root_figure(ax_out)._brainplot_provenance = {"steps": prov_steps}
-            from ._compose import mappable_guides
+            from ._guides import mappable_guides
 
             disp = Display(
                 root_figure(ax_out),

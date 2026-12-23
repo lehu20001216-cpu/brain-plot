@@ -505,7 +505,7 @@ def plot(
         nat_size = None
         guides = None
         if compose:
-            from ._compose import ColorGuide
+            from ._guides import ColorGuide
             from ._tokens import LAYOUT_TOKENS
 
             d = float(LAYOUT_TOKENS.topo_row_mm if diameter_mm is None else diameter_mm)

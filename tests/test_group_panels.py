@@ -214,7 +214,7 @@ def test_histogram_groups_share_their_bins():
 def test_shared_topo_scale_covers_everything_unless_asked_not_to():
     import mne
 
-    from brainplot._compose import shared_topo_scale
+    from brainplot._guides import shared_topo_scale
 
     info = mne.create_info(["Fz", "Cz", "Pz", "C3", "C4", "Oz", "F3", "F4"], 100.0, "eeg")
     info.set_montage("spherical_1020" if "spherical_1020" in mne.channels.get_builtin_montages() else "standard_1020")

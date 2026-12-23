@@ -417,7 +417,8 @@ def _template_rows(
     solutions: Mapping[Any, Any], info: Any, reference: Any, correlation: bool, sensitive: bool, **look: Any
 ) -> Display:
     """A row of template maps per solution, its name on the left."""
-    from ._compose import compose_mosaic, templates_panel_spec
+    from ._compose import templates_panel_spec
+    from ._page import compose_mosaic
     from ._parts import tag
     from ._render._axes import house_font
     from ._render.presets import number_states, r_text

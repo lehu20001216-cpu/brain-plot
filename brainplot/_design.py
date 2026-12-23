@@ -426,14 +426,9 @@ def _columns_and_width(n: int, natural: float) -> tuple[int, float]:
 
 def _split(plot, domain, kind, data, rest, places, table, kwargs, *, fixed):
     """One panel per level, drawn by the figure itself, on one scale, with one key and equal colour bars."""
-    from ._compose import (
-        compose_mosaic,
-        extract_legend_guide,
-        mappable_guides,
-        name_width_mm,
-        panel_spec,
-        topo_grid_panel_spec,
-    )
+    from ._compose import panel_spec, topo_grid_panel_spec
+    from ._guides import extract_legend_guide, mappable_guides, name_width_mm
+    from ._page import compose_mosaic
     from ._parts import trial
     from ._pipeline import STYLE_OVERRIDE_KEYS, apply_post_plot_options, extract_style_overrides, scoped_style
     from ._signature import entry, takes

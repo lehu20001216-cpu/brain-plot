@@ -523,7 +523,7 @@ def styled_legend(ax, active, look, **kwargs):
 
 def own_colorbar(ax, mappable, *, vlim, label=None, shrink=1.0, size=6):
     """Colour bar beside a stand-alone panel, as wide as every other colour bar in the house."""
-    from .._compose import measure_head_outline_bbox_px
+    from .._guides import measure_head_outline_bbox_px
     from .._house import MM
     from .._tokens import LAYOUT_TOKENS
 

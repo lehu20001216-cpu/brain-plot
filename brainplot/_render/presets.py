@@ -23,7 +23,7 @@ from .._design import shown
 from .._display import Display
 from .._slide_helpers import STATE_COLOURS, segment
 from .._style import resolve_style
-from .._compose import round_symmetric_limit, scale_for
+from .._guides import round_symmetric_limit, scale_for
 from .._tokens import COMPOSE_CELL_MM
 
 
@@ -182,7 +182,7 @@ def plot_erp_combo(
 
     from matplotlib.colors import Normalize
 
-    from .._compose import ColorGuide
+    from .._guides import ColorGuide
     from .._house import data_ylim
     from .._parts import part_looks
     from ..mosaic import compose_mosaic, panel_spec, place_inset_topomaps, shared_rounded_vlim

@@ -118,7 +118,7 @@ def test_psd_bands_are_rules_above_the_curves_not_grey_blocks():
 def test_topomap_bar_is_level_with_the_head_circle(kind):
     import mne
 
-    from brainplot._compose import measure_head_outline_bbox_px
+    from brainplot._guides import measure_head_outline_bbox_px
     from brainplot._render.topomap import plot_topomap_row
 
     names = ["Fz", "Cz", "Pz", "C3", "C4", "Oz", "F3", "F4"]

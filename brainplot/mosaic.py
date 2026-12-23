@@ -23,19 +23,16 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from ._compose import (
-    ColorGuide,
-    LegendGuide,
     PanelSpec,
-    compose_mosaic,
     panel_spec,
-    shared_rounded_vlim,
-    shared_topo_scale,
     stack_panel_spec,
     templates_panel_spec,
     topo_grid_panel_spec,
     topo_maps_panel_spec,
     topo_panel_spec,
 )
+from ._guides import ColorGuide, LegendGuide, shared_rounded_vlim, shared_topo_scale
+from ._page import compose_mosaic
 from ._display import Display
 from ._house import MM
 from ._style import _scoped_style_context, resolve_style

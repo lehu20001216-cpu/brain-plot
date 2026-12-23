@@ -164,7 +164,8 @@ class Maps(Panel):
         return [parts[0], *(replace(p, title=None, continues=True) for p in parts[1:])]
 
     def spec(self, found: Mapping[str, Any], *, head: float, rows: int, flush: bool, style: Any, **_: Any) -> Any:
-        from ._compose import name_width_mm, topo_maps_panel_spec
+        from ._compose import topo_maps_panel_spec
+        from ._guides import name_width_mm
 
         active = resolve_style(style)
         look: dict[str, Any] = {

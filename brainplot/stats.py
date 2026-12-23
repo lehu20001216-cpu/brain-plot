@@ -208,13 +208,13 @@ def plot(
                         }
                     ]
                 }
-            from ._compose import mappable_guides
+            from ._guides import mappable_guides
 
             disp = Display(root_figure(ax_out), ax_out, kind="cluster", guides=mappable_guides(ax_out.images, stat_lbl))
             return apply_post_plot_options(disp, post_opts, active=active)
 
         if kind in ("sweep", "heatmap"):
-            from ._compose import mappable_guides
+            from ._guides import mappable_guides
             from ._render import summary
             from ._render._axes import style_colorbar
 
@@ -237,7 +237,7 @@ def plot(
         if kind in ("connectivity", "connectogram"):
             from ._render._axes import style_colorbar
             from ._render.modalities import plot_conn
-            from ._compose import mappable_guides
+            from ._guides import mappable_guides
 
             if kwargs.pop("compute", None) is not None:
                 raise ValueError(
@@ -728,7 +728,7 @@ def _plot_cluster_topomap_impl(
 
 def _draw_network(matrix: Any, info: Any, *, quantity: str = "Connectivity", **kwargs: Any) -> Display:
     """Draw the strongest links of a channel × channel matrix on the head."""
-    from ._compose import ColorGuide
+    from ._guides import ColorGuide
     from ._house import MM
     from ._render._axes import style_colorbar
     from ._render.group_panels import plot_network

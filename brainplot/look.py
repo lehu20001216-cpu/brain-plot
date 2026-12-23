@@ -123,7 +123,8 @@ class Look:
 
     def mosaic(self, draw: Mapping[str, Callable[[Any], Any] | Any], **kwargs: Any) -> Any:
         """Fill the layout: ``draw`` maps each letter to a function of one Axes, or to a ready PanelSpec."""
-        from ._compose import PanelSpec, compose_mosaic, panel_spec
+        from ._compose import PanelSpec, panel_spec
+        from ._page import compose_mosaic
 
         rows = self.layout()
         want = {c for r in rows for c in r} - {"."}

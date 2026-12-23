@@ -209,7 +209,7 @@ def plot(
                     im = ax_out.images[0]
                     bar = root_figure(ax_out).colorbar(im, cax=external_cax)
                     style_colorbar(bar, vlim=im.get_clim(), label="µV")
-                from ._compose import mappable_guides
+                from ._guides import mappable_guides
 
                 unit_lbl = "a.u." if kwargs.get("unit") in ("a.u.", "au") else "µV"
                 disp = Display(
@@ -562,7 +562,7 @@ def plot(
         nat_size = None
         guides = None
         if compose:
-            from ._compose import extract_legend_guide
+            from ._guides import extract_legend_guide
             from ._tokens import LAYOUT_TOKENS
 
             nat_size = (LAYOUT_TOKENS.ts_panel_w_mm, LAYOUT_TOKENS.ts_panel_h_mm)

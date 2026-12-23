@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 import brainplot as bp
-from brainplot._compose import measure_head_outline_bbox_px
+from brainplot._guides import measure_head_outline_bbox_px
 from brainplot.mosaic import compose_mosaic, panel_spec, shared_rounded_vlim, topo_maps_panel_spec
 
 T = np.linspace(-0.1, 0.5, 61)

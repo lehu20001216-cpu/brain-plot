@@ -6,7 +6,7 @@ import warnings
 from matplotlib.ticker import MaxNLocator
 import numpy as np
 
-from .._compose import name_width_mm
+from .._guides import name_width_mm
 from .._design import design_dashes, shown
 from .._inputs import check_channels, require_voltage, scale_eeg, seconds
 from .._house import (

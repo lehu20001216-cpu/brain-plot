@@ -107,7 +107,7 @@ def plot(
                     fontproperties=house_font(8.5),
                     fontweight="bold",
                 )
-            from ._compose import mappable_guides
+            from ._guides import mappable_guides
 
             sm = getattr(ax_out, "_brainplot_mappable", None)
             disp = Display(
@@ -123,7 +123,7 @@ def plot(
         if kind == "slice":
             from ._render._axes import style_colorbar
             from ._render.modalities import plot_neuro_map
-            from ._compose import mappable_guides
+            from ._guides import mappable_guides
 
             external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
             ax_out = plot_neuro_map(data, **kwargs)

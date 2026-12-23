@@ -10,15 +10,9 @@ import warnings
 
 import numpy as np
 
-from ._compose import (
-    ColorGuide,
-    LegendGuide,
-    _measure_color_guide_mm,
-    _measure_spec,
-    compose_mosaic,
-    extract_legend_guide,
-    shared_rounded_vlim,
-)
+from ._compose import measure
+from ._guides import ColorGuide, LegendGuide, extract_legend_guide, measure_bar_mm, shared_rounded_vlim
+from ._page import compose_mosaic
 from ._panels import BLOCK_HEAD_MM, HEIGHT_MM, ROW_GAP_MM, TEMPLATE_BOX, Maps, Panel, Templates
 from ._parts import trial
 from ._style import resolve_style
@@ -126,14 +120,14 @@ class _Figure:
     def try_out(self) -> None:
         """Draw every panel once, to see its shape, its scales and the conditions it names."""
         with trial():
-            self.measured = {k: _measure_spec(k, self.spec(k), style=self.style) for k in self.panels}
-            self.axes = {k: m.extra["ax"] for k, m in self.measured.items() if "ax" in m.extra}
+            self.measured = {k: measure(self.spec(k), self.style) for k in self.panels}
+            self.axes = {k: m.axes[0] for k, m in self.measured.items() if m.spec.kind == "single"}
             fixed = {k for k, ax in self.axes.items() if ax.get_aspect() != "auto"}
             for k in fixed:  # the box is as large as what it shows
                 if self.panels[k].size is None:
                     box = self.axes[k].get_window_extent()
                     self.sizes[k] = tuple(25.4 * v / self.axes[k].figure.dpi for v in (box.width, box.height))
-                    self.measured[k] = _measure_spec(k, self.spec(k), style=self.style)
+                    self.measured[k] = measure(self.spec(k), self.style)
         self.flexible = {k for k in self.axes if k not in fixed and self.panels[k].size is None}
         self.colours = {k: g for k, m in self.measured.items() for g in m.guides if isinstance(g, ColorGuide)}
 
@@ -224,9 +218,7 @@ class _Figure:
             if not blocks & self.flanked:  # below the plots, heads grow with the width of these and stay close together
                 most = max(n for keys, n in zip(self.grid, heads) if self._only_maps(keys))
                 largest = min(_HEAD, max(BLOCK_HEAD_MM, plots_w / (1.3 * most - 0.3)))
-        bars = [
-            _measure_color_guide_mm(g, bar_height_mm=0.6 * largest, style=self.style) for g in self.colours.values()
-        ]
+        bars = [measure_bar_mm(g, bar_height_mm=0.6 * largest, style=self.style) for g in self.colours.values()]
         bar = max((LAYOUT_TOKENS.cbar_gap_mm + w + right for w, right, *_ in bars), default=0.0)
         left = max(self.measured[keys[0]].left_mm for keys in self.grid)
         right = max(self.measured[keys[-1]].right_mm for keys in self.grid)
@@ -292,7 +284,6 @@ class _Figure:
             max_width_mm=self.max_width_mm,
             cbar_height_by_group={f"cbar:{k}": bar_height(k) for k in self.panels if k in bars},
             justify=self.flexible,
-            legend_inside=True,
             keys=keys,
             beside_bar={k: outer for k in ends if outer and k not in bars},
         )

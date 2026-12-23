@@ -79,7 +79,7 @@ def plot(
             data, kind="interaction", **{"show_points": False, "ylabel": "Reading time (ms)", **kwargs}
         )
 
-    from ._compose import mappable_guides
+    from ._guides import mappable_guides
     from ._render import eye
     from ._render._axes import own_colorbar, style_colorbar
 

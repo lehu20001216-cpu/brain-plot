@@ -531,7 +531,7 @@ def plot_behavior(
             88.0, max(45.0, len(groups) * LAYOUT_TOKENS.behavior_cond_step_mm + LAYOUT_TOKENS.behavior_margin_mm)
         )
         if factors := factors_of(groups):
-            from .._compose import name_width_mm
+            from .._guides import name_width_mm
 
             # a line per factor under each category, so no name can wrap
             widest = name_width_mm([line for parts in factors for line in parts], 6.0) + 1.5
@@ -600,7 +600,7 @@ def plot_behavior(
             88.0, max(45.0, len(groups) * LAYOUT_TOKENS.behavior_cond_step_mm + LAYOUT_TOKENS.behavior_margin_mm)
         )
         if factors := factors_of(groups):
-            from .._compose import name_width_mm
+            from .._guides import name_width_mm
 
             # a line per factor under each category, so no name can wrap
             widest = name_width_mm([line for parts in factors for line in parts], 6.0) + 1.5
@@ -638,7 +638,7 @@ def plot_behavior(
             88.0, max(45.0, len(groups) * LAYOUT_TOKENS.behavior_cond_step_mm + LAYOUT_TOKENS.behavior_margin_mm)
         )
         if factors := factors_of(groups):
-            from .._compose import name_width_mm
+            from .._guides import name_width_mm
 
             # a line per factor under each category, so no name can wrap
             widest = name_width_mm([line for parts in factors for line in parts], 6.0) + 1.5

@@ -38,7 +38,7 @@ def animate(
     and ``windows`` go to :func:`brainplot.erp.plot`.
     Colours keep one meaning in every frame.
     """
-    from .._compose import shared_topo_scale
+    from .._guides import shared_topo_scale
     from .._style import resolve_style, theme
     from .._tokens import LAYOUT_TOKENS
     from .microstate import plot_butterfly
