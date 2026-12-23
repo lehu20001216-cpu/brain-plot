@@ -1,5 +1,12 @@
-brainplot
-=========
+.. title:: brainplot
+
+.. image:: _static/logo/brainplot.svg
+   :alt: brainplot
+   :class: only-light hero-wordmark
+
+.. image:: _static/logo/brainplot-on-dark.svg
+   :alt: brainplot
+   :class: only-dark hero-wordmark
 
 Figures of EEG for papers, from MNE objects, arrays and tables.
 

@@ -49,3 +49,21 @@ details.source pre {
   background: #fff;
 }
 .sphx-glr-thumbcontainer { overflow-wrap: anywhere; font-size: 0.85rem; text-align: center; }
+
+/* Wordmark in navbar and homepage */
+.navbar-brand {
+  flex-shrink: 0;
+}
+.navbar-brand img.logo__image {
+  width: 132px;
+  max-width: 100%;
+  height: auto;
+  max-height: 100%;
+}
+.hero-wordmark {
+  display: block;
+  width: 320px;
+  max-width: 100%;
+  height: auto;
+  margin: 0.5rem 0 1.25rem;
+}

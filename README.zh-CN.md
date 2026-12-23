@@ -1,4 +1,8 @@
-# brain-plot
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/manual/_static/logo/brainplot-on-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/manual/_static/logo/brainplot.svg">
+  <img alt="brainplot" src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/manual/_static/logo/brainplot.svg" width="320">
+</picture>
 
 > **v5.0.0 单轨极简 Python 核心：** 收敛为纯进程内 Python API（`bp.plot`、`bp.erp.butterfly_topomap`、`bp.mosaic`、`bp.load`、`bp.inspect`、`bp.theme`、`bp.ppt_context`），零导入副作用，原生支持 MNE 多格式（`.vhdr`/`.edf`/`.bdf`/`.stc`/`*-psd.h5`）与零额外依赖的 BIDS-EEG 目录读取，并提供 4 命令轻量化检查 CLI（`version`、`check-env`、`list-types`、`inspect`）。
 

@@ -34,7 +34,13 @@ html_theme_options = {
     "show_toc_level": 2,
     "navigation_with_keys": False,
     "show_nav_level": 1,
+    "logo": {
+        "image_light": "_static/logo/brainplot-small.svg",
+        "image_dark": "_static/logo/brainplot-small-on-dark.svg",
+        "alt_text": "brainplot",
+    },
 }
+html_favicon = "_static/logo/icon.svg"
 html_sidebars = {"quickstart/*": []}  # one page, nothing to list
 html_static_path = ["_static"]
 html_css_files = ["site.css"]

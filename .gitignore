@@ -16,6 +16,7 @@ __pycache__/
 !docs/house-style-v4/before_after/*.png
 !tests/baseline/figures/*.png
 !docs/atlas/pdf/*.pdf
+!docs/manual/_static/logo/*.svg
 docs/atlas/_build/
 docs/_build/
 docs/manual/auto_examples/

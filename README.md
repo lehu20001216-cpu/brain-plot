@@ -1,4 +1,8 @@
-# brain-plot
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/manual/_static/logo/brainplot-on-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/manual/_static/logo/brainplot.svg">
+  <img alt="brainplot" src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/manual/_static/logo/brainplot.svg" width="320">
+</picture>
 
 > **v5.0.0 Single-Track Python Core:** Converged onto a clean in-process Python API (`bp.plot`, `bp.erp.butterfly_topomap`, `bp.mosaic`, `bp.load`, `bp.inspect`, `bp.theme`, `bp.ppt_context`) with zero import-time side effects, native MNE formats (`.vhdr`/`.edf`/`.bdf`/`.stc`/`*-psd.h5`), zero-dependency BIDS-EEG ingestion, and a 4-command inspection CLI (`version`, `check-env`, `list-types`, `inspect`).
 
