@@ -215,7 +215,6 @@ def plot(
 
         if kind in ("sweep", "heatmap"):
             from ._compose import mappable_guides
-            from ._compose import mappable_guides
             from ._render import summary
             from ._render._axes import style_colorbar
 
@@ -238,6 +237,7 @@ def plot(
         if kind in ("connectivity", "connectogram"):
             from ._render._axes import style_colorbar
             from ._render.modalities import plot_conn
+            from ._compose import mappable_guides
 
             if kwargs.pop("compute", None) is not None:
                 raise ValueError(
@@ -262,7 +262,8 @@ def plot(
                         ax_out.figure.set_layout_engine("constrained")
                         cb = ax_out.figure.colorbar(mappable, ax=ax_out, fraction=0.046, pad=0.04)
                     style_colorbar(cb, vlim=mappable.get_clim(), label="Connectivity")
-            disp = Display(root_figure(ax_out), ax_out, kind="conn")
+            guides = mappable_guides([] if mappable is None else [mappable], "Connectivity")
+            disp = Display(root_figure(ax_out), ax_out, kind="conn", guides=guides)
             return apply_post_plot_options(disp, post_opts, active=active)
 
         if kind in ("ecdf", "histogram", "qq"):

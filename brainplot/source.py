@@ -123,6 +123,7 @@ def plot(
         if kind == "slice":
             from ._render._axes import style_colorbar
             from ._render.modalities import plot_neuro_map
+            from ._compose import mappable_guides
 
             external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
             ax_out = plot_neuro_map(data, **kwargs)
@@ -133,7 +134,8 @@ def plot(
                 elif own_fig:
                     cb = ax_out.figure.colorbar(ax_out.images[0], ax=ax_out, fraction=0.055, pad=0.04)
                     style_colorbar(cb, vlim=ax_out.images[0].get_clim(), label="Intensity")
-            disp = Display(root_figure(ax_out), ax_out, kind="neuro_map")
+            guides = mappable_guides(ax_out.images, "Intensity")
+            disp = Display(root_figure(ax_out), ax_out, kind="neuro_map", guides=guides)
             return apply_post_plot_options(disp, post_opts, active=active)
 
         from ._render.modalities import plot_source

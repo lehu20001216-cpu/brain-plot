@@ -56,3 +56,14 @@ def require_voltage(info):
     for ch in info["chs"]:
         if ch["unit"] != FIFF.FIFF_UNIT_V:
             raise ValueError(f"{ch['ch_name']}: FIFF unit {int(ch['unit'])}; expected volts (V)")
+
+
+def check_channels(values, names, what):
+    """Refuse NaN and infinite values, naming the channels that hold them; ``values`` has channels first."""
+    broken = np.flatnonzero(~np.isfinite(values).reshape(len(values), -1).all(axis=1))
+    if broken.size:
+        shown = [str(names[i]) if names is not None else f"row {i}" for i in broken]
+        more = f" and {len(shown) - 6} more" if len(shown) > 6 else ""
+        raise ValueError(
+            f"{what}: {', '.join(shown[:6])}{more} must be finite. Mark bad channels with info['bads'], or interpolate them."
+        )

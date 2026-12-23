@@ -1240,6 +1240,16 @@ def _contrast_ink(color: str) -> str:
     return "black" if lum > 0.3 else "white"
 
 
+def state_labels(states: Any) -> np.ndarray:
+    """The labels as an array of one or two dimensions, or an error that says what was given instead."""
+    labels = np.asarray(states, dtype=object)
+    if labels.ndim not in (1, 2):
+        raise TypeError(f"states must be one state label per sample; got {type(states).__name__}.")
+    if any(isinstance(v, (float, np.floating)) and not float(v).is_integer() for v in labels.flat):
+        raise ValueError("states must be labels such as 'S1' or 1, not amplitudes or NaN.")
+    return labels
+
+
 def plot_sequence(
     states: Any,
     *,
@@ -1290,7 +1300,7 @@ def plot_sequence(
 
     if kind not in ("occupancy", "transitions", "ribbon"):
         raise ValueError("kind must be 'occupancy', 'transitions', or 'ribbon'.")
-    raw_seq = np.asarray(states, dtype=object)
+    raw_seq = state_labels(states)
     is_2d_ribbon = kind == "ribbon" and raw_seq.ndim == 2
     if is_2d_ribbon:
         if raw_seq.shape[0] == 0 or raw_seq.shape[1] == 0:
@@ -1338,9 +1348,12 @@ def plot_sequence(
         idx_map = {s: i for i, s in enumerate(order)}
         k = len(order)
         mat = np.zeros((k, k), dtype=float)
-        for a, b in zip(seq[:-1], seq[1:]):
-            if a in idx_map and b in idx_map:
-                mat[idx_map[a], idx_map[b]] += 1.0
+        for row in np.atleast_2d(raw_seq):  # the end of one person is not followed by the start of the next
+            for a, b in zip(row[:-1], row[1:]):
+                if a in idx_map and b in idx_map:
+                    mat[idx_map[a], idx_map[b]] += 1.0
+        if not mat.any():
+            raise ValueError("transitions needs at least two states in a row; the labels hold none.")
         row_sums = mat.sum(axis=1, keepdims=True)
         probs = np.divide(mat, row_sums, out=np.zeros_like(mat), where=row_sums > 0)
         limits = (0.0, max(float(probs.max()), 1e-6)) if vlim is None else vlim

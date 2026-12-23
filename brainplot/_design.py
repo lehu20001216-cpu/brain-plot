@@ -155,6 +155,7 @@ def designed(plot: Callable[..., Any], domain: str, name: str | None = None) -> 
         if (domain, kind) == ("topo", "topomap") and kwargs.get("window") is not None:
             return _window_maps(draw, args, kwargs)
         data, *rest = args
+        _check_data(data, f"bp.{domain}.{kind}")
         table = hasattr(data, "columns") and hasattr(data, "groupby")
         if within is False:
             within = None
@@ -179,6 +180,19 @@ def designed(plot: Callable[..., Any], domain: str, name: str | None = None) -> 
         return _split(plot, domain, kind, data, rest, places, table, kwargs, fixed=name is not None)
 
     return draw
+
+
+def _check_data(data: Any, figure: str) -> None:
+    """Refuse what cannot be drawn, by name: a function, nothing, a single number or word, only NaN."""
+    for name, value in data.items() if isinstance(data, Mapping) else [(None, data)]:
+        where = figure if name is None else f"{figure}, {name!r}"
+        if callable(value):
+            called = getattr(value, "__name__", type(value).__name__)
+            raise TypeError(f"{where}: got the function {called!r} instead of data; pass what it returns.")
+        if value is None or (name is None and np.isscalar(value) and not isinstance(value, str)):
+            raise TypeError(f"{where}: needs data; got {value!r}.")
+        if isinstance(value, np.ndarray) and value.dtype.kind in "fc" and not np.isfinite(value).any():
+            raise ValueError(f"{where}: the data hold no finite number.")
 
 
 def _window_maps(draw: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:

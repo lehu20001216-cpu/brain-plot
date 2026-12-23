@@ -8,7 +8,7 @@ import numpy as np
 
 from .._compose import name_width_mm
 from .._design import design_dashes, shown
-from .._inputs import require_voltage, scale_eeg, seconds
+from .._inputs import check_channels, require_voltage, scale_eeg, seconds
 from .._house import (
     LEGEND_KW,
     MM,
@@ -216,6 +216,7 @@ def _evoked_trace(evoked, picks, reduce):
     if reduce not in (None, "mean"):
         raise ValueError("Evoked waveform reduce must be None or 'mean' (EEG ROI average).")
     ts = seconds(evoked.times, size=evoked.data.shape[-1])
+    check_channels(evoked.data, evoked.ch_names, "Waveform")
     curve = np.asarray(evoked.data, dtype=float).mean(axis=0) * scale_eeg("V")
     return ts, tuple(evoked.ch_names), curve
 

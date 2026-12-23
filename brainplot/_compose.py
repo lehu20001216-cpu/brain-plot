@@ -321,9 +321,22 @@ class PanelSpec:
     meta: dict[str, Any] = field(default_factory=dict)
 
 
+def wrong_arguments(draw: Callable[..., Any], args: Sequence[Any]) -> str:
+    """What is wrong with the arguments given by place, or an empty string."""
+    by_place = [p.name for p in inspect.signature(draw).parameters.values() if p.kind is p.POSITIONAL_OR_KEYWORD]
+    if len(args) <= len(by_place) or any(
+        p.kind is p.VAR_POSITIONAL for p in inspect.signature(draw).parameters.values()
+    ):
+        return ""
+    return f" takes {len(by_place)} argument(s) by place ({', '.join(by_place)}); got {len(args)}. Name the others."
+
+
 def _in_panel(draw: Callable[..., Any], target: str = "ax") -> Callable[[Any], Any]:
     """``draw(ax)`` as it is; a ``bp`` figure gets ``ax=`` and ``compose=True``, as does anything that takes ``compose``."""
-    params = inspect.signature(draw).parameters.values()
+    try:
+        params = inspect.signature(draw).parameters.values()
+    except ValueError:  # partial() with arguments the function does not take; its message prints all the data
+        raise TypeError(f"panel_spec: {draw.func.__name__}{wrong_arguments(draw.func, draw.args)}") from None
     named = (p.name == "compose" or p.kind is p.KEYWORD_ONLY and p.name == target for p in params)
     if any(named) or any(p.kind is p.VAR_KEYWORD for p in params):
         return lambda ax: draw(**{target: ax}, compose=True)

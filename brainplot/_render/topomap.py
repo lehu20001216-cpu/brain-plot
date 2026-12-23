@@ -7,7 +7,7 @@ from collections.abc import Mapping
 import numpy as np
 
 from brainplot._house import ERP_CMAP, MM, TOPO, common_sphere
-from brainplot._inputs import require_voltage, scale_eeg, seconds
+from brainplot._inputs import check_channels, require_voltage, scale_eeg, seconds
 from brainplot._parts import LOOKS, note, part_looks, size_in, tag
 from brainplot._style import resolve_active_style
 from brainplot._render._axes import apply_style, house_font, new_ax, own_colorbar, style_colorbar
@@ -268,8 +268,7 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_ch
         values = raw[:, idx]
     # MNE receives prepared values and private channel metadata only.
     values = values * scale
-    if not np.isfinite(values).all():
-        raise ValueError("Topomap data must be finite.")
+    check_channels(values.T, [info["ch_names"][i] for i in idx], "Scalp map")
     masks = [None] * len(values)
     if highlight_channels is not None:
         if isinstance(highlight_channels, str):

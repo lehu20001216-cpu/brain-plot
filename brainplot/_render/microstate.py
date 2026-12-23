@@ -4,7 +4,7 @@ import re
 
 import numpy as np
 
-from .._inputs import scale_eeg, seconds
+from .._inputs import check_channels, scale_eeg, seconds
 from .._house import (
     BUTTERFLY_GFP,
     BUTTERFLY_TRACE,
@@ -82,6 +82,7 @@ def draw_gfp(ax, x, gfp, **kwargs):
 def _amplitudes(data, times, info, picks, unit, reduce, *, allow_trace):
     from mne import BaseEpochs, Evoked
 
+    names = None
     if isinstance(data, (Evoked, BaseEpochs)):
         if times is not None or info is not None or unit is not None:
             raise ValueError(
@@ -96,7 +97,7 @@ def _amplitudes(data, times, info, picks, unit, reduce, *, allow_trace):
             if reduce is not None:
                 raise ValueError("reduce is only meaningful for Epochs")
             selected = _pick_instance(data, picks)
-        values, times, unit = selected.data, selected.times, "V"
+        values, times, unit, names = selected.data, selected.times, "V", selected.ch_names
     else:
         if reduce is not None:
             raise ValueError("reduce is only meaningful for Epochs")
@@ -112,8 +113,7 @@ def _amplitudes(data, times, info, picks, unit, reduce, *, allow_trace):
         else:
             dimensionality = "one-dimensional GFP or channel × time" if allow_trace else "channel × time"
             raise ValueError(f"data must be {dimensionality}")
-    if not np.isfinite(values).all():
-        raise ValueError("EEG amplitudes must be finite")
+    check_channels(np.atleast_2d(values), names, "EEG amplitudes")
     return seconds(times, size=values.shape[-1]), np.asarray(values, dtype=float) * scale_eeg(unit)
 
 

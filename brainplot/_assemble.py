@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 
 from ._design import factors_of, shown
+from ._inputs import check_channels
 from ._tokens import LAYOUT_TOKENS
 
 # mm; data boxes have one height, and "square" figures are as wide as high
@@ -39,8 +40,19 @@ class Panel:
 
 def panel_maker(figure: str, draw: Any):
     """What ``bp.<domain>.<figure>.panel`` is."""
+    from ._compose import wrong_arguments
+
+    if "_" in figure:
+
+        def refuse(*args: Any, **options: Any) -> Panel:
+            singles = ", ".join(f"{name}.panel(...)" for name in figure.split("_"))
+            raise TypeError(f"{figure} is already a combined figure; give bp.compose its single figures: {singles}.")
+
+        return refuse
 
     def panel(*args: Any, title: str | None = None, size: tuple[float, float] | None = None, **options: Any) -> Panel:
+        if wrong := wrong_arguments(draw, args):
+            raise TypeError(f"{figure}.panel{wrong}")
         extra = {k: options.pop(k) for k in ("window", "difference") if figure == "topomap" and k in options}
         return Panel(figure, draw, args, options, title, size, extra)
 
@@ -81,6 +93,9 @@ def _maps(p: Panel) -> tuple[list[np.ndarray], Any, list[str]]:
         raise ValueError("arrays hold one map per condition; several windows need Evoked data.")
     else:
         data = {name: [np.asarray(v, dtype=float)] for name, v in data.items()}
+    good = [i for i, ch in enumerate(info["ch_names"]) if ch not in info["bads"]]
+    for name, row in data.items():
+        check_channels(np.stack(row, axis=1)[good], [info["ch_names"][i] for i in good], f"Scalp map {name!r}")
     rows, names = list(data.values()), list(data)
     if p.extra.get("difference"):
         if len(rows) != 2:
