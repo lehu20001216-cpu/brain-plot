@@ -20,9 +20,8 @@ def main() -> Path:
         picks=0,
         psd_fmin=1.0,
         psd_fmax=40.0,
-        title="EEGBCI FastICA IC000 Diagnostic Property Sheet",
-        figsize=cd.double_col_figsize(106.0),
     )
+    disp.fig.set_size_inches(*cd.double_col_figsize(106.0))
     try:
         disp.save(out, dpi=cd.DPI_PUB, validate_qa=True)
     finally:

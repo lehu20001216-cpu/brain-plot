@@ -272,6 +272,24 @@ def test_mosaic_ascii_and_subfig_grid_and_validation() -> None:
         mosaic("AB", subfigure_keys={"Z"})
 
 
+def test_subfig_grid_settle_keys_with_decoding_plot() -> None:
+    times = np.linspace(-0.2, 0.8, 51)
+    scores = 0.5 + 0.15 * np.exp(-((times - 0.3) ** 2) / 0.04)
+
+    fig, sfs = subfig_grid(1, 2, figsize=(7.2, 3.0))
+    bp.decoding.plot(times, scores, kind="timecourse", chance=0.5, metric="ROC-AUC", subfig=sfs[0, 0], title="A")
+    bp.decoding.plot(times, scores, kind="timecourse", chance=0.5, metric="ROC-AUC", subfig=sfs[0, 1], title="B")
+    assert len(fig.axes) == 2
+    plt.close(fig)
+
+    fig_single, sfs_single = subfig_grid(1, 1, figsize=(3.6, 3.0))
+    bp.decoding.plot(
+        times, scores, kind="timecourse", chance=0.5, metric="ROC-AUC", subfig=sfs_single[0, 0], title="Single"
+    )
+    assert len(fig_single.axes) == 1
+    plt.close(fig_single)
+
+
 # ===========================================================================
 # 3. Lightweight significance_mask bars on ERP & TFR panels
 # ===========================================================================

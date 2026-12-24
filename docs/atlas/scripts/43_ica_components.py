@@ -19,8 +19,8 @@ def main() -> Path:
         picks=list(range(8)),
         ncols=4,
         title="EEGBCI 64-Ch FastICA Spatial Components (IC000–IC007)",
-        figsize=cd.double_col_figsize(84.0),
     )
+    disp.fig.set_size_inches(*cd.double_col_figsize(84.0))
     try:
         disp.save(out, dpi=cd.DPI_PUB, validate_qa=True)
     finally:

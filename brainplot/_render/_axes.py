@@ -459,15 +459,24 @@ def key_inside(ax, handles, labels, *, ncol=None, grow=0.3, corners=KEY_CORNERS,
 
 def settle_keys(*, grow=0.3):
     """Move the key of a one-panel figure inside it, now that everything is drawn; it stays above if nothing fits."""
+    from .._pipeline import root_figure
+
     for _, key in drawn_parts().get("legend", ()):
         ax, own = key.axes, getattr(key, "_brainplot_movable", None)
-        if None in (own, ax) or ax.get_legend() is not key or ax.figure.axes != [ax] or composing(ax.figure):
+        root = None if ax is None else root_figure(ax)
+        if (
+            None in (own, ax, root)
+            or ax.get_legend() is not key
+            or root.axes != [ax]
+            or len(getattr(root, "subfigs", ())) > 1
+            or composing(root)
+        ):
             continue
         marks = {t.get_text(): h for t, h in zip(key.get_texts(), key.legend_handles)}  # as restyled since
         own |= {"handles": [marks[n] for n in shown(own["labels"])], "prop": key.get_texts()[0].get_fontproperties()}
         ax.legend_ = None
-        if ax.figure.get_layout_engine() is not None:
-            ax.figure.draw_without_rendering()  # the panel takes the room the key had
+        if root.get_layout_engine() is not None:
+            root.draw_without_rendering()  # the panel takes the room the key had
         inside = key_inside(ax, grow=grow, **own)
         if inside is None:
             ax.legend_ = key
