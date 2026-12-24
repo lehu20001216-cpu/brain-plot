@@ -152,6 +152,106 @@ def _validate_paired_evokeds(
             )
 
 
+def _resolve_cluster_input(
+    data: Any, kind: str, kwargs: dict[str, Any], stat_method: str, alpha: float
+) -> tuple[Any, Any, Any, Any]:
+    """Unpack paired Evoked lists, MNE cluster 4-tuples, or 3-D subject tensors for ``stats.raster/topomap``."""
+    import numpy as np
+
+    from ._masks import _detect_mne_cluster_tuple
+    from .compute import compute_paired_or_onesample_stats
+
+    paired = _unpack_paired_input(data)
+    if paired is not None:
+        name_a, raw_a, name_b, raw_b = paired
+        a_arr, t_a, ch_a, info_a = _as_3d_subject_tensor(raw_a, kind, name_a)
+        b_arr, t_b, ch_b, info_b = _as_3d_subject_tensor(raw_b, kind, name_b)
+        _validate_paired_evokeds(kind, name_a, ch_a, t_a, info_a, name_b, ch_b, t_b, info_b)
+        extracted_info = info_a if info_a is not None else info_b
+        if a_arr.ndim == 3 and b_arr.ndim == 3:
+            stat_res = compute_paired_or_onesample_stats(a_arr, b_arr, method=stat_method, alpha=alpha)
+            kwargs.setdefault("mask", stat_res["sig_mask"])
+            if t_a is not None and "times" not in kwargs:
+                kwargs["times"] = t_a
+            if ch_a is not None and "ch_names" not in kwargs:
+                kwargs["ch_names"] = ch_a
+            return (
+                stat_res["tvals"],
+                stat_res,
+                {name_a: np.mean(a_arr, axis=0), name_b: np.mean(b_arr, axis=0)},
+                extracted_info,
+            )
+        return data, None, None, extracted_info
+
+    detected = _detect_mne_cluster_tuple(data)
+    if detected is not None:
+        t_obs, _clusters, _pvals = detected
+        if t_obs is not None:
+            kwargs.setdefault("mask", data)
+            return t_obs, None, None, None
+
+    arr_3d, t_a, ch_a, info_a = _as_3d_subject_tensor(data, kind)
+    if arr_3d.ndim == 3:
+        stat_res = compute_paired_or_onesample_stats(arr_3d, method=stat_method, alpha=alpha)
+        kwargs.setdefault("mask", stat_res["sig_mask"])
+        if t_a is not None and "times" not in kwargs:
+            kwargs["times"] = t_a
+        if ch_a is not None and "ch_names" not in kwargs:
+            kwargs["ch_names"] = ch_a
+        return stat_res["tvals"], stat_res, {"Grand mean": np.mean(arr_3d, axis=0)}, info_a
+    return data, None, None, info_a
+
+
+def _draw_cluster_maps_on_ax(
+    host_ax: Any,
+    win_maps: Any,
+    *,
+    info: Any,
+    stat_unit: str,
+    use_vlim: tuple[float, float],
+    win_labels: list[str],
+    win_masks: Any,
+    has_sig: bool,
+    use_mask_params: dict[str, Any],
+    use_cmap: Any,
+    sensors: Any,
+    style: Any,
+    cax: Any,
+    plot_topomap_row: Any,
+) -> tuple[Any, Any]:
+    """Draw one or more cluster topomaps directly inside a caller-supplied host ``Axes``."""
+    import math
+
+    n_win = len(win_maps)
+    common = dict(
+        info=info,
+        unit=stat_unit,
+        vlim=use_vlim,
+        labels=win_labels,
+        mask=win_masks if has_sig else None,
+        mask_params=use_mask_params,
+        cmap=use_cmap,
+        sensors=sensors,
+        style=style,
+    )
+    if n_win == 1:
+        fig = plot_topomap_row(win_maps, ax=host_ax, cax=cax, **common)
+        return fig, host_ax
+    ncols = min(n_win, 4)
+    nrows = int(math.ceil(n_win / ncols))
+    w_slot = 0.94 / ncols
+    h_slot = 0.88 / nrows
+    sub_axes = []
+    for i in range(n_win):
+        r, c = divmod(i, ncols)
+        x0 = 0.03 + c * w_slot
+        y0 = 0.06 + (nrows - 1 - r) * h_slot
+        sub_axes.append(host_ax.inset_axes([x0, y0, w_slot * 0.94, h_slot * 0.88]))
+    host_ax.set_axis_off()
+    fig = plot_topomap_row(win_maps, ax=sub_axes, cax=cax, **common)
+    return fig, sub_axes[0]
+
+
 def plot(
     data: Any,
     *,
@@ -206,45 +306,11 @@ def plot(
 
     with scoped_style(style_ov) as active:
         if kind in ("raster", "topomap"):
-            import numpy as np
-
-            from .compute import compute_paired_or_onesample_stats
-
             stat_method = kwargs.pop("stat_method", "fdr")
             alpha = float(kwargs.pop("alpha", 0.05))
-
-            plot_vals = data
-            stat_res = None
-            cond_traces: dict[str, np.ndarray] | None = None
-            extracted_info: Any = None
-            paired = _unpack_paired_input(data)
-            if paired is not None:
-                name_a, raw_a, name_b, raw_b = paired
-                a_arr, t_a, ch_a, info_a = _as_3d_subject_tensor(raw_a, kind, name_a)
-                b_arr, t_b, ch_b, info_b = _as_3d_subject_tensor(raw_b, kind, name_b)
-                _validate_paired_evokeds(kind, name_a, ch_a, t_a, info_a, name_b, ch_b, t_b, info_b)
-                extracted_info = info_a if info_a is not None else info_b
-                if a_arr.ndim == 3 and b_arr.ndim == 3:
-                    stat_res = compute_paired_or_onesample_stats(a_arr, b_arr, method=stat_method, alpha=alpha)
-                    plot_vals = stat_res["tvals"]
-                    kwargs.setdefault("mask", stat_res["sig_mask"])
-                    if t_a is not None and "times" not in kwargs:
-                        kwargs["times"] = t_a
-                    if ch_a is not None and "ch_names" not in kwargs:
-                        kwargs["ch_names"] = ch_a
-                    cond_traces = {name_a: np.mean(a_arr, axis=0), name_b: np.mean(b_arr, axis=0)}
-            else:
-                arr_3d, t_a, ch_a, info_a = _as_3d_subject_tensor(data, kind)
-                extracted_info = info_a
-                if arr_3d.ndim == 3:
-                    stat_res = compute_paired_or_onesample_stats(arr_3d, method=stat_method, alpha=alpha)
-                    plot_vals = stat_res["tvals"]
-                    kwargs.setdefault("mask", stat_res["sig_mask"])
-                    if t_a is not None and "times" not in kwargs:
-                        kwargs["times"] = t_a
-                    if ch_a is not None and "ch_names" not in kwargs:
-                        kwargs["ch_names"] = ch_a
-                    cond_traces = {"Grand mean": np.mean(arr_3d, axis=0)}
+            plot_vals, stat_res, cond_traces, extracted_info = _resolve_cluster_input(
+                data, kind, kwargs, stat_method, alpha
+            )
 
             if kind == "topomap":
                 if extracted_info is not None and "info" not in kwargs:
@@ -586,6 +652,27 @@ def _drop_bad_cluster_channels(mat: Any, mask_arr: Any, conditions: Any, info: A
     return mat, mask_arr, conditions, clean_info
 
 
+def _cluster_topomap_vlim(win_maps: Any, vlim: Any, stat_unit: str) -> tuple[float, float]:
+    import numpy as np
+
+    if vlim is not None:
+        return (float(vlim[0]), float(vlim[1]))
+    finite = win_maps[np.isfinite(win_maps)]
+    if stat_unit == "F":
+        return (0.0, max(float(np.max(finite)) if finite.size else 1.0, 1e-6))
+    peak = max(float(np.max(np.abs(finite))) if finite.size else 1.0, 1e-6)
+    return (-peak, peak)
+
+
+def _cluster_topomap_guides(ax: Any, primary_ax: Any, stat_unit: str) -> list[Any] | None:
+    if ax is None or not getattr(primary_ax, "images", None):
+        return None
+    from ._guides import ColorGuide
+
+    im = primary_ax.images[0]
+    return [ColorGuide(cmap=im.get_cmap(), norm=im.norm, unit=stat_unit, quantity=stat_unit)]
+
+
 def _plot_cluster_topomap_impl(
     values: Any,
     *,
@@ -613,6 +700,8 @@ def _plot_cluster_topomap_impl(
     negclusters: Any = None,
     clusters: Any = None,
     subfig: Any = None,
+    ax: Any = None,
+    cax: Any = None,
     style: Any = None,
     **kwargs: Any,
 ) -> Display:
@@ -681,16 +770,7 @@ def _plot_cluster_topomap_impl(
             lbl = f"{lbl}\n{p_text(pval)}"
         win_labels.append(lbl)
 
-    if vlim is None:
-        finite = win_maps[np.isfinite(win_maps)]
-        if stat_unit == "F":
-            hi = max(float(np.max(finite)) if finite.size else 1.0, 1e-6)
-            use_vlim = (0.0, hi)
-        else:
-            peak = max(float(np.max(np.abs(finite))) if finite.size else 1.0, 1e-6)
-            use_vlim = (-peak, peak)
-    else:
-        use_vlim = (float(vlim[0]), float(vlim[1]))
+    use_vlim = _cluster_topomap_vlim(win_maps, vlim, stat_unit)
 
     use_cmap = ("magma" if stat_unit == "F" else active.cmap) if cmap is None else cmap
     from ._render.topomap import _MASK_MARK
@@ -703,6 +783,8 @@ def _plot_cluster_topomap_impl(
     title_opt = post.pop("title", None)
 
     if show_waveform:
+        if ax is not None:
+            raise ValueError("show_waveform=True requires a full Figure or subfig=, not a single ax=.")
         from matplotlib.backends.backend_agg import FigureCanvasAgg
         from matplotlib.figure import Figure, SubFigure
 
@@ -788,6 +870,23 @@ def _plot_cluster_topomap_impl(
         wf_ax.set_ylabel(wf_ylabel, fontproperties=house_font())
         set_tick_fonts(wf_ax)
         primary_ax = wf_ax
+    elif ax is not None:
+        fig, primary_ax = _draw_cluster_maps_on_ax(
+            ax,
+            win_maps,
+            info=info,
+            stat_unit=stat_unit,
+            use_vlim=use_vlim,
+            win_labels=win_labels,
+            win_masks=win_masks,
+            has_sig=has_sig,
+            use_mask_params=use_mask_params,
+            use_cmap=use_cmap,
+            sensors=sensors,
+            style=style,
+            cax=cax,
+            plot_topomap_row=plot_topomap_row,
+        )
     else:
         fig = plot_topomap_row(
             win_maps,
@@ -842,7 +941,8 @@ def _plot_cluster_topomap_impl(
             }
         ]
     }
-    disp = Display(fig, primary_ax, kind="cluster_topomap")
+    guides = _cluster_topomap_guides(ax, primary_ax, stat_unit)
+    disp = Display(fig, primary_ax, kind="cluster_topomap", guides=guides)
     return apply_post_plot_options(disp, post, active=active)
 
 

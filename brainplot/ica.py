@@ -126,6 +126,35 @@ def plot(
     return topomap(ica, picks=picks, ax=ax, subfig=subfig, cax=cax, style=style, **kwargs)
 
 
+def _draw_ica_grid_on_ax(
+    host_ax: Any,
+    values: np.ndarray,
+    pick_indices: list[int],
+    draw_one: Any,
+    *,
+    ncols: int,
+    nrows: int | None,
+) -> Any:
+    """Draw a small grid of ICA component topomaps inside a caller-supplied host ``Axes``."""
+    n_sel = len(pick_indices)
+    use_ncols = max(1, min(int(ncols), n_sel))
+    use_nrows = int(nrows) if nrows is not None else int(math.ceil(n_sel / use_ncols))
+    if use_nrows * use_ncols < n_sel:
+        raise ValueError(f"Grid {use_nrows}x{use_ncols} cannot fit {n_sel} ICA components.")
+    w_slot = 0.94 / use_ncols
+    h_slot = 0.88 / use_nrows
+    grid_axes = []
+    for i in range(n_sel):
+        r, c = divmod(i, use_ncols)
+        x0 = 0.03 + c * w_slot
+        y0 = 0.06 + (use_nrows - 1 - r) * h_slot
+        sub_ax = host_ax.inset_axes([x0, y0, w_slot * 0.92, h_slot * 0.86])
+        draw_one(sub_ax, values[i], pick_indices[i])
+        grid_axes.append(sub_ax)
+    host_ax.set_axis_off()
+    return grid_axes[0]
+
+
 def topomap(
     ica: Any,
     *,
@@ -155,6 +184,7 @@ def topomap(
     from ._aliases import mne_hint, resolve_aliases
 
     resolve_aliases("ica.topomap", kwargs, caller="topomap")
+    kwargs.pop("compose", None)  # accepted so bp.compose can call topomap.panel uniformly
     if style is not None:
         kwargs["style"] = style
     post_opts = collect_post_plot_options(kwargs)
@@ -231,17 +261,15 @@ def topomap(
 
         n_sel = len(pick_indices)
         if ax is not None:
-            if n_sel != 1:
-                raise ValueError(
-                    f"Passing ax= to bp.ica.topomap() requires exactly 1 component pick; got {n_sel}. "
-                    "Use subfig= for multi-component grids."
-                )
-            im = _draw_one(ax, values[0], pick_indices[0])
             fig = root_figure(ax)
-            if cax is not None:
-                cb = fig.colorbar(im, cax=cax)
-                style_colorbar(cb, vlim=house["vlim"], label="a.u.")
-            primary_ax = ax
+            if n_sel == 1:
+                im = _draw_one(ax, values[0], pick_indices[0])
+                if cax is not None:
+                    cb = fig.colorbar(im, cax=cax)
+                    style_colorbar(cb, vlim=house["vlim"], label="a.u.")
+                primary_ax = ax
+            else:
+                primary_ax = _draw_ica_grid_on_ax(ax, values, pick_indices, _draw_one, ncols=ncols, nrows=nrows)
         else:
             use_ncols = max(1, min(int(ncols), n_sel))
             use_nrows = int(nrows) if nrows is not None else int(math.ceil(n_sel / use_ncols))
@@ -307,7 +335,13 @@ def topomap(
                 }
             ]
         }
-        disp = Display(fig, primary_ax, kind="ica_components")
+        guides = None
+        if ax is not None and getattr(primary_ax, "images", None):
+            from ._guides import ColorGuide
+
+            im_g = primary_ax.images[0]
+            guides = [ColorGuide(cmap=im_g.get_cmap(), norm=im_g.norm, unit="a.u.", quantity="a.u.")]
+        disp = Display(fig, primary_ax, kind="ica_components", guides=guides)
         if "title" in post_opts and n_sel > 1:
             fig.suptitle(
                 str(post_opts.pop("title")),
@@ -316,6 +350,11 @@ def topomap(
                 fontweight="bold",
             )
         return apply_post_plot_options(disp, post_opts, active=active)
+
+
+from ._panels import panel_maker as _panel_maker
+
+topomap.panel = _panel_maker("ica.topomap", topomap)
 
 
 def _extract_component_epochs(ica: Any, inst: Any, comp_idx: int) -> tuple[np.ndarray, np.ndarray, float]:

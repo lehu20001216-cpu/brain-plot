@@ -131,7 +131,9 @@ class _Figure:
                 self.insets[inside[-1]]["bar"] = True
         for r, keys in enumerate(self.grid):
             near = [*keys, *(k for row in takewhile(self._only_maps, self.grid[r + 1 :]) for k in row)]
-            if windows := list(dict.fromkeys(w for k in near for w in self.panels[k].spans)):
+            if windows := list(
+                dict.fromkeys(w for k in near for w in self.panels[k].spans if len(w) >= 2 and w[0] < w[1])
+            ):
                 for k in keys:
                     if self.panels[k].shades_windows:
                         self.found[k]["windows"] = windows
@@ -278,7 +280,7 @@ class _Figure:
         if k not in self.colours:
             return None
         norm, mine = self.colours[k].norm, {**self.found[k], **self.panels[k].options}
-        return self.colours[k].unit, tuple(mine.get("vlim") or (norm.vmin, norm.vmax))
+        return self.colours[k].unit, self.colours[k].label, tuple(mine.get("vlim") or (norm.vmin, norm.vmax))
 
     def draw(self) -> Any:
         head = self._head()

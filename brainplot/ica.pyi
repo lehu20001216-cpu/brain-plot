@@ -9,7 +9,6 @@ from ._display import Display
 if TYPE_CHECKING:
     import builtins
     import numpy as np
-    from matplotlib.axes import Axes
     from matplotlib.colors import Colormap
 
 def plot(
@@ -92,7 +91,6 @@ class _topomap_erpimage_psd_variance_fn(Protocol):
         ylim: Sequence[float] | None = ...,
         caption: str | None = ...,
         save: str | Path | dict[str, Any] | None = ...,
-        ax: Axes | None = ...,
         parts: Mapping[str, Any] | None = ...,
         **style_kwargs: Any,
     ) -> Display:

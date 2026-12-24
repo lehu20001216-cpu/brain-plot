@@ -623,7 +623,6 @@ class _templates_butterfly_ribbon_fn(Protocol):
         ylim: Sequence[float] | None = ...,
         caption: str | None = ...,
         save: str | Path | dict[str, Any] | None = ...,
-        ax: Axes | None = ...,
         parts: Mapping[str, Any] | None = ...,
         **style_kwargs: Any,
     ) -> Display:
@@ -679,7 +678,6 @@ class _templates_gfp_fn(Protocol):
         ylim: Sequence[float] | None = ...,
         caption: str | None = ...,
         save: str | Path | dict[str, Any] | None = ...,
-        ax: Axes | None = ...,
         parts: Mapping[str, Any] | None = ...,
         **style_kwargs: Any,
     ) -> Display:
@@ -735,7 +733,6 @@ class _tanova_gfp_topomap_fn(Protocol):
         ylim: Sequence[float] | None = ...,
         caption: str | None = ...,
         save: str | Path | dict[str, Any] | None = ...,
-        ax: Axes | None = ...,
         parts: Mapping[str, Any] | None = ...,
         **style_kwargs: Any,
     ) -> Display:

@@ -715,6 +715,18 @@ def shared_colorbar() -> dict[str, Any] | None:
     return None if value is False else {} if value is True else dict(value)
 
 
+def colorbar_label_override() -> str | None:
+    """Read and consume ``parts={'colorbar': {'label': ...}}`` when a panel emits a ColorGuide."""
+    call = _call.get()
+    if call is None or "colorbar" not in call.parts:
+        return None
+    value = call.parts["colorbar"]
+    if isinstance(value, Mapping) and value.get("label") is not None:
+        call.asked.add("colorbar")
+        return str(value["label"])
+    return None
+
+
 def picked(look: Mapping[str, Any], i: int, n: int, part: str) -> dict[str, Any]:
     """The look of item ``i`` of ``n``; a list holds one value per item."""
     out = {}

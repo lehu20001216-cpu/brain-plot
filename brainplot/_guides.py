@@ -44,13 +44,14 @@ class ColorGuide:
     unit: str
     quantity: str = ""
     scope: str | None = None
+    label: str | None = None
 
     @property
-    def dedup_key(self) -> tuple[str, str, float, float]:
+    def dedup_key(self) -> tuple[str, str, float, float, str | None]:
         cmap_name = self.cmap if isinstance(self.cmap, str) else getattr(self.cmap, "name", str(self.cmap))
         vmin = float(self.norm.vmin) if self.norm is not None else 0.0
         vmax = float(self.norm.vmax) if self.norm is not None else 1.0
-        return (self.quantity or self.unit, cmap_name, round(vmin, 6), round(vmax, 6))
+        return (self.quantity or self.unit, cmap_name, round(vmin, 6), round(vmax, 6), self.label)
 
 
 Guide = LegendGuide | ColorGuide
@@ -173,10 +174,17 @@ def extract_legend_guide(ax: Any, *, scope: str | None = None) -> LegendGuide | 
     return LegendGuide(entries=tuple(entries), scope=scope)
 
 
-def mappable_guides(mappables: Sequence[Any], unit: str, quantity: str | None = None) -> list[ColorGuide]:
+def mappable_guides(
+    mappables: Sequence[Any], unit: str, quantity: str | None = None, *, label: str | None = None
+) -> list[ColorGuide]:
     """ColorGuide for the first image/mesh on a panel, so any heat map can share the figure's colorbar logic."""
+    from ._parts import colorbar_label_override
+
+    if label is None:
+        label = colorbar_label_override()
     return [
-        ColorGuide(cmap=m.get_cmap(), norm=m.norm, unit=unit, quantity=quantity or unit) for m in list(mappables)[:1]
+        ColorGuide(cmap=m.get_cmap(), norm=m.norm, unit=unit, quantity=quantity or unit, label=label)
+        for m in list(mappables)[:1]
     ]
 
 
@@ -293,7 +301,8 @@ def draw_bar(fig: Any, cax: Any, guide: ColorGuide, title: str | None, active: A
     shown.set_array([])
     bar = fig.colorbar(shown, cax=cax)
     limits = (float(guide.norm.vmin), float(guide.norm.vmax))
-    style_colorbar(bar, size=active.tick_size, vlim=limits, label=(guide.unit if title is None else title) or None)
+    shown_label = (guide.label if guide.label is not None else guide.unit) if title is None else title
+    style_colorbar(bar, size=active.tick_size, vlim=limits, label=shown_label or None)
     bar.ax.yaxis.label.set_color(active.ink)
     bar.ax.tick_params(labelsize=active.tick_size, width=0.4, length=2.0, colors=active.ink)
     bar.ax._brainplot_cbar_quantity = guide.quantity or guide.unit

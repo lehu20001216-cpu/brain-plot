@@ -1988,7 +1988,7 @@ def _pick_nilearn_primary_ax(slicer: Any, fig: Any) -> Any:
     raise RuntimeError("Nilearn renderer did not produce any Matplotlib Axes.")
 
 
-def _house_look(slicer: Any, fig: Any, active: Any, label: str | None) -> None:
+def _house_look(slicer: Any, fig: Any, active: Any, label: str | None, *, embedded: bool = False) -> None:
     """House fonts, thin outlines and the house colour bar on a figure Nilearn has drawn."""
     from matplotlib.text import Text
 
@@ -2011,7 +2011,23 @@ def _house_look(slicer: Any, fig: Any, active: Any, label: str | None) -> None:
     bar.ax.yaxis.set_label_position("right")
     box, width = bar.ax.get_position(), LAYOUT_TOKENS.cbar_width_mm * MM / fig.get_size_inches()[0]
     height = 0.6 * box.height
-    left = box.x1 - 4.5 * width  # Nilearn left this room for ticks on the left side
+    if embedded:
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        inv = fig.transFigure.inverted()
+        right_edge = max(
+            (
+                inv.transform(t.get_window_extent(renderer))[1, 0]
+                for ax in views
+                for t in ax.findobj(Text)
+                if t.get_visible() and t.get_text().strip()
+            ),
+            default=box.x0,
+        )
+        pad = 2.0 * MM / fig.get_size_inches()[0]
+        left = max(box.x0 + 0.5 * width, right_edge + pad)
+    else:
+        left = box.x1 - 4.5 * width  # Nilearn left this room for ticks on the left side
     bar.ax.set_position([left, box.y0 + 0.5 * (box.height - height), width, height])
     style_colorbar(bar, vlim=(low, high), label=label)
 
@@ -2074,7 +2090,7 @@ def plot_ortho_map(
     if draw_cross and hasattr(slicer, "draw_cross"):
         slicer.draw_cross(linewidth=0.6, color="0.35")
     slicer._brainplot_threshold = None
-    _house_look(slicer, fig, resolve_active_style(style), colorbar_label)
+    _house_look(slicer, fig, resolve_active_style(style), colorbar_label, embedded=target_ax is not None)
     primary_ax = _pick_nilearn_primary_ax(slicer, fig)
     fig._brainplot_nilearn_slicer = slicer
     return primary_ax
@@ -2134,7 +2150,7 @@ def plot_glass_brain_map(
 
     slicer = nl_plotting.plot_glass_brain(img, **nl_kwargs)
     slicer._brainplot_threshold = threshold if plot_abs else None
-    _house_look(slicer, fig, resolve_active_style(style), colorbar_label)
+    _house_look(slicer, fig, resolve_active_style(style), colorbar_label, embedded=target_ax is not None)
     primary_ax = _pick_nilearn_primary_ax(slicer, fig)
     fig._brainplot_nilearn_slicer = slicer
     return primary_ax

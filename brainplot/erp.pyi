@@ -576,7 +576,6 @@ class _waveform_topomap_fn(Protocol):
         ylim: Sequence[float] | None = ...,
         caption: str | None = ...,
         save: str | Path | dict[str, Any] | None = ...,
-        ax: Axes | None = ...,
         parts: Mapping[str, Any] | None = ...,
         **style_kwargs: Any,
     ) -> Display:
@@ -679,7 +678,6 @@ class _butterfly_topomap_fn(Protocol):
         ylim: Sequence[float] | None = ...,
         caption: str | None = ...,
         save: str | Path | dict[str, Any] | None = ...,
-        ax: Axes | None = ...,
         parts: Mapping[str, Any] | None = ...,
         **style_kwargs: Any,
     ) -> Display:
@@ -763,7 +761,6 @@ class _erpimage_waveform_fn(Protocol):
         overlay_times: Any = ...,
         show_sort_curve: Any = ...,
         sigma: float | None = ...,
-        ax: Axes | None = ...,
         cax: Axes | None = ...,
         erp_split: Any = ...,
         invert_y: bool | None = ...,

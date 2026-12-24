@@ -818,7 +818,6 @@ class _raster_topomap_fn(Protocol):
         ylim: Sequence[float] | None = ...,
         caption: str | None = ...,
         save: str | Path | dict[str, Any] | None = ...,
-        ax: Axes | None = ...,
         parts: Mapping[str, Any] | None = ...,
         **style_kwargs: Any,
     ) -> Display:

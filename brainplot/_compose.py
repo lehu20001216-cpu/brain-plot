@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 import inspect
@@ -38,6 +38,33 @@ def wrong_arguments(draw: Callable[..., Any], args: Sequence[Any]) -> str:
     return f" takes {len(by_place)} argument(s) by place ({', '.join(by_place)}); got {len(args)}. Name the others."
 
 
+def _host_is_empty(host: Any) -> bool:
+    """Return True when the supplied host Axes (or sequence of Axes) received no artists."""
+    axes = [host] if hasattr(host, "lines") else list(host) if isinstance(host, Sequence) else []
+    return bool(axes) and all(
+        not (
+            a.lines
+            or a.collections
+            or a.images
+            or a.patches
+            or a.texts
+            or getattr(a, "child_axes", None)
+            or getattr(a, "containers", None)
+        )
+        for a in axes
+    )
+
+
+def _checked_draw(fn: Callable[[Any], Any], ax: Any, label: str) -> Any:
+    out = fn(ax)
+    if out is not None and hasattr(out, "fig"):
+        host = ax[0] if isinstance(ax, Sequence) and not hasattr(ax, "figure") and ax else ax
+        host_fig = getattr(host, "figure", None)
+        if host_fig is not None and out.fig is not host_fig and _host_is_empty(ax):
+            raise RuntimeError(f"{label} drew into a different Figure instead of the supplied panel Axes.")
+    return out
+
+
 def _in_panel(draw: Callable[..., Any], target: str = "ax") -> Callable[[Any], Any]:
     """``draw(ax)`` as it is; a ``bp`` figure gets ``ax=`` and ``compose=True``, as does anything that takes ``compose``."""
     try:
@@ -49,10 +76,11 @@ def _in_panel(draw: Callable[..., Any], target: str = "ax") -> Callable[[Any], A
         except TypeError as exc:
             wrong = wrong or f": {exc}"
         raise TypeError(f"{draw.func.__name__}{wrong}") from None
+    label = getattr(getattr(draw, "func", draw), "__name__", repr(draw))
     named = (p.name == "compose" or p.kind is p.KEYWORD_ONLY and p.name == target for p in params)
     if any(named) or any(p.kind is p.VAR_KEYWORD for p in params):
-        return lambda ax: draw(**{target: ax}, compose=True)
-    return draw
+        return lambda ax: _checked_draw(lambda a: draw(**{target: a}, compose=True), ax, label)
+    return lambda ax: _checked_draw(draw, ax, label)
 
 
 def panel_spec(
@@ -170,6 +198,7 @@ def topo_maps_panel_spec(
     name_size: float = 5.5,
     columns: Sequence[str] = (),
     style: Any = None,
+    parts: Mapping[str, Any] | None = None,
     **grid: Any,
 ) -> PanelSpec:
     """Scalp maps on one shared colour scale, each named below; ``masks`` mark significant electrodes.
@@ -203,7 +232,11 @@ def topo_maps_panel_spec(
     if vlim is None:
         shown = _factor(unit, _picked_info(info, None, None)[2], False)  # EEG arrays in V are drawn in µV
         vlim, cmap = scale_for([shown * np.asarray(v, dtype=float) for v in maps], info, cmap, style)
-    common = dict(info=info, unit=unit, quantity=quantity, vlim=vlim, cmap=cmap, diameter_mm=diameter_mm, style=style)
+    common: dict[str, Any] = dict(
+        info=info, unit=unit, quantity=quantity, vlim=vlim, cmap=cmap, diameter_mm=diameter_mm, style=style
+    )
+    if parts is not None:
+        common["parts"] = parts
     draw = [partial(plot, v, mask=m, **look, **common) for v, look, m in zip(maps, looks, masks)]
     spec = topo_grid_panel_spec(draw, nrow=nrow, ncol=-(-n // nrow), diameter_mm=diameter_mm, **grid)
     if columns and grid.get("flush"):  # the name of the first column starts left of the panel edge, where the letter is
@@ -353,7 +386,7 @@ def measure(spec: PanelSpec, style: Any = None) -> Measured:
         resolve_style(style),
     )
     fig.canvas.draw()
-    m.left_mm, m.right_mm, m.top_mm, m.bottom_mm = deco_mm(m.axes, (pad, pad, wide, m.data_h_mm))
+    m.left_mm, m.right_mm, m.top_mm, m.bottom_mm = deco_mm(list(fig.axes), (pad, pad, wide, m.data_h_mm))
     m.left_mm, m.right_mm = m.left_mm + m.inset_mm, m.right_mm + m.inset_mm
     if spec.kind == "templates" and spec.label_panel:
         m.left_mm = max(m.left_mm, 1.5)  # the letter stands left of the first map

@@ -112,6 +112,10 @@ class Maps(Panel):
     def spans(self) -> list[tuple[Any, ...]]:
         window = self.extra.get("windows")
         if window is None:
+            t = self.extra.get("times")
+            if t is not None and np.isscalar(t):
+                tf = float(t)
+                return [(tf, tf)]
             return []
         return [tuple(window)] if np.isscalar(window[0]) else [tuple(w) for w in window]
 
@@ -123,14 +127,20 @@ class Maps(Panel):
             raise ValueError("mask= marks electrodes of one window; give the panel one windows=(start, end).")
         if all(hasattr(v, "times") for v in data.values()):
             if not spans:
-                raise ValueError("a topomap panel of Evoked data needs windows=(start, end) in seconds.")
+                raise ValueError("a topomap panel of Evoked data needs windows=(start, end) or times= in seconds.")
             info = next(iter(data.values())).info
             for name, ev in data.items():
-                inside = [(ev.times >= w[0] - 1e-9) & (ev.times <= w[1] + 1e-9) for w in spans]
-                for w, samples in zip(spans, inside):
+                maps_ev = []
+                for w in spans:
+                    samples = (ev.times >= w[0] - 1e-9) & (ev.times <= w[1] + 1e-9)
                     if not samples.any():
+                        if w[0] == w[1] and ev.times[0] - 1e-9 <= w[0] <= ev.times[-1] + 1e-9:
+                            idx = int(np.argmin(np.abs(ev.times - w[0])))
+                            maps_ev.append(ev.data[:, idx] * 1e6)
+                            continue
                         raise ValueError(f"windows={w} holds no sample.")
-                data[name] = [ev.data[:, samples].mean(1) * 1e6 for samples in inside]
+                    maps_ev.append(ev.data[:, samples].mean(1) * 1e6)
+                data[name] = maps_ev
         elif info is None:
             raise ValueError("a topomap panel of arrays needs info=, the mne.Info of the channels.")
         elif len(spans) > 1:
@@ -218,7 +228,10 @@ class Maps(Panel):
         return topo_maps_panel_spec(self.maps, self.info, labels=self.names, group_header=title, style=style, **look)
 
     def span_names(self) -> list[list[str]]:
-        return [[*name, f"{1000 * start:g}–{1000 * stop:g} ms"] for start, stop, *name in self.spans]
+        return [
+            [*name, f"{1000 * start:g} ms" if start == stop else f"{1000 * start:g}–{1000 * stop:g} ms"]
+            for start, stop, *name in self.spans
+        ]
 
 
 class Templates(Panel):
@@ -286,7 +299,7 @@ def panel_maker(figure: str, draw: Callable[..., Any]) -> Callable[..., Panel]:
             args = (data, *args[1:])
         if kind is Maps:
             args = tuple(averaged(a) for a in args[:1]) + args[1:]
-            own["extra"] = {k: options.pop(k) for k in ("windows", "difference") if k in options}
+            own["extra"] = {k: options.pop(k) for k in ("windows", "difference", "times") if k in options}
         if kind is Waveform and (window := options.pop("inset", None)) is not None:
             means = averaged(args[0])
             if not all(hasattr(v, "info") for v in (means.values() if isinstance(means, Mapping) else [means])):

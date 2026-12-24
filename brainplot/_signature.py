@@ -315,7 +315,8 @@ def _whole_figure(figure: str) -> list[str]:
     """Core style and post-plot arguments exposed in the public signature."""
     style_allowed = STYLE_OVERRIDE_KEYS - useless_style(figure) - {"visual_tone"}
     post_set = set(POST_PLOT_KEYS)
-    return [k for k in _CORE_WHOLE if k in style_allowed or k in post_set or k in ("ax", "parts")]
+    whole = ("parts",) if "_" in figure else ("ax", "parts")
+    return [k for k in _CORE_WHOLE if k in style_allowed or k in post_set or k in whole]
 
 
 def signature(figure: str, first: list[inspect.Parameter]) -> inspect.Signature:
@@ -328,7 +329,7 @@ def signature(figure: str, first: list[inspect.Parameter]) -> inspect.Signature:
         if p.kind is p.POSITIONAL_OR_KEYWORD
     }
     flat = set(flat_names(figure))
-    skip = {*_INTERNAL, *OLD_ARGS, *by_place, *flat}
+    skip = {*_INTERNAL, *OLD_ARGS, *by_place, *flat} | ({"ax"} if "_" in figure else set())
     known = {
         k: v for k, v in takes(figure).items() if k not in skip and (k not in STYLE_OVERRIDE_KEYS or k in _CORE_WHOLE)
     }
