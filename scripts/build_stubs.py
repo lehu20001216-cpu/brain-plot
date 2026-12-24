@@ -28,6 +28,8 @@ def _arguments(sig: inspect.Signature) -> list[str]:
             out, starred = [*out, "*"], True
         stars = "**" if p.kind is p.VAR_KEYWORD else ""
         note = p.annotation if isinstance(p.annotation, str) else "Any"
+        # Match Ruff's quoting of Literal values without changing runtime signatures.
+        note = note.replace("'", '"')
         out.append(f"{stars}{p.name}: {note}" + ("" if p.default is p.empty else " = ..."))
     return out
 

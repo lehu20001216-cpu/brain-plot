@@ -108,7 +108,7 @@ class _topomap_fn(Protocol):
         difference: bool | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
-        style_mode: Literal['house', 'fidelity'] | None = ...,
+        style_mode: Literal["house", "fidelity"] | None = ...,
         size_mm: Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,

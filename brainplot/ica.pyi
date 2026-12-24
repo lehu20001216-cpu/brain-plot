@@ -82,7 +82,7 @@ class _topomap_erpimage_psd_variance_fn(Protocol):
         style: str | Any | None = ...,
         psd_fmin: Any = ...,
         psd_fmax: Any = ...,
-        style_mode: Literal['house', 'fidelity'] | None = ...,
+        style_mode: Literal["house", "fidelity"] | None = ...,
         size_mm: Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
