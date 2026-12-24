@@ -40,7 +40,9 @@ DPI_PUB = 300
 DPI_PPT = 200
 
 
-def output_path_for(script_file: str, cli_args: list[str] | None = None) -> Path:
+def output_path_for(
+    script_file: str, cli_args: list[str] | None = None
+) -> Path:
     """Resolve output PNG path from CLI argv[1] or default to docs/atlas/figures/<stem>.png."""
     args = sys.argv[1:] if cli_args is None else cli_args
     if args:
@@ -65,7 +67,9 @@ def double_col_figsize(height_mm: float = 82.0) -> tuple[float, float]:
 def load_eegbci_raw_dict() -> dict[str, np.ndarray]:
     """Load all arrays from the repository's real PhysioNet EEGBCI v1.0.0 fixture."""
     if not FIXTURE_PATH.is_file():
-        raise FileNotFoundError(f"Real EEGBCI fixture not found at {FIXTURE_PATH}")
+        raise FileNotFoundError(
+            f"Real EEGBCI fixture not found at {FIXTURE_PATH}"
+        )
     with np.load(FIXTURE_PATH, allow_pickle=False) as npz:
         return {k: npz[k].copy() for k in npz.files}
 
@@ -74,7 +78,9 @@ def load_eegbci_raw_dict() -> dict[str, np.ndarray]:
 def make_eegbci_info(ch_names: tuple[str, ...] | None = None) -> mne.Info:
     """Build an ``mne.Info`` with standard 10-05 sensor coordinates for EEGBCI channels."""
     data = load_eegbci_raw_dict()
-    names = list(data["ch_names"].tolist()) if ch_names is None else list(ch_names)
+    names = (
+        list(data["ch_names"].tolist()) if ch_names is None else list(ch_names)
+    )
     sfreq = float(data["sfreq"])
     info = mne.create_info(ch_names=names, sfreq=sfreq, ch_types="eeg")
     try:
@@ -91,9 +97,18 @@ def load_evoked_conditions() -> dict[str, mne.EvokedArray]:
     info = make_eegbci_info()
     tmin = float(d["erp_times"][0])
     return {
-        "Left MI": mne.EvokedArray(d["ev_left"].mean(axis=0), info.copy(), tmin=tmin, comment="Left MI"),
-        "Right MI": mne.EvokedArray(d["ev_right"].mean(axis=0), info.copy(), tmin=tmin, comment="Right MI"),
-        "Rest": mne.EvokedArray(d["ev_rest"].mean(axis=0), info.copy(), tmin=tmin, comment="Rest"),
+        "Left MI": mne.EvokedArray(
+            d["ev_left"].mean(axis=0), info.copy(), tmin=tmin, comment="Left MI"
+        ),
+        "Right MI": mne.EvokedArray(
+            d["ev_right"].mean(axis=0),
+            info.copy(),
+            tmin=tmin,
+            comment="Right MI",
+        ),
+        "Rest": mne.EvokedArray(
+            d["ev_rest"].mean(axis=0), info.copy(), tmin=tmin, comment="Rest"
+        ),
     }
 
 
@@ -104,7 +119,12 @@ def load_subject_evokeds(condition: str = "left") -> list[mne.EvokedArray]:
     tmin = float(d["erp_times"][0])
     arr = d[f"ev_{condition}"]
     return [
-        mne.EvokedArray(arr[i], info.copy(), tmin=tmin, comment=f"{condition}_S{int(d['subjects'][i])}")
+        mne.EvokedArray(
+            arr[i],
+            info.copy(),
+            tmin=tmin,
+            comment=f"{condition}_S{int(d['subjects'][i])}",
+        )
         for i in range(arr.shape[0])
     ]
 
@@ -115,7 +135,9 @@ def load_single_trials_pz() -> tuple[np.ndarray, np.ndarray]:
     return d["single_trials_pz"].astype(float), d["erp_times"].astype(float)
 
 
-def load_tfr_objects() -> tuple[mne.time_frequency.AverageTFRArray, mne.time_frequency.AverageTFRArray]:
+def load_tfr_objects() -> tuple[
+    mne.time_frequency.AverageTFRArray, mne.time_frequency.AverageTFRArray
+]:
     """Return real EEGBCI grand-average Left MI power (dB) and ITC as MNE AverageTFRArray."""
     d = load_eegbci_raw_dict()
     ch_names = tuple(d["tfr_ch_names"].tolist())
@@ -125,10 +147,18 @@ def load_tfr_objects() -> tuple[mne.time_frequency.AverageTFRArray, mne.time_fre
     power_data = d["tfr_left_db"].mean(axis=0).astype(float)
     itc_data = d["itc_left"].mean(axis=0).astype(float)
     tfr_power = mne.time_frequency.AverageTFRArray(
-        info=info.copy(), data=power_data, times=times, freqs=freqs, comment="Left MI ERSP (dB)"
+        info=info.copy(),
+        data=power_data,
+        times=times,
+        freqs=freqs,
+        comment="Left MI ERSP (dB)",
     )
     tfr_itc = mne.time_frequency.AverageTFRArray(
-        info=info.copy(), data=itc_data, times=times, freqs=freqs, comment="Left MI ITC"
+        info=info.copy(),
+        data=itc_data,
+        times=times,
+        freqs=freqs,
+        comment="Left MI ITC",
     )
     return tfr_power, tfr_itc
 
@@ -283,10 +313,19 @@ def load_band_effect_sizes_df() -> pd.DataFrame:
     rows = []
     for label, fmin, fmax in bands:
         mask = (freqs >= fmin) & (freqs <= fmax)
-        diff = 10.0 * np.log10(psd_ec[:, mask].mean(axis=1)) - 10.0 * np.log10(psd_eo[:, mask].mean(axis=1))
+        diff = 10.0 * np.log10(psd_ec[:, mask].mean(axis=1)) - 10.0 * np.log10(
+            psd_eo[:, mask].mean(axis=1)
+        )
         mean = float(diff.mean())
         se = float(diff.std(ddof=1) / np.sqrt(diff.size))
-        rows.append({"label": label, "estimate": mean, "ci_low": mean - 1.96 * se, "ci_high": mean + 1.96 * se})
+        rows.append(
+            {
+                "label": label,
+                "estimate": mean,
+                "ci_low": mean - 1.96 * se,
+                "ci_high": mean + 1.96 * se,
+            }
+        )
     return pd.DataFrame(rows)
 
 
@@ -296,10 +335,18 @@ def load_real_ica_and_epochs() -> tuple[mne.preprocessing.ICA, mne.EpochsArray]:
     d = load_eegbci_raw_dict()
     info = make_eegbci_info()
     # Combine real subject evoked/epoch segments: Left (4), Right (4), Rest (4) -> 12 real epochs x 64 ch x 161 samples
-    ep_data = np.concatenate([d["ev_left"], d["ev_right"], d["ev_rest"]], axis=0).astype(float)
+    ep_data = np.concatenate(
+        [d["ev_left"], d["ev_right"], d["ev_rest"]], axis=0
+    ).astype(float)
     tmin = float(d["erp_times"][0])
     epochs = mne.EpochsArray(ep_data, info.copy(), tmin=tmin, verbose=False)
-    ica = mne.preprocessing.ICA(n_components=8, method="fastica", random_state=42, max_iter=500, verbose=False)
+    ica = mne.preprocessing.ICA(
+        n_components=8,
+        method="fastica",
+        random_state=42,
+        max_iter=500,
+        verbose=False,
+    )
     ica.fit(epochs, verbose=False)
     return ica, epochs
 
@@ -311,5 +358,9 @@ def load_nilearn_volumes() -> tuple[nib.Nifti1Image, nib.Nifti1Image]:
 
     mni_bg = datasets.load_mni152_template(resolution=2)
     motor_path = datasets.load_sample_motor_activation_image()
-    motor_img = nib.load(str(motor_path)) if not hasattr(motor_path, "get_fdata") else motor_path
+    motor_img = (
+        nib.load(str(motor_path))
+        if not hasattr(motor_path, "get_fdata")
+        else motor_path
+    )
     return mni_bg, motor_img

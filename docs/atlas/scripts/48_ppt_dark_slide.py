@@ -20,9 +20,16 @@ def main() -> Path:
     ec = psd["psd_ec"][:, occ_idx, :].mean(axis=1)
     eo = psd["psd_eo"][:, occ_idx, :].mean(axis=1)
     means = np.vstack([ec.mean(axis=0), eo.mean(axis=0)])
-    sems = np.vstack([ec.std(axis=0, ddof=1) / np.sqrt(ec.shape[0]), eo.std(axis=0, ddof=1) / np.sqrt(eo.shape[0])])
+    sems = np.vstack(
+        [
+            ec.std(axis=0, ddof=1) / np.sqrt(ec.shape[0]),
+            eo.std(axis=0, ddof=1) / np.sqrt(eo.shape[0]),
+        ]
+    )
 
-    with bp.ppt.ppt_context(size="16:9", dark_slide=True, transparent=False) as layout:
+    with bp.ppt.ppt_context(
+        size="16:9", dark_slide=True, transparent=False
+    ) as layout:
         # Ensure savefig exports the dark navy canvas instead of white
         plt.rcParams["savefig.facecolor"] = "#0F172A"
         fig, ax = plt.subplots(figsize=layout.figsize, facecolor="#0F172A")
@@ -44,7 +51,9 @@ def main() -> Path:
         fig.patch.set_facecolor("#0F172A")
         fig.patch.set_alpha(1.0)
         try:
-            bp.ppt.save_ppt_figure(fig, out, transparent=False, dpi=cd.DPI_PPT, validate_qa=True)
+            bp.ppt.save_ppt_figure(
+                fig, out, transparent=False, dpi=cd.DPI_PPT, validate_qa=True
+            )
         finally:
             plt.close(fig)
     return out

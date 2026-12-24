@@ -26,7 +26,12 @@ def main() -> Path:
     ec = psd["psd_ec"][:, occ_idx, :].mean(axis=1)
     eo = psd["psd_eo"][:, occ_idx, :].mean(axis=1)
     psd_means = np.vstack([ec.mean(axis=0), eo.mean(axis=0)])
-    psd_sems = np.vstack([ec.std(axis=0, ddof=1) / np.sqrt(ec.shape[0]), eo.std(axis=0, ddof=1) / np.sqrt(eo.shape[0])])
+    psd_sems = np.vstack(
+        [
+            ec.std(axis=0, ddof=1) / np.sqrt(ec.shape[0]),
+            eo.std(axis=0, ddof=1) / np.sqrt(eo.shape[0]),
+        ]
+    )
 
     m = bp.mosaic.mosaic(
         [["erp", "topo"], ["psd", "psd"]],
@@ -35,7 +40,14 @@ def main() -> Path:
         width_ratios=[1.45, 1.0],
         height_ratios=[1.0, 0.95],
     )
-    bp.erp.plot(conds, kind="waveform", times=times, unit="uV", ax=m["erp"], title="Motor Imagery ERP (Cz)")
+    bp.erp.plot(
+        conds,
+        kind="waveform",
+        times=times,
+        unit="uV",
+        ax=m["erp"],
+        title="Motor Imagery ERP (Cz)",
+    )
     bp.topo.plot(
         d["topo_diff_mean_uv"].astype(float),
         psd["info"],

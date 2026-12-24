@@ -15,12 +15,19 @@ import common_data as cd
 def main() -> Path:
     out = cd.output_path_for(__file__)
     psd = cd.load_psd_data()
-    spec = mne.time_frequency.SpectrumArray(psd["psd_ec"].mean(axis=0), psd["info"], psd["freqs"])
+    spec = mne.time_frequency.SpectrumArray(
+        psd["psd_ec"].mean(axis=0), psd["info"], psd["freqs"]
+    )
 
     disp = bp.topo.plot(
         spec,
         kind="psd",
-        bands={"Delta": (1.0, 4.0), "Theta": (4.0, 8.0), "Alpha": (8.0, 12.0), "Beta": (13.0, 30.0)},
+        bands={
+            "Delta": (1.0, 4.0),
+            "Theta": (4.0, 8.0),
+            "Alpha": (8.0, 12.0),
+            "Beta": (13.0, 30.0),
+        },
     )
     disp.fig.set_size_inches(*cd.double_col_figsize(72.0))
     try:

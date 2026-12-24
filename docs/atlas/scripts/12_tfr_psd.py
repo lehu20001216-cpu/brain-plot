@@ -20,7 +20,12 @@ def main() -> Path:
     ec = psd["psd_ec"][:, occ_idx, :].mean(axis=1)
     eo = psd["psd_eo"][:, occ_idx, :].mean(axis=1)
     means = np.vstack([ec.mean(axis=0), eo.mean(axis=0)])
-    sems = np.vstack([ec.std(axis=0, ddof=1) / np.sqrt(ec.shape[0]), eo.std(axis=0, ddof=1) / np.sqrt(eo.shape[0])])
+    sems = np.vstack(
+        [
+            ec.std(axis=0, ddof=1) / np.sqrt(ec.shape[0]),
+            eo.std(axis=0, ddof=1) / np.sqrt(eo.shape[0]),
+        ]
+    )
 
     disp = bp.tfr.plot(
         psd["freqs"],

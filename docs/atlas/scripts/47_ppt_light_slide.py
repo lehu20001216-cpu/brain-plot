@@ -24,11 +24,20 @@ def main() -> Path:
 
     with bp.ppt.ppt_context(size="16:9", transparent=False) as layout:
         fig, ax = plt.subplots(figsize=layout.figsize)
-        bp.erp.plot(conds, kind="waveform", times=times, unit="uV", ax=ax, title="Motor Imagery ERP — Light Slide")
+        bp.erp.plot(
+            conds,
+            kind="waveform",
+            times=times,
+            unit="uV",
+            ax=ax,
+            title="Motor Imagery ERP — Light Slide",
+        )
         bp.ppt.declutter_axes(ax, layout)
         bp.ppt.apply_ppt_figure(fig, layout)
         try:
-            bp.ppt.save_ppt_figure(fig, out, transparent=False, dpi=cd.DPI_PPT, validate_qa=True)
+            bp.ppt.save_ppt_figure(
+                fig, out, transparent=False, dpi=cd.DPI_PPT, validate_qa=True
+            )
         finally:
             plt.close(fig)
     return out

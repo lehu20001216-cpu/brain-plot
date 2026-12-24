@@ -620,11 +620,17 @@ def render_card_html(fig: dict[str, Any], edition: dict[str, str]) -> str:
     is_double = fig["layout"] == "double"
 
     fid = fig["id"]
-    title_text = f"{fig['title_zh']} / {fig['title_en']}" if is_bilingual else fig["title_zh"]
+    title_text = (
+        f"{fig['title_zh']} / {fig['title_en']}"
+        if is_bilingual
+        else fig["title_zh"]
+    )
     api_html = html.escape(fig["api"])
     script_path = REPO_ROOT / fig["script_rel"]
     max_lines = 16 if is_compact else 24
-    code_html = highlight_python(extract_clean_snippet(script_path, max_lines=max_lines))
+    code_html = highlight_python(
+        extract_clean_snippet(script_path, max_lines=max_lines)
+    )
 
     if fig["status"] == "ok":
         img_uri = (REPO_ROOT / fig["png_rel"]).resolve().as_uri()
@@ -642,7 +648,9 @@ def render_card_html(fig: dict[str, Any], edition: dict[str, str]) -> str:
 
     desc_html = f'<p class="card-desc">{render_inline_code(fig["desc_zh"])}</p>'
     if is_bilingual:
-        desc_html += f'<p class="card-desc-en">{render_inline_code(fig["desc_en"])}</p>'
+        desc_html += (
+            f'<p class="card-desc-en">{render_inline_code(fig["desc_en"])}</p>'
+        )
 
     prov_html = (
         f'<div class="card-provenance">'
@@ -651,9 +659,7 @@ def render_card_html(fig: dict[str, Any], edition: dict[str, str]) -> str:
         f"</div>"
     )
 
-    code_block = (
-        f'<div class="code-wrapper"><div class="code-label">{html.escape(fig["script_rel"])}</div>{code_html}</div>'
-    )
+    code_block = f'<div class="code-wrapper"><div class="code-label">{html.escape(fig["script_rel"])}</div>{code_html}</div>'
 
     header_html = (
         '<div class="card-header">'
@@ -763,8 +769,16 @@ def build_edition_html(catalog: dict[str, Any], edition: dict[str, str]) -> str:
             ch_label = f"{ch['num']} · {ch['zh']} / {ch['en']} ({ch['module']})"
         li_items = []
         for f in ch_figs:
-            t_txt = f"{f['id']} {f['title_zh']}" if not is_bilingual else f"{f['id']} {f['title_zh']} / {f['title_en']}"
-            unr_badge = '<span class="toc-unr-tag">未渲染</span>' if f["status"] != "ok" else ""
+            t_txt = (
+                f"{f['id']} {f['title_zh']}"
+                if not is_bilingual
+                else f"{f['id']} {f['title_zh']} / {f['title_en']}"
+            )
+            unr_badge = (
+                '<span class="toc-unr-tag">未渲染</span>'
+                if f["status"] != "ok"
+                else ""
+            )
             li_items.append(
                 '<li class="toc-item">'
                 f'<a class="toc-link" href="#fig-{f["id"]}">{html.escape(t_txt)}{unr_badge}</a>'
@@ -794,7 +808,9 @@ def build_edition_html(catalog: dict[str, Any], edition: dict[str, str]) -> str:
         if not ch_figs:
             continue
         ch_title = (
-            f"第 {ch['num']} 章 · {ch['zh']}" if not is_bilingual else f"第 {ch['num']} 章 · {ch['zh']} ({ch['en']})"
+            f"第 {ch['num']} 章 · {ch['zh']}"
+            if not is_bilingual
+            else f"第 {ch['num']} 章 · {ch['zh']} ({ch['en']})"
         )
         header = (
             '<div class="chapter-header">'
@@ -858,7 +874,9 @@ def build_edition_html(catalog: dict[str, Any], edition: dict[str, str]) -> str:
 
 def build_all(only_slugs: set[str] | None = None) -> list[Path]:
     if not CATALOG_PATH.is_file():
-        raise FileNotFoundError(f"{CATALOG_PATH} not found. Run `python docs/atlas/generate_all_figures.py` first.")
+        raise FileNotFoundError(
+            f"{CATALOG_PATH} not found. Run `python docs/atlas/generate_all_figures.py` first."
+        )
     catalog = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
     PDF_DIR.mkdir(parents=True, exist_ok=True)
     BUILD_DIR.mkdir(parents=True, exist_ok=True)

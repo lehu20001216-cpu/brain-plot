@@ -28,15 +28,69 @@ BUILD_DIR = ATLAS_DIR / "_build"
 CATALOG_PATH = BUILD_DIR / "catalog.json"
 
 CHAPTERS: list[dict[str, str]] = [
-    {"id": "ch01", "num": "01", "zh": "ERP 波形与联合图", "en": "ERP Waveforms & Joint Plots", "module": "bp.erp"},
-    {"id": "ch02", "num": "02", "zh": "头皮地形图", "en": "Scalp Topographies", "module": "bp.topo"},
-    {"id": "ch03", "num": "03", "zh": "时频分析与功率谱", "en": "Time-Frequency & PSD", "module": "bp.tfr"},
-    {"id": "ch04", "num": "04", "zh": "微状态分析", "en": "EEG Microstates", "module": "bp.microstate"},
-    {"id": "ch05", "num": "05", "zh": "多变量模式解码", "en": "MVPA Decoding", "module": "bp.decoding"},
-    {"id": "ch06", "num": "06", "zh": "统计检验与功能连接", "en": "Statistics & Connectivity", "module": "bp.stats"},
-    {"id": "ch07", "num": "07", "zh": "源空间与神经影像", "en": "Source Space & Neuroimaging", "module": "bp.source"},
-    {"id": "ch08", "num": "08", "zh": "行为与分布可视化", "en": "Behavior & Distributions", "module": "bp.behavior"},
-    {"id": "ch09", "num": "09", "zh": "独立成分分析", "en": "Independent Component Analysis", "module": "bp.ica"},
+    {
+        "id": "ch01",
+        "num": "01",
+        "zh": "ERP 波形与联合图",
+        "en": "ERP Waveforms & Joint Plots",
+        "module": "bp.erp",
+    },
+    {
+        "id": "ch02",
+        "num": "02",
+        "zh": "头皮地形图",
+        "en": "Scalp Topographies",
+        "module": "bp.topo",
+    },
+    {
+        "id": "ch03",
+        "num": "03",
+        "zh": "时频分析与功率谱",
+        "en": "Time-Frequency & PSD",
+        "module": "bp.tfr",
+    },
+    {
+        "id": "ch04",
+        "num": "04",
+        "zh": "微状态分析",
+        "en": "EEG Microstates",
+        "module": "bp.microstate",
+    },
+    {
+        "id": "ch05",
+        "num": "05",
+        "zh": "多变量模式解码",
+        "en": "MVPA Decoding",
+        "module": "bp.decoding",
+    },
+    {
+        "id": "ch06",
+        "num": "06",
+        "zh": "统计检验与功能连接",
+        "en": "Statistics & Connectivity",
+        "module": "bp.stats",
+    },
+    {
+        "id": "ch07",
+        "num": "07",
+        "zh": "源空间与神经影像",
+        "en": "Source Space & Neuroimaging",
+        "module": "bp.source",
+    },
+    {
+        "id": "ch08",
+        "num": "08",
+        "zh": "行为与分布可视化",
+        "en": "Behavior & Distributions",
+        "module": "bp.behavior",
+    },
+    {
+        "id": "ch09",
+        "num": "09",
+        "zh": "独立成分分析",
+        "en": "Independent Component Analysis",
+        "module": "bp.ica",
+    },
     {
         "id": "ch10",
         "num": "10",
@@ -714,7 +768,11 @@ def run_all(only_ids: set[str] | None = None) -> dict[str, Any]:
         entry["png_rel"] = f"docs/atlas/figures/{script_path.stem}.png"
         entry["elapsed_s"] = elapsed
 
-        if proc.returncode == 0 and png_path.is_file() and png_path.stat().st_size > 0:
+        if (
+            proc.returncode == 0
+            and png_path.is_file()
+            and png_path.stat().st_size > 0
+        ):
             with Image.open(png_path) as im:
                 w_px, h_px = im.size
             entry["status"] = "ok"
@@ -723,7 +781,9 @@ def run_all(only_ids: set[str] | None = None) -> dict[str, Any]:
             entry["size_kb"] = round(png_path.stat().st_size / 1024.0, 1)
             entry["error"] = None
             ok_count += 1
-            print(f"  [OK]  {fid} {spec['script']:32s} {w_px}x{h_px} ({entry['size_kb']} KB, {elapsed}s)")
+            print(
+                f"  [OK]  {fid} {spec['script']:32s} {w_px}x{h_px} ({entry['size_kb']} KB, {elapsed}s)"
+            )
         else:
             err_msg = _sanitize_error(proc.stderr or proc.stdout)
             entry["status"] = "unrendered"
@@ -749,7 +809,10 @@ def run_all(only_ids: set[str] | None = None) -> dict[str, Any]:
         "chapters": CHAPTERS,
         "figures": entries,
     }
-    CATALOG_PATH.write_text(json.dumps(catalog, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    CATALOG_PATH.write_text(
+        json.dumps(catalog, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
     print(
         f"\nCatalog written to {CATALOG_PATH.relative_to(REPO_ROOT)}: {ok_count}/{len(entries)} rendered, {unrendered_count} unrendered."
     )

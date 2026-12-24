@@ -16,7 +16,14 @@ def main() -> Path:
     d = cd.load_eegbci_raw_dict()
 
     fig, sfs = bp.mosaic.subfig_grid(1, 2, figsize=cd.double_col_figsize(76.0))
-    bp.tfr.plot(tfr_power, kind="power", picks="C4", unit="dB", subfig=sfs[0, 0], title="A. Left MI ERSP (C4)")
+    bp.tfr.plot(
+        tfr_power,
+        kind="power",
+        picks="C4",
+        unit="dB",
+        subfig=sfs[0, 0],
+        title="A. Left MI ERSP (C4)",
+    )
     bp.decoding.plot(
         d["decoding_times"].astype(float),
         d["decoding_scores"].astype(float),
