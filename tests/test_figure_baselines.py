@@ -61,6 +61,8 @@ def figures(page: Path, *, qa_results: dict | None = None):
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda p: f"{p.parent.name}/{p.stem[5:]}")
 def test_the_figures_of_a_page_have_not_changed(page, tmp_path):
+    if page == ROOT / "docs/figures/source/plot_cortex.py":
+        pytest.importorskip("pyvista")
     qa_results: dict[str, dict] = {}
     drawn = dict(figures(page, qa_results=qa_results))
     qa_failures = []

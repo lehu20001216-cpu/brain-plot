@@ -916,6 +916,18 @@ def _attach_topo_grid_click_handler(
     root_fig._brainplot_topo_click_callback = _on_click
 
 
+def _space_scale_ticks(scale_ax):
+    from ._axes import avoid_corner_tick_overlap
+
+    # Give taller fallback fonts room at the corner before dropping a round time.
+    renderer = measure_on(scale_ax)
+    left = scale_ax.get_xticklabels()[0].get_window_extent(renderer)
+    bottom = min((t.get_window_extent(renderer) for t in scale_ax.get_yticklabels()), key=lambda b: b.y0)
+    if left.x0 < bottom.x1 + 0.5 and left.y1 > bottom.y0 - 0.5:
+        scale_ax.tick_params(axis="x", pad=1.5 + (left.y1 - bottom.y0 + 1.0) * 72 / scale_ax.figure.dpi)
+    avoid_corner_tick_overlap(scale_ax, renderer=renderer, min_pad_px=0.5)
+
+
 def render_erp_topo_grid(
     info,
     times,
@@ -1111,9 +1123,7 @@ def render_erp_topo_grid(
     scale_ax.tick_params(length=1.8, width=active_style.axes_linewidth, pad=1.5, colors=active_style.muted)
     scale_ax.set_xlabel(f"Time ({'ms' if in_ms else 's'})", fontsize=active_style.tick_size, labelpad=1.0, **font_kw)
     scale_ax.set_ylabel("µV", fontsize=active_style.tick_size, labelpad=1.0, **font_kw)
-    from ._axes import avoid_corner_tick_overlap
-
-    avoid_corner_tick_overlap(scale_ax, min_pad_px=0.5)
+    _space_scale_ticks(scale_ax)
 
     whole = host_ax if host_ax is not None else container
     if names:

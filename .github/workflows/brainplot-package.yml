@@ -197,6 +197,9 @@ jobs:
                   d_3d.close()
           print("v5.0 source-3d smoke verification passed.")
           PY
+          xvfb-run -a -s "-screen 0 1280x960x24" python -m pytest -q \
+            'tests/test_first_use.py::test_docs_examples_trigger_no_parameter_future_warnings[cortex]' \
+            'tests/test_figure_baselines.py::test_the_figures_of_a_page_have_not_changed[source/cortex]'
   windows-conda:
     runs-on: windows-latest
     timeout-minutes: 30

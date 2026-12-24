@@ -27,7 +27,7 @@ from .._house import ERP_CMAP, MM, PANEL_SIZE_MM, STYLE
 from .._parts import MPL_LINE, note, note_counts, part_looks, picked, tag, with_colors
 from .._slide_helpers import STATE_COLOURS
 from .._tokens import LAYOUT_TOKENS, MAGNITUDE_CMAP
-from .._style import resolve_active_style
+from .._style import contrast_ratio, resolve_active_style
 from ._axes import (
     apply_style,
     check_time_unit,
@@ -1257,13 +1257,8 @@ def plot_distribution(
 
 
 def _contrast_ink(color: str) -> str:
-    """Return black text on light state backgrounds, white on dark/saturated backgrounds."""
-    from matplotlib.colors import to_rgb
-
-    rgb = np.asarray(to_rgb(color), dtype=float)
-    lin = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
-    lum = float(np.array([0.2126, 0.7152, 0.0722]) @ lin)
-    return "black" if lum > 0.3 else "white"
+    """Keep white state labels wherever they meet the text contrast gate."""
+    return "white" if contrast_ratio("white", color) >= 3.0 else "black"
 
 
 def state_labels(states: Any) -> np.ndarray:
@@ -1429,7 +1424,8 @@ def plot_sequence(
                     if use_hatch:
                         span_kw["hatch"] = MICROSTATE_HATCHES[idx % len(MICROSTATE_HATCHES)]
                         span_kw["edgecolor"] = "#FFFFFF"
-                    tag("state", ax.add_patch(Rectangle((x0, y_base), x1 - x0, bh, **span_kw)), item=idx)
+                    block = ax.add_patch(Rectangle((x0, y_base), x1 - x0, bh, **span_kw))
+                    tag("state", block, item=idx)
                     if show_state_labels and not is_2d_ribbon:
                         lab = ax.text(
                             0.5 * (x0 + x1),
@@ -1446,6 +1442,7 @@ def plot_sequence(
                         if lab.get_window_extent(renderer).width > 0.85 * block_px:
                             lab.remove()
                         else:
+                            lab._brainplot_ribbon_block = block
                             tag("name", lab)
                 start = end
         ax.set_xlim(t_lo, t_hi)

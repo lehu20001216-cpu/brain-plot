@@ -218,6 +218,10 @@ def test_wheel_build_zero_setuptools_warnings_and_contains_fonts_and_license(tmp
     assert len(wheels) == 1, wheels
     with zipfile.ZipFile(wheels[0]) as zf:
         names = set(zf.namelist())
+        expected_data = {
+            p.relative_to(REPO_ROOT).as_posix() for p in (REPO_ROOT / "brainplot/_data").glob("*") if p.is_file()
+        }
+        assert expected_data and expected_data <= names, expected_data - names
         expected_fonts = {
             "brainplot/fonts/Arimo-Regular.ttf",
             "brainplot/fonts/Arimo-Bold.ttf",

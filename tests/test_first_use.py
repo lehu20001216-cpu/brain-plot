@@ -690,12 +690,15 @@ def test_waveform_evoked_list_and_mne_ylim_dict_and_no_mixed_chinese(n170_avg):
         assert "单位为秒" not in str(exc.value)
 
 
-def test_docs_examples_trigger_no_parameter_future_warnings():
+@pytest.mark.parametrize("cortex", [False, True], ids=["other", "cortex"])
+def test_docs_examples_trigger_no_parameter_future_warnings(cortex):
     """Every manual figure script and quickstart runs without triggering deprecated-parameter FutureWarnings."""
     from pathlib import Path
     import sys
 
     root = Path(__file__).resolve().parents[1]
+    if cortex:
+        pytest.importorskip("pyvista")
     scripts = [
         *sorted((root / "docs" / "figures").glob("*/plot_*.py")),
         root / "docs" / "quickstart" / "plot_quickstart.py",
@@ -703,6 +706,8 @@ def test_docs_examples_trigger_no_parameter_future_warnings():
     sys.path.insert(0, str(root / "docs" / "figures"))
     try:
         for script in scripts:
+            if (script == root / "docs/figures/source/plot_cortex.py") != cortex:
+                continue
             code = script.read_text(encoding="utf-8")
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always", FutureWarning)

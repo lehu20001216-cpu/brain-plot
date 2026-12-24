@@ -51,8 +51,9 @@ ignore = ["E402", "E731", "E741"]
 "!docs/{figures,quickstart}/**/*.py" = ["SLF001"]
 
 [tool.setuptools]
-packages = ["brainplot", "brainplot._readers", "brainplot._render", "brainplot.fonts"]
+packages = ["brainplot", "brainplot._data", "brainplot._readers", "brainplot._render", "brainplot.fonts"]
 
 [tool.setuptools.package-data]
-brainplot = ["py.typed", "*.pyi", "_data/*"]
+brainplot = ["py.typed", "*.pyi"]
+"brainplot._data" = ["*.npz", "*.tsv", "*.fif"]
 "brainplot.fonts" = ["*.ttf", "OFL.txt"]

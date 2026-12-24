@@ -223,6 +223,15 @@ def _effective_text_bg_hex(
         x1 = max(0, min(w_px - 1, int(np.ceil(text_bb.x1)) + 1))
         y_top = max(0, min(h_px - 1, h_px - 1 - int(np.ceil(text_bb.y1)) - 1))
         y_bot = max(0, min(h_px - 1, h_px - 1 - int(np.floor(text_bb.y0)) + 1))
+        # A tall fallback font can put the sampling border outside a thin state ribbon.
+        # Keep sampling rendered pixels, but stay inside the block behind the label.
+        block = getattr(text_artist, "_brainplot_ribbon_block", None)
+        if block is not None and block.get_visible():
+            bounds = block.get_window_extent(renderer)
+            top = max(y_top, h_px - int(np.floor(bounds.y1)))
+            bottom = min(y_bot, h_px - 1 - int(np.ceil(bounds.y0)))
+            if top < bottom:
+                y_top, y_bot = top, bottom
         xs = np.linspace(x0, x1, num=min(12, max(2, x1 - x0 + 1)), dtype=int)
         ys = np.linspace(min(y_top, y_bot), max(y_top, y_bot), num=min(8, max(2, abs(y_bot - y_top) + 1)), dtype=int)
         samples = np.concatenate(

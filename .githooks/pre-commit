@@ -102,6 +102,7 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
     "brainplot/_inputs.py": ("tests/test_wrong_input.py", "tests/test_people.py"),
     "brainplot/_people.py": ("tests/test_people.py", "tests/test_ingest_mne_and_bids.py"),
     "brainplot/_compose.py": (
+        "tests/test_compose_interop_fixes.py",
         "tests/test_layout_rules.py",
         "tests/test_compose_panels.py",
         "tests/test_wave5_plotting_parity.py",
@@ -120,6 +121,7 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_summary_kinds.py",
     ),
     "brainplot/erp.py": (
+        "tests/test_silent_bugs.py",
         "tests/test_erp_joint.py",
         "tests/test_erp_topo_grid.py",
         "tests/test_layered_api.py",
@@ -136,6 +138,7 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
     "brainplot/ica.py": ("tests/test_p2_parity_ica.py",),
     "brainplot/source.py": ("tests/test_p2_parity_nilearn_ortho.py", "tests/test_p2_parity_source_3d.py"),
     "brainplot/stats.py": (
+        "tests/test_silent_bugs.py",
         "tests/test_p2_parity_cluster_topomap.py",
         "tests/test_wave3_mne_api.py",
         "tests/test_first_use.py",
@@ -173,6 +176,7 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_layered_api.py",
     ),
     "brainplot/_render/waveform.py": (
+        "tests/test_silent_bugs.py",
         "tests/test_layout_rules.py",
         "tests/test_parts.py",
         "tests/test_single_figure_polish.py",

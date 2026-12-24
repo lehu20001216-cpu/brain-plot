@@ -225,7 +225,22 @@ def test_shared_topo_scale_covers_everything_unless_asked_not_to():
     assert shared_topo_scale(maps, info, coverage=0.98)[0][1] < 20
 
 
-def test_topo_grid_scale_ticks_are_round_times():
+def test_ribbon_labels_keep_white_only_on_sufficiently_dark_blocks():
+    colors = ["#8da594", "#d08d8d", "#12a594", "#d08400", "#111111"]
+    d = bp.microstate.ribbon(np.repeat(np.arange(len(colors)), 20), state_colors=colors)
+    ax = d.fig.axes[0]
+    assert [t.get_color() for t in ax.texts] == ["black", "black", "white", "white", "white"]
+    assert [matplotlib.colors.to_hex(p.get_facecolor()) for p in ax.patches] == colors
+
+
+@pytest.mark.parametrize("use_arimo", [False, True])
+def test_topo_grid_scale_ticks_are_round_times(monkeypatch, use_arimo):
+    if use_arimo:
+        from brainplot._render import waveform
+
+        waveform.house_families()  # register the bundled fallback font
+        monkeypatch.setattr(waveform, "house_families", lambda: ("Arimo",))
+
     ch = ["Fz", "Cz", "Pz", "Oz"]
     info = mne.create_info(ch, 256.0, "eeg").set_montage("biosemi64")
     times = np.arange(-51, 205) / 256.0  # -199.2 to 796.9 ms
