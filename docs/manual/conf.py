@@ -1,77 +1,103 @@
-"""Sphinx settings for the brain-plot EEG plotting guide."""
+"""Sphinx settings of the brainplot site: Quickstart, Examples, API reference."""
 
 from pathlib import Path
 import sys
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+sys.path[:0] = [
+    str(REPO_ROOT),
+    str(REPO_ROOT / "docs" / "figures"),
+    str(REPO_ROOT / "docs" / "manual"),
+]
 
-from docutils import nodes
-from sphinx_gallery.directives import imgsgnode
+import site_pages
+from sphinx_gallery.sorting import FunctionSortKey
 
-
-project = "brain-plot"
-author = "brain-plot contributors"
+project = "brainplot"
+author = "brainplot contributors"
 language = "en"
 root_doc = "index"
+exclude_patterns = ["_templates", "**/GALLERY_HEADER.rst"]
+templates_path = ["_templates"]
 
 extensions = [
     "sphinx.ext.autodoc",
+    "sphinx.ext.autosummary",
+    "sphinx.ext.intersphinx",
+    "sphinx.ext.viewcode",
     "numpydoc",
     "sphinx_gallery.gen_gallery",
-    "rinoh.frontend.sphinx",
 ]
 
-html_theme = "alabaster"
-html_title = "brain-plot | EEG Plotting Guide"
+html_theme = "pydata_sphinx_theme"
+html_theme_options = {
+    "show_toc_level": 2,
+    "navigation_with_keys": False,
+    "show_nav_level": 1,
+    "logo": {
+        "image_light": "_static/logo/brainplot-small.svg",
+        "image_dark": "_static/logo/brainplot-small-on-dark.svg",
+        "alt_text": "brainplot",
+    },
+}
+html_favicon = "_static/logo/icon.svg"
+html_sidebars = {"quickstart/*": []}  # one page, nothing to list
+html_static_path = ["_static"]
+html_css_files = ["site.css"]
+html_js_files = [("notes.js", {"defer": "defer"})]
+html_show_sourcelink = False
+html_title = "brainplot"
+
+nitpicky = (
+    True  # a link without a target is a warning, and the build runs with -W
+)
+autosummary_generate = True
+autosummary_filename_map = {
+    "brainplot.mosaic.Mosaic": "brainplot.mosaic.Mosaic-class"
+}  # Windows ignores case
+autodoc_typehints = "none"  # the docstring says it
+intersphinx_mapping = {
+    "python": ("https://docs.python.org/3", None),
+    "numpy": ("https://numpy.org/doc/stable", None),
+    "pandas": ("https://pandas.pydata.org/docs", None),
+    "matplotlib": ("https://matplotlib.org/stable", None),
+    "mne": ("https://mne.tools/stable", None),
+}
 numpydoc_show_class_members = False
+numpydoc_xref_param_type = True
+numpydoc_xref_ignore = "all"
+numpydoc_xref_aliases = site_pages.TYPES
 
 sphinx_gallery_conf = {
-    "examples_dirs": "../gallery_examples",
-    "gallery_dirs": "gallery",
+    "examples_dirs": ["../quickstart", "../figures"],
+    "gallery_dirs": ["quickstart", "auto_examples"],
+    "ignore_pattern": r"demo\.py$",
+    "doc_module": ("brainplot",),
+    "reference_url": {
+        "brainplot": None
+    },  # functions in the code lead to their pages
+    "backreferences_dir": "generated/backreferences",
+    "reset_modules": ("matplotlib", site_pages.reset),
+    "image_scrapers": (site_pages.scrape,),
+    "subsection_order": FunctionSortKey(site_pages.order, "figure order"),
+    "within_subsection_order": site_pages.Within,
     "filename_pattern": r"plot_",
-    "within_subsection_order": "FileNameSortKey",
     "abort_on_example_error": True,
+    "run_stale_examples": True,  # an example that is not run is missing from the pages of its functions
     "download_all_examples": False,
     "capture_repr": (),
     "show_memory": False,
     "show_signature": False,
     "min_reported_time": float("inf"),
 }
-
-rinoh_documents = [
-    {
-        "doc": "index",
-        "target": "brain-plot-eeg-guide",
-        "title": "brain-plot: EEG Plotting Guide",
-        "author": author,
-        "template": "guide.rtt",
-    },
-]
-
-
-def _pdf_gallery_images(app, doctree, docname):
-    # Sphinx-Gallery's responsive HTML image node has no rinoh handler.
-    # Embed at true printed physical width (89 mm single column / 183 mm double column).
-    if app.builder.name != "rinoh":
-        return
-    wide_keys = ("plot_03_", "plot_08_", "plot_09_", "plot_10_", "plot_11_", "plot_12_", "plot_13_")
-    for node in list(doctree.findall(imgsgnode)):
-        uri = str(Path(app.srcdir) / node["uri"].lstrip("/"))
-        wide = any(k in node["uri"] for k in wide_keys)
-        width = "183mm" if wide else "89mm"
-        node.replace_self(nodes.image(uri=uri, alt=node["alt"], width=width, align="center", candidates={"*": uri}))
-
-
-def _pdf_docstrings(app, what, name, obj, options, lines):
-    # The PDF's bundled fonts do not cover CJK. The English unit reminder
-    # already precedes this duplicate; keep the bilingual form in help/HTML.
-    if app.builder.name == "rinoh" and name.startswith("brainplot."):
-        for i, line in enumerate(lines):
-            lines[i] = line.replace(" (times 单位为秒)", "").replace("times 单位为秒", "times in seconds")
+suppress_warnings = ["config.cache"]  # sort keys and the scraper are functions
 
 
 def setup(app):
-    app.connect("autodoc-process-docstring", _pdf_docstrings, priority=400)
-    app.connect("doctree-resolved", _pdf_gallery_images)
+    site_pages.check_examples()
+    app.connect("source-read", site_pages.complete)
+    app.connect(
+        "autodoc-process-signature", site_pages.short_signature, priority=400
+    )  # numpydoc is at 500
+    app.connect("autodoc-process-docstring", site_pages.tidy, priority=400)
+    app.connect("build-finished", site_pages.check_links)

@@ -31,7 +31,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _make_64ch_info(sfreq: float = 250.0) -> mne.Info:
-    montage = mne.channels.make_standard_montage("standard_1020")
+    montage = mne.channels.make_standard_montage(
+        "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"
+    )
     ch_names = montage.ch_names[:64]
     info = mne.create_info(ch_names=ch_names, sfreq=sfreq, ch_types="eeg")
     info.set_montage(montage)
@@ -39,7 +41,9 @@ def _make_64ch_info(sfreq: float = 250.0) -> mne.Info:
 
 
 def _make_small_info(n_ch: int = 8, sfreq: float = 250.0) -> mne.Info:
-    montage = mne.channels.make_standard_montage("standard_1020")
+    montage = mne.channels.make_standard_montage(
+        "colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020"
+    )
     picks = ["Fp1", "Fp2", "F3", "F4", "C3", "C4", "P3", "P4"][:n_ch]
     info = mne.create_info(ch_names=picks, sfreq=sfreq, ch_types="eeg")
     info.set_montage(montage)
@@ -72,8 +76,8 @@ def test_plot_loaded_64ch_evoked_save_passes_strict_qa(tmp_path: Path) -> None:
         disp.close()
 
 
-@pytest.mark.parametrize("kind", ["joint", "topo_grid"])
-def test_plot_loaded_evoked_spatial_views_forward_info(tmp_path: Path, kind: str) -> None:
+@pytest.mark.parametrize(("kind", "options"), [("butterfly_topomap", {}), ("waveform", {"by": "electrode"})])
+def test_plot_loaded_evoked_spatial_views_forward_info(tmp_path: Path, kind: str, options: dict) -> None:
     info = _make_small_info(8)
     rng = np.random.default_rng(11)
     t = np.linspace(-0.2, 0.6, 200)
@@ -84,7 +88,7 @@ def test_plot_loaded_evoked_spatial_views_forward_info(tmp_path: Path, kind: str
 
     bundle = bp.load(fif_path)
     out_png = tmp_path / f"evoked_{kind}.png"
-    disp = bp.plot(bundle, kind=kind)
+    disp = bp.plot(bundle, kind=kind, **options)
     try:
         saved = disp.save(out_png, dpi=150)
         assert saved == out_png and out_png.is_file()
@@ -93,9 +97,11 @@ def test_plot_loaded_evoked_spatial_views_forward_info(tmp_path: Path, kind: str
         disp.close()
 
 
-@pytest.mark.parametrize("kind", ["joint", "topo_grid"])
+@pytest.mark.parametrize(("kind", "options"), [("tfr_topomap", {}), ("tfr", {"by": "electrode"})])
 @pytest.mark.parametrize("ndim", [3, 4])
-def test_plot_loaded_tfr_spatial_views_receive_3d_data_and_info(tmp_path: Path, kind: str, ndim: int) -> None:
+def test_plot_loaded_tfr_spatial_views_receive_3d_data_and_info(
+    tmp_path: Path, kind: str, options: dict, ndim: int
+) -> None:
     info = _make_small_info(8)
     ch_names = list(info["ch_names"])
     pos = np.array([ch["loc"][:3] for ch in info["chs"]], dtype=np.float64)
@@ -120,7 +126,7 @@ def test_plot_loaded_tfr_spatial_views_receive_3d_data_and_info(tmp_path: Path, 
         aux={"measure": "power", "label": "dB"},
     )
     out_png = tmp_path / f"tfr_{ndim}d_{kind}.png"
-    disp = bp.plot(bundle, kind=kind)
+    disp = bp.plot(bundle, kind=kind, **options)
     try:
         saved = disp.save(out_png, dpi=150)
         assert saved == out_png and out_png.is_file()
@@ -146,7 +152,7 @@ def test_plot_loaded_mne_tfr_h5_preserves_montage_for_joint(tmp_path: Path, monk
     bundle = bp.load(tfr_path)
     assert bundle.montage is not None
     out_png = tmp_path / "tfr_h5_joint.png"
-    disp = bp.plot(bundle, kind="joint")
+    disp = bp.plot(bundle, kind="tfr_topomap")
     try:
         saved = disp.save(out_png, dpi=150)
         assert saved == out_png and out_png.is_file()
@@ -212,6 +218,10 @@ def test_wheel_build_zero_setuptools_warnings_and_contains_fonts_and_license(tmp
     assert len(wheels) == 1, wheels
     with zipfile.ZipFile(wheels[0]) as zf:
         names = set(zf.namelist())
+        expected_data = {
+            p.relative_to(REPO_ROOT).as_posix() for p in (REPO_ROOT / "brainplot/_data").glob("*") if p.is_file()
+        }
+        assert expected_data and expected_data <= names, expected_data - names
         expected_fonts = {
             "brainplot/fonts/Arimo-Regular.ttf",
             "brainplot/fonts/Arimo-Bold.ttf",
@@ -401,6 +411,6 @@ def test_pre_commit_routes_four_previously_missing_regression_suites() -> None:
 
     assert "tests/test_hard_gate_qa.py" in mod.route_tests(["brainplot/_qa.py"])
     assert "tests/test_erp_topo_grid.py" in mod.route_tests(["brainplot/_render/_scalp.py"])
-    assert "tests/test_legacy_pixel_parity.py" in mod.route_tests(["brainplot/_render/_scalp.py"])
+    assert "tests/test_figure_baselines.py" in mod.route_tests(["brainplot/_render/_scalp.py"])
     assert "tests/test_short_segment_merge.py" in mod.route_tests(["brainplot/compute.py"])
     assert "tests/test_p1_plot_loaded_packaging_export_qa.py" in mod.route_tests(["pyproject.toml"])

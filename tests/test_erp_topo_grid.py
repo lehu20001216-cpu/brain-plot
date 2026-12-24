@@ -1,168 +1,112 @@
-"""Regression and performance tests for 2D topographic inset box layout and ERP topo-grid."""
+"""Waveforms at their place on the head: the grid of electrodes, the room each row gets, and what stays free."""
 
 from __future__ import annotations
-
-import time
 
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import mne
 import numpy as np
 import pytest
 
-from brainplot._render._scalp import _compute_topo_inset_boxes, _project_scalp_positions
-from brainplot._render.waveform import (
-    _compute_topo_inset_boxes as _waveform_compute_topo_inset_boxes,
-    render_erp_topo_grid,
-)
+import brainplot as bp
+from brainplot._render._scalp import _electrode_grid, _project_scalp_positions
 
-AVAIL_MM = (8.0, 12.0, 164.0, 108.0)
-FIG_W_MM = 180.0
-FIG_H_MM = 130.0
+CAP_28 = ("Fp1 Fp2 F7 F3 Fz F4 F8 FC3 FCz FC4 C5 C3 Cz C4 C6 CPz P7 P3 Pz P4 P8 PO7 PO3 PO4 PO8 O1 Oz O2").split()
 
 
-def _make_montage_info(montage_name: str) -> mne.Info:
-    montage = mne.channels.make_standard_montage(montage_name)
-    info = mne.create_info(list(montage.ch_names), sfreq=250.0, ch_types="eeg")
-    info.set_montage(montage)
-    return info
+def _info(montage="biosemi64", names=None):
+    cap = mne.channels.make_standard_montage(montage)
+    return mne.create_info(list(names or cap.ch_names), 250.0, "eeg").set_montage(cap)
 
 
-def _assert_zero_pairwise_overlap(boxes_mm: list[tuple[float, float, float, float]], tol: float = 1e-9) -> None:
-    arr = np.asarray(boxes_mm, dtype=float)
-    assert arr.ndim == 2 and arr.shape[1] == 4
-    assert np.all(arr[:, 2] > 0.0) and np.all(arr[:, 3] > 0.0)
-    n = len(arr)
-    for i in range(n):
-        x0_i, y0_i, w_i, h_i = arr[i]
-        x1_i = x0_i + w_i
-        y1_i = y0_i + h_i
-        for j in range(i + 1, n):
-            x0_j, y0_j, w_j, h_j = arr[j]
-            x1_j = x0_j + w_j
-            y1_j = y0_j + h_j
-            separated = x1_i <= x0_j + tol or x1_j <= x0_i + tol or y1_i <= y0_j + tol or y1_j <= y0_i + tol
-            assert separated, f"Inset boxes {i} and {j} overlap: {arr[i]} vs {arr[j]}"
+def _grid(info):
+    return _electrode_grid(info["ch_names"], _project_scalp_positions(info)[0])
 
 
-def _assert_valid_canvas_bounds(
-    boxes_fig: list[list[float]],
-    boxes_mm: list[tuple[float, float, float, float]],
-    avail_mm: tuple[float, float, float, float],
-    tol: float = 1e-6,
-) -> None:
-    ax0, ay0, aw, ah = avail_mm
-    ax1 = ax0 + aw
-    ay1 = ay0 + ah
-    for idx, (x0, y0, w, h) in enumerate(boxes_mm):
-        assert w > 0.0 and h > 0.0, f"Box {idx} has non-positive size: {(w, h)}"
-        assert x0 >= ax0 - tol and x0 + w <= ax1 + tol, f"Box {idx} x-range [{x0}, {x0 + w}] outside [{ax0}, {ax1}]"
-        assert y0 >= ay0 - tol and y0 + h <= ay1 + tol, f"Box {idx} y-range [{y0}, {y0 + h}] outside [{ay0}, {ay1}]"
-    for idx, (fx0, fy0, fw, fh) in enumerate(boxes_fig):
-        assert fw > 0.0 and fh > 0.0, f"Figure box {idx} has non-positive size: {(fw, fh)}"
-        assert fx0 >= -tol and fx0 + fw <= 1.0 + tol, f"Figure box {idx} x-range outside [0, 1]"
-        assert fy0 >= -tol and fy0 + fh <= 1.0 + tol, f"Figure box {idx} y-range outside [0, 1]"
+def _draw(info, scale=None, n=2, **kwargs):
+    times = np.linspace(-0.2, 0.8, 101)
+    size = np.ones(len(info["ch_names"])) if scale is None else np.asarray(scale, dtype=float)
+    wave = np.exp(-((times - 0.3) ** 2) / 0.01)
+    data = {f"C{k}": mne.EvokedArray(1e-6 * (k + 1) * np.outer(size, wave), info, tmin=-0.2) for k in range(n)}
+    return bp.erp.waveform(data, by="electrode", **kwargs)
 
 
-def test_waveform_reexports_scalp_compute_topo_inset_boxes() -> None:
-    assert _waveform_compute_topo_inset_boxes is _compute_topo_inset_boxes
+def _panels(d):
+    size = np.tile(d.fig.get_size_inches() * 25.4, 2)
+    return np.array([a.get_position().bounds * size for a in d.fig.axes if getattr(a, "_brainplot_topo_inset", False)])
 
 
-@pytest.mark.parametrize("montage_name,expected_n", [("biosemi128", 128), ("biosemi256", 256)])
-def test_high_density_topo_inset_boxes_deterministic_non_overlapping_and_fast(
-    montage_name: str, expected_n: int
-) -> None:
-    info = _make_montage_info(montage_name)
-    xy_norm, _ = _project_scalp_positions(info)
-    assert len(xy_norm) == expected_n
-
-    t0 = time.perf_counter()
-    res1 = _compute_topo_inset_boxes(xy_norm, AVAIL_MM, FIG_W_MM, FIG_H_MM)
-    elapsed_s = time.perf_counter() - t0
-    res2 = _compute_topo_inset_boxes(xy_norm, AVAIL_MM, FIG_W_MM, FIG_H_MM)
-
-    boxes_fig_1, boxes_mm_1, head_1, size_1 = res1
-    boxes_fig_2, boxes_mm_2, head_2, size_2 = res2
-
-    assert len(boxes_fig_1) == expected_n
-    assert len(boxes_mm_1) == expected_n
-    assert boxes_fig_1 == boxes_fig_2
-    assert boxes_mm_1 == boxes_mm_2
-    assert head_1 == head_2
-    assert size_1 == size_2
-
-    _assert_zero_pairwise_overlap(boxes_mm_1)
-    _assert_valid_canvas_bounds(boxes_fig_1, boxes_mm_1, AVAIL_MM)
-    assert elapsed_s < 1.0, f"_compute_topo_inset_boxes({montage_name}) took {elapsed_s:.3f}s (expected < 1.0s)"
+def _overlaps(boxes):
+    low, high = boxes[:, None, :2], boxes[:, None, :2] + boxes[:, None, 2:]
+    room = np.minimum(high, high.swapaxes(0, 1)) - np.maximum(low, low.swapaxes(0, 1))
+    return np.triu((room > 1e-6).all(-1), 1).sum()
 
 
-def test_coincident_and_near_duplicate_sensor_coordinates_separate_deterministically() -> None:
-    xy_norm = np.array(
-        [
-            [0.0, 0.0],
-            [0.0, 0.0],
-            [0.0, 0.0],
-            [1e-12, 0.0],
-            [0.0, 1e-12],
-            [0.4, 0.2],
-            [0.4, 0.2],
-            [-0.4, -0.2],
-        ],
-        dtype=float,
-    )
-    res1 = _compute_topo_inset_boxes(xy_norm, AVAIL_MM, FIG_W_MM, FIG_H_MM)
-    res2 = _compute_topo_inset_boxes(xy_norm, AVAIL_MM, FIG_W_MM, FIG_H_MM)
-
-    boxes_fig_1, boxes_mm_1, head_1, size_1 = res1
-    assert res1 == res2
-    assert len(boxes_mm_1) == len(xy_norm)
-    assert np.all(np.isfinite(boxes_mm_1))
-    assert np.all(np.isfinite(boxes_fig_1))
-    assert np.all(np.isfinite(head_1))
-    assert size_1[0] > 0.0 and size_1[1] > 0.0
-
-    # Coincident pair (0, 1) must separate deterministically along x with index 0 left of index 1
-    assert boxes_mm_1[0][0] < boxes_mm_1[1][0]
-    _assert_zero_pairwise_overlap(boxes_mm_1)
-    _assert_valid_canvas_bounds(boxes_fig_1, boxes_mm_1, AVAIL_MM)
+def test_28_electrodes_stand_in_level_symmetric_rows_of_at_most_five():
+    info = _info(names=CAP_28)
+    at = dict(zip(CAP_28, _grid(info).tolist()))
+    assert max(c for c, _ in at.values()) == 2
+    assert at["P7"][1] == at["Pz"][1] == at["P8"][1]
+    for left, right in (("F7", "F8"), ("C3", "C4"), ("PO7", "PO8"), ("O1", "O2")):
+        assert at[left] == [-at[right][0], at[right][1]]
+    assert at["F7"][0] < at["F3"][0] < at["Fz"][0] == 0
 
 
-def test_single_channel_topo_inset_box_unchanged() -> None:
-    xy_norm = np.array([[0.0, 0.0]], dtype=float)
-    boxes_fig, boxes_mm, head, (bw, bh) = _compute_topo_inset_boxes(xy_norm, AVAIL_MM, FIG_W_MM, FIG_H_MM)
-    assert len(boxes_fig) == 1
-    assert len(boxes_mm) == 1
-    assert np.isclose(bh, min(0.24 * AVAIL_MM[3], 24.0))
-    assert np.isclose(bw, bh * 1.35)
-    assert head[2] > 0.0
-    _assert_valid_canvas_bounds(boxes_fig, boxes_mm, AVAIL_MM)
+def test_64_electrodes_leave_no_gap_inside_a_row():
+    info = _info()
+    grid = _grid(info)
+    for row in np.unique(grid[:, 1]):
+        columns = np.sort(grid[grid[:, 1] == row, 0])
+        assert (np.diff(columns) == 1).all() and columns.sum() == 0
 
 
-def test_render_erp_topo_grid_biosemi128_non_overlapping() -> None:
-    info = _make_montage_info("biosemi128")
-    times = np.linspace(-0.1, 0.5, 61)
-    rng = np.random.default_rng(7)
-    n_ch = len(info["ch_names"])
-    means = rng.normal(0.0, 1.5, size=(2, n_ch, times.size))
+@pytest.mark.parametrize("montage", ["biosemi128", "GSN-HydroCel-128"])
+def test_caps_without_1020_names_get_a_place_each_near_where_they_sit(montage):
+    info = _info(montage)
+    grid, xy = _grid(info), _project_scalp_positions(info)[0]
+    assert len(np.unique(grid, axis=0)) == len(grid)
+    assert np.corrcoef(grid[:, 0], xy[:, 0])[0, 1] > 0.95
+    assert np.corrcoef(grid[:, 1], xy[:, 1])[0, 1] > 0.95
 
-    fig, meta = render_erp_topo_grid(
-        info,
-        times,
-        means,
-        labels=["Standard", "Target"],
-        title="Biosemi-128 ERP Topo Grid",
-    )
-    try:
-        insets = [a for a in fig.axes if getattr(a, "_brainplot_topo_inset", False)]
-        assert len(insets) == 128
-        boxes_fig = [list(a.get_position().bounds) for a in insets]
-        _assert_zero_pairwise_overlap(
-            [(b[0] * FIG_W_MM, b[1] * FIG_H_MM, b[2] * FIG_W_MM, b[3] * FIG_H_MM) for b in boxes_fig],
-            tol=1e-4,
-        )
-        assert len(meta["channel_axes"]) == 128
-        assert meta["box_size_mm"][0] > 0.0 and meta["box_size_mm"][1] > 0.0
-    finally:
-        plt.close(fig)
+
+@pytest.mark.parametrize("info", [_info(names=CAP_28), _info(), _info("biosemi128"), _info(names=["Cz"])])
+def test_panels_never_overlap_and_stay_inside_the_head(info):
+    d = _draw(info)
+    boxes = _panels(d)
+    assert len(boxes) == len(info["ch_names"]) and _overlaps(boxes) == 0
+    head = next(a for a in d.fig.axes if getattr(a, "_brainplot_is_background", False))
+    centre = head.transData.transform((0, 0)) / d.fig.dpi * 25.4
+    radius = head.transData.transform((1, 0))[0] / d.fig.dpi * 25.4 - centre[0]
+    assert (np.hypot(*(boxes[:, :2] + boxes[:, 2:] / 2 - centre).T) < radius).all()
+    d.close()
+
+
+def test_rows_share_one_scale_and_quiet_rows_take_less_room():
+    info = _info(names=CAP_28)
+    d = _draw(info, scale=[9 if n[0] in "PO" else 2 for n in CAP_28])
+    axes = {n: a for n, a in zip(CAP_28, (a for a in d.fig.axes if getattr(a, "_brainplot_topo_inset", False)))}
+    per_mm = {n: np.ptp(a.get_ylim()) / a.get_position().height for n, a in axes.items()}
+    assert np.allclose(list(per_mm.values()), per_mm["Oz"])
+    assert axes["Fz"].get_position().height < 0.75 * axes["Oz"].get_position().height
+    scale = next(a for a in d.fig.axes if getattr(a, "_brainplot_topo_scale", False))
+    assert np.ptp(scale.get_ylim()) / scale.get_position().height == pytest.approx(per_mm["Oz"])
+    d.close()
+
+
+def test_title_and_limits_reach_the_panels(tmp_path):
+    d = _draw(_info(names=CAP_28), title="N170", ylim=(-4, 6), xlim=(-0.1, 0.6))
+    panels = [a for a in d.fig.axes if getattr(a, "_brainplot_topo_inset", False)]
+    assert {a.get_ylim() for a in panels} == {(-4.0, 6.0)} and {a.get_xlim() for a in panels} == {(-0.1, 0.6)}
+    assert "N170" in [t.get_text() for t in d.fig.texts]
+    d.save(tmp_path / "grid.png")
+
+
+def test_a_flat_electrode_does_not_stop_saving(tmp_path):
+    _draw(_info(names=CAP_28), scale=[n != "Cz" for n in CAP_28]).save(tmp_path / "flat.png")
+
+
+def test_one_condition_has_no_key():
+    d = _draw(_info(names=CAP_28), n=1)
+    assert not d.fig.legends
+    d.close()

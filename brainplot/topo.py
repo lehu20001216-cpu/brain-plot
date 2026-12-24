@@ -1,14 +1,14 @@
 """Scalp topography domain namespace (``brainplot.topo`` / ``bp.topo``).
 
-Covers single scalp topomaps, multi-timepoint topomap rows, spectral band
-topomaps, uncertainty-encoded topomaps (mean + SE/SD), and framed slide
-template maps::
+There is one figure here, ``topomap``; what you pass decides how the maps are laid out::
 
     import brainplot as bp
 
-    disp = bp.topo.plot(evoked, time=0.35)
-    disp = bp.topo.plot(evoked, times=[0.10, 0.25, 0.40], kind="row")
-    disp = bp.topo.plot(mean_uv, info=info, uncertainty=se_uv, kind="uncertainty", unit="uV")
+    disp = bp.topo.topomap(evoked, times=0.35)
+    disp = bp.topo.topomap(evoked, times=[0.10, 0.25, 0.40])
+    disp = bp.topo.topomap({"A": evoked_a, "B": evoked_b}, components=[("N400", 0.3, 0.5)])
+    disp = bp.topo.topomap(spectrum, bands={"Alpha": (8, 13)})
+    disp = bp.topo.topomap(mean_uv, info=info, uncertainty=se_uv, unit="uV")
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from ._display import Display
-from ._namespace import validate_kind
+from ._namespace import figure_getattr, validate_kind
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
@@ -25,19 +25,19 @@ from ._pipeline import (
     root_figure,
     scoped_style,
 )
-from ._slide_helpers import TOPO, common_sphere, shared_vmax, to_info_order
-from ._slide_helpers import topomap as template
+from ._signature import takes
+from ._slide_helpers import TOPO, common_sphere, shared_vmax, to_info_order, without_bads  # noqa: F401
+from ._slide_helpers import topomap as _template
+from ._tokens import MAGNITUDE_CMAP
 
 __all__ = [
     "plot",
-    "template",
-    "TOPO",
     "common_sphere",
     "to_info_order",
     "shared_vmax",
 ]
 
-_TOPO_KINDS = ("auto", "single", "row", "psd", "uncertainty", "template")
+_TOPO_KINDS = ("topomap",)
 
 
 def _plot_uncertainty_direct(
@@ -65,9 +65,9 @@ def _plot_uncertainty_direct(
         if hasattr(data, "info"):
             info = data.info
         else:
-            raise ValueError("bp.topo.plot(..., kind='uncertainty') requires info= (mne.Info).")
+            raise ValueError("bp.topo.topomap() with uncertainty requires info= (mne.Info).")
     if uncertainty is None:
-        raise ValueError("bp.topo.plot(..., kind='uncertainty') requires uncertainty= (per-channel SE/SD array).")
+        raise ValueError("bp.topo.topomap() with uncertainty requires uncertainty= (per-channel SE/SD array).")
 
     unc_arr = np.asarray(uncertainty, dtype=float)
     if unc_arr.ndim != 1 or unc_arr.size != len(info["ch_names"]):
@@ -78,10 +78,10 @@ def _plot_uncertainty_direct(
         raise ValueError("uncertainty values must be finite and non-negative.")
 
     active = resolve_style(style)
-    axes = kwargs.pop("axes", None)
+    axes = kwargs.pop("ax", None)
     subfig = kwargs.pop("subfig", None)
     if axes is not None and subfig is not None:
-        raise ValueError("Cannot specify both 'axes' and 'subfig'.")
+        raise ValueError("Cannot specify both 'ax' and 'subfig'.")
     own_fig = axes is None and subfig is None
     if subfig is not None:
         if not isinstance(subfig, SubFigure):
@@ -92,7 +92,7 @@ def _plot_uncertainty_direct(
         ax_mean, ax_unc = axes
         fig = root_figure(ax_mean)
     else:
-        fig = Figure(figsize=(5.4, 2.5), dpi=150, facecolor=active.facecolor, layout="constrained")
+        fig = Figure(figsize=(3.4, 1.6), dpi=300, facecolor=active.facecolor, layout="constrained")
         FigureCanvasAgg(fig)
         ax_mean, ax_unc = fig.subplots(1, 2)
 
@@ -106,24 +106,26 @@ def _plot_uncertainty_direct(
         style=style,
         **kwargs,
     )
-    ax_mean.set_title("Mean", fontproperties=house_font(8.0), color=active.ink, pad=4)
+    ax_mean.set_title("Mean", fontproperties=house_font(active.title_size), color=active.ink, pad=4)
 
-    vmax_u = float(np.max(unc_arr)) if float(np.max(unc_arr)) > 0 else 1.0
+    vmax_u = float(without_bads(unc_arr, info)[0].max()) or 1.0
     plot_topomap(
         unc_arr,
         info=info,
         unit=unit or "uV",
         vlim=(0.0, vmax_u),
-        cmap="YlOrRd",
+        cmap=MAGNITUDE_CMAP,
         ax=ax_unc,
         style=style,
     )
-    ax_unc.set_title(f"Uncertainty ({uncertainty_label})", fontproperties=house_font(8.0), color=active.ink, pad=4)
+    ax_unc.set_title(
+        f"Uncertainty ({uncertainty_label})", fontproperties=house_font(active.title_size), color=active.ink, pad=4
+    )
 
-    if (own_fig or subfig is not None) and active.name != "legacy":
+    if own_fig or subfig is not None:
         if ax_mean.images:
             cb_m = fig.colorbar(ax_mean.images[0], ax=ax_mean, shrink=0.72, fraction=0.06, pad=0.04)
-            style_colorbar(cb_m, vlim=ax_mean.images[0].get_clim(), label=unit or "µV")
+            style_colorbar(cb_m, vlim=ax_mean.images[0].get_clim(), label="µV" if unit in (None, "uV") else unit)
         if ax_unc.images:
             cb_u = fig.colorbar(ax_unc.images[0], ax=ax_unc, shrink=0.72, fraction=0.06, pad=0.04)
             style_colorbar(cb_u, vlim=(0.0, vmax_u), label=uncertainty_label)
@@ -135,26 +137,41 @@ def plot(
     data: Any,
     second: Any = None,
     *,
-    kind: str = "auto",
+    kind: str = "topomap",
     uncertainty: Any = None,
     ax: Any = None,
     subfig: Any = None,
     cax: Any = None,
     style: Any = None,
+    compose: bool = False,
+    diameter_mm: float | None = None,
+    quantity: str | None = None,
     **kwargs: Any,
 ) -> Display:
-    """Plot scalp topographies (single map, time-series row, PSD band map, or uncertainty map).
+    """Plot scalp maps: one, a row over time, a condition × component table, one per band, or a mean with its error.
 
     Parameters
     ----------
     data : mne.Evoked | array-like | matplotlib.axes.Axes
-        MNE ``Evoked``, 1-D/2-D channel array, or target ``Axes`` (for ``kind='template'``).
+        MNE ``Evoked``, 1-D/2-D channel array, ``{condition: Evoked}`` with ``components``, or an
+        ``Axes`` to draw one framed map on, followed by ``vec, info, sphere, vmax, colour``.
     second : mne.Info | float | None, optional
-        Optional positional ``mne.Info`` (for arrays) or scalar ``time`` in seconds (for ``Evoked``).
-    kind : {'auto', 'single', 'row', 'psd', 'uncertainty', 'template'}, default 'auto'
-        Topomap plot variant.
+        Optional positional ``mne.Info`` (for arrays) or scalar ``times`` in seconds (for ``Evoked``).
+    kind : {'topomap'}, default 'topomap'
+        The only figure of this domain.
+    by : {'time', 'band'} | None, optional
+        Lay the maps out by time or show band power; follows from ``times``, ``bands`` or a Spectrum when left out.
+    components : sequence | None, optional
+        ``[(name, tmin, tmax), ...]`` for one map per condition and component.
+    windows : (start, end) | list of (start, end) | None, optional
+        Seconds; the mean map of an ``Evoked``, or one per condition of ``{condition: Evoked}``, on one scale.
+        ``difference=True`` adds first minus second, or with more conditions each minus the first; ``mask`` then marks
+        electrodes on the last map.
     uncertainty : array-like | None, optional
-        Per-channel uncertainty (SE or SD) array for ``kind='uncertainty'``.
+        Per-channel SE or SD drawn beside the mean. For subjects × channels data pass ``error='se'`` or ``'sd'``
+        instead. ``method``: ``'adjacent'`` (mean beside SE; the default for papers), ``'ci'`` (lower limit, mean,
+        upper limit), ``'markers'`` (ring size = SE), ``'range'`` or ``'corners'`` (two-dimensional colour),
+        ``'hop'`` (bootstrap mean maps; with ``gif=`` a path, an animation is written there and the path returned).
     ax, subfig, cax : matplotlib Axes / SubFigure, optional
         Optional target containers for composition inside ``bp.mosaic``.
     style : str | Style | None, optional
@@ -167,7 +184,16 @@ def plot(
     Display
         :class:`brainplot.Display` handle wrapping the rendered figure.
     """
-    validate_kind(kind, _TOPO_KINDS, "topo")
+    old_kind, kind = kind, validate_kind(kind, _TOPO_KINDS, "topo", kwargs)
+    by, gif = kwargs.pop("by", None), kwargs.pop("gif", None)
+    if by not in (None, "time", "band"):
+        raise ValueError(f"by must be 'time', 'band' or None; got {by!r}.")
+    if gif is not None:
+        if kwargs.pop("method", None) != "hop":
+            raise ValueError(
+                "gif= needs method='hop'; for maps moving through time use bp.erp.waveform_topomap(gif=...)."
+            )
+        return _hop_gif(data, gif, info=kwargs.pop("info", second), style=style, **kwargs)
 
     if ax is not None:
         kwargs["ax"] = ax
@@ -178,23 +204,38 @@ def plot(
     if style is not None:
         kwargs["style"] = style
 
-    resolved = kind
-    if resolved == "auto":
-        if uncertainty is not None:
-            resolved = "uncertainty"
-        elif "times" in kwargs and kwargs["times"] is not None:
-            resolved = "row"
-        elif "band_label" in kwargs or "bands" in kwargs or (hasattr(data, "freqs") and hasattr(data, "get_data")):
-            resolved = "psd"
-        else:
-            resolved = "single"
+    from matplotlib.axes import Axes
+    import numpy as np
+
+    t_arg = kwargs.get("times")
+    is_scalar_time = isinstance(t_arg, (int, float, np.integer, np.floating)) and not isinstance(
+        t_arg, (bool, np.bool_)
+    )
+
+    if isinstance(data, Axes):
+        resolved = "template"
+    elif kwargs.get("components") is not None:
+        resolved = "table"
+    elif uncertainty is not None or "error" in kwargs or "method" in kwargs:
+        resolved = "uncertainty"
+    elif by == "band":
+        resolved = "psd"
+    elif by == "time" or (t_arg is not None and not is_scalar_time and old_kind != "single"):
+        resolved = "row"
+    elif "band_label" in kwargs or "bands" in kwargs or (hasattr(data, "freqs") and hasattr(data, "get_data")):
+        resolved = "psd"
+    else:
+        resolved = "single"
 
     post_opts = collect_post_plot_options(kwargs)
-    style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}))
+    figure = "topomap" if resolved in ("single", "row") else None
+    style_ov = extract_style_overrides(
+        kwargs, keep=frozenset({"cmap"}), figure=figure, takes=takes(figure) if figure else ()
+    )
 
     with scoped_style(style_ov) as active:
         if resolved == "template":
-            ax_out = template(data, second, **kwargs)
+            ax_out = _template(data, second, **kwargs)
             disp = Display(root_figure(ax_out), ax_out, kind="topomap")
             return apply_post_plot_options(disp, post_opts, active=active)
 
@@ -209,11 +250,19 @@ def plot(
                 elif isinstance(second, (int, float, np.integer, np.floating)) and not isinstance(
                     second, (bool, np.bool_)
                 ):
-                    kwargs.setdefault("time", float(second))
+                    kwargs.setdefault("times", float(second))
 
+            method = str(kwargs.pop("method", "adjacent"))
             error_mode = str(kwargs.pop("error", "se")).strip().lower()
-            if error_mode not in ("se", "sd"):
-                raise ValueError(f"error must be 'se' or 'sd'; got {error_mode!r}.")
+            if error_mode not in ("se", "sd") or (error_mode == "sd" and method != "adjacent"):
+                raise ValueError(f"error must be 'se', or 'sd' with method='adjacent'; got {error_mode!r}.")
+            if method != "adjacent":
+                from ._render.topo_uncertainty import draw
+
+                kwargs.pop("compose", None)
+                fig, map_axes = draw(data, uncertainty, method=method, **kwargs)
+                disp = Display(fig, map_axes[0], kind="topo_uncertainty")
+                return apply_post_plot_options(disp, post_opts, active=active)
 
             prov_steps: list[dict[str, Any]] = []
             if uncertainty is None:
@@ -224,8 +273,9 @@ def plot(
                     and "Evoked" in type(data[0]).__name__
                 ):
                     kwargs.setdefault("info", data[0].info)
-                    t_val = kwargs.pop("time", None)
-                    t_win = kwargs.pop("times", None)
+                    t_raw = kwargs.pop("times", None)
+                    t_win = t_raw if t_raw is not None and not np.isscalar(t_raw) else None
+                    t_val = float(t_raw) if t_raw is not None and np.isscalar(t_raw) else None
                     ev_vecs = []
                     for ev in data:
                         if t_win is not None:
@@ -296,9 +346,9 @@ def plot(
                     info = kwargs.pop("info", second)
                     psd_vals = np.asarray(data, dtype=float)
                 if info is None:
-                    raise ValueError("bp.topo.plot(..., kind='psd', bands=...) requires info= (mne.Info).")
+                    raise ValueError("bp.topo.topomap(..., bands=...) requires info= (mne.Info).")
                 if freqs_arr is None:
-                    raise ValueError("bp.topo.plot(..., kind='psd', bands=...) requires freqs= for array inputs.")
+                    raise ValueError("bp.topo.topomap(..., bands=...) requires freqs= for array inputs.")
                 if not is_spectrum and picks is not None:
                     from ._render.topomap import _picked_info
 
@@ -326,7 +376,7 @@ def plot(
                     target_container = kwargs.get("subfig") or fig
                     target_container.suptitle(
                         str(row_title),
-                        fontproperties=house_font(active.title_size + 0.5, legacy=(active.name == "legacy")),
+                        fontproperties=house_font(active.title_size + 0.5),
                         color=active.ink,
                     )
                 fig._brainplot_provenance = {
@@ -345,13 +395,13 @@ def plot(
                 disp = Display(fig, list(row_axes), kind="psd_topomap")
                 return apply_post_plot_options(disp, post_opts, active=active)
 
-            external_cax, _own_fig = prepare_axes_and_cax(kwargs, with_cax=(active.name != "legacy"))
+            external_cax, _own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
 
             if is_spectrum:
                 freqs_arr, psd_vals, _sem, spec_info = extract_spectrum(data, picks=picks, average_channels=False)
                 info = kwargs.pop("info", spec_info if spec_info is not None else second)
                 if info is None:
-                    raise ValueError("bp.topo.plot(..., kind='psd') requires info= (mne.Info).")
+                    raise ValueError("bp.topo.topomap(..., by='band') requires info= (mne.Info).")
                 lo_f = float(freqs_arr[0]) if fmin is None else float(fmin)
                 hi_f = float(freqs_arr[-1]) if fmax is None else float(fmax)
                 fmask = (freqs_arr >= lo_f - 1e-12) & (freqs_arr <= hi_f + 1e-12)
@@ -382,7 +432,7 @@ def plot(
             else:
                 info = kwargs.pop("info", second)
                 if info is None:
-                    raise ValueError("bp.topo.plot(..., kind='psd') requires info= (mne.Info).")
+                    raise ValueError("bp.topo.topomap(..., by='band') requires info= (mne.Info).")
                 if picks is not None:
                     from ._render.topomap import _picked_info
 
@@ -419,26 +469,22 @@ def plot(
                     raise TypeError("Cannot specify 'info' both positionally and by keyword.")
                 kwargs["info"] = second
             elif isinstance(second, (int, float, np.integer, np.floating)) and not isinstance(second, (bool, np.bool_)):
-                if "time" in kwargs:
-                    raise TypeError("Cannot specify 'time' both positionally and by keyword.")
-                kwargs["time"] = float(second)
+                if "times" in kwargs:
+                    raise TypeError("Cannot specify 'times' both positionally and by keyword.")
+                kwargs["times"] = float(second)
             else:
                 raise TypeError(
                     f"Unexpected second positional argument {second!r} in bp.topo.plot(); "
                     "pass an mne.Info or scalar time in seconds."
                 )
 
-        if "vmax" in kwargs and kwargs["vmax"] is not None:
-            vmax = kwargs.pop("vmax")
-            if "vlim" in kwargs and kwargs["vlim"] is not None:
-                raise ValueError("Cannot specify both 'vmax' and 'vlim'")
-            v = float(vmax)
-            kwargs["vlim"] = (-v, v)
+        if resolved == "table":
+            from ._render.presets import plot_topo_table
+
+            disp = plot_topo_table(data, **kwargs)
+            return apply_post_plot_options(disp, post_opts, active=active)
 
         if resolved == "row":
-            if "time" in kwargs and kwargs["time"] is not None:
-                raise ValueError("Cannot specify both 'time' and 'times'")
-            kwargs.pop("time", None)
             from ._render.topomap import plot_topomap_row
 
             subfig_arg = kwargs.get("subfig")
@@ -452,6 +498,51 @@ def plot(
 
         from ._render.topomap import plot_topomap
 
-        ax_single = plot_topomap(data, **kwargs)
-        disp = Display(root_figure(ax_single), ax_single, kind="topomap")
+        ax_single = plot_topomap(data, compose=compose, **kwargs)
+        nat_size = None
+        guides = None
+        if compose:
+            from ._guides import ColorGuide
+            from ._tokens import LAYOUT_TOKENS
+
+            d = float(LAYOUT_TOKENS.topo_row_mm if diameter_mm is None else diameter_mm)
+            nat_size = (d, d)
+            guides = []
+            if getattr(ax_single, "images", None):
+                im = ax_single.images[0]
+                unit_lbl = str(getattr(ax_single, "_brainplot_cbar_unit", "µV"))
+                guides.append(
+                    ColorGuide(cmap=im.get_cmap(), norm=im.norm, unit=unit_lbl, quantity=quantity or unit_lbl)
+                )
+        disp = Display(root_figure(ax_single), ax_single, kind="topomap", natural_size_mm=nat_size, guides=guides)
         return apply_post_plot_options(disp, post_opts, active=active)
+
+
+def _hop_gif(data: Any, path: Any, info: Any = None, **kwargs: Any) -> Any:
+    """Write an animated hypothetical outcome plot (one bootstrap mean map per frame) and return its path."""
+    from ._render.topo_uncertainty import hop_gif as write
+
+    return write(data, path, info=info, **kwargs)
+
+
+def _animate(data: Any, path: Any, **kwargs: Any) -> Any:
+    """Write a GIF of the scalp map moving through time above its waveform and return the path.
+
+    ``data`` is one Evoked (map above butterfly) or ``{name: Evoked}`` (one map per condition above their GFP curves).
+    ``picks`` puts the ERP of those electrodes below instead, with ``ci`` and ``windows`` as in ``bp.erp.plot``.
+    ``times`` are in seconds, every 20 ms by default; ``average`` is the window around each time.
+    """
+    from ._render.topo_animate import animate as write
+
+    return write(data, path, **kwargs)
+
+
+def _table(data: Any, components: Any, **kwargs: Any) -> Display:
+    return plot(data, components=components, **kwargs)
+
+
+def _timeseries(data: Any, times: Any, **kwargs: Any) -> Display:
+    return plot(data, times=times, **kwargs)
+
+
+__getattr__ = figure_getattr(__name__)

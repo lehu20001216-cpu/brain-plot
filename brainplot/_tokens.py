@@ -6,12 +6,25 @@ Pure data definitions — no pyplot, backend selection, or global rcParams mutat
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 MM = 1.0 / 25.4
 FONT_ORDER: tuple[str, ...] = ("Arial", "Helvetica", "Arimo", "Liberation Sans", "DejaVu Sans")
 
-# Print-safe Okabe-Ito 6-color palette (all swatches >= 3.87:1 WCAG contrast on white).
-OKABE_ITO_PRINT: tuple[str, ...] = ("#0072B2", "#D55E00", "#008A64", "#B86092", "#332288", "#222222")
+# Print-safe Okabe-Ito 6-color palette (house order: vermilion, blue, bluish green).
+OKABE_ITO_PRINT: tuple[str, ...] = ("#D55E00", "#0072B2", "#009E73", "#B86092", "#332288", "#222222")
+
+# House palette. Red and blue are reserved for signed values (voltage, t, dB), so conditions and microstates never
+# use them. Any two of the first five stay at least 37 CIELAB units apart, also under deuteranopia and protanopia.
+HOUSE_COLORS: tuple[str, ...] = ("#12A594", "#D08400", "#4B2E83", "#7A3B1A", "#9A7FDF", "#6B7785", "#6A8F2F")
+
+# Unsigned magnitudes (ITC, probability, standard error) use one hue that is neither red nor blue.
+# The colour theme (brainplot._themes) decides what these two registered maps hold.
+DIVERGING_CMAP = "brainplot_diverging"
+MAGNITUDE_CMAP = "brainplot_magnitude"
+
+# Two-factor second-factor dash redundancy (group 1 solid, group 2 dashed).
+TWO_FACTOR_DASHES: tuple[str, ...] = ("-", "--")
 
 # Seaborn colorblind qualitative palette.
 SEABORN_COLORBLIND: tuple[str, ...] = ("#0173B2", "#DE8F05", "#029E73", "#D55E00", "#CC78BC", "#CA9161")
@@ -34,7 +47,7 @@ MULTI_CONDITION_DASHES: tuple[str | tuple[float, tuple[float, ...]], ...] = (
 MICROSTATE_HATCHES: tuple[str, ...] = ("///", "...", "xxx", "---", "+++")
 
 # Supported diverging colormaps (RdBu_r default; coolwarm and PuOr_r cleanly selectable).
-DIVERGING_CMAPS: tuple[str, ...] = ("RdBu_r", "coolwarm", "PuOr_r")
+DIVERGING_CMAPS: tuple[str, ...] = (DIVERGING_CMAP, "RdBu_r", "coolwarm", "PuOr_r")
 
 _MICROSTATE_TAIL: tuple[str, ...] = (
     "#7A8A8A",
@@ -49,6 +62,7 @@ _MICROSTATE_TAIL: tuple[str, ...] = (
 )
 
 PALETTE_DEFINITIONS: dict[str, tuple[str, ...]] = {
+    "brain": HOUSE_COLORS,
     "okabe_ito_print": OKABE_ITO_PRINT,
     "colorblind": SEABORN_COLORBLIND,
     "psy_eeg": ("#2B5B84", "#C85A32", "#6C7A89", "#2E8B7A", "#8E6C88", "#D4A017", "#4A6FA5"),
@@ -60,8 +74,8 @@ PALETTE_DEFINITIONS: dict[str, tuple[str, ...]] = {
     # Paul Tol CVD-safe qualitative palettes.
     "tol_bright": ("#4477AA", "#EE6677", "#228833", "#CCBB44", "#66CCEE", "#AA3377", "#BBBBBB"),
     "tol_muted": ("#332288", "#88CCEE", "#44AA99", "#117733", "#999933", "#DDCC77", "#CC6677", "#882255"),
-    "microstate": MS_LANCET + _MICROSTATE_TAIL,
-    "microstate_legacy": LANCET + _MICROSTATE_TAIL,
+    "microstate": HOUSE_COLORS + _MICROSTATE_TAIL,
+    "microstate_lancet": MS_LANCET + _MICROSTATE_TAIL,
 }
 
 
@@ -84,6 +98,21 @@ class VisualToneTokens:
 
 
 VISUAL_TONES: dict[str, VisualToneTokens] = {
+    # House default: near-black text, grey axes, so the condition curves carry the most contrast.
+    "paper": VisualToneTokens(
+        name="paper",
+        facecolor="#FFFFFF",
+        ink="#1F1F1F",
+        spine="#5C5C5C",
+        muted="#3D3D3D",
+        guide="#E4E4E4",
+        zero_v_color="#8A8A8A",
+        zero_v_lw=0.5,
+        zero_h_color="#BDBDBD",
+        zero_h_lw=0.5,
+        window_color="#EFEFEF",
+        window_alpha=1.0,
+    ),
     # 4A (Default) — Cool Minimalist Academic
     "cool": VisualToneTokens(
         name="cool",
@@ -190,6 +219,113 @@ class SpacingTokens:
 
 
 @dataclass(frozen=True)
+class LayoutTokens:
+    """Content-driven physical layout tokens (mm) shared by renderers and presets.
+
+    Figures size to their content instead of stretching to double-column width.
+    """
+
+    # Single time-series panel (ERP waveform, butterfly, GFP, erp_image, TFR)
+    ts_panel_w_mm: float = 70.0
+    ts_panel_h_mm: float = 42.0
+    max_ts_aspect: float = 2.0
+    single_panel_fig_w_mm: float = 88.0
+
+    # Topomap diameters (mm)
+    topo_single_mm: float = 28.0
+    topo_single_fig_w_mm: float = 40.0
+    topo_single_fig_h_mm: float = 36.0
+    topo_row_min_mm: float = 18.0
+    topo_row_max_mm: float = 22.0
+    topo_row_mm: float = 20.0
+    topo_to_wave_ratio_min: float = 0.25
+    topo_to_wave_ratio_max: float = 0.45
+    topo_to_wave_ratio: float = 0.40
+
+    # Composite constraints
+    combo_gap_v_mm: float = 4.0
+    combo_gap_h_mm: float = 5.0
+    combo_gap_mm: float = 4.0
+    panel_label_extra_mm: float = 3.0
+    outer_margin_mm: float = 1.5
+    cbar_gap_mm: float = 2.5
+    cbar_width_mm: float = 2.0
+    max_fig_width_mm: float = 180.0
+    min_scale_factor: float = 0.8
+
+    # Microstate template & ribbon natural sizes (mm)
+    ms_template_mm: float = 24.0
+    ms_ribbon_h_mm: float = 5.0
+    ms_ribbon_gap_mm: float = 0.8
+
+    # Behavior plot spacing (mm per condition)
+    behavior_cond_step_mm: float = 9.0
+    behavior_margin_mm: float = 26.0
+
+    # Canonical figure width tiers (mm)
+    width_tiers_mm: tuple[float, ...] = (88.0, 120.0, 180.0)
+
+    # Automated QA thresholds
+    check_max_ts_aspect: float = 2.2
+    check_max_single_topo_mm: float = 32.0
+
+
+LAYOUT_TOKENS = LayoutTokens()
+
+# Per-preset natural data-box sizes (mm) measured directly from signed HEAD d1882be (compose-layout-spec v2 R1).
+COMPOSE_CELL_MM: dict[str, dict[str, Any]] = {
+    "erp_combo_inset": {
+        "wave": (38.3, 38.3),
+        "inset_head": 8.3,
+        "inset_ax": 10.0,
+        "cbar_h": 22.0,
+        "shared_ylim_floor": -6.0,
+    },
+    "microstate_states": {
+        "gfp": (36.0, 26.0),
+        "ribbon": (36.0, 3.6),
+        "ribbon_gap": 0.8,
+    },
+    "microstate_compare_grid": {
+        "gfp": (62.0, 15.0),
+        "gfp_narrow": (46.0, 13.0),
+        "template": 13.0,
+        "template_gap": 1.5,
+    },
+    "microstate_stacked": {
+        "template": 10.0,
+        "template_gap": 2.0,
+        "templates_w": 46.0,
+        "gap": 0.5,
+        "gfp": (46.0, 9.0),
+        "wave": (46.0, 16.5),
+        "r": 2.4,
+        "ribbon": (46.0, 3.0),
+        "ribbon_gap": 0.8,
+    },
+    "microstate_rows": {
+        "template": 11.5,
+        "template_gap": 1.5,
+        "templates_w": 51.0,
+        "gap": 1.5,
+        "gfp": (46.0, 13.0),
+        "wave": (46.0, 9.2),
+        "ribbon": (46.0, 3.0),
+        "ribbon_gap": 0.8,
+    },
+}
+
+
+def snap_width_mm(content_width_mm: float, tiers: tuple[float, ...] | None = None) -> float:
+    """Return the smallest canonical figure width tier (mm) that fits ``content_width_mm``."""
+    use_tiers = tiers if tiers is not None else LAYOUT_TOKENS.width_tiers_mm
+    for t in use_tiers:
+        if content_width_mm <= t + 1e-6:
+            return float(t)
+    return float(use_tiers[-1])
+
+
+@dataclass(frozen=True)
 class CanvasTokens:
     """Physical journal canvas dimensions (mm) and export resolution."""
 
@@ -222,7 +358,7 @@ class ColorRoleTokens:
     window_color: str = "#EEF2F6"
     window_alpha: float = 0.85
     sem_alpha: float = 0.13
-    cmap: str = "RdBu_r"
+    cmap: str = DIVERGING_CMAP
     tfr_zero_color: str = "#8C99A6"
     grid: bool = False
     polarity: str = "positive_up"
@@ -351,7 +487,7 @@ class DesignTokens:
         return out
 
 
-_COOL = VISUAL_TONES["cool"]
+_PAPER = VISUAL_TONES["paper"]
 
 TOKEN_PRESETS: dict[str, DesignTokens] = {
     # 1. Upgraded Default (brain-paper / alias 'default')
@@ -367,31 +503,31 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
             panel_label_case="lower",
         ),
         strokes=StrokeTokens(
-            axes_linewidth=0.65,
-            line_linewidth=1.15,
+            axes_linewidth=0.5,
+            line_linewidth=1.2,
             grid_linewidth=0.55,
-            tick_length=2.5,
-            zero_v_linewidth=_COOL.zero_v_lw,
-            zero_h_linewidth=_COOL.zero_h_lw,
+            tick_length=2.0,
+            zero_v_linewidth=_PAPER.zero_v_lw,
+            zero_h_linewidth=_PAPER.zero_h_lw,
             tfr_zero_linewidth=0.6,
         ),
         spacing=SpacingTokens(min_topo_mm=15.0),
         canvas=CanvasTokens(width_mm=183.0, single_col_mm=89.0, mid_col_mm=120.0, max_height_mm=170.0, dpi=600),
         colors=ColorRoleTokens(
-            palette="okabe_ito_print",
-            ink=_COOL.ink,
-            muted=_COOL.muted,
-            spine=_COOL.spine,
-            guide=_COOL.guide,
-            facecolor=_COOL.facecolor,
-            tone="cool",
-            zero_v_color=_COOL.zero_v_color,
-            zero_h_color=_COOL.zero_h_color,
-            window_color=_COOL.window_color,
-            window_alpha=_COOL.window_alpha,
+            palette="brain",
+            ink=_PAPER.ink,
+            muted=_PAPER.muted,
+            spine=_PAPER.spine,
+            guide=_PAPER.guide,
+            facecolor=_PAPER.facecolor,
+            tone="paper",
+            zero_v_color=_PAPER.zero_v_color,
+            zero_h_color=_PAPER.zero_h_color,
+            window_color=_PAPER.window_color,
+            window_alpha=_PAPER.window_alpha,
             sem_alpha=0.13,
-            cmap="RdBu_r",
-            tfr_zero_color=_COOL.zero_v_color,
+            cmap=DIVERGING_CMAP,
+            tfr_zero_color=_PAPER.zero_v_color,
             grid=False,
             polarity="positive_up",
             accessible=False,
@@ -492,12 +628,12 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
         strokes=StrokeTokens(axes_linewidth=0.6, line_linewidth=1.1),
         spacing=SpacingTokens(min_topo_mm=12.0),
         canvas=CanvasTokens(width_mm=180.0, single_col_mm=90.0, mid_col_mm=None, max_height_mm=100.0, dpi=600),
-        colors=ColorRoleTokens(palette="okabe_ito_print", ink=_COOL.ink, muted=_COOL.muted, spine=_COOL.spine),
+        colors=ColorRoleTokens(palette="brain", ink=_PAPER.ink, muted=_PAPER.muted, spine=_PAPER.spine, tone="paper"),
     ),
     "nature": DesignTokens(
         name="nature",
         typography=TypographyTokens(),
-        strokes=StrokeTokens(axes_linewidth=0.65, line_linewidth=1.15),
+        strokes=StrokeTokens(axes_linewidth=0.5, line_linewidth=1.2),
         spacing=SpacingTokens(min_topo_mm=15.0),
         canvas=CanvasTokens(
             width_mm=183.0,
@@ -508,23 +644,24 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
             default_formats=("png", "svg", "pdf"),
         ),
         colors=ColorRoleTokens(
-            palette="okabe_ito_print",
-            ink=_COOL.ink,
-            muted=_COOL.muted,
-            spine=_COOL.spine,
-            guide=_COOL.guide,
-            zero_v_color=_COOL.zero_v_color,
-            zero_h_color=_COOL.zero_h_color,
-            window_color=_COOL.window_color,
-            window_alpha=_COOL.window_alpha,
+            palette="brain",
+            ink=_PAPER.ink,
+            muted=_PAPER.muted,
+            spine=_PAPER.spine,
+            guide=_PAPER.guide,
+            tone="paper",
+            zero_v_color=_PAPER.zero_v_color,
+            zero_h_color=_PAPER.zero_h_color,
+            window_color=_PAPER.window_color,
+            window_alpha=_PAPER.window_alpha,
             sem_alpha=0.13,
-            cmap="RdBu_r",
+            cmap=DIVERGING_CMAP,
         ),
     ),
     "cell": DesignTokens(
         name="cell",
         typography=TypographyTokens(),
-        strokes=StrokeTokens(axes_linewidth=0.65, line_linewidth=1.15),
+        strokes=StrokeTokens(axes_linewidth=0.5, line_linewidth=1.2),
         spacing=SpacingTokens(min_topo_mm=15.0),
         canvas=CanvasTokens(
             width_mm=174.0,
@@ -534,12 +671,12 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
             dpi=600,
             default_formats=("png", "svg", "pdf"),
         ),
-        colors=ColorRoleTokens(palette="okabe_ito_print", ink=_COOL.ink, muted=_COOL.muted, spine=_COOL.spine),
+        colors=ColorRoleTokens(palette="brain", ink=_PAPER.ink, muted=_PAPER.muted, spine=_PAPER.spine, tone="paper"),
     ),
     "neuroimage": DesignTokens(
         name="neuroimage",
         typography=TypographyTokens(),
-        strokes=StrokeTokens(axes_linewidth=0.65, line_linewidth=1.15),
+        strokes=StrokeTokens(axes_linewidth=0.5, line_linewidth=1.2),
         spacing=SpacingTokens(min_topo_mm=15.0),
         canvas=CanvasTokens(
             width_mm=190.0,
@@ -549,12 +686,12 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
             dpi=600,
             default_formats=("png", "svg", "eps", "tiff"),
         ),
-        colors=ColorRoleTokens(palette="okabe_ito_print", ink=_COOL.ink, muted=_COOL.muted, spine=_COOL.spine),
+        colors=ColorRoleTokens(palette="brain", ink=_PAPER.ink, muted=_PAPER.muted, spine=_PAPER.spine, tone="paper"),
     ),
     "elife": DesignTokens(
         name="elife",
         typography=TypographyTokens(),
-        strokes=StrokeTokens(axes_linewidth=0.65, line_linewidth=1.15),
+        strokes=StrokeTokens(axes_linewidth=0.5, line_linewidth=1.2),
         spacing=SpacingTokens(min_topo_mm=15.0),
         canvas=CanvasTokens(
             width_mm=180.0,
@@ -564,26 +701,7 @@ TOKEN_PRESETS: dict[str, DesignTokens] = {
             dpi=600,
             default_formats=("png", "svg", "pdf"),
         ),
-        colors=ColorRoleTokens(palette="okabe_ito_print", ink=_COOL.ink, muted=_COOL.muted, spine=_COOL.spine),
-    ),
-    "legacy": DesignTokens(
-        name="legacy",
-        typography=TypographyTokens(
-            font_sans_serif=("Arial", "Helvetica", "DejaVu Sans"),
-            title_size=7.5,
-            panel_label_case="upper",
-        ),
-        strokes=StrokeTokens(axes_linewidth=0.6, line_linewidth=0.9),
-        spacing=SpacingTokens(min_topo_mm=14.0),
-        canvas=CanvasTokens(width_mm=180.0, single_col_mm=88.0, mid_col_mm=None, max_height_mm=230.0, dpi=600),
-        colors=ColorRoleTokens(
-            palette="lancet",
-            ink=None,
-            polarity="negative_up",
-            sem_alpha=0.15,
-            window_color="0.88",
-            window_alpha=1.0,
-        ),
+        colors=ColorRoleTokens(palette="brain", ink=_PAPER.ink, muted=_PAPER.muted, spine=_PAPER.spine, tone="paper"),
     ),
     "brain-editorial": DesignTokens(
         name="brain-editorial",

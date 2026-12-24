@@ -98,7 +98,7 @@ def test_ortho_custom_bg_img_and_array_affine(tmp_path: Path):
 @pytest.mark.parametrize("display_mode", ["ortho", "lyrz", "lr"])
 def test_glass_brain_layouts_and_qa(tmp_path: Path, display_mode: str):
     img = _make_mni_stat_nifti()
-    disp = bp.source.plot(img, kind="glass_brain", display_mode=display_mode, threshold="auto")
+    disp = bp.source.plot(img, kind="glassbrain", display_mode=display_mode, threshold="auto")
     try:
         assert isinstance(disp, bp.Display)
         assert disp.kind == "glass_brain"
@@ -122,13 +122,13 @@ def test_missing_nilearn_raises_actionable_import_error(monkeypatch):
     with pytest.raises(ImportError, match=r"brainplot\[neuro\]"):
         bp.source.plot(img, kind="ortho")
     with pytest.raises(ImportError, match=r"brainplot\[neuro\]"):
-        bp.source.plot(img, kind="glass_brain")
+        bp.source.plot(img, kind="glassbrain")
 
 
 def test_backward_compatible_neuro_map_still_works():
     rng = np.random.default_rng(7)
     vol = rng.normal(0.0, 1.0, size=(12, 12, 10))
-    disp = bp.source.plot(vol, kind="neuro_map", axis=2, threshold=0.2)
+    disp = bp.source.plot(vol, kind="slice", axis=2, threshold=0.2)
     try:
         assert isinstance(disp, bp.Display)
         assert disp.kind == "neuro_map"

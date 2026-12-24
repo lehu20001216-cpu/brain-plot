@@ -18,7 +18,7 @@ def _make_fitted_ica_and_epochs() -> tuple[mne.preprocessing.ICA, mne.Epochs]:
     ch_names = ["Fp1", "Fp2", "F3", "Fz", "F4", "C3", "Cz", "C4", "P3", "Pz", "P4", "O1", "O2"]
     sfreq = 100.0
     info = mne.create_info(ch_names=ch_names, sfreq=sfreq, ch_types="eeg")
-    info.set_montage("standard_1020")
+    info.set_montage("colin27_1020" if "colin27_1020" in mne.channels.get_builtin_montages() else "standard_1020")
 
     n_epochs, n_ch, n_times = 12, len(ch_names), 100
     t = np.arange(n_times) / sfreq

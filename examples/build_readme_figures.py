@@ -1,271 +1,221 @@
-"""Generate README showcase figures in docs/images/ using the layered API and real PhysioNet EEGBCI data."""
+"""README figures from ERP CORE (Kappenman et al., 2021; 40 participants; CC BY 4.0): python build_readme_figures.py [name ...]"""
 
 from __future__ import annotations
 
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import mne
 import numpy as np
+from matplotlib.lines import Line2D
+from scipy import stats
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import brainplot as bp
-from examples.real_eeg_data import load_real_eeg_fixture
+from brainplot._render._axes import style_colorbar
+from brainplot.mosaic import (
+    panel_spec,
+    shared_rounded_vlim,
+)
+from examples.build_real_eeg_fixture import _fit_microstates_kmeans
 
 OUT_DIR = REPO_ROOT / "docs" / "images"
+D = np.load(Path(__file__).resolve().parents[1] / "brainplot" / "_data" / "erpcore.npz")
+CH = [str(c) for c in D["names"]]
+MONTAGE = next(
+    m for m in ("colin27_1005", "standard_1005") if m in mne.channels.get_builtin_montages()
+)  # the name depends on the MNE version
+INFO = mne.create_info(CH, 256.0, "eeg").set_montage(MONTAGE)
+NAMES = {
+    "N170": ("Faces", "Cars"),
+    "P3": ("Rare", "Frequent"),
+    "N400": ("Unrelated", "Related"),
+    "ERN": ("Error", "Correct"),
+}
+# measurement windows and sites of the original paper
+WINDOW = {"N170": (0.11, 0.15), "P3": (0.30, 0.60), "N400": (0.30, 0.50), "ERN": (0.0, 0.10)}
+SITE = {"N170": "PO8", "P3": "Pz", "N400": "CPz", "ERN": "FCz"}
+SHOWN = {"N170": (-0.1, 0.6), "P3": (-0.2, 0.8), "N400": (-0.2, 0.8), "ERN": (-0.4, 0.4)}
 
 
-def build_example_erp(d: dict) -> Path:
-    """Real PhysioNet EEGBCI Motor Imagery ERP waveforms + scalp topographies."""
-    conditions = {
-        "Rest": d["ev_rest"],
-        "Left Imagery": d["ev_left"],
-        "Right Imagery": d["ev_right"],
-    }
-    with bp.house_context("brain-paper"):
-        fig = plt.figure(figsize=(7.6, 3.6), dpi=300, layout="constrained")
-        gs = fig.add_gridspec(2, 3, width_ratios=[2.2, 1.0, 1.0], height_ratios=[1.0, 1.0])
+def data(comp: str) -> tuple[np.ndarray, np.ndarray]:
+    """Participants x (two conditions) x channels x time in µV, and the times, cut to what is drawn."""
+    t = D[f"{comp}_t"]
+    k = (t >= SHOWN[comp][0] - 1e-9) & (t <= SHOWN[comp][1] + 1e-9)
+    return D[comp][:, :2][..., k] / 100.0, t[k]
 
-        ax_wave = fig.add_subplot(gs[:, 0])
-        bp.erp.plot(
-            conditions,
-            kind="waveform",
-            picks=["Pz", "CPz", "Cz"],
-            band="se",
-            windows=[(0.10, 0.18, "N1"), (0.30, 0.45, "P3")],
-            roi_label="Cz, CPz, Pz",
-            ax=ax_wave,
+
+def mean_in(x: np.ndarray, t: np.ndarray, w: tuple[float, float]) -> np.ndarray:
+    return x[..., (t >= w[0] - 1e-9) & (t <= w[1] + 1e-9)].mean(-1)
+
+
+def evoked(x: np.ndarray, t: np.ndarray) -> mne.EvokedArray:
+    return mne.EvokedArray(x * 1e-6, INFO.copy(), tmin=t[0], verbose="ERROR")
+
+
+def cluster_sites(comp: str) -> np.ndarray:
+    """Channels inside a significant cluster for more than half of the measurement window."""
+    return mean_in(D[f"{comp}_sig"].astype(float), D[f"{comp}_tw"], WINDOW[comp]) > 0.5
+
+
+def key(ax, names, colors, **kw):
+    """Own legend: the conditions differ from panel to panel."""
+    ax.legend(
+        [Line2D([], [], color=c, lw=1.2) for c in colors],
+        names,
+        frameon=True,
+        framealpha=1,
+        edgecolor="none",
+        borderpad=0.15,
+        handlelength=1.4,
+        borderaxespad=0.1,
+        prop=dict(family=ax.yaxis.label.get_family(), size=6),
+        **kw,
+    )
+
+
+def example_erp():
+    """One row per component: the waves, each condition on the head, then their difference; every row has the same scale."""
+    rows = []
+    for comp, window in WINDOW.items():
+        x, t = data(comp)
+        both = {name: evoked(v, t) for name, v in zip(NAMES[comp], x.mean(0))}
+        rows.append(
+            [
+                bp.erp.waveform.panel(both, picks=SITE[comp], title=comp),
+                bp.topo.topomap.panel(both, windows=window, difference=True, mask=cluster_sites(comp)),
+            ]
         )
-        ax_wave.set_title("A. Cue-evoked ERP (PhysioNet EEGBCI, N=4)", loc="left", pad=16)
+    return bp.compose(*rows)
 
-        topo_specs = [
-            (gs[0, 1], d["grand_left"], 0.14, "B. Left Imagery · 140 ms"),
-            (gs[0, 2], d["grand_right"], 0.14, "C. Right Imagery · 140 ms"),
-            (gs[1, 1], d["grand_left"], 0.36, "D. Left Imagery · 360 ms"),
-            (gs[1, 2], d["grand_right"], 0.36, "E. Right Imagery · 360 ms"),
+
+def example_microstate():
+    """Templates from the grand averages, then each condition as global field power cut into states."""
+    t = D["N170_t"]
+    x = D["N170"][:, :2].mean(0) / 100.0
+    k = (t >= 0) & (t <= 0.6)
+    centers = _fit_microstates_kmeans(np.concatenate(list(x[..., k]), axis=1), k=4, seed=42)
+    first = [np.flatnonzero(np.abs(x.mean(0)[:, k].T @ centers.T).argmax(1) == i).mean() for i in range(4)]
+    return bp.microstate.templates_butterfly_ribbon(
+        {n: evoked(g, t) for n, g in zip(NAMES["N170"], x)},
+        centers[np.argsort(first)],
+        grid=[list(NAMES["N170"])],
+        windows=(0.0, 0.6),
+    )
+
+
+def above_chance(x: np.ndarray) -> np.ndarray:
+    """One-sided cluster permutation test against an AUC of 0.5."""
+    _, clusters, p, _ = mne.stats.permutation_cluster_1samp_test(
+        x - 0.5,
+        threshold=stats.t.ppf(0.999, len(x) - 1),
+        tail=1,
+        n_permutations=1000,
+        seed=1,
+        out_type="mask",
+        verbose="ERROR",
+    )
+    out = np.zeros(x.shape[1:], bool)
+    for c, q in zip(clusters, p):
+        out[c] |= q < 0.05
+    return out
+
+
+def example_decoding():
+    """Faces or cars: power at the N170 site, decoding over time, and how far a classifier generalises."""
+    t, g = D["gen_t"], D["gen"].astype(float)
+    k = (t >= -0.1) & (t <= 0.6)
+    t, g = t[k], g[:, k][:, :, k]
+    diag = np.array([np.diag(s) for s in g])
+    tt, ch = D["tfr_t"], CH.index("PO8")
+    kt = (tt >= -0.1) & (tt <= 0.5)
+    auc = {"chance": 0.5, "metric": "AUC"}
+    sem = diag.std(0, ddof=1) / np.sqrt(len(diag))
+    power, decoding, generalization = (f.panel for f in (bp.tfr.tfr, bp.decoding.decoding, bp.decoding.generalization))
+    return bp.compose(
+        [
+            power(D["tfr"][0, ch][:, kt], times=tt[kt], freqs=D["tfr_f"], unit="dB", title="Faces, PO8"),
+            decoding(t, diag.mean(0), ci=sem, mask=above_chance(diag), title="Faces vs cars", **auc),
+            generalization(t, g.mean(0), mask=above_chance(g), title="Generalization", **auc),
         ]
-        for cell, ev, t_s, title in topo_specs:
-            ax = fig.add_subplot(cell)
-            bp.topo.plot(ev, time=t_s, average=0.04, ax=ax)
-            ax.set_title(title, fontsize=7.0, pad=3)
-
-        out = OUT_DIR / "example-erp.png"
-        fig.savefig(out, dpi=300, bbox_inches="tight", facecolor="white")
-        plt.close(fig)
-        return out
+    )
 
 
-def _draw_ribbon(ax, times_ms: np.ndarray, labels: np.ndarray, colors: list[str]) -> None:
-    ax.set_xlim(times_ms[0], times_ms[-1])
-    ax.set_ylim(0, 1)
-    ax.set_yticks([])
-    for spine in ("top", "right", "left"):
-        ax.spines[spine].set_visible(False)
-    start = 0
-    for i in range(1, len(labels) + 1):
-        if i == len(labels) or labels[i] != labels[start]:
-            x0 = times_ms[start]
-            x1 = times_ms[i - 1] if i == len(labels) else times_ms[i]
-            st = int(labels[start])
-            ax.axvspan(x0, x1, color=colors[st], alpha=0.92, lw=0)
-            if x1 - x0 >= 75:
-                ax.text(
-                    0.5 * (x0 + x1),
+def example_animation() -> Path:
+    x, t = data("N170")
+    both = {n: evoked(g, t) for n, g in zip(NAMES["N170"], x.mean(0))}
+    return bp.erp.waveform_topomap(
+        both,
+        gif=OUT_DIR / "example-animation.gif",
+        picks=["PO8"],
+        times=np.arange(0, 0.401, 0.01),
+        average=0.01,
+    )
+
+
+def example_look():
+    """The layout, colours and map positions of a published figure (docs/images/look-original.png), other data."""
+    look = bp.look.read(OUT_DIR / "look-original.png", width_mm=180, name="paper")
+    pair = replace(look.style(), colors=look.colors[:2])
+
+    def panel(comp, letter):
+        x, t = data(comp)
+        w = [WINDOW[comp]] if letter != "a" else [(0.08, 0.11), WINDOW[comp]]  # panel a holds two rows of maps
+        maps = [m for q in w for m in mean_in(x, t, q).mean(0)]
+        v = shared_rounded_vlim(maps, INFO)
+
+        def draw(ax):
+            d = bp.erp.plot(
+                {n: evoked(g, t) for n, g in zip(NAMES[comp], x.mean(0))},
+                picks=[SITE[comp]],
+                roi_label=False,
+                style=pair,
+                ax=ax,
+                compose=True,
+            )
+            for i, (a, m) in enumerate(zip(look.inset_axes(ax, letter), maps)):
+                bp.topo.plot(m, info=INFO, unit="uV", vlim=v, ax=a, compose=True)
+                a.set_facecolor("none")
+                a.text(
                     0.5,
-                    f"S{st + 1}",
+                    -0.02,
+                    NAMES[comp][i % 2],
+                    transform=a.transAxes,
+                    fontsize=5.5,
+                    family=ax.yaxis.label.get_family(),
                     ha="center",
-                    va="center",
-                    fontsize=6.5,
-                    fontweight="bold",
-                    color="white",
+                    va="top",
                 )
-            start = i
-    ax.set_xlabel("Time (ms)", fontsize=7.5)
+            bar = ax.figure.colorbar(a.images[0], cax=a.inset_axes((1.1, 0.2, 0.09, 0.62)))
+            style_colorbar(bar, size=5, vlim=v, label="µV")
+            key(ax, NAMES[comp], pair.colors, loc="upper center", bbox_to_anchor=(0.5, -0.2), ncol=2)
+            return d
+
+        return panel_spec(draw, look.panels["abc".index(letter)].box[2:], title=f"{comp}, {SITE[comp]}")
+
+    return look.mosaic({k: panel(c, k) for c, k in (("N170", "a"), ("N400", "b"), ("P3", "c"))})
 
 
-def build_example_microstate(d: dict) -> Path:
-    """Real PhysioNet EEGBCI resting Eyes-Closed k=4 microstate templates + GFP + segmentation."""
-    info = d["info"]
-    templates = d["ms_templates"]
-    sphere = bp.topo.common_sphere(info)
-    vmax = bp.topo.shared_vmax(templates, info, sphere)
-    colors = bp.microstate.STATE_COLOURS[:4]
-    ev_ec = d["ev_ms_ec"]
-    labels_raw = bp.microstate.segment(ev_ec.data, templates, d["sfreq"], min_ms=25.0, sensitive=False)
-    order = list(dict.fromkeys(int(x) for x in labels_raw))
-    for i in range(4):
-        if i not in order:
-            order.append(i)
-    templates = templates[order]
-    labels_ec = bp.microstate.segment(ev_ec.data, templates, d["sfreq"], min_ms=25.0, sensitive=False)
-    times_ms = d["ms_times"] * 1000.0
-
-    with bp.house_context("brain-paper"):
-        fig = plt.figure(figsize=(7.6, 3.6), dpi=300, layout="constrained")
-        gs = fig.add_gridspec(3, 5, width_ratios=[1, 1, 0.15, 2.2, 2.2], height_ratios=[1.0, 1.0, 0.35])
-
-        for idx in range(4):
-            r, c = divmod(idx, 2)
-            ax_t = fig.add_subplot(gs[r, c])
-            occ = 100.0 * float(np.mean(labels_ec == idx))
-            bp.topo.template(
-                ax_t,
-                templates[idx],
-                info,
-                sphere,
-                vmax,
-                colors[idx],
-                label=f"S{idx + 1}",
-                sub=f"EC {occ:.0f}%",
-            )
-
-        ax_gfp = fig.add_subplot(gs[0:2, 3:])
-        bp.microstate.plot(
-            d["ev_ms_ec"],
-            kind="gfp",
-            labels=labels_ec,
-            ax=ax_gfp,
-        )
-        ax_gfp.set_title("Resting-state GFP & Microstate Segmentation (EEGBCI S001)", loc="left")
-
-        ax_rib = fig.add_subplot(gs[2, 3:])
-        _draw_ribbon(ax_rib, times_ms, labels_ec, colors)
-        ax_rib.set_ylabel("EC", fontsize=7.0, rotation=0, labelpad=14, va="center")
-
-        out = OUT_DIR / "example-microstate.png"
-        fig.savefig(out, dpi=300, bbox_inches="tight", facecolor="white")
-        plt.close(fig)
-        return out
-
-
-def build_example_microstate_butterfly(d: dict) -> Path:
-    """Real PhysioNet EEGBCI Eyes Closed vs Eyes Open butterfly + GFP + k=4 templates + ribbons."""
-    info = d["info"]
-    templates = d["ms_templates"]
-    sphere = bp.topo.common_sphere(info)
-    vmax = bp.topo.shared_vmax(templates, info, sphere)
-    colors = bp.microstate.STATE_COLOURS[:4]
-    times_ms = d["ms_times"] * 1000.0
-
-    labels_ec = bp.microstate.segment(d["ev_ms_ec"].data, templates, d["sfreq"], min_ms=25.0, sensitive=False)
-    labels_eo = bp.microstate.segment(d["ev_ms_eo"].data, templates, d["sfreq"], min_ms=25.0, sensitive=False)
-
-    with bp.house_context("brain-paper"):
-        fig = plt.figure(figsize=(8.6, 4.4), dpi=300, layout="constrained")
-        gs = fig.add_gridspec(3, 4, height_ratios=[1.1, 1.5, 0.38])
-
-        for idx in range(4):
-            ax_t = fig.add_subplot(gs[0, idx])
-            occ_ec = 100.0 * float(np.mean(labels_ec == idx))
-            occ_eo = 100.0 * float(np.mean(labels_eo == idx))
-            bp.topo.template(
-                ax_t,
-                templates[idx],
-                info,
-                sphere,
-                vmax,
-                colors[idx],
-                label=f"S{idx + 1}",
-                sub=f"EC {occ_ec:.0f}% · EO {occ_eo:.0f}%",
-            )
-
-        ax_bf_ec = fig.add_subplot(gs[1, 0:2])
-        bp.microstate.plot(d["ev_ms_ec"], kind="butterfly", show_gfp=True, ax=ax_bf_ec)
-        ax_bf_ec.set_title("Eyes Closed (64 ch + GFP)", loc="left")
-
-        ax_bf_eo = fig.add_subplot(gs[1, 2:4])
-        bp.microstate.plot(d["ev_ms_eo"], kind="butterfly", show_gfp=True, ax=ax_bf_eo)
-        ax_bf_eo.set_title("Eyes Open (64 ch + GFP)", loc="left")
-
-        ax_rib_ec = fig.add_subplot(gs[2, 0:2])
-        _draw_ribbon(ax_rib_ec, times_ms, labels_ec, colors)
-        ax_rib_eo = fig.add_subplot(gs[2, 2:4])
-        _draw_ribbon(ax_rib_eo, times_ms, labels_eo, colors)
-
-        out = OUT_DIR / "example-microstate-butterfly.png"
-        fig.savefig(out, dpi=300, bbox_inches="tight", facecolor="white")
-        plt.close(fig)
-        return out
-
-
-def build_example_tfr_decoding(d: dict) -> Path:
-    """Real PhysioNet EEGBCI Alpha PSD + Motor Imagery ERD/ERS TFR + Temporal Generalization."""
-    occ_idx = [d["ch_names"].index(c) for c in ("O1", "Oz", "O2", "POz") if c in d["ch_names"]]
-    psd_ec = d["psd_ec"][:, occ_idx, :].mean(axis=(0, 1))
-    psd_eo = d["psd_eo"][:, occ_idx, :].mean(axis=(0, 1))
-    tfr_c3_right = d["tfr_right_db"][:, 0, :, :].mean(axis=0)  # C3 contralateral to Right Imagery
-    gen_mean = d["decoding_gen"].mean(axis=0)
-
-    with bp.house_context("brain-paper"):
-        fig, axes = plt.subplots(1, 3, figsize=(8.8, 2.7), dpi=300, layout="constrained")
-
-        bp.tfr.plot(
-            d["psd_freqs"],
-            np.vstack([psd_ec, psd_eo]),
-            kind="psd",
-            labels=["Eyes Closed", "Eyes Open"],
-            bands=[
-                ("δ", 1.0, 4.0),
-                ("θ", 4.0, 8.0),
-                ("α", 8.0, 13.0),
-                ("β", 13.0, 30.0),
-                ("γ", 30.0, 40.0),
-            ],
-            ax=axes[0],
-        )
-        y0, y1 = axes[0].get_ylim()
-        axes[0].set_ylim(y0, y1 + 3.0)
-        axes[0].legend(loc="lower left", frameon=False, fontsize=7.0)
-        axes[0].set_title("A. Resting Alpha PSD (O1/Oz/O2)", loc="left")
-
-        cax_tfr = axes[1].inset_axes([1.02, 0.18, 0.035, 0.64])
-        bp.tfr.plot(
-            tfr_c3_right,
-            kind="power",
-            times=d["tfr_times"],
-            freqs=d["tfr_freqs"],
-            unit="dB",
-            ax=axes[1],
-            cax=cax_tfr,
-        )
-        axes[1].set_title("B. Motor Imagery ERD (C3)", loc="left")
-
-        cax_dec = axes[2].inset_axes([1.02, 0.18, 0.035, 0.64])
-        bp.decoding.plot(
-            d["decoding_times"],
-            gen_mean,
-            kind="generalization",
-            chance=0.5,
-            metric="Accuracy",
-            ax=axes[2],
-            cax=cax_dec,
-        )
-        axes[2].set_title("C. Temporal Generalization", loc="left")
-
-        out = OUT_DIR / "example-tfr-decoding.png"
-        fig.savefig(out, dpi=300, bbox_inches="tight", facecolor="white")
-        plt.close(fig)
-        return out
-
-
-def main() -> None:
+def main(only: list[str]) -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    d = load_real_eeg_fixture()
-    for fn in (
-        build_example_erp,
-        build_example_microstate,
-        build_example_microstate_butterfly,
-        build_example_tfr_decoding,
-    ):
-        p = fn(d)
-        print(f"Wrote {p.relative_to(REPO_ROOT)} ({p.stat().st_size / 1024:.1f} KB)")
+    for name in ("erp", "microstate", "decoding", "animation", "look"):
+        if only and name not in only:
+            continue
+        made = globals()[f"example_{name}"]()
+        out = made if isinstance(made, Path) else OUT_DIR / f"example-{name}.png"
+        if made is not out:
+            made.save(out, dpi=300)
+            plt.close(made.fig)
+        print(f"Wrote {out.relative_to(REPO_ROOT)} ({out.stat().st_size // 1024} KB)")
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])

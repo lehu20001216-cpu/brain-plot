@@ -11,12 +11,16 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
+import json
 import math
 from numbers import Integral
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from ._aliases import resolve_style_mode_arg
+from ._themes import COLOR_THEMES, register_theme_cmaps
 from ._tokens import (
     FONT_ORDER,
     LANCET,
@@ -42,7 +46,6 @@ from ._tokens import (
 HOUSE_STYLE = TOKEN_PRESETS["brain-paper"].to_rc_params()
 
 _LANCET = tuple(LANCET)
-_CONTRAST = PALETTE_DEFINITIONS["contrast"]
 _PALETTES = dict(PALETTE_DEFINITIONS)
 
 PALETTES: dict[str, list[str]] = {name: list(colors) for name, colors in PALETTE_DEFINITIONS.items()}
@@ -54,6 +57,7 @@ LineStyle = str | tuple[float, tuple[float, ...]]
 SERIES_DASHES: tuple[LineStyle, ...] = ("-", "--", "-.", ":", (0, (6, 2)), (0, (4, 2, 1, 2, 1, 2)), (0, (2, 2)))
 SERIES_MARKERS = ("o", "s", "^", "D", "P", "X", "v")
 
+STYLE_FILE_VERSION = 1
 _VALID_MODES: frozenset[str] = frozenset({"house", "fidelity"})
 _VALID_SPINES: tuple[str, ...] = ("top", "right", "bottom", "left")
 _VALID_PPT_THEMES: frozenset[str] = frozenset({"light", "dark"})
@@ -90,8 +94,8 @@ class Style:
     ink: str
     grid: bool
     redundant: bool = False
-    spine: str = "#3F4D5C"
-    muted: str = "#3F4D5C"
+    spine: str = "#000000"
+    muted: str = "#000000"
     guide: str = "#DCE4EC"
     facecolor: str = "#FFFFFF"
     tone: str = "cool"
@@ -111,7 +115,7 @@ class Style:
     panel_label_size: float = 8.0
     panel_label_case: str = "lower"
     polarity: str = "positive_up"
-    cmap: str = "RdBu_r"
+    cmap: str = "brainplot_diverging"
     tfr_zero_color: str = "#8C99A6"
     tfr_zero_lw: float = 0.6
     accessible: bool = False
@@ -122,10 +126,51 @@ class Style:
     ppt_theme: str | None = None
     ppt_transparent: bool = False
     butterfly_color: str = "#3a4350"
+    font: str | None = None
+    topo_steps: int = 10
+    topo_contours: str = "dotted"
+    font_scale: float = 1.0  # set with font_size=; carries over to the few sizes that have no field of their own
+    parts: Mapping[str, Any] = field(default_factory=dict, hash=False)  # looks of figure parts for a whole paper
+    looks: Mapping[str, Any] | None = field(
+        default=None, hash=False
+    )  # the library's own looks as a saved style had them
 
-    @property
-    def legacy(self) -> bool:
-        return self.name == "legacy"
+    def save(self, path: Any) -> Path:
+        """Write every value of this style as JSON; :meth:`load` gives the same pictures even if defaults change later."""
+        from ._parts import LOOKS
+
+        cmap = self.cmap
+        if isinstance(cmap, str):
+            from matplotlib import colormaps
+
+            cmap = colormaps[cmap]
+        values = {f.name: getattr(self, f.name) for f in fields(self)}
+        values["looks"] = LOOKS if self.looks is None else self.looks
+        values["cmap"] = {"name": cmap.name, "rgba": cmap(range(cmap.N)).tolist()}
+        doc = {"brainplot_style": STYLE_FILE_VERSION, "values": values}
+        path = Path(path)
+        path.write_text(json.dumps(doc, indent=1, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    @classmethod
+    def load(cls, path: Any) -> Style:
+        """Read a style written by :meth:`save`; use it as ``style=`` or with ``bp.theme`` and ``bp.set_style``."""
+        from matplotlib.colors import ListedColormap
+
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+        version = doc.get("brainplot_style") if isinstance(doc, dict) else None
+        if version != STYLE_FILE_VERSION:
+            raise ValueError(
+                f"{path} is not a brainplot style file of version {STYLE_FILE_VERSION} (found {version!r})."
+            )
+        values = doc["values"]
+        names = {f.name for f in fields(cls)}
+        if set(values) != names:
+            raise ValueError(f"{path}: missing or unknown values {sorted(set(values) ^ names)}.")
+        values["cmap"] = ListedColormap(values["cmap"]["rgba"], name=values["cmap"]["name"])
+        values["colors"] = tuple(c if isinstance(c, str) else tuple(c) for c in values["colors"])
+        values["spines"] = None if values["spines"] is None else tuple(values["spines"])
+        return cls(**values)
 
 
 def _style_from_tokens(name: str, tok: DesignTokens) -> Style:
@@ -168,10 +213,23 @@ def _style_from_tokens(name: str, tok: DesignTokens) -> Style:
 
 
 _PRESETS = {name: _style_from_tokens(name, tok) for name, tok in TOKEN_PRESETS.items()}
+# ADR 0002: the house preset draws smooth maps with hairline contours and light butterfly traces
+_PRESETS["brain-paper"] = replace(
+    _PRESETS["brain-paper"], topo_steps=256, topo_contours="hairline", butterfly_color="#8A95A1"
+)
 _EMPTY_OVERRIDES: Mapping[str, Any] = MappingProxyType({})
 _current: ContextVar[Style] = ContextVar("brainplot_style", default=_PRESETS["brain-paper"])
 _current_palette_name: ContextVar[str | tuple[str, ...] | None] = ContextVar("brainplot_palette_name", default=None)
 _current_overrides: ContextVar[Mapping[str, Any]] = ContextVar("brainplot_style_overrides", default=_EMPTY_OVERRIDES)
+_current_theme: ContextVar[str] = ContextVar("brainplot_color_theme", default="house")
+
+
+def _theme_palette(theme: str | None, palette):
+    """Register ``theme``'s maps; its palette applies unless ``palette`` is given."""
+    if theme is None:
+        return palette
+    register_theme_cmaps(theme)
+    return COLOR_THEMES[theme][0] if palette is None else palette
 
 
 def _normalize_palette_state(palette: str | tuple[str, ...] | list[str] | None) -> str | tuple[str, ...] | None:
@@ -184,15 +242,15 @@ def _normalize_palette_state(palette: str | tuple[str, ...] | list[str] | None) 
     return tuple(c if isinstance(c, str) else to_hex(c) for c in palette)
 
 
-def _validate_linewidth(value: Any) -> float:
+def _validate_linewidth(value: Any, name: str = "linewidth") -> float:
     if isinstance(value, bool):
-        raise ValueError(f"linewidth must be a positive finite number; got {value!r}")
+        raise ValueError(f"{name} must be a positive finite number; got {value!r}")
     try:
         lw = float(value)
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"linewidth must be a positive finite number; got {value!r}") from exc
+        raise ValueError(f"{name} must be a positive finite number; got {value!r}") from exc
     if not math.isfinite(lw) or lw <= 0.0:
-        raise ValueError(f"linewidth must be a positive finite number; got {value!r}")
+        raise ValueError(f"{name} must be a positive finite number; got {value!r}")
     return lw
 
 
@@ -268,6 +326,10 @@ def active_style_context() -> dict[str, Any]:
         "accessible": st.accessible,
         "topomap_sensors": st.topomap_sensors,
     }
+    if st.parts:
+        ctx["parts"] = {k: dict(v) if isinstance(v, Mapping) else v for k, v in st.parts.items()}
+    if st.font_scale != 1.0:
+        ctx["font_size"] = st.font_size
     if st.mode != "house":
         ctx["mode"] = st.mode
     if st.ppt_theme is not None:
@@ -293,13 +355,15 @@ def _apply_overrides(
     cmap: str | None = None,
     accessible: bool | None = None,
     topomap_sensors: bool | str | None = None,
-    mode: str | None = None,
+    style_mode: str | None = None,
     facecolor: str | None = None,
     axes_facecolor: str | None = None,
     text_color: str | None = None,
     linewidth: float | None = None,
     grid: bool | None = None,
     spines: tuple[str, ...] | list[str] | dict[str, bool] | None = None,
+    font_size: float | None = None,
+    parts: Mapping[str, Any] | None = None,
     ppt_theme: str | None = None,
     ppt_transparent: bool | None = None,
 ) -> Style:
@@ -366,10 +430,10 @@ def _apply_overrides(
             raise ValueError(f"topomap_sensors must be a boolean or a non-empty marker string; got {topomap_sensors!r}")
         out = replace(out, topomap_sensors=topomap_sensors)
 
-    if mode is not None:
-        if mode not in _VALID_MODES:
-            raise ValueError(f"mode must be one of {sorted(_VALID_MODES)}; got {mode!r}")
-        out = replace(out, mode=mode)
+    if style_mode is not None:
+        if style_mode not in _VALID_MODES:
+            raise ValueError(f"style_mode must be one of {sorted(_VALID_MODES)}; got {style_mode!r}")
+        out = replace(out, mode=style_mode)
 
     if ppt_theme is not None:
         if ppt_theme not in _VALID_PPT_THEMES:
@@ -457,6 +521,20 @@ def _apply_overrides(
     if spines is not None:
         out = replace(out, spines=_normalize_spines(spines))
 
+    if font_size is not None:  # the other sizes keep their proportion to it
+        k = _validate_linewidth(font_size, "font_size") / out.font_size
+        sizes = ("tick_size", "legend_size", "title_size", "panel_label_size", "font_scale")
+        out = replace(out, font_size=float(font_size), **{n: getattr(out, n) * k for n in sizes})
+
+    if parts is not None:
+        from ._parts import check_parts
+
+        merged = dict(out.parts)
+        for name, look in check_parts(parts, looks=out.looks).items():
+            old = merged.get(name)
+            merged[name] = {**(old if isinstance(old, Mapping) else {}), **look} if isinstance(look, Mapping) else look
+        out = replace(out, parts=merged)
+
     return out
 
 
@@ -471,17 +549,22 @@ def resolve_style(
     cmap: str | None = None,
     accessible: bool | None = None,
     topomap_sensors: bool | str | None = None,
-    mode: str | None = None,
+    style_mode: str | None = None,
     facecolor: str | None = None,
     axes_facecolor: str | None = None,
     text_color: str | None = None,
     linewidth: float | None = None,
     grid: bool | None = None,
     spines: tuple[str, ...] | list[str] | dict[str, bool] | None = None,
+    font_size: float | None = None,
+    parts: Mapping[str, Any] | None = None,
     ppt_theme: str | None = None,
     ppt_transparent: bool | None = None,
+    **legacy_kwargs: Any,
 ) -> Style:
     """Resolve a style preset or ``Style`` object with optional overrides."""
+    if legacy_kwargs:
+        style_mode = resolve_style_mode_arg("resolve_style", style_mode, legacy_kwargs)
     if style is None:
         base = _current.get()
     elif isinstance(style, Style):
@@ -503,13 +586,15 @@ def resolve_style(
         cmap=cmap,
         accessible=accessible,
         topomap_sensors=topomap_sensors,
-        mode=mode,
+        style_mode=style_mode,
         facecolor=facecolor,
         axes_facecolor=axes_facecolor,
         text_color=text_color,
         linewidth=linewidth,
         grid=grid,
         spines=spines,
+        font_size=font_size,
+        parts=parts,
         ppt_theme=ppt_theme,
         ppt_transparent=ppt_transparent,
     )
@@ -526,21 +611,22 @@ def resolve_active_style(
     cmap: str | None = None,
     accessible: bool | None = None,
     topomap_sensors: bool | str | None = None,
-    mode: str | None = None,
+    style_mode: str | None = None,
     facecolor: str | None = None,
     axes_facecolor: str | None = None,
     text_color: str | None = None,
     linewidth: float | None = None,
     grid: bool | None = None,
     spines: tuple[str, ...] | list[str] | dict[str, bool] | None = None,
+    font_size: float | None = None,
+    parts: Mapping[str, Any] | None = None,
     ppt_theme: str | None = None,
     ppt_transparent: bool | None = None,
+    **legacy_kwargs: Any,
 ) -> Style:
-    """Resolve a preset name while preserving active ``set_style()`` overrides unless explicitly overridden.
-
-    When ``style`` is ``'legacy'``, legacy styling is kept intact unless explicit call-site
-    overrides are passed.
-    """
+    """Resolve a preset name while preserving active ``set_style()`` overrides unless explicitly overridden."""
+    if legacy_kwargs:
+        style_mode = resolve_style_mode_arg("resolve_active_style", style_mode, legacy_kwargs)
     current = _current.get()
     cur_overrides = _current_overrides.get()
     if style is None:
@@ -555,64 +641,63 @@ def resolve_active_style(
             valid = ", ".join(list(_PRESETS) + sorted(STYLE_ALIASES))
             raise ValueError(f"unknown brainplot style: {style!r}; choose from {valid}") from exc
 
-        if canonical != "legacy":
-            cur_base = _PRESETS.get(current.name)
-            if cur_base is not None:
-                inh_palette = None
-                if palette is None and (current.colors != cur_base.colors or _current_palette_name.get() is not None):
-                    inh_palette = current.colors
-                inh_tone = (
-                    current.tone if (tone is None and visual_tone is None and current.tone != cur_base.tone) else None
-                )
-                inh_case = (
-                    current.panel_label_case
-                    if (panel_label_case is None and current.panel_label_case != cur_base.panel_label_case)
-                    else None
-                )
-                inh_pol = current.polarity if (polarity is None and current.polarity != cur_base.polarity) else None
-                inh_cmap = current.cmap if (cmap is None and current.cmap != cur_base.cmap) else None
-                inh_acc = (
-                    current.accessible if (accessible is None and current.accessible != cur_base.accessible) else None
-                )
-                inh_topomap_sensors = (
-                    current.topomap_sensors
-                    if (topomap_sensors is None and current.topomap_sensors != cur_base.topomap_sensors)
-                    else None
-                )
-                inh_mode = current.mode if (mode is None and current.mode != cur_base.mode) else None
-                inh_ppt_theme = (
-                    current.ppt_theme if (ppt_theme is None and current.ppt_theme != cur_base.ppt_theme) else None
-                )
-                inh_ppt_transparent = (
-                    current.ppt_transparent
-                    if (ppt_transparent is None and current.ppt_transparent != cur_base.ppt_transparent)
-                    else None
-                )
-                inh_facecolor = cur_overrides.get("facecolor") if facecolor is None else None
-                inh_axes_facecolor = cur_overrides.get("axes_facecolor") if axes_facecolor is None else None
-                inh_text_color = cur_overrides.get("text_color") if text_color is None else None
-                inh_linewidth = cur_overrides.get("linewidth") if linewidth is None else None
-                inh_grid = cur_overrides.get("grid") if grid is None else None
-                inh_spines = cur_overrides.get("spines") if spines is None else None
-                base = _apply_overrides(
-                    base,
-                    palette=inh_palette,
-                    tone=inh_tone,
-                    panel_label_case=inh_case,
-                    polarity=inh_pol,
-                    cmap=inh_cmap,
-                    accessible=inh_acc,
-                    topomap_sensors=inh_topomap_sensors,
-                    mode=inh_mode,
-                    facecolor=inh_facecolor,
-                    axes_facecolor=inh_axes_facecolor,
-                    text_color=inh_text_color,
-                    linewidth=inh_linewidth,
-                    grid=inh_grid,
-                    spines=inh_spines,
-                    ppt_theme=inh_ppt_theme,
-                    ppt_transparent=inh_ppt_transparent,
-                )
+        cur_base = _PRESETS.get(current.name)
+        if cur_base is not None:
+            inh_palette = None
+            if palette is None and (current.colors != cur_base.colors or _current_palette_name.get() is not None):
+                inh_palette = current.colors
+            inh_tone = (
+                current.tone if (tone is None and visual_tone is None and current.tone != cur_base.tone) else None
+            )
+            inh_case = (
+                current.panel_label_case
+                if (panel_label_case is None and current.panel_label_case != cur_base.panel_label_case)
+                else None
+            )
+            inh_pol = current.polarity if (polarity is None and current.polarity != cur_base.polarity) else None
+            inh_cmap = current.cmap if (cmap is None and current.cmap != cur_base.cmap) else None
+            inh_acc = current.accessible if (accessible is None and current.accessible != cur_base.accessible) else None
+            inh_topomap_sensors = (
+                current.topomap_sensors
+                if (topomap_sensors is None and current.topomap_sensors != cur_base.topomap_sensors)
+                else None
+            )
+            inh_mode = current.mode if (style_mode is None and current.mode != cur_base.mode) else None
+            inh_ppt_theme = (
+                current.ppt_theme if (ppt_theme is None and current.ppt_theme != cur_base.ppt_theme) else None
+            )
+            inh_ppt_transparent = (
+                current.ppt_transparent
+                if (ppt_transparent is None and current.ppt_transparent != cur_base.ppt_transparent)
+                else None
+            )
+            inh_facecolor = cur_overrides.get("facecolor") if facecolor is None else None
+            inh_axes_facecolor = cur_overrides.get("axes_facecolor") if axes_facecolor is None else None
+            inh_text_color = cur_overrides.get("text_color") if text_color is None else None
+            inh_linewidth = cur_overrides.get("linewidth") if linewidth is None else None
+            inh_grid = cur_overrides.get("grid") if grid is None else None
+            inh_spines = cur_overrides.get("spines") if spines is None else None
+            base = _apply_overrides(
+                base,
+                palette=inh_palette,
+                tone=inh_tone,
+                panel_label_case=inh_case,
+                polarity=inh_pol,
+                cmap=inh_cmap,
+                accessible=inh_acc,
+                topomap_sensors=inh_topomap_sensors,
+                style_mode=inh_mode,
+                facecolor=inh_facecolor,
+                axes_facecolor=inh_axes_facecolor,
+                text_color=inh_text_color,
+                linewidth=inh_linewidth,
+                grid=inh_grid,
+                spines=inh_spines,
+                ppt_theme=inh_ppt_theme,
+                ppt_transparent=inh_ppt_transparent,
+                parts=current.parts or None,
+                font_size=base.font_size * current.font_scale if current.font_scale != 1.0 else None,
+            )
 
     return _apply_overrides(
         base,
@@ -624,13 +709,15 @@ def resolve_active_style(
         cmap=cmap,
         accessible=accessible,
         topomap_sensors=topomap_sensors,
-        mode=mode,
+        style_mode=style_mode,
         facecolor=facecolor,
         axes_facecolor=axes_facecolor,
         text_color=text_color,
         linewidth=linewidth,
         grid=grid,
         spines=spines,
+        font_size=font_size,
+        parts=parts,
         ppt_theme=ppt_theme,
         ppt_transparent=ppt_transparent,
     )
@@ -723,15 +810,19 @@ def set_style(
     cmap: str | None = None,
     accessible: bool | None = None,
     topomap_sensors: bool | str | None = None,
-    mode: str | None = None,
+    style_mode: str | None = None,
     facecolor: str | None = None,
     axes_facecolor: str | None = None,
     text_color: str | None = None,
     linewidth: float | None = None,
     grid: bool | None = None,
     spines: tuple[str, ...] | list[str] | dict[str, bool] | None = None,
+    font_size: float | None = None,
+    parts: Mapping[str, Any] | None = None,
     ppt_theme: str | None = None,
     ppt_transparent: bool | None = None,
+    theme: str | None = None,
+    **legacy_kwargs: Any,
 ) -> None:
     """Set the default brainplot style for both in-memory primitives and declarative spec functions.
 
@@ -755,7 +846,7 @@ def set_style(
         Enable accessibility mode (hatch overlays on microstate bars and redundant curve encoding).
     topomap_sensors : bool or str, optional
         Opt-in topomap sensor marker display (``False`` by default, ``True`` for dots, or a Matplotlib marker string).
-    mode : {'house', 'fidelity'}, optional
+    style_mode : {'house', 'fidelity'}, optional
         Style application mode: ``'house'`` (default) or ``'fidelity'`` (local style box overrides).
     facecolor, axes_facecolor, text_color : str, optional
         Local style box color token overrides.
@@ -769,7 +860,15 @@ def set_style(
         PPT slide theme override.
     ppt_transparent : bool, optional
         Whether PPT canvas exports with transparent background.
+    theme : str, optional
+        Colour theme from ``brainplot.COLOR_THEMES`` (``'house'`` by default): condition palette, signed map and
+        magnitude map switched together. ``palette`` and ``cmap`` still override its parts.
     """
+    palette = _theme_palette(theme, palette)
+    if legacy_kwargs:
+        style_mode = resolve_style_mode_arg("set_style", style_mode, legacy_kwargs)
+    if theme is not None:
+        _current_theme.set(theme)
     overrides = _collect_local_overrides(
         facecolor=facecolor,
         axes_facecolor=axes_facecolor,
@@ -788,13 +887,15 @@ def set_style(
         cmap=cmap,
         accessible=accessible,
         topomap_sensors=topomap_sensors,
-        mode=mode,
+        style_mode=style_mode,
         facecolor=facecolor,
         axes_facecolor=axes_facecolor,
         text_color=text_color,
         linewidth=linewidth,
         grid=grid,
         spines=spines,
+        font_size=font_size,
+        parts=parts,
         ppt_theme=ppt_theme,
         ppt_transparent=ppt_transparent,
     )
@@ -879,24 +980,40 @@ def theme(
     cmap: str | None = None,
     accessible: bool | None = None,
     topomap_sensors: bool | str | None = None,
-    mode: str | None = None,
+    style_mode: str | None = None,
     facecolor: str | None = None,
     axes_facecolor: str | None = None,
     text_color: str | None = None,
     linewidth: float | None = None,
     grid: bool | None = None,
     spines: tuple[str, ...] | list[str] | dict[str, bool] | None = None,
+    font_size: float | None = None,
+    parts: Mapping[str, Any] | None = None,
     ppt_theme: str | None = None,
     ppt_transparent: bool | None = None,
+    theme: str | None = None,
+    **legacy_kwargs: Any,
 ):
     """Temporarily override the brainplot style in a thread-safe ``ContextVar`` scope.
 
     Never mutates global ``matplotlib.rcParams`` and cleanly restores the active
     style preset, palette name, and local token overrides on exit.
     """
-    style_kwargs = {k: v for k, v in locals().items() if k != "style"}
-    with _scoped_style_context(style, strip_color_overrides=(ppt_theme is not None), **style_kwargs) as active:
-        yield active
+    if legacy_kwargs:
+        style_mode = resolve_style_mode_arg("theme", style_mode, legacy_kwargs)
+    style_kwargs = {k: v for k, v in locals().items() if k not in ("style", "theme", "legacy_kwargs")}
+    if theme is None:
+        with _scoped_style_context(style, strip_color_overrides=(ppt_theme is not None), **style_kwargs) as active:
+            yield active
+        return
+    style_kwargs["palette"] = _theme_palette(theme, palette)
+    token = _current_theme.set(theme)
+    try:
+        with _scoped_style_context(style, strip_color_overrides=(ppt_theme is not None), **style_kwargs) as active:
+            yield active
+    finally:
+        _current_theme.reset(token)
+        register_theme_cmaps(_current_theme.get())
 
 
 @contextmanager
@@ -911,13 +1028,16 @@ def house_context(
     cmap: str | None = None,
     accessible: bool | None = None,
     topomap_sensors: bool | str | None = None,
-    mode: str | None = None,
+    style_mode: str | None = None,
     facecolor: str | None = None,
     axes_facecolor: str | None = None,
     text_color: str | None = None,
     linewidth: float | None = None,
     grid: bool | None = None,
     spines: tuple[str, ...] | list[str] | dict[str, bool] | None = None,
+    font_size: float | None = None,
+    parts: Mapping[str, Any] | None = None,
+    **legacy_kwargs: Any,
 ):
     """Temporarily configure Matplotlib rcParams and brainplot style in a scoped ``rc_context``.
 
@@ -925,7 +1045,9 @@ def house_context(
     is never permanently mutated, and switching from dark PPT mode back to
     house style is 100% reversible.
     """
-    style_kwargs = {k: v for k, v in locals().items() if k != "style"}
+    if legacy_kwargs:
+        style_mode = resolve_style_mode_arg("house_context", style_mode, legacy_kwargs)
+    style_kwargs = {k: v for k, v in locals().items() if k not in ("style", "legacy_kwargs")}
     # If entering house_context() while a dark PPT theme is active and no explicit
     # style was passed, re-resolve cleanly from the preset's non-PPT house tokens.
     cur = _current.get()
@@ -949,13 +1071,16 @@ def ppt_context(
     cmap: str | None = None,
     accessible: bool | None = None,
     topomap_sensors: bool | str | None = None,
-    mode: str | None = None,
+    style_mode: str | None = None,
     facecolor: str | None = None,
     axes_facecolor: str | None = None,
     text_color: str | None = None,
     linewidth: float | None = None,
     grid: bool | None = None,
     spines: tuple[str, ...] | list[str] | dict[str, bool] | None = None,
+    font_size: float | None = None,
+    parts: Mapping[str, Any] | None = None,
+    **legacy_kwargs: Any,
 ):
     """Scoped, thread-safe PPT slide context (light or dark) using ``ContextVar`` + ``rc_context``.
 
@@ -964,7 +1089,11 @@ def ppt_context(
     100% reversibility when switching between ``dark=True``, ``dark=False``, and
     :func:`house_context`.
     """
-    style_kwargs = {k: v for k, v in locals().items() if k not in ("dark", "dark_slide", "transparent", "style")}
+    if legacy_kwargs:
+        style_mode = resolve_style_mode_arg("ppt_context", style_mode, legacy_kwargs)
+    style_kwargs = {
+        k: v for k, v in locals().items() if k not in ("dark", "dark_slide", "transparent", "style", "legacy_kwargs")
+    }
     if dark is not None and dark_slide is not None and bool(dark) != bool(dark_slide):
         raise ValueError("Conflicting values for dark and dark_slide")
     is_dark = bool(dark) if dark is not None else bool(dark_slide)
@@ -1429,7 +1558,7 @@ class IdentityRegistry:
         return col
 
     def register_scale_values(
-        self, group: str, vmin: float, vmax: float, cmap: str = "RdBu_r", symmetric: bool = True
+        self, group: str, vmin: float, vmax: float, cmap: str = "brainplot_diverging", symmetric: bool = True
     ) -> dict:
         if group not in self.scale_groups:
             self.scale_groups[group] = {

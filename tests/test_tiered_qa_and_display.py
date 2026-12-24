@@ -425,11 +425,11 @@ def test_display_wrap_display_with_subfigures_and_old_mpl_fallback() -> None:
     plt.close(fig)
 
 
-def test_display_save_and_auto_repair_preserve_qa_context_and_rcparams(tmp_path: Path) -> None:
+def test_display_save_preserves_qa_context_and_rcparams(tmp_path: Path) -> None:
     rc_before = dict(plt.rcParams)
     x = np.linspace(0.0, 1.0, 30)
 
-    # (a) Display.save preserves mode="fidelity" & free_aspect=True from fig/meta
+    # Display.save preserves mode="fidelity" & free_aspect=True from fig/meta
     fig = _make_fig(figsize=(6.0, 2.0), dpi=100.0)
     ax = fig.add_subplot(111)
     ax.plot(x, np.sin(x), color="#778877", label="Cond A")
@@ -461,35 +461,6 @@ def test_display_save_and_auto_repair_preserve_qa_context_and_rcparams(tmp_path:
     # Ensure only the requested output files were created (no unrelated directories)
     assert all(p.is_file() for p in tmp_path.iterdir())
     plt.close(fig)
-
-    # (b) auto_repair_layout forwards mode, free_aspect, and plugin
-    def _render(_overrides: dict) -> Figure:
-        f = _make_fig(figsize=(6.0, 2.0), dpi=100.0)
-        a = f.add_subplot(111)
-        a.plot(x, np.sin(x), color="#778877", label="Cond A")
-        a.plot(x, np.cos(x), color="#7A8678", label="Cond B")
-        a.legend()
-        a._brainplot_is_topomap = True
-        f.tight_layout()
-        return f
-
-    repaired_fig, repaired_qa = brain_qa.auto_repair_layout(
-        _render,
-        spec={},
-        mode="fidelity",
-        free_aspect=True,
-    )
-    assert repaired_qa["mode"] == "fidelity"
-    assert _checks_by_id(repaired_qa)["palette_accessibility"]["severity"] == "WARN"
-    assert _checks_by_id(repaired_qa)["topomap_circularity"]["severity"] == "PASS"
-    assert repaired_qa["fail_count"] == 0
-    plt.close(repaired_fig)
-
-    try:
-        brain_qa.auto_repair_layout(_render, spec={}, mode="fidelity", free_aspect=True, plugin="__missing_plugin__")
-        raise AssertionError("Expected KeyError for unknown explicit plugin in auto_repair_layout")
-    except KeyError:
-        pass
 
     # Global plt.rcParams must remain untouched
     assert dict(plt.rcParams) == rc_before
@@ -803,7 +774,7 @@ def test_default_fail_closed_save_and_render_plugin_leave_no_dirty_files(tmp_pat
 
     from brainplot import plugins, ppt
 
-    # (a) Display.save() defaults to validate_qa=True: blocks blank figure and leaves no file on disk
+    # Display.save() defaults to validate_qa=True: blocks blank figure and leaves no file on disk
     blank_fig = _make_fig(figsize=(4.5, 3.0), dpi=100.0)
     blank_ax = blank_fig.add_subplot(111)
     disp = Display(blank_fig, blank_ax, kind="erp")

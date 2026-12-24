@@ -1,6 +1,6 @@
 """Regression tests for two-level canvas building blocks, in-memory mosaic,
 significance_mask bars, schema physical units, ingest domain delegation,
-and lazy optional dependencies / explicit legacy mode in waveform.py.
+and lazy optional dependencies / no eager imports in waveform.py.
 """
 
 from __future__ import annotations
@@ -8,7 +8,6 @@ from __future__ import annotations
 import io
 import subprocess
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 
 import matplotlib
@@ -24,7 +23,6 @@ import brainplot as bp
 from brainplot._readers.schema import AnalysisBundle, ElectrodeMontage, PhysicalUnits, Provenance
 from brainplot._render.topomap import plot_topomap, plot_topomap_row
 from brainplot._render.waveform import (
-    _is_legacy_style,
     plot_erp_topo_grid,
     plot_erp_waveform,
     render_erp_topo_grid,
@@ -84,12 +82,12 @@ def test_plot_topomap_preserves_external_figure_state(layout_engine: str | None)
     subfig = fig.add_subfigure(gs[0, 2])
     before = _snapshot_fig_state(fig)
 
-    out_ax = plot_topomap(evoked, time=0.25, ax=ax, cax=cax)
+    out_ax = plot_topomap(evoked, times=0.25, ax=ax, cax=cax)
     assert out_ax is ax
     _assert_fig_state_preserved(fig, before)
     assert len(cax.get_yticks()) >= 2
 
-    out_ax2 = plot_topomap(evoked, time=0.35, subfig=subfig)
+    out_ax2 = plot_topomap(evoked, times=0.35, subfig=subfig)
     assert out_ax2 in subfig.axes
     _assert_fig_state_preserved(fig, before)
 
@@ -104,7 +102,7 @@ def test_plot_topomap_row_preserves_external_figure_state(layout_engine: str | N
     cax_ext = sf_top.add_axes([0.92, 0.15, 0.02, 0.7]) if layout_engine is None else None
     before = _snapshot_fig_state(fig)
 
-    ret1 = plot_topomap_row(evoked, times=[0.1, 0.25, 0.4], axes=row_axes, cax=cax_ext)
+    ret1 = plot_topomap_row(evoked, times=[0.1, 0.25, 0.4], ax=row_axes, cax=cax_ext)
     assert ret1 is fig
     _assert_fig_state_preserved(fig, before)
 
@@ -188,7 +186,7 @@ def test_conflicting_ax_and_subfig_raises() -> None:
     ax = fig.add_subplot(121)
     sf = fig.add_subfigure(fig.add_gridspec(1, 2)[0, 1])
     with pytest.raises(ValueError, match="Cannot specify both"):
-        plot_topomap(evoked, time=0.2, ax=ax, subfig=sf)
+        plot_topomap(evoked, times=0.2, ax=ax, subfig=sf)
     with pytest.raises(ValueError, match="Cannot specify both"):
         bp.erp.plot(evoked, picks=["Cz"], ax=ax, subfig=sf)
     with pytest.raises(ValueError, match="Cannot specify both"):
@@ -235,7 +233,6 @@ def test_mosaic_composes_erp_topo_row_and_tfr_without_rcparams_mutation() -> Non
         d_topo = bp.topo.plot(
             evoked,
             times=[0.10, 0.25, 0.40],
-            kind="row",
             subfig=m.subfig("topo"),
         )
         m.label_panels()
@@ -326,9 +323,9 @@ def test_tfr_significance_mask_boolean_and_intervals() -> None:
 def test_significance_mask_validation_errors() -> None:
     times = np.linspace(-0.2, 0.6, 41)
     wave = np.zeros_like(times)
-    with pytest.raises(ValueError, match="length"):
+    with pytest.raises(ValueError, match="does not match expected shape"):
         bp.erp.plot(wave, times=times, unit="uV", significance_mask=np.ones(10, dtype=bool))
-    with pytest.raises(ValueError, match="t_start <= t_end"):
+    with pytest.raises(ValueError, match="start <= stop"):
         bp.erp.plot(wave, times=times, unit="uV", significance_mask=[(0.4, 0.1)])
 
 
@@ -470,34 +467,8 @@ def test_waveform_array_path_does_not_import_mne_or_scipy() -> None:
     assert proc.returncode == 0, f"Subprocess failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
 
 
-def test_waveform_explicit_legacy_style_attribute_and_parameter() -> None:
-    @dataclass(frozen=True)
-    class _ExplicitStyle:
-        name: str
-        legacy: bool | None = None
-        mode: str | None = None
-
-    # Explicit attribute overrides name string
-    assert _is_legacy_style(_ExplicitStyle(name="custom", legacy=True)) is True
-    assert _is_legacy_style(_ExplicitStyle(name="legacy", legacy=False)) is False
-    assert _is_legacy_style(_ExplicitStyle(name="custom", mode="legacy")) is True
-    assert _is_legacy_style(_ExplicitStyle(name="legacy", mode="modern")) is False
-    # Explicit parameter overrides attribute
-    assert _is_legacy_style(_ExplicitStyle(name="custom", legacy=False), legacy=True) is True
-    assert _is_legacy_style(_ExplicitStyle(name="legacy", legacy=True), legacy=False) is False
-    # Backwards-compatible fallback when attribute is absent
-    assert _is_legacy_style(_ExplicitStyle(name="legacy")) is True
-    assert _is_legacy_style(_ExplicitStyle(name="brain-paper")) is False
-
-    # End-to-end call with explicit legacy=True on non-legacy style
-    times = np.linspace(-0.2, 0.6, 41)
-    ax = plot_erp_waveform(np.sin(2.0 * np.pi * times), times=times, unit="uV", legacy=True)
-    assert ax is not None
-    plt.close(ax.figure)
-
-
 # ===========================================================================
-# 6. Round-1 blind review regression tests (SubFigure Display, legacy SubFigure,
+# 6. Round-1 blind review regression tests (SubFigure Display, waveform on a SubFigure,
 #    cross-SubFigure ERP image cax, topo kind="psd" subfig, and minor cleanups)
 # ===========================================================================
 
@@ -519,14 +490,16 @@ def test_subfigure_hosted_ax_display_wraps_root_figure_and_saves(tmp_path: Path)
 
     displays = [
         bp.erp.plot(evoked, picks=["Cz"], ax=subfigs[0, 0].add_subplot(111)),
-        bp.erp.plot(trials, kind="image", times=times, unit="uV", ax=subfigs[0, 1].add_subplot(111)),
-        bp.tfr.plot(tfr_mat, kind="power", times=times, freqs=freqs, unit="dB", ax=subfigs[0, 2].add_subplot(111)),
-        bp.tfr.plot(np.abs(tfr_mat), kind="itc", times=times, freqs=freqs, ax=subfigs[1, 0].add_subplot(111)),
+        bp.erp.plot(trials, kind="erpimage", times=times, unit="uV", ax=subfigs[0, 1].add_subplot(111)),
+        bp.tfr.plot(tfr_mat, kind="tfr", times=times, freqs=freqs, unit="dB", ax=subfigs[0, 2].add_subplot(111)),
+        bp.tfr.plot(
+            np.abs(tfr_mat), kind="tfr", measure="itc", times=times, freqs=freqs, ax=subfigs[1, 0].add_subplot(111)
+        ),
         bp.tfr.plot(freqs, psd_vals, kind="psd", ax=subfigs[1, 1].add_subplot(111)),
-        bp.tfr.plot(band_power, info, kind="psd_topomap", ax=subfigs[1, 2].add_subplot(111)),
-        bp.tfr.plot(tvals, kind="cluster", times=times, channels=_CHANNELS_7, ax=subfigs[2, 0].add_subplot(111)),
-        bp.topo.plot(evoked, time=0.25, kind="single", ax=subfigs[2, 1].add_subplot(111)),
-        bp.topo.plot(band_power, info, kind="psd", ax=subfigs[2, 2].add_subplot(111)),
+        bp.topo.plot(band_power, info, by="band", ax=subfigs[1, 2].add_subplot(111)),
+        bp.stats.plot(tvals, kind="raster", times=times, channels=_CHANNELS_7, ax=subfigs[2, 0].add_subplot(111)),
+        bp.topo.plot(evoked, time=0.25, ax=subfigs[2, 1].add_subplot(111)),
+        bp.topo.plot(band_power, info, by="band", ax=subfigs[2, 2].add_subplot(111)),
     ]
 
     for idx, disp in enumerate(displays):
@@ -539,7 +512,7 @@ def test_subfigure_hosted_ax_display_wraps_root_figure_and_saves(tmp_path: Path)
     assert out_png.exists() and out_png.stat().st_size > 0
 
 
-def test_erp_waveform_legacy_on_subfigure_and_subfig_ax() -> None:
+def test_erp_waveform_on_subfigure_and_subfig_ax() -> None:
     times = np.linspace(-0.2, 0.6, 41)
     wave = np.sin(2.0 * np.pi * 2.5 * times) * 3.0
 
@@ -548,12 +521,12 @@ def test_erp_waveform_legacy_on_subfigure_and_subfig_ax() -> None:
     sf1, sf2 = fig.subfigures(1, 2)
     before = _snapshot_fig_state(fig)
 
-    ax1 = plot_erp_waveform(wave, times=times, unit="uV", subfig=sf1, legacy=True)
+    ax1 = plot_erp_waveform(wave, times=times, unit="uV", subfig=sf1)
     assert ax1 in sf1.axes
     _assert_fig_state_preserved(fig, before)
 
     ax_hosted = sf2.add_subplot(111)
-    disp2 = bp.erp.plot(wave, times=times, unit="uV", ax=ax_hosted, style="legacy")
+    disp2 = bp.erp.plot(wave, times=times, unit="uV", ax=ax_hosted)
     assert disp2.fig is fig
     assert disp2.ax is ax_hosted
     _assert_fig_state_preserved(fig, before)
@@ -572,7 +545,7 @@ def test_erp_image_cross_subfigure_cax() -> None:
     ext_cax1 = fig1.add_subplot(gs1[0, 1])
     before1 = _snapshot_fig_state(fig1)
 
-    disp1 = bp.erp.plot(trials, kind="image", times=times, unit="uV", subfig=sf1, cax=ext_cax1)
+    disp1 = bp.erp.plot(trials, kind="erpimage", times=times, unit="uV", subfig=sf1, cax=ext_cax1)
     assert disp1.fig is fig1
     assert len(ext_cax1.get_yticks()) >= 2
     _assert_fig_state_preserved(fig1, before1)
@@ -585,7 +558,7 @@ def test_erp_image_cross_subfigure_cax() -> None:
     cax_b = sf_b.add_subplot(111)
     before2 = _snapshot_fig_state(fig2)
 
-    disp2 = bp.erp.plot(trials, kind="image", times=times, unit="uV", ax=ax_a, cax=cax_b)
+    disp2 = bp.erp.plot(trials, kind="erpimage", times=times, unit="uV", ax=ax_a, cax=cax_b)
     assert disp2.fig is fig2
     assert len(cax_b.get_yticks()) >= 2
     _assert_fig_state_preserved(fig2, before2)
@@ -609,12 +582,12 @@ def test_topo_psd_subfig_and_root_provenance() -> None:
     sf1, sf2 = fig.subfigures(1, 2)
     before = _snapshot_fig_state(fig)
 
-    disp_arr = bp.topo.plot(band_power, info, kind="psd", subfig=sf1, band_label="Alpha")
+    disp_arr = bp.topo.plot(band_power, info, by="band", subfig=sf1, band_label="Alpha")
     assert disp_arr.fig is fig
     assert disp_arr.ax in sf1.axes
     _assert_fig_state_preserved(fig, before)
 
-    disp_spec = bp.topo.plot(_FakeSpectrum(info), kind="psd", fmin=8.0, fmax=12.0, subfig=sf2)
+    disp_spec = bp.topo.plot(_FakeSpectrum(info), by="band", fmin=8.0, fmax=12.0, subfig=sf2)
     assert disp_spec.fig is fig
     assert disp_spec.ax in sf2.axes
     assert hasattr(fig, "_brainplot_provenance")

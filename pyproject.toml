@@ -44,11 +44,16 @@ line-length = 120
 include = ["*.py", "*.pyi"]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
+select = ["E4", "E7", "E9", "F", "SLF001"]
 ignore = ["E402", "E731", "E741"]
 
+[tool.ruff.lint.per-file-ignores]
+"!docs/{figures,quickstart}/**/*.py" = ["SLF001"]
+
 [tool.setuptools]
-packages = ["brainplot", "brainplot._readers", "brainplot._render", "brainplot.fonts"]
+packages = ["brainplot", "brainplot._data", "brainplot._readers", "brainplot._render", "brainplot.fonts"]
 
 [tool.setuptools.package-data]
+brainplot = ["py.typed", "*.pyi"]
+"brainplot._data" = ["*.npz", "*.tsv", "*.fif"]
 "brainplot.fonts" = ["*.ttf", "OFL.txt"]

@@ -34,8 +34,7 @@ Outputs go to `brain_plot_<data folder name>/` next to the data folder (rules O1
 | `linestyles` | all solid | One of `-`, `--`, `:`, `-.` per line, for a second factor in the same panel (rule T3). |
 | `colors` | rule T3 | List of colours, one per overlaid line, in order (at most 7 lines). |
 | `xlim_ms` | whole epoch | Display range; must include 0 and lie inside the data. |
-| `polarity` | `"positive_up"` | or `"negative_up"` opt-in (legacy preset defaults to `"negative_up"`; every waveform panel, both axis styles). |
-| `axes` | `"box"` | v4 including grids; legacy defaults to cross. `"cross"`: spines through origin (0 µV, 0 ms), labels next to lines (rule T1). `"box"`: left + bottom axes with outside ticks, "Time (ms)" / "Amplitude (µV)" titles, thin 0-µV and dotted 0-ms lines; every ERP waveform figure (combo side/inset, erp roi/single/grid, explore) supports it. In a grid of channel panels the axis titles sit on the outer panels only. Also an explore key. |
+| `polarity` | `"positive_up"` | or `"negative_up"` opt-in (every waveform panel). |
 | `claim` | none | Caption only: what the figure is meant to show (one sentence). Omitted → no caption line. |
 | `key_comparison` | none | Caption only: the comparison the layout serves (e.g. "groups within each condition"). |
 | `time_locked_to` | none | Event at 0 ms, as it should read in the caption; also appended to every output name as `_lock-<event>` (rule O3), so datasets locked to different events never share a name. ERP, explore and TFR specs. |
@@ -48,7 +47,7 @@ Outputs go to `brain_plot_<data folder name>/` next to the data folder (rules O1
 | `differences` | none | Example: `[["A","B"]]`. Supported for `combo`, `topo`, and `erp`: subtract within subject before averaging. No group inference. See explore separately. |
 | `ylim_uv` / `vlim_uv` | auto | Explicit amplitude y-limits (`[lo, hi]`, `lo < hi`) or symmetric topomap scale (`> 0` or `[lo, hi]`). Invalid/inverted limits fail closed. |
 | `formats` | preset default (`["png", "svg"]`) | Output export formats: any non-empty subset of `"png"`, `"svg"`, `"pdf"`, `"eps"`, `"tiff"` (600 dpi LZW). |
-| `style` | `"brain-paper"` | Style preset validated against `TOKEN_PRESETS` (including `"legacy"`). |
+| `style` | `"brain-paper"` | Style preset validated against `TOKEN_PRESETS`. |
 | `uncertainty` | none | Example: `{"encoding":"hops"}`. HOPs shows subject-resampled mean maps and rejects any metric. All encodings require ≥2 subjects per cell; values are in µV. Static metrics: sample SD, SEM = SD/√n or pointwise Student-t 95% half-width, not tests of significance. `kind: "topo"` only: orthogonal uncertainty encoding object `{encoding, ...}`. `encoding`: `"adjacent"`, `"bivariate_corners"`, `"bivariate_range"`, `"marker_size"`, `"bounds"`, or `"hops"`; except for HOPs, `metric`: `"sem"` (default), `"ci95"`, or `"sd"`. Optional encoding-specific keys: `bins` (2–9, bivariate), `max_marker_pt` (`marker_size`, Rule L11 exception), `k` (`bounds` with `metric: "sem"`), `n_boot`/`n_thumb`/`fps`/`seed`/`formats` (`hops`). |
 
 ## Not supported in v1 (stop, don't approximate)
@@ -72,7 +71,7 @@ Required: `data` (folder of `*-epo.fif` files), `conditions` (`{key: label}`), `
 | `n_cycles` | `"freqs/2"` | Number of cycles per wavelet, or `"freqs/2"` (~0.5 s wavelets). |
 | `decim` | to ~100 Hz | Decimation factor for time points. |
 | `baseline_ms` | `[-500, -200]` | Baseline interval in ms (measure `"power"` only). Omit both baseline keys for ITC. |
-| `baseline_mode` | `"logratio"` | `"logratio"` (dB), `"percent"` (% change), `"zscore"` (z), `"ratio"` (ratio centered at 1.0), `"mean"` (mean-subtracted), or `"zlogratio"` (z-log). Measure `"power"` only. |
+| `mode` | `"logratio"` | `"logratio"` (dB), `"percent"` (% change), `"zscore"` (z), `"ratio"` (ratio centered at 1.0), `"mean"` (mean-subtracted), or `"zlogratio"` (z-log). Measure `"power"` only. (Old alias: `baseline_mode`.) |
 | `differences` | none | List of paired `[cond_a, cond_b]` contrasts drawn in a dedicated bottom row with its own symmetric color scale. |
 | `sig_masks` | none | Path to `.npz` or mapping of condition/contrast key to boolean `(n_freqs, n_times)` significance mask drawn as stepped outlines. |
 | `formats` | preset default | Output formats subset of `["png", "svg", "pdf", "eps", "tiff"]`. |
@@ -85,7 +84,7 @@ Required: `data` (folder of `*-epo.fif` files), `conditions` (`{key: label}`), `
 Outputs go to `TFR/` under the output root: `TFR-<measure>_<channels>_<group>[_<windows>]_vNN.png/.svg`, `_run.json`, `_caption.md`.
 
 
-## Cluster spec (`bp.stats.plot(..., kind='cluster')`)
+## Cluster spec (`bp.stats.plot(..., kind='raster')`)
 
 Reads a saved MNE spatio-temporal cluster run: a folder with `time_axis.csv`, `channel_order.csv`, `run_metadata.json`,
 `input_manifest.csv` and one sub-folder per test, each with `observed_statistic.npy`, `significant_cluster_union_mask.npy`,
@@ -163,7 +162,7 @@ Required: `data` (any loader layout, including `<condition>/<group>/<subject>*-a
 | `identity_threshold` | 0.9 | by-K: signed r at which two templates count as the same map. |
 | `groups`, `exclude`, `flat_channels`, `width_mm`/`height_mm` (180 × default by layout, rule MS10: 1 row 62 with maps / 80 without; 2 rows 110 / 140, with both panel types 70 / 90; grid 100), `cmap`, `reference`, `time_locked_to` | | As above; the last two only feed the caption facts. |
 
-## Explore spec (`bp.erp.joint(...)`)
+## Explore spec (`bp.erp.butterfly_topomap(...)`)
 
 Overview figures for choosing components and windows — not paper figures, no window bands, no interview needed.
 Required: `data`, `conditions`. Also accepted from above: `groups`, `group_by`, `exclude`, `query`, `colors`,

@@ -1,11 +1,11 @@
 """brainplot v5.0: single-track, publication-ready EEG/neuroscience plotting library.
 
-Organized into 8 clean domain namespaces plus a polymorphic top-level
+Organized into 9 clean domain namespaces plus a polymorphic top-level
 :func:`plot` dispatcher, universal :func:`load` / :func:`inspect` ingestion,
 and composable :func:`mosaic` layouts, all sharing one house style:
 
 * **Domain namespaces**: ``bp.erp``, ``bp.topo``, ``bp.tfr``, ``bp.microstate``,
-  ``bp.decoding``, ``bp.stats``, ``bp.source``, ``bp.behavior``
+  ``bp.decoding``, ``bp.stats``, ``bp.source``, ``bp.behavior``, ``bp.eye``
 * **Shared verbs**: ``bp.plot``, ``bp.load``, ``bp.inspect``, ``bp.mosaic``
 * **Display & styling**: ``bp.Display``, ``bp.Style``, ``bp.theme``,
   ``bp.house_context``, ``bp.ppt_context``, ``bp.active_style_context``,
@@ -16,9 +16,9 @@ Example::
     import brainplot as bp
 
     disp = bp.plot(evoked, picks=["Cz", "Pz"])
-    disp = bp.erp.joint(evoked)
-    disp = bp.tfr.plot(spectrum, kind="psd", bands=True)
-    disp = bp.topo.plot(evoked, times=[0.10, 0.25, 0.40], kind="row")
+    disp = bp.erp.butterfly_topomap(evoked)
+    disp = bp.tfr.psd(spectrum, bands=True)
+    disp = bp.topo.topomap(evoked, times=[0.10, 0.25, 0.40])
     disp.add_window(0.25, 0.40, label="P3").save("p3.png")
 """
 
@@ -34,9 +34,40 @@ from typing import TYPE_CHECKING, Any
 from ._tokens import SELECTABLE_STYLE_PRESETS, VISUAL_TONES
 
 if TYPE_CHECKING:
-    from ._display import Display
-    from ._readers.schema import AnalysisBundle
-    from ._style import Style
+    from . import (
+        behavior as behavior,
+        compute as compute,
+        datasets as datasets,
+        decoding as decoding,
+        erp as erp,
+        eye as eye,
+        ica as ica,
+        ingest as ingest,
+        look as look,
+        microstate as microstate,
+        mosaic as mosaic,
+        plugins as plugins,
+        ppt as ppt,
+        source as source,
+        stats as stats,
+        tfr as tfr,
+        topo as topo,
+    )
+    from ._assemble import compose as compose
+    from ._display import Display as Display
+    from ._people import difference as difference, read_evokeds as read_evokeds
+    from ._readers.schema import AnalysisBundle as AnalysisBundle
+    from ._style import (
+        Style as Style,
+        active_style_context as active_style_context,
+        format_panel_label as panel_label,
+        house_context as house_context,
+        ppt_context as ppt_context,
+        set_style as set_style,
+        theme as theme,
+    )
+    from ._themes import COLOR_THEMES as COLOR_THEMES
+    from .ingest import load_analysis as load
 
 __version__ = "5.0.0"
 
@@ -44,10 +75,13 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset(
     {
         "behavior",
         "compute",
+        "datasets",
         "decoding",
         "erp",
+        "eye",
         "ica",
         "ingest",
+        "look",
         "microstate",
         "mosaic",
         "plugins",
@@ -61,6 +95,8 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset(
 
 _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "load": (".ingest", "load_analysis"),
+    "read_evokeds": ("._people", "read_evokeds"),
+    "difference": ("._people", "difference"),
     "Display": ("._display", "Display"),
     "Style": ("._style", "Style"),
     "_load_export_utils": ("._display", "_load_export_utils"),
@@ -71,6 +107,8 @@ _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "ppt_context": ("._style", "ppt_context"),
     "set_style": ("._style", "set_style"),
     "theme": ("._style", "theme"),
+    "compose": ("._assemble", "compose"),
+    "COLOR_THEMES": ("._themes", "COLOR_THEMES"),
 }
 
 
@@ -93,22 +131,30 @@ __all__ = [
     "source",
     "ica",
     "behavior",
+    "eye",
+    # The look of a published figure
+    "look",
     # Universal ingestion & derived compute
     "ingest",
     "load",
+    "read_evokeds",
+    "difference",
     "inspect",
     "compute",
     "plugins",
     "ppt",
+    "datasets",
     "AnalysisBundle",
     # Shared verbs & layout
     "plot",
+    "compose",
     "mosaic",
     # Display, errors, styling & utilities
     "Display",
     "Style",
     "BrainPlotError",
     "theme",
+    "COLOR_THEMES",
     "house_context",
     "ppt_context",
     "active_style_context",
@@ -136,17 +182,17 @@ def plot(data: Any, *args: Any, kind: str | None = None, **kwargs: Any) -> Displ
     mappings, and NumPy arrays to the appropriate domain namespace:
 
     - ``AnalysisBundle`` -> :func:`brainplot.ingest.plot_loaded`.
-    - ``mne.Evoked`` -> :func:`brainplot.erp.joint` (when ``kind in ('joint', 'combo')``),
+    - ``mne.Evoked`` -> :func:`brainplot.erp.butterfly_topomap` (when ``kind='butterfly_topomap'``),
       :func:`brainplot.topo.plot` (when ``time``/``times`` is given), or
       :func:`brainplot.erp.plot` (default).
-    - ``mne.BaseEpochs`` -> :func:`brainplot.erp.plot` (``kind='image'`` if
-      ``sort_by``/``sigma``/``kind='image'`` is given, else ``kind='waveform'``).
+    - ``mne.BaseEpochs`` -> :func:`brainplot.erp.plot` (``kind='erpimage_waveform'`` if
+      ``sort_by``/``sigma`` is given, else ``kind='waveform'``).
     - ``mne.time_frequency.AverageTFR`` / ``EpochsTFR`` -> :func:`brainplot.tfr.plot`.
     - ``mne.time_frequency.Spectrum`` / ``EpochsSpectrum`` -> :func:`brainplot.tfr.plot`
       with ``kind='psd'``.
     - ``mne.SourceEstimate`` -> :func:`brainplot.source.plot`.
     - NIfTI image (``get_fdata`` + ``affine``) -> :func:`brainplot.source.plot`
-      with ``kind='neuro_map'``.
+      with ``kind='slice'``.
     - ``pandas.DataFrame`` -> :func:`brainplot.behavior.plot` (or :func:`brainplot.stats.plot`
       when ``kind`` is a stats variant).
     - ``dict`` of MNE objects / arrays -> :func:`brainplot.erp.plot`.
@@ -199,7 +245,7 @@ def _plot_dispatch_impl(data: Any, *args: Any, kind: str | None = None, **kwargs
         if kind is None:
             from importlib.util import find_spec
 
-            default_kind = "ortho" if find_spec("nilearn") is not None else "neuro_map"
+            default_kind = "ortho" if find_spec("nilearn") is not None else "slice"
         else:
             default_kind = kind
         return _get_lazy("source").plot(data, kind=default_kind, **kwargs)
@@ -214,26 +260,23 @@ def _plot_dispatch_impl(data: Any, *args: Any, kind: str | None = None, **kwargs
             return _get_lazy("tfr").plot(data, kind=kind or "psd", **kwargs)
         # AverageTFR / EpochsTFR
         if hasattr(data, "freqs") and hasattr(data, "times") and hasattr(data, "data"):
-            return _get_lazy("tfr").plot(data, kind=kind or "power", **kwargs)
+            return _get_lazy("tfr").plot(data, kind=kind or "tfr", **kwargs)
         # SourceEstimate
         if hasattr(data, "vertices") and hasattr(data, "times") and hasattr(data, "data"):
             return _get_lazy("source").plot(data, kind=kind or "envelope", **kwargs)
         # Evoked
         if "Evoked" in cls_name:
-            if kind in ("joint", "combo"):
+            if kind in ("joint", "combo", "butterfly_topomap", "gfp", "butterfly"):
                 return _get_lazy("erp").plot(data, kind=kind, **kwargs)
-            if kind in ("gfp", "butterfly"):
-                return _get_lazy("microstate").plot(data, kind=kind, **kwargs)
-            if kind in ("single", "row", "uncertainty") or "time" in kwargs or "times" in kwargs or args:
-                return _get_lazy("topo").plot(data, *args, kind=kind or "auto", **kwargs)
+            if kind in ("topomap", "single", "row", "uncertainty") or "time" in kwargs or "times" in kwargs or args:
+                return _get_lazy("topo").plot(data, *args, kind=kind or "topomap", **kwargs)
             return _get_lazy("erp").plot(data, kind=kind or "waveform", **kwargs)
         # Epochs
         if "Epochs" in cls_name:
-            if kind in ("gfp", "butterfly"):
-                return _get_lazy("microstate").plot(data, kind=kind, **kwargs)
-            if kind == "image" or "sort_by" in kwargs or "sigma" in kwargs or "overlay_times" in kwargs:
-                return _get_lazy("erp").plot(data, kind="image", **kwargs)
-            return _get_lazy("erp").plot(data, kind=kind or "waveform", **kwargs)
+            erp = _get_lazy("erp")
+            if kind is None and any(k in kwargs for k in ("sort_by", "sigma", "overlay_times")):
+                kind = erp.image_kind(kwargs)
+            return erp.plot(data, kind=kind or "waveform", **kwargs)
 
     # 3. pandas DataFrame / Series
     if mod == "pandas":
@@ -242,20 +285,18 @@ def _plot_dispatch_impl(data: Any, *args: Any, kind: str | None = None, **kwargs
 
             arr = np.asarray(data)
             if arr.dtype.kind in ("U", "S", "O"):
-                return _get_lazy("microstate").plot(data, kind=kind or "sequence", **kwargs)
-            return _get_lazy("behavior").plot(data, kind=kind or "distribution", **kwargs)
-        if kind in ("paired", "scatter", "forest", "cluster", "conn"):
+                return _get_lazy("microstate").plot(data, kind=kind or "ribbon", **kwargs)
+            return _get_lazy("behavior").plot(data, kind=kind or "ecdf", **kwargs)
+        if kind in ("scatter", "forest", "raster", "connectivity", "cluster", "conn"):
             return _get_lazy("stats").plot(data, kind=kind, **kwargs)
         return _get_lazy("behavior").plot(data, kind=kind or "raincloud", **kwargs)
 
     # 4. Condition / columnar Mapping
     if isinstance(data, Mapping):
         if "x" in kwargs or "y" in kwargs or "value" in kwargs or "hue" in kwargs:
-            if kind in ("paired", "scatter", "forest"):
+            if kind in ("scatter", "forest"):
                 return _get_lazy("stats").plot(data, kind=kind, **kwargs)
             return _get_lazy("behavior").plot(data, kind=kind or "raincloud", **kwargs)
-        if kind in ("gfp", "butterfly"):
-            return _get_lazy("microstate").plot(data, kind=kind, **kwargs)
         return _get_lazy("erp").plot(data, kind=kind or "waveform", **kwargs)
 
     # 5. NumPy arrays & Python sequences
@@ -265,10 +306,10 @@ def _plot_dispatch_impl(data: Any, *args: Any, kind: str | None = None, **kwargs
         second = args[0]
         if kind in ("psd", "psd_topomap"):
             return _get_lazy("tfr").plot(data, second, kind=kind, **kwargs)
-        if kind in ("timecourse", "generalization"):
+        if kind in ("decoding", "timecourse", "generalization"):
             return _get_lazy("decoding").plot(data, second, kind=kind, **kwargs)
         if hasattr(second, "ch_names"):  # mne.Info
-            return _get_lazy("topo").plot(data, second, kind=kind or "auto", **kwargs)
+            return _get_lazy("topo").plot(data, second, kind=kind or "topomap", **kwargs)
         if "chance" in kwargs or "metric" in kwargs:
             return _get_lazy("decoding").plot(data, second, kind=kind or "auto", **kwargs)
         if "bands" in kwargs or "fmin" in kwargs or "fmax" in kwargs:
@@ -292,7 +333,7 @@ def _plot_dispatch_impl(data: Any, *args: Any, kind: str | None = None, **kwargs
             )
         )
     ):
-        return _get_lazy("microstate").plot(data, kind=kind or "sequence", **kwargs)
+        return _get_lazy("microstate").plot(data, kind=kind or "ribbon", **kwargs)
     if arr.dtype.kind == "O":
         raise TypeError(
             f"Unsupported data type {type(data).__name__!r} for brainplot.plot(). "
@@ -300,41 +341,38 @@ def _plot_dispatch_impl(data: Any, *args: Any, kind: str | None = None, **kwargs
         )
 
     if kind is not None:
-        if kind in ("joint", "topo_grid") and "freqs" in kwargs:
-            return _get_lazy("tfr").plot(data, kind=kind, **kwargs)
-        if kind in ("waveform", "image", "topo_grid", "joint", "combo"):
-            return _get_lazy("erp").plot(data, kind=kind, **kwargs)
-        if kind in ("power", "itc", "psd", "psd_topomap"):
-            return _get_lazy("tfr").plot(data, kind=kind, **kwargs)
-        if kind in ("single", "row", "uncertainty", "template"):
-            return _get_lazy("topo").plot(data, kind=kind, **kwargs)
-        if kind in ("gfp", "butterfly", "sequence", "occupancy", "transitions", "ribbon"):
-            return _get_lazy("microstate").plot(data, kind=kind, **kwargs)
-        if kind in ("timecourse", "generalization"):
-            return _get_lazy("decoding").plot(data, kind=kind, **kwargs)
-        if kind in ("cluster", "cluster_topomap", "paired", "scatter", "forest", "conn", "matrix", "circle"):
-            return _get_lazy("stats").plot(data, kind=kind, **kwargs)
-        if kind in ("envelope", "traces", "neuro_map", "slice", "ortho", "glass_brain", "3d", "cortical"):
-            return _get_lazy("source").plot(data, kind=kind, **kwargs)
-        if kind in ("raincloud", "box", "violin", "bar", "distribution", "ecdf", "hist", "qq", "grammar"):
+        from ._namespace import FIGURES, OLD_KINDS
+
+        if kind == "grammar":
             return _get_lazy("behavior").plot(data, kind=kind, **kwargs)
+        if kind == "timecourse":  # bp.plot() has always drawn this one as decoding scores
+            return _get_lazy("decoding").plot(data, kind=kind, **kwargs)
+        order = ("erp", "tfr", "topo", "microstate", "decoding", "stats", "source", "behavior", "eye")
+        if "freqs" in kwargs:  # "joint" and "topo_grid" were names in both erp and tfr
+            order = ("tfr", *order)
+        for names in (FIGURES, OLD_KINDS):
+            for domain in order:
+                if kind in names[domain]:
+                    return _get_lazy(domain).plot(data, kind=kind, **kwargs)
+        if kind == "psd_topomap":  # raises, naming what to use instead
+            return _get_lazy("tfr").plot(data, kind=kind, **kwargs)
         raise ValueError(f"Unsupported kind={kind!r} in brainplot.plot().")
 
     # Infer from keyword arguments and array dimensionality
     if "freqs" in kwargs:
         if arr.ndim == 2 and "times" in kwargs:
-            return _get_lazy("tfr").plot(data, kind="power", **kwargs)
+            return _get_lazy("tfr").plot(data, kind="tfr", **kwargs)
         return _get_lazy("tfr").plot(data, kind="psd", **kwargs)
     if "info" in kwargs or "uncertainty" in kwargs:
-        return _get_lazy("topo").plot(data, kind="auto", **kwargs)
-    if "channels" in kwargs:
-        return _get_lazy("stats").plot(data, kind="cluster", **kwargs)
+        return _get_lazy("topo").plot(data, **kwargs)
+    if {"channels", "ch_names"} & kwargs.keys():
+        return _get_lazy("stats").plot(data, kind="raster", **kwargs)
     if "chance" in kwargs or "metric" in kwargs:
         return _get_lazy("decoding").plot(data, kind="auto", **kwargs)
     if arr.ndim == 3:
-        return _get_lazy("source").plot(data, kind="neuro_map", **kwargs)
+        return _get_lazy("source").plot(data, kind="slice", **kwargs)
     if arr.ndim == 2 and arr.shape[0] == arr.shape[1] and "times" not in kwargs and "unit" not in kwargs:
-        return _get_lazy("stats").plot(data, kind="conn", **kwargs)
+        return _get_lazy("stats").plot(data, kind="connectivity", **kwargs)
     if "times" in kwargs:
         if arr.ndim == 2 and arr.shape[0] == arr.shape[1] and "unit" not in kwargs:
             return _get_lazy("decoding").plot(data, kind="generalization", **kwargs)
@@ -434,4 +472,4 @@ def __getattr__(name: str) -> Any:
 
 
 def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(__all__))
+    return sorted(__all__)

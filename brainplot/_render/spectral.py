@@ -3,15 +3,38 @@
 import numpy as np
 from matplotlib.axes import Axes
 
+from .._design import design_colors, design_dashes, shown
+from .._slide_helpers import without_bads
 from .._inputs import seconds, uniform_centers
-from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, TFR_ZERO_LEGACY
+from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, format_tick_value
+from .._masks import orient_channel_time, parse_ci_spec, resolve_mask, validate_combine
+from .._parts import note, tag
 from .._style import resolve_style
-from .._tokens import MULTI_CONDITION_DASHES
-from ._axes import apply_style, check_time_unit, house_font, new_ax, style_colorbar, time_axis
+from .._tokens import MAGNITUDE_CMAP
+from ._axes import (
+    apply_style,
+    check_time_unit,
+    house_font,
+    legend_above,
+    new_ax,
+    own_colorbar,
+    style_colorbar,
+    time_axis,
+)
+from .waveform import note_band
 
 
 def draw_tfr_mesh(ax, times, freqs, values, **kwargs):
     """Draw a prepared TFR using the caller's exact plotting coordinates and style."""
+    if kwargs.get("shading") == "gouraud":
+        # Agg leaves vertical seams between Gouraud triangles about a pixel wide: draw the same
+        # (linear in time, linear in log frequency) interpolation as fine flat cells instead.
+        t, lf, z = np.asarray(times, float), np.log(np.asarray(freqs, float)), np.ma.filled(values, np.nan)
+        tt = np.linspace(t[0], t[-1], max(len(t), 600))
+        ff = np.linspace(lf[0], lf[-1], max(len(lf), 300))
+        z = np.stack([np.interp(tt, t, row) for row in z])
+        z = np.stack([np.interp(ff, lf, col) for col in z.T], axis=1)
+        times, freqs, values, kwargs = tt, np.exp(ff), z, {**kwargs, "shading": "nearest"}
     return ax.pcolormesh(times, freqs, values, **kwargs)
 
 
@@ -48,6 +71,8 @@ def draw_tfr_mask_outline(ax, sig_mask, times, freqs, *, color="black", lw=0.8):
 
 
 def _draw_edges(ax, sig_mask, x_edges, y_edges, *, color="black", lw=0.6):
+
+    color, lw = ("#1A1D22" if color == "black" else color), 0.7 * lw
     segs_x, segs_y = [], []
     # Horizontal edges (between rows)
     pad_r = np.pad(sig_mask, ((1, 1), (0, 0)), mode="constant", constant_values=False)
@@ -62,12 +87,11 @@ def _draw_edges(ax, sig_mask, x_edges, y_edges, *, color="black", lw=0.6):
         segs_x.append([x_edges[ci], x_edges[ci], np.nan])
         segs_y.append([y_edges[ri], y_edges[ri + 1], np.nan])
     if segs_x:
-        ax.plot(
-            np.concatenate(segs_x), np.concatenate(segs_y), color=color, lw=lw, solid_capstyle="projecting", zorder=4
-        )
+        xs, ys = np.concatenate(segs_x), np.concatenate(segs_y)
+        tag("significance", *ax.plot(xs, ys, color=color, lw=lw, solid_capstyle="projecting", zorder=4))
 
 
-def draw_cluster_raster(ax, values, sig_mask, display, times, cmap, vmin, vmax, *, legacy=False):
+def draw_cluster_raster(ax, values, sig_mask, display, times, cmap, vmin, vmax):
     """Render the prepared raster; axis units and decoration belong to the caller."""
     n_rows = values.shape[0]
     dt = float(times[1] - times[0]) if len(times) > 1 else 1.0
@@ -85,13 +109,7 @@ def draw_cluster_raster(ax, values, sig_mask, display, times, cmap, vmin, vmax, 
         rasterized=True,
     )
     if sig_mask.any() and not sig_mask.all():
-        if legacy:
-            if n_rows > 1 and len(times) > 1:
-                ax.contour(
-                    times, np.arange(n_rows), sig_mask.astype(float), levels=[0.5], colors="black", linewidths=0.4
-                )
-        else:
-            draw_stepped_mask_outline(ax, sig_mask, times, color="black", lw=0.6)
+        draw_stepped_mask_outline(ax, sig_mask, times, color="black", lw=0.6)
     return im
 
 
@@ -122,15 +140,24 @@ def _validate_colorbar(ax, cax):
         raise ValueError("cax must be a separate Matplotlib Axes in the same figure as ax")
 
 
-def _tfr_values(data, times, freqs, picks, reduce):
-    if reduce not in (None, "mean"):
-        raise ValueError("reduce must be None or 'mean'")
+def _good_channels(data, picks):
+    """The channels to show: a bad one stays only if ``picks`` names it."""
+    if picks is not None:
+        return data.copy().pick(picks, exclude="bads")
+    good = [ch for ch in data.ch_names if ch not in data.info["bads"]]
+    if not good:
+        raise ValueError("Every channel is marked bad in info['bads'].")
+    return data if len(good) == len(data.ch_names) else data.copy().pick(good)
+
+
+def _tfr_values(data, times, freqs, picks, combine):
+    validate_combine(combine)
     # Don't import MNE just to draw an ordinary array.
     if not (hasattr(data, "times") and hasattr(data, "freqs") and hasattr(data, "info")):
-        if picks is not None or reduce is not None:
-            raise ValueError("picks and reduce apply only to MNE TFR objects; pass a prepared 2-D array")
+        if picks is not None or combine is not None:
+            raise ValueError("picks and combine apply only to MNE TFR objects; pass a prepared 2-D array")
         if times is None or freqs is None:
-            raise ValueError("array input requires times (times 单位为秒 / times unit: seconds) and freqs in Hz")
+            raise ValueError("array input requires times (in seconds) and freqs (in Hz)")
         return _real_matrix(data, "data"), times, freqs
 
     from mne.time_frequency import AverageTFR, EpochsTFR
@@ -138,10 +165,10 @@ def _tfr_values(data, times, freqs, picks, reduce):
     if not isinstance(data, (AverageTFR, EpochsTFR)):
         raise TypeError("data must be an MNE AverageTFR/EpochsTFR or a frequency × time array")
     if times is not None or freqs is not None:
-        raise ValueError("MNE TFR objects already supply times (times 单位为秒 / times unit: seconds) and freqs in Hz")
-    obj = data.copy().pick(picks) if picks is not None else data
+        raise ValueError("MNE TFR objects already supply times (in seconds) and freqs (in Hz)")
+    obj = _good_channels(data, picks)
     if len(set(obj.get_channel_types())) > 1:
-        raise ValueError("picks must select channels of one physical type before reducing TFR data")
+        raise ValueError("picks must select channels of one physical type before combining TFR data")
     values = np.asarray(obj.data)
     expected_ndim = 4 if isinstance(obj, EpochsTFR) else 3
     if values.ndim != expected_ndim or values.shape[-2:] != (len(obj.freqs), len(obj.times)):
@@ -150,9 +177,9 @@ def _tfr_values(data, times, freqs, picks, reduce):
         raise ValueError("TFR input is complex; compute power or ITC explicitly before plotting")
     if not all(values.shape):
         raise ValueError("TFR input must contain at least one observation, channel, frequency and time point")
-    if reduce is None and any(n > 1 for n in values.shape[:-2]):
-        raise ValueError("select one channel with picks and/or use reduce='mean' for channels and epochs")
-    mat = values.mean(axis=tuple(range(values.ndim - 2))) if reduce == "mean" else values.reshape(values.shape[-2:])
+    if combine is None and any(n > 1 for n in values.shape[:-2]):
+        raise ValueError("select one channel with picks and/or use combine='mean' for channels and epochs")
+    mat = values.mean(axis=tuple(range(values.ndim - 2))) if combine == "mean" else values.reshape(values.shape[-2:])
     return _real_matrix(mat, "data"), obj.times, obj.freqs
 
 
@@ -160,7 +187,7 @@ def _validate_tfr_measure_and_freqs(values, freqs, *, measure, unit):
     if measure not in ("power", "itc"):
         raise ValueError("measure must be 'power' or 'itc'")
     if measure == "itc" and unit not in (None, "fraction"):
-        raise ValueError("ITC must be a fraction, not a percent or dB; times 单位为秒 (seconds)")
+        raise ValueError("ITC must be a fraction, not a percent or dB.")
     freqs_arr = np.asarray(freqs, dtype=float)
     if (
         freqs_arr.ndim != 1
@@ -189,18 +216,32 @@ def _resolve_tfr_vlim(values, measure, vlim):
 def _resolve_tfr_cmap(measure, cmap, active):
     if cmap is not None:
         return cmap
-    is_legacy = active.name == "legacy"
-    return TFR_CMAP["itc"] if measure == "itc" else (TFR_CMAP["power"] if is_legacy else active.cmap)
+    return TFR_CMAP["itc"] if measure == "itc" else (active.cmap)
 
 
-def _tfr_colorbar_label(measure, unit):
-    return "ITC" if measure == "itc" else (f"Power ({unit})" if unit else "Power")
+_TFR_BASELINE_LABELS = {
+    "logratio": "log10 ratio",
+    "percent": "Change (fraction)",
+    "zscore": "z",
+    "zlogratio": "z",
+    "ratio": "Ratio",
+    "mean": "Power change",
+}
+
+
+def _tfr_colorbar_label(measure, unit, baseline_mode=None):
+    if measure == "itc":
+        return "ITC"
+    if unit and unit.lower() != "power":
+        return f"Power ({unit})"
+    if baseline_mode and baseline_mode in _TFR_BASELINE_LABELS:
+        return _TFR_BASELINE_LABELS[baseline_mode]
+    return "Power"
 
 
 def _configure_tfr_axes(ax, times, freqs, *, time_unit, active):
     from matplotlib.ticker import NullFormatter, NullLocator
 
-    is_legacy = active.name == "legacy"
     ax.set_yscale("log")
     if len(freqs) > 1:
         ax.set_ylim(freqs[0], freqs[-1])
@@ -210,20 +251,16 @@ def _configure_tfr_axes(ax, times, freqs, *, time_unit, active):
     ax.yaxis.set_minor_locator(NullLocator())
     ax.yaxis.set_minor_formatter(NullFormatter())
     ax.set_yticks(y_ticks, [f"{f:g}" for f in y_ticks])
-    time_axis(ax, times, time_unit, mode="tfr", legacy=is_legacy, style=active)
+    time_axis(ax, times, time_unit, mode="tfr", style=active)
     ax.set_ylabel(
         "Frequency (Hz)",
-        fontproperties=house_font(6 if is_legacy else active.tick_size, legacy=is_legacy),
+        fontproperties=house_font(active.font_size),
         color=active.ink,
         labelpad=2,
     )
     if times[0] <= 0 <= times[-1]:
-        zero_kw = (
-            TFR_ZERO_LEGACY
-            if is_legacy
-            else dict(color=active.tfr_zero_color, lw=active.tfr_zero_lw, ls="--", zorder=2)
-        )
-        ax.axvline(0, **zero_kw)
+        zero_kw = dict(color=active.tfr_zero_color, lw=active.tfr_zero_lw, ls="--", zorder=2)
+        tag("event_line", ax.axvline(0, **zero_kw))
 
 
 def _real_cube(values, name):
@@ -264,6 +301,9 @@ def _tfr_multichannel_values(data, *, times=None, freqs=None, info=None, picks=N
                 raise ValueError("picks selected no channels from info.")
             picked_info = mne.pick_info(info, pick_idx, copy=True)
             cube = cube[pick_idx]
+        else:
+            kept, picked_info = without_bads(cube.T, info)
+            cube = kept.T
         if len(set(picked_info.get_channel_types())) > 1:
             raise ValueError("picks must select channels of one physical type for multi-channel TFR plotting.")
         t_s = seconds(times, size=cube.shape[2])
@@ -275,7 +315,7 @@ def _tfr_multichannel_values(data, *, times=None, freqs=None, info=None, picks=N
         raise TypeError("data must be an MNE AverageTFR/EpochsTFR or a 3-D (n_channels, n_freqs, n_times) array")
     if times is not None or freqs is not None or info is not None:
         raise ValueError("MNE TFR objects already supply times, freqs, and info; do not pass them explicitly.")
-    obj = data.copy().pick(picks) if picks is not None else data
+    obj = _good_channels(data, picks)
     if len(set(obj.get_channel_types())) > 1:
         raise ValueError("picks must select channels of one physical type for multi-channel TFR plotting.")
     raw = np.asarray(obj.data)
@@ -298,12 +338,13 @@ def plot_tfr(
     times=None,
     freqs=None,
     picks=None,
-    reduce=None,
+    combine=None,
     measure="power",
     unit=None,
     vlim=None,
     cmap=None,
-    sig_mask=None,
+    mask=None,
+    alpha=0.05,
     time_unit="ms",
     ax=None,
     cax=None,
@@ -319,7 +360,7 @@ def plot_tfr(
         epoch axes. No time-frequency transform, baseline, power conversion,
         ITC computation or logarithm is applied.
     times : array-like of float | None
-        Strictly increasing sample times for arrays, in seconds (times 单位为秒),
+        Strictly increasing sample times for arrays, in seconds,
         not milliseconds. MNE objects supply their own time grid.
     freqs : array-like of float | None
         Strictly increasing positive frequency bin centers in Hertz for
@@ -328,11 +369,10 @@ def plot_tfr(
     picks : str | array-like | None
         MNE channel selection. Select one physical channel type at a time.
         Applied to a copy; never changes the input.
-    reduce : {'mean', None}
+    combine : {'mean', None}
         With MNE objects, 'mean' computes an arithmetic mean over selected
-        channels and, for EpochsTFR, over epochs. Without an explicit reducer,
-        only singleton channel and epoch dimensions may be squeezed. The
-        reducer acts on the supplied values, not on complex coefficients.
+        channels and, for EpochsTFR, over epochs. Without an explicit combiner,
+        only singleton channel and epoch dimensions may be squeezed.
     measure : {'power', 'itc'}
         Meaning of the plotted values. ITC must already be a fraction in
         [0, 1]; it does not represent phase or complex coefficients.
@@ -345,6 +385,11 @@ def plot_tfr(
         upper limit is rounded up to 0.01.
     cmap : str | matplotlib.colors.Colormap | None
         Override the scientific colormap; unrelated to the theme palette.
+    mask : array-like or MNE cluster result | None
+        Optional 2-D ``(n_freqs, n_times)`` boolean mask or MNE cluster test result
+        drawn as stepped contours (or 1-D time mask / intervals drawn as a bar).
+    alpha : float, default 0.05
+        Significance threshold used when ``mask`` is an MNE cluster test result.
     time_unit : {"ms", "s"}, optional
         Display milliseconds (default) or seconds. Input and plotted
         coordinates remain in seconds.
@@ -368,20 +413,13 @@ def plot_tfr(
     ...                  freqs=[4, 8, 12], unit="dB")
     """
     check_time_unit(time_unit)
-    mat, times, freqs = _tfr_values(data, times, freqs, picks, reduce)
+    mat, times, freqs = _tfr_values(data, times, freqs, picks, combine)
     times = seconds(times, size=mat.shape[1])
     freqs = _validate_tfr_measure_and_freqs(mat, freqs, measure=measure, unit=unit)
     sig = None
-    if sig_mask is not None:
-        raw_sig = np.asarray(sig_mask)
-        if raw_sig.shape != mat.shape:
-            raise ValueError(f"sig_mask shape {raw_sig.shape} must match data shape {mat.shape}")
-        if raw_sig.dtype.kind == "b":
-            sig = raw_sig
-        elif np.issubdtype(raw_sig.dtype, np.number) and np.isin(raw_sig, [0, 1]).all():
-            sig = raw_sig.astype(bool)
-        else:
-            raise ValueError("sig_mask must be boolean or binary (0/1)")
+    mask_note = None
+    if mask is not None:
+        sig, mask_note = resolve_mask(mask, expected_shape=mat.shape, times=times, alpha=alpha)
     low, high = _resolve_tfr_vlim(mat, measure, vlim)
     ax = new_ax(ax, mode="tfr", style=style)
     _validate_colorbar(ax, cax)
@@ -398,13 +436,16 @@ def plot_tfr(
         vmax=high,
         rasterized=True,
     )
+    tag("image", artist)
     _configure_tfr_axes(ax, times, freqs, time_unit=time_unit, active=active)
     if sig is not None and sig.any():
         draw_tfr_mask_outline(ax, sig, times, freqs, color="black", lw=0.8)
+    if mask_note is not None:
+        note(mask_note)
     if cax is not None:
         label = _tfr_colorbar_label(measure, unit)
         bar = ax.figure.colorbar(artist, cax=cax)
-        style_colorbar(bar, vlim=None if active.name == "legacy" else (low, high), label=label)
+        style_colorbar(bar, vlim=(low, high), label=label)
     return ax
 
 
@@ -490,7 +531,6 @@ def plot_tfr_joint(
     sensors=None,
     title=None,
     subfig=None,
-    figsize=None,
     style=None,
     topomap_args=None,
 ):
@@ -503,13 +543,13 @@ def plot_tfr_joint(
     timefreqs : sequence of (time, freq) or (tmin, tmax, fmin, fmax) | None
         Time-frequency points or windows (in seconds and Hz) for the scalp topomaps.
     """
-    from matplotlib.backends.backend_agg import FigureCanvasAgg
-    from matplotlib.figure import Figure, SubFigure
-    from matplotlib.patches import ConnectionPatch, Rectangle
+    from matplotlib.figure import SubFigure
+    from matplotlib.patches import Rectangle
 
     from .._house import TOPO, common_sphere
     from ._scalp import _project_scalp_positions
-    from .topomap import _root_figure, _validate_topomap_min_channels, draw_topomap
+    from .joint import leader, maps_above_panel
+    from .topomap import _validate_topomap_min_channels, draw_topomap
 
     check_time_unit(time_unit)
     vals_3d, t_s, f_hz, picked_info = _tfr_multichannel_values(data, times=times, freqs=freqs, info=info, picks=picks)
@@ -529,7 +569,7 @@ def plot_tfr_joint(
             fi = int(np.argmin(np.abs(f_hz - f0)))
             vec = vals_3d[:, fi, ti]
             t_lbl = f"{int(round(t0 * 1000.0))} ms" if time_unit == "ms" else f"{t0:g} s"
-            map_titles.append(f"{t_lbl}, {f0:g} Hz")
+            map_titles.append(f"{t_lbl}\n{f0:.3g} Hz")
         else:
             t_mask = (t_s >= t0 - 1e-12) & (t_s <= t1 + 1e-12)
             f_mask = (f_hz >= f0 - 1e-12) & (f_hz <= f1 + 1e-12)
@@ -547,39 +587,11 @@ def plot_tfr_joint(
     low, high = _resolve_tfr_vlim(combined_for_vlim, measure, vlim)
 
     active = resolve_style(style)
-    is_legacy = active.name == "legacy"
     use_cmap = _resolve_tfr_cmap(measure, cmap, active)
     cbar_label = _tfr_colorbar_label(measure, unit)
 
-    if subfig is not None:
-        if not isinstance(subfig, SubFigure):
-            raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
-        container = subfig
-        root = _root_figure(subfig)
-    else:
-        default_w = max(5.6, 1.55 * n_maps + 1.2)
-        default_h = 4.2
-        fig = Figure(figsize=figsize or (default_w, default_h), dpi=150, facecolor=active.facecolor)
-        FigureCanvasAgg(fig)
-        container = fig
-        root = fig
-
-    gs_kw = {
-        "height_ratios": [1.15, 1.55],
-        "width_ratios": [1.0] * n_maps + [0.08],
-        "hspace": 0.42,
-        "wspace": 0.22,
-    }
-    if not isinstance(container, SubFigure):
-        gs_kw.update(
-            {
-                "left": 0.11,
-                "right": 0.89,
-                "top": 0.86 if title else 0.91,
-                "bottom": 0.13,
-            }
-        )
-    gs = container.add_gridspec(2, n_maps + 1, **gs_kw)
+    slots = maps_above_panel(n_maps, subfig=subfig, title=title, facecolor=active.facecolor)
+    container, root = slots.container, slots.root
 
     sphere = common_sphere(picked_info)
     use_sensors = active.topomap_sensors if sensors is None else sensors
@@ -595,18 +607,19 @@ def plot_tfr_joint(
 
     topo_axes = []
     for i, (vec, m_title) in enumerate(zip(map_vecs, map_titles)):
-        ax_t = container.add_subplot(gs[0, i])
+        ax_t = slots.maps[i]()
         ax_t.patch.set_facecolor(active.facecolor)
-        draw_topomap(vec, picked_info, axes=ax_t, show=False, legacy=is_legacy, **topo_kw)
-        ax_t.set_title(
+        draw_topomap(vec, picked_info, axes=ax_t, show=False, **topo_kw)
+        when = ax_t.set_title(
             m_title,
-            fontproperties=house_font(max(6.0, active.tick_size), legacy=is_legacy),
+            fontproperties=house_font(active.title_size),
             color=active.ink,
             pad=3.0,
         )
+        tag("window_name", when)
         topo_axes.append(ax_t)
 
-    ax_tfr = container.add_subplot(gs[1, :n_maps])
+    ax_tfr = slots.panel()
     apply_style(ax_tfr, active, mode="tfr")
     mesh = draw_tfr_mesh(
         ax_tfr,
@@ -634,49 +647,18 @@ def plot_tfr_joint(
                 ls="--",
                 zorder=5,
             )
-            ax_tfr.add_patch(rect)
+            tag("mark", ax_tfr.add_patch(rect))
             t_anchor, f_anchor = 0.5 * (t0 + t1), f1
         else:
-            ax_tfr.plot(
-                t0,
-                f0,
-                marker="+",
-                ms=7.0,
-                mew=1.1,
-                color=active.ink,
-                zorder=5,
-            )
-            ax_tfr.plot(
-                t0,
-                f0,
-                marker="o",
-                ms=4.5,
-                mfc="none",
-                mec=active.ink,
-                mew=0.8,
-                zorder=5,
-            )
+            ring = ax_tfr.plot(t0, f0, "o", ms=5, mfc="none", mec=active.ink, mew=0.8, zorder=6)
+            tag("mark", *ring)
             t_anchor, f_anchor = t0, f0
 
-        con = ConnectionPatch(
-            xyA=(0.5, 0.0),
-            coordsA=ax_t.transAxes,
-            xyB=(t_anchor, f_anchor),
-            coordsB=ax_tfr.transData,
-            axesA=ax_t,
-            axesB=ax_tfr,
-            color=active.muted,
-            lw=0.8,
-            ls="--",
-            alpha=0.85,
-            zorder=6,
-        )
-        root.add_artist(con)
+        leader(root, ax_t, ax_tfr, (t_anchor, f_anchor), color=active.ink, stop=2.5 if kind_tf == "point" else 0.0)
 
-    # Shared colorbar on the right spanning both rows cleanly
-    cax = container.add_subplot(gs[:, n_maps])
+    cax = slots.panel_bar()
     cb = root.colorbar(mesh, cax=cax)
-    style_colorbar(cb, vlim=None if is_legacy else (low, high), label=cbar_label)
+    style_colorbar(cb, vlim=(low, high), label=cbar_label)
 
     if title:
         if isinstance(container, SubFigure):
@@ -703,7 +685,7 @@ def plot_tfr_topo_grid(
     cmap=None,
     time_unit="ms",
     title=None,
-    figsize_mm=(180.0, 130.0),
+    figsize_mm=None,
     dpi=150,
     style=None,
     fig=None,
@@ -715,9 +697,10 @@ def plot_tfr_topo_grid(
 
     from ._axes import house_families
     from ._scalp import (
-        _compute_topo_inset_boxes,
         _draw_topo_grid_head_background,
-        _place_topo_scale_axes,
+        _electrode_grid,
+        _fit_electrodes,
+        _name_electrode,
         _project_scalp_positions,
         _resolve_topo_grid_canvas,
     )
@@ -733,33 +716,27 @@ def plot_tfr_topo_grid(
 
     low, high = _resolve_tfr_vlim(vals_3d, measure, vlim)
     active = resolve_style(style)
-    is_legacy = active.name == "legacy"
     use_cmap = _resolve_tfr_cmap(measure, cmap, active)
     cbar_label = _tfr_colorbar_label(measure, unit)
 
+    grid = _electrode_grid(picked_info["ch_names"], xy_norm)
+    bar_mm = 20.0  # the colorbar and the scale take the two bottom corners, outside the head
+
+    def _fit(size_mm=None):
+        return _fit_electrodes(
+            grid,
+            np.ones(grid[:, 1].max() + 1),
+            scale_mm=(9.0, 6.0),
+            key_mm=(13.0, bar_mm + 4.0),
+            top_mm=7.0 if title else 1.5,
+            size_mm=size_mm,
+        )
+
     w_mm, h_mm, container, host_ax, root_fig, _add_slot_axes = _resolve_topo_grid_canvas(
-        fig,
-        subfig,
-        ax,
-        figsize_mm=figsize_mm,
-        dpi=dpi,
-        style=active,
+        fig, subfig, ax, figsize_mm=figsize_mm or _fit()[0], dpi=dpi, style=active
     )
-
-    top_margin_mm = 9.0 if title else 3.5
-    bottom_margin_mm = 4.0
-    left_margin_mm = 4.0
-    right_cbar_mm = 16.0
-    avail_mm = (
-        left_margin_mm,
-        bottom_margin_mm,
-        max(20.0, w_mm - left_margin_mm - right_cbar_mm),
-        max(20.0, h_mm - top_margin_mm - bottom_margin_mm),
-    )
-
-    boxes_fig, boxes_mm, (cx_head, cy_head, r_head), (bw_mm, bh_mm) = _compute_topo_inset_boxes(
-        xy_norm, avail_mm, w_mm, h_mm, target_aspect=1.3
-    )
+    _, (cx_head, cy_head, r_head), boxes_mm = _fit((w_mm, h_mm))
+    canvas = np.array([w_mm, h_mm, w_mm, h_mm])
 
     # 1. Background head outline
     _draw_topo_grid_head_background(
@@ -770,15 +747,12 @@ def plot_tfr_topo_grid(
         w_mm=w_mm,
         h_mm=h_mm,
         style=active,
-        legacy=is_legacy,
     )
 
     # 2. Per-channel spectrogram insets
-    ch_font_pt = float(np.clip(bh_mm * 0.40, 3.6, 6.2))
-    font_kw = {"fontfamily": house_families(legacy=is_legacy), "color": active.ink}
     channel_axes = []
     last_mesh = None
-    for ch_idx, (ch_name, rect) in enumerate(zip(picked_info["ch_names"], boxes_fig)):
+    for ch_idx, (ch_name, rect) in enumerate(zip(picked_info["ch_names"], boxes_mm / canvas)):
         ch_ax = _add_slot_axes(rect, zorder=2)
         ch_ax._brainplot_topo_inset = True
         last_mesh = draw_tfr_mesh(
@@ -797,7 +771,7 @@ def plot_tfr_topo_grid(
         if len(f_hz) > 1:
             ch_ax.set_ylim(float(f_hz[0]), float(f_hz[-1]))
         if t_s[0] <= 0.0 <= t_s[-1]:
-            ch_ax.axvline(0.0, color="white" if not is_legacy else "0.35", lw=0.45, ls="--", alpha=0.8, zorder=3)
+            ch_ax.axvline(0.0, color="white", lw=0.45, ls="--", alpha=0.8, zorder=3)
         from matplotlib.ticker import NullFormatter, NullLocator
 
         ch_ax.set_xticks([])
@@ -811,36 +785,12 @@ def plot_tfr_topo_grid(
             ch_ax.spines[side].set_visible(True)
             ch_ax.spines[side].set_linewidth(0.35)
             ch_ax.spines[side].set_edgecolor(active.spine)
-        ch_ax.text(
-            0.04,
-            0.95,
-            ch_name,
-            transform=ch_ax.transAxes,
-            ha="left",
-            va="top",
-            fontsize=ch_font_pt,
-            fontweight="bold",
-            bbox={"boxstyle": "square,pad=0.06", "fc": active.facecolor, "ec": "none", "alpha": 0.82},
-            clip_on=True,
-            zorder=5,
-            **font_kw,
-        )
+        _name_electrode(ch_ax, ch_name, active)
         channel_axes.append(ch_ax)
 
-    # 3. Shared scale key in bottom-left corner (non-overlapping with channel insets)
-    scale_ax = _place_topo_scale_axes(
-        _add_slot_axes,
-        boxes_mm=boxes_mm,
-        w_mm=w_mm,
-        h_mm=h_mm,
-        origin_x_mm=left_margin_mm + 4.0,
-        origin_y_mm=bottom_margin_mm + 4.0,
-        width_frac=0.13,
-        width_bounds_mm=(14.0, 22.0),
-        height_frac=0.11,
-        height_bounds_mm=(10.0, 16.0),
-        style=active,
-    )
+    # 3. The scale, one empty panel with its axes labelled
+    scale_ax = _add_slot_axes(np.array([9.0, 6.0, *boxes_mm[0, 2:]]) / canvas, zorder=3)
+    scale_ax._brainplot_topo_scale = True
     scale_ax.set_yscale("log")
     scale_ax.set_xlim(float(t_s[0]), float(t_s[-1]))
     if len(f_hz) > 1:
@@ -853,12 +803,16 @@ def plot_tfr_topo_grid(
         scale_ax.spines[side].set_linewidth(0.55)
         scale_ax.spines[side].set_edgecolor(active.spine)
     scale_x = 1000.0 if time_unit == "ms" else 1.0
+    if time_unit == "ms":
+        t_lbls = [format_tick_value(round(t_s[0] * scale_x)), f"{int(round(t_s[-1] * scale_x))} {time_unit}"]
+    else:
+        t_lbls = [format_tick_value(t_s[0] * scale_x), f"{t_s[-1] * scale_x:g} {time_unit}"]
     scale_ax.set_xticks([float(t_s[0]), float(t_s[-1])])
     scale_ax.set_xticklabels(
-        [f"{t_s[0] * scale_x:g}", f"{t_s[-1] * scale_x:g} {time_unit}"],
-        fontsize=4.6,
+        t_lbls,
+        fontsize=active.tick_size,
         color=active.muted,
-        fontfamily=house_families(legacy=is_legacy),
+        fontfamily=house_families(),
     )
     from matplotlib.ticker import NullFormatter, NullLocator
 
@@ -867,21 +821,19 @@ def plot_tfr_topo_grid(
     scale_ax.set_yticks([float(f_hz[0]), float(f_hz[-1])])
     scale_ax.set_yticklabels(
         [f"{f_hz[0]:g}", f"{f_hz[-1]:g} Hz"],
-        fontsize=4.6,
+        fontsize=active.tick_size,
         color=active.muted,
-        fontfamily=house_families(legacy=is_legacy),
+        fontfamily=house_families(),
     )
-    scale_ax.tick_params(length=1.8, width=0.45, pad=1.2)
+    scale_ax.tick_params(length=1.8, width=0.45, pad=2.8)
+    from ._axes import avoid_corner_tick_overlap
 
-    # 4. Shared vertical colorbar on the right margin
-    cbar_w_mm = 3.2
-    cbar_h_mm = min(0.55 * (h_mm - top_margin_mm - bottom_margin_mm), 64.0)
-    cbar_x0 = w_mm - right_cbar_mm + 2.5
-    cbar_y0 = bottom_margin_mm + 0.5 * ((h_mm - top_margin_mm - bottom_margin_mm) - cbar_h_mm)
-    cax = _add_slot_axes([cbar_x0 / w_mm, cbar_y0 / h_mm, cbar_w_mm / w_mm, cbar_h_mm / h_mm], zorder=3)
+    avoid_corner_tick_overlap(scale_ax, min_pad_px=0.5)
+
+    cax = _add_slot_axes(np.array([w_mm - 12.0, 2.0, 2.2, bar_mm]) / canvas, zorder=3)
     if last_mesh is not None:
         cb = root_fig.colorbar(last_mesh, cax=cax)
-        style_colorbar(cb, vlim=None if is_legacy else (low, high), label=cbar_label)
+        style_colorbar(cb, vlim=(low, high), label=cbar_label)
 
     if title:
         if host_ax is not None:
@@ -901,8 +853,10 @@ def plot_cluster_raster(
     values,
     *,
     times,
-    channels,
-    sig_mask=None,
+    ch_names=None,
+    info=None,
+    mask=None,
+    alpha=0.05,
     vlim=None,
     display="full",
     cmap=None,
@@ -916,23 +870,30 @@ def plot_cluster_raster(
 
     Parameters
     ----------
-    values : array-like, shape (n_channels, n_times)
-        Prepared statistic/effect matrix. It is not subjected to a test,
-        thresholding procedure or multiple-comparisons correction.
+    values : array-like, shape (n_channels, n_times) or (n_times, n_channels)
+        Prepared statistic/effect matrix. When ``info=`` is supplied and ``values`` has
+        MNE's ``(n_times, n_channels)`` orientation with ``n_times != n_channels``, it is
+        transposed automatically. When both dimensions are equal, ``(n_channels, n_times)``
+        is assumed.
     times : array-like of float, shape (n_times,)
         Strictly increasing, equally spaced sample centers (at least two).
-        Times are in seconds (times 单位为秒), not milliseconds.
-    channels : sequence of str
-        Unique channel labels in the supplied matrix's row order.
-    sig_mask : array-like of bool | None
-        Shape identical to values. True cells indicate significance in
-        an externally computed result. The contour outlines the true cells.
+        Times are in seconds, not milliseconds.
+    ch_names : sequence of str | None
+        Unique channel labels in the supplied matrix's row order. Optional when ``info=`` is given.
+    info : mne.Info | None
+        Sensor metadata supplying ``ch_names`` and enabling automatic transposition of
+        MNE ``(n_times, n_channels)`` arrays.
+    mask : array-like of bool or MNE cluster result | None
+        Boolean mask matching ``values``, or MNE cluster test output ``(clusters, p_values)`` /
+        ``(t_obs, clusters, p_values, h0)`` (filtered at ``p < alpha``).
+    alpha : float, default 0.05
+        Significance threshold used when ``mask`` is an MNE cluster test result.
     vlim : (float, float) | None
         Optional explicit lower and upper color limits. The default limits
         follow the displayed values, rounded up to 0.1 and symmetric except for F.
     display : {'full', 'masked'}
         Show all cells with an optional outline, or color only the true cells
-        of a supplied significance mask. ``'masked'`` requires ``sig_mask``.
+        of a supplied significance mask. ``'masked'`` requires ``mask``.
     cmap : str, matplotlib.colors.Colormap, or None, optional
         Override the spec colormap for the supplied statistic.
     statistic : {"t", "F"}, optional
@@ -957,34 +918,44 @@ def plot_cluster_raster(
     --------
     >>> import brainplot as bp
     >>> ax = bp.plot_cluster_raster([[0, 1, 2], [1, 0, -1]],
-    ...                             times=[-0.1, 0, 0.1], channels=["Fz", "Cz"],
-    ...                             sig_mask=[[False, True, True], [False, False, False]])
+    ...                             times=[-0.1, 0, 0.1], ch_names=["Fz", "Cz"],
+    ...                             mask=[[False, True, True], [False, False, False]])
     """
     check_time_unit(time_unit)
     if statistic not in ("t", "F"):
         raise ValueError("statistic must be 't' (signed) or 'F'")
-    mat = _real_matrix(values, "values")
+    raw_mat = _real_matrix(values, "values")
+    mat, resolved_names, transposed = orient_channel_time(raw_mat, times=times, ch_names=ch_names, info=info)
     times = seconds(times, size=mat.shape[1])
-    uniform_centers(times, name="times 单位为秒")
-    if isinstance(channels, str):
-        raise ValueError("channels must contain one unique string per matrix row")
-    channels = tuple(channels)
+    uniform_centers(times, name="times")
+    if resolved_names is None or isinstance(ch_names, str):
+        raise ValueError("ch_names (or info=) must supply one unique string per matrix row")
+    channels = tuple(resolved_names)
     if (
         len(channels) != mat.shape[0]
         or not all(isinstance(ch, str) and ch for ch in channels)
         or (len(set(channels)) != len(channels))
     ):
-        raise ValueError("channels must contain one unique string per matrix row")
+        raise ValueError("ch_names must contain one unique string per matrix row")
     if display not in ("full", "masked"):
         raise ValueError("display must be 'full' or 'masked'")
-    if sig_mask is None:
+    mask_note = None
+    if mask is None:
         if display == "masked":
             raise ValueError("display='masked' requires a significance mask")
         sig = np.zeros(mat.shape, dtype=bool)
     else:
-        sig = np.asarray(sig_mask)
-        if sig.shape != mat.shape or sig.dtype.kind != "b":
-            raise ValueError("sig_mask must be boolean and have the same shape as values")
+        sig, mask_note = resolve_mask(
+            mask, expected_shape=mat.shape, times=times, alpha=alpha, allow_transpose=True, transposed=transposed
+        )
+    if info is not None and info.get("bads") and mat.shape[0] == len(info["ch_names"]):
+        from .._slide_helpers import without_bads
+
+        bads = set(info["bads"])
+        good = [i for i, name in enumerate(info["ch_names"]) if name not in bads]
+        mat = without_bads(mat.T, info)[0].T
+        sig = without_bads(sig.T, info)[0].T.astype(bool)
+        channels = tuple(channels[i] for i in good)
     if vlim is None:
         shown = mat[sig] if display == "masked" else mat.ravel()
         finite = shown[np.isfinite(shown)]
@@ -996,16 +967,16 @@ def plot_cluster_raster(
     active = apply_style(ax, style)
     from matplotlib import colormaps
 
-    is_legacy = active.name == "legacy"
-    default_cluster_cmap = (
-        CLUSTER_CMAP["F"] if statistic == "F" else (CLUSTER_CMAP["signed"] if is_legacy else active.cmap)
-    )
+    default_cluster_cmap = CLUSTER_CMAP["F"] if statistic == "F" else (active.cmap)
     palette = colormaps.get_cmap(default_cluster_cmap if cmap is None else cmap)
     palette = palette.with_extremes(bad="white")
-    artist = draw_cluster_raster(ax, mat, sig, display, times, palette, low, high, legacy=is_legacy)
-    ytick_size = 5.0 if is_legacy else max(5.5, active.tick_size)
+    artist = draw_cluster_raster(ax, mat, sig, display, times, palette, low, high)
+    tag("image", artist)
+    if mask_note is not None:
+        note(mask_note)
+    ytick_size = max(5.5, active.tick_size)
     n_ch = len(channels)
-    if not is_legacy and n_ch > 20:
+    if n_ch > 20:
         fig_h_in = float(ax.figure.get_figheight())
         ax_h_pt = max(24.0, float(ax.get_position().height) * fig_h_in * 72.0)
         min_pitch_pt = max(ytick_size * 1.85, 10.5)
@@ -1018,15 +989,12 @@ def plot_cluster_raster(
             ax.set_yticks(np.arange(n_ch), labels=channels, fontsize=ytick_size)
     else:
         ax.set_yticks(np.arange(n_ch), labels=channels, fontsize=ytick_size)
-    time_axis(ax, times, time_unit, mode="cluster", legacy=is_legacy, style=active)
-    ax.set_ylabel("Channel", fontproperties=house_font(active.font_size, legacy=is_legacy), color=active.ink)
+    time_axis(ax, times, time_unit, mode="cluster", style=active)
+    ax.set_ylabel("Channel", fontproperties=house_font(active.font_size), color=active.ink)
     if cax is not None:
         bar = ax.figure.colorbar(artist, cax=cax)
-        if is_legacy:
-            style_colorbar(bar, size=5)
-        else:
-            stat_lbl = r"$\it{F}$" if statistic == "F" else r"$\it{t}$"
-            style_colorbar(bar, size=6, vlim=(low, high), label=stat_lbl)
+        stat_lbl = r"$\it{F}$" if statistic == "F" else r"$\it{t}$"
+        style_colorbar(bar, size=6, vlim=(low, high), label=stat_lbl)
     return ax
 
 
@@ -1105,7 +1073,7 @@ def plot_psd(
     freqs,
     psd,
     *,
-    sem=None,
+    ci=None,
     labels=None,
     bands=None,
     fmin=None,
@@ -1115,10 +1083,12 @@ def plot_psd(
     info=None,
     spatial_colors=False,
     unit=None,
+    band_label=None,
+    counts=None,
     ax=None,
     style=None,
 ):
-    """Draw 1-D power spectral density curve(s) with optional SEM ribbons, log-x, spatial colors, and band shading.
+    """Draw 1-D power spectral density curve(s) with optional error ribbons, log-x, spatial colors, and band shading.
 
     Parameters
     ----------
@@ -1128,8 +1098,9 @@ def plot_psd(
         Prepared PSD values. When ``db=True`` and all finite values are strictly
         positive, values are converted via ``10 * log10(psd)``; if negative values
         are already present, values are treated as already in dB.
-    sem : array-like of float | None
-        Optional standard error matching ``psd`` shape for shaded uncertainty bands.
+    ci : bool, float, {'se'}, array-like, or None
+        Uncertainty band around each curve: ``False``/``None`` draws none; ``True``/float in ``(0, 1)`` or ``'se'``
+        for ``{name: (n_subjects, n_freqs)}``; or a precomputed half-width array matching ``psd``.
     labels : sequence of str | None
         Optional curve labels for the legend.
     bands : dict[str, tuple[float, float]] | sequence[tuple[str, float, float]] | bool | None
@@ -1148,12 +1119,18 @@ def plot_psd(
         When True (and ``info`` has valid 3-D sensor coordinates matching the curves),
         color each channel curve by its 3-D scalp position and draw a compact sensor legend inset.
     unit : str | None
-        Optional y-axis unit string (defaults to ``'dB'`` when ``db=True`` else ``'µV²/Hz'``).
+        Optional y-axis unit string (defaults to ``'dB'`` when ``db=True`` else no unit suffix for arrays; MNE
+        ``Spectrum`` objects supply ``'dB re 1 µV²/Hz'`` or ``'µV²/Hz'`` automatically).
+    band_label : str | None
+        Optional caption description for the ``ci`` band.
     ax : matplotlib.axes.Axes | None
         Target axes, or None to create one.
     style : brainplot.Style | str | None
         Per-call style or preset.
     """
+    ci_kind, _ = parse_ci_spec(ci)
+    if counts is not None:
+        note_band(ci, band_label, counts)
     if xscale not in ("linear", "log"):
         raise ValueError(f"xscale must be 'linear' or 'log'; got {xscale!r}.")
 
@@ -1178,11 +1155,11 @@ def plot_psd(
         raise ValueError("psd must match freqs length and contain finite values")
 
     sem_2d = None
-    if sem is not None:
-        sem_arr = np.asarray(sem, dtype=float)
+    if ci_kind == "precomputed":
+        sem_arr = np.asarray(ci, dtype=float)
         sem_2d = sem_arr[None, :] if sem_arr.ndim == 1 else sem_arr
         if sem_2d.shape != psd_2d.shape or not np.isfinite(sem_2d).all() or (sem_2d < 0).any():
-            raise ValueError("sem must be non-negative finite and match psd shape")
+            raise ValueError("ci must be non-negative finite and match psd shape")
 
     n_curves = psd_2d.shape[0]
     if labels is not None:
@@ -1202,7 +1179,7 @@ def plot_psd(
         if n_curves != len(info["ch_names"]):
             raise ValueError(
                 f"spatial_colors=True requires one PSD curve per channel in info "
-                f"(got {n_curves} curves vs {len(info['ch_names'])} channels; pass average_channels=False)."
+                f"(got {n_curves} curves vs {len(info['ch_names'])} channels; pass combine=False)."
             )
         spatial_rgb, spatial_xy = _spatial_sensor_rgb(info)
 
@@ -1245,23 +1222,18 @@ def plot_psd(
 
     ax = new_ax(ax, mode="waveform", style=style)
     active = apply_style(ax, style)
-    is_legacy = active.name == "legacy"
-    palette = active.colors
+    names = labels if labels is not None else list(map(str, range(n_curves)))
+    palette, dash = design_colors(names, active.colors), design_dashes(names, active.colors)
 
     for i in range(n_curves):
-        color = spatial_rgb[i] if spatial_rgb is not None else palette[i % len(palette)]
-        lbl = labels[i] if labels is not None else None
-        ls = (
-            "-"
-            if spatial_rgb is not None
-            else (MULTI_CONDITION_DASHES[i % len(MULTI_CONDITION_DASHES)] if (not is_legacy and n_curves >= 4) else "-")
-        )
-        lw_curve = 0.85 if spatial_rgb is not None else (1.2 if is_legacy else active.linewidth)
-        ax.plot(f_plot, y_plot[i], color=color, lw=lw_curve, ls=ls, label=lbl, zorder=3)
+        color = spatial_rgb[i] if spatial_rgb is not None else palette[i]
+        lbl = shown(names)[i] if labels is not None else None
+        ls = "-" if spatial_rgb is not None else dash[i]
+        lw_curve = 0.85 if spatial_rgb is not None else (active.linewidth)
+        tag("line", *ax.plot(f_plot, y_plot[i], color=color, lw=lw_curve, ls=ls, label=lbl, zorder=3), item=i)
         if y_lo is not None and y_hi is not None:
-            ax.fill_between(
-                f_plot, y_lo[i], y_hi[i], color=color, alpha=0.18 if is_legacy else active.sem_alpha, lw=0, zorder=2
-            )
+            alpha = active.sem_alpha
+            tag("band", ax.fill_between(f_plot, y_lo[i], y_hi[i], color=color, alpha=alpha, lw=0, zorder=2), item=i)
 
     if xscale == "log":
         from matplotlib.ticker import NullFormatter, NullLocator
@@ -1281,10 +1253,12 @@ def plot_psd(
 
     # Place band shading and non-overlapping band labels (stagger vertically when narrow bands collide)
     ax_pos = ax.get_position()
-    root_fig = ax.get_figure(root=True) if hasattr(ax, "get_figure") else ax.figure
+    from .._pipeline import root_figure
+
+    root_fig = root_figure(ax)
     fig_w_in = float(root_fig.get_figwidth()) if hasattr(root_fig, "get_figwidth") else 3.5
     ax_w_pt = max(float(ax_pos.width * fig_w_in * 72.0), 72.0)
-    band_fontsize = 5.5
+    band_fontsize = active.tick_size
     row_intervals: list[list[tuple[float, float]]] = []
     log_lo = float(np.log10(max(x_lo_disp, 1e-12))) if xscale == "log" else 0.0
     log_span = max(float(np.log10(max(x_hi_disp, 1e-12))) - log_lo, 1e-9) if xscale == "log" else 1.0
@@ -1295,8 +1269,16 @@ def plot_psd(
         x1 = min(b_hi, x_hi_disp)
         if x1 <= x0:
             continue
-        shade = "#E2E8F0" if b_idx % 2 == 0 else "#CBD5E1"
-        ax.axvspan(x0, x1, color=shade, alpha=0.22, lw=0, zorder=0)
+        rule = ax.annotate(
+            "",
+            (x0, 0.96),
+            (x1, 0.96),
+            xycoords=ax.get_xaxis_transform(),
+            textcoords=ax.get_xaxis_transform(),
+            arrowprops=dict(arrowstyle="-", color=active.zero_v_color, lw=0.6, shrinkA=1.5, shrinkB=1.5),
+            zorder=4,
+        )
+        tag("window", rule)
         x_mid = float(np.sqrt(x0 * x1)) if xscale == "log" else 0.5 * (x0 + x1)
         u_mid = (
             (float(np.log10(max(x_mid, 1e-12))) - log_lo) / log_span
@@ -1323,18 +1305,24 @@ def plot_psd(
         if placed_row is None:
             placed_row = len(row_intervals)
             row_intervals.append([(iv_lo, iv_hi)])
-        y_lbl = max(0.72, 0.98 - placed_row * 0.095)
-        ax.text(
+        y_lbl = max(0.72, (0.94) - placed_row * 0.095)
+        name = ax.text(
             x_mid,
             y_lbl,
             b_name,
             transform=ax.get_xaxis_transform(),
             ha="center",
             va="top",
-            fontsize=band_fontsize,
-            color="#475569",
+            fontproperties=house_font(band_fontsize),
+            color=active.muted,
             zorder=4,
         )
+        tag("window_name", name)
+
+    if row_intervals:  # the curves stay below the band names
+        y0, y1 = ax.get_ylim()
+        top = ax.dataLim.y1
+        ax.set_ylim(y0, max(y1, y0 + (top - y0) / (0.845 - 0.095 * (len(row_intervals) - 1))))
 
     if spatial_xy is not None and spatial_rgb is not None:
         from matplotlib.patches import Circle
@@ -1378,7 +1366,7 @@ def plot_psd(
             zorder=0.5,
         )
         sensor_ax.add_patch(backdrop)
-        _draw_head_outline(sensor_ax, active, legacy=is_legacy)
+        _draw_head_outline(sensor_ax, active)
         sensor_ax.scatter(
             spatial_xy[:, 0],
             spatial_xy[:, 1],
@@ -1389,11 +1377,11 @@ def plot_psd(
             zorder=4,
         )
 
-    y_unit = unit if unit is not None else ("dB" if db else "µV²/Hz")
-    ax.set_xlabel("Frequency (Hz)", fontproperties=house_font(legacy=is_legacy), labelpad=2)
-    ax.set_ylabel(f"PSD ({y_unit})", fontproperties=house_font(legacy=is_legacy), labelpad=2)
+    y_label = f"PSD ({unit})" if unit is not None else ("PSD (dB)" if db else "PSD")
+    ax.set_xlabel("Frequency (Hz)", fontproperties=house_font(), labelpad=2)
+    ax.set_ylabel(y_label, fontproperties=house_font(), labelpad=2)
     if labels is not None:
-        ax.legend(frameon=False, fontsize=5.5, loc="upper right")
+        legend_above(ax, active)
     return ax
 
 
@@ -1411,14 +1399,14 @@ def plot_psd_topomap_row(
     names=None,
     mask_params=None,
     highlight_channels=None,
-    axes=None,
+    ax=None,
     cax=None,
     subfig=None,
     style=None,
 ):
     """Draw a multi-band row of PSD scalp topomaps with a shared colorbar."""
     from .._house import TOPO, common_sphere
-    from .topomap import _picked_info, _resolve_sensor_kwargs, _row_axes, draw_topomap
+    from .topomap import _picked_info, _resolve_sensor_kwargs, _row_axes, draw_topomap, level_with_head
 
     band_items = _normalize_psd_bands(bands)
     picked, idx, ch_kind = _picked_info(info, None, None)
@@ -1435,19 +1423,18 @@ def plot_psd_topomap_row(
         if np.min(all_vals) >= 0:
             hi = float(np.max(all_vals)) or 1.0
             resolved_vlim = (0.0, hi)
-            default_cmap = "viridis"
+            default_cmap = MAGNITUDE_CMAP
         else:
             peak = float(np.max(np.abs(all_vals))) or 1.0
             resolved_vlim = (-peak, peak)
-            default_cmap = "RdBu_r"
+            default_cmap = "brainplot_diverging"
     else:
         low, high = _limits(vlim)
         resolved_vlim = (low, high)
-        default_cmap = "RdBu_r" if low < 0 < high else "viridis"
+        default_cmap = "brainplot_diverging" if low < 0 < high else MAGNITUDE_CMAP
 
     active = resolve_style(style)
-    is_legacy = active.name == "legacy"
-    fig, row, active_cax = _row_axes(axes, len(band_items), cax, legacy=is_legacy, subfig=subfig)
+    fig, row, active_cax = _row_axes(ax, len(band_items), cax, subfig=subfig)
 
     sphere = common_sphere(picked)
     sensor_kw = _resolve_sensor_kwargs(
@@ -1480,21 +1467,20 @@ def plot_psd_topomap_row(
             image_interp=TOPO["image_interp"],
             contours=np.linspace(resolved_vlim[0], resolved_vlim[1], TOPO["contours"] + 1),
             mask=hl_mask,
-            legacy=is_legacy,
             **sensor_kw,
         )
         last_im = im
         ax_i.set_title(
             f"{b_name}\n({b_lo:g}–{b_hi:g} Hz)",
             color=active.ink,
-            fontproperties=house_font(5.8 if not is_legacy else 6.0, legacy=is_legacy),
+            fontproperties=house_font(5.8),
             pad=3,
         )
 
     cbar_lbl = "Power (dB)" if db else ("Rel. Power" if normalize else "Power")
     if active_cax is not None and last_im is not None:
-        cb = fig.colorbar(last_im, cax=active_cax)
-        style_colorbar(cb, vlim=None if is_legacy else resolved_vlim, label=cbar_lbl)
+        cb = fig.colorbar(last_im, cax=level_with_head(row, active_cax))
+        style_colorbar(cb, vlim=resolved_vlim, label=cbar_lbl)
 
     return fig, row
 
@@ -1515,7 +1501,6 @@ def plot_psd_topomap(
     mask_params=None,
     highlight_channels=None,
     ax=None,
-    axes=None,
     cax=None,
     subfig=None,
     style=None,
@@ -1543,7 +1528,7 @@ def plot_psd_topomap(
                 names=names,
                 mask_params=mask_params,
                 highlight_channels=highlight_channels,
-                axes=axes,
+                ax=ax,
                 cax=cax,
                 subfig=subfig,
                 style=style,
@@ -1571,7 +1556,7 @@ def plot_psd_topomap(
             names=names,
             mask_params=mask_params,
             highlight_channels=highlight_channels,
-            axes=axes,
+            ax=ax,
             cax=cax,
             subfig=subfig,
             style=style,
@@ -1587,15 +1572,15 @@ def plot_psd_topomap(
         if np.min(vals) >= 0:
             hi = float(np.max(vals)) or 1.0
             vlim = (0.0, hi)
-            default_cmap = "viridis"
+            default_cmap = MAGNITUDE_CMAP
         else:
             peak = float(np.max(np.abs(vals))) or 1.0
             vlim = (-peak, peak)
-            default_cmap = "RdBu_r"
+            default_cmap = "brainplot_diverging"
     else:
         low, high = _limits(vlim)
         vlim = (low, high)
-        default_cmap = "RdBu_r" if low < 0 < high else "viridis"
+        default_cmap = "brainplot_diverging" if low < 0 < high else MAGNITUDE_CMAP
 
     active = resolve_style(style)
     if ax is not None and subfig is not None:
@@ -1610,7 +1595,7 @@ def plot_psd_topomap(
 
         if not isinstance(subfig, SubFigure):
             raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
-        if cax is None and active.name != "legacy":
+        if cax is None:
             ax, auto_subfig_cax = subfig.subplots(1, 2, gridspec_kw={"width_ratios": [1.0, 0.08]})
         else:
             ax = subfig.add_subplot(111)
@@ -1618,11 +1603,13 @@ def plot_psd_topomap(
         ax = new_ax(ax, mode="topomap", style=style)
 
     active_cax = cax if cax is not None else auto_subfig_cax
-    root_fig = ax.get_figure(root=True) if hasattr(ax, "get_figure") else ax.figure
+    from .._pipeline import root_figure
+
+    root_fig = root_figure(ax)
     if cax is not None:
         from matplotlib.axes import Axes
 
-        cax_root = cax.get_figure(root=True) if hasattr(cax, "get_figure") else cax.figure
+        cax_root = root_figure(cax)
         if not isinstance(cax, Axes) or cax is ax or cax_root is not root_fig:
             raise ValueError("cax must be a separate Matplotlib Axes in the same Figure as ax.")
 
@@ -1643,19 +1630,18 @@ def plot_psd_topomap(
     cbar_lbl = "Power (dB)" if db else ("Rel. Power" if normalize else (str(band_label) if band_label else "Power"))
     if active_cax is not None and ax.images:
         bar = root_fig.colorbar(ax.images[-1], cax=active_cax)
-        style_colorbar(bar, vlim=None if active.name == "legacy" else vlim, label=cbar_lbl)
-    elif own_fig and active.name != "legacy" and ax.images:
+        style_colorbar(bar, vlim=vlim, label=cbar_lbl)
+    elif own_fig and ax.images:
         from .._house import MM
 
         ax.figure.set_size_inches(54.0 * MM, 40.0 * MM, forward=True)
         ax.figure.set_layout_engine("constrained")
-        bar = ax.figure.colorbar(ax.images[-1], ax=ax, shrink=0.72, fraction=0.06, pad=0.04)
-        style_colorbar(bar, vlim=vlim, label=cbar_lbl)
+        own_colorbar(ax, ax.images[-1], vlim=vlim, label=cbar_lbl, shrink=0.72)
     if band_label:
         ax.set_title(
             str(band_label),
             color=active.ink,
-            fontproperties=house_font(6.5, legacy=(active.name == "legacy")),
+            fontproperties=house_font(6.5),
             pad=3,
         )
     return ax

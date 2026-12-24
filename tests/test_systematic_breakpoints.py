@@ -123,13 +123,13 @@ def test_breakpoint3_default_qa_passes_and_missing_colorbar_stays_tier1_fail():
     displays = [
         bp.topo.plot(ev, time=0.35),
         bp.topo.plot(ev, times=[0.1, 0.35]),
-        bp.topo.plot(rng.uniform(0.5, 2.0, 8), info=info, kind="psd", band_label="Alpha"),
+        bp.topo.plot(rng.uniform(0.5, 2.0, 8), info=info, by="band", band_label="Alpha"),
         bp.tfr.plot(rng.normal(0, 1, (12, 41)), times=times, freqs=freqs, unit="dB"),
-        bp.erp.image(rng.normal(0, 2, (12, 41)), times=times, unit="uV"),
+        bp.erp.erpimage_waveform(rng.normal(0, 2, (12, 41)), times=times, unit="uV"),
         bp.decoding.plot(times, 0.5 + 0.15 * np.eye(41), chance=0.5),
-        bp.stats.plot(rng.normal(0, 2, (4, 41)), kind="cluster", times=times, channels=["Fz", "Cz", "Pz", "Oz"]),
-        bp.stats.plot(np.eye(4) * 0.5 + 0.2, labels=["F", "C", "P", "O"], kind="matrix"),
-        bp.source.plot(rng.normal(0, 1, (10, 10)), kind="neuro_map"),
+        bp.stats.plot(rng.normal(0, 2, (4, 41)), kind="raster", times=times, channels=["Fz", "Cz", "Pz", "Oz"]),
+        bp.stats.plot(np.eye(4) * 0.5 + 0.2, labels=["F", "C", "P", "O"], kind="connectivity"),
+        bp.source.plot(rng.normal(0, 1, (10, 10)), kind="slice"),
         bp.erp.joint(ev, times=[0.12, 0.35]),
     ]
     for d in displays:
@@ -161,7 +161,7 @@ def test_breakpoint4_fidelity_mode_qa_propagation(tmp_path: Path):
     times = np.linspace(-0.2, 0.6, 51)
     y = 3.0 * np.sin(times * 8.0)
 
-    with bp.theme(mode="fidelity"):
+    with bp.theme(style_mode="fidelity"):
         disp = bp.erp.plot(y, times=times, unit="uV")
         try:
             assert getattr(disp.fig, "_brainplot_qa_mode", None) == "fidelity"

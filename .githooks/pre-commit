@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ast
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
 import shutil
@@ -26,6 +27,9 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_api_ergonomics_phase1.py",
         "tests/test_api_ergonomics_phase2.py",
     ),
+    "brainplot/_render/group_panels.py": ("tests/test_group_panels.py",),
+    "brainplot/_render/topo_uncertainty.py": ("tests/test_group_panels.py",),
+    "brainplot/_render/topo_animate.py": ("tests/test_group_panels.py",),
     "brainplot/_pipeline.py": (
         "tests/test_api_ergonomics_phase1.py",
         "tests/test_api_ergonomics_phase2.py",
@@ -46,6 +50,7 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_p1_plot_loaded_packaging_export_qa.py",
     ),
     "brainplot/_export.py": (
+        "tests/test_svg_groups.py",
         "tests/test_tiered_qa_and_display.py",
         "tests/test_perf_qa_export.py",
         "tests/test_hard_gate_qa.py",
@@ -55,45 +60,132 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
     "brainplot/_style.py": (
         "tests/test_systematic_breakpoints.py",
         "tests/test_tiered_qa_and_display.py",
-        "tests/test_legacy_pixel_parity.py",
+        "tests/test_parts.py",
+    ),
+    "brainplot/_aliases.py": ("tests/test_first_use.py", "tests/test_parts.py", "tests/test_mne_parity.py"),
+    "brainplot/_masks.py": ("tests/test_first_use.py",),
+    "brainplot/_parts.py": ("tests/test_parts.py", "tests/test_layout_rules.py", "tests/test_first_use.py"),
+    "brainplot/_design.py": (
+        "tests/test_design.py",
+        "tests/test_parts.py",
+        "tests/test_layout_rules.py",
+        "tests/test_wrong_input.py",
+        "tests/test_people.py",
+        "tests/test_first_use.py",
+    ),
+    "brainplot/_svg.py": ("tests/test_svg_groups.py",),
+    "brainplot/eye.py": ("tests/test_eye.py",),
+    "brainplot/_render/eye.py": ("tests/test_eye.py",),
+    "brainplot/_restyle.py": ("tests/test_parts_as_drawn.py",),
+    "brainplot/_signature.py": (
+        "tests/test_parts.py",
+        "tests/test_parts_as_drawn.py",
+        "tests/test_design.py",
+        "tests/test_mne_parity.py",
+    ),
+    "brainplot/_themes.py": ("tests/test_color_themes.py",),
+    "brainplot/_namespace.py": ("tests/test_figure_names.py", "tests/test_design.py", "tests/test_loaded_defaults.py"),
+    "brainplot/_assemble.py": (
+        "tests/test_compose_panels.py",
+        "tests/test_compose_matrix.py",
+        "tests/test_wrong_input.py",
+    ),
+    "brainplot/_panels.py": ("tests/test_compose_panels.py", "tests/test_compose_matrix.py"),
+    "brainplot/datasets.py": ("tests/test_datasets.py",),
+    "brainplot/_inset.py": ("tests/test_inset_maps.py",),
+    "brainplot/_page.py": ("tests/test_compose_panels.py", "tests/test_compose_matrix.py"),
+    "brainplot/_guides.py": (
+        "tests/test_bad_channels.py",
+        "tests/test_compose_panels.py",
+        "tests/test_compose_matrix.py",
+    ),
+    "brainplot/_inputs.py": ("tests/test_wrong_input.py", "tests/test_people.py"),
+    "brainplot/_people.py": ("tests/test_people.py", "tests/test_ingest_mne_and_bids.py"),
+    "brainplot/_compose.py": (
+        "tests/test_compose_interop_fixes.py",
+        "tests/test_layout_rules.py",
+        "tests/test_compose_panels.py",
+        "tests/test_wave5_plotting_parity.py",
+        "tests/test_look.py",
     ),
     "brainplot/mosaic.py": (
+        "tests/test_compose_panels.py",
         "tests/test_canvas_blocks_and_mosaic.py",
         "tests/test_systematic_breakpoints.py",
         "tests/test_render_perf_mosaic_qa_topo_grid.py",
     ),
+    "brainplot/_render/presets.py": (
+        "tests/test_layout_rules.py",
+        "tests/test_presets_no_direct_draw.py",
+        "tests/test_house_palette.py",
+        "tests/test_summary_kinds.py",
+    ),
     "brainplot/erp.py": (
+        "tests/test_silent_bugs.py",
         "tests/test_erp_joint.py",
         "tests/test_erp_topo_grid.py",
         "tests/test_layered_api.py",
         "tests/test_wave5_plotting_parity.py",
+        "tests/test_first_use.py",
     ),
     "brainplot/tfr.py": ("tests/test_wave5_plotting_parity.py", "tests/test_wave3_mne_api.py"),
-    "brainplot/topo.py": ("tests/test_wave5_plotting_parity.py", "tests/test_layered_api.py"),
+    "brainplot/look.py": ("tests/test_look.py",),
+    "brainplot/topo.py": (
+        "tests/test_wave5_plotting_parity.py",
+        "tests/test_layered_api.py",
+        "tests/test_first_use.py",
+    ),
     "brainplot/ica.py": ("tests/test_p2_parity_ica.py",),
     "brainplot/source.py": ("tests/test_p2_parity_nilearn_ortho.py", "tests/test_p2_parity_source_3d.py"),
-    "brainplot/stats.py": ("tests/test_p2_parity_cluster_topomap.py", "tests/test_wave3_mne_api.py"),
-    "brainplot/_render/joint.py": ("tests/test_erp_joint.py",),
+    "brainplot/stats.py": (
+        "tests/test_silent_bugs.py",
+        "tests/test_p2_parity_cluster_topomap.py",
+        "tests/test_wave3_mne_api.py",
+        "tests/test_first_use.py",
+    ),
+    "brainplot/_render/joint.py": ("tests/test_erp_joint.py", "tests/test_bad_channels.py"),
     "brainplot/_render/source_3d.py": ("tests/test_p2_parity_source_3d.py",),
     "brainplot/_render/topomap.py": (
+        "tests/test_layout_rules.py",
+        "tests/test_parts.py",
         "tests/test_p2_parity_cluster_topomap.py",
         "tests/test_wave5_plotting_parity.py",
         "tests/test_render_perf_mosaic_qa_topo_grid.py",
     ),
-    "brainplot/_render/spectral.py": ("tests/test_wave5_plotting_parity.py", "tests/test_wave3_mne_api.py"),
+    "brainplot/_render/spectral.py": (
+        "tests/test_bad_channels.py",
+        "tests/test_wave5_plotting_parity.py",
+        "tests/test_wave3_mne_api.py",
+    ),
     "brainplot/_render/modalities.py": (
+        "tests/test_layout_rules.py",
+        "tests/test_parts.py",
+        "tests/test_single_figure_polish.py",
+        "tests/test_group_panels.py",
         "tests/test_wave5_plotting_parity.py",
         "tests/test_brainplot_api.py",
         "tests/test_render_perf_mosaic_qa_topo_grid.py",
     ),
+    "brainplot/_tokens.py": (
+        "tests/test_layout_and_interactive.py",
+        "tests/test_tiered_qa_and_display.py",
+    ),
+    "brainplot/behavior.py": (
+        "tests/test_layout_and_interactive.py",
+        "tests/test_brainplot_api.py",
+        "tests/test_layered_api.py",
+    ),
     "brainplot/_render/waveform.py": (
+        "tests/test_silent_bugs.py",
+        "tests/test_layout_rules.py",
+        "tests/test_parts.py",
+        "tests/test_single_figure_polish.py",
         "tests/test_erp_topo_grid.py",
-        "tests/test_legacy_pixel_parity.py",
         "tests/test_wave5_plotting_parity.py",
+        "tests/test_layout_and_interactive.py",
     ),
     "brainplot/_render/_scalp.py": (
         "tests/test_erp_topo_grid.py",
-        "tests/test_legacy_pixel_parity.py",
         "tests/test_wave5_plotting_parity.py",
         "tests/test_canvas_blocks_and_mosaic.py",
         "tests/test_render_perf_mosaic_qa_topo_grid.py",
@@ -119,7 +211,7 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_last_mile_compute.py",
         "tests/test_short_segment_merge.py",
     ),
-    "brainplot/_slide_helpers.py": ("tests/test_short_segment_merge.py",),
+    "brainplot/_slide_helpers.py": ("tests/test_short_segment_merge.py", "tests/test_bad_channels.py"),
     "brainplot/ppt.py": (
         "tests/test_plugin_registry_and_ppt.py",
         "tests/test_systematic_breakpoints.py",
@@ -139,6 +231,11 @@ PATTERN_TEST_RULES: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...] = (
     ),
     (re.compile(r"^brainplot/[^/]+\.py$"), ("tests/test_brainplot_api.py", "tests/test_layered_api.py")),
 )
+
+# Anything that can change how a figure looks
+PICTURES = re.compile(r"^(brainplot/.+[.]py|docs/figures/.+|brainplot/_data/.+|tests/baseline/.+)$")
+LOOK_TEST = "tests/test_figure_baselines.py"
+SIZE_TEST = "tests/test_branch_budget.py"
 
 _CONTRACT_EXACT_FILES: frozenset[str] = frozenset(
     {
@@ -181,12 +278,14 @@ def route_tests(staged_files: list[str] | tuple[str, ...]) -> list[str]:
             if pattern.match(f):
                 tests_to_run.extend(targets)
                 break
+    if any(PICTURES.match(Path(f).as_posix()) for f in staged_files):
+        tests_to_run += [SIZE_TEST, LOOK_TEST]
     return list(dict.fromkeys(tests_to_run))
 
 
 def all_routed_test_targets() -> set[str]:
     """Return the union of all test targets declared in explicit and pattern routing rules."""
-    out: set[str] = set()
+    out: set[str] = {LOOK_TEST, SIZE_TEST}
     for targets in EXPLICIT_TEST_MAP.values():
         if isinstance(targets, str):
             out.add(targets)
@@ -289,7 +388,8 @@ def main() -> int:
                 fail = True
 
         scheduled_tests = route_tests(staged_all)
-        snap_env = os.environ.copy()
+        # In a linked worktree git exports GIT_DIR: tests that run git would then commit to this repository.
+        snap_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         existing_pythonpath = snap_env.get("PYTHONPATH", "")
         snap_env["PYTHONPATH"] = f"{snap.name}{os.pathsep}{existing_pythonpath}" if existing_pythonpath else snap.name
 
@@ -303,6 +403,7 @@ def main() -> int:
 
         has_pytest = subprocess.run([sys.executable, "-m", "pytest", "--version"], capture_output=True).returncode == 0
         reported_missing_pytest = False
+        commands: dict[str, list[str]] = {}
         for test in scheduled_tests:
             if test == "tests/test_brainplot_api.py" and not demo_ready:
                 continue
@@ -314,10 +415,21 @@ def main() -> int:
                     reported_missing_pytest = True
                 fail = True
                 continue
-            print(f"pre-commit: running {test}")
-            if subprocess.run(cmd, cwd=snap.name, env=snap_env).returncode:
-                print(f"pre-commit: {test} failed", file=sys.stderr)
-                fail = True
+            commands[test] = cmd
+
+        def run(test: str) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                commands[test], cwd=snap.name, env=snap_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+            )
+
+        with ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:
+            for test, done in zip(commands, pool.map(run, commands)):
+                print(f"pre-commit: ran {test}", flush=True)
+                sys.stdout.buffer.write(done.stdout or b"")
+                sys.stdout.flush()
+                if done.returncode:
+                    print(f"pre-commit: {test} failed", file=sys.stderr)
+                    fail = True
     finally:
         snap.cleanup()
 

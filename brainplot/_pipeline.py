@@ -11,10 +11,13 @@ Handles:
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from typing import Any
 
 from ._display import Display, _resolve_root_figure
+from ._parts import call_figure, call_scope, check_call, notes, take_flat
+from ._restyle import restyle
 from ._style import (
     Style,
     _build_context_rc,
@@ -27,6 +30,7 @@ __all__ = [
     "STYLE_OVERRIDE_KEYS",
     "apply_post_plot_options",
     "collect_post_plot_options",
+    "draw_combined",
     "extract_style_overrides",
     "prepare_axes_and_cax",
     "root_figure",
@@ -41,11 +45,11 @@ STYLE_OVERRIDE_KEYS: frozenset[str] = frozenset(
         "tone",
         "visual_tone",
         "panel_label_case",
-        "polarity",
+        "invert_y",
         "cmap",
         "accessible",
         "topomap_sensors",
-        "mode",
+        "style_mode",
         "facecolor",
         "axes_facecolor",
         "text_color",
@@ -54,6 +58,9 @@ STYLE_OVERRIDE_KEYS: frozenset[str] = frozenset(
         "spines",
         "ppt_theme",
         "ppt_transparent",
+        "font_size",
+        "parts",
+        "size_mm",
     }
 )
 
@@ -77,9 +84,22 @@ def extract_style_overrides(
     kwargs: dict[str, Any],
     *,
     keep: frozenset[str] = frozenset(),
+    figure: str | None = None,
+    takes: Iterable[str] = (),
+    variant: str | None = None,
 ) -> dict[str, Any]:
-    """Pop recognized style-override keys from *kwargs* (except those in *keep*)."""
+    """Pop recognized style-override keys from *kwargs* (except those in *keep*).
+
+    *variant* names the entry of the parts table when one figure has several.
+    With *figure*, its flat part arguments (``line_width=2``) are read as well, and whatever is neither one of them nor
+    in *takes* is refused.
+    """
     overrides: dict[str, Any] = {}
+    if figure is not None:
+        overrides["parts"] = take_flat(
+            kwargs, figure, {*takes, *STYLE_OVERRIDE_KEYS, "subfig", "cax", "compose"} if takes else ()
+        )
+        overrides["figure"] = variant or figure
     for key in STYLE_OVERRIDE_KEYS:
         if key in keep:
             continue
@@ -100,16 +120,24 @@ def scoped_style(style_overrides: dict[str, Any] | None = None):
     import matplotlib as mpl
 
     overrides = {k: v for k, v in (style_overrides or {}).items() if v is not None}
-    if overrides:
-        with theme(**overrides) as active:
+    call = {k: overrides.pop(k, None) for k in ("parts", "size_mm", "figure")}
+    style_args = tuple(overrides)
+    if "invert_y" in overrides:
+        inv = overrides.pop("invert_y")
+        if not isinstance(inv, bool):
+            raise ValueError(f"invert_y must be a boolean (True or False); got {inv!r}.")
+        overrides["polarity"] = "negative_up" if inv else "positive_up"
+    with call_scope(call.pop("parts"), style_args, **call):
+        if overrides:
+            with theme(**overrides) as active:
+                rc = _build_context_rc(active, include_house_base=(active.mode != "fidelity"))
+                with mpl.rc_context(rc):
+                    yield active
+        else:
+            active = resolve_style()
             rc = _build_context_rc(active, include_house_base=(active.mode != "fidelity"))
             with mpl.rc_context(rc):
                 yield active
-    else:
-        active = resolve_style()
-        rc = _build_context_rc(active, include_house_base=(active.mode != "fidelity"))
-        with mpl.rc_context(rc):
-            yield active
 
 
 def stamp_figure_style_metadata(fig: Any, active: Style | None = None) -> None:
@@ -139,6 +167,93 @@ def collect_post_plot_options(kwargs: dict[str, Any]) -> dict[str, Any]:
     return opts
 
 
+def _parse_axis_limits(value: Any, name: str) -> tuple[float, float]:
+    """Validate an ``xlim`` / ``ylim`` pair, refusing MNE-style dicts with a clear hint."""
+    from collections.abc import Mapping
+
+    if isinstance(value, Mapping):
+        sample = next(iter(value.values()), None)
+        hint = (
+            f" Use {name}=({sample[0]!r}, {sample[1]!r})."
+            if isinstance(sample, (list, tuple)) and len(sample) == 2
+            else ""
+        )
+        raise ValueError(f"{name} must be a (min, max) pair of numbers, not a dict (got {value!r}).{hint}")
+    try:
+        lo_raw, hi_raw = value
+        lo, hi = float(lo_raw), float(hi_raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a (min, max) pair of finite numbers; got {value!r}.") from exc
+    if not (lo == lo and hi == hi and abs(lo) < float("inf") and abs(hi) < float("inf")):
+        raise ValueError(f"{name} must be a (min, max) pair of finite numbers; got {value!r}.")
+    return lo, hi
+
+
+_TIME_XLABELS = ("Time (ms)", "Time (s)", "Test time (ms)", "Test time (s)")
+
+
+def _is_colorbar_ax(ax: Any) -> bool:
+    return hasattr(ax, "_colorbar") or ax.get_label() == "<colorbar>"
+
+
+def _time_axes_context(disp: Display, target_ax: Any) -> tuple[list[Any], Any, str | None]:
+    """Identify the reference time axis and all axes sharing the time axis for ``xlim``."""
+    fig = disp.fig
+    all_fig_axes = list(getattr(fig, "axes", ())) if fig is not None else []
+    data_axes = [a for a in all_fig_axes if not _is_colorbar_ax(a)]
+    labeled = [a for a in data_axes if a.get_xlabel() in _TIME_XLABELS]
+    if target_ax.get_xlabel() in _TIME_XLABELS:
+        ref_ax = target_ax
+    elif labeled:
+        ref_ax = labeled[0]
+    else:
+        ref_ax = target_ax
+    unit = ref_ax.get_xlabel() if ref_ax.get_xlabel() in _TIME_XLABELS else None
+
+    axes_to_update: list[Any] = [target_ax]
+    seen = {id(target_ax)}
+
+    def _add(cand: Any) -> None:
+        if id(cand) not in seen and not _is_colorbar_ax(cand):
+            seen.add(id(cand))
+            axes_to_update.append(cand)
+
+    try:
+        for sib in target_ax.get_shared_x_axes().get_siblings(target_ax):
+            if sib in data_axes:
+                _add(sib)
+    except Exception:
+        pass
+
+    fig_name = call_figure()
+    if fig_name in ("erpimage_waveform", "waveform_tfr"):
+        for a in data_axes:
+            _add(a)
+    elif unit is not None and ref_ax is not target_ax and not target_ax.get_xlabel() and len(data_axes) == 2:
+        _add(ref_ax)
+
+    return axes_to_update, ref_ax, unit
+
+
+def _check_xlim_seconds(target_ax: Any, lo: float, hi: float, *, unit: str | None = None) -> None:
+    """Reject ``xlim`` values that are clearly in milliseconds (>20x the data time span in seconds)."""
+    from ._aliases import current_caller
+
+    label = unit if unit is not None else target_ax.get_xlabel()
+    if label not in _TIME_XLABELS:
+        return
+    cur_lo, cur_hi = sorted(target_ax.get_xlim())
+    data_span = abs(cur_hi - cur_lo)
+    req_span = abs(hi - lo)
+    if data_span > 0 and req_span > 20.0 * data_span:
+        caller = current_caller.get() or call_figure()
+        prefix = f"bp.{caller}: " if caller and "." in caller else (f"{caller}: " if caller else "")
+        raise ValueError(
+            f"{prefix}xlim=({lo:g}, {hi:g}) spans {req_span:g} s, more than 20x the data time span ({data_span:g} s). "
+            f"xlim is in seconds (even when ticks are shown in ms); use xlim=({lo / 1000:g}, {hi / 1000:g})."
+        )
+
+
 def apply_post_plot_options(
     disp: Display,
     opts: dict[str, Any] | None,
@@ -150,22 +265,43 @@ def apply_post_plot_options(
     stamp_figure_style_metadata(disp.fig, st)
     if st.mode != "house" and "mode" not in disp.meta:
         disp.meta["mode"] = st.mode
-    if not opts:
-        return disp
+    restyle(call_figure(), st)
+    check_call()  # before anything is saved
+    if disp.caption() is None and notes():
+        disp.caption(" ".join(notes()))
+    from ._render._axes import key_height_pt, settle_keys
 
-    target_ax = disp.ax
+    opts, target_ax = opts or {}, disp.ax
+    if "xlim" in opts:
+        lo, hi = _parse_axis_limits(opts["xlim"], "xlim")
+        axes_to_update, ref_ax, time_unit = _time_axes_context(disp, target_ax)
+        _check_xlim_seconds(ref_ax, lo, hi, unit=time_unit)
+        for ax_i in axes_to_update:
+            ax_i.set_xlim(lo, hi)
+            if time_unit in ("Time (ms)", "Time (s)") and lo < hi:
+                from ._house import x_ticks
+                from ._render._axes import set_tick_fonts
+
+                ms = time_unit == "Time (ms)"
+                at, names, _ = x_ticks(ax_i, ax_i.figure, lo, hi, zero=True, scale=1000, ms_labels=ms)
+                if ax_i.get_xlabel() in ("Time (ms)", "Time (s)"):
+                    ax_i.set_xticks(at, names)
+                    set_tick_fonts(ax_i)
+                else:
+                    ax_i.set_xticks(at)
+    if "ylim" in opts:
+        lo, hi = _parse_axis_limits(opts["ylim"], "ylim")
+        if target_ax.yaxis_inverted() and lo < hi:  # limits do not turn an axis that points down
+            lo, hi = hi, lo
+        target_ax.set_ylim(lo, hi)
+    settle_keys(grow=0.0 if "ylim" in opts else 0.3)
     if "title" in opts:
-        target_ax.set_title(str(opts["title"]))
+        key = key_height_pt(target_ax)
+        target_ax.set_title(str(opts["title"]), pad=key + 4 if key else None)
     if "xlabel" in opts:
         target_ax.set_xlabel(str(opts["xlabel"]))
     if "ylabel" in opts:
         target_ax.set_ylabel(str(opts["ylabel"]))
-    if "xlim" in opts:
-        lo, hi = opts["xlim"]
-        target_ax.set_xlim(lo, hi)
-    if "ylim" in opts:
-        lo, hi = opts["ylim"]
-        target_ax.set_ylim(lo, hi)
     if "caption" in opts:
         disp.caption(str(opts["caption"]))
     if "save" in opts:
@@ -175,6 +311,18 @@ def apply_post_plot_options(
         elif save_target:
             disp.save(save_target)
     return disp
+
+
+def draw_combined(figure: str, draw: Callable[..., Display], *data: Any, **kwargs: Any) -> Display:
+    """Draw a combined figure put together from single ones; its part arguments reach every panel that has the part."""
+    from ._signature import takes
+
+    known = takes(figure)
+    post_opts = collect_post_plot_options(kwargs)
+    own = STYLE_OVERRIDE_KEYS & set(known) - {"style"}  # means something else there, as grid= of the conditions
+    style_ov = extract_style_overrides(kwargs, keep=own, figure=figure, takes=known)
+    with scoped_style(style_ov) as active:
+        return apply_post_plot_options(draw(*data, **kwargs), post_opts, active=active)
 
 
 def prepare_axes_and_cax(

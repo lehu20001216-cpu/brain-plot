@@ -752,8 +752,8 @@ def compare_microstate_approaches(
     Returns
     -------
     dict[str, Any]
-        Structured dataset ready for ``microstate_approach_gfp`` or
-        ``microstate_approach_share``, including ``provenance``.
+        Structured dataset ready for ``templates_gfp`` or
+        ``templates_ribbon_share``, including ``provenance``.
     """
     order_key = str(subject_order).strip().lower()
     if order_key not in ("original", "dominant_state", "cluster"):
@@ -930,6 +930,24 @@ def compare_microstate_approaches(
 # ---------------------------------------------------------------------------
 
 
+def resolve_stat_test(stat_test: Any) -> str | None:
+    """Normalize ``stat_test`` to a correction method key for :func:`compute_paired_or_onesample_stats`, or ``None``."""
+    if stat_test is None or stat_test is False:
+        return None
+    if stat_test is True:
+        return "fdr"
+    if isinstance(stat_test, str):
+        key = stat_test.strip().lower()
+        if key in ("fdr", "bonferroni"):
+            return key
+        if key in ("none", "uncorrected", "ttest"):
+            return "none"
+    raise ValueError(
+        f"Unsupported stat_test={stat_test!r}; expected None, False, True, "
+        "'fdr', 'bonferroni', 'none', 'uncorrected', or 'ttest'."
+    )
+
+
 def compute_paired_or_onesample_stats(
     cond_a: Any,
     cond_b: Any = None,
@@ -1019,7 +1037,7 @@ def apply_tfr_baseline(
         Time vector in seconds (required for NumPy arrays).
     baseline : tuple[float | None, float | None], default (None, 0.0)
         Baseline interval ``(tmin, tmax)`` in seconds.
-    mode : {'mean', 'ratio', 'logratio', 'percent', 'zscore'}, default 'logratio'
+    mode : {'mean', 'ratio', 'logratio', 'percent', 'zscore', 'zlogratio'}, default 'logratio'
         Baseline normalization mode.
     force : bool, default False
         Force baseline correction even when already applied.
@@ -1034,8 +1052,10 @@ def apply_tfr_baseline(
         Baseline-corrected copy (and provenance dict if requested).
     """
     mode_key = str(mode).strip().lower()
-    if mode_key not in ("mean", "ratio", "logratio", "percent", "zscore"):
-        raise ValueError(f"Unsupported baseline mode {mode!r}; expected mean, ratio, logratio, percent, or zscore.")
+    if mode_key not in ("mean", "ratio", "logratio", "percent", "zscore", "zlogratio"):
+        raise ValueError(
+            f"Unsupported baseline mode {mode!r}; expected mean, ratio, logratio, percent, zscore, or zlogratio."
+        )
 
     mod = (type(power).__module__ or "").split(".", 1)[0]
     if mod == "mne" and hasattr(power, "apply_baseline"):
@@ -1098,7 +1118,7 @@ def apply_tfr_baseline(
             already_bl = scale == 0.0 or b_mean_max <= 1e-12 * scale
         elif mode_key == "ratio":
             already_bl = float(np.max(np.abs(b_mean - 1.0))) <= 1e-12
-        elif mode_key == "logratio":
+        elif mode_key in ("logratio", "zlogratio"):
             # Raw power is strictly positive (and can be ~1e-13..1e-12 V^2 for EEG);
             # compare baseline mean relative to array scale rather than an absolute 1e-12 floor.
             already_bl = scale == 0.0 or bool(np.any(arr <= 0.0)) or b_mean_max <= 1e-12 * scale
@@ -1124,9 +1144,13 @@ def apply_tfr_baseline(
         out_arr = np.log10(np.maximum(arr, eps)) - np.log10(np.maximum(b_mean, eps))
     elif mode_key == "percent":
         out_arr = (arr - b_mean) / np.maximum(b_mean, eps)
-    else:  # zscore
+    elif mode_key == "zscore":
         b_std = np.maximum(arr[..., mask].std(axis=-1, keepdims=True), eps)
         out_arr = (arr - b_mean) / b_std
+    else:  # zlogratio (matches mne.baseline.rescale: log10(d / m) / std(log10(d_bl / m)))
+        log_ratio = np.log10(np.maximum(arr / np.maximum(b_mean, eps), eps))
+        b_std = np.maximum(log_ratio[..., mask].std(axis=-1, keepdims=True), eps)
+        out_arr = log_ratio / b_std
 
     prov = {
         "steps": [
@@ -1138,6 +1162,16 @@ def apply_tfr_baseline(
         ]
     }
     return (out_arr, prov) if return_provenance else out_arr
+
+
+def _no_zero(value: float, digits: int) -> str:
+    """A number that cannot pass 1 in size, without its leading zero: ``.47``, ``−.03``."""
+    return f"{value:.{digits}f}".replace("0.", ".", 1).replace("-", "−")
+
+
+def p_text(p: float) -> str:
+    """A p value as journals print it: ``p = .012`` or ``p < .001``."""
+    return "p < .001" if p < 0.001 else f"p = {_no_zero(p, 3)}"
 
 
 def compute_summary_stats(
@@ -1191,15 +1225,13 @@ def compute_summary_stats(
                 res = stats.wilcoxon(xv, yv)
                 stat, pval = float(res.statistic), float(res.pvalue)
             test_name = "wilcoxon"
-            p_str = "p < 0.001" if pval < 0.001 else f"p = {pval:.3f}"
-            label = f"W = {stat:.1f}, {p_str}"
+            label = f"W = {stat:.1f}, {p_text(pval)}"
         else:
             res = stats.ttest_rel(xv, yv)
             stat = float(np.nan_to_num(res.statistic, nan=0.0))
             pval = float(np.nan_to_num(res.pvalue, nan=1.0))
             test_name = "ttest_rel"
-            p_str = "p < 0.001" if pval < 0.001 else f"p = {pval:.3f}"
-            label = f"t({n - 1}) = {stat:.2f}, {p_str}"
+            label = f"t({n - 1}) = {stat:.2f}, {p_text(pval)}".replace("-", "−")
         return {"test": test_name, "stat": stat, "pvalue": pval, "n": n, "label": label}
 
     if kind_key in ("scatter", "correlation"):
@@ -1208,15 +1240,13 @@ def compute_summary_stats(
             r_val = float(np.nan_to_num(res.statistic, nan=0.0))
             pval = float(np.nan_to_num(res.pvalue, nan=1.0))
             test_name = "spearman"
-            p_str = "p < 0.001" if pval < 0.001 else f"p = {pval:.3f}"
-            label = f"ρ = {r_val:.2f}, {p_str}"
+            label = f"ρ = {_no_zero(r_val, 2)}, {p_text(pval)}"
         else:
             res = stats.pearsonr(xv, yv)
             r_val = float(np.nan_to_num(res.statistic, nan=0.0))
             pval = float(np.nan_to_num(res.pvalue, nan=1.0))
             test_name = "pearson"
-            p_str = "p < 0.001" if pval < 0.001 else f"p = {pval:.3f}"
-            label = f"r = {r_val:.2f}, {p_str}"
+            label = f"r = {_no_zero(r_val, 2)}, {p_text(pval)}"
         return {"test": test_name, "r": r_val, "stat": r_val, "pvalue": pval, "n": n, "label": label}
 
     raise ValueError(f"Unsupported summary stats kind {kind!r}; expected 'paired' or 'scatter'.")

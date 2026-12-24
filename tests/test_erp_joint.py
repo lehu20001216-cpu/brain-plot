@@ -61,7 +61,7 @@ def test_erp_joint_explicit_times_and_dispatch_aliases(tmp_path: Path):
     # Explicit times via bp.erp.plot(..., kind="joint")
     d_joint = bp.erp.plot(
         evoked,
-        kind="joint",
+        kind="butterfly_topomap",
         times=[0.12, 0.25, 0.42],
         title="Explicit Peaks",
         caption="Synthetic ERP joint",
@@ -77,8 +77,9 @@ def test_erp_joint_explicit_times_and_dispatch_aliases(tmp_path: Path):
     finally:
         d_joint.close()
 
-    # Alias kind="combo"
-    d_combo = bp.erp.plot(evoked, kind="combo", times=[0.12, 0.42])
+    # The old kind="combo" on one Evoked drew this figure and still does
+    with pytest.warns(FutureWarning, match="bp.erp.butterfly_topomap"):
+        d_combo = bp.erp.plot(evoked, kind="combo", times=[0.12, 0.42])
     try:
         assert d_combo.kind == "erp_joint"
         assert len([a for a in d_combo.fig.artists if isinstance(a, ConnectionPatch)]) == 2
@@ -86,7 +87,7 @@ def test_erp_joint_explicit_times_and_dispatch_aliases(tmp_path: Path):
         d_combo.close()
 
     # Top-level polymorphic bp.plot(evoked, kind="joint", times=...)
-    d_poly = bp.plot(evoked, kind="joint", times=[0.12, 0.42])
+    d_poly = bp.plot(evoked, kind="butterfly_topomap", times=[0.12, 0.42])
     try:
         assert d_poly.kind == "erp_joint"
         assert d_poly.qa()["fail_count"] == 0

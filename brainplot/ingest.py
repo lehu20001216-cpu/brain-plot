@@ -16,6 +16,7 @@ from __future__ import annotations
 import fnmatch
 import os
 from pathlib import Path
+import re
 from typing import Any
 
 import numpy as np
@@ -52,6 +53,7 @@ from ._readers.validation import (
     validate_sfreq,
     validate_time_axis,
 )
+from ._people import one_person
 
 __all__ = [
     "AnalysisBundle",
@@ -150,8 +152,8 @@ def _filter_mne_dir_candidates(
         filtered = by_grp
 
     if subject is not None and str(subject).strip():
-        s_norm = str(subject).strip().lower()
-        by_sub = [f for f in filtered if s_norm in f.name.lower()]
+        whole = re.compile(rf"(?<![a-z0-9]){re.escape(str(subject).strip())}(?![a-z0-9])", re.IGNORECASE)
+        by_sub = [f for f in filtered if whole.search(f.name)]
         if not by_sub:
             avail = [f.name for f in filtered[:8]]
             raise IngestionValidationError(
@@ -193,7 +195,7 @@ def read_mne(
     _discovered_files: list[Path] | None = None,
     **kwargs: Any,
 ) -> AnalysisBundle:
-    """Load an MNE or native EEG/MEG file or nested group folder into an :class:`AnalysisBundle`.
+    """Load an MNE or native EEG/MEG file or nested group folder into an :class:`brainplot.AnalysisBundle`.
 
     Supported formats: ``*-ave.fif``, ``*-epo.fif``, ``*-raw.fif`` / ``*_eeg.fif`` /
     raw ``*.fif``, ``*-tfr.h5``, ``*-psd.h5`` / ``*-spectrum.h5``, BrainVision
@@ -221,6 +223,7 @@ def read_mne(
         matched, groups, selected_group = _filter_mne_dir_candidates(
             p, candidates, group=group, subject=subject, pattern=pattern
         )
+        one_person(matched, p)
         dir_meta = {
             "directory_root": str(p),
             "matched_files": [str(f) for f in matched],
@@ -522,7 +525,7 @@ def read_mne(
 def read_tabular(
     path: str | Path, *, sheet: str | int | None = 0, time_unit: str | None = None, **kwargs: Any
 ) -> AnalysisBundle:
-    """Load a standard tabular file (``.csv``, ``.tsv``, ``.xlsx``, ``.xls``) into an :class:`AnalysisBundle`."""
+    """Load a standard tabular file (``.csv``, ``.tsv``, ``.xlsx``, ``.xls``) into an :class:`brainplot.AnalysisBundle`."""
     import pandas as pd
 
     from ._readers import tabular
@@ -669,7 +672,7 @@ def read_tabular(
 
 
 def read_nifti(path: str | Path, **kwargs: Any) -> AnalysisBundle:
-    """Load a NIfTI volumetric file (``.nii`` / ``.nii.gz``) into an :class:`AnalysisBundle`."""
+    """Load a NIfTI volumetric file (``.nii`` / ``.nii.gz``) into an :class:`brainplot.AnalysisBundle`."""
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(f"NIfTI file not found: {p}")
@@ -726,7 +729,7 @@ def load_analysis(
     fdt_path: str | Path | None = None,
     **kwargs: Any,
 ) -> AnalysisBundle:
-    """Load an external analysis output (Cartool, FieldTrip, EEGLAB, BESA, MNE, or tabular) into an :class:`AnalysisBundle`."""
+    """Load an external analysis output (Cartool, FieldTrip, EEGLAB, BESA, MNE, or tabular) into an :class:`brainplot.AnalysisBundle`."""
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(f"Path does not exist: {p}")
@@ -869,12 +872,12 @@ def _validate_builtin_plugin_payload(plugin: str, payload: dict[str, Any]) -> No
             missing.append("approaches")
             if payload.get("templates") is None:
                 missing.append("templates")
-            if plugin == "microstate_approach_gfp":
+            if plugin == "templates_gfp":
                 if payload.get("gfp") is None:
                     missing.append("gfp")
                 if payload.get("labels") is None:
                     missing.append("segmentation")
-            elif plugin == "microstate_approach_share":
+            elif plugin == "templates_ribbon_share":
                 if payload.get("subject_sequences") is None:
                     missing.append("subject_sequences")
                 if payload.get("share") is None:
@@ -882,7 +885,7 @@ def _validate_builtin_plugin_payload(plugin: str, payload: dict[str, Any]) -> No
         else:
             req_keys = (
                 ("templates", "gfp", "segmentation")
-                if plugin == "microstate_approach_gfp"
+                if plugin == "templates_gfp"
                 else ("templates", "subject_sequences", "share")
             )
             for key in req_keys:
@@ -901,6 +904,12 @@ def _validate_builtin_plugin_payload(plugin: str, payload: dict[str, Any]) -> No
 _MAX_WAVEFORM_LEGEND_CHANNELS = 8
 
 
+def _default_erp_kind(bundle: AnalysisBundle, kwargs: dict[str, Any]) -> str:
+    """Channels nobody asked for by name, too many for a legend, are one butterfly rather than a colour each."""
+    many = np.asarray(bundle.data).shape[-2:-1] > (_MAX_WAVEFORM_LEGEND_CHANNELS,)
+    return "butterfly" if many and not {"picks", "by", "labels", "colors"} & kwargs.keys() else "waveform"
+
+
 def _dispatch_erp_bundle(
     bp: Any,
     bundle: AnalysisBundle,
@@ -911,8 +920,9 @@ def _dispatch_erp_bundle(
 ) -> Display:
     """Dispatch waveforms/epochs bundle to ``bp.erp.plot`` with info forwarding and safe legend capping."""
     call_kw = dict(kwargs)
-    if chosen in ("joint", "combo", "topo_grid"):
-        if chosen in ("joint", "combo") and "times" in call_kw and bundle.montage is not None:
+    by_electrode = chosen == "waveform" and call_kw.get("by") == "electrode"
+    if by_electrode or chosen in ("butterfly_topomap", "joint", "combo", "topo_grid"):
+        if chosen in ("butterfly_topomap", "joint", "combo") and "times" in call_kw and bundle.montage is not None:
             evoked = bundle.to_mne_evoked()
             disp = bp.erp.plot(evoked, kind=chosen, **call_kw)
             return _apply_ppt_sizing(disp, ppt)
@@ -958,7 +968,7 @@ def plot_loaded(
     ppt: bool = False,
     **kwargs: Any,
 ) -> Display:
-    """Route a loaded :class:`AnalysisBundle` directly into ``brainplot``'s plotting modules or plugins."""
+    """Route a loaded :class:`brainplot.AnalysisBundle` directly into ``brainplot``'s plotting modules or plugins."""
     import brainplot as bp
 
     if plugin is not None:
@@ -966,7 +976,7 @@ def plot_loaded(
 
         if hasattr(plugins_mod, "get_plugin"):
             try:
-                plugins_mod.get_plugin(plugin)
+                plugin = plugins_mod.get_plugin(plugin).name  # an old name becomes the current one
             except KeyError as exc:
                 registered = (
                     [p.name for p in plugins_mod.list_plugins()] if hasattr(plugins_mod, "list_plugins") else []
@@ -978,7 +988,7 @@ def plot_loaded(
             raise IngestionValidationError(f"Plugin renderer is unavailable for plugin {plugin!r}.")
 
         payload = bundle.to_plugin_payload(plugin)
-        if plugin in ("microstate_approach_gfp", "microstate_approach_share"):
+        if plugin in ("templates_gfp", "templates_ribbon_share"):
             _validate_builtin_plugin_payload(plugin, payload)
 
         result = plugin_fn(plugin, payload, ppt=ppt, **kwargs)
@@ -996,9 +1006,9 @@ def plot_loaded(
                 "Cannot plot waveforms without a time axis (times_ms is missing). "
                 "Pass sfreq= when loading (e.g. load_analysis(path, sfreq=250.0)) or pair a header file such as .eph."
             )
-        chosen = kind or "waveform"
+        chosen = kind or _default_erp_kind(bundle, kwargs)
         if chosen in ("gfp", "butterfly"):
-            disp = bp.microstate.plot(
+            disp = bp.erp.plot(
                 payload["data"],
                 kind=chosen,
                 times=payload["times"],
@@ -1015,32 +1025,32 @@ def plot_loaded(
             if t_kw is None and "times" not in kwargs:
                 t_kw = float(evoked.times[len(evoked.times) // 2])
             disp = (
-                bp.topo.plot(evoked, time=t_kw, **kwargs) if "times" not in kwargs else bp.topo.plot(evoked, **kwargs)
+                bp.topo.plot(evoked, times=t_kw, **kwargs) if "times" not in kwargs else bp.topo.plot(evoked, **kwargs)
             )
             return _apply_ppt_sizing(disp, ppt)
         return _dispatch_erp_bundle(bp, bundle, payload, chosen, ppt, kwargs)
 
     if art == "epochs":
         payload = bundle.to_erp_payload()
-        chosen = kind or "waveform"
-        if chosen == "image":
+        chosen = kind or _default_erp_kind(bundle, kwargs)
+        if chosen in ("image", "erpimage", "erpimage_waveform"):
             # ERP image expects (n_trials, n_times); average across channels if 3-D
             ch_idx = kwargs.pop("channel_index", 0)
             mat = bundle.data[:, ch_idx, :]
-            disp = bp.erp.plot(mat, kind="image", times=payload["times"], unit=payload["unit"], **kwargs)
+            disp = bp.erp.plot(mat, kind=chosen, times=payload["times"], unit=payload["unit"], **kwargs)
             return _apply_ppt_sizing(disp, ppt)
         return _dispatch_erp_bundle(bp, bundle, payload, chosen, ppt, kwargs)
 
     if art == "tfr":
         ch = kwargs.pop("channel", None)
         payload = bundle.to_tfr_payload(channel=ch)
-        chosen = kind or ("psd" if payload["measure"] == "psd" else "power")
+        chosen = kind or ("psd" if payload["measure"] == "psd" else "tfr")
         if chosen == "psd":
             psd_vals = bundle.aux.get("psd_2d")
             y = psd_vals.mean(axis=0) if psd_vals is not None else payload["data_2d"].mean(axis=-1)
             disp = bp.tfr.plot(payload["freqs"], y, kind="psd", **kwargs)
             return _apply_ppt_sizing(disp, ppt)
-        if chosen in ("joint", "topo_grid"):
+        if chosen in ("tfr_topomap", "joint", "topo_grid") or kwargs.get("by") == "electrode":
             tfr_arr = np.asarray(payload["data"], dtype=np.float64)
             if tfr_arr.ndim == 4:
                 tfr_arr = tfr_arr.mean(axis=0)
@@ -1068,9 +1078,9 @@ def plot_loaded(
 
     if art == "stats":
         payload = bundle.to_stats_payload()
-        chosen = kind or "cluster"
+        chosen = kind or "raster"
         stat_kw = dict(kwargs)
-        if chosen == "cluster_topomap":
+        if chosen in ("topomap", "cluster_topomap"):
             for meta_key in ("info", "prob", "cluster_ids", "posclusters", "negclusters", "clusters", "conditions"):
                 if payload.get(meta_key) is not None and meta_key not in stat_kw:
                     stat_kw[meta_key] = payload[meta_key]
@@ -1078,8 +1088,8 @@ def plot_loaded(
             payload["values"],
             kind=chosen,
             times=payload["times"],
-            channels=payload["channels"],
-            sig_mask=payload["sig_mask"],
+            ch_names=payload["channels"],
+            mask=payload["sig_mask"],
             statistic=payload["statistic"],
             **stat_kw,
         )
@@ -1093,7 +1103,7 @@ def plot_loaded(
             img = bundle.data
             if "affine" not in kwargs and bundle.aux.get("affine") is not None:
                 kwargs["affine"] = bundle.aux["affine"]
-        chosen = kind or ("ortho" if find_spec("nilearn") is not None else "neuro_map")
+        chosen = kind or ("ortho" if find_spec("nilearn") is not None else "slice")
         disp = bp.source.plot(img, kind=chosen, **kwargs)
         return _apply_ppt_sizing(disp, ppt)
 
@@ -1148,7 +1158,7 @@ def plot_loaded(
             disp = bp.topo.plot(
                 centers,
                 info=info,
-                kind="row",
+                by="time",
                 **topo_kw,
             )
             return _apply_ppt_sizing(disp, ppt)
@@ -1180,7 +1190,6 @@ def plot_loaded(
                 disp = bp.topo.plot(
                     np.zeros(len(bundle.ch_names), dtype=float),
                     info=info,
-                    kind="single",
                     **topo_kw,
                 )
                 if title:
@@ -1190,8 +1199,11 @@ def plot_loaded(
                 pass
         pos = np.asarray(bundle.data, dtype=np.float64)
         disp = bp.stats.plot({"x": pos[:, 0], "y": pos[:, 1]}, x="x", y="y", kind="scatter", **kwargs)
+        from ._tokens import get_tokens
+
+        ch_fs = get_tokens().typography.font_size
         for i, ch in enumerate(bundle.ch_names):
-            disp.ax.text(pos[i, 0], pos[i, 1], f" {ch}", fontsize=7)
+            disp.ax.text(pos[i, 0], pos[i, 1], f" {ch}", fontsize=ch_fs)
         disp.ax.set_aspect("equal")
         if title:
             disp.ax.set_title(title)

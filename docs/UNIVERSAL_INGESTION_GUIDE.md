@@ -50,7 +50,7 @@ Readers **never** re-filter, re-reference, re-cluster, or recompute externally c
 - `bundle.to_microstate_payload()`
 - `bundle.to_stats_payload()`
 - `bundle.to_source_payload()`
-- `bundle.to_slide14_payload()` (`microstate_approach_gfp`) & `bundle.to_slide15_payload()` (`microstate_approach_share`)
+- `bundle.to_slide14_payload()` (`templates_gfp`) & `bundle.to_slide15_payload()` (`templates_ribbon_share`)
 - `bundle.to_cartool_backfit_payload()` (handoff external `.eph`/`.ep` templates to `brainplot.microstate.segment()`)
 
 ## Strict Zero-Guess Validation

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from ._house import ERP_WINDOW_V4, STYLE
+from ._house import ERP_WINDOW_V4
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
@@ -75,6 +75,11 @@ def _load_export_utils():
     return _export
 
 
+class _Parts(dict):
+    def __missing__(self, key: str) -> Any:
+        raise KeyError(f"no part {key!r} in this figure; it has: {', '.join(self) or 'none that can be reached yet'}")
+
+
 class Display:
     """Lightweight handle returned by in-process ``brainplot`` plotting calls.
 
@@ -114,12 +119,16 @@ class Display:
         kind: str = "figure",
         caption: str | None = None,
         meta: dict[str, Any] | None = None,
+        natural_size_mm: tuple[float, float] | None = None,
+        guides: list[Any] | None = None,
     ) -> None:
         self.fig: Figure = _resolve_root_figure(fig)
         self.axes: Axes | list[Axes] | dict[str, Axes] = axes
         self.kind: str = kind
         self._caption: str | None = caption
         self.meta: dict[str, Any] = dict(meta or {})
+        self.natural_size_mm: tuple[float, float] | None = natural_size_mm
+        self.guides: list[Any] = list(guides) if guides is not None else []
 
     @classmethod
     def _wrap_display(
@@ -163,6 +172,15 @@ class Display:
         if isinstance(self.axes, (list, tuple)):
             return self.axes[0]
         return self.axes
+
+    @property
+    def parts(self) -> dict[str, list[Any]]:
+        """The Matplotlib objects behind each part, e.g. ``d.parts["band"][0].set_alpha(0.4)``."""
+        found = _Parts()
+        for artist in self.fig.findobj(lambda a: hasattr(a, "_brainplot_part")):
+            obj = getattr(artist, "_colorbar", artist)
+            found.setdefault(artist._brainplot_part, []).append(obj)
+        return found
 
     def add_window(
         self,
@@ -213,7 +231,9 @@ class Display:
         target.axvspan(a, b, **span_kw)
         if label:
             from ._render._axes import house_families
+            from ._style import resolve_active_style
 
+            active = resolve_active_style()
             target.text(
                 0.5 * (a + b),
                 0.97,
@@ -221,10 +241,10 @@ class Display:
                 transform=target.get_xaxis_transform(),
                 ha="center",
                 va="top",
-                fontsize=6.0,
+                fontsize=active.tick_size,
                 fontweight="bold",
                 fontfamily=house_families(),
-                color=STYLE.get("text.color", "black"),
+                color=active.ink,
                 zorder=max(float(span_kw.get("zorder", default_zorder)), 3.0) + 1.0,
             )
         return self
@@ -254,7 +274,7 @@ class Display:
         preset_name: str = "brain-paper",
         spec: dict[str, Any] | None = None,
         dpi: float | None = None,
-        mode: str | None = None,
+        style_mode: str | None = None,
         free_aspect: bool | None = None,
         plugin: str | None = None,
         strict: bool = False,
@@ -263,6 +283,7 @@ class Display:
         pdf_path: Path | None = None,
         eps_path: Path | None = None,
         tiff_path: Path | None = None,
+        **legacy_kwargs: Any,
     ) -> dict[str, Any]:
         """Run hard-gate geometry, visual, and artifact QA checks on this figure.
 
@@ -271,9 +292,9 @@ class Display:
         preset_name : str, default 'brain-paper'
             Publication preset used for QA evaluation.
         spec : dict | None, optional
-            Optional spec dict forwarded to :func:`brainplot._qa.evaluate_figure`.
-        mode : str | None, optional
-            Optional mode override (e.g. ``'ppt'``).
+            Optional spec dict forwarded to ``brainplot._qa.evaluate_figure``.
+        style_mode : str | None, optional
+            Optional style mode override (e.g. ``'ppt'``, ``'fidelity'``, ``'house'``).
         free_aspect : bool | None, optional
             Optional free-aspect override for PPT slides.
         plugin : str | None, optional
@@ -286,15 +307,17 @@ class Display:
         Returns
         -------
         dict
-            Structured QA report from :func:`brainplot._qa.evaluate_figure`.
+            Structured QA report from ``brainplot._qa.evaluate_figure``.
         """
+        from ._aliases import resolve_style_mode_arg
         from ._qa import evaluate_figure
         from ._style import active_style_context
 
+        style_mode = resolve_style_mode_arg("Display.qa", style_mode, legacy_kwargs)
         ctx_mode = active_style_context().get("mode")
         resolved_mode = (
-            mode
-            if mode is not None
+            style_mode
+            if style_mode is not None
             else (
                 self.meta.get("mode")
                 or getattr(self.fig, "_brainplot_qa_mode", None)
@@ -323,7 +346,11 @@ class Display:
         self.meta["qa"] = report
         self.fig._brainplot_qa = report
         if strict and report["fail_count"] > 0:
-            failed = [f"{c['check_id']}: {c['observed']}" for c in report["checks"] if c["severity"] == "FAIL"]
+            failed = [
+                f"{c['check_id']}: {c['observed']} (fix: {c['fix']})"
+                for c in report["checks"]
+                if c["severity"] == "FAIL"
+            ]
             raise ValueError(f"Hard-gate QA failed ({report['fail_count']} failure(s)): {'; '.join(failed)}")
         return report
 
@@ -334,9 +361,9 @@ class Display:
         dpi: int = 600,
         formats: str | Iterable[str] | None = None,
         style: str | None = None,
-        bbox_inches: str | None = "tight",
+        bbox_inches: str | None = None,
         validate_qa: bool = True,
-        mode: str | None = None,
+        style_mode: str | None = None,
         free_aspect: bool | None = None,
         plugin: str | None = None,
         **savefig_kwargs: Any,
@@ -356,8 +383,10 @@ class Display:
             ``dict[str, Path]`` mapping each format to its file.
         style : str | None, optional
             Optional style preset name forwarded to ``export_utils.export_figure``.
-        bbox_inches : str | None, default "tight"
-            Bounding box option forwarded to ``Figure.savefig``.
+        bbox_inches : str | None, default None
+            Bounding box option forwarded to ``Figure.savefig``. ``None`` (the default)
+            writes the exact canvas dimensions set by ``size_mm``; pass ``"tight"`` to
+            crop/expand the bounding box around all artists.
         validate_qa : bool, default True
             If ``True``, raise ``ValueError`` when hard-gate QA fails on the saved figure
             without leaving any new or overwritten file at the target path.
@@ -372,6 +401,10 @@ class Display:
         """
         export_utils = _load_export_utils()
         extra = dict(savefig_kwargs)
+        if "mode" in extra:
+            from ._aliases import resolve_style_mode_arg
+
+            style_mode = resolve_style_mode_arg("Display.save", style_mode, {"mode": extra.pop("mode")})
         if bbox_inches is not None and "bbox_inches" not in extra:
             extra["bbox_inches"] = bbox_inches
         qa_spec = {"tight_export": extra.get("bbox_inches") == "tight"}
@@ -381,8 +414,8 @@ class Display:
 
         ctx_mode = active_style_context().get("mode")
         resolved_mode = (
-            mode
-            if mode is not None
+            style_mode
+            if style_mode is not None
             else (
                 self.meta.get("mode")
                 or getattr(self.fig, "_brainplot_qa_mode", None)
@@ -424,7 +457,7 @@ class Display:
                     preset_name=qa_preset,
                     spec=qa_spec,
                     dpi=dpi,
-                    mode=resolved_mode,
+                    style_mode=resolved_mode,
                     free_aspect=resolved_free_aspect,
                     plugin=plugin,
                     strict=False,
@@ -452,7 +485,7 @@ class Display:
                     preset_name=qa_preset,
                     spec=qa_spec,
                     dpi=dpi,
-                    mode=resolved_mode,
+                    style_mode=resolved_mode,
                     free_aspect=resolved_free_aspect,
                     plugin=plugin,
                     strict=True,
@@ -492,7 +525,7 @@ class Display:
                 preset_name=qa_preset,
                 spec=qa_spec,
                 dpi=dpi,
-                mode=resolved_mode,
+                style_mode=resolved_mode,
                 free_aspect=resolved_free_aspect,
                 plugin=plugin,
                 strict=False,
@@ -516,7 +549,7 @@ class Display:
                 preset_name=qa_preset,
                 spec=qa_spec,
                 dpi=dpi,
-                mode=resolved_mode,
+                style_mode=resolved_mode,
                 free_aspect=resolved_free_aspect,
                 plugin=plugin,
                 strict=True,

@@ -136,7 +136,7 @@ def test_cli_four_commands_and_inspect(tmp_path: Path, capsys: pytest.CaptureFix
 
     assert cli_main(["list-types"]) == 0
     types_out = capsys.readouterr().out
-    assert "bp.erp.plot" in types_out and "joint" in types_out
+    assert "bp.erp: waveform" in types_out and "butterfly_topomap" in types_out
 
     csv_path = tmp_path / "erp_wide.csv"
     csv_path.write_text("time_ms,Fz,Cz,Pz\n-100,0.1,0.2,0.3\n0,0.5,0.6,0.7\n100,1.2,1.5,1.8\n", encoding="utf-8")

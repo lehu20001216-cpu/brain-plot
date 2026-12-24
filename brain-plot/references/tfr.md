@@ -18,7 +18,7 @@ Read the study's own notes and preprocessing logs first (epoch bounds, reference
 | 2 | Condition arrangement (`grid`: rows of condition keys, e.g. `[["Hmet","Hlit","Hrep"],["Lmet","Llit","Lrep"]]`; default: up to 3 per row); groups (`groups` and `group_by`, one figure per group); trial selection (`query`, e.g. `"acc == 1"`). |
 | 3 | Windows (`windows`: list of `{name, fmin, fmax, tmin_ms, tmax_ms}`; optional, default none) for dashed ROI boxes and topomap rows underneath the panel grid. Windows come from the user's hypothesis or analysis; if the user has none, offer bands (theta 4–8, alpha 8–13, beta 13–30 Hz) × time spans cut at the trial's own events (stimulus on/offsets from the timeline) — never spans read off the grand average (circular). |
 
-TF computation parameters (`freqs`, `n_cycles`, `decim`, `baseline_ms`, `baseline_mode`, `xlim_ms`): ask or specify only when deviating from standard defaults:
+TF computation parameters (`freqs`, `n_cycles`, `decim`, `baseline_ms`, `mode`, `xlim_ms`): ask or specify only when deviating from standard defaults:
 - `freqs`: default `{"fmin": 3, "fmax": 40, "n": 30}` log-spaced.
 - `n_cycles`: default `"freqs/2"` (wavelet duration ~ 0.5 s across frequencies).
 - `decim`: default down to ~100 Hz.
@@ -28,7 +28,7 @@ TF computation parameters (`freqs`, `n_cycles`, `decim`, `baseline_ms`, `baselin
   event, inside the valid (non-edge) part of the epoch. (2026-09-30: a fixation cross 500 ms before the marker sat in
   the default window and showed as a broadband stripe.)
 - ITC rejects both baseline keys.
-- `baseline_mode`: `"logratio"` (default, dB = 10 × log10(power / baseline)), `"percent"` (% change), `"zscore"`, `"ratio"` (centered at 1.0), `"mean"`, or `"zlogratio"` (power only).
+- `mode`: `"logratio"` (default, dB = 10 × log10(power / baseline)), `"percent"` (% change), `"zscore"`, `"ratio"` (centered at 1.0), `"mean"`, or `"zlogratio"` (power only; old alias `baseline_mode`).
 - `differences`: optional list of paired `[cond_a, cond_b]` contrasts rendered in a dedicated difference row with its own symmetric colorbar.
 - `sig_masks`: optional path to `.npz` (or mapping) providing precomputed boolean `(n_freqs, n_times)` significance masks overlaid as stepped cell outlines.
 - `xlim_ms`: default `[-500, 1500]`.

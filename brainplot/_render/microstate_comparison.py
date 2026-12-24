@@ -1,8 +1,8 @@
 """Composite multi-approach microstate comparison renderers (Slides 14 & 15).
 
 Implements two publication/presentation-ready built-in plugins:
-- ``microstate_approach_gfp`` (Slide 14: No-Go Templates and GFP: All Eight Approaches)
-- ``microstate_approach_share`` (Slide 15: Go Templates and Child Share: Eight Approaches)
+- ``templates_gfp`` (Slide 14: No-Go Templates and GFP: All Eight Approaches)
+- ``templates_ribbon_share`` (Slide 15: Go Templates and Child Share: Eight Approaches)
 
 Also provides an offline deterministic real-data builder
 :func:`build_demo_approach_data_from_eegbci` operating directly on
@@ -815,7 +815,7 @@ def render_microstate_approach_gfp(
         ctx,
         data,
         footnote_y=0.014,
-        plugin_name="microstate_approach_gfp",
+        plugin_name="templates_gfp",
         extra_meta={"gev_values": gev_values, "corr_values": corr_values},
     )
 
@@ -990,7 +990,7 @@ def render_microstate_approach_share(
         ctx,
         data,
         footnote_y=0.008,
-        plugin_name="microstate_approach_share",
+        plugin_name="templates_ribbon_share",
         extra_meta={"share_arrays": share_arrays, "subject_order": resolved_subject_order},
         extra_prov_params={"subject_order": resolved_subject_order},
     )

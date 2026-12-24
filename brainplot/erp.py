@@ -1,35 +1,45 @@
 """ERP domain namespace (``brainplot.erp`` / ``bp.erp``).
 
-Provides grand-average waveforms, single-trial ERP images, 2-D scalp topographic
-waveform grids, and joint butterfly + peak topomap figures under a single clean API::
+Single figures: ``waveform``, ``difference``, ``butterfly``, ``gfp``, ``erpimage``. Combined figures are named by the
+single figures they hold: ``waveform_topomap``, ``butterfly_topomap``, ``erpimage_waveform``::
 
     import brainplot as bp
 
-    disp = bp.erp.plot(evoked, picks=["Cz", "Pz"])
-    disp = bp.erp.joint(evoked)
-    disp = bp.erp.image(epochs, picks=["Pz"])
-    disp = bp.erp.topo_grid(evoked)
+    disp = bp.erp.waveform(evoked, picks=["Cz", "Pz"])
+    disp = bp.erp.waveform(evoked, by="electrode")
+    disp = bp.erp.butterfly_topomap(evoked)
+    disp = bp.erp.erpimage_waveform(epochs, picks=["Pz"])
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from functools import partial
 from typing import Any
 
 from ._display import Display
-from ._namespace import validate_kind
+from ._house import MM
+from ._namespace import FIGURES, figure_getattr, validate_kind
+from ._parts import size_in
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
+    draw_combined,
     extract_style_overrides,
     prepare_axes_and_cax,
     root_figure,
     scoped_style,
 )
+from ._signature import takes
 
-__all__ = ["plot", "waveform", "image", "topo_grid", "joint"]
+__all__ = ["plot"]
 
-_ERP_KINDS = ("waveform", "image", "topo_grid", "joint", "combo")
+_ERP_KINDS = FIGURES["erp"]
+
+
+def image_kind(kwargs: Mapping[str, Any]) -> str:
+    """The heatmap alone when it is asked to fill one Axes or to leave the average out, else heatmap + waveform."""
+    return "erpimage" if kwargs.get("ax") is not None or not kwargs.get("bottom_erp", True) else "erpimage_waveform"
 
 
 def plot(
@@ -43,25 +53,29 @@ def plot(
     subfig: Any = None,
     cax: Any = None,
     style: Any = None,
+    compose: bool = False,
     **kwargs: Any,
 ) -> Display:
-    """Plot ERP waveforms, single-trial ERP images, scalp topo grids, or joint butterfly + topomaps.
+    """Plot any ERP figure; ``kind`` is the figure's name.
 
     Parameters
     ----------
     data : mne.Evoked | mne.BaseEpochs | Mapping | np.ndarray
         Preprocessed MNE object, condition mapping, or NumPy array.
-    kind : {'waveform', 'image', 'topo_grid', 'joint', 'combo'}, default 'waveform'
-        Plot type within the ERP domain:
-
-        - ``'waveform'``: grand-average / condition ERP waveforms.
-        - ``'image'``: single-trial ERP image (trials × time heatmap).
-        - ``'topo_grid'``: 2-D scalp topographic layout of multi-channel ERP waveforms.
-        - ``'joint'`` / ``'combo'``: butterfly + GFP trace with peak scalp topomaps and callout lines.
+    kind : str, default 'waveform'
+        - ``'waveform'``: grand-average / condition ERP waveforms; ``by='electrode'`` places one per scalp position.
+        - ``'difference'``: difference waves, ``{name: (n_subjects, n_times)}`` with ``times``.
+        - ``'butterfly'``: every channel as one trace.
+        - ``'gfp'``: global field power of one Evoked (state colours optional), or one curve per name for
+          ``{name: (n_subjects, n_times)}``.
+        - ``'erpimage'``: single trials × time heatmap.
+        - ``'erpimage_waveform'``: that heatmap above the average waveform.
+        - ``'waveform_topomap'``: waveforms beside their scalp maps.
+        - ``'butterfly_topomap'``: butterfly + GFP with scalp maps at the peaks (``'joint'`` works too).
     picks : str | sequence of str | None, optional
         Channel selection forwarded to MNE objects.
     times : array-like | None, optional
-        Time vector in seconds (for arrays) or topomap latencies in seconds (for ``kind='joint'``).
+        Time vector in seconds (for arrays) or topomap latencies in seconds (for ``kind='butterfly_topomap'``).
     unit : str | None, optional
         Voltage unit for array inputs (``'V'``, ``'mV'``, ``'uV'``).
     ax, subfig, cax : matplotlib Axes / SubFigure, optional
@@ -69,7 +83,7 @@ def plot(
     style : str | Style | None, optional
         Optional style preset override.
     **kwargs
-        Additional renderer options (e.g. ``band``, ``windows``, ``polarity``,
+        Additional renderer options (e.g. ``ci``, ``windows``, ``invert_y``,
         ``sort_by``, ``sigma``, ``title``, ``xlabel``, ``ylabel``, ``xlim``, ``ylim``,
         ``caption``, ``save``).
 
@@ -78,7 +92,23 @@ def plot(
     Display
         :class:`brainplot.Display` handle wrapping the rendered figure.
     """
-    validate_kind(kind, _ERP_KINDS, "erp")
+    is_combo_mapping = isinstance(data, Mapping) and (
+        "map_placement" in kwargs
+        or "window" in kwargs
+        or "windows" in kwargs
+        or (bool(data) and isinstance(next(iter(data.values())), Mapping))
+    )
+    old_means = {"image": image_kind({"ax": ax, **kwargs})}
+    if not is_combo_mapping:
+        old_means["combo"] = "butterfly_topomap"
+    kind = validate_kind(kind, _ERP_KINDS, "erp", kwargs, old_means=old_means)
+    by = kwargs.pop("by", None)
+    if by not in (None, "electrode") or (by and kind != "waveform"):
+        raise ValueError(f"by={by!r} is not available for kind={kind!r}; use kind='waveform' with by='electrode'.")
+    if kind == "erpimage_waveform" and not ax is subfig is cax is None:
+        raise ValueError(
+            "erpimage_waveform makes its own figure; to fill axes of yours, draw erpimage and waveform into them."
+        )
 
     if picks is not None:
         kwargs["picks"] = picks
@@ -95,10 +125,45 @@ def plot(
     if style is not None:
         kwargs["style"] = style
 
-    if kind in ("joint", "combo"):
+    if kind == "difference":
+        return _draw_difference(data, compose=compose, **kwargs)
+    if kind == "gfp" and isinstance(data, Mapping):
+        return _draw_gfp_mapping(data, **kwargs)
+
+    if kind == "gfp":
+        from . import microstate
+
+        return microstate.plot(data, kind="gfp", **kwargs)
+
+    if kind == "butterfly":
+        from ._render.microstate import plot_butterfly
+
+        kwargs.pop("compose", None)  # accepted so every panel is called alike
+        post_opts = collect_post_plot_options(kwargs)
+        with scoped_style(extract_style_overrides(kwargs, figure="butterfly")) as active:
+            prepare_axes_and_cax(kwargs, with_cax=False)
+            ax_bf = plot_butterfly(data, **kwargs)
+            if active.polarity == "negative_up":
+                ax_bf.invert_yaxis()
+            disp = Display(root_figure(ax_bf), ax_bf, kind="microstate")
+            return apply_post_plot_options(disp, post_opts, active=active)
+
+    if kind in ("erpimage", "erpimage_waveform") and isinstance(kwargs.get("sort_by"), str):
+        data = _sort_by_column(data, kwargs)
+
+    if kind == "erpimage_waveform":
+        from ._render.presets import plot_erpimage_waveform
+
+        draw = partial(plot_erpimage_waveform, xlabel=kwargs.pop("xlabel", None))  # names the axis below both panels
+        return draw_combined(kind, draw, data, **kwargs)
+
+    if kind == "waveform_topomap":
+        return _waveform_topomap(data, **kwargs)
+
+    if kind == "butterfly_topomap":
         post_opts = collect_post_plot_options(kwargs)
         joint_title = post_opts.pop("title", None)
-        style_ov = extract_style_overrides(kwargs, keep=frozenset({"polarity", "cmap"}))
+        style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}), figure=kind, takes=takes(kind))
         with scoped_style(style_ov) as active:
             from ._render.joint import plot_erp_joint
 
@@ -110,215 +175,39 @@ def plot(
             return apply_post_plot_options(disp, post_opts, active=active)
 
     post_opts = collect_post_plot_options(kwargs)
-    style_ov = extract_style_overrides(kwargs, keep=frozenset({"polarity", "cmap"}))
+    figure = kind if by is None else None
+    if kwargs.get("colorbar") is False:
+        kwargs["show_colorbar"] = False  # the layout leaves no room for it
+    style_ov = extract_style_overrides(
+        kwargs,
+        keep=frozenset({"cmap"}),
+        figure=figure,
+        takes=takes(figure) if figure == "waveform" else (),
+    )
 
     with scoped_style(style_ov) as active:
-        if kind == "image":
-            import numpy as np
-            from matplotlib.backends.backend_agg import FigureCanvasAgg
-            from matplotlib.figure import Figure, SubFigure
-
-            from ._adapters import extract_epochs_matrix
-            from ._house import MM
-            from ._render._axes import apply_style, house_font, style_colorbar, time_axis
+        if kind == "erpimage":
+            kwargs.pop("bottom_erp", None)  # of the old kind="image"
+            from ._guides import mappable_guides
+            from ._render._axes import style_colorbar
             from ._render.modalities import plot_erp_image
 
-            bottom_erp = bool(kwargs.pop("bottom_erp", True))
-            erp_split = str(kwargs.pop("erp_split", "all")).strip().lower()
-            if erp_split not in ("all", "extremes"):
-                raise ValueError(f"erp_split must be 'all' or 'extremes'; got {erp_split!r}.")
-            colorbar = bool(kwargs.pop("colorbar", True))
-            show_ci = bool(kwargs.pop("show_ci", True))
-            pol_override = kwargs.pop("polarity", None)
-            if pol_override is not None and pol_override not in ("positive_up", "negative_up"):
-                raise ValueError(f"polarity must be 'positive_up' or 'negative_up'; got {pol_override!r}.")
-            use_polarity = pol_override or active.polarity
+            colorbar = bool(kwargs.pop("colorbar", True) and kwargs.pop("show_colorbar", True))
+            if not any(kwargs.get(k) is not None for k in ("ax", "subfig", "cax")):
+                kwargs |= _image_axes(colorbar)
+            external_cax, _ = prepare_axes_and_cax(kwargs, with_cax=colorbar)
+            ax_img = plot_erp_image(data, **kwargs)
+            ax_img._brainplot_colorbar_optional = not colorbar
+            unit_name = "a.u." if unit in ("a.u.", "au") else "µV"
+            image = ax_img.images[0]
+            if external_cax is not None:
+                bar = root_figure(ax_img).colorbar(image, cax=external_cax)
+                style_colorbar(bar, vlim=image.get_clim(), label=unit_name)
+            guides = mappable_guides(ax_img.images, unit_name)
+            disp = Display(root_figure(ax_img), ax_img, kind="erp_image", guides=guides)
+            return apply_post_plot_options(disp, post_opts, active=active)
 
-            # Explicit single-Axes contract: draw only inside caller's ax, no sibling axes
-            if kwargs.get("ax") is not None:
-                external_cax, _own_fig = prepare_axes_and_cax(kwargs, with_cax=False)
-                ax_out = plot_erp_image(data, **kwargs)
-                if external_cax is not None and ax_out.images:
-                    im = ax_out.images[0]
-                    bar = root_figure(ax_out).colorbar(im, cax=external_cax)
-                    style_colorbar(bar, vlim=im.get_clim(), label="µV")
-                disp = Display(root_figure(ax_out), ax_out, kind="erp_image")
-                return apply_post_plot_options(disp, post_opts, active=active)
-
-            # Standalone or subfig without explicit ax=
-            subfig_arg = kwargs.pop("subfig", None)
-            caller_cax = kwargs.pop("cax", None)
-            if subfig_arg is not None and not isinstance(subfig_arg, SubFigure):
-                raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
-
-            own_fig = subfig_arg is None
-            if own_fig:
-                w_mm = 92.0
-                h_mm = 78.0 if bottom_erp else 56.0
-                fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=150, facecolor=active.facecolor)
-                FigureCanvasAgg(fig)
-                container = fig
-                rfig = fig
-            else:
-                container = subfig_arg
-                rfig = root_figure(subfig_arg)
-
-            if caller_cax is not None:
-                from matplotlib.axes import Axes
-
-                if not isinstance(caller_cax, Axes) or root_figure(caller_cax) is not rfig:
-                    raise ValueError("cax must be a separate Matplotlib Axes in the same Figure.")
-
-            need_auto_cax = bool(colorbar and caller_cax is None and active.name != "legacy")
-            if bottom_erp:
-                if need_auto_cax:
-                    gs = container.add_gridspec(
-                        2,
-                        2,
-                        height_ratios=[2.35, 1.0],
-                        width_ratios=[1.0, 0.048],
-                        hspace=0.10,
-                        wspace=0.05,
-                        **({"left": 0.14, "right": 0.87, "top": 0.90, "bottom": 0.13} if own_fig else {}),
-                    )
-                    ax_img = container.add_subplot(gs[0, 0])
-                    ax_erp = container.add_subplot(gs[1, 0], sharex=ax_img)
-                    cax_slot = container.add_subplot(gs[0, 1])
-                else:
-                    gs = container.add_gridspec(
-                        2,
-                        1,
-                        height_ratios=[2.35, 1.0],
-                        hspace=0.10,
-                        **({"left": 0.14, "right": 0.94, "top": 0.90, "bottom": 0.13} if own_fig else {}),
-                    )
-                    ax_img = container.add_subplot(gs[0, 0])
-                    ax_erp = container.add_subplot(gs[1, 0], sharex=ax_img)
-                    cax_slot = caller_cax
-            else:
-                if need_auto_cax:
-                    gs = container.add_gridspec(
-                        1,
-                        2,
-                        width_ratios=[1.0, 0.048],
-                        wspace=0.05,
-                        **({"left": 0.14, "right": 0.87, "top": 0.90, "bottom": 0.16} if own_fig else {}),
-                    )
-                    ax_img = container.add_subplot(gs[0, 0])
-                    cax_slot = container.add_subplot(gs[0, 1])
-                else:
-                    gs = container.add_gridspec(
-                        1,
-                        1,
-                        **({"left": 0.14, "right": 0.94, "top": 0.90, "bottom": 0.16} if own_fig else {}),
-                    )
-                    ax_img = container.add_subplot(gs[0, 0])
-                    cax_slot = caller_cax
-                ax_erp = None
-
-            # Render heatmap into ax_img (pass cax only if in same container, else attach via root_figure)
-            same_fig_cax = cax_slot if (cax_slot is not None and cax_slot.figure is ax_img.figure) else None
-            ext_cax = cax_slot if (cax_slot is not None and cax_slot.figure is not ax_img.figure) else None
-            img_kwargs = dict(kwargs)
-            img_kwargs["ax"] = ax_img
-            if same_fig_cax is not None:
-                img_kwargs["cax"] = same_fig_cax
-            plot_erp_image(data, **img_kwargs)
-            if not colorbar and caller_cax is None:
-                ax_img._brainplot_colorbar_optional = True
-
-            if ext_cax is not None and ax_img.images:
-                im = ax_img.images[0]
-                bar = rfig.colorbar(im, cax=ext_cax)
-                cbar_lbl = "a.u." if kwargs.get("unit") in ("a.u.", "au") else "µV"
-                style_colorbar(bar, vlim=im.get_clim(), label=cbar_lbl)
-
-            axes_dict: dict[str, Any] = {"image": ax_img}
-            if ax_erp is not None:
-                # Hide redundant x-axis labels on upper heatmap
-                ax_img.tick_params(axis="x", labelbottom=False)
-                ax_img.set_xlabel("")
-
-                mat_trials, t_sec = extract_epochs_matrix(
-                    data,
-                    times=kwargs.get("times"),
-                    picks=kwargs.get("picks"),
-                    unit=kwargs.get("unit"),
-                )
-                sort_vals = kwargs.get("sort_by")
-                if sort_vals is not None:
-                    mat_trials = mat_trials[np.argsort(np.asarray(sort_vals, dtype=float).ravel())]
-
-                time_unit_img = kwargs.get("time_unit", "ms")
-                is_legacy = active.name == "legacy"
-                apply_style(ax_erp, active, mode="erp")
-                if t_sec[0] <= 0.0 <= t_sec[-1]:
-                    ax_erp.axvline(0.0, color=active.zero_v_color, lw=active.zero_v_lw, ls="--", zorder=1)
-                ax_erp.axhline(0.0, color=active.zero_h_color, lw=active.zero_h_lw, zorder=1)
-
-                n_tr = mat_trials.shape[0]
-                if erp_split == "extremes" and n_tr >= 5:
-                    k_ext = max(1, int(round(0.20 * n_tr)))
-                    fast_mat = mat_trials[:k_ext]
-                    slow_mat = mat_trials[-k_ext:]
-                    groups_erp = [
-                        ("Fast 20%", fast_mat, active.colors[0]),
-                        ("Slow 20%", slow_mat, active.colors[1 % len(active.colors)]),
-                    ]
-                    for g_lbl, g_mat, g_col in groups_erp:
-                        mu = np.mean(g_mat, axis=0)
-                        ax_erp.plot(t_sec, mu, color=g_col, lw=active.linewidth, label=g_lbl, zorder=3)
-                        if show_ci and g_mat.shape[0] >= 2:
-                            se = np.std(g_mat, axis=0, ddof=1) / np.sqrt(g_mat.shape[0])
-                            ax_erp.fill_between(
-                                t_sec, mu - se, mu + se, color=g_col, alpha=active.sem_alpha, lw=0, zorder=2
-                            )
-                    ylo, yhi = ax_erp.get_ylim()
-                    yspan = max(yhi - ylo, 1e-6)
-                    if use_polarity == "negative_up":
-                        ax_erp.set_ylim(ylo - 0.36 * yspan, yhi + 0.05 * yspan)
-                    else:
-                        ax_erp.set_ylim(ylo - 0.05 * yspan, yhi + 0.36 * yspan)
-                    ax_erp.legend(
-                        frameon=False,
-                        prop=house_font(max(5.5, active.legend_size - 0.5)),
-                        loc="upper right",
-                        ncol=2,
-                        handlelength=1.3,
-                        columnspacing=0.9,
-                        borderaxespad=0.25,
-                    )
-                else:
-                    mu = np.mean(mat_trials, axis=0)
-                    col_erp = active.colors[0]
-                    ax_erp.plot(t_sec, mu, color=col_erp, lw=active.linewidth, zorder=3)
-                    if show_ci and n_tr >= 2:
-                        se = np.std(mat_trials, axis=0, ddof=1) / np.sqrt(n_tr)
-                        ax_erp.fill_between(
-                            t_sec, mu - se, mu + se, color=col_erp, alpha=active.sem_alpha, lw=0, zorder=2
-                        )
-
-                if use_polarity == "negative_up":
-                    ax_erp.invert_yaxis()
-                time_axis(ax_erp, t_sec, time_unit_img, mode="erp", legacy=is_legacy, style=active)
-                erp_unit_lbl = "a.u." if kwargs.get("unit") in ("a.u.", "au") else "µV"
-                ax_erp.set_ylabel(
-                    erp_unit_lbl, fontproperties=house_font(active.tick_size, legacy=is_legacy), color=active.ink
-                )
-                axes_dict["erp"] = ax_erp
-
-            if cax_slot is not None:
-                axes_dict["cbar"] = cax_slot
-
-            # Forward xlabel to bottom ERP axes if bottom_erp is enabled
-            erp_xlabel = post_opts.pop("xlabel", None) if ax_erp is not None else None
-            disp = Display(rfig, axes_dict, kind="erp_image")
-            disp = apply_post_plot_options(disp, post_opts, active=active)
-            if erp_xlabel is not None and ax_erp is not None:
-                ax_erp.set_xlabel(str(erp_xlabel))
-            return disp
-
-        if kind == "topo_grid":
+        if by == "electrode":
             from ._render.waveform import plot_erp_topo_grid
             from .compute import ensure_average_ref
 
@@ -341,7 +230,8 @@ def plot(
                     plot_data = {k: _align_topo_ref(v) for k, v in data.items()}
                 else:
                     plot_data = _align_topo_ref(data)
-            fig = plot_erp_topo_grid(plot_data, **kwargs)
+            shared = {k: post_opts.pop(k) for k in ("title", "xlim", "ylim") if k in post_opts}
+            fig = plot_erp_topo_grid(plot_data, **shared, **kwargs)
             if prov_steps:
                 fig._brainplot_provenance = {"steps": prov_steps}
             axes_out = (
@@ -356,11 +246,12 @@ def plot(
         import numpy as np
 
         from ._render.waveform import plot_erp_waveform
-        from .compute import compute_paired_or_onesample_stats, ensure_average_ref
+        from .compute import compute_paired_or_onesample_stats, ensure_average_ref, resolve_stat_test
 
         average_ref = bool(kwargs.pop("average_ref", False))
         force = bool(kwargs.pop("force", False))
         stat_test = kwargs.pop("stat_test", None)
+        stat_method = resolve_stat_test(stat_test)
         alpha = float(kwargs.pop("alpha", 0.05))
         prov_steps_wf: list[dict[str, Any]] = []
 
@@ -380,7 +271,7 @@ def plot(
 
         stat_result = None
         stat_times = None
-        if stat_test is not None:
+        if stat_method is not None:
             if not isinstance(plot_data, Mapping) or len(plot_data) != 2:
                 raise ValueError(
                     "stat_test in bp.erp.plot() requires a 2-condition dict of subject Evoked lists or 2-D arrays."
@@ -409,7 +300,7 @@ def plot(
             arr_a, ts_a = _extract_subject_traces(cond_vals[0])
             arr_b, _ = _extract_subject_traces(cond_vals[1])
             stat_times = ts_a
-            method_key = "fdr" if str(stat_test).strip().lower() == "fdr" else "none"
+            method_key = stat_method
             stat_result = compute_paired_or_onesample_stats(arr_a, arr_b, method=method_key, alpha=alpha)
             prov_steps_wf.append(
                 {
@@ -425,20 +316,22 @@ def plot(
                 and (type(cond_vals[0][0]).__module__ or "").startswith("mne")
             ):
                 means = np.vstack([arr_a.mean(axis=0), arr_b.mean(axis=0)])
-                if kwargs.get("band") is None and arr_a.shape[0] >= 2 and arr_b.shape[0] >= 2:
+                if kwargs.get("ci") is None and arr_a.shape[0] >= 2 and arr_b.shape[0] >= 2:
                     sems = np.vstack(
                         [
                             arr_a.std(axis=0, ddof=1) / np.sqrt(arr_a.shape[0]),
                             arr_b.std(axis=0, ddof=1) / np.sqrt(arr_b.shape[0]),
                         ]
                     )
-                    kwargs["band"] = sems
+                    kwargs["ci"] = sems
                 kwargs.setdefault("labels", cond_names)
                 kwargs.setdefault("unit", "uV")
                 plot_data = means
 
         prepare_axes_and_cax(kwargs, with_cax=False)
-        ax_wf = plot_erp_waveform(plot_data, **kwargs)
+        if post_opts.get("ylim") is not None:
+            kwargs["ylim"] = post_opts["ylim"]  # ticks must follow the requested range, not this panel's data
+        ax_wf = plot_erp_waveform(plot_data, compose=compose, **kwargs)
         if stat_result is not None and stat_times is not None:
             sig_mask = np.asarray(stat_result["sig_mask"], dtype=bool)
             if sig_mask.any():
@@ -460,56 +353,330 @@ def plot(
         rfig = root_figure(ax_wf)
         if prov_steps_wf:
             rfig._brainplot_provenance = {"steps": prov_steps_wf}
-        disp = Display(rfig, ax_wf, kind="erp")
+        nat_size = None
+        guides = None
+        if compose:
+            from ._guides import extract_legend_guide
+            from ._tokens import LAYOUT_TOKENS
+
+            nat_size = (LAYOUT_TOKENS.ts_panel_w_mm, LAYOUT_TOKENS.ts_panel_h_mm)
+            lg = extract_legend_guide(ax_wf)
+            guides = [lg] if lg is not None else []
+        disp = Display(rfig, ax_wf, kind="erp", natural_size_mm=nat_size, guides=guides)
         return apply_post_plot_options(disp, post_opts, active=active)
 
 
-def waveform(data: Any, **kwargs: Any) -> Display:
-    """Convenience wrapper for ``bp.erp.plot(data, kind='waveform', ...)``."""
-    return plot(data, kind="waveform", **kwargs)
+def joint(data: Any, **kwargs: Any) -> Display:
+    """The name MNE users look for: :func:`butterfly_topomap`."""
+    return plot(data, kind="butterfly_topomap", **kwargs)
 
 
-def image(data: Any, **kwargs: Any) -> Display:
-    """Convenience wrapper for ``bp.erp.plot(data, kind='image', ...)``."""
-    return plot(data, kind="image", **kwargs)
+def _subtract_evoked(ev_a: Any, ev_b: Any, name_a: str, name_b: str, *, subj_idx: int | None = None) -> Any:
+    """Return a copy of *ev_a* with ``ev_a.data - ev_b.data``, checking channels, times, and bads match."""
+    import numpy as np
+
+    where = f" (subject {subj_idx})" if subj_idx is not None else ""
+    if list(ev_a.ch_names) != list(ev_b.ch_names):
+        if set(ev_a.ch_names) == set(ev_b.ch_names):
+            raise ValueError(
+                f"bp.erp.difference(): channel order of {name_a!r} and {name_b!r}{where} does not match; "
+                f"reorder with ev.reorder_channels({list(ev_a.ch_names)!r})."
+            )
+        only_a = sorted(set(ev_a.ch_names) - set(ev_b.ch_names))
+        only_b = sorted(set(ev_b.ch_names) - set(ev_a.ch_names))
+        raise ValueError(
+            f"bp.erp.difference(): channels of {name_a!r} and {name_b!r}{where} do not match "
+            f"(only in {name_a!r}: {only_a}, only in {name_b!r}: {only_b})."
+        )
+    if ev_a.times.shape != ev_b.times.shape or not np.allclose(ev_a.times, ev_b.times, atol=1e-9):
+        raise ValueError(
+            f"bp.erp.difference(): time grids of {name_a!r} and {name_b!r}{where} do not match "
+            f"({name_a!r}: {ev_a.times[0]:g}..{ev_a.times[-1]:g} s, {ev_a.times.size} samples; "
+            f"{name_b!r}: {ev_b.times[0]:g}..{ev_b.times[-1]:g} s, {ev_b.times.size} samples)."
+        )
+    bads_a = set(ev_a.info.get("bads") or [])
+    bads_b = set(ev_b.info.get("bads") or [])
+    if bads_a != bads_b:
+        diff_bads = sorted(bads_a ^ bads_b)
+        raise ValueError(
+            f"bp.erp.difference(): bad channels of {name_a!r} and {name_b!r}{where} do not match "
+            f"({name_a!r}: {sorted(bads_a)}, {name_b!r}: {sorted(bads_b)}; differing: {diff_bads}). "
+            "Interpolate bad channels or align info['bads'] in both conditions."
+        )
+    diff = ev_a.copy()
+    diff.data = np.asarray(ev_a.data, dtype=float) - np.asarray(ev_b.data, dtype=float)
+    return diff
 
 
-def topo_grid(data: Any, **kwargs: Any) -> Display:
-    """Convenience wrapper for ``bp.erp.plot(data, kind='topo_grid', ...)``."""
-    return plot(data, kind="topo_grid", **kwargs)
+def _is_mne_obj(obj: Any) -> bool:
+    return (type(obj).__module__ or "").split(".", 1)[0] == "mne"
 
 
-def joint(
+def _draw_difference(data: Any, *, compose: bool = False, **kwargs: Any) -> Display:
+    """Draw difference waves from MNE Evoked(s), a 2-condition Evoked dict, a difference table, or raw arrays."""
+    from ._masks import check_volts_array
+
+    from_table = bool(kwargs.pop("_from_table", False))
+    first_val = next(iter(data.values()), None) if isinstance(data, Mapping) else data
+    first_item = first_val[0] if isinstance(first_val, list) and first_val else first_val
+    is_mne = _is_mne_obj(first_item)
+
+    if is_mne:
+        diff_label: str | None = None
+        plot_data = data
+        if from_table and isinstance(data, list) and data and _is_mne_obj(data[0]):
+            plot_data = {getattr(data[0], "comment", "") or "Difference": data}
+        elif isinstance(data, Mapping) and not from_table:
+            if len(data) != 2:
+                names = list(data)
+                raise ValueError(
+                    f"bp.erp.difference() with a dict of Evoked objects expects 2 conditions (first minus second); "
+                    f"got {len(data)} ({names}).\n"
+                    '  Pass two conditions: bp.erp.difference({"Face": ev_a, "Car": ev_b}, picks="Pz")\n'
+                    '  Or from a table: bp.erp.difference(bp.difference(table, condition=("Face", "Car")), picks="Pz")'
+                )
+            (name_a, val_a), (name_b, val_b) = list(data.items())
+            diff_label = f"{name_a} − {name_b}"
+            if isinstance(val_a, list) and isinstance(val_b, list):
+                if len(val_a) != len(val_b):
+                    raise ValueError(
+                        f"bp.erp.difference(): {name_a!r} has {len(val_a)} subjects and {name_b!r} has {len(val_b)}."
+                    )
+                plot_data = {
+                    diff_label: [
+                        _subtract_evoked(a, b, name_a, name_b, subj_idx=i) for i, (a, b) in enumerate(zip(val_a, val_b))
+                    ]
+                }
+            else:
+                plot_data = _subtract_evoked(val_a, val_b, name_a, name_b)
+
+        post_opts = collect_post_plot_options(kwargs)
+        post_opts.setdefault("ylabel", "Difference (µV)")
+        style_ov = extract_style_overrides(
+            kwargs, keep=frozenset({"cmap"}), figure="difference", takes=takes("difference")
+        )
+        with scoped_style(style_ov) as active:
+            from ._parts import part_looks
+            from ._render._axes import styled_legend
+            from ._render.waveform import plot_erp_waveform
+
+            prepare_axes_and_cax(kwargs, with_cax=False)
+            if post_opts.get("ylim") is not None:
+                kwargs["ylim"] = post_opts["ylim"]
+            if diff_label is not None and not isinstance(plot_data, Mapping):
+                kwargs.setdefault("labels", [diff_label])
+            ax_wf = plot_erp_waveform(plot_data, compose=compose, **kwargs)
+            if diff_label is not None and not compose and ax_wf.get_legend() is None:
+                key = part_looks("waveform", active)("legend")
+                if key is not None:
+                    styled_legend(ax_wf, active, key, labelspacing=0.25)
+            rfig = root_figure(ax_wf)
+            nat_size = None
+            guides = None
+            if compose:
+                from ._guides import extract_legend_guide
+                from ._tokens import LAYOUT_TOKENS
+
+                nat_size = (LAYOUT_TOKENS.ts_panel_w_mm, LAYOUT_TOKENS.ts_panel_h_mm)
+                lg = extract_legend_guide(ax_wf)
+                guides = [lg] if lg is not None else []
+            disp = Display(rfig, ax_wf, kind="erp", natural_size_mm=nat_size, guides=guides)
+            return apply_post_plot_options(disp, post_opts, active=active)
+
+    unit = kwargs.pop("unit", None)
+    data = check_volts_array(data, unit, caller="bp.erp.difference")
+    kwargs.setdefault("ylabel", "Difference (µV)")
+    post_opts = collect_post_plot_options(kwargs)
+    style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}), figure="difference", takes=takes("difference"))
+    with scoped_style(style_ov) as active:
+        from ._render.group_panels import plot_timecourse
+
+        prepare_axes_and_cax(kwargs, with_cax=False)
+        ax_out = plot_timecourse(data, **kwargs)
+        rfig = root_figure(ax_out)
+        nat_size = None
+        guides = None
+        if compose:
+            from ._guides import extract_legend_guide
+            from ._tokens import LAYOUT_TOKENS
+
+            nat_size = (LAYOUT_TOKENS.ts_panel_w_mm, LAYOUT_TOKENS.ts_panel_h_mm)
+            lg = extract_legend_guide(ax_out)
+            guides = [lg] if lg is not None else []
+        disp = Display(rfig, ax_out, kind="stats", natural_size_mm=nat_size, guides=guides)
+        return apply_post_plot_options(disp, post_opts, active=active)
+
+
+def _draw_gfp_mapping(data: Mapping[str, Any], **kwargs: Any) -> Display:
+    """Draw one GFP curve per condition for a mapping of Evokeds or precomputed GFP arrays."""
+    unit = kwargs.pop("unit", None)
+    data_curves, times = _gfp_curves(data, kwargs.get("times"), unit=unit)
+    kwargs["times"] = times
+    kwargs.setdefault("ylabel", "GFP (µV)")
+    kwargs.pop("compose", None)
+    post_opts = collect_post_plot_options(kwargs)
+    style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}), figure="gfp")
+    with scoped_style(style_ov) as active:
+        from ._render.group_panels import plot_timecourse
+
+        prepare_axes_and_cax(kwargs, with_cax=False)
+        ax_out = plot_timecourse(data_curves, **kwargs)
+        disp = Display(root_figure(ax_out), ax_out, kind="stats")
+        return apply_post_plot_options(disp, post_opts, active=active)
+
+
+def _gfp_curves(data: Mapping[str, Any], times: Any, *, unit: str | None = None) -> tuple[dict[str, Any], Any]:
+    """GFP in µV of each ``Evoked``, or one row per subject of a list of them; curves pass through."""
+    import numpy as np
+
+    from ._masks import check_volts_array
+    from ._render.microstate import _amplitudes
+
+    out = {}
+    for name, value in data.items():
+        group = value if isinstance(value, (list, tuple)) else [value]
+        if not all(hasattr(ev, "info") for ev in group):
+            out[name] = check_volts_array(value, unit, caller="bp.erp.gfp")
+            continue
+        curves = []
+        for ev in group:
+            times, amplitude = _amplitudes(ev, None, None, None, None, None, allow_trace=False)
+            curves.append(amplitude.std(axis=0))
+        out[name] = np.array(curves) if group is value else curves[0]
+    return out, times
+
+
+def _waveform_topomap(
     data: Any,
     *,
-    times: Sequence[float] | float | str | None = None,
-    picks: str | Sequence[str] | None = None,
-    n_peaks: int = 3,
-    show_gfp: bool = True,
+    picks: Sequence[str] | str | None = None,
+    combine: str | None = None,
+    windows: Sequence[tuple[Any, ...]] | tuple[float, float] | None = None,
+    component: str | None = None,
+    map_placement: str | None = None,
+    overlay: str | None = None,
+    cond_labels: Mapping[str, str] | None = None,
+    group_labels: Mapping[str, str] | None = None,
+    grid: Sequence[Sequence[str]] | None = None,
+    colors: Sequence[str] | None = None,
+    linestyles: Sequence[str] | None = None,
+    xlim: tuple[float, float] | None = None,
+    cmap: str | None = None,
+    gif: Any = None,
+    style: Any = None,
     **kwargs: Any,
 ) -> Display:
-    """Plot an ERP butterfly + GFP trace with peak scalp topomaps and callout leader lines.
+    """Plot ERP waveforms beside their scalp maps (condition × group).
 
     Parameters
     ----------
-    data : mne.Evoked | np.ndarray
-        Preprocessed ``mne.Evoked`` or 2-D ``(n_channels, n_times)`` array (with ``info``,
-        ``times``, and ``unit``).
-    times : sequence of float | float | 'peaks' | None, optional
-        Topomap latencies in seconds (auto-detects GFP peaks when ``None``).
+    data : Mapping
+        ``{group: {cond_key: mne.Evoked}}`` or single-group ``{cond_key: mne.Evoked}``.
     picks : str | sequence of str | None, optional
-        Optional channel selection.
-    n_peaks : int, default 3
-        Number of GFP peaks to auto-detect when ``times`` is None.
-    show_gfp : bool, default True
-        Overlay the GFP envelope on the butterfly trace.
-    **kwargs
-        Additional options forwarded to :func:`brainplot._render.joint.plot_erp_joint`
-        and post-plot options (``title``, ``caption``, ``save``, ``style``, etc.).
-
-    Returns
-    -------
-    Display
-        :class:`brainplot.Display` handle wrapping the joint ERP figure.
+        ROI channel name(s) averaged for the waveform panels.
+    combine : {"mean", None}, optional
+        Explicitly average all EEG channels when ``picks`` is omitted or selects a channel type.
+    windows : tuple or sequence of tuples | None, optional
+        One window ``(tmin, tmax)`` or ``[(tmin, tmax, name), ...]`` in seconds. Several windows make a table
+        of maps on one scale: a column per window in the order given, a row per condition.
+    component : str | None, optional
+        Component label (e.g. ``'N400'``) placed above the window band / panel.
+    map_placement : {'side', 'below', 'inset'} | None, optional
+        ``'side'`` places the maps beside each waveform, ``'below'`` in rows under it with the same left and right
+        edge. By default up to four maps of one window go beside, and up to four windows of two conditions; more
+        go below. ``'inset'`` places group topomaps inside each condition waveform panel avoiding curves.
+    overlay : {'conditions', 'groups'} | None, optional
+        Which factor is overlaid as curves within each panel.
+    cond_labels, group_labels : Mapping | None, optional
+        Display names for condition keys and group keys.
+    grid : sequence of sequence of str | None, optional
+        Panel key arrangement for ``map_placement='inset'``.
+    gif : path | None, optional
+        Write an animation instead and return its path: the maps move through time above the waveform of ``picks``.
+        ``data`` is then one Evoked or ``{name: Evoked}``; without ``picks`` the lower panel is the butterfly plot of
+        the Evoked, or one GFP curve per name. Takes ``times``, ``average``, ``ci``, ``vlim``, ``ms_per_frame``, ``dpi``.
+    parts : dict, optional
+        Looks of one panel by figure name, ``{"waveform": {"line": {"width": 2}}, "topomap.2": {"head": False}}``;
+        ``.2`` is the second map drawn. Arguments such as ``head_width=1`` go to every panel that has the part.
     """
-    return plot(data, kind="joint", times=times, picks=picks, n_peaks=n_peaks, show_gfp=show_gfp, **kwargs)
+    if gif is not None:
+        still = {
+            "component": component,
+            "overlay": overlay,
+            "cond_labels": cond_labels,
+            "group_labels": group_labels,
+            "grid": grid,
+            "linestyles": linestyles,
+            "xlim": xlim,
+        }
+        unused = [name for name, value in still.items() if value is not None]
+        if unused:
+            raise TypeError(f"gif= does not take {', '.join(unused)}.")
+        from ._render.topo_animate import animate
+
+        return animate(data, gif, picks=picks, windows=windows, colors=colors, cmap=cmap, style=style, **kwargs)
+    from ._render.presets import plot_erp_combo
+
+    post_opts = collect_post_plot_options(kwargs)
+    style_ov = extract_style_overrides(kwargs, figure="waveform_topomap", takes=takes("waveform_topomap"))
+    with scoped_style(style_ov) as active:
+        disp = plot_erp_combo(
+            data,
+            picks=picks,
+            combine=combine,
+            windows=windows,
+            component=component,
+            map_placement=map_placement,
+            overlay=overlay,
+            cond_labels=cond_labels,
+            group_labels=group_labels,
+            grid=grid,
+            colors=colors,
+            linestyles=linestyles,
+            xlim=xlim,
+            cmap=cmap,
+            style=style,
+        )
+        return apply_post_plot_options(disp, post_opts, active=active)
+
+
+def _image_axes(colorbar: bool) -> dict[str, Any]:
+    """Axes of a figure of its own, with those of the colour bar."""
+    from ._guides import canvas
+    from ._style import resolve_style
+    from ._tokens import LAYOUT_TOKENS
+
+    width, height = (v / MM for v in size_in((LAYOUT_TOKENS.single_panel_fig_w_mm * MM, 58.0 * MM)))
+    fig = canvas(width, height, resolve_style(None).facecolor)
+    place = {"left": 0.14, "right": 0.87 if colorbar else 0.94, "top": 0.90, "bottom": 0.16}
+    if not colorbar:
+        return {"ax": fig.subplots(gridspec_kw=place)}
+    ax, cax = fig.subplots(1, 2, gridspec_kw={"width_ratios": [1.0, 0.031], "wspace": 0.05, **place})
+    return {"ax": ax, "cax": cax}
+
+
+def _sort_by_column(epochs: Any, kwargs: dict[str, Any]) -> Any:
+    """Read ``sort_by="RT"`` from the metadata (ms or s) and leave out the trials that have no value."""
+    import numpy as np
+
+    column = kwargs["sort_by"]
+    metadata = getattr(epochs, "metadata", None)
+    if metadata is None or column not in metadata:
+        found = "no metadata" if metadata is None else f"columns: {', '.join(map(str, metadata.columns))}"
+        raise ValueError(f"sort_by={column!r} must name a column of epochs.metadata ({found}).")
+    values = np.asarray(metadata[column], dtype=float)
+    keep = np.isfinite(values)
+    if keep.any() and np.median(np.abs(values[keep])) > 10.0:  # no reaction time takes ten seconds
+        values = values / 1000.0
+    kwargs["sort_by"] = values[keep]
+    if kwargs.get("overlay_times") is not None:
+        kwargs["overlay_times"] = np.asarray(kwargs["overlay_times"], dtype=float)[keep]
+    kwargs.setdefault("sigma", 3.0)
+    return epochs[keep]
+
+
+def _rt_image(epochs: Any, **kwargs: Any) -> Display:
+    return plot(epochs, kind="erpimage_waveform", **{"sort_by": "RT", **kwargs})
+
+
+__getattr__ = figure_getattr(__name__)

@@ -34,9 +34,9 @@ from brainplot._render.microstate_comparison import build_demo_approach_data_fro
 def test_plugin_registry_crud_matching_and_integration(tmp_path):
     # Built-in microstate composite plugins are registered by default
     all_names = {p.name for p in plugins.list_plugins()}
-    assert {"microstate_approach_gfp", "microstate_approach_share"}.issubset(all_names)
+    assert {"templates_gfp", "templates_ribbon_share"}.issubset(all_names)
     ms_names = {p.name for p in plugins.list_plugins(domain="microstate")}
-    assert {"microstate_approach_gfp", "microstate_approach_share"}.issubset(ms_names)
+    assert {"templates_gfp", "templates_ribbon_share"}.issubset(ms_names)
 
     # Custom plugin registration, duplicate guard, lookup, render, QA, and unregister
     custom_name = "test_custom_signal_plugin"
@@ -242,10 +242,10 @@ def test_builtin_plugin_slide14_microstate_approach_gfp_real_eegbci(tmp_path):
     data = build_demo_approach_data_from_eegbci(fixture, kind="gfp", n_approaches=8)
     # Match plugin automatically from data schema
     matched = [p.name for p in plugins.match_plugins(data)]
-    assert "microstate_approach_gfp" in matched
+    assert "templates_gfp" in matched
 
     fig = plugins.render_plugin(
-        "microstate_approach_gfp",
+        "templates_gfp",
         data,
         ppt={"size": "16:9", "transparent": True},
     )
@@ -279,10 +279,10 @@ def test_builtin_plugin_slide15_microstate_approach_share_real_eegbci(tmp_path):
     assert "ERP · 2-level · polarity-sensitive" in titles
 
     matched = [p.name for p in plugins.match_plugins(data)]
-    assert "microstate_approach_share" in matched
+    assert "templates_ribbon_share" in matched
 
     fig = plugins.render_plugin(
-        "microstate_approach_share",
+        "templates_ribbon_share",
         data,
         ppt={"size": "16:9", "transparent": True},
     )
@@ -315,8 +315,8 @@ def test_builtin_plugin_slide15_microstate_approach_share_real_eegbci(tmp_path):
 @pytest.mark.parametrize(
     ("plugin_name", "demo_kind"),
     [
-        ("microstate_approach_gfp", "gfp"),
-        ("microstate_approach_share", "share"),
+        ("templates_gfp", "gfp"),
+        ("templates_ribbon_share", "share"),
     ],
 )
 def test_non_ppt_mode_does_not_bypass_qa_size_warnings(plugin_name, demo_kind):
@@ -368,8 +368,8 @@ def test_wrap_cell_title_avoids_orphan_second_line():
 @pytest.mark.parametrize(
     ("plugin_name", "demo_kind", "expected_states"),
     [
-        ("microstate_approach_gfp", "gfp", 4),
-        ("microstate_approach_share", "share", 5),
+        ("templates_gfp", "gfp", 4),
+        ("templates_ribbon_share", "share", 5),
     ],
 )
 def test_microstate_comparison_shared_figure_title_tag_and_circularity(plugin_name, demo_kind, expected_states):

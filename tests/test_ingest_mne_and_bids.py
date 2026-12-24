@@ -316,12 +316,16 @@ def test_nested_mne_group_folder_inspect_and_filtered_load(tmp_path: Path):
     assert rep["details"]["n_files"] == 4
     assert set(rep["details"]["files_by_group"].keys()) == {"Control", "Patient"}
 
-    b_default = bp.load(root)
+    for several in ({}, {"group": "Patient"}):  # never the first person without a word
+        with pytest.raises(IngestionValidationError, match="bp.load reads one"):
+            bp.load(root, **several)
+
+    b_default = bp.load(root, group="Control", subject="C01")
     assert b_default.artifact_type == "waveforms"
     assert b_default.aux["groups"] == ["Control", "Patient"]
     assert b_default.aux["selected_group"] == "Control"
 
-    b_pat = bp.load(root, group="Patient")
+    b_pat = bp.load(root, group="Patient", subject="P01")
     assert b_pat.aux["selected_group"] == "Patient"
     assert np.isclose(b_pat.data[0, 0], 6.0, atol=1e-4)
 
@@ -394,8 +398,8 @@ def test_single_pass_walk_bids_inspect_load_and_pruning(tmp_path: Path, monkeypa
     walk_calls.clear()
     visited_dirs.clear()
     rglob_calls.clear()
-    bundle_auto = bp.load(bids_root)
-    assert bundle_auto.provenance.source_software == "bids"
+    with pytest.raises(ValueError, match="holds 4 recordings"):
+        bp.load(bids_root)
     assert len(walk_calls) == 1
     assert len(rglob_calls) == 0
 
