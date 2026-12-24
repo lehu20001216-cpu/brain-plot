@@ -213,13 +213,16 @@ def draw(
     style: Any = None,
 ) -> tuple[Any, list[Any]]:
     """Draw one uncertainty display; returns (figure, map axes). ``ax`` takes the one-map displays only."""
-    from .._compose import shared_rounded_vlim
+    from .._guides import shared_rounded_vlim
+    from .._slide_helpers import without_bads
 
     if method not in METHODS[1:]:
         raise ValueError(f"method must be one of {METHODS}; got {method!r}.")
     mean, se, half, name = summarise(data, uncertainty, interval=interval)
     if len(mean) != len(info["ch_names"]):
         raise ValueError(f"data holds {len(mean)} channels but info has {len(info['ch_names'])}.")
+    data = without_bads(data, info)[0]
+    (mean, se, half), info = without_bads([mean, se, half], info)
     unit = "µV" if unit in ("uV", "µV", "μV") else unit
     if ax is not None and method in ("ci", "hop"):
         raise ValueError(
@@ -294,7 +297,7 @@ def hop_gif(
     style: Any = None,
 ) -> Path:
     """Write the animated hypothetical outcome plot: one bootstrap mean map per frame, one fixed colour scale."""
-    from .._compose import shared_rounded_vlim
+    from .._guides import shared_rounded_vlim
 
     unit = "µV" if unit in ("uV", "µV", "μV") else unit
     maps = hop_frames(data, n_draws, seed)

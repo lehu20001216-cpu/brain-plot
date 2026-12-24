@@ -27,6 +27,7 @@ from .._inspect import (
     inspect_bids_eeg,
     is_bids_eeg_dir,
 )
+from .._people import one_person
 from .schema import (
     AnalysisBundle,
     ElectrodeMontage,
@@ -275,6 +276,7 @@ def read_bids_eeg(
             f"Available recordings: {avail}."
         )
 
+    one_person(matched, p)
     eeg_file = matched[0]
     bids_root = _find_bids_root(eeg_file.parent, p)
     eeg_entities = _parse_bids_entities(eeg_file.name)

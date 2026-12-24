@@ -61,7 +61,7 @@ def test_source_3d_missing_pyvista_raises_import_error_without_v4_ref(monkeypatc
     monkeypatch.setattr(builtins, "__import__", fake_import)
     stc = _make_stc()
     with pytest.raises(ImportError, match=r"brainplot\[source\]") as exc_info:
-        bp.source.plot(stc, kind="3d")
+        bp.source.plot(stc, kind="cortex")
     assert "bp.source(spec)" not in str(exc_info.value)
 
 
@@ -71,7 +71,7 @@ def test_source_3d_missing_fsaverage_raises_file_not_found(monkeypatch, tmp_path
     monkeypatch.setattr(s3d, "_require_pyvista", lambda: object())
     stc = _make_stc()
     with pytest.raises(FileNotFoundError, match="fetch_fsaverage"):
-        bp.source.cortical(stc, subjects_dir=tmp_path)
+        bp.source.cortex(stc, subjects_dir=tmp_path)
 
 
 def test_blank_screenshot_detection_and_threshold_cmap():
@@ -99,7 +99,7 @@ def test_blank_screenshot_detection_and_threshold_cmap():
 def test_source_cortical_composition_and_qa_with_mock_renderer(tmp_path: Path):
     stc = _make_stc()
     mock_r = _MockBrainRenderer()
-    disp = bp.source.cortical(stc, hemi="both", views="lateral", time=0.1, title="Cortical dSPM", renderer=mock_r)
+    disp = bp.source.cortex(stc, hemi="both", views="lateral", time=0.1, title="Cortical dSPM", renderer=mock_r)
     try:
         assert isinstance(disp, bp.Display)
         assert disp.kind == "3d"
@@ -118,7 +118,7 @@ def test_source_3d_mosaic_embedding_and_cli_list_types(capsys):
     mock_r = _MockBrainRenderer()
     m = bp.mosaic([["brain", "env"]], figsize=(7.0, 2.8))
     try:
-        d3 = bp.source.plot(stc, kind="3d", ax=m.ax("brain"), renderer=mock_r)
+        d3 = bp.source.plot(stc, kind="cortex", ax=m.ax("brain"), renderer=mock_r)
         assert d3.ax is m.ax("brain")
         d2 = bp.source.plot(stc, kind="envelope", ax=m.ax("env"))
         assert d2.ax is m.ax("env")
@@ -130,9 +130,9 @@ def test_source_3d_mosaic_embedding_and_cli_list_types(capsys):
     rc = cli_main(["list-types"])
     assert rc == 0
     out = capsys.readouterr().out
-    assert "ortho" in out and "glass_brain" in out and "3d" in out
-    assert "cluster_topomap" in out
-    assert "bp.ica.plot" in out
+    assert "ortho" in out and "glassbrain" in out and "cortex" in out
+    assert "raster_topomap" in out
+    assert "bp.ica: topomap" in out
 
 
 def test_signed_source_map_shows_both_directions_and_unsigned_warns():
@@ -144,8 +144,8 @@ def test_signed_source_map_shows_both_directions_and_unsigned_warns():
     stc = _make_stc()
     stc.data = -np.abs(stc.data) - 5.0
     with pytest.warns(UserWarning, match="signed=True"):
-        bp.source.plot(stc, kind="3d", clim=(1, 6), renderer=_MockBrainRenderer()).close()
-    d = bp.source.plot(stc, kind="3d", clim=(1, 6), signed=True, cmap=None, renderer=_MockBrainRenderer())
+        bp.source.plot(stc, kind="cortex", clim=(1, 6), renderer=_MockBrainRenderer()).close()
+    d = bp.source.plot(stc, kind="cortex", clim=(1, 6), signed=True, cmap=None, renderer=_MockBrainRenderer())
     try:
         assert "−6" in " ".join(x.get_text() for a in d.fig.axes for x in a.get_xticklabels()).replace("-", "−")
     finally:

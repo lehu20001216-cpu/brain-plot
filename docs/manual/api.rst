@@ -1,256 +1,327 @@
 API reference
 =============
 
-``brainplot`` exposes a layered, domain-organized public API in
-``brainplot.__all__``: eight domain namespaces, five shared top-level verbs,
-and display/styling/export helpers. All input times are in seconds; tick and
-topomap labels display milliseconds by default.
+Times are in seconds everywhere.
 
-Polymorphic entrypoint & shared verbs
--------------------------------------
+Reading data
+------------
 
-.. image:: gallery/images/sphx_glr_plot_09_mne_display_api_001.png
-   :width: 183mm
-   :align: center
+.. currentmodule:: brainplot
 
-.. autofunction:: brainplot.plot
-.. autofunction:: brainplot.load
-.. autofunction:: brainplot.inspect
-.. autofunction:: brainplot.mosaic.mosaic
+.. autosummary::
+   :toctree: generated/
 
-Display handle, styling & export
---------------------------------
+   read_evokeds
+   difference
+   load
+   ingest.plot_loaded
+   inspect
+   AnalysisBundle
 
-.. image:: gallery/images/sphx_glr_plot_08_compare_spec_001.png
-   :width: 183mm
-   :align: center
+Example data
+------------
 
-.. autoclass:: brainplot.Display
-   :members: ax, add_window, caption, qa, save, close
+.. currentmodule:: brainplot.datasets
 
-.. autoclass:: brainplot.Style
-.. autoclass:: brainplot.BrainPlotError
+.. autosummary::
+   :toctree: generated/
 
-.. autofunction:: brainplot.theme
-.. autofunction:: brainplot.house_context
-.. autofunction:: brainplot.ppt_context
-.. autofunction:: brainplot.active_style_context
-.. autofunction:: brainplot.set_style
-.. autofunction:: brainplot.panel_label
-.. autodata:: brainplot.SELECTABLE_STYLE_PRESETS
-.. autodata:: brainplot.VISUAL_TONES
-.. autofunction:: brainplot.export_figure
-.. autofunction:: brainplot.check_env
+   n170
+   n170_average
+   n170_speeds
+   n170_trials
+   n170_microstates
+   n170_ica
+   n170_decoding
+   n170_source
 
-Domain namespaces
------------------
+ERP
+---
 
-``bp.erp`` — ERP waveforms, joint butterfly+topomaps & single-trial images
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.. currentmodule:: brainplot.erp
 
-.. image:: gallery/images/sphx_glr_plot_01_erp_waveform_001.png
-   :width: 89mm
-   :align: center
+.. autosummary::
+   :toctree: generated/
 
-.. autofunction:: brainplot.erp.plot
-.. autofunction:: brainplot.erp.waveform
-.. autofunction:: brainplot.erp.joint
-.. autofunction:: brainplot.erp.image
+   waveform
+   difference
+   butterfly
+   gfp
+   erpimage
+   waveform_topomap
+   butterfly_topomap
+   erpimage_waveform
+   plot
 
-``bp.topo`` — Scalp topographies & uncertainty encodings
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Scalp maps
+----------
 
-.. image:: gallery/images/sphx_glr_plot_02_topomap_001.png
-   :width: 130mm
-   :align: center
+.. currentmodule:: brainplot.topo
 
-.. image:: gallery/images/sphx_glr_plot_03_topomap_row_001.png
-   :width: 183mm
-   :align: center
+.. autosummary::
+   :toctree: generated/
 
-.. autofunction:: brainplot.topo.plot
-.. autofunction:: brainplot.topo.common_sphere
-.. autofunction:: brainplot.topo.shared_vmax
-.. autofunction:: brainplot.topo.to_info_order
+   topomap
+   common_sphere
+   shared_vmax
+   to_info_order
+   plot
 
-``bp.tfr`` — Time-frequency power, ITC & PSD spectra
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Time and frequency
+------------------
 
-.. image:: gallery/images/sphx_glr_plot_06_tfr_001.png
-   :width: 89mm
-   :align: center
+.. currentmodule:: brainplot.tfr
 
-.. autofunction:: brainplot.tfr.plot
-.. autofunction:: brainplot.tfr.power
-.. autofunction:: brainplot.tfr.itc
-.. autofunction:: brainplot.tfr.psd
+.. autosummary::
+   :toctree: generated/
 
-``bp.microstate`` — GFP, butterfly, templates & state sequences
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   tfr
+   psd
+   tfr_topomap
+   waveform_tfr
+   plot
 
-.. image:: gallery/images/sphx_glr_plot_04_butterfly_001.png
-   :width: 89mm
-   :align: center
+Microstates
+-----------
 
-.. image:: gallery/images/sphx_glr_plot_05_gfp_001.png
-   :width: 89mm
-   :align: center
+.. currentmodule:: brainplot.microstate
 
-.. autofunction:: brainplot.microstate.plot
-.. autofunction:: brainplot.microstate.segment
-.. autofunction:: brainplot.microstate.state_colour
-.. autofunction:: brainplot.microstate.align_templates
-.. autofunction:: brainplot.microstate.backfit
-.. autofunction:: brainplot.microstate.compare_approaches
+.. autosummary::
+   :toctree: generated/
 
-``bp.decoding`` — Time-resolved decoding & temporal generalization
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   templates
+   ribbon
+   share
+   coverage
+   transitions
+   gfp
+   tanova
+   templates_butterfly_ribbon
+   templates_gfp
+   tanova_gfp_topomap
+   segment
+   state_colour
+   align_templates
+   backfit
+   compare_approaches
+   plot
 
-.. image:: gallery/images/sphx_glr_plot_10_psd_and_mvpa_001.png
-   :width: 183mm
-   :align: center
+Decoding
+--------
 
-.. autofunction:: brainplot.decoding.plot
-.. autofunction:: brainplot.decoding.timecourse
-.. autofunction:: brainplot.decoding.generalization
+.. currentmodule:: brainplot.decoding
 
-``bp.stats`` — Cluster rasters, connectivity & statistical summaries
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.. autosummary::
+   :toctree: generated/
 
-.. image:: gallery/images/sphx_glr_plot_07_cluster_raster_001.png
-   :width: 89mm
-   :align: center
+   decoding
+   generalization
+   confusion
+   plot
 
-.. image:: gallery/images/sphx_glr_plot_13_conn_and_sequence_001.png
-   :width: 183mm
-   :align: center
+Statistics
+----------
 
-.. autofunction:: brainplot.stats.plot
-.. autofunction:: brainplot.stats.cluster
+.. currentmodule:: brainplot.stats
 
-``bp.look`` — The look of a published figure
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.. autosummary::
+   :toctree: generated/
 
-``bp.look.read(image)`` measures curve colours, colour bar, frame, strokes, scalp-map details and panel layout.
-``look.apply()`` draws single figures in that look; ``look.mosaic({...})`` fills the same layout with your panels.
+   raster
+   topomap
+   null
+   timecourse
+   heatmap
+   forest
+   scatter
+   sweep
+   connectivity
+   network
+   connectogram
+   raster_topomap
+   plot
 
-.. automodule:: brainplot.look
-   :members: read, load, Look, Panel
+Behaviour
+---------
 
-``bp.source`` — Source-space time-courses, cortical & neuro maps
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.. currentmodule:: brainplot.behavior
 
-.. image:: gallery/images/sphx_glr_plot_11_erp_image_source_neuro_001.png
-   :width: 183mm
-   :align: center
+.. autosummary::
+   :toctree: generated/
 
-.. autofunction:: brainplot.source.plot
+   raincloud
+   box
+   violin
+   bar
+   points
+   paired
+   interaction
+   histogram
+   ecdf
+   qq
+   quantiles
+   plot
 
-``bp.behavior`` — Behavioral, distribution & grammar-of-graphics plots
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Eye movements
+-------------
 
-.. image:: gallery/images/sphx_glr_plot_12_behavior_stats_grammar_001.png
-   :width: 183mm
-   :align: center
+ERP CORE has no eye-tracking recordings, so these pages show parameter references without example figures.
 
-.. autofunction:: brainplot.behavior.plot
+.. currentmodule:: brainplot.eye
 
-Plugin registry & PPT presentation mode
----------------------------------------
+.. autosummary::
+   :toctree: generated/
 
-``bp.plugins`` — Unified plot plugin registry & composite figures
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   scanpath
+   fixations
+   position
+   saccades
+   pupil
+   looks
+   dwell
+   regions
+   plot
 
-.. image:: gallery/images/sphx_glr_plot_16_microstate_comparison_plugins_001.png
-   :width: 183mm
-   :align: center
+Sources
+-------
 
-.. image:: gallery/images/sphx_glr_plot_16_microstate_comparison_plugins_002.png
-   :width: 183mm
-   :align: center
+.. currentmodule:: brainplot.source
 
-Built-in composite plugins registered automatically at import time:
+.. autosummary::
+   :toctree: generated/
 
-* ``microstate_approach_gfp`` (**Slide 14**): 2 × 4 multi-approach microstate
-  comparison grid with circular framed scalp topomaps, spatial correlation
-  warnings, back-fitted state-colored GFP curves, GEV annotations, and shared
-  legend.
-* ``microstate_approach_share`` (**Slide 15**): 2 × 4 multi-approach microstate
-  comparison grid with shared top legend, circular scalp topomaps,
-  multi-subject sequence ribbon matrices, and stacked state-share trajectories.
+   cortex
+   ortho
+   slice
+   glassbrain
+   envelope
+   traces
+   envelope_waveform
+   plot
 
-.. autoclass:: brainplot.plugins.PlotPlugin
-.. autoclass:: brainplot.plugins.PluginDataSpec
-.. autoclass:: brainplot.plugins.PluginQARule
-.. autofunction:: brainplot.plugins.register_plugin
-.. autofunction:: brainplot.plugins.unregister_plugin
-.. autofunction:: brainplot.plugins.get_plugin
-.. autofunction:: brainplot.plugins.list_plugins
-.. autofunction:: brainplot.plugins.match_plugins
-.. autofunction:: brainplot.plugins.render_plugin
-.. autofunction:: brainplot.plugins.run_plugin_qa_checks
-.. autofunction:: brainplot.plugins.build_demo_approach_data_from_eegbci
+ICA
+---
 
-``bp.ppt`` — Free-aspect PPT presentation mode
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.. currentmodule:: brainplot.ica
 
-.. image:: gallery/images/sphx_glr_plot_15_ppt_free_canvas_001.png
-   :width: 183mm
-   :align: center
+.. autosummary::
+   :toctree: generated/
 
-.. image:: gallery/images/sphx_glr_plot_15_ppt_free_canvas_002.png
-   :width: 183mm
-   :align: center
+   topomap
+   topomap_erpimage_psd_variance
+   plot
 
-.. autoclass:: brainplot.ppt.PPTLayout
-.. autofunction:: brainplot.ppt.resolve_ppt_size
-.. autofunction:: brainplot.ppt.compute_ppt_layout
-.. autofunction:: brainplot.ppt.resolve_ppt_ink
-.. autofunction:: brainplot.ppt.ppt_context
-.. autofunction:: brainplot.ppt.apply_ppt_figure
-.. autofunction:: brainplot.ppt.declutter_axes
-.. autofunction:: brainplot.ppt.lock_topomap_aspect
-.. autofunction:: brainplot.ppt.save_ppt_figure
+Several figures in one
+----------------------
 
-Universal ingestion
--------------------
+.. currentmodule:: brainplot
 
-``bp.ingest`` / ``bp.load`` — Universal multi-software analysis output reader
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.. autosummary::
+   :toctree: generated/
 
-.. image:: gallery/images/sphx_glr_plot_14_universal_ingestion_pipeline_001.png
-   :width: 183mm
-   :align: center
+   compose
+   mosaic.mosaic
+   mosaic.Mosaic
 
-Single ingestion entry point supporting Cartool, FieldTrip, EEGLAB, BESA, MNE,
-and standard tabular exports with lossless pass-through (``recomputed=False``)
-and strict zero-guess validation (:class:`brainplot.ingest.IngestionValidationError`).
+Style and export
+----------------
 
-.. autofunction:: brainplot.load
-.. autofunction:: brainplot.ingest.inspect_path
-.. autofunction:: brainplot.ingest.load_analysis
-.. autofunction:: brainplot.ingest.plot_loaded
-.. autoclass:: brainplot.AnalysisBundle
+.. currentmodule:: brainplot
 
-Last-mile derived compute
--------------------------
+.. autosummary::
+   :toctree: generated/
 
-``bp.compute`` — Pure last-mile derived compute layer
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+   Display
+   Style
+   BrainPlotError
+   theme
+   set_style
+   house_context
+   ppt_context
+   active_style_context
+   panel_label
+   export_figure
 
-``brainplot`` assumes preprocessed, analysis-ready outputs from upstream software
-(MNE, Cartool, FieldTrip, EEGLAB, BESA). ``bp.compute`` intentionally excludes
-raw EEG preprocessing and from-scratch recomputation, retaining only deterministic,
-idempotent (``force=False``) last-mile derived steps with provenance tracking:
+The names to choose from: ``brainplot.COLOR_THEMES`` holds the colour themes of :func:`theme`,
+``brainplot.SELECTABLE_STYLE_PRESETS`` the presets of :func:`set_style`, and ``brainplot.VISUAL_TONES`` the
+background and ink of each tone.
 
-.. autofunction:: brainplot.compute.ensure_average_ref
-.. autofunction:: brainplot.compute.compute_gfp
-.. autofunction:: brainplot.compute.extract_gfp_peaks
-.. autofunction:: brainplot.compute.align_templates
-.. autofunction:: brainplot.compute.backfit_microstates
-.. autofunction:: brainplot.compute.order_subject_sequences
-.. autofunction:: brainplot.compute.compare_microstate_approaches
-.. autofunction:: brainplot.compute.compute_paired_or_onesample_stats
-.. autofunction:: brainplot.compute.apply_tfr_baseline
-.. autofunction:: brainplot.compute.compute_summary_stats
+Any figure from any data
+------------------------
 
+.. currentmodule:: brainplot
+
+.. autosummary::
+   :toctree: generated/
+
+   plot
+   check_env
+   BrainPlotError
+
+Look of a published figure
+--------------------------
+
+.. currentmodule:: brainplot.look
+
+.. autosummary::
+   :toctree: generated/
+
+   read
+   load
+   Look
+   Panel
+
+Slides
+------
+
+.. currentmodule:: brainplot.ppt
+
+.. autosummary::
+   :toctree: generated/
+
+   PPTLayout
+   resolve_ppt_size
+   compute_ppt_layout
+   resolve_ppt_ink
+   apply_ppt_figure
+   declutter_axes
+   lock_topomap_aspect
+   save_ppt_figure
+
+Computing
+---------
+
+.. currentmodule:: brainplot.compute
+
+.. autosummary::
+   :toctree: generated/
+
+   ensure_average_ref
+   compute_gfp
+   extract_gfp_peaks
+   align_templates
+   backfit_microstates
+   order_subject_sequences
+   compare_microstate_approaches
+   compute_paired_or_onesample_stats
+   apply_tfr_baseline
+   compute_summary_stats
+
+Plugins
+-------
+
+.. currentmodule:: brainplot.plugins
+
+.. autosummary::
+   :toctree: generated/
+
+   PlotPlugin
+   PluginDataSpec
+   PluginQARule
+   register_plugin
+   unregister_plugin
+   get_plugin
+   list_plugins
+   match_plugins
+   render_plugin
+   run_plugin_qa_checks

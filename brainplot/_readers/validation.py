@@ -164,21 +164,6 @@ def validate_time_axis(
     return t
 
 
-def validate_matrix_shape(
-    arr: np.ndarray,
-    expected_shape: tuple[int, ...],
-    context: str,
-    path: str | Path = "",
-) -> np.ndarray:
-    """Validate that an array matches an exact expected shape."""
-    data = np.asarray(arr)
-    if tuple(data.shape) != tuple(expected_shape):
-        raise IngestionValidationError(
-            f"{path}: {context} shape mismatch: got {tuple(data.shape)}, expected {tuple(expected_shape)}."
-        )
-    return data
-
-
 def validate_dimord(arr: np.ndarray, dimord: str, path: str | Path = "") -> list[str]:
     """Validate that a FieldTrip dimord string matches the array's dimensionality."""
     if not isinstance(dimord, str) or not dimord.strip():

@@ -19,7 +19,6 @@ To run targeted suites:
 
 ```sh
 MPLBACKEND=Agg python -m pytest -q tests/test_lazy_imports_and_cli.py
-MPLBACKEND=Agg python -m pytest -q tests/test_legacy_pixel_parity.py
 MPLBACKEND=Agg python -m pytest -q tests/test_skill_contract_and_plugins.py
 MPLBACKEND=Agg python -m pytest -q tests/test_hard_gate_qa.py
 ```

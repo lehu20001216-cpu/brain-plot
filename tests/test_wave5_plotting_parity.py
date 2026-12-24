@@ -100,7 +100,7 @@ def test_tfr_joint_average_tfr_and_windows() -> None:
     tfr = _make_average_tfr()
     disp = bp.tfr.plot(
         tfr,
-        kind="joint",
+        kind="tfr_topomap",
         timefreqs=[(0.15, 6.0), (0.25, 0.45, 8.0, 13.0)],
         unit="dB",
         title="TFR Joint",
@@ -124,7 +124,7 @@ def test_tfr_joint_average_tfr_and_windows() -> None:
 
 def test_tfr_joint_alias_epochs_tfr_and_array() -> None:
     etfr = _make_epochs_tfr()
-    disp1 = bp.tfr.joint(etfr, timefreqs=[(0.2, 10.0), (0.4, 16.0)])
+    disp1 = bp.tfr.tfr_topomap(etfr, timefreqs=[(0.2, 10.0), (0.4, 16.0)])
     try:
         assert disp1.kind == "tfr_joint"
         assert len(disp1.fig.axes) == 4
@@ -135,7 +135,7 @@ def test_tfr_joint_alias_epochs_tfr_and_array() -> None:
     times = np.linspace(-0.2, 0.6, 33)
     freqs = np.geomspace(4.0, 32.0, 8)
     arr = np.random.default_rng(1).normal(0.0, 1.0, size=(6, 8, 33))
-    disp2 = bp.tfr.joint(arr, times=times, freqs=freqs, info=info, baseline=(-0.2, 0.0), baseline_mode="mean")
+    disp2 = bp.tfr.tfr_topomap(arr, times=times, freqs=freqs, info=info, baseline=(-0.2, 0.0), mode="mean")
     try:
         assert disp2.kind == "tfr_joint"
         assert hasattr(disp2.fig, "_brainplot_provenance")
@@ -146,7 +146,7 @@ def test_tfr_joint_alias_epochs_tfr_and_array() -> None:
 
 def test_tfr_topo_grid_and_non_overlapping_insets() -> None:
     tfr = _make_average_tfr()
-    disp = bp.tfr.topo_grid(tfr, unit="dB", title="TFR Topo Grid")
+    disp = bp.tfr.tfr(tfr, unit="dB", title="TFR Topo Grid", by="electrode")
     try:
         assert isinstance(disp, bp.Display)
         assert disp.kind == "tfr_topo_grid"
@@ -176,38 +176,38 @@ def test_tfr_joint_and_topo_grid_validation_and_subfig() -> None:
 
     # Missing montage coordinates
     with pytest.raises(ValueError, match="montage"):
-        bp.tfr.joint(arr, times=times, freqs=freqs, info=info_no_loc)
+        bp.tfr.tfr_topomap(arr, times=times, freqs=freqs, info=info_no_loc)
     with pytest.raises(ValueError, match="montage"):
-        bp.tfr.topo_grid(arr, times=times, freqs=freqs, info=info_no_loc)
+        bp.tfr.tfr(arr, times=times, freqs=freqs, info=info_no_loc, by="electrode")
 
     # Complex array rejected
     info = _make_info(n_ch=4)
     with pytest.raises(ValueError, match="complex"):
-        bp.tfr.joint(arr.astype(complex), times=times, freqs=freqs, info=info)
+        bp.tfr.tfr_topomap(arr.astype(complex), times=times, freqs=freqs, info=info)
 
     # ITC bounds validated
     with pytest.raises(ValueError, match="between 0 and 1"):
-        bp.tfr.joint(arr * 2.5, times=times, freqs=freqs, info=info, measure="itc")
+        bp.tfr.tfr_topomap(arr * 2.5, times=times, freqs=freqs, info=info, measure="itc")
     with pytest.raises(ValueError, match="fraction"):
-        bp.tfr.topo_grid(arr * 0.5, times=times, freqs=freqs, info=info, measure="itc", unit="dB")
+        bp.tfr.tfr(arr * 0.5, times=times, freqs=freqs, info=info, measure="itc", unit="dB", by="electrode")
 
     # Mixed channel types rejected
     tfr_mixed = _make_average_tfr(add_eog=True)
     with pytest.raises(ValueError, match="one physical type"):
-        bp.tfr.joint(tfr_mixed)
+        bp.tfr.tfr_topomap(tfr_mixed)
 
     # < 2 channels rejected for joint topomaps
     tfr_1ch = _make_average_tfr().pick(["Cz"])
     with pytest.raises(ValueError, match="at least 2 channels"):
-        bp.tfr.joint(tfr_1ch)
+        bp.tfr.tfr_topomap(tfr_1ch)
 
     # SubFigure embedding works cleanly for both modes
     fig = Figure(figsize=(10.0, 4.5), dpi=100)
     FigureCanvasAgg(fig)
     sf1, sf2 = fig.subfigures(1, 2)
     tfr = _make_average_tfr()
-    d_j = bp.tfr.joint(tfr, timefreqs=[(0.3, 10.0)], subfig=sf1)
-    d_g = bp.tfr.topo_grid(tfr, subfig=sf2)
+    d_j = bp.tfr.tfr_topomap(tfr, timefreqs=[(0.3, 10.0)], subfig=sf1)
+    d_g = bp.tfr.tfr(tfr, subfig=sf2, by="electrode")
     assert d_j.fig is fig and d_g.fig is fig
 
 
@@ -218,7 +218,7 @@ def test_tfr_joint_and_topo_grid_validation_and_subfig() -> None:
 
 def test_multiband_psd_topomap_from_spectrum_and_epochs_spectrum() -> None:
     spec = _make_spectrum(epochs=False)
-    disp1 = bp.tfr.plot(spec, kind="psd_topomap", bands=True)
+    disp1 = bp.topo.topomap(spec, bands=True)
     try:
         assert disp1.kind == "psd_topomap"
         assert isinstance(disp1.axes, list) and len(disp1.axes) == 5
@@ -230,7 +230,7 @@ def test_multiband_psd_topomap_from_spectrum_and_epochs_spectrum() -> None:
 
     espec = _make_spectrum(epochs=True)
     custom_bands = {"Theta": (4.0, 8.0), "Alpha": (8.0, 13.0), "Beta": (13.0, 30.0)}
-    disp2 = bp.topo.plot(espec, kind="psd", bands=custom_bands, normalize=True, db=True)
+    disp2 = bp.topo.plot(espec, bands=custom_bands, normalize=True, db=True)
     try:
         assert disp2.kind == "psd_topomap"
         assert isinstance(disp2.axes, list) and len(disp2.axes) == 3
@@ -240,7 +240,7 @@ def test_multiband_psd_topomap_from_spectrum_and_epochs_spectrum() -> None:
 
     # Empty band raises ValueError
     with pytest.raises(ValueError, match="contains no bins"):
-        bp.tfr.plot(spec, kind="psd_topomap", bands={"Ultra": (120.0, 150.0)})
+        bp.topo.topomap(spec, bands={"Ultra": (120.0, 150.0)})
 
 
 def test_psd_log_xscale_and_spatial_colors() -> None:
@@ -305,7 +305,7 @@ def test_single_band_psd_topomap_single_colorbar_no_uv() -> None:
     spec = _make_spectrum(epochs=False)
 
     # 1. Standalone Spectrum single-band PSD topomap
-    disp_spec = bp.topo.plot(spec, kind="psd", fmin=8, fmax=13)
+    disp_spec = bp.topo.plot(spec, by="band", fmin=8, fmax=13)
     try:
         assert len(disp_spec.fig.axes) == 2
         cbar_axes = [a for a in disp_spec.fig.axes if a is not disp_spec.ax]
@@ -320,7 +320,7 @@ def test_single_band_psd_topomap_single_colorbar_no_uv() -> None:
     # 2. Standalone 1-D PSD array topomap
     info = _make_info(n_ch=6)
     psd_1d = np.linspace(0.5, 2.0, 6)
-    disp_arr = bp.topo.plot(psd_1d, info=info, kind="psd")
+    disp_arr = bp.topo.plot(psd_1d, info=info, by="band")
     try:
         assert len(disp_arr.fig.axes) == 2
         cbar_axes = [a for a in disp_arr.fig.axes if a is not disp_arr.ax]
@@ -333,7 +333,7 @@ def test_single_band_psd_topomap_single_colorbar_no_uv() -> None:
         disp_arr.close()
 
     # 3. dB and normalized single-band PSD topomaps use Power (dB) / Rel. Power
-    disp_db = bp.topo.plot(spec, kind="psd", fmin=8, fmax=13, db=True)
+    disp_db = bp.topo.plot(spec, by="band", fmin=8, fmax=13, db=True)
     try:
         assert len(disp_db.fig.axes) == 2
         cbar_ax = [a for a in disp_db.fig.axes if a is not disp_db.ax][0]
@@ -343,7 +343,7 @@ def test_single_band_psd_topomap_single_colorbar_no_uv() -> None:
     finally:
         disp_db.close()
 
-    disp_rel = bp.topo.plot(spec, kind="psd", fmin=8, fmax=13, normalize=True)
+    disp_rel = bp.topo.plot(spec, by="band", fmin=8, fmax=13, normalize=True)
     try:
         assert len(disp_rel.fig.axes) == 2
         cbar_ax = [a for a in disp_rel.fig.axes if a is not disp_rel.ax][0]
@@ -357,7 +357,7 @@ def test_single_band_psd_topomap_single_colorbar_no_uv() -> None:
     fig_emb = Figure(figsize=(3.5, 3.0), dpi=100)
     FigureCanvasAgg(fig_emb)
     ax_emb = fig_emb.add_subplot(111)
-    disp_emb = bp.topo.plot(psd_1d, info=info, kind="psd", ax=ax_emb)
+    disp_emb = bp.topo.plot(psd_1d, info=info, by="band", ax=ax_emb)
     assert len(fig_emb.axes) == 1
     assert disp_emb.ax is ax_emb
 
@@ -365,7 +365,7 @@ def test_single_band_psd_topomap_single_colorbar_no_uv() -> None:
     fig_sf = Figure(figsize=(5.0, 3.0), dpi=100)
     FigureCanvasAgg(fig_sf)
     sf = fig_sf.subfigures(1, 1)
-    disp_sf = bp.topo.plot(spec, kind="psd", fmin=8, fmax=13, subfig=sf)
+    disp_sf = bp.topo.plot(spec, by="band", fmin=8, fmax=13, subfig=sf)
     assert len(fig_sf.axes) == 2
     cbar_sf = [a for a in fig_sf.axes if a is not disp_sf.ax][0]
     lbl_sf = cbar_sf.get_ylabel() or cbar_sf.get_xlabel()
@@ -380,7 +380,7 @@ def test_single_band_psd_topomap_single_colorbar_no_uv() -> None:
 
 def test_erp_image_paired_bottom_erp_rt_curve_and_colorbar() -> None:
     epochs, rts = _make_epochs()
-    disp = bp.erp.plot(epochs, kind="image", sort_by=rts)
+    disp = bp.erp.plot(epochs, kind="erpimage_waveform", combine="mean", sort_by=rts)
     try:
         assert isinstance(disp, bp.Display)
         assert disp.kind == "erp_image"
@@ -397,8 +397,9 @@ def test_erp_image_paired_bottom_erp_rt_curve_and_colorbar() -> None:
         disp.close()
 
     # show_sort_curve=False hides the RT curve; erp_split="extremes" + negative_up works
-    disp2 = bp.erp.image(
+    disp2 = bp.erp.erpimage_waveform(
         epochs,
+        combine="mean",
         sort_by=rts,
         show_sort_curve=False,
         erp_split="extremes",
@@ -417,10 +418,9 @@ def test_erp_image_paired_bottom_erp_rt_curve_and_colorbar() -> None:
     # Legacy bare heatmap when bottom_erp=False, colorbar=False
     t = np.linspace(-0.2, 0.6, 41)
     trials = np.sin(2.0 * np.pi * 2.0 * t)[None, :] + np.zeros((10, 1))
-    disp3 = bp.erp.plot(trials, kind="image", times=t, unit="uV", bottom_erp=False, colorbar=False)
+    disp3 = bp.erp.plot(trials, kind="erpimage", times=t, unit="uV", colorbar=False)
     try:
-        assert "erp" not in disp3.axes
-        assert "cbar" not in disp3.axes
+        assert disp3.fig.axes == [disp3.ax]
     finally:
         disp3.close()
 
@@ -440,7 +440,7 @@ def test_erp_image_single_axes_contract_and_overlay_times() -> None:
 
     # Top-level bp.plot forwards overlay_times to kind="image"
     epochs, rts = _make_epochs()
-    disp = bp.plot(epochs, overlay_times=rts)
+    disp = bp.plot(epochs, combine="mean", overlay_times=rts)
     try:
         assert disp.kind == "erp_image"
         assert any(ln.get_label() == "_sort_curve" for ln in disp.ax.lines)
@@ -473,7 +473,7 @@ def test_circular_connectome_bezier_groups_radial_labels_and_colorbar() -> None:
 
     disp = bp.stats.plot(
         sym,
-        kind="circle",
+        kind="connectogram",
         labels=labels,
         node_groups=groups,
         top_k=10,
@@ -502,7 +502,7 @@ def test_circular_connectome_bezier_groups_radial_labels_and_colorbar() -> None:
         disp.close()
 
     # Standalone circle gets automatic colorbar
-    disp_sa = bp.stats.plot(sym, kind="circle", labels=labels, n_lines=8)
+    disp_sa = bp.stats.plot(sym, kind="connectogram", labels=labels, n_lines=8)
     try:
         assert len(disp_sa.fig.axes) == 2
         assert disp_sa._repr_png_()[:8] == b"\x89PNG\r\n\x1a\n"
@@ -527,8 +527,7 @@ def test_circular_connectome_validation_and_decoding_forwarding() -> None:
     with pytest.raises(ValueError, match="Conflicting"):
         plot_conn(sym, kind="circle", top_k=2, n_lines=3)
 
-    # Forwarding through bp.decoding.plot
-    disp = bp.decoding.plot(sym, kind="circle", labels=["A", "B", "C"], n_lines=2)
+    disp = bp.stats.plot(sym, kind="connectogram", labels=["A", "B", "C"], n_lines=2)
     try:
         assert disp.kind == "conn"
         assert len(disp.ax.patches) == 0
@@ -544,13 +543,13 @@ def test_circular_connectome_validation_and_decoding_forwarding() -> None:
 def test_wave5_modes_pass_strict_qa(tmp_path) -> None:
     """All 6 Wave 5 plotting modes pass strict hard-gate QA (validate_qa=True)."""
     tfr = _make_average_tfr()
-    d_joint = bp.tfr.joint(tfr, timefreqs=[(0.15, 6.0), (0.35, 10.5)], unit="dB", title="TFR Joint")
+    d_joint = bp.tfr.tfr_topomap(tfr, timefreqs=[(0.15, 6.0), (0.35, 10.5)], unit="dB", title="TFR Joint")
     try:
         d_joint.save(tmp_path / "tfr_joint.png", validate_qa=True)
     finally:
         d_joint.close()
 
-    d_grid = bp.tfr.topo_grid(tfr, unit="dB", title="TFR Topo Grid")
+    d_grid = bp.tfr.tfr(tfr, unit="dB", title="TFR Topo Grid", by="electrode")
     try:
         d_grid.save(tmp_path / "tfr_topo_grid.png", validate_qa=True)
     finally:
@@ -559,7 +558,6 @@ def test_wave5_modes_pass_strict_qa(tmp_path) -> None:
     spec = _make_spectrum()
     d_bands = bp.topo.plot(
         spec,
-        kind="psd",
         bands={"Delta": (1, 4), "Theta": (4, 8), "Alpha": (8, 13), "Beta": (13, 30)},
         normalize=True,
         title="Band Power",
@@ -578,7 +576,7 @@ def test_wave5_modes_pass_strict_qa(tmp_path) -> None:
     epochs, rts = _make_epochs()
     d_img = bp.erp.plot(
         epochs,
-        kind="image",
+        kind="erpimage_waveform",
         picks="C3",
         sort_by=rts,
         overlay_times=rts,
@@ -597,7 +595,7 @@ def test_wave5_modes_pass_strict_qa(tmp_path) -> None:
     np.fill_diagonal(sym, 0.0)
     d_conn = bp.stats.plot(
         sym,
-        kind="circle",
+        kind="connectogram",
         labels=[f"N{i}" for i in range(n)],
         node_groups=["G1"] * 4 + ["G2"] * 4,
         top_k=10,
@@ -620,7 +618,7 @@ def test_qa_detects_overlapping_topo_insets_and_empty_spatial_inset() -> None:
 
     # (a) Moving two topo_grid channel insets to overlap must fail axes_overlap
     tfr = _make_average_tfr()
-    disp = bp.tfr.topo_grid(tfr, unit="dB", title="Overlap Test")
+    disp = bp.tfr.tfr(tfr, unit="dB", title="Overlap Test", by="electrode")
     try:
         insets = [a for a in disp.fig.axes if getattr(a, "_brainplot_topo_inset", False)]
         assert len(insets) >= 2
@@ -653,7 +651,7 @@ def test_psd_topomap_realistic_1e11_spectrum_colorbar_ticks_and_qa(tmp_path) -> 
     raw_vals = spec.get_data()
     assert 0.0 < float(np.max(raw_vals)) < 1e-8
 
-    d1 = bp.tfr.plot(spec, kind="psd_topomap", bands=True)
+    d1 = bp.topo.topomap(spec, bands=True)
     try:
         cbar_ax = d1.axes[-1].child_axes[0]
         tick_labels = [t.get_text() for t in cbar_ax.get_yticklabels() if t.get_text()]
@@ -662,7 +660,7 @@ def test_psd_topomap_realistic_1e11_spectrum_colorbar_ticks_and_qa(tmp_path) -> 
     finally:
         d1.close()
 
-    d2 = bp.topo.plot(spec, kind="psd", bands=True)
+    d2 = bp.topo.plot(spec, bands=True)
     try:
         d2.save(tmp_path / "psd_1e11_topo.png", validate_qa=True)
     finally:
@@ -718,7 +716,7 @@ def test_circular_connectome_32ch_grouped_passes_qa(tmp_path) -> None:
 
     d_stats = bp.stats.plot(
         mat32,
-        kind="circle",
+        kind="connectogram",
         labels=ch_32,
         node_groups=groups,
         top_k=45,
@@ -729,9 +727,9 @@ def test_circular_connectome_32ch_grouped_passes_qa(tmp_path) -> None:
     finally:
         d_stats.close()
 
-    d_dec = bp.decoding.plot(
+    d_dec = bp.stats.plot(
         mat32,
-        kind="circle",
+        kind="connectogram",
         labels=ch_32,
         node_groups=groups,
         top_k=45,
@@ -747,7 +745,7 @@ def test_erp_image_no_bottom_erp_no_colorbar_passes_qa(tmp_path) -> None:
     """Fix 4: bp.erp.plot(..., kind='image', bottom_erp=False, colorbar=False) must not clip xlabel."""
     t = np.linspace(-0.2, 0.6, 41)
     trials = np.sin(2.0 * np.pi * 2.0 * t)[None, :] + np.linspace(-2.0, 2.0, 12)[:, None]
-    disp = bp.erp.plot(trials, kind="image", times=t, unit="uV", bottom_erp=False, colorbar=False)
+    disp = bp.erp.plot(trials, kind="erpimage", times=t, unit="uV", colorbar=False)
     try:
         disp.save(tmp_path / "erp_img_bare.png", validate_qa=True)
     finally:
@@ -807,7 +805,6 @@ def test_topo_psd_array_respects_picks() -> None:
     disp = bp.topo.plot(
         psd_2d,
         info,
-        kind="psd",
         freqs=freqs,
         bands={"Alpha": (8.0, 13.0), "Beta": (13.0, 30.0)},
         picks=subset,
@@ -823,7 +820,6 @@ def test_topo_psd_array_respects_picks() -> None:
         bp.topo.plot(
             psd_2d,
             info,
-            kind="psd",
             freqs=freqs,
             bands={"Alpha": (8.0, 13.0)},
             picks=["NONEXISTENT"],

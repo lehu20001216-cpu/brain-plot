@@ -3,9 +3,9 @@
 Provides publication-ready static ICA diagnostics matching MNE-Python and EEGLAB
 workflows in the ``brainplot`` house style:
 
-- ``bp.ica.components(ica)`` — multi-component scalp topomap grid with distinct
+- ``bp.ica.topomap(ica)`` — multi-component scalp topomap grid with distinct
   styling for ``ica.exclude`` components.
-- ``bp.ica.properties(ica, inst, picks=[0])`` — four-panel diagnostic property sheet
+- ``bp.ica.topomap_erpimage_psd_variance(ica, inst, picks=[0])`` (or ``bp.ica.properties``) — four-panel diagnostic property sheet
   (scalp topomap, single-trial epoch image + average trace, PSD curve, epoch variance)
   composed via ``bp.mosaic``.
 - ``bp.ica.plot(ica, inst=None, kind="auto")`` — unified entry point.
@@ -23,7 +23,8 @@ import numpy as np
 
 from ._display import Display
 from ._house import MM
-from ._namespace import validate_kind
+from ._namespace import FIGURES, figure_getattr, validate_kind
+from ._signature import takes
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
@@ -32,9 +33,9 @@ from ._pipeline import (
     scoped_style,
 )
 
-__all__ = ["plot", "components", "properties"]
+__all__ = ["plot", "topomap"]
 
-_ICA_KINDS = ("auto", "components", "properties")
+_ICA_KINDS = ("auto", *FIGURES["ica"])
 
 
 def _validate_ica_object(ica: Any) -> None:
@@ -98,33 +99,63 @@ def plot(
     ica : mne.preprocessing.ICA
         Fitted MNE ICA instance.
     inst : mne.Epochs | mne.io.Raw | None, optional
-        Signal instance required for ``kind='properties'`` (and triggers
-        ``kind='properties'`` automatically when ``kind='auto'``).
-    kind : {'auto', 'components', 'properties'}, default 'auto'
-        ``'auto'`` chooses ``'properties'`` when *inst* is supplied, else ``'components'``.
+        Signal the four-panel sheet is computed from.
+    kind : {'auto', 'topomap', 'topomap_erpimage_psd_variance'}, default 'auto'
+        ``'auto'`` draws the four-panel sheet when *inst* is supplied, else one scalp map per component.
+        ``'properties'`` is another name for the sheet.
     picks : int | sequence of int | None, optional
         Component index or indices to plot.
     ax, subfig, cax : matplotlib Axes / SubFigure, optional
-        Optional target containers for composition inside ``bp.mosaic``.
+        Optional target containers of the scalp maps, for composition inside ``bp.mosaic``.
     style : str | Style | None, optional
         Optional style preset override.
     **kwargs
-        Forwarded to :func:`components` or :func:`properties`, plus post-plot options.
+        Forwarded to :func:`topomap` or :func:`topomap_erpimage_psd_variance`, plus post-plot options.
 
     Returns
     -------
     Display
         :class:`brainplot.Display` handle wrapping the rendered figure.
     """
-    validate_kind(kind, _ICA_KINDS, "ica")
+    kind = validate_kind(kind, _ICA_KINDS, "ica", kwargs)
     kwargs.pop("compose", None)  # accepted so every panel is called alike
-    resolved = ("properties" if inst is not None else "components") if kind == "auto" else kind
-    if resolved == "properties":
-        return properties(ica, inst=inst, picks=picks, subfig=subfig, style=style, **kwargs)
-    return components(ica, picks=picks, ax=ax, subfig=subfig, cax=cax, style=style, **kwargs)
+    if kind == "topomap_erpimage_psd_variance" or (kind == "auto" and inst is not None):
+        if not ax is subfig is cax is None:
+            raise ValueError("the four-panel sheet makes its own figure; leave out ax=, subfig= and cax=.")
+        return _draw_topomap_erpimage_psd_variance(ica, inst=inst, picks=picks, style=style, **kwargs)
+    return topomap(ica, picks=picks, ax=ax, subfig=subfig, cax=cax, style=style, **kwargs)
 
 
-def components(
+def _draw_ica_grid_on_ax(
+    host_ax: Any,
+    values: np.ndarray,
+    pick_indices: list[int],
+    draw_one: Any,
+    *,
+    ncols: int,
+    nrows: int | None,
+) -> Any:
+    """Draw a small grid of ICA component topomaps inside a caller-supplied host ``Axes``."""
+    n_sel = len(pick_indices)
+    use_ncols = max(1, min(int(ncols), n_sel))
+    use_nrows = int(nrows) if nrows is not None else int(math.ceil(n_sel / use_ncols))
+    if use_nrows * use_ncols < n_sel:
+        raise ValueError(f"Grid {use_nrows}x{use_ncols} cannot fit {n_sel} ICA components.")
+    w_slot = 0.94 / use_ncols
+    h_slot = 0.88 / use_nrows
+    grid_axes = []
+    for i in range(n_sel):
+        r, c = divmod(i, use_ncols)
+        x0 = 0.03 + c * w_slot
+        y0 = 0.06 + (use_nrows - 1 - r) * h_slot
+        sub_ax = host_ax.inset_axes([x0, y0, w_slot * 0.92, h_slot * 0.86])
+        draw_one(sub_ax, values[i], pick_indices[i])
+        grid_axes.append(sub_ax)
+    host_ax.set_axis_off()
+    return grid_axes[0]
+
+
+def topomap(
     ica: Any,
     *,
     picks: int | Sequence[int] | None = None,
@@ -150,10 +181,20 @@ def components(
     if ax is not None and subfig is not None:
         raise ValueError("Cannot specify both 'ax' and 'subfig'.")
 
+    from ._aliases import mne_hint, resolve_aliases
+
+    resolve_aliases("ica.topomap", kwargs, caller="topomap")
+    kwargs.pop("compose", None)  # accepted so bp.compose can call topomap.panel uniformly
     if style is not None:
         kwargs["style"] = style
     post_opts = collect_post_plot_options(kwargs)
     style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}))
+    if kwargs:
+        bad = next(iter(kwargs))
+        hint = mne_hint("ica.topomap", bad, kwargs[bad], ())
+        if hint:
+            raise TypeError(f"topomap(){hint}")
+        raise TypeError(f"topomap() got an unexpected keyword argument {bad!r}")
 
     pick_indices = _resolve_ica_picks(ica, picks, default_first=False)
     excluded = _excluded_set(ica)
@@ -188,12 +229,11 @@ def components(
                 default_sensors=active.topomap_sensors,
             )
         )
-        is_legacy = active.name == "legacy"
 
         def _draw_one(target_ax: Any, vals: np.ndarray, comp_idx: int):
             spec = apply_style(target_ax, style, mode="topomap")
             is_excl = comp_idx in excluded
-            im, _ = draw_topomap(vals, picked, axes=target_ax, ch_type=ch_type, legacy=is_legacy, **house)
+            im, _ = draw_topomap(vals, picked, axes=target_ax, ch_type=ch_type, **house)
             lbl = f"ICA{comp_idx:03d}"
             if is_excl:
                 im.set_alpha(0.45)
@@ -206,7 +246,7 @@ def components(
                 target_ax.set_title(
                     lbl,
                     color="#777777",
-                    fontproperties=house_font(6.8, legacy=is_legacy),
+                    fontproperties=house_font(6.8),
                     fontstyle="italic",
                     pad=2,
                 )
@@ -214,24 +254,22 @@ def components(
                 target_ax.set_title(
                     lbl,
                     color=spec.ink,
-                    fontproperties=house_font(7.0, legacy=is_legacy),
+                    fontproperties=house_font(7.0),
                     pad=2,
                 )
             return im
 
         n_sel = len(pick_indices)
         if ax is not None:
-            if n_sel != 1:
-                raise ValueError(
-                    f"Passing ax= to bp.ica.components() requires exactly 1 component pick; got {n_sel}. "
-                    "Use subfig= for multi-component grids."
-                )
-            im = _draw_one(ax, values[0], pick_indices[0])
             fig = root_figure(ax)
-            if cax is not None:
-                cb = fig.colorbar(im, cax=cax)
-                style_colorbar(cb, vlim=house["vlim"], label="a.u.")
-            primary_ax = ax
+            if n_sel == 1:
+                im = _draw_one(ax, values[0], pick_indices[0])
+                if cax is not None:
+                    cb = fig.colorbar(im, cax=cax)
+                    style_colorbar(cb, vlim=house["vlim"], label="a.u.")
+                primary_ax = ax
+            else:
+                primary_ax = _draw_ica_grid_on_ax(ax, values, pick_indices, _draw_one, ncols=ncols, nrows=nrows)
         else:
             use_ncols = max(1, min(int(ncols), n_sel))
             use_nrows = int(nrows) if nrows is not None else int(math.ceil(n_sel / use_ncols))
@@ -297,15 +335,26 @@ def components(
                 }
             ]
         }
-        disp = Display(fig, primary_ax, kind="ica_components")
+        guides = None
+        if ax is not None and getattr(primary_ax, "images", None):
+            from ._guides import ColorGuide
+
+            im_g = primary_ax.images[0]
+            guides = [ColorGuide(cmap=im_g.get_cmap(), norm=im_g.norm, unit="a.u.", quantity="a.u.")]
+        disp = Display(fig, primary_ax, kind="ica_components", guides=guides)
         if "title" in post_opts and n_sel > 1:
             fig.suptitle(
                 str(post_opts.pop("title")),
                 color=active.ink,
-                fontproperties=house_font(8.5, legacy=is_legacy),
+                fontproperties=house_font(8.5),
                 fontweight="bold",
             )
         return apply_post_plot_options(disp, post_opts, active=active)
+
+
+from ._panels import panel_maker as _panel_maker
+
+topomap.panel = _panel_maker("ica.topomap", topomap)
 
 
 def _extract_component_epochs(ica: Any, inst: Any, comp_idx: int) -> tuple[np.ndarray, np.ndarray, float]:
@@ -327,7 +376,7 @@ def _extract_component_epochs(ica: Any, inst: Any, comp_idx: int) -> tuple[np.nd
     raise ValueError(f"Unsupported ICA source data shape {src_data.shape} from inst={type(inst).__name__!r}.")
 
 
-def properties(
+def _draw_topomap_erpimage_psd_variance(
     ica: Any,
     inst: Any = None,
     *,
@@ -336,15 +385,14 @@ def properties(
     psd_fmax: float | None = None,
     cmap: Any = None,
     sensors: Any = None,
-    subfig: Any = None,
     style: Any = None,
     **kwargs: Any,
 ) -> Display:
-    """Render a four-panel ICA component diagnostic property sheet using ``bp.mosaic``.
+    """Render a four-panel ICA component diagnostic property sheet.
 
     Panels:
     1. Top-left: component scalp topography (``bp.topo.plot``)
-    2. Top-right: single-trial epoch image with bottom average trace (``bp.erp.image``)
+    2. Top-right: single-trial epoch image (``bp.erp.erpimage``)
     3. Bottom-left: component power spectral density (``bp.tfr.psd``)
     4. Bottom-right: per-epoch component variance
 
@@ -371,7 +419,8 @@ def properties(
     if style is not None:
         kwargs["style"] = style
     post_opts = collect_post_plot_options(kwargs)
-    style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}))
+    figure = "topomap_erpimage_psd_variance"
+    style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}), figure=figure, takes=takes(figure))
 
     pick_indices = _resolve_ica_picks(ica, picks, default_first=True)
     comp_idx = pick_indices[0]
@@ -388,6 +437,11 @@ def properties(
 
     from scipy.signal import welch
 
+    from . import erp, tfr, topo
+    from ._assemble import compose
+    from ._panels import panel_maker
+    from ._render._axes import apply_style, house_font, set_tick_fonts
+
     nperseg = min(comp_epochs.shape[1], max(16, int(round(sfreq))))
     freqs, psd_ep = welch(comp_epochs, fs=sfreq, nperseg=nperseg, axis=-1)
     psd_mean = np.mean(psd_ep, axis=0)
@@ -399,111 +453,39 @@ def properties(
     psd_db = 10.0 * np.log10(np.maximum(psd_mean, 1e-20))
     epoch_var = np.var(comp_epochs, axis=1)
 
+    def draw_variance(ax: Any, **_: Any) -> None:
+        apply_style(ax, None, mode="erp")
+        col, at = active.colors[0], np.arange(1, epoch_var.size + 1)
+        ax.scatter(at, epoch_var, s=12, color=col, alpha=0.8, linewidths=0, zorder=3)
+        ax.plot(at, epoch_var, color=col, lw=0.75, alpha=0.45, zorder=2)
+        ax.set_xlabel("Epoch", fontproperties=house_font())
+        ax.set_ylabel("Variance (a.u.)", fontproperties=house_font())
+        set_tick_fonts(ax)
+
+    maps = {k: v for k, v in (("cmap", cmap), ("sensors", sensors)) if v is not None}
+    name = f"ICA{comp_idx:03d}" + (" (excluded)" if is_excl else "")
     with scoped_style(style_ov) as active:
-        from . import erp, mosaic, tfr, topo
-        from ._render._axes import apply_style, house_font, set_tick_fonts
-
-        is_legacy = active.name == "legacy"
-
-        if subfig is not None:
-            from matplotlib.figure import SubFigure
-
-            if not isinstance(subfig, SubFigure):
-                raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
-            gs = subfig.add_gridspec(2, 2, wspace=0.34, hspace=0.38)
-            topo_sub = subfig.add_subfigure(gs[0, 0])
-            img_sub = subfig.add_subfigure(gs[0, 1])
-            psd_ax = subfig.add_subplot(gs[1, 0])
-            var_ax = subfig.add_subplot(gs[1, 1])
-            fig = root_figure(subfig)
-        else:
-            m = mosaic.mosaic(
-                [["topo", "image"], ["psd", "variance"]],
-                subfigure_keys=["topo", "image"],
-                figsize=(140.0 * MM, 104.0 * MM),
-                wspace=0.32,
-                hspace=0.34,
-                style=style,
-            )
-            topo_sub = m["topo"]
-            img_sub = m["image"]
-            psd_ax = m.ax("psd")
-            var_ax = m.ax("variance")
-            fig = m.fig
-
-        # Panel 1: Scalp topomap
-        topo_disp = topo.plot(
-            comp_map,
-            info=info,
-            unit="a.u.",
-            kind="single",
-            subfig=topo_sub,
-            cmap=cmap,
-            sensors=sensors,
+        disp = compose(
+            [
+                topo.topomap.panel(comp_map, info=info, unit="a.u.", title=name, **maps),
+                erp.erpimage.panel(
+                    comp_epochs, times=times_s, unit="a.u.", vlim=(-img_lim, img_lim), title="Epoch activity"
+                ),
+            ],
+            [
+                tfr.psd.panel(freqs, psd_db, ylabel="Power (dB)", title="Spectrum"),
+                panel_maker("ica.variance", draw_variance)(title="Epoch variance"),
+            ],
         )
-        comp_title = f"ICA{comp_idx:03d}" + (" (excluded)" if is_excl else "")
-        topo_disp.ax.set_title(
-            comp_title,
-            color="#777777" if is_excl else active.ink,
-            fontproperties=house_font(active.title_size, legacy=is_legacy),
-            fontstyle="italic" if is_excl else "normal",
-            pad=3,
-        )
-
-        # Panel 2: Single-trial ERP image
-        img_disp = erp.image(
-            comp_epochs,
-            times=times_s,
-            unit="a.u.",
-            subfig=img_sub,
-            bottom_erp=False,
-            colorbar=True,
-            vlim=(-img_lim, img_lim),
-            show_ci=False,
-        )
-        img_disp.ax.set_title(
-            "Epoch activity", fontproperties=house_font(active.title_size, legacy=is_legacy), color=active.ink, pad=2
-        )
-
-        # Panel 3: Power spectral density
-        tfr.psd(freqs, psd_db, ax=psd_ax, ylabel="Power (dB)")
-        psd_ax.set_title(
-            "Spectrum", fontproperties=house_font(active.title_size, legacy=is_legacy), color=active.ink, pad=3
-        )
-
-        # Panel 4: Epoch variance
-        apply_style(var_ax, style, mode="erp")
-        ep_idx = np.arange(1, epoch_var.size + 1)
-        col = active.colors[0]
-        var_ax.scatter(ep_idx, epoch_var, s=12, color=col, alpha=0.8, linewidths=0, zorder=3)
-        var_ax.plot(ep_idx, epoch_var, color=col, lw=0.75, alpha=0.45, zorder=2)
-        var_ax.set_xlabel("Epoch", fontproperties=house_font(legacy=is_legacy))
-        var_ax.set_ylabel("Variance (a.u.)", fontproperties=house_font(legacy=is_legacy))
-        var_ax.set_title(
-            "Epoch variance", fontproperties=house_font(active.title_size, legacy=is_legacy), color=active.ink, pad=3
-        )
-        set_tick_fonts(var_ax, legacy=is_legacy)
-
-        fig._brainplot_provenance = {
-            "steps": [
-                {
-                    "step": "ica_properties",
-                    "status": "applied",
-                    "params": {
-                        "pick": comp_idx,
-                        "excluded": is_excl,
-                        "n_epochs": int(comp_epochs.shape[0]),
-                    },
-                }
-            ]
-        }
-
-        if "title" in post_opts:
-            fig.suptitle(
-                str(post_opts.pop("title")),
-                color=active.ink,
-                fontproperties=house_font(8.5, legacy=is_legacy),
-                fontweight="bold",
-            )
-        disp = Display(fig, topo_disp.ax, kind="ica_properties")
+        params = {"pick": comp_idx, "excluded": is_excl, "n_epochs": int(comp_epochs.shape[0])}
+        disp.fig._brainplot_provenance = {"steps": [{"step": "ica_properties", "status": "applied", "params": params}]}
+        disp = Display(disp.fig, disp.ax, kind="ica_properties")
         return apply_post_plot_options(disp, post_opts, active=active)
+
+
+def properties(ica: Any, inst: Any = None, **kwargs: Any) -> Display:
+    """The name MNE users look for: :func:`topomap_erpimage_psd_variance`."""
+    return _draw_topomap_erpimage_psd_variance(ica, inst, **kwargs)
+
+
+__getattr__ = figure_getattr(__name__)

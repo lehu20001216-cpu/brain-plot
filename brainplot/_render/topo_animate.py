@@ -20,7 +20,7 @@ def animate(
     path: Any,
     *,
     picks: Any = None,
-    band: Any = None,
+    ci: Any = None,
     windows: Any = None,
     times: Any = None,
     average: float | None = None,
@@ -34,11 +34,11 @@ def animate(
     """Write a GIF with one frame per time point.
 
     One Evoked runs above its butterfly plot; ``{name: Evoked}`` gives one map per name above their GFP curves.
-    With ``picks`` the lower panel is the ERP averaged over those electrodes, which the maps mark with dots; ``band``
+    With ``picks`` the lower panel is the ERP averaged over those electrodes, which the maps mark with dots; ``ci``
     and ``windows`` go to :func:`brainplot.erp.plot`.
     Colours keep one meaning in every frame.
     """
-    from .._compose import shared_topo_scale
+    from .._guides import shared_topo_scale
     from .._style import resolve_style, theme
     from .._tokens import LAYOUT_TOKENS
     from .microstate import plot_butterfly
@@ -49,7 +49,7 @@ def animate(
     evs = {"": data} if single else dict(data)
     if not evs:
         raise ValueError("data holds no Evoked.")
-    evs = {k: e.copy().pick("eeg") for k, e in evs.items()}
+    evs = {k: e.copy().pick("eeg", exclude="bads") for k, e in evs.items()}
     first = next(iter(evs.values()))
     if any(e.ch_names != first.ch_names or not np.array_equal(e.times, first.times) for e in evs.values()):
         raise ValueError("Every Evoked needs the same EEG channels and the same times.")
@@ -64,8 +64,8 @@ def animate(
     if len(colors) != len(evs):
         raise ValueError("colors needs one entry per Evoked.")
 
-    if picks is None and (band is not None or windows is not None):
-        raise ValueError("band and windows describe an ERP; name its electrodes with picks.")
+    if picks is None and (ci is not None or windows is not None):
+        raise ValueError("ci and windows describe an ERP; name its electrodes with picks.")
     picks = [picks] if isinstance(picks, str) else picks
     dots = None if picks is None else np.isin(first.ch_names, list(picks))
     if dots is not None and dots.sum() != len(set(picks)):
@@ -74,7 +74,7 @@ def animate(
     ylim = None
     if dots is not None:
         y = np.array([e.data[dots].mean(0) for e in evs.values()])
-        half = 0 if band is None else np.asarray(band, dtype=float)
+        half = 0 if ci is None else np.asarray(ci, dtype=float)
         y = np.stack([y - half, y + half])
         lo, hi = min(0.0, float(y.min()) * 1e6), max(0.0, float(y.max()) * 1e6)
         ylim = (lo - 0.06 * (hi - lo), hi + 0.06 * (hi - lo))
@@ -104,7 +104,7 @@ def animate(
                 plot_erp_waveform(
                     first if single else evs,
                     picks=list(picks),
-                    band=band,
+                    ci=ci,
                     windows=windows,
                     ylim=ylim,
                     roi_label=False,
@@ -141,7 +141,6 @@ def animate(
         bar = fig.colorbar(
             a.images[0],
             cax=at(left + body + 3, top + d / 2 - 7, 1.8, 14),
-            extend=getattr(cmap, "colorbar_extend", "neither"),
         )
         style_colorbar(bar, vlim=vlim, label="µV")
         return fig

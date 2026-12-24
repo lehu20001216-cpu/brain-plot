@@ -16,14 +16,14 @@ description: Paper-ready EEG & neuroscience figures (ERP waveforms + joint butte
 
 ## Domain Namespaces & Plugin Tier
 
-- **Core Backbone (4 primary EEG domains + mosaic/stats)**: **ERP** (`bp.erp.plot`, `bp.erp.joint`), **Topomap** (`bp.topo.plot`), **TFR/PSD** (`bp.tfr.plot`), and **Microstate** (`bp.microstate.plot`), plus `bp.stats.plot`, `bp.mosaic(...)`, `bp.load(...)`, and `bp.plot(...)`.
+- **Core Backbone (4 primary EEG domains + mosaic/stats)**: **ERP** (`bp.erp.plot`, `bp.erp.butterfly_topomap`), **Topomap** (`bp.topo.plot`), **TFR/PSD** (`bp.tfr.plot`), and **Microstate** (`bp.microstate.plot`), plus `bp.stats.plot`, `bp.mosaic(...)`, `bp.load(...)`, and `bp.plot(...)`.
 - **Extended Domains & Plugins**: `bp.decoding`, `bp.source`, `bp.behavior`, plus user-defined `PlotPlugin`s via `brainplot.plugins` (including built-in Slide 14 / Slide 15 microstate comparison plugins). See `references/plugins.md`.
 
 ## Reference-to-Figure (`customize`) Dual Modes
 
 When the user provides a reference figure to match or adapt, choose one of two explicit modes (details in `references/customize.md`):
 
-- **Fidelity Mode**: Measure the reference figure with `bp.look.read(image)` and draw inside `look.apply()` or `look.mosaic(...)`. By hand: extract local style tokens (palette, typography, line weights, proportions, annotations) into a **local style box** (`bp.theme(..., mode="fidelity")`) without polluting global house style. Tier-1 structural/data-integrity checks remain hard `FAIL`; Tier-2 aesthetic/size checks become advisory `WARN`.
+- **Fidelity Mode**: Measure the reference figure with `bp.look.read(image)` and draw inside `look.apply()` or `look.mosaic(...)`. By hand: extract local style tokens (palette, typography, line weights, proportions, annotations) into a **local style box** (`bp.theme(..., style_mode="fidelity")`) without polluting global house style. Tier-1 structural/data-integrity checks remain hard `FAIL`; Tier-2 aesthetic/size checks become advisory `WARN`.
 - **House-Style Mode**: Borrow the reference figure's layout structure and panel hierarchy, then render with default publication house standards (`brain-paper`).
 
 ## Assembly-Only Rule (Non-Recomputation)
@@ -38,12 +38,12 @@ Route first, then read the corresponding reference doc before running:
 |---|---|---|
 | Check environment, version, or supported plot types | `brainplot check-env` / `brainplot version` / `brainplot list-types` | `references/spec.md` |
 | Inspect a data file or folder (BIDS, MNE, Cartool, FieldTrip, EEGLAB, BESA, CSV) | `brainplot inspect` / `bp.inspect(path)` / `bp.load(path)` | `references/spec.md` |
-| Multi-panel / composite figure (any mix of modalities) | `bp.mosaic.compose_mosaic(...)`; own axes: `bp.mosaic(...)` | `references/compose.md` |
-| ERP waveforms, joint butterfly + peak topomaps, ERP images | `bp.erp.plot(...)` / `bp.erp.joint(...)` / `bp.erp.image(...)` | `references/erp.md` |
+| Multi-panel / composite figure (any mix of modalities) | `bp.compose([panel, ...], [...])`; exact placement: `bp.mosaic.compose_mosaic(...)`; own axes: `bp.mosaic(...)` | `references/compose.md` |
+| ERP waveforms, joint butterfly + peak topomaps, ERP images | `bp.erp.waveform(...)` / `bp.erp.butterfly_topomap(...)` / `bp.erp.erpimage(...)` | `references/erp.md` |
 | Scalp topomaps (single, row, PSD band, uncertainty) | `bp.topo.plot(...)` | `references/erp.md` |
 | Microstate templates, butterfly, GFP, segmentation ribbon, approach grids | `bp.microstate.plot(...)` | `references/microstate.md` |
 | Time-frequency figures (power, ITC, PSD spectra) | `bp.tfr.plot(...)` | `references/tfr.md` |
-| Saved cluster-permutation results (raster + topomaps; incl. BESA runs) | `bp.stats.plot(..., kind="cluster")` | `references/cluster.md` |
+| Saved cluster-permutation results (raster + topomaps; incl. BESA runs) | `bp.stats.plot(..., kind="raster")` | `references/cluster.md` |
 | Behavioral–brain, stats summary, connectivity, distributions | `bp.stats.plot(...)` / `bp.behavior.plot(...)` | `references/spec.md` |
 | Source reconstruction time-courses & neuroimaging slices | `bp.source.plot(...)` | `references/source.md` |
 | MVPA decoding (time-course + temporal generalization) | `bp.decoding.plot(...)` | `references/spec.md` |

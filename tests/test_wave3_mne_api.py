@@ -92,7 +92,7 @@ def test_polymorphic_direct_mode_no_subprocess():
     d_ms = bp.microstate.plot(ev1, kind="gfp")
     assert isinstance(d_ms, bp.Display) and d_ms.kind == "microstate"
     d_ms.close()
-    d_ms_bf = bp.microstate.plot(ev1, kind="butterfly", show_gfp=True)
+    d_ms_bf = bp.erp.plot(ev1, kind="butterfly", show_gfp=True)
     assert isinstance(d_ms_bf, bp.Display)
     d_ms_bf.close()
 
@@ -106,12 +106,12 @@ def test_polymorphic_direct_mode_no_subprocess():
 
     # 5. Cluster
     tvals = rng.normal(0.0, 2.0, size=(4, len(times)))
-    d_cl = bp.stats.plot(tvals, kind="cluster", times=times, channels=["Fz", "Cz", "Pz", "Oz"], sig_mask=tvals > 1.5)
+    d_cl = bp.stats.plot(tvals, kind="raster", times=times, channels=["Fz", "Cz", "Pz", "Oz"], sig_mask=tvals > 1.5)
     assert isinstance(d_cl, bp.Display) and d_cl.kind == "cluster"
     d_cl.close()
 
     # 6. ERP image (Epochs)
-    d_img = bp.erp.image(epochs, picks=info.ch_names[:2], sort_by=np.arange(len(epochs)), sigma=0.5)
+    d_img = bp.erp.erpimage_waveform(epochs, picks=info.ch_names[:2], sort_by=np.arange(len(epochs)), sigma=0.5)
     assert isinstance(d_img, bp.Display) and d_img.kind == "erp_image"
     d_img.close()
 
@@ -154,7 +154,7 @@ def test_polymorphic_direct_mode_no_subprocess():
     mat = rng.uniform(-0.8, 0.8, size=(5, 5))
     mat = 0.5 * (mat + mat.T)
     np.fill_diagonal(mat, 1.0)
-    d_conn = bp.stats.plot(mat, labels=["F", "C", "P", "O", "T"], kind="matrix")
+    d_conn = bp.stats.plot(mat, labels=["F", "C", "P", "O", "T"], kind="connectivity")
     assert isinstance(d_conn, bp.Display) and d_conn.kind == "conn"
     d_conn.close()
 
@@ -164,7 +164,7 @@ def test_polymorphic_direct_mode_no_subprocess():
     d_dist.close()
 
     # 13. Sequence
-    d_seq = bp.microstate.plot(["S1", "S1", "S2", "S3", "S2", "S1"], kind="occupancy")
+    d_seq = bp.microstate.plot(["S1", "S1", "S2", "S3", "S2", "S1"], kind="coverage")
     assert isinstance(d_seq, bp.Display) and d_seq.kind == "sequence"
     d_seq.close()
 
@@ -180,7 +180,7 @@ def test_polymorphic_direct_mode_no_subprocess():
 
     # 16. Neuro map
     vol = rng.normal(0.0, 1.0, size=(12, 14, 10))
-    d_nm = bp.source.plot(vol, kind="neuro_map", axis=2, threshold=0.2)
+    d_nm = bp.source.plot(vol, kind="slice", axis=2, threshold=0.2)
     assert isinstance(d_nm, bp.Display) and d_nm.kind == "neuro_map"
     d_nm.close()
 
@@ -203,25 +203,27 @@ def test_axes_level_rendering_all_modalities():
     try:
         assert bp.erp.plot(ev, picks=info.ch_names[:2], ax=flat[0]).ax is flat[0]
         assert bp.topo.plot(ev, time=0.3, ax=flat[1]).ax is flat[1]
-        assert bp.microstate.plot(ev, kind="butterfly", show_gfp=True, ax=flat[2]).ax is flat[2]
+        assert bp.erp.plot(ev, kind="butterfly", show_gfp=True, ax=flat[2]).ax is flat[2]
         assert bp.microstate.plot(ev, kind="gfp", ax=flat[3]).ax is flat[3]
         assert bp.tfr.plot(rng.normal(0, 1, (10, 31)), times=times, freqs=freqs, unit="dB", ax=flat[4]).ax is flat[4]
         assert (
             bp.stats.plot(
-                rng.normal(0, 1, (4, 31)), kind="cluster", times=times, channels=["F", "C", "P", "O"], ax=flat[5]
+                rng.normal(0, 1, (4, 31)), kind="raster", times=times, channels=["F", "C", "P", "O"], ax=flat[5]
             ).ax
             is flat[5]
         )
         assert bp.tfr.psd(freqs, np.exp(-freqs / 8.0), bands=True, ax=flat[6]).ax is flat[6]
         assert bp.decoding.plot(times, 0.5 + 0.1 * np.sin(times * 5), ax=flat[7]).ax is flat[7]
         assert bp.decoding.plot(times, 0.5 + 0.1 * np.eye(31), ax=flat[8]).ax is flat[8]
-        assert bp.erp.image(rng.normal(0, 2, (12, 31)), times=times, unit="uV", ax=flat[9]).ax is flat[9]
+        assert bp.erp.erpimage(rng.normal(0, 2, (12, 31)), times=times, unit="uV", ax=flat[9]).ax is flat[9]
         assert bp.behavior.plot(df, x="g", y="y", kind="box", ax=flat[10]).ax is flat[10]
-        assert bp.stats.plot(np.eye(4) + 0.2, labels=["A", "B", "C", "D"], kind="circle", ax=flat[11]).ax is flat[11]
+        assert (
+            bp.stats.plot(np.eye(4) + 0.2, labels=["A", "B", "C", "D"], kind="connectogram", ax=flat[11]).ax is flat[11]
+        )
         assert bp.behavior.plot(df, value="y", group="g", kind="qq", ax=flat[12]).ax is flat[12]
         assert bp.microstate.plot(["A", "B", "A", "C", "B"], kind="transitions", ax=flat[13]).ax is flat[13]
         assert bp.stats.plot([0.3, -0.2, 0.5], ci=[0.1, 0.15, 0.12], kind="forest", ax=flat[14]).ax is flat[14]
-        assert bp.source.plot(rng.normal(0, 1, (10, 10)), kind="neuro_map", ax=flat[15]).ax is flat[15]
+        assert bp.source.plot(rng.normal(0, 1, (10, 10)), kind="slice", ax=flat[15]).ax is flat[15]
     finally:
         plt.close(fig)
 
@@ -290,7 +292,7 @@ def test_theme_and_house_context_isolation():
         "tone": "paper",
         "panel_label_case": "lower",
         "polarity": "positive_up",
-        "cmap": "RdBu_r",
+        "cmap": "brainplot_diverging",
         "accessible": False,
         "topomap_sensors": False,
     }
@@ -326,7 +328,7 @@ def test_theme_and_house_context_isolation():
                 "tone": "paper",
                 "panel_label_case": "lower",
                 "polarity": "positive_up",
-                "cmap": "RdBu_r",
+                "cmap": "brainplot_diverging",
                 "accessible": False,
                 "topomap_sensors": False,
             }
@@ -394,7 +396,7 @@ def test_data_adapter_validation_errors():
     with pytest.raises(ValueError, match="times"):
         bp.erp.plot(np.array([1.0, 2.0, 3.0]), unit="uV")
     with pytest.raises(ValueError, match="square"):
-        bp.stats.plot(np.ones((2, 3)), kind="conn")
+        bp.stats.plot(np.ones((2, 3)), kind="connectivity")
 
 
 # ---------------------------------------------------------------------------
@@ -472,13 +474,13 @@ def test_topomap_direct_mode_positional_vmax_and_strict_args():
         d_row.close()
 
     # Conflict between vmax and vlim
-    with pytest.raises(ValueError, match="vmax.*vlim"):
+    with pytest.raises(TypeError, match="vmax.*vlim"):
         bp.topo.plot(evoked, time=0.35, vmax=5.0, vlim=(-3.0, 3.0))
 
     # Conflict between time (positional or keyword) and times
-    with pytest.raises(ValueError, match="Cannot specify both 'time' and 'times'"):
+    with pytest.raises(TypeError, match="Cannot specify 'times' both positionally and by keyword"):
         bp.topo.plot(evoked, 0.2, times=[0.1, 0.2])
-    with pytest.raises(ValueError, match="Cannot specify both 'time' and 'times'"):
+    with pytest.raises(TypeError, match="cannot pass both 'time' and 'times'"):
         bp.topo.plot(evoked, time=0.2, times=[0.1, 0.2])
 
     # Unexpected second positional argument
@@ -576,7 +578,7 @@ def test_display_add_window_zorder_and_save_single_string_format(tmp_path: Path)
     rng = np.random.default_rng(9)
 
     # On AxesImage plots (erp_image), add_window defaults zorder above image (3)
-    d_img = bp.erp.image(rng.normal(0, 1, (10, len(times))), times=times, unit="uV")
+    d_img = bp.erp.erpimage_waveform(rng.normal(0, 1, (10, len(times))), times=times, unit="uV")
     try:
         assert len(d_img.ax.images) >= 1
         d_img.add_window(0.1, 0.3, label="N2")

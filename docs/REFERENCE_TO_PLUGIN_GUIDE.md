@@ -136,5 +136,5 @@ register_plugin(
 
 | Plugin Name | Domain | Reference Source | Required Fields |
 | :--- | :--- | :--- | :--- |
-| `microstate_approach_gfp` | `microstate` | `progress_2026-12-15.pptx` Slide 14 | `approaches`, `times_ms`, `gfp` |
-| `microstate_approach_share` | `microstate` | `progress_2026-12-15.pptx` Slide 15 | `approaches`, `times_ms`, `subject_sequences`, `share` |
+| `templates_gfp` | `microstate` | `progress_2026-12-15.pptx` Slide 14 | `approaches`, `times_ms`, `gfp` |
+| `templates_ribbon_share` | `microstate` | `progress_2026-12-15.pptx` Slide 15 | `approaches`, `times_ms`, `subject_sequences`, `share` |

@@ -6,15 +6,18 @@ TFR topographic grids / spatial PSD insets (:mod:`brainplot._render.spectral`).
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from .._house import MM, common_sphere
 
 __all__ = [
-    "_compute_topo_inset_boxes",
     "_draw_head_outline",
     "_draw_topo_grid_head_background",
-    "_place_topo_scale_axes",
+    "_electrode_grid",
+    "_fit_electrodes",
+    "_name_electrode",
     "_project_scalp_positions",
     "_resolve_topo_grid_canvas",
 ]
@@ -52,121 +55,138 @@ def _project_scalp_positions(info):
     return pos_2d / radius, sphere
 
 
-def _compute_topo_inset_boxes(xy_norm, avail_mm, fig_w_mm, fig_h_mm, target_aspect=1.35, min_box_mm=None):
-    """Compute guaranteed non-overlapping inset axis boxes inside `avail_mm = (x0, y0, w, h)`."""
-    avail_x0, avail_y0, avail_w, avail_h = map(float, avail_mm)
-    n_ch = len(xy_norm)
-    cx0 = avail_x0 + 0.5 * avail_w
-    cy0 = avail_y0 + 0.5 * avail_h
-    r_head = 0.44 * min(avail_w, avail_h)
-
-    pts = np.column_stack([cx0 + xy_norm[:, 0] * r_head, cy0 + xy_norm[:, 1] * r_head]).astype(float)
-    gap_mm = max(0.6, min(1.6, 0.009 * min(avail_w, avail_h)))
-
-    min_bw = float(min_box_mm[0]) if min_box_mm is not None else 0.0
-    min_bh = float(min_box_mm[1]) if min_box_mm is not None else 0.0
-
-    if n_ch == 1:
-        bh = max(min_bh, min(0.24 * avail_h, 24.0))
-        bw = max(min_bw, bh * target_aspect)
-    else:
-        dx_mat = np.abs(pts[:, 0:1] - pts[:, 0:1].T)
-        dy_mat = np.abs(pts[:, 1:2] - pts[:, 1:2].T)
-        pair_lim_mat = np.maximum((dx_mat - gap_mm) / target_aspect, dy_mat - gap_mm)
-        np.fill_diagonal(pair_lim_mat, np.inf)
-        nn_lims = np.min(pair_lim_mat, axis=1)
-        target_bh = float(np.percentile(nn_lims, 65))  # the few closer pairs are pushed apart below
-        density_cap = min(0.20 * avail_h, 22.0, 1.35 * np.sqrt((avail_w * avail_h * 0.42) / (n_ch * target_aspect)))
-        bh = float(np.clip(target_bh, max(2.2, min_bh), max(2.2, min_bh, density_cap)))
-        bw = max(min_bw, bh * target_aspect)
-
-        # Deterministic gentle repulsion pass to resolve local pairwise overlaps while preserving topology.
-        from scipy.spatial import cKDTree
-
-        need_x = bw + gap_mm
-        need_y = bh + gap_mm
-        eff_asp = bw / max(bh, 1e-6)
-        inv_need = np.array([1.0 / need_x, 1.0 / need_y], dtype=float)
-        for _ in range(120):
-            pairs = cKDTree(pts * inv_need).query_pairs(r=1.0, p=np.inf)
-            if not pairs:
-                break
-            moved = False
-            for i, j in sorted(pairs):
-                dx = pts[j, 0] - pts[i, 0]
-                dy = pts[j, 1] - pts[i, 1]
-                ox = need_x - abs(dx)
-                oy = need_y - abs(dy)
-                if ox > 0.0 and oy > 0.0:
-                    moved = True
-                    if ox / eff_asp < oy:
-                        sgn = 1.0 if dx >= 0 else -1.0
-                        shift = 0.52 * ox * sgn
-                        pts[i, 0] -= shift
-                        pts[j, 0] += shift
-                    else:
-                        sgn = 1.0 if dy >= 0 else -1.0
-                        shift = 0.52 * oy * sgn
-                        pts[i, 1] -= shift
-                        pts[j, 1] += shift
-            if not moved:
-                break
-
-        # Final exact non-overlap safety clamp (guarantees zero overlap even on degenerate layouts).
-        dx_f = np.abs(pts[:, 0:1] - pts[:, 0:1].T)
-        dy_f = np.abs(pts[:, 1:2] - pts[:, 1:2].T)
-        tri = np.triu_indices(n_ch, k=1)
-        strict_lim = float(np.min(np.maximum((dx_f[tri] - 0.35) / eff_asp, dy_f[tri] - 0.35)))
-        if strict_lim < bh:
-            bh = max(0.5, strict_lim)
-            bw = bh * eff_asp
-
-    # First center the electrode cloud itself on the head center (cx0, cy0) so anterior/posterior symmetry holds.
-    pts_cx = 0.5 * (float(np.min(pts[:, 0])) + float(np.max(pts[:, 0])))
-    pts_cy = 0.5 * (float(np.min(pts[:, 1])) + float(np.max(pts[:, 1])))
-    pts[:, 0] += cx0 - pts_cx
-    pts[:, 1] += cy0 - pts_cy
-
-    # Ensure every inset box plus head outline (nose & ears) fits strictly inside avail_mm.
-    min_x = min(float(np.min(pts[:, 0] - 0.5 * bw)), cx0 - 1.07 * r_head)
-    max_x = max(float(np.max(pts[:, 0] + 0.5 * bw)), cx0 + 1.07 * r_head)
-    min_y = min(float(np.min(pts[:, 1] - 0.5 * bh)), cy0 - 1.03 * r_head)
-    max_y = max(float(np.max(pts[:, 1] + 0.5 * bh)), cy0 + 1.11 * r_head)
-    span_x = max(max_x - min_x, 1e-6)
-    span_y = max(max_y - min_y, 1e-6)
-    scale = min(avail_w / span_x, avail_h / span_y) * 0.98
-    if scale < 1.0:
-        pts[:, 0] = cx0 + (pts[:, 0] - cx0) * scale
-        pts[:, 1] = cy0 + (pts[:, 1] - cy0) * scale
-        r_head *= scale
-        bw *= scale
-        bh *= scale
-        min_x = min(float(np.min(pts[:, 0] - 0.5 * bw)), cx0 - 1.07 * r_head)
-        max_x = max(float(np.max(pts[:, 0] + 0.5 * bw)), cx0 + 1.07 * r_head)
-        min_y = min(float(np.min(pts[:, 1] - 0.5 * bh)), cy0 - 1.03 * r_head)
-        max_y = max(float(np.max(pts[:, 1] + 0.5 * bh)), cy0 + 1.11 * r_head)
-
-    # Center the combined bounding box inside avail_mm (both head and electrode cloud shift together).
-    shift_x = (avail_x0 + 0.5 * avail_w) - 0.5 * (min_x + max_x)
-    shift_y = (avail_y0 + 0.5 * avail_h) - 0.5 * (min_y + max_y)
-    cx_head = cx0 + shift_x
-    cy_head = cy0 + shift_y
-    pts[:, 0] += shift_x
-    pts[:, 1] += shift_y
-
-    boxes_mm = [
-        (float(px - 0.5 * bw), float(py - 0.5 * bh), float(bw), float(bh)) for px, py in zip(pts[:, 0], pts[:, 1])
-    ]
-    boxes_fig = [[x0 / fig_w_mm, y0 / fig_h_mm, w / fig_w_mm, h / fig_h_mm] for x0, y0, w, h in boxes_mm]
-    return boxes_fig, boxes_mm, (cx_head, cy_head, r_head), (bw, bh)
+NAME_MM = 2.6  # an electrode name above its panel
+_ROWS = {"FP": 0, "AF": 1, "F": 2, "FC": 3, "FT": 3, "C": 4, "T": 4, "CP": 5, "TP": 5, "P": 6, "PO": 7, "O": 8, "I": 9}
+_OLD_NAMES = {"T3": "T7", "T4": "T8", "T5": "P7", "T6": "P8"}
 
 
-def _draw_head_outline(ax, style, *, legacy: bool | None = None):
+def _electrode_grid(names, xy):
+    """Column (from the midline) and row (from the back) that put every electrode on a level, symmetric grid."""
+    named = _named_grid(names, xy)
+    return _nearest_grid(xy) if named is None else named
+
+
+def _named_grid(names, xy):
+    """Grid of a 10-20 cap from its names, None for other caps.
+
+    Every row closes up towards the midline, as on the head, where the front and back rows are short.
+    """
+    cells = []
+    for name, (x, _) in zip(names, xy):
+        name = name.upper()
+        m = re.fullmatch(r"([A-Z]{1,2})(Z|10|[1-9])", _OLD_NAMES.get(name, name))
+        if m is None or m[1] not in _ROWS:
+            return None
+        number = 0 if m[2] == "Z" else int(m[2])
+        side = 0 if not number else -1 if number % 2 else 1
+        if side * x < 0 or (not side and abs(x) > 0.1):  # another cap that happens to use the same names
+            return None
+        cells.append((side * ((number + 1) // 2), _ROWS[m[1]]))
+    if len(set(cells)) < len(cells):
+        return None
+    steps = {r: sorted({abs(c) for c, row in cells if row == r} - {0}) for _, r in cells}
+    rows = sorted(steps, reverse=True)
+    return np.array(
+        [(np.sign(c) * (steps[r].index(abs(c)) + 1 if c else 0), rows.index(r)) for c, r in cells], dtype=int
+    )
+
+
+def _nearest_grid(xy):
+    """Grid of any other cap: the coarsest one with a place for everyone, filled with the least movement."""
+    from scipy.optimize import linear_sum_assignment
+
+    xy = np.asarray(xy, dtype=float)
+    xy = xy - (xy.max(0) + xy.min(0)) / 2
+    xy /= max(np.hypot(*xy.T).max(), 1e-9)
+    for steps in np.arange(0.0, len(xy) + 1.0, 0.25):
+        side = np.arange(-int(steps), int(steps) + 1)
+        cells = np.array([(c, r) for r in side for c in side if np.hypot(c, r) <= steps])
+        if len(cells) >= len(xy):
+            break
+    cost = ((xy[:, None] - cells / max(steps, 1.0)) ** 2).sum(-1)
+    grid = cells[linear_sum_assignment(cost)[1]]
+    grid[:, 1] = np.unique(grid[:, 1], return_inverse=True)[1]
+    return grid
+
+
+def _fill_head(grid, spans, r_mm, *, name_mm, gap_mm=1.2):
+    """One (x, y, w, h) box per electrode, relative to the head's centre, that together fill a head of ``r_mm``.
+
+    Every row is as tall as its own waveforms need at one common scale, so quiet rows leave their room to the others.
+    """
+    column, row = grid.T
+    middles = np.linspace(0, 1, 81)[:, None]
+
+    def rows(scale):
+        edges = np.concatenate([[0.0], np.cumsum(scale * spans + name_mm + gap_mm)])
+        return edges[:-1], edges[1:] - gap_mm
+
+    best = (-1.0, 1.0, 0.05, 0.0)
+    reach = np.abs(column) + 0.4  # the corners of a panel are nearly always blank
+    for width in np.linspace(0.08, 1.2, 80) * r_mm:
+        if reach.max() * width >= r_mm:
+            break
+        low, high = 0.0, 2 * r_mm / spans.max()
+        for _ in range(18):
+            scale = (low + high) / 2
+            bottom, top = rows(scale)
+            centre = middles * top[-1]
+            far = np.maximum(top[row] - centre, centre - bottom[row])
+            radii = np.hypot(reach * width, far).max(axis=1)
+            fits = radii.min() <= r_mm and 0.9 * scale * spans.max() <= width
+            low, high = (scale, high) if fits else (low, scale)
+            if fits:
+                middle = float(centre[radii.argmin(), 0])
+        if low and width <= 2.4 * (low * spans.max()) + 1e-6 and width * low > best[0]:
+            best = (width * low, width, low, middle)
+    _, width, scale, middle = best
+    bottom, top = rows(scale)
+    wide = width - gap_mm
+    return np.column_stack(
+        [column * width - wide / 2, bottom[row] - middle, np.full(len(row), wide), scale * spans[row]]
+    )
+
+
+def _head_between_corners(corners, *, r_mm=None, size_mm=None, top_mm=1.5):
+    """Canvas (w, h) and head (x, y, radius) in mm that leave the bottom left and right ``corners`` (w, h) free.
+
+    The canvas follows from ``r_mm``, or the largest head is fitted into ``size_mm``.
+    """
+    for r in [r_mm] if size_mm is None else np.linspace(size_mm[0] / 2.12, 5.0, 300):
+        width = size_mm[0] if size_mm else max(2.12 * r + 2, corners[0][0] + corners[1][0] + 4)
+        y = r + 1.5
+        for w_c, h_c in corners:
+            across = max(0.0, width / 2 - w_c)
+            if across < r + 1.5:
+                y = max(y, h_c + float(np.sqrt((r + 1.5) ** 2 - across**2)))
+        height = y + 1.1 * r + top_mm
+        if size_mm is None or height <= size_mm[1]:
+            break
+    if size_mm:
+        y, height = y + max(0.0, size_mm[1] - height) / 2, size_mm[1]
+    return (float(width), float(height)), (float(width / 2), float(y), float(r))
+
+
+def _fit_electrodes(grid, spans, *, scale_mm, key_mm, top_mm, size_mm=None):
+    """Canvas (w, h), head (x, y, radius) and one (x, y, w, h) box per electrode, all in mm.
+
+    ``spans`` is the data range of each row, ``scale_mm`` the room for the tick labels of the scale (as large as the
+    largest panel) in the bottom left corner, and ``key_mm`` the size of the key in the right one.
+    """
+    r_mm = float(np.clip(10 * np.sqrt(np.prod(np.ptp(grid, axis=0) + 1)), 28.0, 84.0))
+    corner = (27.0, 20.0)
+    for _ in range(4):  # the corner depends on the panel size it helps to decide
+        canvas, head = _head_between_corners((corner, key_mm), r_mm=r_mm, size_mm=size_mm, top_mm=top_mm)
+        boxes = _fill_head(grid, spans, 0.98 * head[2], name_mm=NAME_MM)
+        corner = (boxes[0, 2] + scale_mm[0], boxes[:, 3].max() + scale_mm[1])
+    return canvas, head, boxes + (head[0], head[1], 0.0, 0.0)
+
+
+def _draw_head_outline(ax, style):
     """Draw a clean 2D scalp head circle with nose and ear markers in normalized coordinates."""
     from matplotlib.patches import Circle
 
-    is_legacy = bool(legacy) if legacy is not None else (getattr(style, "name", None) == "legacy")
-    edge = "#444444" if is_legacy else style.spine
+    edge = style.spine
     lw = max(0.6, style.axes_linewidth)
     head = Circle((0.0, 0.0), 1.0, fill=False, edgecolor=edge, linewidth=lw, alpha=0.5, zorder=1)
     ax.add_patch(head)
@@ -246,7 +266,6 @@ def _draw_topo_grid_head_background(
     w_mm: float,
     h_mm: float,
     style,
-    legacy: bool | None = None,
 ):
     """Create the background head outline Axes for a 2D topo grid and mark it for QA."""
     head_half_x = 1.12 * r_head
@@ -261,54 +280,21 @@ def _draw_topo_grid_head_background(
     head_ax = add_slot_axes(head_rect, zorder=0)
     head_ax.set_facecolor("none")
     head_ax._brainplot_is_background = True
-    _draw_head_outline(head_ax, style, legacy=legacy)
+    _draw_head_outline(head_ax, style)
     return head_ax
 
 
-def _place_topo_scale_axes(
-    add_slot_axes,
-    *,
-    boxes_mm,
-    w_mm: float,
-    h_mm: float,
-    origin_x_mm: float,
-    origin_y_mm: float,
-    width_frac: float,
-    width_bounds_mm: tuple[float, float],
-    height_frac: float,
-    height_bounds_mm: tuple[float, float],
-    style,
-    pad_mm: float = 1.2,
-    shrink_steps: tuple[float, ...] = (1.0, 0.85, 0.72, 0.6),
-):
-    """Place a non-overlapping bottom-left scale key Axes for a 2D topo grid and mark it for QA."""
-    ref_w_mm = float(np.clip(width_frac * w_mm, width_bounds_mm[0], width_bounds_mm[1]))
-    ref_h_mm = float(np.clip(height_frac * h_mm, height_bounds_mm[0], height_bounds_mm[1]))
+def _name_electrode(ax, name, style):
+    from ._axes import house_font
 
-    def _overlaps_any(rx0: float, ry0: float, rw: float, rh: float) -> bool:
-        for bx0, by0, bw, bh in boxes_mm:
-            if not (
-                rx0 + rw + pad_mm <= bx0
-                or bx0 + bw + pad_mm <= rx0
-                or ry0 + rh + pad_mm <= by0
-                or by0 + bh + pad_mm <= ry0
-            ):
-                return True
-        return False
-
-    for shrink in shrink_steps:
-        rw_try, rh_try = ref_w_mm * shrink, ref_h_mm * shrink
-        if not _overlaps_any(origin_x_mm, origin_y_mm, rw_try, rh_try):
-            ref_w_mm, ref_h_mm = rw_try, rh_try
-            break
-    else:
-        final_shrink = shrink_steps[-1] if shrink_steps else 1.0
-        ref_w_mm, ref_h_mm = ref_w_mm * final_shrink, ref_h_mm * final_shrink
-
-    scale_ax = add_slot_axes(
-        [origin_x_mm / w_mm, origin_y_mm / h_mm, ref_w_mm / w_mm, ref_h_mm / h_mm],
-        zorder=3,
+    ax.annotate(
+        name,
+        (0.5, 1.0),
+        xycoords="axes fraction",
+        xytext=(0, 0.8),
+        textcoords="offset points",
+        ha="center",
+        va="bottom",
+        color=style.ink,
+        fontproperties=house_font(style.tick_size),
     )
-    scale_ax.set_facecolor(style.facecolor)
-    scale_ax._brainplot_topo_scale = True
-    return scale_ax

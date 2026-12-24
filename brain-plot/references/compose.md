@@ -1,6 +1,31 @@
-# Composed figures (`bp.mosaic.compose_mosaic`)
+# Composed figures
 
-Read after `SKILL.md` for a figure with several panels. Give each panel its size in mm; the figure measures the panels, aligns them, and draws one legend and one colour bar for everything that shares them.
+Read after `SKILL.md` for a figure with several panels. Start with `bp.compose`; use `compose_mosaic` for a layout it cannot make (a panel over several rows, microstate templates, sizes set one by one).
+
+## `bp.compose`
+
+One list per row. `bp.<domain>.<figure>.panel(...)` takes the arguments of the figure, plus `title=` (beside the letter) and `size=(width, height)` in mm.
+
+```python
+wave, maps = bp.erp.waveform.panel, bp.topo.topomap.panel        # conditions = {"Faces": Evoked, "Cars": Evoked}
+
+fig = bp.compose(
+    [wave(conditions, picks="PO8"), maps(conditions, windows=(0.11, 0.15), difference=True)],
+    [wave(conditions, picks="Cz"), maps(conditions, windows=(0.20, 0.30), difference=True)],
+)
+fig.save("figure.png")
+```
+
+What it decides, so do not write it: sizes (at most 180 mm), rows flush left and right, one voltage axis for waveforms of the same conditions, one scale and head size for all scalp maps, one bar per row of maps outside the right edge, the arrangement of the maps (a block as high as a lone waveform; side by side when every row of the figure is a component), the key (inside a lone waveform, below when panels share it), axis names once, and the shaded windows, with their names, of the maps beside or below a waveform. An argument given to a panel wins.
+
+`bp.microstate.templates.panel(centers, info)` is a row of template maps; panels with `labels=` need no other key.
+`bp.microstate.templates({3: k3, 4: k4, 5: k5}, info)` compares numbers of states, a row each; `templates_butterfly_ribbon(data, {name: centers}, reference=)` gives every condition (such as 1, 2, 4, 8 trials) its own templates; `layout="stacked"` puts the maps above the GFP, `correlation=True` writes r below them.
+
+`topomap.panel` takes `{name: Evoked}` with `windows=(start, end)` or `(start, end, "N170")` in seconds, a list of windows for a table (a row per condition, a column per window), or `{name: array}` with `info=`. `difference=True` adds first minus second; `mask=` marks electrodes on the last map.
+
+## `compose_mosaic`
+
+Give each panel its size in mm; the figure measures the panels, aligns them, and draws one legend and one colour bar for everything that shares them.
 
 ```python
 from functools import partial
@@ -49,4 +74,4 @@ The figure must fit 180 mm; past that it shrinks to 80 % at most and then asks f
 - Panels with the same axis limits: `outer_labels="xy"` (or `"x"`, `"y"`) keeps the labels only on the lowest and leftmost panels. Set the limits yourself; the figure does not check that they agree.
 - Series drawn by `bp.stats.plot(kind="timecourse")` name themselves inside the panel; `legend=False` leaves that to a neighbour.
 
-Ready-made: `bp.erp.combo`, `bp.topo.table`, `bp.topo.timeseries`, `bp.microstate.states`, `bp.microstate.compare_grid`, `bp.tfr.erp_tfr`, `bp.stats.cluster_summary`, `bp.source.wave`.
+Ready-made: `bp.erp.waveform_topomap`, `bp.topo.topomap(components=...)`, `bp.topo.topomap(times=...)`, `bp.microstate.templates_butterfly_ribbon`, `bp.microstate.templates_gfp` (clustering methods side by side), `bp.microstate.tanova_gfp_topomap`, `bp.tfr.waveform_tfr`, `bp.stats.raster_topomap`, `bp.source.envelope_waveform`.

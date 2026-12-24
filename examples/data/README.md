@@ -30,13 +30,20 @@ python examples/build_real_eeg_fixture.py
 
 ## ERP CORE
 
+These three files are in `brainplot/_data/`; `bp.datasets` reads them.
+
 `erpcore.npz` holds the averages of 40 participants (28 channels, 256 Hz) for four ERP CORE components
 (N170, P3, N400, ERN), plus decoding, power and cluster permutation tests computed from the N170 recordings.
 N170 has 39: participant 16 kept only two face trials.
+`erpcore_participants.tsv` is the `participants.tsv` of the project's BIDS files (https://osf.io/9f5w7/), unchanged.
 
 Averages are participant × condition × channel × time, in units of 0.01 µV; `<component>_t` is time in seconds, `names`
 the channels. Conditions: N170 faces, cars, scrambled faces, scrambled cars; P3 rare, frequent; N400 unrelated, related;
 ERN error, correct.
+
+`erpcore_trials.npz`, also from N170: the 73 kept face trials of participant 4 with a correct response (`trials`,
+`response` in seconds), and the average of 39 participants for faces in six steps of response time (`steps`,
+`step_response`: mean response time of each step). Rebuild with `python examples/build_erpcore_trials.py DIR`.
 
 - **Source**: https://osf.io/thsqg/
 - **Citation**: Kappenman, E. S., Farrens, J. L., Zhang, W., Stewart, A. X., & Luck, S. J. (2021).

@@ -25,7 +25,6 @@ from brainplot._house import TOPO, common_sphere
 from brainplot._qa import evaluate_figure
 from brainplot._render._scalp import (
     _draw_topo_grid_head_background,
-    _place_topo_scale_axes,
     _resolve_topo_grid_canvas,
 )
 from brainplot._render.modalities import plot_conn
@@ -118,7 +117,7 @@ def test_mosaic_scoped_style_handles_ppt_dark_and_fidelity_modes() -> None:
 
     # Fidelity mode does not force house spine hiding
     with mpl.rc_context({"axes.spines.top": True, "axes.spines.right": True}):
-        fidelity_style = resolve_style(mode="fidelity")
+        fidelity_style = resolve_style(style_mode="fidelity")
         with bp.mosaic([["custom"]], subfigure_keys={"custom"}, style=fidelity_style) as m:
             ax_fid = m.subfig("custom").add_subplot(111)
             assert ax_fid.spines["top"].get_visible()
@@ -140,10 +139,10 @@ def test_four_builtin_renderers_pass_default_strict_save_qa(tmp_path: FsPath) ->
     states = ["S1", "S1", "S2", "S3", "S2", "S1", "S3", "S3", "S4", "S1", "S4", "S2"]
 
     cases = [
-        ("stats_conn", lambda: bp.stats.plot(mat, kind="conn", labels=[f"ROI_{i}" for i in range(6)])),
-        ("stats_matrix", lambda: bp.stats.plot(mat, kind="matrix", labels=[f"ROI_{i}" for i in range(6)])),
+        ("stats_conn", lambda: bp.stats.plot(mat, kind="connectivity", labels=[f"ROI_{i}" for i in range(6)])),
+        ("stats_matrix", lambda: bp.stats.plot(mat, kind="connectivity", labels=[f"ROI_{i}" for i in range(6)])),
         ("microstate_transitions", lambda: bp.microstate.plot(states, kind="transitions")),
-        ("microstate_sequence", lambda: bp.microstate.plot(states, kind="sequence")),
+        ("microstate_sequence", lambda: bp.microstate.plot(states, kind="ribbon")),
         ("microstate_ribbon", lambda: bp.microstate.plot(states, kind="ribbon")),
     ]
 
@@ -164,7 +163,7 @@ def test_four_builtin_renderers_pass_default_strict_save_qa(tmp_path: FsPath) ->
 # ===========================================================================
 
 
-def test_shared_topo_grid_helpers_and_erp_tfr_scale_parity() -> None:
+def test_shared_topo_grid_helpers() -> None:
     active = resolve_style()
 
     # Mutual exclusivity check
@@ -192,46 +191,6 @@ def test_shared_topo_grid_helpers_and_erp_tfr_scale_parity() -> None:
     )
     assert getattr(head_ax, "_brainplot_is_background", False) is True
     assert head_ax.get_zorder() == 0
-
-    # ERP vs TFR scale bounds & offsets
-    erp_scale = _place_topo_scale_axes(
-        add_slot,
-        boxes_mm=[],
-        w_mm=180.0,
-        h_mm=130.0,
-        origin_x_mm=8.5,
-        origin_y_mm=14.0,
-        width_frac=0.14,
-        width_bounds_mm=(14.0, 24.0),
-        height_frac=0.11,
-        height_bounds_mm=(10.0, 17.0),
-        style=active,
-    )
-    assert getattr(erp_scale, "_brainplot_topo_scale", False) is True
-    assert erp_scale.get_zorder() == 3
-    erp_pos = erp_scale.get_position()
-    assert erp_pos.x0 == pytest.approx(8.5 / 180.0, abs=1e-6)
-    assert erp_pos.width == pytest.approx(24.0 / 180.0, abs=1e-6)
-    assert erp_pos.height == pytest.approx(0.11, abs=1e-6)
-
-    tfr_scale = _place_topo_scale_axes(
-        add_slot,
-        boxes_mm=[],
-        w_mm=180.0,
-        h_mm=130.0,
-        origin_x_mm=8.0,
-        origin_y_mm=8.0,
-        width_frac=0.13,
-        width_bounds_mm=(14.0, 22.0),
-        height_frac=0.11,
-        height_bounds_mm=(10.0, 16.0),
-        style=active,
-    )
-    assert getattr(tfr_scale, "_brainplot_topo_scale", False) is True
-    tfr_pos = tfr_scale.get_position()
-    assert tfr_pos.x0 == pytest.approx(8.0 / 180.0, abs=1e-6)
-    assert tfr_pos.width == pytest.approx(22.0 / 180.0, abs=1e-6)
-    assert tfr_pos.height == pytest.approx(0.11, abs=1e-6)
 
     # Full ERP & TFR topo grids preserve all 3 QA flags
     evoked = _make_evoked()
@@ -313,7 +272,7 @@ def test_topomap_vlim_none_renders_each_map_once_without_scratch_figure(monkeypa
 
     # Single plot_topomap calls draw_topomap exactly once
     draw_calls = 0
-    plot_topomap(evoked, time=0.25)
+    plot_topomap(evoked, times=0.25)
     assert draw_calls == 1
 
     # Row plot_topomap_row with 4 maps calls draw_topomap exactly 4 times
@@ -349,7 +308,7 @@ def test_conn_circle_o1_edge_artist_count_and_strict_qa(tmp_path: FsPath) -> Non
     np.fill_diagonal(mat, 0.0)
     labels = [f"C{i:02d}" for i in range(n)]
 
-    disp = bp.stats.plot(mat, kind="circle", labels=labels, threshold=0.2)
+    disp = bp.stats.plot(mat, kind="connectogram", labels=labels, threshold=0.2)
     try:
         ax = disp.ax
         assert len(ax.patches) == 0

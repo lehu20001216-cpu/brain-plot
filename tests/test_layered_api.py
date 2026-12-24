@@ -13,7 +13,6 @@ from pathlib import Path
 import matplotlib
 
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import mne
 import numpy as np
 import pandas as pd
@@ -61,16 +60,18 @@ def test_layered_namespaces_zero_warnings_and_no_subprocess(real_eeg: dict):
         assert isinstance(d1, bp.Display) and d1.kind == "erp"
         d1.close()
 
-        d2 = bp.erp.plot(d["single_trials_pz_uv"], kind="image", times=d["erp_times"], unit="uV")
+        d2 = bp.erp.plot(d["single_trials_pz_uv"], kind="erpimage_waveform", times=d["erp_times"], unit="uV")
         assert isinstance(d2, bp.Display) and d2.kind == "erp_image"
         d2.close()
 
         # bp.tfr
-        d3 = bp.tfr.plot(d["tfr_right"], kind="power", picks=["C3"], unit="dB")
+        d3 = bp.tfr.plot(d["tfr_right"], kind="tfr", picks=["C3"], unit="dB")
         assert isinstance(d3, bp.Display) and d3.kind == "tfr"
         d3.close()
 
-        d4 = bp.tfr.plot(d["itc_left"][:, 0].mean(axis=0), kind="itc", times=d["tfr_times"], freqs=d["tfr_freqs"])
+        d4 = bp.tfr.plot(
+            d["itc_left"][:, 0].mean(axis=0), kind="tfr", measure="itc", times=d["tfr_times"], freqs=d["tfr_freqs"]
+        )
         assert isinstance(d4, bp.Display) and d4.kind == "tfr"
         d4.close()
 
@@ -78,16 +79,16 @@ def test_layered_namespaces_zero_warnings_and_no_subprocess(real_eeg: dict):
         assert isinstance(d5, bp.Display) and d5.kind == "psd"
         d5.close()
 
-        d6 = bp.tfr.plot(d["cluster_tvals"], kind="cluster", times=d["erp_times"], channels=d["cluster_chs"])
+        d6 = bp.stats.plot(d["cluster_tvals"], kind="raster", times=d["erp_times"], ch_names=d["cluster_chs"])
         assert isinstance(d6, bp.Display) and d6.kind == "cluster"
         d6.close()
 
         # bp.topo
-        d7 = bp.topo.plot(d["grand_left"], time=0.36, kind="single")
+        d7 = bp.topo.plot(d["grand_left"], times=0.36)
         assert isinstance(d7, bp.Display) and d7.kind == "topomap"
         d7.close()
 
-        d8 = bp.topo.plot(d["grand_left"], times=[0.10, 0.36], kind="row")
+        d8 = bp.topo.plot(d["grand_left"], times=[0.10, 0.36])
         assert isinstance(d8, bp.Display) and len(d8.axes) >= 2
         d8.close()
 
@@ -95,13 +96,12 @@ def test_layered_namespaces_zero_warnings_and_no_subprocess(real_eeg: dict):
             d["topo_diff_mean_uv"],
             info=d["info"],
             uncertainty=d["topo_diff_se_uv"],
-            kind="uncertainty",
             unit="uV",
         )
         assert isinstance(d9, bp.Display) and d9.kind == "topo_uncertainty" and len(d9.axes) == 2
         d9.close()
 
-        d10 = bp.topo.plot(d["alpha_diff_topo"] * 1e12, info=d["info"], kind="psd", band_label="Alpha")
+        d10 = bp.topo.plot(d["alpha_diff_topo"] * 1e12, info=d["info"], by="band", band_label="Alpha")
         assert isinstance(d10, bp.Display) and d10.kind == "psd_topomap"
         d10.close()
 
@@ -111,16 +111,16 @@ def test_layered_namespaces_zero_warnings_and_no_subprocess(real_eeg: dict):
         assert isinstance(d11, bp.Display) and d11.kind == "microstate"
         d11.close()
 
-        d12 = bp.microstate.plot(d["ev_ms_ec"], kind="butterfly", show_gfp=True)
+        d12 = bp.erp.plot(d["ev_ms_ec"], kind="butterfly", show_gfp=True)
         assert isinstance(d12, bp.Display) and d12.kind == "microstate"
         d12.close()
 
-        d13 = bp.microstate.plot([f"S{int(i) + 1}" for i in labels], kind="occupancy")
+        d13 = bp.microstate.plot([f"S{int(i) + 1}" for i in labels], kind="coverage")
         assert isinstance(d13, bp.Display) and d13.kind == "sequence"
         d13.close()
 
         # bp.decoding
-        d14 = bp.decoding.plot(d["decoding_times"], scores_mean, kind="timecourse", chance=0.5)
+        d14 = bp.decoding.plot(d["decoding_times"], scores_mean, kind="decoding", chance=0.5)
         assert isinstance(d14, bp.Display) and d14.kind == "mvpa"
         d14.close()
 
@@ -129,11 +129,11 @@ def test_layered_namespaces_zero_warnings_and_no_subprocess(real_eeg: dict):
         d15.close()
 
         # bp.stats
-        d16 = bp.stats.plot(d["cluster_tvals"], kind="cluster", times=d["erp_times"], channels=d["cluster_chs"])
+        d16 = bp.stats.plot(d["cluster_tvals"], kind="raster", times=d["erp_times"], ch_names=d["cluster_chs"])
         assert isinstance(d16, bp.Display) and d16.kind == "cluster"
         d16.close()
 
-        d17 = bp.stats.plot(d["conn_matrix"], kind="conn", labels=d["conn_roi_names"])
+        d17 = bp.stats.plot(d["conn_matrix"], kind="connectivity", labels=d["conn_roi_names"])
         assert isinstance(d17, bp.Display) and d17.kind == "conn"
         d17.close()
 
@@ -142,11 +142,11 @@ def test_layered_namespaces_zero_warnings_and_no_subprocess(real_eeg: dict):
         d18.close()
 
         # bp.source
-        d19 = bp.source.plot(d["stc_rois"], kind="timecourse", labels=d["source_roi_names"])
+        d19 = bp.source.plot(d["stc_rois"], kind="traces", labels=d["source_roi_names"])
         assert isinstance(d19, bp.Display) and d19.kind == "source"
         d19.close()
 
-        d20 = bp.source.plot(np.zeros((8, 8, 6)), kind="neuro_map", axis=2)
+        d20 = bp.source.plot(np.zeros((8, 8, 6)), kind="slice", axis=2)
         assert isinstance(d20, bp.Display) and d20.kind == "neuro_map"
         d20.close()
 
@@ -216,7 +216,7 @@ def test_polymorphic_bp_plot_auto_dispatch(real_eeg: dict):
     r1.close()
 
     # Evoked + time -> topomap
-    r2 = bp.plot(d["grand_left"], time=0.36)
+    r2 = bp.plot(d["grand_left"], times=0.36)
     assert isinstance(r2, bp.Display) and r2.kind == "topomap"
     r2.close()
 
@@ -346,27 +346,15 @@ def test_real_eeg_fixture_offline_and_safe(real_eeg: dict):
     assert float(real_eeg["subj_alpha_ec_db"].mean()) > float(real_eeg["subj_alpha_eo_db"].mean())
 
 
-def test_no_personal_research_conditions_in_readme_docs_or_pdf():
+def test_no_personal_research_conditions_in_readme_or_docs():
     forbidden = re.compile(r"\bmetaphor\b|\bliteral\b|\brepetition\b|met/lit/rep|隐喻", re.IGNORECASE)
     text_targets = [
         REPO_ROOT / "README.md",
         REPO_ROOT / "README.zh-CN.md",
         *sorted((REPO_ROOT / "docs" / "manual").glob("*.rst")),
-        *sorted((REPO_ROOT / "docs" / "gallery_examples").glob("*.py")),
-        REPO_ROOT / "docs" / "gallery_examples" / "README.rst",
+        *sorted((REPO_ROOT / "docs" / "figures").rglob("*.py")),
+        *sorted((REPO_ROOT / "docs" / "quickstart").glob("*.py")),
     ]
     for path in text_targets:
         content = path.read_text(encoding="utf-8")
         assert not forbidden.search(content), f"Forbidden personal research reference in {path}"
-
-    pdf_path = REPO_ROOT / "docs" / "brain-plot-eeg-guide.pdf"
-    assert pdf_path.is_file()
-    try:
-        from pypdf import PdfReader
-    except ImportError:
-        return
-    reader = PdfReader(str(pdf_path))
-    pdf_text = "\n".join(page.extract_text() or "" for page in reader.pages)
-    assert not forbidden.search(pdf_text), "Forbidden personal research reference found in PDF manual"
-    assert "Backward-Compatibility" in pdf_text
-    plt.close("all")

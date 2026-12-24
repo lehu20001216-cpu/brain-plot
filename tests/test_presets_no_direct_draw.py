@@ -13,13 +13,13 @@ REFACTORED_PRESETS = (
     "plot_erp_combo",
     "plot_microstate_states",
     "plot_topo_table",
-    "plot_topo_timeseries",
+    "plot_erpimage_waveform",
     "plot_erp_tfr",
     "plot_cluster_summary",
     "plot_source_wave",
-    "plot_erp_rt_image",
     "plot_microstate_compare_grid",
-    "plot_microstate_subject_ribbons",
+    "_plot_states_by_row",
+    "plot_tanova_combo",
 )
 
 FORBIDDEN_ATTR_CALLS = {
@@ -41,7 +41,6 @@ FORBIDDEN_DIRECT_NAMES = {
     "draw_waveform_trace",
     "draw_butterfly",
     "draw_gfp",
-    "cross_axes",
     "journal_l_axes",
     "Figure",
     "GridSpec",

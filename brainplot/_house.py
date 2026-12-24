@@ -11,7 +11,9 @@ from matplotlib import font_manager
 from matplotlib.ticker import MaxNLocator
 
 from ._slide_helpers import TOPO as TOPO, common_sphere as common_sphere
+from ._themes import register_theme_cmaps
 from ._tokens import (
+    DIVERGING_CMAP,
     CanvasTokens as CanvasTokens,
     ColorRoleTokens as ColorRoleTokens,
     DesignTokens as DesignTokens,
@@ -50,41 +52,33 @@ def register_bundled_fonts() -> tuple[str, ...]:
     return tuple(loaded)
 
 
-ERP_LINEWIDTH = 1.15
-ERP_LINEWIDTH_LEGACY = 0.9
-ERP_BAND = dict(alpha=0.13, lw=0)
-ERP_WINDOW = dict(color="0.88", lw=0, zorder=0)  # legacy opaque band
+register_theme_cmaps("house")  # every renderer imports this module before drawing
+
+ERP_CMAP = DIVERGING_CMAP
 ERP_WINDOW_V4 = dict(color="#EEF2F6", alpha=0.85, lw=0, zorder=0)  # cool soft window shading
-ERP_CMAP = "RdBu_r"
-ERP_POLARITY = "positive_up"
 MICROSTATE_TRACE = "#000000"
-BUTTERFLY_COLOR = "#3a4350"
 BUTTERFLY_TRACE = dict(alpha=0.45, lw=0.3, zorder=2)
-BUTTERFLY_TRACE_LEGACY = dict(alpha=0.42, lw=0.28, zorder=2)
 BUTTERFLY_GFP = dict(lw=1.0, zorder=3)
 GFP_TRACE = dict(lw=1.0, zorder=3)
-GFP_TRACE_LEGACY = dict(lw=0.8, zorder=3)
 TFR_SHADING = "gouraud"
 TFR_HZ_TICKS = (4, 8, 13, 30)
-TFR_ZERO = dict(color="#8C99A6", lw=0.6, ls="--", zorder=2)
-TFR_ZERO_LEGACY = dict(color="0.3", lw=0.4, ls=":", zorder=2)
-TFR_CMAP = {"power": "RdBu_r", "itc": MAGNITUDE_CMAP}
-CLUSTER_CMAP = {"signed": "RdBu_r", "F": MAGNITUDE_CMAP}
+TFR_CMAP = {"power": DIVERGING_CMAP, "itc": MAGNITUDE_CMAP}
+CLUSTER_CMAP = {"signed": DIVERGING_CMAP, "F": MAGNITUDE_CMAP}
 
 # Canonical physical panel sizes (mm) derived from LAYOUT_TOKENS
 _W1 = LAYOUT_TOKENS.single_panel_fig_w_mm
 PANEL_SIZE_MM: dict[str, tuple[float, float]] = {
-    "erp": (_W1, 64.0),
+    "erp": (_W1, 60.0),
     "waveform": (_W1, 60.0),
-    "psd": (_W1, 56.0),
-    "decoding": (_W1, 56.0),
+    "psd": (_W1, 60.0),
+    "decoding": (_W1, 60.0),
     "behavior": (_W1, 60.0),
     "topomap": (LAYOUT_TOKENS.topo_single_fig_w_mm, LAYOUT_TOKENS.topo_single_fig_h_mm),
     "topomap_row": (120.0, 38.0),
-    "butterfly": (_W1, 54.0),
-    "gfp": (_W1, 52.0),
-    "tfr": (_W1, 58.0),
-    "cluster": (_W1, 62.0),
+    "butterfly": (_W1, 60.0),
+    "gfp": (_W1, 60.0),
+    "tfr": (_W1, 60.0),
+    "cluster": (_W1, 60.0),
 }
 
 
@@ -105,9 +99,6 @@ def resolve_butterfly_colors(style=None) -> tuple[str, str]:
     if active.ppt_theme == "dark":
         trace_col = active.butterfly_color if is_default_palette else active.colors[0]
         return trace_col, active.ink
-    if active.name == "legacy":
-        trace_col = (active.ink if use_active_ink else MICROSTATE_TRACE) if is_default_palette else active.colors[0]
-        return trace_col, trace_col
     house = active.name in ("brain-paper", "nature", "cell", "neuroimage", "elife")
     if house and is_default_palette:
         return active.butterfly_color, (active.ink if use_active_ink else MICROSTATE_TRACE)
@@ -136,26 +127,7 @@ MS_LANCET = list(_MS_LANCET)
 STYLE = TOKEN_PRESETS["brain-paper"].to_rc_params()
 
 
-def path_points(xy, step=1.0):
-    """Points along a polyline in display pixels, at most `step` apart (segments between vertices count too)."""
-    xy = xy[np.isfinite(xy).all(1)]
-    if len(xy) < 2:
-        return xy
-    seg = np.diff(xy, axis=0)
-    n = np.maximum(1, np.ceil(np.hypot(*seg.T) / step).astype(int))
-    total = int(n.sum())
-    starts = np.empty(len(n), dtype=int)
-    starts[0] = 0
-    if len(n) > 1:
-        np.cumsum(n[:-1], out=starts[1:])
-    i = np.repeat(np.arange(len(seg)), n)
-    f = (np.arange(total, dtype=float) - np.repeat(starts, n)) / np.repeat(n, n)
-    return np.vstack([xy[i] + seg[i] * f[:, None], xy[-1:]])
-
-
 MIN_TICK_GAP_PT = 9.0  # y tick labels are 6 pt tall: at least 3 pt between neighbours (rule T1)
-
-MASK = dict(boxstyle="square,pad=0.15", fc="white", ec="none")  # behind a label that would otherwise sit on a line
 
 
 def nice_ticks(ylim, height_pt=None):
@@ -179,20 +151,6 @@ def nice_ticks(ylim, height_pt=None):
         locs = MaxNLocator(nbins=1, steps=[1, 2, 5, 10]).tick_values(*ylim)
         first = [float(v) for v in locs if v != 0 and ylim[0] <= v <= ylim[1]], float(locs[1] - locs[0])
     return first[0], first[1], True
-
-
-def curve_points(ax):
-    """Display points along every curve of ax (lines of ≥ 3 points), for label-on-line tests."""
-    pts = [
-        path_points(ax.transData.transform(ln.get_xydata()))
-        for ln in ax.lines
-        if ln.get_visible() and len(ln.get_xdata()) >= 3
-    ]
-    return np.vstack(pts) if pts else np.empty((0, 2))
-
-
-def on_curve(pts, bb):
-    return bool(((pts[:, 0] > bb.x0) & (pts[:, 0] < bb.x1) & (pts[:, 1] > bb.y0) & (pts[:, 1] < bb.y1)).any())
 
 
 def _safe_renderer(fig):
@@ -250,171 +208,6 @@ def x_ticks(ax, fig, lo, hi, zero, *, scale=1, ms_labels=True, renderer=None, te
         step *= 2
 
 
-def cross_axes(
-    ax,
-    fig,
-    lo,
-    hi,
-    ylim,
-    negative_up,
-    x,
-    low_env,
-    high_env,
-    *,
-    scale=1,
-    ms_labels=True,
-    renderer=None,
-    text_style=None,
-    windows=None,
-    force_side="below",
-    show_xlabels=True,
-    show_ylabels=True,
-    unit_label="µV",
-):
-    """Spines through the origin (x-axis at 0 µV, y-axis at 0 ms), rule T1.
-
-    All x tick labels are fixed to ONE consistent side of the axis line
-    (``force_side='below'`` by default; ``'above'`` if requested) so labels
-    never jump between above and below across subplots. Any x tick label that
-    would fall inside a shaded component window (``windows``), on a curve or on
-    the y-axis tick labels is skipped rather than pushed into the curve area; the
-    first label moves outward past the line end before it is given up.
-    """
-    renderer = renderer or _safe_renderer(fig)
-    text_style = text_style or {}
-    from ._style import resolve_active_style
-
-    tick_pt = resolve_active_style().tick_size
-    ax.set_xlim(lo, hi)
-    ax.set_ylim(*(ylim[::-1] if negative_up else ylim))
-    ax.spines["left"].set_position(("data", 0))
-    ax.spines["bottom"].set_position(("data", 0))
-    yt, _, _ = nice_ticks(ylim, ax.get_position().height * fig.get_figheight() * 72)
-    ax.set_yticks(yt, [])
-    ax.tick_params(direction="inout", length=3, pad=1.5)
-    ylabels = []
-    if show_ylabels:
-        ylabels = [
-            ax.annotate(
-                format_tick_value(v),
-                (0, v),
-                xytext=(-3, 0),
-                textcoords="offset points",
-                fontsize=tick_pt,
-                ha="right",
-                va="center",
-                **text_style,
-            )
-            for v in yt
-        ]  # 1.5-pt tick half + 1.5-pt pad
-    xt, labs, boxes = x_ticks(
-        ax, fig, lo, hi, zero=False, scale=scale, ms_labels=ms_labels, renderer=renderer, text_style=text_style
-    )
-    inv = ax.transData.inverted()
-    pt = fig.dpi / 72  # display pixels per point
-    ax.set_xticks(xt, [])
-    ax.annotate(
-        "ms" if ms_labels else "s",
-        (hi, 0),
-        xytext=(3, 0),
-        textcoords="offset points",
-        fontsize=tick_pt,
-        ha="left",
-        va="center",
-        annotation_clip=False,
-        **text_style,
-    )  # unit at the end of the x-axis, like µV at the top of the y-axis
-    y0 = ax.transData.transform((0, 0))[1]
-    ybox = [t.get_window_extent(renderer) for t in ylabels]
-
-    # Fixed side for ALL x-tick labels across all subplots.
-    go_up = force_side == "above"
-    win_list = list(windows) if windows else []
-    off_fixed = 3.0
-
-    def _hits_y(bb, off_val, text_h, up):
-        lo_, hi_ = (
-            (y0 + off_val * pt, y0 + (off_val + text_h) * pt)
-            if up
-            else (y0 - (off_val + text_h) * pt, y0 - off_val * pt)
-        )
-        g = 2 * pt
-        return any(bb.x0 - g < yb.x1 and yb.x0 < bb.x1 + g and lo_ - g < yb.y1 and yb.y0 < hi_ + g for yb in ybox)
-
-    def _hits_window(v, bb):
-        if not win_list:
-            return False
-        (x0, _), (x1, _) = inv.transform([(bb.x0, 0), (bb.x1, 0)])
-        lx0, lx1 = min(x0, x1), max(x0, x1)
-        for w in win_list:
-            wa, wb = float(w[0]), float(w[1])
-            if (wa <= v <= wb) or (lx0 < wb and lx1 > wa):
-                return True
-        return False
-
-    pts = curve_points(ax)
-
-    def _covers_curve(t):
-        return on_curve(pts, t.get_window_extent(renderer).shrunk(0.9, 0.8))
-
-    if show_xlabels:
-        for v, lab, bb in zip(xt, labs, boxes):
-            text_h = bb.height / pt
-            if _hits_window(v, bb):
-                continue  # never place a tick label inside a shaded component window
-            if _hits_y(bb, off_fixed, text_h, go_up):
-                continue  # drop only if it would collide with y-tick labels
-            off = off_fixed if go_up else -off_fixed
-            lbl = ax.annotate(
-                lab,
-                (v, 0),
-                xytext=(0, off),
-                textcoords="offset points",
-                fontsize=tick_pt,
-                ha="center",
-                va="bottom" if go_up else "top",
-                **text_style,
-            )
-            if _covers_curve(lbl) and v == xt[0]:
-                lbl.xyann = (-1.5, off)
-                lbl.set_ha("right")
-            if _covers_curve(lbl):
-                lbl.remove()
-    unit = None
-    if unit_label:
-        unit = ax.annotate(
-            unit_label,
-            (0, 1.0),
-            xycoords=ax.get_xaxis_transform(),
-            xytext=(3.5, 0),
-            textcoords="offset points",
-            fontsize=tick_pt,
-            va="top",
-            ha="left",
-            **text_style,
-        )
-        if on_curve(pts, unit.get_window_extent(renderer)):  # lines pass right of the axis top: try its left
-            unit.xyann = (-3.5, 0)
-            unit.set_ha("right")
-            ub = unit.get_window_extent(renderer)
-            if on_curve(pts, ub) or any(ub.overlaps(t.get_window_extent(renderer)) for t in ylabels):
-                unit.xyann = (3.5, 0)
-                unit.set_ha("left")
-    from ._style import DARK_SLIDE_BG, resolve_active_style
-
-    active = resolve_active_style()
-    mask_fc = active.axes_facecolor if active.axes_facecolor is not None else active.facecolor
-    if not mask_fc or str(mask_fc).lower() == "none":
-        mask_fc = DARK_SLIDE_BG if active.ppt_theme == "dark" else "white"
-    from matplotlib.patheffects import withStroke
-
-    halo = [withStroke(linewidth=1.6, foreground=mask_fc)]  # a filled box would hide the waveform behind it
-    targets = ylabels + ([unit] if unit is not None else [])
-    for t in targets:
-        if _covers_curve(t):
-            t.set_path_effects(halo)
-
-
 LEGEND_KW = dict(handlelength=1.2, labelspacing=0.3, borderaxespad=0.3)
 
 UNIT_ROOM_PT = 10.0  # the y-axis reaches at least this far above the x-axis: room for "µV" at its top (rule T1)
@@ -446,28 +239,35 @@ def data_ylim(stats, height_pt=None, negative_up=False):
     return ylim
 
 
+def names_apart(windows, size_pt, width_pt, span):
+    """Where the name of each window goes: its middle, moved sideways just so far that neighbours do not touch."""
+    at = [(w[0] + w[1]) / 2 for w in windows]
+    half = [0.35 * size_pt * len(w[2]) / width_pt * span if len(w) > 2 and w[2] else 0.0 for w in windows]
+    named = sorted((i for i, h in enumerate(half) if h), key=at.__getitem__)
+    for _ in range(50):  # moving one pair may push the next
+        for a, b in zip(named, named[1:]):
+            short = max(0.0, half[a] + half[b] - (at[b] - at[a])) / 2
+            at[a], at[b] = at[a] - short, at[b] + short
+    return at, half
+
+
+def room_for_names(ylim, x, low, high, windows, size_pt, panel_pt, negative_up=False):
+    """``ylim`` with its top moved so far up that no curve reaches a window's name, which hangs from the top edge."""
+    (width, height), (bottom, top) = panel_pt, ylim[::-1] if negative_up else ylim
+    strip = 0.03 + (1.2 * size_pt + 1) / height
+    for middle, reach in zip(*names_apart(windows, size_pt, width, x[-1] - x[0])):
+        under = np.abs(x - middle) <= reach
+        if reach and under.any():
+            curve = low[under].min() if negative_up else high[under].max()
+            need = (curve - strip * bottom) / (1 - strip)
+            top = min(top, need) if negative_up else max(top, need)
+    return [float(v) for v in ((top, bottom) if negative_up else (bottom, top))]
+
+
 def row_major(items, ncol):
     """Reorder legend entries so Matplotlib's column-wise fill reads left to right, row by row."""
     items = list(items)
     return [items[i] for c in range(ncol) for i in range(c, len(items), ncol)]
-
-
-def legend_room(series, x, lo, hi, ylim, width, windows, axis_frac):
-    """Single-panel legend (upper/lower right): free fraction of the axes above and below the visible lines inside
-    the right strip the legend covers; the x-axis and one tick-label line on each side count as occupied. A gray
-    window band reaching into the strip blocks both corners: (-inf, -inf)."""
-    edge = (hi - lo) * (width + 0.02)
-    if any(comp_overlaps(w, (hi - edge, hi)) for w in windows):
-        return -np.inf, -np.inf
-    strip = x >= hi - edge
-    span = ylim[1] - ylim[0]
-    top = max(max((m + (0 if e is None else e))[strip].max() for m, e in series), axis_frac * span)
-    bottom = min(min((m - (0 if e is None else e))[strip].min() for m, e in series), -axis_frac * span)
-    return (ylim[1] - top) / span, (bottom - ylim[0]) / span
-
-
-def comp_overlaps(a, b):
-    return a[0] < b[1] and a[1] > b[0]
 
 
 def journal_l_axes(
@@ -495,6 +295,7 @@ def journal_l_axes(
     zero_v_lw=None,
     zero_h_color=None,
     zero_h_lw=None,
+    zero_lines=True,
 ):
     """Default journal L-shaped axes: left+bottom spines outward with tone-aware ink/spine/zero hierarchy."""
     from ._style import resolve_active_style
@@ -515,10 +316,9 @@ def journal_l_axes(
 
     ax.set_xlim(lo, hi)
     ax.set_ylim(*(ylim[::-1] if negative_up else ylim))
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    for side in ("left", "bottom"):
-        ax.spines[side].set_visible(True)
+    sides = ("left", "bottom") if active.spines is None else active.spines
+    for side in ("left", "bottom", "top", "right"):
+        ax.spines[side].set_visible(side in sides)
         ax.spines[side].set_position(("outward", 0))
         ax.spines[side].set_linewidth(use_lw)
         ax.spines[side].set_edgecolor(use_spine)
@@ -532,9 +332,10 @@ def journal_l_axes(
         labelcolor=use_muted,
         pad=2.5,
     )
-    ax.axhline(0.0, color=use_zh_col, lw=use_zh_lw, ls="-", zorder=1)
-    if lo <= 0 <= hi:
-        ax.axvline(0.0, color=use_zv_col, lw=use_zv_lw, ls="--", zorder=1)
+    if zero_lines:
+        ax.axhline(0.0, color=use_zh_col, lw=use_zh_lw, ls="-", zorder=1)
+        if lo <= 0 <= hi:
+            ax.axvline(0.0, color=use_zv_col, lw=use_zv_lw, ls="--", zorder=1)
     xt, labs, _ = x_ticks(
         ax, fig, lo, hi, zero=True, scale=scale, ms_labels=ms_labels, renderer=renderer, text_style=text_style
     )

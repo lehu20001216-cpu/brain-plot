@@ -1,4 +1,4 @@
-"""Offscreen 3-D cortical surface renderer for ``bp.source.plot(..., kind='3d')``.
+"""Offscreen 3-D cortical surface renderer for ``bp.source.cortex``.
 
 Implements an offscreen PyVista cortical surface rendering pipeline with:
 - Lazy ``pyvista`` import (never imported at ``brainplot`` package import time)
@@ -37,28 +37,35 @@ _VALID_SURFACES = ("inflated", "pial")
 
 @lru_cache(maxsize=8)
 def _threshold_cmap(cmap_name: str):
+    """Match MNE ``_linearize_map``: alpha ramps 0 -> 1 from fmin (0) to fmid (0.5), then stays 1."""
     import matplotlib
     import matplotlib.colors
 
-    lut = matplotlib.colormaps[cmap_name](np.linspace(0.0, 1.0, 256))
-    lut[0, 3] = 0.0
+    interp_to = np.linspace(0.0, 1.0, 256)
+    ctrl_norm = (0.0, 0.5, 1.0)
+    lut = np.array(matplotlib.colormaps[cmap_name](interp_to))
+    lut[:, 3] = np.interp(interp_to, ctrl_norm, (0.0, 1.0, 1.0))
     return matplotlib.colors.ListedColormap(lut)
 
 
 def threshold_cmap(cmap_name: str = "hot"):
-    """Return a colormap whose lowest LUT entry is transparent (values <= fmin reveal grey cortex)."""
+    """Return a colormap whose alpha ramps from 0 at ``fmin`` to 1 at ``fmid`` (matching MNE)."""
     return _threshold_cmap(str(cmap_name))
 
 
 def signed_threshold_cmap(cmap_name: str, fmin: float, fmax: float):
-    """Diverging colormap over ``[-fmax, fmax]`` that is transparent where ``|value| <= fmin``."""
+    """Diverging colormap over ``[-fmax, fmax]`` matching MNE ``_linearize_map`` transparency."""
     import matplotlib
     import matplotlib.colors
 
-    x = np.linspace(-1.0, 1.0, 256) * float(fmax)
-    depth = np.clip((np.abs(x) - fmin) / max(fmax - fmin, 1e-12), 0.0, 1.0)
-    lut = matplotlib.colormaps[cmap_name](0.5 + 0.5 * np.sign(x) * (0.3 + 0.7 * depth))  # start at a visible tint
-    lut[np.abs(x) <= fmin, 3] = 0.0
+    fmid = 0.5 * (float(fmin) + float(fmax))
+    scale_pts = np.array([float(fmin), fmid, float(fmax)], dtype=float)
+    ctrl_norm = np.concatenate([-scale_pts[::-1] / scale_pts[2], [0.0], scale_pts / scale_pts[2]]) / 2.0 + 0.5
+    linear_norm = [0.0, 0.25, 0.5, 0.5, 0.5, 0.75, 1.0]
+    trans_norm = [1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0]
+    interp_to = np.linspace(0.0, 1.0, 256)
+    lut = np.array(matplotlib.colormaps[cmap_name](np.interp(interp_to, ctrl_norm, linear_norm)))
+    lut[:, 3] = np.interp(interp_to, ctrl_norm, trans_norm)
     return matplotlib.colors.ListedColormap(lut)
 
 
@@ -321,8 +328,7 @@ class BrainRenderer:
             t = np.zeros(n_verts, dtype=np.float64)
             above = active_mask & np.isfinite(smoothed) & (smoothed > float(fmin))
             if np.any(above):
-                norm_vals = np.clip((smoothed[above] - float(fmin)) / denom, 0.0, 1.0)
-                t[above] = (1.0 / 255.0) + norm_vals * (254.0 / 255.0)
+                t[above] = np.clip((smoothed[above] - float(fmin)) / denom, 0.0, 1.0)
 
         rgba = cmap(t)
         alpha = rgba[:, 3:4]
@@ -359,28 +365,33 @@ def _extract_stc_hemi_values(
     stc: Any,
     *,
     time: float | None = None,
-    window: tuple[float, float] | None = None,
+    windows: Any = None,
 ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], str]:
     """Extract per-hemisphere 1-D vertex values and vertex indices from an ``mne.SourceEstimate``."""
+    from .._masks import normalize_windows
+
     if not (hasattr(stc, "vertices") and hasattr(stc, "data") and hasattr(stc, "times")):
         raise TypeError(
             "3-D cortical plotting requires an mne.SourceEstimate with 'vertices', 'data', and 'times' attributes."
         )
-    if time is not None and window is not None:
-        raise ValueError("Specify either 'time' or 'window', not both.")
+    if time is not None and windows is not None:
+        raise ValueError("Specify either 'time' or 'windows', not both.")
 
     times = np.asarray(stc.times, dtype=float)
     data = np.asarray(stc.data, dtype=float)
     if data.ndim != 2 or data.shape[1] != times.size:
         raise ValueError(f"SourceEstimate data shape {data.shape} does not match times length {times.size}.")
 
-    if window is not None:
-        tmin, tmax = float(window[0]), float(window[1])
+    if windows is not None:
+        win_list = normalize_windows(windows)
+        if not win_list or len(win_list) != 1:
+            raise ValueError("windows must be one (tmin, tmax) pair in seconds.")
+        tmin, tmax = float(win_list[0][0]), float(win_list[0][1])
         if not np.isfinite([tmin, tmax]).all() or tmin > tmax:
-            raise ValueError("window must be a finite (tmin, tmax) pair in seconds with tmin <= tmax.")
+            raise ValueError("windows must be a finite (tmin, tmax) pair in seconds with tmin <= tmax.")
         sel = (times >= tmin) & (times <= tmax)
         if not np.any(sel):
-            raise ValueError(f"window ({tmin}, {tmax}) s contains no samples in stc.times.")
+            raise ValueError(f"windows ({tmin}, {tmax}) s contains no samples in stc.times.")
         vec = data[:, sel].mean(axis=1)
         time_label = f"{tmin * 1000:g}–{tmax * 1000:g} ms"
     elif time is not None:
@@ -458,7 +469,7 @@ def plot_source_3d(
     views: str | Sequence[str] = "lateral",
     surface: str = "inflated",
     time: float | None = None,
-    window: tuple[float, float] | None = None,
+    windows: tuple[float, float] | Sequence[tuple[float, float]] | None = None,
     threshold_pct: float = 90.0,
     max_pct: float = 99.5,
     cmap: str | None = None,
@@ -467,7 +478,7 @@ def plot_source_3d(
     subject: str | None = None,
     size: int = 800,
     colorbar_label: str = "Source amplitude",
-    clim: tuple[float, float] | None = None,
+    vlim: tuple[float, float] | None = None,
     ax: Any = None,
     cax: Any = None,
     subfig: Any = None,
@@ -488,7 +499,7 @@ def plot_source_3d(
         FreeSurfer surface mesh.
     time : float | None, optional
         Single timepoint in seconds to plot.
-    window : tuple of (float, float) | None, optional
+    windows : tuple of (float, float) | None, optional
         Time window ``(tmin, tmax)`` in seconds to average.
     threshold_pct : float, default 90.0
         Percentile for ``fmin`` below which the cortex remains grey.
@@ -507,7 +518,7 @@ def plot_source_3d(
         Offscreen screenshot resolution in pixels.
     colorbar_label : str, default 'Source amplitude'
         Label for the horizontal colorbar.
-    clim : tuple of (float, float) | None, optional
+    vlim : tuple of (float, float) | None, optional
         Fixed ``(fmin, fmax)``, so several windows or conditions share one scale. Overrides both percentiles.
     ax, cax, subfig : matplotlib containers, optional
         Optional target containers for composition inside ``bp.mosaic``.
@@ -532,12 +543,12 @@ def plot_source_3d(
         raise ValueError("Cannot specify both 'ax' and 'subfig'.")
 
     hemis = ["lh", "rh"] if hemi == "both" else [hemi]
-    values_by_hemi, verts_by_hemi, _time_label = _extract_stc_hemi_values(data, time=time, window=window)
+    values_by_hemi, verts_by_hemi, _time_label = _extract_stc_hemi_values(data, time=time, windows=windows)
     fmin, fmid, fmax = _compute_clim(values_by_hemi, hemis, threshold_pct=threshold_pct, max_pct=max_pct)
-    if clim is not None:
-        fmin, fmax = map(float, clim)
+    if vlim is not None:
+        fmin, fmax = map(float, vlim)
         if not fmin < fmax:
-            raise ValueError(f"clim must be (fmin, fmax) with fmin < fmax; got {clim!r}.")
+            raise ValueError(f"vlim must be (fmin, fmax) with fmin < fmax; got {vlim!r}.")
         fmid = 0.5 * (fmin + fmax)
     if signed and not 0 <= fmin < fmax:
         raise ValueError(f"signed maps need 0 <= fmin < fmax; got ({fmin}, {fmax}).")
@@ -594,7 +605,6 @@ def plot_source_3d(
     from .._style import resolve_style
 
     active = resolve_style(style)
-    is_legacy = active.name == "legacy"
     lo = -fmax if signed else fmin
     norm = mcolors.Normalize(vmin=lo, vmax=fmax)
     bar_cmap = signed_threshold_cmap(cmap, fmin, fmax) if signed else threshold_cmap(cmap)
@@ -652,7 +662,7 @@ def plot_source_3d(
         hdr = "L" if h == "lh" else "R"
         if len(view_list) > 1:
             hdr = f"{hdr} ({view})"
-        ax_i.set_title(hdr, fontproperties=house_font(7.5, legacy=is_legacy), color=active.ink, pad=3)
+        ax_i.set_title(hdr, fontproperties=house_font(7.5), color=active.ink, pad=3)
         img_axes.append(ax_i)
 
     cbar_ax = cax if cax is not None else container.add_subplot(gs[1, :])
@@ -667,8 +677,8 @@ def plot_source_3d(
     cb.outline.set_edgecolor(active.ink)
     cb.ax.tick_params(labelsize=6.5, length=2.0, width=0.5, colors=active.ink)
     for lbl in cb.ax.get_xticklabels():
-        lbl.set_fontproperties(house_font(6.5, legacy=is_legacy))
-    cb.set_label(colorbar_label, fontproperties=house_font(7.0, legacy=is_legacy), color=active.ink, labelpad=2)
+        lbl.set_fontproperties(house_font(6.5))
+    cb.set_label(colorbar_label, fontproperties=house_font(7.0), color=active.ink, labelpad=2)
 
     root_fig._brainplot_provenance = {
         "steps": [

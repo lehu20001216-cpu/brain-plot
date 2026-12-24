@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sys
 from dataclasses import replace
-from functools import partial
 from pathlib import Path
 
 import matplotlib
@@ -23,16 +22,13 @@ if str(REPO_ROOT) not in sys.path:
 import brainplot as bp
 from brainplot._render._axes import style_colorbar
 from brainplot.mosaic import (
-    compose_mosaic,
     panel_spec,
     shared_rounded_vlim,
-    shared_topo_scale,
-    topo_maps_panel_spec,
 )
 from examples.build_real_eeg_fixture import _fit_microstates_kmeans
 
 OUT_DIR = REPO_ROOT / "docs" / "images"
-D = np.load(Path(__file__).resolve().parent / "data" / "erpcore.npz")
+D = np.load(Path(__file__).resolve().parents[1] / "brainplot" / "_data" / "erpcore.npz")
 CH = [str(c) for c in D["names"]]
 MONTAGE = next(
     m for m in ("colin27_1005", "standard_1005") if m in mne.channels.get_builtin_montages()
@@ -61,13 +57,6 @@ def mean_in(x: np.ndarray, t: np.ndarray, w: tuple[float, float]) -> np.ndarray:
     return x[..., (t >= w[0] - 1e-9) & (t <= w[1] + 1e-9)].mean(-1)
 
 
-def within_ci(x: np.ndarray) -> np.ndarray:
-    """95% interval without between-participant offsets (Cousineau-Morey); x: participants x conditions x time."""
-    n, c = x.shape[:2]
-    y = x - x.mean(1, keepdims=True) + x.mean((0, 1))
-    return stats.t.ppf(0.975, n - 1) * y.std(0, ddof=1) / np.sqrt(n) * np.sqrt(c / (c - 1))
-
-
 def evoked(x: np.ndarray, t: np.ndarray) -> mne.EvokedArray:
     return mne.EvokedArray(x * 1e-6, INFO.copy(), tmin=t[0], verbose="ERROR")
 
@@ -75,28 +64,6 @@ def evoked(x: np.ndarray, t: np.ndarray) -> mne.EvokedArray:
 def cluster_sites(comp: str) -> np.ndarray:
     """Channels inside a significant cluster for more than half of the measurement window."""
     return mean_in(D[f"{comp}_sig"].astype(float), D[f"{comp}_tw"], WINDOW[comp]) > 0.5
-
-
-def wave_panel(comp: str, size: tuple[float, float], **kw):
-    x, t = data(comp)
-    y = x[:, :, CH.index(SITE[comp])]
-
-    def draw(ax):
-        d = bp.erp.plot(
-            {n: evoked(g, t) for n, g in zip(NAMES[comp], x.mean(0))},
-            picks=[SITE[comp]],
-            band=within_ci(y) * 1e-6,
-            windows=[(*WINDOW[comp], "")],
-            roi_label=False,
-            ax=ax,
-            compose=True,
-        )
-        lo, hi = ax.get_ylim()
-        ax.set_ylim(lo, hi + 0.22 * (hi - lo))
-        key(ax, NAMES[comp], [ln.get_color() for ln in ax.lines[:2]], loc="upper left", ncol=2, columnspacing=1.0)
-        return d
-
-    return panel_spec(draw, size, **kw)
 
 
 def key(ax, names, colors, **kw):
@@ -116,28 +83,18 @@ def key(ax, names, colors, **kw):
 
 
 def example_erp():
-    """Four components: the two conditions on top, the difference on the head below."""
-    panels, top, low, diff = {}, [], [], {}
-    for comp in NAMES:
+    """One row per component: the waves, each condition on the head, then their difference; every row has the same scale."""
+    rows = []
+    for comp, window in WINDOW.items():
         x, t = data(comp)
-        diff[comp] = mean_in(x[:, 0] - x[:, 1], t, WINDOW[comp]).mean(0)
-    vlim, cmap = shared_topo_scale(list(diff.values()), INFO)
-    for comp in NAMES:
-        w = [round(1000 * s) for s in WINDOW[comp]]
-        panels[comp] = wave_panel(comp, (35, 32), title=f"{comp}, {SITE[comp]}")
-        panels[f"{comp}_map"] = topo_maps_panel_spec(
-            [diff[comp]],
-            INFO,
-            labels=[f"{NAMES[comp][0]} − {NAMES[comp][1].lower()}\n{w[0]}–{w[1]} ms"],
-            masks=[cluster_sites(comp)],
-            vlim=vlim,
-            cmap=cmap,
-            diameter_mm=15.0,
-            label_panel=False,
+        both = {name: evoked(v, t) for name, v in zip(NAMES[comp], x.mean(0))}
+        rows.append(
+            [
+                bp.erp.waveform.panel(both, picks=SITE[comp], title=comp),
+                bp.topo.topomap.panel(both, windows=window, difference=True, mask=cluster_sites(comp)),
+            ]
         )
-        top.append(comp)
-        low.append(f"{comp}_map")
-    return compose_mosaic([[*top, "."], [*low, "cbar"]], panels)
+    return bp.compose(*rows)
 
 
 def example_microstate():
@@ -147,11 +104,11 @@ def example_microstate():
     k = (t >= 0) & (t <= 0.6)
     centers = _fit_microstates_kmeans(np.concatenate(list(x[..., k]), axis=1), k=4, seed=42)
     first = [np.flatnonzero(np.abs(x.mean(0)[:, k].T @ centers.T).argmax(1) == i).mean() for i in range(4)]
-    return bp.microstate.states(
+    return bp.microstate.templates_butterfly_ribbon(
         {n: evoked(g, t) for n, g in zip(NAMES["N170"], x)},
         centers[np.argsort(first)],
         grid=[list(NAMES["N170"])],
-        window_ms=(0, 600),
+        windows=(0.0, 0.6),
     )
 
 
@@ -180,53 +137,25 @@ def example_decoding():
     diag = np.array([np.diag(s) for s in g])
     tt, ch = D["tfr_t"], CH.index("PO8")
     kt = (tt >= -0.1) & (tt <= 0.5)
-    v = np.ceil((g.mean(0).max() - 0.5) * 50) / 50
-    return compose_mosaic(
-        [["a", "cbar:dB", "b", "c", "cbar:AUC"]],
-        {
-            "a": panel_spec(
-                partial(bp.tfr.plot, D["tfr"][0, ch][:, kt], times=tt[kt], freqs=D["tfr_f"], unit="dB"),
-                (44, 36),
-                title="Faces, PO8",
-            ),
-            "b": panel_spec(
-                partial(
-                    bp.decoding.timecourse,
-                    t,
-                    diag.mean(0),
-                    sem=diag.std(0, ddof=1) / np.sqrt(len(diag)),
-                    sig_mask=above_chance(diag),
-                    chance=0.5,
-                    metric="AUC",
-                ),
-                (48, 36),
-                title="Faces vs cars",
-            ),
-            "c": panel_spec(
-                partial(
-                    bp.decoding.generalization,
-                    t,
-                    g.mean(0),
-                    sig_mask=above_chance(g),
-                    vlim=(0.5 - v, 0.5 + v),
-                    chance=0.5,
-                    metric="AUC",
-                ),
-                (36, 36),
-                title="Generalization",
-            ),
-        },
+    auc = {"chance": 0.5, "metric": "AUC"}
+    sem = diag.std(0, ddof=1) / np.sqrt(len(diag))
+    power, decoding, generalization = (f.panel for f in (bp.tfr.tfr, bp.decoding.decoding, bp.decoding.generalization))
+    return bp.compose(
+        [
+            power(D["tfr"][0, ch][:, kt], times=tt[kt], freqs=D["tfr_f"], unit="dB", title="Faces, PO8"),
+            decoding(t, diag.mean(0), ci=sem, mask=above_chance(diag), title="Faces vs cars", **auc),
+            generalization(t, g.mean(0), mask=above_chance(g), title="Generalization", **auc),
+        ]
     )
 
 
 def example_animation() -> Path:
     x, t = data("N170")
     both = {n: evoked(g, t) for n, g in zip(NAMES["N170"], x.mean(0))}
-    return bp.topo.animate(
+    return bp.erp.waveform_topomap(
         both,
-        OUT_DIR / "example-animation.gif",
+        gif=OUT_DIR / "example-animation.gif",
         picks=["PO8"],
-        band=within_ci(x[:, :, CH.index("PO8")]) * 1e-6,
         times=np.arange(0, 0.401, 0.01),
         average=0.01,
     )
@@ -239,7 +168,6 @@ def example_look():
 
     def panel(comp, letter):
         x, t = data(comp)
-        y = x[:, :, CH.index(SITE[comp])]
         w = [WINDOW[comp]] if letter != "a" else [(0.08, 0.11), WINDOW[comp]]  # panel a holds two rows of maps
         maps = [m for q in w for m in mean_in(x, t, q).mean(0)]
         v = shared_rounded_vlim(maps, INFO)
@@ -248,7 +176,6 @@ def example_look():
             d = bp.erp.plot(
                 {n: evoked(g, t) for n, g in zip(NAMES[comp], x.mean(0))},
                 picks=[SITE[comp]],
-                band=within_ci(y) * 1e-6,
                 roi_label=False,
                 style=pair,
                 ax=ax,

@@ -1,4 +1,4 @@
-"""Sensor topography primitives shared by the library and legacy renderers."""
+"""Sensor topography primitives shared by every scalp map."""
 
 from __future__ import annotations
 
@@ -7,8 +7,10 @@ from collections.abc import Mapping
 import numpy as np
 
 from brainplot._house import ERP_CMAP, MM, TOPO, common_sphere
-from brainplot._inputs import require_voltage, scale_eeg, seconds
-from brainplot._render._axes import apply_style, house_font, new_ax, style_colorbar
+from brainplot._inputs import check_channels, require_voltage, scale_eeg, seconds
+from brainplot._parts import LOOKS, note, part_looks, size_in, tag
+from brainplot._style import resolve_active_style
+from brainplot._render._axes import apply_style, house_font, new_ax, own_colorbar, style_colorbar
 
 
 def _root_figure(obj):
@@ -19,29 +21,37 @@ def _root_figure(obj):
     return fig
 
 
-TOPO_BANDS = 10  # colour steps from one end of the scale to the other; even, so zero falls on an edge
+def map_steps() -> int:
+    """Flat colours in a map: ``bp.theme(parts={"image": {"steps": 10}})``, else the number of the active style."""
+    from .._style import resolve_active_style
+
+    active = resolve_active_style()
+    paper = active.parts.get("image")
+    return (paper.get("steps") if isinstance(paper, dict) else None) or active.topo_steps
 
 
 def banded_cmap(cmap, n: int | None = None):
-    """``cmap`` cut into ``n`` flat steps (the active style's number by default), the same in a map and its colour bar."""
+    """``cmap`` cut into ``n`` flat steps (``map_steps`` by default), the same in a map and its colour bar."""
     from matplotlib import colormaps
     from matplotlib.colors import ListedColormap
 
-    from .._style import resolve_active_style
-
-    n = resolve_active_style().topo_steps if n is None else n
+    n = map_steps() if n is None else n
     cm = colormaps[cmap] if isinstance(cmap, str) else cmap
     return cm if cm.N <= 32 else ListedColormap(cm(np.linspace(0, 1, n)), name=f"{cm.name}_{n}")
 
 
-def _style_topomap_contours(cn) -> None:
-    """Hairline dotted contours on the edges between colour steps; plain black lines when the style asks for them."""
+def _style_topomap_contours(cn, stepped: bool = False) -> None:
+    """Faint contours: dotted on the edges between flat colours, solid on a smooth map; or black if the style says so."""
     from .._style import resolve_active_style
 
     if cn is None or not hasattr(cn, "levels"):
         return
-    if resolve_active_style().topo_contours == "solid":
+    mode = resolve_active_style().topo_contours
+    if mode == "solid":
         cn.set(edgecolor="black", linewidth=0.45, linestyle="solid")
+        return
+    if mode == "hairline" and not stepped:
+        cn.set(edgecolor=(0.10, 0.12, 0.15, 0.30), linewidth=0.3, linestyle="solid")
         return
     try:
         cn.set_edgecolor((0.12, 0.12, 0.12, 0.7))
@@ -51,15 +61,21 @@ def _style_topomap_contours(cn) -> None:
         pass
 
 
-def _style_head_outline(ax) -> None:
+def _style_head_outline(ax, look=None) -> None:
     from matplotlib.collections import PathCollection
+
+    head = LOOKS["topomap"]["head"] if look is None else look("head")
+    dot = LOOKS["topomap"]["sensor"]
 
     for ln in ax.lines:
         if ln.get_linestyle() != "None" and ln.get_linewidth() > 0:  # sensor and mask markers have no line
-            ln.set(color="#111111", linewidth=0.9)
+            ln.set(visible=False) if head is None else ln.set(color=head["color"], linewidth=head["width"])
+            tag("head", ln)
     for dots in ax.collections:
         if isinstance(dots, PathCollection):  # MNE draws every electrode as a hollow ring
-            dots.set(facecolor="#111111", linewidth=0, sizes=[1.6])
+            use = dot if look is None else look("sensor", show=True)
+            dots.set(facecolor=use["color"], linewidth=0, sizes=[use["size"] ** 2], alpha=use["alpha"])
+            tag("sensor", dots)
 
 
 def _validate_topomap_min_channels(values, pos=None) -> None:
@@ -76,29 +92,51 @@ def _validate_topomap_min_channels(values, pos=None) -> None:
         )
 
 
-def draw_topomap(values, pos, *, axes, show=False, legacy=False, **kwargs):
-    """Draw a prepared map using MNE; callers supply the axis and render settings."""
+_CONTOUR = {"color": "edgecolor", "width": "linewidth", "style": "linestyle", "alpha": "alpha"}
+
+
+def draw_topomap(values, pos, *, axes, show=False, look=None, **kwargs):
+    """Draw a prepared map using MNE; callers supply the axis and render settings, ``look`` the looks of the parts."""
     from mne.viz import plot_topomap
 
     from .._style import resolve_active_style
 
     _validate_topomap_min_channels(values, pos)
-    vlim = kwargs.get("vlim")
-    if not legacy and vlim is not None and None not in vlim:
-        kwargs["cmap"] = banded_cmap(kwargs.get("cmap") or ERP_CMAP)
+    vlim, stepped = kwargs.get("vlim"), False
+    if vlim is not None and None not in vlim:
+        surface = look("image") if look is not None else None
+        kwargs["cmap"] = banded_cmap(kwargs.get("cmap") or ERP_CMAP, surface["steps"] if surface else None)
+        stepped = kwargs["cmap"].N <= 32
         kwargs.setdefault("res", 256)  # 64 pixels leave stairs on the edges between steps
         if resolve_active_style().topo_contours == "none":
             kwargs["contours"] = 0
         elif np.size(kwargs.get("contours", 1)) > 1 or kwargs.get("contours", 1):
             n = kwargs["cmap"].N if kwargs["cmap"].N <= 32 else 8  # a smooth map needs only a few lines
             kwargs["contours"] = np.linspace(*map(float, vlim), min(n, 16) + 1)[1:-1]
+    if look is not None:
+        surface, lines = look("image"), look("contour")
+        if surface is None:
+            raise ValueError("the image of a topomap cannot be switched off; it is the figure.")
+        if lines is None:
+            kwargs["contours"] = 0
+    before = set(axes.lines)
     im, cn = plot_topomap(values, pos, axes=axes, show=show, **kwargs)
     axes._brainplot_is_topomap = True
-    if not legacy:
-        _style_topomap_contours(cn)
-        _style_head_outline(axes)
-        # Align top edge of aspect='equal' topomaps with adjacent rectangular subplots so row titles align.
-        axes.set_anchor("N")
+    tag("image", im)
+    if cn is not None:
+        tag("contour", cn)
+    tag("significance", *(ln for ln in axes.lines if ln not in before and ln.get_linestyle() == "None"))
+    tag("name", *axes.texts)
+    _style_topomap_contours(cn, stepped)
+    if look is not None:
+        if surface["alpha"] is not None:
+            im.set_alpha(surface["alpha"])
+        for prop, value in (lines or {}).items():
+            if value is not None:
+                cn.set(**{_CONTOUR[prop]: value})  # color would fill the rings
+    _style_head_outline(axes, look)
+    # Align top edge of aspect='equal' topomaps with adjacent rectangular subplots so row titles align.
+    axes.set_anchor("N")
     return im, cn
 
 
@@ -149,7 +187,7 @@ def _factor(unit, kind, is_evoked):
         if is_evoked:
             return 1e6
         if unit is None:
-            raise ValueError("Set unit='V', unit='mV' or unit='µV' for EEG arrays; times 单位为秒.")
+            raise ValueError("Set unit='V', unit='mV', or unit='uV' for EEG arrays.")
         return scale_eeg(unit)
     native = {"mag": "T", "grad": "T/m"}
     if not is_evoked and (kind not in native or unit != native[kind]):
@@ -161,14 +199,37 @@ def _window_average(value):
     if value is None:
         return 0.0
     if isinstance(value, (bool, np.bool_)):
-        raise ValueError("average must be a non-negative width in seconds; times 单位为秒.")
+        raise ValueError("average must be a non-negative width in seconds.")
     try:
         width = float(value)
     except (TypeError, ValueError):
-        raise ValueError("average must be a non-negative width in seconds; times 单位为秒.") from None
+        raise ValueError("average must be a non-negative width in seconds.") from None
     if not np.isfinite(width) or width < 0:
-        raise ValueError("average must be a non-negative width in seconds; times 单位为秒.")
+        raise ValueError("average must be a non-negative width in seconds.")
     return width
+
+
+def _resolve_topomap_masks(mask, is_evoked, n_channels, n_maps, idx, data_times, nearest_idx):
+    supplied = np.asarray(mask)
+    if supplied.dtype.kind != "b":
+        raise ValueError("mask must contain boolean values.")
+    is_ch_vec = supplied.shape == (n_channels,)
+    is_map_by_ch = supplied.shape == (n_maps, n_channels)
+    is_ch_by_t = is_evoked and supplied.shape == (n_channels, len(data_times))
+    if is_map_by_ch and is_ch_by_t:
+        raise ValueError(
+            f"mask shape {supplied.shape} is ambiguous: it matches both (n_maps, n_channels) "
+            f"and MNE's (n_channels, n_times); pass a 1-D (n_channels,) mask or use distinct counts."
+        )
+    if is_ch_vec:
+        return [supplied[idx]] * n_maps
+    if is_map_by_ch:
+        return list(supplied[:, idx])
+    if is_ch_by_t:
+        # Match MNE mne/viz/topomap.py:3529-3536: slice mask at nearest sample time_idx even with average=.
+        return [supplied[idx, ti] for ti in nearest_idx]
+    extra = " or (n_channels, n_times)" if is_evoked else ""
+    raise ValueError(f"mask must have shape (n_channels,), (n_maps, n_channels){extra} matching info.")
 
 
 def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_channels=None):
@@ -191,23 +252,23 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_ch
     if is_evoked and kind in {"eeg", "ecog", "seeg", "dbs"}:
         require_voltage(picked)
     scale = _factor(unit, kind, is_evoked)
+    nearest_idx: list[int] = []
     if is_evoked:
         if centers is None:
-            raise ValueError("Specify a time or times for Evoked input; times 单位为秒 (times are in seconds).")
+            raise ValueError("Specify times= (in seconds) for Evoked input.")
         t = np.asarray(data.times)
         if np.any(centers < t[0] - 1e-10) or np.any(centers > t[-1] + 1e-10):
-            raise ValueError(f"times 单位为秒 (times are in seconds) and must fall within [{t[0]:g}, {t[-1]:g}] s.")
+            raise ValueError(f"times must be in seconds and fall within [{t[0]:g}, {t[-1]:g}] s.")
         width = _window_average(average)
         selected = data.data[idx]
         rows = []
         for center in centers:
             nearest = int(np.argmin(np.abs(t - center)))
+            nearest_idx.append(nearest)
             if width:
                 inside = np.abs(t - center) <= width / 2 + 1e-10
                 if not inside.any():
-                    raise ValueError(
-                        "An averaging window contains no samples; times 单位为秒 (times are in seconds), as is average."
-                    )
+                    raise ValueError("An averaging window contains no samples; times and average are in seconds.")
                 rows.append(selected[:, inside].mean(axis=1))
             else:
                 rows.append(selected[:, nearest])
@@ -223,12 +284,11 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_ch
         if raw.ndim != 2 or not len(raw) or raw.shape[1] != n_channels:
             raise ValueError("Map data require shape (n_channels,) or (n_maps, n_channels) matching info.")
         if centers is not None and len(centers) != len(raw):
-            raise ValueError("The number of times (times 单位为秒) must match the number of array maps.")
+            raise ValueError("The number of times must match the number of array maps.")
         values = raw[:, idx]
     # MNE receives prepared values and private channel metadata only.
     values = values * scale
-    if not np.isfinite(values).all():
-        raise ValueError("Topomap data must be finite.")
+    check_channels(values.T, [info["ch_names"][i] for i in idx], "Scalp map")
     masks = [None] * len(values)
     if highlight_channels is not None:
         if isinstance(highlight_channels, str):
@@ -249,35 +309,45 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_ch
         hl_mask = np.array([ch in hl_set for ch in picked_names], dtype=bool)
         masks = [hl_mask] * len(values)
     elif mask is not None:
-        supplied = np.asarray(mask)
-        if supplied.dtype.kind != "b":
-            raise ValueError("mask must contain boolean values.")
-        if supplied.shape == (n_channels,):
-            masks = [supplied[idx]] * len(values)
-        elif supplied.shape == (len(values), n_channels):
-            masks = list(supplied[:, idx])
-        else:
-            raise ValueError("mask must have shape (n_channels,) or (n_maps, n_channels) matching info.")
+        masks = _resolve_topomap_masks(
+            mask, is_evoked, n_channels, len(values), idx, data.times if is_evoked else (), nearest_idx
+        )
     return values, picked, kind, masks, idx, n_channels
 
 
 # MNE joins masked sensors with a line unless told otherwise.
-_MASK_MARK = {
-    "marker": "o",
-    "markerfacecolor": "#111111",
-    "markeredgecolor": "white",
-    "markeredgewidth": 0.3,
-    "markersize": 2.2,
-    "linewidth": 0,
-}
 
 
-def _resolve_sensor_kwargs(picked, idx, n_channels, *, sensors, names, mask_params, default_sensors):
+def _mask_mark(look) -> dict:
+    return {
+        "marker": look["marker"],
+        "markerfacecolor": look["color"],
+        "markeredgecolor": look["edge_color"],
+        "markeredgewidth": look["edge_width"],
+        "markersize": look["size"],
+        "linewidth": 0,
+    }
+
+
+_MASK_MARK = _mask_mark(LOOKS["topomap"]["significance"])
+
+
+def _resolve_sensor_kwargs(
+    picked, idx, n_channels, *, sensors, names, mask_params, default_sensors, look=None, marked=False
+):
     use_sensors = default_sensors if sensors is None else sensors
     if not (isinstance(use_sensors, bool) or (isinstance(use_sensors, str) and bool(use_sensors.strip()))):
         raise ValueError(f"sensors must be a boolean or a non-empty marker string; got {use_sensors!r}")
 
     merged_mask_params = dict(_MASK_MARK)
+    if look is not None:
+        if look("sensor", show=bool(use_sensors)) is None:
+            use_sensors = False
+        elif not use_sensors:
+            use_sensors = True
+        mark = look("significance") if marked else None
+        if mark is not None:
+            merged_mask_params = _mask_mark(mark)
     if mask_params is not None:
         if not isinstance(mask_params, Mapping):
             raise ValueError("mask_params must be a dictionary of Matplotlib marker keyword arguments.")
@@ -358,13 +428,15 @@ def _house_maps(vlim, values, picked, kind, cmap):
 def _time_centers(times):
     if times is None:
         return None
+    if isinstance(times, (int, float, np.integer, np.floating)) and not isinstance(times, (bool, np.bool_)):
+        return np.array([seconds([float(times)], size=1, name="times")[0]], dtype=float)
     # Values are sampling requests, not a time series; repeats and explicit ordering are allowed.
     try:
         arr = np.asarray(times)
     except (TypeError, ValueError) as exc:
-        raise ValueError("times must be a 1D sequence; times 单位为秒 (times are in seconds).") from exc
+        raise ValueError("times must be a number or 1D sequence of map centers in seconds.") from exc
     if arr.ndim != 1 or not arr.size:
-        raise ValueError("times must be a non-empty 1D array of map centers; times 单位为秒 (times are in seconds).")
+        raise ValueError("times must be a number or non-empty 1D array of map centers in seconds.")
     return np.array([seconds([value], size=1, name="times")[0] for value in arr], dtype=float)
 
 
@@ -372,7 +444,7 @@ def plot_topomap(
     data,
     *,
     info=None,
-    time=None,
+    times=None,
     average=None,
     picks=None,
     ch_type=None,
@@ -385,9 +457,6 @@ def plot_topomap(
     mask_params=None,
     highlight_channels=None,
     label=None,
-    label_loc="below",
-    label_size=None,
-    label_weight=None,
     row_label=None,
     compose=False,
     ax=None,
@@ -403,12 +472,12 @@ def plot_topomap(
         Evoked containing sensor locations, or prepared values ordered as ``info``.
     info : mne.Info | None
         Channel and montage metadata. Required for arrays, not accepted for Evoked.
-    time : float | None
-        Requested center in seconds (times 单位为秒), required for Evoked.
+    times : float | None
+        Requested center in seconds, required for Evoked.
         Unless averaging, the nearest sample is used. For a prepared array,
         the center is optional and only sets the title, displayed in ms.
     average : float | None
-        Width in seconds of a window centered on ``time``; available sample values
+        Width in seconds of a window centered on ``times``; available sample values
         in the window are averaged. If None or zero, use the nearest sample.
     picks : str, int, sequence of str or int, or None, optional
         Channels to draw. By default use unmarked channels of the chosen type.
@@ -447,9 +516,9 @@ def plot_topomap(
     >>> info = mne.create_info(channels, sfreq=100, ch_types="eeg")
     >>> _ = info.set_montage("biosemi64")
     >>> ax = bp.plot_topomap([-2, -1, 1, 3, 1, 2, 2], info=info,
-    ...                      time=0.3, unit="uV")
+    ...                      times=0.3, unit="uV")
     """
-    centers = None if time is None else _time_centers([time])
+    centers = None if times is None else _time_centers(times)
     values, picked, kind, masks, idx, n_channels = _maps(
         data, info, picks, ch_type, unit, centers, average, mask, highlight_channels=highlight_channels
     )
@@ -458,7 +527,11 @@ def plot_topomap(
     from .._style import resolve_style
 
     active_style = resolve_style(style)
+    look = part_looks("topomap", active_style)
+    styled = look  # the old look has fixed parts but for the names
     use_cmap = active_style.cmap if cmap is None else cmap
+    if styled is not None:
+        use_cmap = (look("image", cmap=cmap) or {"cmap": use_cmap})["cmap"]
     house = _house_maps(vlim, values, picked, kind, use_cmap)
     house.update(
         _resolve_sensor_kwargs(
@@ -469,6 +542,8 @@ def plot_topomap(
             names=names,
             mask_params=mask_params,
             default_sensors=active_style.topomap_sensors,
+            look=styled,
+            marked=any(m is not None and np.any(m) for m in masks),
         )
     )
     if ax is not None and subfig is not None:
@@ -484,7 +559,7 @@ def plot_topomap(
     if subfig is not None:
         if not isinstance(subfig, SubFigure):
             raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
-        if cax is None and active_style.name != "legacy":
+        if cax is None:
             ax, auto_subfig_cax = subfig.subplots(1, 2, gridspec_kw={"width_ratios": [1.0, 0.08]})
         else:
             ax = subfig.add_subplot(111)
@@ -497,77 +572,119 @@ def plot_topomap(
             raise ValueError("cax must be a separate Matplotlib Axes in the same Figure as ax.")
 
     spec = apply_style(ax, style, mode="topomap")
-    im, _cn = draw_topomap(
-        values[0], picked, axes=ax, ch_type=kind, mask=masks[0], legacy=(spec.name == "legacy"), **house
-    )
     cbar_unit = (
         str(unit)
         if unit in _DIMENSIONLESS_UNITS
         else {"eeg": "µV", "ecog": "µV", "seeg": "µV", "dbs": "µV", "mag": "T", "grad": "T/m"}.get(kind, "")
     )
+    im, _cn = draw_topomap(
+        values[0],
+        picked,
+        axes=ax,
+        ch_type=kind,
+        mask=_shown_mask(styled, masks[0]),
+        look=styled,
+        **house,
+    )
+    _note_range(values, house["vlim"], cbar_unit, masks)
     if cbar_unit:
         ax._brainplot_cbar_unit = cbar_unit
+    bar = None
+    if styled is not None and not compose and (active_cax is not None or own_fig):
+        bar = look("colorbar")
+        if bar is None and active_cax is not None:
+            active_cax.set_visible(False)
+            active_cax = None
     if active_cax is not None and not compose:
         cb = _root_figure(ax).colorbar(im, cax=active_cax)
-        style_colorbar(cb, vlim=None if spec.name == "legacy" else house["vlim"], label=cbar_unit)
-    elif own_fig and not compose and spec.name != "legacy":
+        style_colorbar(
+            cb,
+            vlim=house["vlim"],
+            label=cbar_unit if bar is None else bar["label"] or cbar_unit,
+            size=6 if bar is None else bar["size"],
+        )
+        tag("colorbar", cb.ax)
+    elif own_fig and not compose:
         from .._house import MM
         from .._tokens import LAYOUT_TOKENS
 
-        ax.figure.set_size_inches(
-            LAYOUT_TOKENS.topo_single_fig_w_mm * MM,
-            LAYOUT_TOKENS.topo_single_fig_h_mm * MM,
-            forward=True,
-        )
+        size = LAYOUT_TOKENS.topo_single_fig_w_mm * MM, LAYOUT_TOKENS.topo_single_fig_h_mm * MM
+        ax.figure.set_size_inches(*size_in(size), forward=True)
         ax.figure.set_layout_engine("constrained")
-        cb = ax.figure.colorbar(im, ax=ax, shrink=0.72, fraction=0.06, pad=0.04)
-        style_colorbar(cb, vlim=house["vlim"], label=cbar_unit)
-    elif own_fig and spec.name == "legacy":
-        from .._house import MM
-        from .._tokens import LAYOUT_TOKENS
-
-        ax.figure.set_size_inches(
-            LAYOUT_TOKENS.topo_single_fig_h_mm * MM,
-            LAYOUT_TOKENS.topo_single_fig_h_mm * MM,
-            forward=True,
-        )
+        if bar is not None:
+            cb = own_colorbar(
+                ax,
+                im,
+                vlim=house["vlim"],
+                label=bar["label"] or cbar_unit,
+                shrink=0.72 if bar["length"] is None else bar["length"],
+                size=bar["size"],
+            )
+            tag("colorbar", cb.ax)
     if label is not None and str(label) != "":
-        if label_loc not in ("below", "above", "left"):
-            raise ValueError(f"label_loc must be 'below', 'above', or 'left'; got {label_loc!r}.")
-        use_fs = spec.tick_size if label_size is None else float(label_size)
-        fp_lbl = house_font(use_fs, legacy=(spec.name == "legacy"))
-        lbl_kw = {"color": spec.ink, "fontproperties": fp_lbl}
-        if label_weight is not None:
-            lbl_kw["fontweight"] = label_weight
-        if label_loc == "below":
-            ax.text(0.5, -0.06, str(label), transform=ax.transAxes, ha="center", va="top", **lbl_kw)
-        elif label_loc == "above":
-            ax.text(0.5, 1.04, str(label), transform=ax.transAxes, ha="center", va="bottom", **lbl_kw)
-        else:
-            ax.text(-0.10, 0.5, str(label), transform=ax.transAxes, ha="right", va="center", **lbl_kw)
+        _write_name(ax, look, str(label))
     elif centers is not None:
-        lbl = f"{centers[0] * 1000:g} ms"
-        if spec.name == "legacy":
-            ax.set_title(lbl, color=spec.ink, fontproperties=house_font(6.5))
-        else:
-            ax.set_xlabel(lbl, color=spec.ink, fontproperties=house_font(max(6.5, spec.tick_size)), labelpad=2)
+        _write_name(ax, look, f"{centers[0] * 1000:g} ms", base={"size": max(6.5, spec.tick_size)}, on_axis=True)
     if row_label is not None and str(row_label) != "":
-        use_fs = spec.tick_size if label_size is None else float(label_size)
-        fp_row = house_font(use_fs, legacy=(spec.name == "legacy"))
-        ax.text(
-            -0.10,
-            0.5,
-            str(row_label),
-            transform=ax.transAxes,
-            ha="right",
-            va="center",
-            color=spec.ink,
-            fontproperties=fp_row,
-        )
+        _write_name(ax, look, str(row_label), loc="left", of_row=True)
     return ax
 
 
-def _row_axes(axes, n_maps, cax, legacy=False, subfig=None):
+_LABEL_SPOTS = {
+    "below": (0.5, -0.06, "center", "top"),
+    "above": (0.5, 1.04, "center", "bottom"),
+    "left": (-0.10, 0.5, "right", "center"),
+}
+
+
+def _write_name(ax, look, text, *, base=None, loc=None, on_axis=False, of_row=False) -> None:
+    """The name of a map, below the head unless ``name_loc`` moves it. ``of_row``: the name of a whole row, left of it."""
+    named = look("name", base=base)
+    if named is None:
+        return
+    where = loc or named["loc"] or "below"
+    if where not in _LABEL_SPOTS:
+        raise ValueError(f"name_loc must be one of {', '.join(map(repr, _LABEL_SPOTS))}; got {where!r}.")
+    font = {"color": named["color"], "fontproperties": house_font(float(named["size"]))}
+    if named["weight"] is not None and not of_row:
+        font["fontweight"] = named["weight"]
+    if on_axis and where == "below":
+        artist = ax.set_xlabel(text, labelpad=2, **font)
+    else:
+        x, y, ha, va = _LABEL_SPOTS[where]
+        artist = ax.text(x, y, text, transform=ax.transAxes, ha=ha, va=va, **font)
+    tag("name", artist)
+
+
+def _shown_mask(look, mask):
+    """The significance mask, unless that part is off."""
+    return mask if mask is None or look is None or look("significance") is not None else None
+
+
+def _note_range(values, vlim, unit, masks) -> None:
+    """Say in the caption what the colours span, whether maps share it, and what it cuts off."""
+    lo, hi = (f"{v:.3g}".replace("-", "−") for v in vlim)
+    shared = ", the same for all maps" if len(values) > 1 else ""
+    note(f"Colour scale: {lo} to {hi}{' ' + unit if unit else ''}{shared}.")
+    if np.min(values) < vlim[0] - 1e-9 or np.max(values) > vlim[1] + 1e-9:
+        note("Values beyond the scale take the end colours.")
+    if any(m is not None and np.any(m) for m in masks):
+        note("Marked electrodes: significant by the author's test.")
+
+
+def level_with_head(row, cax, length=None):
+    """The automatic bar beside a row of maps, moved level with the head circles instead of the boxes with the nose."""
+    from .._guides import head_center_frac
+
+    mid = head_center_frac(row[-1]) if cax in row[-1].child_axes else None
+    if mid is None:
+        return cax
+    cax.remove()
+    length = 0.84 if length is None else length
+    return row[-1].inset_axes([1.12, mid - length / 2, 0.12, length])
+
+
+def _row_axes(axes, n_maps, cax, subfig=None):
     from matplotlib.axes import Axes
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure, SubFigure
@@ -606,7 +723,8 @@ def _row_axes(axes, n_maps, cax, legacy=False, subfig=None):
         topo_s = LAYOUT_TOKENS.topo_row_mm
         w_mm = snap_width_mm(topo_s * n_maps + 3.0 * max(0, n_maps - 1) + 18.0)
         h_mm = topo_s + 16.0
-        fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=300, facecolor="#FFFFFF")
+        w_mm, h_mm = (v / MM for v in size_in((w_mm * MM, h_mm * MM)))
+        fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=300, facecolor=resolve_active_style().facecolor)
         FigureCanvasAgg(fig)
         left_mm, right_mm, top_mm, bottom_mm = 3.0, 20.0, 9.0, 7.5
         gap_mm = 2.0
@@ -662,7 +780,7 @@ def plot_topomap_row(
     names=None,
     mask_params=None,
     highlight_channels=None,
-    axes=None,
+    ax=None,
     cax=None,
     subfig=None,
     group_title=None,
@@ -678,7 +796,7 @@ def plot_topomap_row(
     info : mne.Info | None
         Channel and montage metadata. Required for arrays, not accepted for Evoked.
     times : array-like of float | None
-        Map centers; times are in seconds (times 单位为秒). Required for Evoked where order
+        Map centers; times are in seconds. Required for Evoked where order
         determines panel order. For prepared arrays, these are optional centers
         used only in titles (displayed in ms unless ``labels`` overrides them).
     average : float | None
@@ -698,7 +816,7 @@ def plot_topomap_row(
         A shared sensor mask, or one per map, aligned to the input channel order.
     cmap : str or matplotlib.colors.Colormap | None
         Color map override. None uses the ERP spec's diverging colormap.
-    axes : matplotlib.axes.Axes, sequence of matplotlib.axes.Axes, or None
+    ax : matplotlib.axes.Axes, sequence of matplotlib.axes.Axes, or None
         One row of distinct Axes in the same Figure (one Axes for a single
         map), or None to create a Figure.
     cax : matplotlib.axes.Axes | None
@@ -736,9 +854,13 @@ def plot_topomap_row(
     from .._style import resolve_style
 
     active_style = resolve_style(style)
+    look = part_looks("topomap", active_style)
+    styled = look  # the old look has fixed parts but for the names
     use_cmap = active_style.cmap if cmap is None else cmap
-    if vlim is None and len(values) >= 4 and active_style.name != "legacy":
-        from .._compose import shared_topo_scale
+    if styled is not None:
+        use_cmap = (look("image", cmap=cmap) or {"cmap": use_cmap})["cmap"]
+    if vlim is None and len(values) >= 4:
+        from .._guides import shared_topo_scale
 
         vlim, use_cmap = shared_topo_scale(values, picked, use_cmap, ch_type=kind)
     house = _house_maps(vlim, values, picked, kind, use_cmap)
@@ -751,9 +873,10 @@ def plot_topomap_row(
             names=names,
             mask_params=mask_params,
             default_sensors=active_style.topomap_sensors,
+            look=styled,
+            marked=any(m is not None and np.any(m) for m in masks),
         )
     )
-    is_legacy = active_style.name == "legacy"
     unit_lbl = None
     if unit in _DIMENSIONLESS_UNITS:
         unit_lbl = str(unit)
@@ -761,30 +884,25 @@ def plot_topomap_row(
         unit_lbl = "µV"
     elif kind in {"mag", "grad"}:
         unit_lbl = "T" if kind == "mag" else "T/m"
-    fig, row, active_cax = _row_axes(axes, len(values), cax, legacy=is_legacy, subfig=subfig)
+    fig, row, active_cax = _row_axes(ax, len(values), cax, subfig=subfig)
     for ax, val, name, marked in zip(row, values, labels, masks):
-        spec = apply_style(ax, style, mode="topomap")
-        im, _ = draw_topomap(val, picked, axes=ax, ch_type=kind, mask=marked, legacy=is_legacy, **house)
+        apply_style(ax, style, mode="topomap")
+        im, _ = draw_topomap(val, picked, axes=ax, ch_type=kind, mask=_shown_mask(styled, marked), look=styled, **house)
         if unit_lbl is not None:
             ax._brainplot_cbar_unit = unit_lbl
         if name is not None:
-            # Condition names always sit below the head model (house rule).
-            ax.text(
-                0.5,
-                -0.06,
-                name,
-                transform=ax.transAxes,
-                ha="center",
-                va="top",
-                color=spec.ink,
-                fontproperties=house_font(spec.tick_size, legacy=is_legacy),
-            )
-    if group_title and not is_legacy:
+            _write_name(ax, look, name)
+    if group_title:
         title_target = subfig if subfig is not None else fig
         title_target.suptitle(
             group_title, color=active_style.ink, fontproperties=house_font(active_style.title_size), fontweight="bold"
         )
-    if active_cax is not None:
-        bar = fig.colorbar(im, cax=active_cax)
-        style_colorbar(bar, vlim=house["vlim"], label=unit_lbl)
+    _note_range(values, house["vlim"], unit_lbl, masks)
+    own = look("colorbar") if active_cax is not None else None
+    if active_cax is not None and own is None:
+        active_cax.set_visible(False)
+    elif active_cax is not None:
+        bar = fig.colorbar(im, cax=level_with_head(row, active_cax, own["length"]))
+        style_colorbar(bar, vlim=house["vlim"], label=own["label"] or unit_lbl, size=own["size"])
+        tag("colorbar", bar.ax)
     return fig

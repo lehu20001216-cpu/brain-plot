@@ -269,7 +269,7 @@ def test_slides_14_and_15_cartool_backfit_real_times_and_subject_order_modes():
         assert np.all((seg >= 0) & (seg < 4)), f"Approach {idx} has invalid/unassigned labels!"
         assert 0.0 <= float(app["gev"]) <= 1.0
 
-    fig14 = plugins.render_plugin("microstate_approach_gfp", data14, ppt={"size": "16:9", "transparent": True})
+    fig14 = plugins.render_plugin("templates_gfp", data14, ppt={"size": "16:9", "transparent": True})
     try:
         assert hasattr(fig14, "_brainplot_provenance")
         assert len(fig14._brainplot_provenance["steps"]) >= 2
@@ -303,7 +303,7 @@ def test_slides_14_and_15_cartool_backfit_real_times_and_subject_order_modes():
         assert np.allclose(data15["approaches"][0]["share"], base_share0, atol=1e-12)
 
         fig15 = plugins.render_plugin(
-            "microstate_approach_share",
+            "templates_ribbon_share",
             data15,
             ppt={"size": "16:9", "transparent": True},
             subject_order=order_mode,
@@ -347,10 +347,10 @@ def test_slides_14_and_15_prefitted_approaches_compare_and_render():
         "title": "Pre-Fitted Multi-Approach Comparison",
     }
     matched = [p.name for p in plugins.match_plugins(raw_payload)]
-    assert "microstate_approach_gfp" in matched
-    assert "microstate_approach_share" in matched
+    assert "templates_gfp" in matched
+    assert "templates_ribbon_share" in matched
 
-    fig_gfp = plugins.render_plugin("microstate_approach_gfp", raw_payload, ppt={"size": "16:9"})
+    fig_gfp = plugins.render_plugin("templates_gfp", raw_payload, ppt={"size": "16:9"})
     try:
         assert hasattr(fig_gfp, "_brainplot_provenance")
         _assert_all_topomaps_circular(fig_gfp, expected_min_count=16)
@@ -360,7 +360,7 @@ def test_slides_14_and_15_prefitted_approaches_compare_and_render():
         plt.close(fig_gfp)
 
     fig_share = plugins.render_plugin(
-        "microstate_approach_share",
+        "templates_ribbon_share",
         raw_payload,
         ppt={"size": "16:9"},
         subject_order="cluster",
@@ -427,24 +427,24 @@ def test_cross_module_microstate_erp_tfr_topo_decoding_stats():
     freqs = np.arange(6.0, 26.0, 4.0)
     tfr_arr = np.abs(rng.normal(1.0, 0.2, size=(4, freqs.size, erp_times.size))) + 0.5
     avg_tfr = mne.time_frequency.AverageTFRArray(small_info, tfr_arr, erp_times, freqs, nave=8)
-    disp_tfr = bp.tfr.plot(avg_tfr, kind="power", baseline=(-0.2, 0.0), reduce="mean")
+    disp_tfr = bp.tfr.plot(avg_tfr, kind="tfr", baseline=(-0.2, 0.0), reduce="mean")
     assert hasattr(disp_tfr.fig, "_brainplot_provenance")
     disp_tfr.close()
 
     ep_data = np.concatenate([ev_left[:, :4, :], ev_right[:, :4, :]], axis=0)
     epochs = mne.EpochsArray(ep_data, small_info, tmin=float(erp_times[0]), verbose=False)
     with pytest.raises(ValueError, match="precomputed"):
-        bp.tfr.plot(epochs, kind="power", freqs=freqs)
+        bp.tfr.plot(epochs, kind="tfr", freqs=freqs)
 
     # 4. bp.topo.plot(ev_list, kind="uncertainty", time=0.25) and bp.topo.plot(spectrum, kind="psd", fmin=8, fmax=12)
-    disp_unc = bp.topo.plot(ev_list_a, kind="uncertainty", time=0.25, error="se")
+    disp_unc = bp.topo.plot(ev_list_a, time=0.25, error="se")
     assert len(disp_unc.axes) == 2
     assert hasattr(disp_unc.fig, "_brainplot_provenance")
     disp_unc.close()
 
     raw_syn = mne.io.RawArray(rng.normal(0, 1e-5, size=(len(info.ch_names), 640)), info, verbose=False)
     spectrum = raw_syn.compute_psd(method="welch", fmin=1.0, fmax=30.0, n_fft=160, verbose=False)
-    disp_psd_topo = bp.topo.plot(spectrum, kind="psd", fmin=8.0, fmax=12.0)
+    disp_psd_topo = bp.topo.plot(spectrum, by="band", fmin=8.0, fmax=12.0)
     assert hasattr(disp_psd_topo.fig, "_brainplot_provenance")
     disp_psd_topo.close()
 
@@ -452,7 +452,7 @@ def test_cross_module_microstate_erp_tfr_topo_decoding_stats():
     dec_times = np.linspace(-0.1, 0.5, 25)
     subj_scores_2d = 0.5 + rng.normal(0.0, 0.03, size=(12, dec_times.size))
     subj_scores_2d[:, 10:18] += 0.18
-    disp_dec_tc = bp.decoding.plot(subj_scores_2d, times=dec_times, kind="timecourse", stat_test="fdr", chance=0.5)
+    disp_dec_tc = bp.decoding.plot(subj_scores_2d, times=dec_times, kind="decoding", stat_test="fdr", chance=0.5)
     assert hasattr(disp_dec_tc.ax, "_brainplot_stats")
     assert np.any(disp_dec_tc.ax._brainplot_stats["sig_mask"][10:18])
     assert hasattr(disp_dec_tc.fig, "_brainplot_provenance")
@@ -472,7 +472,7 @@ def test_cross_module_microstate_erp_tfr_topo_decoding_stats():
     cond_a_3d = rng.normal(0.0, 0.5, size=(12, len(ch_names), cl_times.size))
     cond_b_3d = rng.normal(0.0, 0.5, size=(12, len(ch_names), cl_times.size))
     cond_a_3d[:, 1:3, 8:14] += 2.5
-    disp_cl = bp.stats.plot((cond_a_3d, cond_b_3d), times=cl_times, ch_names=ch_names, kind="cluster")
+    disp_cl = bp.stats.plot((cond_a_3d, cond_b_3d), times=cl_times, ch_names=ch_names, kind="raster")
     assert hasattr(disp_cl.ax, "_brainplot_stats")
     assert np.any(disp_cl.ax._brainplot_stats["sig_mask"])
     assert hasattr(disp_cl.fig, "_brainplot_provenance")
@@ -486,7 +486,7 @@ def test_cross_module_microstate_erp_tfr_topo_decoding_stats():
     disp_sc.close()
 
     corr_mat = np.corrcoef(rng.normal(0.0, 1.0, size=(4, 200)))
-    disp_conn = bp.stats.plot(corr_mat, kind="conn", labels=ch_names)
+    disp_conn = bp.stats.plot(corr_mat, kind="connectivity", labels=ch_names)
     disp_conn.close()
     with pytest.raises(ValueError, match="precomputed"):
-        bp.stats.plot(corr_mat, kind="conn", compute="corr", labels=ch_names)
+        bp.stats.plot(corr_mat, kind="connectivity", compute="corr", labels=ch_names)

@@ -10,7 +10,7 @@ per-panel layout engines::
     with mosaic([["erp", "tfr"], ["topo", "topo"]], subfigure_keys={"topo", "tfr"}) as m:
         bp.erp.plot(evoked, ax=m["erp"])
         bp.tfr.plot(tfr_arr, times=t, freqs=f, subfig=m["tfr"])
-        bp.topo.plot(evoked, times=[0.1, 0.25, 0.4], kind="row", subfig=m["topo"])
+        bp.topo.plot(evoked, times=[0.1, 0.25, 0.4], subfig=m["topo"])
         m.label_panels()
         disp = m.to_display()
 """
@@ -23,19 +23,16 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from ._compose import (
-    ColorGuide,
-    LegendGuide,
     PanelSpec,
-    compose_mosaic,
     panel_spec,
-    shared_rounded_vlim,
-    shared_topo_scale,
     stack_panel_spec,
     templates_panel_spec,
     topo_grid_panel_spec,
     topo_maps_panel_spec,
     topo_panel_spec,
 )
+from ._guides import ColorGuide, LegendGuide, shared_rounded_vlim, shared_topo_scale
+from ._page import compose_mosaic
 from ._display import Display
 from ._house import MM
 from ._style import _scoped_style_context, resolve_style
@@ -116,7 +113,6 @@ def _inset_obstacles(
     hi: float,
     ylim: Sequence[float],
     negative_up: bool,
-    box: bool = False,
 ) -> np.ndarray:
     from scipy.ndimage import maximum_filter1d, minimum_filter1d
 
@@ -136,28 +132,13 @@ def _inset_obstacles(
     x_of = lambda ms_v: (ms_v - lo) / (hi - lo) * pw_mm
     y0 = float(to_mm(0.0))
     k = int(round(2 * _INSET_CLEAR_MM / r)) | 1
-    if box:
-        pad = _INSET_CLEAR_MM
-        low = minimum_filter1d(low - pad, k)
-        high = maximum_filter1d(high + pad, k)
-        occ = (ym[None, :] >= low[:, None]) & (ym[None, :] <= high[:, None])
-        occ |= (np.abs(ym - y0) <= _INSET_CLEAR_MM)[None, :]
-        x0 = x_of(0.0)
-        occ[np.abs(xm - x0) <= _INSET_CLEAR_MM, :] = True
-    else:
-        step = 200 if hi - lo >= 600 else 100 if hi - lo >= 300 else 50
-        near_tick = np.zeros(nx, dtype=bool)
-        for v in np.arange(np.ceil(lo / step) * step, hi + 1e-9, step):
-            if v != 0:
-                near_tick |= np.abs(xm - x_of(v)) <= 3.6
-        pad = _INSET_CLEAR_MM + np.where(near_tick & (low <= y0) & (high >= y0), 3.2, 0.0)
-        low = minimum_filter1d(low - pad, k)
-        high = maximum_filter1d(high + pad, k)
-        occ = (ym[None, :] >= low[:, None]) & (ym[None, :] <= high[:, None])
-        occ |= (np.abs(ym - y0) <= 3.4)[None, :]
-        x0 = x_of(0.0)
-        occ[(xm >= x0 - 5.5) & (xm <= x0 + 1.5), :] = True
-        occ[np.ix_((xm >= x0 - 0.5) & (xm <= x0 + 6.5), ym >= ph_mm - 4.4)] = True
+    pad = _INSET_CLEAR_MM
+    low = minimum_filter1d(low - pad, k)
+    high = maximum_filter1d(high + pad, k)
+    occ = (ym[None, :] >= low[:, None]) & (ym[None, :] <= high[:, None])
+    occ |= (np.abs(ym - y0) <= _INSET_CLEAR_MM)[None, :]
+    x0 = x_of(0.0)
+    occ[np.abs(xm - x0) <= _INSET_CLEAR_MM, :] = True
     return occ
 
 
@@ -202,7 +183,6 @@ def inset_topomap_slot(
     label_width_mm: float = 0.0,
     side_mm: float | None = None,
     cap: float | None = None,
-    box: bool = False,
 ) -> tuple[float, tuple[float, float]] | None:
     """Find a collision-free ``(side_mm, (left_mm, bottom_mm))`` slot inside a waveform panel."""
     x_arr = np.asarray(times, dtype=float)
@@ -218,7 +198,7 @@ def inset_topomap_slot(
     for sz in sizes:
         yl = list(ylim)
         for _ in range(30):
-            occ = _inset_obstacles(pw_mm, ph_mm, x_arr, ser, lo, hi, yl, negative_up, box=box)
+            occ = _inset_obstacles(pw_mm, ph_mm, x_arr, ser, lo, hi, yl, negative_up)
             slot = _inset_free_slot(occ, pw_mm, ph_mm, *_inset_group_mm(sz, lay, label_width_mm))
             if slot is not None:
                 ylim[:] = yl
@@ -244,7 +224,6 @@ def place_inset_topomaps(
     side_mm: float | None = None,
     label_width_mm: float = 0.0,
     label_size: float | None = None,
-    box: bool = False,
     compose: bool = False,
     style: Any = None,
 ) -> list[Axes]:
@@ -301,7 +280,6 @@ def place_inset_topomaps(
             layout=lay,
             label_width_mm=label_width_mm,
             side_mm=side_mm,
-            box=box,
         )
     if got is not None:
         sz_mm, slot = got
@@ -399,6 +377,7 @@ def place_inset_topomaps(
         )
         my_in = bot_in + _INSET_LABEL_MM + (nrow_t - 1 - rr) * (sz_mm + _INSET_MAP_GAP_MM)
         tax = fig.add_axes([mx_in / fw_mm, my_in / fh_mm, sz_mm / fw_mm, sz_mm / fh_mm])
+        tax._brainplot_is_inset = True  # it may lie over the waveform
         _topo.plot(
             vec,
             info=info,
@@ -406,8 +385,7 @@ def place_inset_topomaps(
             vlim=vlim,
             cmap=cmap,
             label=lab,
-            label_loc="below",
-            label_size=use_label_size,
+            **({} if lab in (None, "") else {"name_size": use_label_size}),
             ax=tax,
             compose=compose,
             style=style,
@@ -608,7 +586,7 @@ class Mosaic:
                 raise ValueError(f"labels length ({len(seq)}) must match number of mosaic slots ({len(slot_keys)}).")
             label_map = dict(zip(slot_keys, seq))
 
-        fp = house_font(active.panel_label_size, legacy=(active.name == "legacy"))
+        fp = house_font(active.panel_label_size)
         for key, text in label_map.items():
             if key not in self.slots:
                 continue
@@ -617,7 +595,7 @@ class Mosaic:
                 use_y = y
                 if slot.get_title() and y < 1.08:
                     use_y = 1.09
-                slot.text(
+                letter = slot.text(
                     x,
                     use_y,
                     text,
@@ -628,6 +606,7 @@ class Mosaic:
                     fontproperties=fp,
                     fontweight="bold",
                 )
+                letter._brainplot_letter = True
             else:
                 child_axes = [a for a in getattr(slot, "axes", ()) if a.get_visible()]
                 if child_axes:
@@ -645,7 +624,7 @@ class Mosaic:
                     use_y = y
                     if top_left.get_title() and y < 1.08:
                         use_y = 1.09
-                    top_left.text(
+                    letter = top_left.text(
                         x,
                         use_y,
                         text,
@@ -656,8 +635,9 @@ class Mosaic:
                         fontproperties=fp,
                         fontweight="bold",
                     )
+                    letter._brainplot_letter = True
                 else:
-                    slot.text(
+                    letter = slot.text(
                         0.01,
                         0.99,
                         text,
@@ -667,6 +647,7 @@ class Mosaic:
                         fontproperties=fp,
                         fontweight="bold",
                     )
+                    letter._brainplot_letter = True
         return self
 
     def inset_topomaps(
@@ -709,6 +690,7 @@ class Mosaic:
         """Enforce deterministic house composition rules across all mosaic slots.
 
         Rules applied purely in code (no AI):
+
         - **Legends**: when two or more child axes carry identical legend entries
           (label, color, linestyle), remove the per-axis legends and draw one
           shared figure-level legend at a fixed position.
@@ -727,7 +709,6 @@ class Mosaic:
         from ._render._axes import house_font, style_colorbar
 
         active = resolve_style(style if style is not None else self._style)
-        is_legacy = active.name == "legacy"
         report: dict[str, Any] = {
             "legend_merged": False,
             "shared_colorbars": 0,
@@ -790,7 +771,7 @@ class Mosaic:
                     for _, leg in axes_with_leg:
                         leg.remove()
                     ncol = legend_ncol if legend_ncol is not None else min(len(labels), 6)
-                    fp_leg = house_font(active.legend_size, legacy=is_legacy)
+                    fp_leg = house_font(active.legend_size)
                     self.fig.legend(
                         handles,
                         labels,
@@ -897,7 +878,7 @@ class Mosaic:
                         if use_hdr:
                             cb.ax.set_title(
                                 use_hdr,
-                                fontproperties=house_font(active.tick_size, legacy=is_legacy),
+                                fontproperties=house_font(active.tick_size),
                                 pad=2.5,
                                 color=active.ink,
                             )
@@ -926,7 +907,7 @@ class Mosaic:
                 if cbar_title:
                     cb.ax.set_title(
                         cbar_title,
-                        fontproperties=house_font(active.tick_size, legacy=is_legacy),
+                        fontproperties=house_font(active.tick_size),
                         pad=2.5,
                         color=active.ink,
                     )
@@ -1011,7 +992,7 @@ def mosaic(
     style: Any = None,
     **kwargs: Any,
 ) -> Mosaic:
-    """Create an in-memory multi-panel :class:`Mosaic` without mutating global Matplotlib state.
+    """Create an in-memory multi-panel :class:`brainplot.mosaic.Mosaic` without mutating global Matplotlib state.
 
     Parameters
     ----------

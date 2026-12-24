@@ -11,25 +11,13 @@ import re
 
 import numpy as np
 
+from ._parts import tag
 from ._tokens import HOUSE_COLORS
 
 TOPO = dict(contours=8, extrapolate="head", image_interp="cubic")  # recorded in every caption; sphere: common_sphere()
 
 STATE_COLOURS = [*HOUSE_COLORS, "#1B1919", "#C9A227", "#7A8A8A"]  # no red or blue: those mean voltage sign
-STATE_COLOURS_LEGACY = [
-    "#00468B",
-    "#ED0000",
-    "#42B540",
-    "#0099B4",
-    "#925E9F",
-    "#FDAF91",
-    "#AD002A",
-    "#7A8A8A",
-    "#1B1919",
-    "#D4A017",
-]
 
-SOFT = "#5a626d"
 UNASSIGNED_COLOUR = "#CBD5E1"
 
 
@@ -135,24 +123,6 @@ class TopomapGridInterpolator:
     def peak(self, vec) -> float:
         grid, _, _, _ = self.evaluate(vec)
         return float(np.ma.abs(grid).max()) if np.ma.count(grid) else 0.0
-
-
-def topomap_grid(vec, info, sphere, *, extrapolate=None, image_interp=None, res: int = 64, interpolator=None):
-    """Compute clipped (grid, extent, Xi, Yi) for a scalp topomap without creating a Matplotlib Figure."""
-    interp = interpolator or TopomapGridInterpolator(
-        info,
-        sphere,
-        extrapolate=extrapolate,
-        image_interp=image_interp,
-        res=res,
-    )
-    return interp.evaluate(vec)
-
-
-def interp_peak(vec, info, sphere, image_interp=None, *, interpolator=None):
-    """Largest |value| of the interpolated topomap image; cubic interpolation can overshoot the sensor values."""
-    interp = interpolator or TopomapGridInterpolator(info, sphere, image_interp=image_interp)
-    return interp.peak(vec)
 
 
 def runs(lab):
@@ -321,49 +291,6 @@ def merge_short(lab, sim, min_samples):
     return merged
 
 
-def _merge_legacy(lab, sim, min_samples):
-    """Runs shorter than min_samples take the adjacent state that fits them better (reference method)."""
-    arr = np.asarray(lab, dtype=int)
-    if min_samples <= 1 or arr.size <= 1:
-        return arr.copy()
-
-    prev_run, next_run, starts, stops, states, alive = _build_run_list(arr)
-    m = len(starts)
-    if m <= 1:
-        return arr.copy()
-
-    head = 0
-    n_live = m
-    for _ in range(max(10, arr.size)):
-        if n_live <= 1:
-            break
-        short: list[tuple[int, int, int]] = []
-        cur = head
-        while cur != -1:
-            if stops[cur] - starts[cur] < min_samples:
-                short.append((cur, starts[cur], states[cur]))
-            cur = next_run[cur]
-        if not short:
-            break
-        changed = False
-        for r, a, s in short:
-            if n_live <= 1:
-                break
-            if not alive[r] or starts[r] != a or states[r] != s or (stops[r] - starts[r]) >= min_samples:
-                continue
-            left = prev_run[r]
-            right = next_run[r]
-            if left == -1 and right == -1:
-                continue
-            best_state = _choose_best_neighbor(sim, starts[r], stops[r], left, right, states)
-            _, head, delta_live = _splice_run(r, best_state, head, prev_run, next_run, starts, stops, states, alive)
-            n_live += delta_live
-            changed = True
-        if not changed:
-            break
-    return _reconstruct_labels(arr.size, head, next_run, starts, stops, states)
-
-
 def match_state_colours(template_sets, *, sensitive=True, min_corr=0.7):
     """One colour list per template set, so the same map keeps its colour in every set.
 
@@ -395,7 +322,6 @@ def segment(
     min_ms,
     sensitive,
     *,
-    shortest_first=True,
     smooth_window: int = 0,
     smooth_lambda: float = 5.0,
     average_ref: bool = False,
@@ -421,8 +347,7 @@ def segment(
         from .compute import _cartool_window_smooth
 
         lab, _ = _cartool_window_smooth(lab, sim, smooth_window=int(smooth_window), smooth_lambda=float(smooth_lambda))
-    merge = merge_short if shortest_first else _merge_legacy
-    return merge(lab, sim, min_samples)
+    return merge_short(lab, sim, min_samples)
 
 
 def topomap(
@@ -434,11 +359,11 @@ def topomap(
     colour=None,
     label="",
     sub="",
-    cmap="RdBu_r",
+    cmap="brainplot_diverging",
     label_pt=None,
     sub_pt=None,
+    item=0,
     frame_lw=0.9,
-    legacy=False,
     **kwargs,
 ):
     """Draw a scalp topography (polymorphic MNE-style entry point and slide helper).
@@ -465,8 +390,6 @@ def topomap(
             unsupported.append("colour")
         if sub not in ("", None):
             unsupported.append("sub")
-        if legacy:
-            unsupported.append("legacy")
         if sphere is not None:
             unsupported.append("sphere")
         if label not in ("", None):
@@ -508,7 +431,7 @@ def topomap(
                 raise TypeError("vmax must be a real number.")
             v = float(vmax)
             kwargs["vlim"] = (-v, v)
-        if cmap != "RdBu_r" and "cmap" not in kwargs:
+        if cmap != "brainplot_diverging" and "cmap" not in kwargs:
             kwargs["cmap"] = cmap
         if "times" in kwargs and kwargs["times"] is not None:
             if "time" in kwargs and kwargs["time"] is not None:
@@ -520,7 +443,6 @@ def topomap(
         return Display(target_ax.figure, target_ax, kind="topomap")
 
     ax = ax_or_data
-    from matplotlib.patches import FancyBboxPatch
     from mne.viz import plot_topomap
 
     from ._render.topomap import (
@@ -528,6 +450,7 @@ def topomap(
         _style_topomap_contours,
         _validate_topomap_min_channels,
         banded_cmap,
+        map_steps,
     )
 
     _validate_topomap_min_channels(vec, info)
@@ -536,10 +459,10 @@ def topomap(
         info,
         axes=ax,
         show=False,
-        cmap=cmap if legacy else banded_cmap(cmap),
+        cmap=banded_cmap(cmap),
         vlim=(-vmax, vmax),
-        contours=4 if legacy else np.linspace(-vmax, vmax, 11)[1:-1],
-        res=64 if legacy else 256,
+        contours=np.linspace(-vmax, vmax, map_steps() + 1 if map_steps() <= 32 else 9)[1:-1],
+        res=256,
         sensors=False,
         extrapolate=TOPO["extrapolate"],
         image_interp=TOPO["image_interp"],
@@ -547,43 +470,29 @@ def topomap(
     )
     ax._brainplot_is_topomap = True
     ax._brainplot_colorbar_optional = True
-    if not legacy:
-        _style_topomap_contours(cn)
-        _style_head_outline(ax)
-    x0, x1, y0, y1 = *ax.get_xlim(), *ax.get_ylim()
-    ax.set_xlim(x0 - 0.08 * (x1 - x0), x1 + 0.08 * (x1 - x0))
-    ax.set_ylim(y0 - 0.08 * (y1 - y0), y1 + 0.08 * (y1 - y0))
+    _style_topomap_contours(cn, map_steps() <= 32)
+    _style_head_outline(ax)
+    tag("image", im)
+    tag("contour", cn)
     from ._render._axes import house_font
     from ._tokens import get_tokens
 
     tok = get_tokens()
     use_label_pt = tok.typography.title_size if label_pt is None else label_pt
     use_sub_pt = tok.typography.tick_size if sub_pt is None else sub_pt
-    ax.add_patch(
-        FancyBboxPatch(
-            (0, 0),
-            1,
-            1,
-            boxstyle="round,pad=0,rounding_size=0.08",
-            transform=ax.transAxes,
-            fill=False,
-            ec=colour,
-            lw=frame_lw,
-            clip_on=False,
-        )
-    )
     if label:
-        ax.text(
+        name = ax.text(
             0.5,
             1.04,
             label,
             transform=ax.transAxes,
             ha="center",
             va="bottom",
-            fontproperties=house_font(use_label_pt, legacy=legacy),
+            fontproperties=house_font(use_label_pt),
             fontweight="bold",
             color=colour,
         )
+        tag("name", name, item=item)
     if sub:
         ax.text(
             0.5,
@@ -592,7 +501,7 @@ def topomap(
             transform=ax.transAxes,
             ha="center",
             va="top",
-            fontproperties=house_font(use_sub_pt, legacy=legacy),
+            fontproperties=house_font(use_sub_pt),
             color=tok.colors.ink or "#000000",
             linespacing=1.15,
         )
@@ -616,10 +525,24 @@ def to_info_order(maps: np.ndarray, ch_names, info) -> np.ndarray:
     return np.asarray(maps)[..., [ch_names.index(c) for c in info.ch_names]]
 
 
+def without_bads(maps, info):
+    """``maps`` (… × channels in info order) and ``info`` without the channels marked bad: no map shows them."""
+    maps, bads = np.asarray(maps, dtype=float), set(info["bads"])
+    good = [i for i, name in enumerate(info["ch_names"]) if name not in bads]
+    if len(good) == len(info["ch_names"]) or maps.shape[-1] != len(info["ch_names"]):
+        return maps, info
+    if not good:
+        raise ValueError("Every channel is marked bad in info['bads'].")
+    from mne import pick_info
+
+    return maps[..., good], pick_info(info, good, copy=True)
+
+
 def shared_vmax(maps, info, sphere, image_interp=None, *, interpolator=None, ch_type: str | None = None) -> float:
     """One symmetric colour limit for every map drawn together: the largest ``|value|`` of the interpolated images."""
     maps_list = list(maps)
     if not maps_list:
         return 0.0
+    maps_list, info = without_bads(maps_list, info)
     interp = interpolator or TopomapGridInterpolator(info, sphere, image_interp=image_interp, ch_type=ch_type)
     return max(interp.peak(m) for m in maps_list)

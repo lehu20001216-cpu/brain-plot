@@ -1,0 +1,2 @@
+extend = "../pyproject.toml"
+line-length = 80  # the width of a code block on the site

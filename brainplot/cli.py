@@ -8,34 +8,8 @@ import sys
 from pathlib import Path
 
 from . import BrainPlotError, __version__
+from ._namespace import FIGURES
 from ._tokens import SELECTABLE_STYLE_PRESETS, VISUAL_TONES
-
-_DOMAIN_KINDS: dict[str, tuple[str, ...]] = {
-    "erp": ("waveform", "image", "topo_grid", "joint", "combo"),
-    "topo": ("single", "row", "psd", "uncertainty", "template"),
-    "tfr": ("power", "itc", "psd"),
-    "microstate": ("gfp", "butterfly", "sequence", "ribbon", "raster", "share", "occupancy", "transitions"),
-    "decoding": ("timecourse", "generalization"),
-    "stats": (
-        "paired",
-        "scatter",
-        "curve",
-        "heatmap",
-        "forest",
-        "cluster",
-        "cluster_topomap",
-        "conn",
-        "matrix",
-        "circle",
-        "distribution",
-        "ecdf",
-        "hist",
-        "qq",
-    ),
-    "source": ("envelope", "traces", "neuro_map", "slice", "ortho", "glass_brain", "3d", "cortical"),
-    "ica": ("components", "properties"),
-    "behavior": ("raincloud", "box", "violin", "bar", "distribution", "ecdf", "hist", "qq", "grammar"),
-}
 
 
 def _print_missing_dep(exc: ModuleNotFoundError) -> int:
@@ -72,9 +46,9 @@ def _run_list_types() -> int:
     print(f"brainplot {__version__} — Single-Track Domain API")
     print("Style presets:", ", ".join(SELECTABLE_STYLE_PRESETS))
     print("Visual tones:", ", ".join(sorted(VISUAL_TONES)))
-    print("Domains & kinds:")
-    for domain, kinds in _DOMAIN_KINDS.items():
-        print(f"  bp.{domain}.plot(..., kind=...): {', '.join(kinds)}")
+    print("Figures, called as bp.<domain>.<figure>(...):")
+    for domain, names in FIGURES.items():
+        print(f"  bp.{domain}: {', '.join(names)}")
     return 0
 
 

@@ -8,6 +8,7 @@ import matplotlib
 import mne
 import numpy as np
 import pandas as pd
+import pytest
 
 matplotlib.use("Agg")
 
@@ -36,23 +37,27 @@ def test_cross_domain_routing_shortcuts():
     rng = np.random.default_rng(55)
     df = pd.DataFrame({"x": np.arange(10, dtype=float), "y": rng.normal(0, 1, 10)})
 
-    # 1. bp.tfr.plot(..., kind="psd_topomap") -> topo
-    d_psd_topo = bp.tfr.plot(rng.uniform(0.5, 2.0, 8), info=info, kind="psd_topomap", band_label="Alpha")
+    # 1. band power of an array -> topo
+    d_psd_topo = bp.topo.topomap(rng.uniform(0.5, 2.0, 8), info=info, band_label="Alpha")
     try:
         assert isinstance(d_psd_topo, bp.Display) and d_psd_topo.kind == "psd_topomap"
     finally:
         d_psd_topo.close()
 
-    # 2. bp.tfr.plot(..., kind="cluster") -> stats
-    d_tfr_cl = bp.tfr.plot(rng.normal(0, 2, (4, 31)), kind="cluster", times=times, channels=["Fz", "Cz", "Pz", "Oz"])
+    # 2. old bp.tfr.plot(..., kind="cluster") -> stats
+    with pytest.warns(FutureWarning, match="bp.stats.raster"):
+        d_tfr_cl = bp.tfr.plot(
+            rng.normal(0, 2, (4, 31)), kind="cluster", times=times, channels=["Fz", "Cz", "Pz", "Oz"]
+        )
     try:
         assert isinstance(d_tfr_cl, bp.Display) and d_tfr_cl.kind == "cluster"
     finally:
         d_tfr_cl.close()
 
-    # 3. bp.decoding.plot(..., kind="conn") -> stats
+    # 3. old bp.decoding.plot(..., kind="conn") -> stats
     mat = np.eye(4) * 0.5 + 0.2
-    d_dec_conn = bp.decoding.plot(mat, kind="conn", labels=["A", "B", "C", "D"])
+    with pytest.warns(FutureWarning, match="bp.stats.connectivity"):
+        d_dec_conn = bp.decoding.plot(mat, kind="conn", labels=["A", "B", "C", "D"])
     try:
         assert isinstance(d_dec_conn, bp.Display) and d_dec_conn.kind == "conn"
     finally:
@@ -87,7 +92,7 @@ def test_top_level_polymorphic_bp_plot_dispatch():
         d1.close()
 
     # Evoked + kind="joint" -> erp_joint
-    d2 = bp.plot(ev, kind="joint", times=[0.1, 0.35])
+    d2 = bp.plot(ev, kind="butterfly_topomap", times=[0.1, 0.35])
     try:
         assert d2.kind == "erp_joint"
     finally:

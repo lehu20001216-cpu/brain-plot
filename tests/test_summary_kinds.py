@@ -21,7 +21,7 @@ def _close():
 
 
 def test_raster_blocks_rows_by_group_without_losing_subjects():
-    ax = bp.microstate.plot(LABELS, kind="raster", times=T, groups=["g1", "g2", "g1", "g2"]).ax
+    ax = bp.microstate.plot(LABELS, kind="ribbon", by="subject", times=T, groups=["g1", "g2", "g1", "g2"]).ax
     drawn = np.asarray(ax.images[0].get_array())
     assert drawn.tolist() == (LABELS[[0, 2, 1, 3]] == "B").astype(int).tolist()
     assert [t.get_text() for t in ax.get_yticklabels()] == ["g1\nn = 2", "g2\nn = 2"]
@@ -29,7 +29,7 @@ def test_raster_blocks_rows_by_group_without_losing_subjects():
 
 def test_raster_rejects_state_missing_from_order():
     with pytest.raises(ValueError, match="missing from state_order"):
-        bp.microstate.plot(LABELS, kind="raster", times=T, state_order=["A"])
+        bp.microstate.plot(LABELS, kind="ribbon", by="subject", times=T, state_order=["A"])
 
 
 def test_share_is_percent_of_subjects_and_sums_to_100():
@@ -40,7 +40,7 @@ def test_share_is_percent_of_subjects_and_sums_to_100():
 
 def test_curve_draws_mean_over_repeats_and_marks_choice():
     v = np.array([[1.0, 2.0, 3.0], [3.0, 4.0, 5.0]])
-    ax = bp.stats.plot({"r": v}, kind="curve", x=[2, 3, 4], band="sd", mark=3).ax
+    ax = bp.stats.plot({"r": v}, kind="sweep", x=[2, 3, 4], band="sd", mark=3).ax
     assert ax.lines[0].get_ydata().tolist() == [2.0, 3.0, 4.0]
     assert (ax.lines[1].get_xdata()[0], ax.lines[1].get_ydata()[0]) == (3, 3.0)
 
