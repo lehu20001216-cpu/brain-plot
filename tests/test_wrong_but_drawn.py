@@ -973,3 +973,24 @@ def test_a_paired_test_of_three_conditions_is_refused():
         bp.behavior.paired(two, order=o, annotate_stats=True).ax._brainplot_stats for o in (["A", "B"], ["B", "A"])
     )
     assert t["stat"] == pytest.approx(-other["stat"])
+
+
+def test_letters_are_found_by_the_font_reader_of_older_matplotlib(monkeypatch):
+    from matplotlib import font_manager, ft2font
+
+    from brainplot import _qa
+
+    reader = ft2font.FT2Font
+    monkeypatch.setattr(ft2font, "FT2Font", lambda path: reader(path))  # before 3.11: no face_index
+    _qa._font_charmap.cache_clear()
+    assert ord("a") in _qa._font_charmap(font_manager.findfont("DejaVu Sans"))
+    _qa._font_charmap.cache_clear()
+
+
+def test_two_bars_are_not_wider_than_four():
+    def width_mm(names):
+        d = bp.behavior.bar({n: [1.0, 2.0, 3.0] for n in names})
+        d.fig.canvas.draw()
+        return d.ax.patches[0].get_window_extent().width / d.fig.dpi * 25.4
+
+    assert width_mm("AB") < 1.1 * width_mm("ABCD")

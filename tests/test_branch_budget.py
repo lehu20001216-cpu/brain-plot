@@ -14,7 +14,7 @@ TODAY = {
     "__init__.py::_plot_dispatch_impl": 107,
     "topo.py::plot": 101,
     "_readers/fieldtrip.py::read_fieldtrip": 97,
-    "_render/modalities.py::plot_behavior": 79,
+    "_render/modalities.py::plot_behavior": 77,
     "ingest.py::plot_loaded": 81,
     "stats.py::plot": 59,
     "_inspect.py::_inspect_directory": 88,

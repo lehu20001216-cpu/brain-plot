@@ -631,6 +631,13 @@ def _bars(ax: Axes, shown: tuple[Any, ...], halves: Sequence[float], ink: Any) -
     return bars
 
 
+def _room(kind: str, n: int) -> tuple[float, float | None]:
+    """Width of a box or bar, where categories are 1 apart, and the room beside the first and last, None for automatic."""
+    if kind == "bar" and n < 3:
+        return 0.36, 0.75  # no wider than four bars
+    return (0.45, 0.5) if kind == "box" else (0.55, None)
+
+
 def _every_dot(ax: Axes, shown: tuple[Any, ...]) -> None:
     pos, arrays, series, cols, width = shown
     rng = np.random.default_rng(0)
@@ -915,10 +922,11 @@ def plot_behavior(
         pos = np.array([g + step * (h - 0.5 * (len(hues) - 1)) for g, h, *_ in cells])
         width, names, x_lbl, y_lbl = 0.86 * step, [f"{groups[g]}, {hues[h]}" for g, h, *_ in cells], x, y
         bracket_extra: dict[str, Any] = {"hues": hues, "cells": cells}
+        side: float | None = 0.5
     else:
         groups, arrays, halves, x_lbl, y_lbl = _groups_with_ci(data, x, y, order, ci=ci)
         hues, series, names, pos = groups, range(len(groups)), groups, np.arange(len(groups), dtype=float)
-        width = 0.45 if kind == "box" else 0.55
+        width, side = _room(kind, len(groups))
         bracket_extra = {}
 
     step_mm = 13.0 if kind == "raincloud" else 8.0 * len(hues) if beside else LAYOUT_TOKENS.behavior_cond_step_mm
@@ -984,8 +992,8 @@ def plot_behavior(
             jitter = rng.uniform(-0.15, 0.15, size=vals.size)
             ax.scatter(np.full(vals.size, pos[i]) + jitter, vals, s=14, color=col, alpha=0.75, lw=0, zorder=3)
 
-    if kind == "box" or beside:
-        ax.set_xlim(-0.5, len(groups) - 0.5)
+    if side:
+        ax.set_xlim(-side, len(groups) - 1 + side)
     _name_categories(ax, groups)
     if kind == "raincloud":
         ax.set_xlim(-0.48, len(groups) - 0.52)

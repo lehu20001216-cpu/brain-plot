@@ -2,6 +2,8 @@
 
 ## 5.0.0 (unreleased)
 
+- **Fixed:** with matplotlib before 3.11 no figure could be saved: every letter was reported as missing from the font.
+- **Changed:** two bars are as wide as four (6 mm instead of 14).
 - **Fixed:** time-frequency figures no longer label power that was not corrected as corrected. `baseline=` stops with
   advice when the power already has a baseline, or when a logarithm meets values that are not above 0.
 - **Fixed:** `baseline=..., mode="logratio", unit="dB"` drew log10 values under the name dB, ten times too small.

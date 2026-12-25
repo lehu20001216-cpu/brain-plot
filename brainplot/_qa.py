@@ -2202,7 +2202,8 @@ def _font_charmap(path: str, face_index: int = 0) -> frozenset[int]:
     from matplotlib.ft2font import FT2Font
 
     try:
-        return frozenset(FT2Font(path, face_index=face_index).get_charmap().keys())
+        which = {"face_index": face_index} if face_index else {}  # matplotlib before 3.11 has no such argument
+        return frozenset(FT2Font(path, **which).get_charmap().keys())
     except Exception:
         return frozenset()
 
