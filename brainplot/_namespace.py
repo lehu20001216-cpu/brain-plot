@@ -11,7 +11,17 @@ import sys
 from typing import Any
 import warnings
 
-__all__ = ["FIGURES", "OLD_FUNCTIONS", "OLD_KINDS", "figure_getattr", "single_names", "validate_kind", "warn_renamed"]
+__all__ = [
+    "FIGURES",
+    "OLD_FUNCTIONS",
+    "OLD_KINDS",
+    "caller_level",
+    "figure_getattr",
+    "loaded_for_figure",
+    "single_names",
+    "validate_kind",
+    "warn_renamed",
+]
 
 FIGURES: dict[str, tuple[str, ...]] = {
     "erp": (
@@ -21,10 +31,11 @@ FIGURES: dict[str, tuple[str, ...]] = {
         "gfp",
         "erpimage",
         "waveform_topomap",
+        "waveform_topomap_bar",
         "butterfly_topomap",
         "erpimage_waveform",
     ),
-    "topo": ("topomap",),
+    "topo": ("topomap", "electrodes"),
     "tfr": ("tfr", "psd", "tfr_topomap", "waveform_tfr"),
     "microstate": (
         "templates",
@@ -52,6 +63,7 @@ FIGURES: dict[str, tuple[str, ...]] = {
         "network",
         "connectogram",
         "raster_topomap",
+        "topomap_waveform",
     ),
     "behavior": (
         "raincloud",
@@ -176,12 +188,17 @@ def single_names() -> set[str]:
     return {n for names in FIGURES.values() for n in names if "_" not in n} | set(PANEL_ONLY)
 
 
-def warn_renamed(old: str, new: str) -> None:
-    """Tell the caller outside brainplot what ``old`` is called now."""
+def caller_level() -> int:
+    """Stack level of the first frame outside ``brainplot``."""
     level, frame = 2, sys._getframe(1)
     while frame.f_back is not None and frame.f_globals.get("__name__", "").split(".")[0] == "brainplot":
         level, frame = level + 1, frame.f_back
-    warnings.warn(f"{old} is now {new}; the old name still works.", FutureWarning, stacklevel=level)
+    return level
+
+
+def warn_renamed(old: str, new: str) -> None:
+    """Tell the caller outside brainplot what ``old`` is called now."""
+    warnings.warn(f"{old} is now {new}; the old name still works.", FutureWarning, stacklevel=caller_level())
 
 
 def validate_kind(
@@ -219,17 +236,7 @@ def validate_kind(
     raise ValueError(f"Unsupported kind={kind!r} for brainplot.{domain}.plot(); expected one of {opts}.")
 
 
-def loaded_as_evoked(args: tuple[Any, ...]) -> tuple[Any, ...]:
-    """Averages for what ``bp.load`` returned, alone or by condition; everything else as it is."""
-
-    def one(value: Any) -> Any:
-        loaded = type(value).__name__ == "AnalysisBundle" and value.artifact_type in ("waveforms", "epochs")
-        return value.to_mne_evoked() if loaded else value
-
-    if not args:
-        return args
-    data = {k: one(v) for k, v in args[0].items()} if type(args[0]) is dict else one(args[0])
-    return (data, *args[1:])
+from ._handoff import loaded_for_figure
 
 
 def figure_getattr(module_name: str) -> Callable[[str], Any]:
@@ -255,12 +262,14 @@ def figure_getattr(module_name: str) -> Callable[[str], Any]:
         elif own := vars(module).get(f"_draw_{name}"):  # takes more than the data by place
 
             def draw(*args: Any, **kwargs: Any) -> Any:
-                return designed(own, domain, name)(*loaded_as_evoked(args), **kwargs)
+                c_args, c_kw = loaded_for_figure(args, kwargs, domain, name)
+                return designed(own, domain, name)(*c_args, **c_kw)
 
         elif name in getattr(module, f"_{domain.upper()}_KINDS") or name in OLD_KINDS[domain]:
 
             def draw(*args: Any, **kwargs: Any) -> Any:
-                return module.plot(*loaded_as_evoked(args), kind=name, **kwargs)
+                c_args, c_kw = loaded_for_figure(args, kwargs, domain, name)
+                return module.plot(*c_args, kind=name, **c_kw)
 
         else:
             raise AttributeError(f"module {module_name!r} has no attribute {name!r}")
@@ -268,10 +277,12 @@ def figure_getattr(module_name: str) -> Callable[[str], Any]:
         draw.panel = panel_maker(f"{domain}.{name}", draw)
         draw.__doc__ = f"Same as ``bp.{domain}.plot(..., kind={name!r})``."
         if name in FIGURES[domain]:
-            from ._signature import describe, entry
+            from ._signature import PLAIN_FIGURES, describe, describe_plain, entry
 
             if figure := entry(domain, name):
                 describe(draw, figure, own or module.plot)
+            elif f"{domain}.{name}" in PLAIN_FIGURES:
+                describe_plain(draw, domain, name)
             setattr(module, name, draw)  # the same function every time
         return draw
 

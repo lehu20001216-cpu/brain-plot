@@ -1,5 +1,6 @@
 // A note under every figure, kept in this browser, and one button that exports all notes as Markdown.
 (() => {
+  if (location.protocol !== "file:" && location.hostname !== "localhost") return; // for the authors, not for visitors
   const KEY = "brainplot-notes";
   const read = () => JSON.parse(localStorage.getItem(KEY) || "{}");
   const button = document.createElement("button");

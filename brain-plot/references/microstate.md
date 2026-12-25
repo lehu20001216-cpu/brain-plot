@@ -1,53 +1,41 @@
-# Microstate figures (`bp.microstate.plot(...)`)
+# Microstates (`bp.microstate`)
 
-Read after `SKILL.md` when the request is a microstate figure drawn from saved templates. Spec keys: `spec.md`,
-section "Microstate spec". The script enforces layout, style, naming and the data contract itself (developer
-reference: `docs/rules.md`, rules MS1–MS10) — you don't need those details to draw.
+Read after `SKILL.md`. Arguments and defaults: `help(bp.microstate.templates_butterfly_ribbon)`.
 
-Draw only: templates are read from the analysis (npz `centers`, K × channels, optional `ch_names`) and never
-re-fitted; clustering is out of scope. Resting-state figures beyond the template row are not wanted for now.
+Templates come from the analysis (pycrostates, Cartool, EEGLAB) and are never fitted here.
 
-## Figures
+| Figure | Call |
+|---|---|
+| Templates, channels with GFP, and the sequence, per condition | `bp.microstate.templates_butterfly_ribbon` |
+| The same, maps above the GFP | the same with `layout="stacked"` |
+| Clustering methods or subgroups side by side | `bp.microstate.templates_gfp` |
+| Templates for several K, a row each | `bp.microstate.templates({3: k3, 4: k4}, info)` |
+| TANOVA with GFP and maps | `bp.microstate.tanova_gfp_topomap` |
+| One part alone | `bp.microstate.gfp`, `.ribbon`, `.share`, `.coverage`, `.transitions`, `.tanova` |
 
-- `figure: "states"` — one K: framed template maps (numbered S1, S2, … in time order) + time panels per condition
-  (`blocks`: `butterfly` = all channels + GFP, `gfp` = GFP filled with state colours, `ribbon` = segmentation under the
-  butterfly).
-- `figure: "by-K"` — one row of templates per K, coloured by template identity across K.
-- `figure: "compare"` — multiple rows at one K (e.g. averaging ladder, methods or subgroups), matched 1-to-1 (Hungarian) against the reference row with per-map `r` labels and red dashed frames for inverted polarity (`r < 0`).
+```python
+import brainplot as bp
 
-## Read first, then ask
+evokeds = bp.datasets.n170_average()
+two = {"Face": evokeds["Face"], "Car": evokeds["Car"]}
+centers = bp.datasets.n170_microstates()["face"]        # {K: array (K, channels)}, channels in the order of info
 
-Read the analysis's docs, locked config and model files: templates path, subjects and exclusions, `window_ms`,
-`polarity` (`"insensitive"` if the analysis ignored map polarity, e.g. pycrostates), `min_segment_ms`,
-`templates_source`. These must match the analysis — never ask the user what the config states. If no file states
-`polarity`, `min_segment_ms` or `window_ms`, ask the user (they change the drawing); never fill them from the
-spec defaults or from what a toolbox usually does. `templates_source` unknown → leave it out.
+bp.microstate.templates_butterfly_ribbon(centers[4], two, windows=(0.0, 0.6))
+bp.microstate.templates(centers, two["Face"].info)      # the same state has the same number and colour in every row
+```
 
-Ask only: which K (or K range for `by-K`), which conditions (and groups), which blocks.
+## Take from the analysis, do not assume
 
-- Groups are between-subject: a group × condition design gets one `states` figure per group (`groups: [G]`).
-- At most 2 rows (conditions, or conditions × groups with `per_group`) are stacked. More conditions (or conditions × groups) need a `grid`
-  (rows × columns of condition keys, or `"<cond>/<group>"` with `per_group`, e.g. a 2 × 3 design as 2 rows of 3) — propose one; never stack them.
-- A grid with more than one column takes one time-panel type (`butterfly` or `gfp`, not both).
-- `hatch` (low-GFP hatching) is off; use it only when the user asks.
-- Condition labels must be unique; titles carry the condition name only, never n.
+`polarity` (`"insensitive"` when the analysis ignored the sign, as pycrostates does), `min_ms` (shortest run) and
+`windows` change the drawing. Read them in the configuration of the analysis; when they are nowhere, ask. Check that the
+channels of the templates are those of the data, in the same order.
 
-## When the script stops
+## Ask
 
-- **Panel shape (MS10)** — it lists every `height_mm` range that works: pick one from those ranges.
-- **Too many stacked rows** — use a `grid` (above).
-- **`hatch` without pre-stimulus samples** — drop `hatch` or tell the user.
-- **Flat channel** — ask whether it is the reference electrode (then `flat_channels`) or a broken channel; never add
-  it without that answer.
-- **Templates without `ch_names`** — a warning, not a stop: the columns are assumed to follow the data's channel
-  order; tell the user, and suggest re-exporting the templates with `ch_names`.
+Which K, which conditions and groups, which figure. Six conditions follow the design, not six rows (U16).
 
-## QA after every render (open each PNG)
+## Look at the picture
 
-1. Maps are framed and numbered in time order (MS4; give spec `order` when several figures must share one numbering, e.g. per-group figures); ribbon labels and map labels agree.
-2. With `hatch`: hatching only where GFP is at baseline level.
-3. No electrode marks on the maps; no n in panel titles.
-4. `layout_issues` in `_run.json` is empty, or every entry is reported and fixed where the spec can fix it.
-5. `open_items` is empty, or every listed field is reported to the user as open; report a normal-vision
-   `colour_distinctness` below 10.
-6. Replace the `qa` field in `_run.json` with the result ("passed" or the open problems).
+1. The numbers and colours of maps, GFP and ribbon agree.
+2. Several figures of one study number the states alike: pass the same `reference=`.
+3. No `r =`, no hatching, no `n =` (U4, U17).

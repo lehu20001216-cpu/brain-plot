@@ -193,9 +193,12 @@ def extract_epochs_matrix(
         mat = arr.mean(axis=1) * scale_eeg("V")
         return mat, seconds(inst.times, size=mat.shape[1])
 
+    from ._inputs import check_time_orientation
+
     mat = normalize_2d_array(data, name="data", allow_1d=False, finite=True)
     if times is None:
         raise ValueError("Array input for ERP image requires times in seconds.")
+    check_time_orientation(mat, times, name="data")
     ts = seconds(times, size=mat.shape[1])
     if unit is None:
         raise ValueError("Array input for ERP image requires unit ('V', 'mV', 'uV', or 'a.u.').")

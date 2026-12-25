@@ -15,10 +15,12 @@ from __future__ import annotations
 from pathlib import Path
 import re
 from typing import Any
+import warnings
 
 import numpy as np
 from scipy.io import loadmat, whosmat
 
+from .eeg_io import eeglab_epoch_conditions, marked_epochs
 from .fieldtrip import (
     _field_names,
     _get_field,
@@ -30,6 +32,7 @@ from .fieldtrip import (
     load_mat_file,
 )
 from .schema import (
+    channel_type,
     AnalysisBundle,
     ElectrodeMontage,
     PhysicalUnits,
@@ -76,10 +79,11 @@ def _parse_chanlocs(
     chanlocs: Any,
     nbchan: int,
     path: Path,
-) -> tuple[list[str], ElectrodeMontage | None, list[str]]:
-    """Parse EEGLAB chanlocs struct array into channel names and calibrated ElectrodeMontage."""
+) -> tuple[list[str], ElectrodeMontage | None, list[str], list[str]]:
+    """Parse EEGLAB chanlocs struct array into channel names, partial-tolerant montage, transforms, and ch_types."""
     if chanlocs is None:
-        return [f"E{i + 1}" for i in range(nbchan)], None, []
+        names = [f"E{i + 1}" for i in range(nbchan)]
+        return names, None, [], [channel_type(n) for n in names]
 
     if isinstance(chanlocs, np.ndarray):
         items = list(chanlocs.ravel())
@@ -89,15 +93,17 @@ def _parse_chanlocs(
         items = [chanlocs]
 
     if len(items) == 0:
-        return [f"E{i + 1}" for i in range(nbchan)], None, []
+        names = [f"E{i + 1}" for i in range(nbchan)]
+        return names, None, [], [channel_type(n) for n in names]
 
     validate_channel_count(len(items), nbchan, "EEGLAB chanlocs vs nbchan", path)
 
     labels: list[str] = []
+    ch_types: list[str] = []
+    xyz_labels: list[str] = []
     xyz_rows: list[list[float]] = []
-    has_xyz = True
+    polar_labels: list[str] = []
     polar_rows: list[tuple[float, float]] = []
-    has_polar = True
 
     for idx, ch in enumerate(items):
         lbl = _mat_str(_get_field(ch, "labels", "")) if _has_field(ch, "labels") else ""
@@ -105,20 +111,20 @@ def _parse_chanlocs(
             raise IngestionValidationError(f"{path}: EEGLAB chanlocs[{idx}] has empty 'labels'.")
         labels.append(lbl)
 
-        # Try 3-D Cartesian (X, Y, Z)
+        raw_type = _mat_str(_get_field(ch, "type", "")) if _has_field(ch, "type") else ""
+        ch_types.append(channel_type(lbl, raw_type))
+
+        # Try 3-D Cartesian (X, Y, Z) — keep per-channel valid positions instead of dropping all
         if _has_field(ch, "X") and _has_field(ch, "Y") and _has_field(ch, "Z"):
             try:
                 x = float(np.asarray(_get_field(ch, "X")).item())
                 y = float(np.asarray(_get_field(ch, "Y")).item())
                 z = float(np.asarray(_get_field(ch, "Z")).item())
-                if np.isfinite([x, y, z]).all():
+                if np.isfinite([x, y, z]).all() and (abs(x) + abs(y) + abs(z)) > 0:
+                    xyz_labels.append(lbl)
                     xyz_rows.append([x, y, z])
-                else:
-                    has_xyz = False
             except Exception:
-                has_xyz = False
-        else:
-            has_xyz = False
+                pass
 
         # Try 2-D polar (theta, radius)
         if _has_field(ch, "theta") and _has_field(ch, "radius"):
@@ -126,22 +132,21 @@ def _parse_chanlocs(
                 th = float(np.asarray(_get_field(ch, "theta")).item())
                 rad = float(np.asarray(_get_field(ch, "radius")).item())
                 if np.isfinite([th, rad]).all():
+                    polar_labels.append(lbl)
                     polar_rows.append((th, rad))
-                else:
-                    has_polar = False
             except Exception:
-                has_polar = False
-        else:
-            has_polar = False
+                pass
 
     ch_names = validate_channel_names(labels, expected_count=nbchan, context="EEGLAB chanlocs.labels", path=path)
     transforms: list[str] = []
 
-    if has_xyz and len(xyz_rows) == nbchan:
+    if xyz_rows:
         raw_xyz = np.asarray(xyz_rows, dtype=np.float64)
         # EEGLAB X=nose, Y=left, Z=up -> MNE head frame X=right (-Y), Y=nose (X), Z=up (Z)
         head_xyz = np.column_stack([-raw_xyz[:, 1], raw_xyz[:, 0], raw_xyz[:, 2]])
         transforms.append("coord_frame:eeglab_ALS->mne_head_RAS")
+        if len(xyz_labels) < nbchan:
+            transforms.append(f"montage:kept_{len(xyz_labels)}_of_{nbchan}_channels")
         max_norm = float(np.linalg.norm(head_xyz, axis=1).max())
         if max_norm > 1.0:
             pos_m, c_tr = convert_coords_to_m(head_xyz, "mm")
@@ -150,16 +155,16 @@ def _parse_chanlocs(
         else:
             pos_m = head_xyz
         montage = ElectrodeMontage(
-            ch_names=ch_names,
+            ch_names=xyz_labels,
             positions=pos_m,
             coord_frame="head",
             coord_unit="m",
             is_3d=True,
             sphere_radius_m=float(np.linalg.norm(pos_m, axis=1).max()) if pos_m.size else None,
         )
-        return ch_names, montage, transforms
+        return ch_names, montage, transforms, ch_types
 
-    if has_polar and len(polar_rows) == nbchan:
+    if polar_rows:
         # EEGLAB polar: theta in degrees clockwise from nose (+Y), radius in [0, ~0.5]
         pts = []
         for th_deg, rad in polar_rows:
@@ -169,17 +174,19 @@ def _parse_chanlocs(
             pts.append([x, y])
         pos_2d = np.asarray(pts, dtype=np.float64)
         transforms.append("coord_frame:eeglab_polar->projected_2d_m")
+        if len(polar_labels) < nbchan:
+            transforms.append(f"montage:kept_{len(polar_labels)}_of_{nbchan}_channels")
         montage = ElectrodeMontage(
-            ch_names=ch_names,
+            ch_names=polar_labels,
             positions=pos_2d,
             coord_frame="head_2d",
             coord_unit="m",
             is_3d=False,
             sphere_radius_m=_EEGLAB_HEAD_RADIUS_M,
         )
-        return ch_names, montage, transforms
+        return ch_names, montage, transforms, ch_types
 
-    return ch_names, None, transforms
+    return ch_names, None, transforms, ch_types
 
 
 _WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
@@ -342,11 +349,54 @@ def sniff_eeglab_set(path: str | Path) -> dict[str, Any]:
     }
 
 
+def _microstate_templates(eeg: Any, nbchan: int) -> dict[int, np.ndarray]:
+    """Templates of MICROSTATELAB, ``EEG.msinfo.MSMaps(k).Maps``, by their number of states."""
+    solutions = _get_field(_get_field(eeg, "msinfo"), "MSMaps")
+    maps = [np.atleast_2d(_get_field(s, "Maps", [])) for s in np.atleast_1d(solutions)]
+    return {len(m): m.astype(np.float64) for m in maps if m.size and m.shape[1] == nbchan}
+
+
+def _unmarked(eeg: Any, trials: int, path: Path) -> np.ndarray:
+    """Epochs to use: those not marked for rejection in the file."""
+    marked = marked_epochs(eeg, trials)
+    if marked.all():
+        raise IngestionValidationError(
+            f"{path}: all {trials} epochs are marked for rejection; keep_marked=True reads them anyway."
+        )
+    if marked.any():
+        warnings.warn(
+            f"{path.name}: {marked.sum()} of {trials} epochs are marked for rejection in the file and left out; "
+            "keep_marked=True keeps them.",
+            stacklevel=2,
+        )
+    return ~marked
+
+
+def _epochs_by_condition(
+    eeg: Any, epochs: np.ndarray, keep: np.ndarray, path: Path
+) -> tuple[dict[str, np.ndarray] | None, dict[str, list[int]] | None]:
+    """Mean and epoch numbers of every condition, ERPLAB bins in the order of their numbers."""
+    try:
+        per_epoch, order = eeglab_epoch_conditions(eeg, path=path)
+        if per_epoch and len(per_epoch) != len(keep):
+            raise ValueError(f"EEG.epoch describes {len(per_epoch)} of {len(keep)} epochs.")
+    except (TypeError, ValueError) as exc:
+        warnings.warn(f"{path.name}: loaded without its conditions, all epochs together: {exc}", stacklevel=2)
+        return None, None
+    if not per_epoch:
+        return None, None
+    per_epoch = [names for names, kept in zip(per_epoch, keep) if kept]
+    where = {name: [i for i, names in enumerate(per_epoch) if name in names] for name in order}
+    where = {name: i for name, i in where.items() if i}
+    return {name: epochs[i].mean(axis=0) for name, i in where.items()}, where
+
+
 def _read_set(
     path: Path,
     *,
     fdt_path: str | Path | None = None,
     voltage_unit: str = "uV",
+    keep_marked: bool = False,
 ) -> AnalysisBundle:
     mat = load_mat_file(path)
     eeg = mat["EEG"] if "EEG" in mat and _field_names(mat["EEG"]) else mat
@@ -364,7 +414,7 @@ def _read_set(
     transforms: list[str] = []
     companions: list[str] = []
 
-    ch_names, montage, ch_tr = _parse_chanlocs(
+    ch_names, montage, ch_tr, ch_types = _parse_chanlocs(
         _get_field(eeg, "chanlocs") if _has_field(eeg, "chanlocs") else None,
         nbchan,
         path,
@@ -442,16 +492,31 @@ def _read_set(
     if v_tr:
         transforms.append(v_tr)
 
+    conditions = condition_indices = None
     if trials > 1:
         # Canonical epoched shape: (n_epochs, n_channels, n_times)
-        canonical = np.transpose(scaled, (2, 0, 1)).copy()
+        keep = np.ones(trials, dtype=bool) if keep_marked else _unmarked(eeg, trials, path)
+        canonical = np.transpose(scaled, (2, 0, 1))[keep]
         transforms.append("transpose:chan_time_trial->trial_chan_time")
         artifact_type = "epochs"
         orig_dimord = "chan_time_trial"
+        conditions, condition_indices = _epochs_by_condition(eeg, canonical, keep, path)
     else:
         canonical = scaled
         artifact_type = "waveforms"
         orig_dimord = "chan_time"
+
+    aux_dict: dict[str, Any] = {
+        "setname": _mat_str(_get_field(eeg, "setname", "")) if _has_field(eeg, "setname") else "",
+        "trials": trials,
+        "nbchan": nbchan,
+        "pnts": pnts,
+        "ch_types": ch_types,
+        "marked": 0 if trials == 1 else trials - len(canonical),
+        "templates": _microstate_templates(eeg, nbchan),
+    }
+    if condition_indices is not None:
+        aux_dict["condition_indices"] = condition_indices
 
     return AnalysisBundle(
         data=canonical,
@@ -460,12 +525,8 @@ def _read_set(
         sfreq=sfreq,
         units=PhysicalUnits(voltage_unit="uV", time_unit="ms", coord_unit="m"),
         montage=montage,
-        aux={
-            "setname": _mat_str(_get_field(eeg, "setname", "")) if _has_field(eeg, "setname") else "",
-            "trials": trials,
-            "nbchan": nbchan,
-            "pnts": pnts,
-        },
+        conditions=conditions,
+        aux=aux_dict,
         provenance=Provenance(
             source_software="eeglab",
             artifact_type=artifact_type,
@@ -679,25 +740,103 @@ def _read_datspec(path: Path) -> AnalysisBundle:
     )
 
 
-def _read_study(path: Path, *, voltage_unit: str = "uV") -> AnalysisBundle:
-    """Read an EEGLAB ``.study`` metadata file and pair with sibling ``.daterp``/``.datersp``/``.set``."""
+def _read_study(path: Path, *, voltage_unit: str = "uV", keep_marked: bool = False) -> AnalysisBundle:
+    """Read an EEGLAB ``.study`` metadata file, averaging each condition over subjects."""
     mat = load_mat_file(path)
     study = mat["STUDY"] if "STUDY" in mat else mat
     study_name = _mat_str(_get_field(study, "name", path.stem)) if _has_field(study, "name") else path.stem
+
+    # Prefer STUDY.datasetinfo when it lists readable .set files grouped by condition
+    if _has_field(study, "datasetinfo"):
+        raw_ds = _get_field(study, "datasetinfo")
+        items = (
+            list(raw_ds.ravel())
+            if isinstance(raw_ds, np.ndarray)
+            else list(raw_ds)
+            if isinstance(raw_ds, (list, tuple))
+            else [raw_ds]
+        )
+        by_cond: dict[str, list[tuple[str, Path]]] = {}
+        for ds in items:
+            if not _has_field(ds, "filename"):
+                continue
+            fname = _mat_str(_get_field(ds, "filename"))
+            if not fname:
+                continue
+            fpath = path.parent / fname
+            if not fpath.is_file():
+                continue
+            cond = _mat_str(_get_field(ds, "condition", "")) if _has_field(ds, "condition") else ""
+            subj = _mat_str(_get_field(ds, "subject", "")) if _has_field(ds, "subject") else fpath.stem
+            if cond and fpath.suffix.lower() == ".set":
+                by_cond.setdefault(cond, []).append((subj, fpath))
+        if by_cond:
+            cond_means: dict[str, np.ndarray] = {}
+            n_subjects: dict[str, int] = {}
+            subjects_map: dict[str, list[str]] = {}
+            first_bundle: AnalysisBundle | None = None
+            companions: list[str] = []
+            for cond, entries in by_cond.items():
+                subj_waves: list[np.ndarray] = []
+                subj_names: list[str] = []
+                for subj, fpath in entries:
+                    sub = _read_set(fpath, voltage_unit=voltage_unit, keep_marked=keep_marked)
+                    if first_bundle is None:
+                        first_bundle = sub
+                    if str(fpath) not in companions:
+                        companions.append(str(fpath))
+                    subj_waves.append(sub.waveforms)
+                    subj_names.append(subj)
+                cond_means[cond] = np.mean(subj_waves, axis=0)
+                n_subjects[cond] = len(subj_waves)
+                subjects_map[cond] = subj_names
+            assert first_bundle is not None
+            first_cond = next(iter(cond_means))
+            return AnalysisBundle(
+                data=cond_means[first_cond],
+                ch_names=list(first_bundle.ch_names),
+                times_ms=first_bundle.times_ms,
+                sfreq=first_bundle.sfreq,
+                units=first_bundle.units,
+                montage=first_bundle.montage,
+                conditions=cond_means,
+                aux={
+                    "ch_types": first_bundle.aux.get("ch_types"),
+                    "n_subjects": n_subjects,
+                    "subjects": subjects_map,
+                    "study_name": study_name,
+                },
+                provenance=Provenance(
+                    source_software="eeglab",
+                    artifact_type="waveforms",
+                    source_files=make_source_list(path),
+                    companion_files=companions,
+                    transforms=list(first_bundle.provenance.transforms),
+                    recomputed=False,
+                    original_shape=cond_means[first_cond].shape,
+                    original_dimord="chan_time",
+                    extra={"study_name": study_name, "study_filetype": "study"},
+                ),
+            )
+
     daterps = sorted(path.parent.glob("*.daterp"))
     if daterps:
         bundle = _read_daterp(daterps[0], voltage_unit=voltage_unit)
         bundle.provenance.source_files.insert(0, str(path))
         bundle.provenance.extra["study_name"] = study_name
         if len(daterps) > 1:
-            conds: dict[str, np.ndarray] = {}
+            by_dcond: dict[str, list[np.ndarray]] = {}
             for dp in daterps:
                 sub = _read_daterp(dp, voltage_unit=voltage_unit)
-                cname = sub.aux.get("condition") or dp.stem
-                conds[str(cname)] = sub.data
+                cname = sub.aux.get("condition")
+                if cname:
+                    by_dcond.setdefault(str(cname), []).append(sub.data)
                 if str(dp) not in bundle.provenance.companion_files and str(dp) not in bundle.provenance.source_files:
                     bundle.provenance.companion_files.append(str(dp))
-            bundle.conditions = conds
+            if by_dcond:
+                bundle.conditions = {k: np.mean(v, axis=0) for k, v in by_dcond.items()}
+                bundle.aux["n_subjects"] = {k: len(v) for k, v in by_dcond.items()}
+                bundle.data = next(iter(bundle.conditions.values()))
         return bundle
     datersps = sorted(path.parent.glob("*.datersp"))
     if datersps:
@@ -707,7 +846,7 @@ def _read_study(path: Path, *, voltage_unit: str = "uV") -> AnalysisBundle:
         return bundle
     sets = sorted(path.parent.glob("*.set"))
     if sets:
-        bundle = _read_set(sets[0], voltage_unit=voltage_unit)
+        bundle = _read_set(sets[0], voltage_unit=voltage_unit, keep_marked=keep_marked)
         bundle.provenance.source_files.insert(0, str(path))
         bundle.provenance.extra["study_name"] = study_name
         return bundle
@@ -721,6 +860,7 @@ def read_eeglab(
     *,
     fdt_path: str | Path | None = None,
     voltage_unit: str = "uV",
+    keep_marked: bool = False,
 ) -> AnalysisBundle:
     """Unified EEGLAB reader for ``.set``, ``.daterp``, ``.datersp``, ``.datspec``, ``.study``, or directory."""
     p = Path(path)
@@ -731,6 +871,11 @@ def read_eeglab(
         for pattern in ("*.study", "*.daterp", "*.datersp", "*.datspec", "*.set"):
             found = sorted(p.glob(pattern))
             if found:
+                if len(found) > 1:
+                    raise IngestionValidationError(
+                        f"{p} holds {len(found)} {pattern[1:]} files; bp.load reads one, such as {found[0].name!r}. "
+                        "For the averages of everybody use bp.read_evokeds(folder)."
+                    )
                 p = found[0]
                 break
         else:
@@ -740,7 +885,7 @@ def read_eeglab(
 
     suf = p.suffix.lower()
     if suf == ".set":
-        return _read_set(p, fdt_path=fdt_path, voltage_unit=voltage_unit)
+        return _read_set(p, fdt_path=fdt_path, voltage_unit=voltage_unit, keep_marked=keep_marked)
     if suf == ".daterp":
         return _read_daterp(p, voltage_unit=voltage_unit)
     if suf == ".datersp":
@@ -748,5 +893,5 @@ def read_eeglab(
     if suf == ".datspec":
         return _read_datspec(p)
     if suf == ".study":
-        return _read_study(p, voltage_unit=voltage_unit)
+        return _read_study(p, voltage_unit=voltage_unit, keep_marked=keep_marked)
     raise IngestionValidationError(f"{p}: unsupported EEGLAB file extension {suf!r}.")

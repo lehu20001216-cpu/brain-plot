@@ -136,7 +136,7 @@ def test_polymorphic_direct_mode_no_subprocess():
     d_psd = bp.tfr.psd(spec, bands=True)
     assert isinstance(d_psd, bp.Display) and d_psd.kind == "psd"
     d_psd.close()
-    d_psd2 = bp.tfr.psd(freqs, np.exp(-freqs / 10.0))
+    d_psd2 = bp.tfr.psd(freqs, np.exp(-freqs / 10.0), unit="µV²/Hz")
     assert isinstance(d_psd2, bp.Display)
     d_psd2.close()
 
@@ -212,7 +212,7 @@ def test_axes_level_rendering_all_modalities():
             ).ax
             is flat[5]
         )
-        assert bp.tfr.psd(freqs, np.exp(-freqs / 8.0), bands=True, ax=flat[6]).ax is flat[6]
+        assert bp.tfr.psd(freqs, np.exp(-freqs / 8.0), bands=True, unit="µV²/Hz", ax=flat[6]).ax is flat[6]
         assert bp.decoding.plot(times, 0.5 + 0.1 * np.sin(times * 5), ax=flat[7]).ax is flat[7]
         assert bp.decoding.plot(times, 0.5 + 0.1 * np.eye(31), ax=flat[8]).ax is flat[8]
         assert bp.erp.erpimage(rng.normal(0, 2, (12, 31)), times=times, unit="uV", ax=flat[9]).ax is flat[9]
@@ -248,7 +248,7 @@ def test_display_methods_and_multiformat_save(tmp_path: Path):
     try:
         assert isinstance(disp, bp.Display)
         assert disp.fig is disp.ax.figure
-        assert disp.caption() is None
+        assert disp.caption() == "ERP waveforms."
         chained = disp.add_window(0.25, 0.45, label="P3").caption("Synthetic P3 <test>")
         assert chained is disp
         assert disp.caption() == "Synthetic P3 <test>"

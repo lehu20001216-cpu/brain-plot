@@ -255,6 +255,7 @@ def _assert_all_topomaps_circular(fig, expected_min_count: int) -> None:
         assert 0.99 <= ratio <= 1.01, f"Non-circular topomap: {ratio:.4f}"
 
 
+@pytest.mark.slow
 def test_slides_14_and_15_cartool_backfit_real_times_and_subject_order_modes():
     # Slide 14: real [0, 800 ms] axis, identical target GFP, zero -1 gaps, clean QA
     data14 = build_demo_approach_data_from_eegbci(kind="gfp", n_approaches=8)

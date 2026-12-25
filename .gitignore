@@ -13,7 +13,6 @@ __pycache__/
 !docs/images/*.png
 !examples/data/eegbci_real_fixture.npz
 !brainplot/_data/*.npz
-!docs/house-style-v4/before_after/*.png
 !tests/baseline/figures/*.png
 !docs/atlas/pdf/*.pdf
 !docs/manual/_static/logo/*.svg
@@ -21,6 +20,9 @@ docs/atlas/_build/
 docs/_build/
 docs/manual/auto_examples/
 docs/manual/quickstart/
+docs/manual/tutorial/
+docs/tutorial/N170/
+docs/tutorial/figure1.*
 docs/manual/generated/
 docs/quickstart/n170_edited.png
 n170_edited.png

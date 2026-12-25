@@ -24,6 +24,7 @@ import numpy as np
 from ._display import Display
 from ._house import MM
 from ._namespace import FIGURES, figure_getattr, validate_kind
+from ._parts import size_in
 from ._signature import takes
 from ._pipeline import (
     apply_post_plot_options,
@@ -177,6 +178,9 @@ def topomap(
 
     The size of a component is arbitrary, so each map is scaled to its own largest weight; ``vlim`` keeps the raw weights.
     """
+    from ._handoff import loaded_for_figure
+
+    (ica,), kwargs = loaded_for_figure((ica,), kwargs, "ica", "topomap")
     _validate_ica_object(ica)
     if ax is not None and subfig is not None:
         raise ValueError("Cannot specify both 'ax' and 'subfig'.")
@@ -277,6 +281,7 @@ def topomap(
                 raise ValueError(f"Grid {use_nrows}x{use_ncols} cannot fit {n_sel} ICA components.")
 
             has_title = "title" in post_opts and n_sel > 1
+            wide = high = 1.0  # part of the canvas the maps take
             if subfig is not None:
                 if not isinstance(subfig, SubFigure):
                     raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
@@ -285,7 +290,10 @@ def topomap(
             else:
                 fig_w_mm = max(72.0, use_ncols * 34.0 + 18.0)
                 fig_h_mm = max(54.0 if has_title else 46.0, use_nrows * 36.0 + (20.0 if has_title else 12.0))
-                fig = Figure(figsize=(fig_w_mm * MM, fig_h_mm * MM), dpi=150, facecolor=active.facecolor)
+                size = size_in((fig_w_mm * MM, fig_h_mm * MM))
+                wide, high = size[0] / fig_w_mm, size[1] / fig_h_mm
+                wide, high = min(wide, high) / wide, min(wide, high) / high  # round maps leave the rest empty
+                fig = Figure(figsize=size, dpi=150, facecolor=active.facecolor)
                 FigureCanvasAgg(fig)
                 container = fig
 
@@ -295,10 +303,10 @@ def topomap(
                 width_ratios=[1.0] * use_ncols + [0.10],
                 wspace=0.14,
                 hspace=0.28,
-                left=0.03,
-                right=0.92,
-                top=0.78 if has_title else 0.88,
-                bottom=0.06,
+                left=0.5 - 0.47 * wide,
+                right=0.5 + 0.42 * wide,
+                top=0.5 + (0.28 if has_title else 0.38) * high,
+                bottom=0.5 - 0.44 * high,
             )
             grid_axes = []
             last_im = None
@@ -359,6 +367,13 @@ topomap.panel = _panel_maker("ica.topomap", topomap)
 
 def _extract_component_epochs(ica: Any, inst: Any, comp_idx: int) -> tuple[np.ndarray, np.ndarray, float]:
     """Extract (comp_epochs[n_ep, n_t], times_s, sfreq) from Epochs or Raw via ``ica.get_sources``."""
+    import mne
+
+    if not isinstance(inst, (mne.BaseEpochs, mne.io.BaseRaw)):
+        raise TypeError(
+            "topomap_erpimage_psd_variance() needs mne.Epochs or mne.io.Raw to show single-trial activity, "
+            f"PSD, and variance; got {type(inst).__name__}."
+        )
     sources = ica.get_sources(inst)
     sfreq = float(inst.info["sfreq"])
     src_data = np.asarray(sources.get_data(copy=True), dtype=float)
@@ -402,8 +417,8 @@ def _draw_topomap_erpimage_psd_variance(
         Fitted MNE ICA instance.
     inst : mne.Epochs | mne.io.Raw
         Required epoched or continuous signal instance for trial activity, PSD, and variance.
-    picks : int | sequence of int | None, optional
-        Component index to inspect (defaults to ``0``).
+    picks : int | None, optional
+        The component to inspect (defaults to ``0``).
     psd_fmin : float, default 0.0
         Lower frequency bound in Hz for the PSD panel.
     psd_fmax : float | None, optional
@@ -422,8 +437,12 @@ def _draw_topomap_erpimage_psd_variance(
     figure = "topomap_erpimage_psd_variance"
     style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}), figure=figure, takes=takes(figure))
 
-    pick_indices = _resolve_ica_picks(ica, picks, default_first=True)
-    comp_idx = pick_indices[0]
+    comp_idx, *more = _resolve_ica_picks(ica, picks, default_first=True)
+    if more:
+        raise ValueError(f"This figure shows one component; got picks={picks!r}. Call it once for each of them.")
+    if useless := [k for k in ("ylim", "xlabel", "ylabel") if k in post_opts]:
+        raise ValueError(f"{useless[0]}= has no single axis here: the figure has four panels. Use disp.fig.axes.")
+    xlim = {"xlim": post_opts.pop("xlim")} if "xlim" in post_opts else {}
     excluded = _excluded_set(ica)
     is_excl = comp_idx in excluded
 
@@ -469,16 +488,24 @@ def _draw_topomap_erpimage_psd_variance(
             [
                 topo.topomap.panel(comp_map, info=info, unit="a.u.", title=name, **maps),
                 erp.erpimage.panel(
-                    comp_epochs, times=times_s, unit="a.u.", vlim=(-img_lim, img_lim), title="Epoch activity"
+                    comp_epochs, times=times_s, unit="a.u.", vlim=(-img_lim, img_lim), title="Epoch activity", **xlim
                 ),
             ],
             [
-                tfr.psd.panel(freqs, psd_db, ylabel="Power (dB)", title="Spectrum"),
+                tfr.psd.panel(freqs, psd_db, db=False, ylabel="Power (dB)", title="Spectrum"),
                 panel_maker("ica.variance", draw_variance)(title="Epoch variance"),
             ],
         )
         params = {"pick": comp_idx, "excluded": is_excl, "n_epochs": int(comp_epochs.shape[0])}
         disp.fig._brainplot_provenance = {"steps": [{"step": "ica_properties", "status": "applied", "params": params}]}
+        topo_clim = disp.fig.axes[0].images[0].get_clim() if disp.fig.axes and disp.fig.axes[0].images else None
+        if topo_clim is not None:
+            t_lo, t_hi = (f"{v:.2g}".replace("-", "−") for v in topo_clim)
+            scale_note = (
+                f"Topomap colour scale: {t_lo} to {t_hi} a.u.; "
+                f"epoch activity colour scale: −{img_lim:g} to {img_lim:g} a.u."
+            )
+            post_opts.setdefault("caption", scale_note)
         disp = Display(disp.fig, disp.ax, kind="ica_properties")
         return apply_post_plot_options(disp, post_opts, active=active)
 

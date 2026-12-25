@@ -37,6 +37,8 @@ def _versions():
 def figures(page: Path, *, qa_results: dict | None = None):
     """The name and the pixels of each figure a page draws, one per block between ``# %%`` lines."""
     sys.path.insert(0, str(ROOT / "docs" / "figures"))
+    before = Path.cwd()
+    os.chdir(page.parent)  # as on the site, for the files a page reads
     space = {}
     try:
         for i, block in enumerate(page.read_text(encoding="utf8").split("# %%")):
@@ -45,7 +47,10 @@ def figures(page: Path, *, qa_results: dict | None = None):
             exec(compile(body, str(page), "exec"), space)
             if shown is None or isinstance(shown.value, ast.Constant):
                 continue
-            fig = eval(compile(ast.Expression(shown.value), str(page), "eval"), space).fig
+            display = eval(compile(ast.Expression(shown.value), str(page), "eval"), space)
+            if display is None:  # print()
+                continue
+            fig = display.fig
             fig.set_dpi(100)
             fig.canvas.draw()
             name = f"{page.parent.name}_{page.stem[5:]}_{i}.png"
@@ -55,6 +60,7 @@ def figures(page: Path, *, qa_results: dict | None = None):
             yield name, pixels
             plt.close("all")
     finally:
+        os.chdir(before)
         sys.path.pop(0)
         plt.close("all")
 
@@ -63,6 +69,8 @@ def figures(page: Path, *, qa_results: dict | None = None):
 def test_the_figures_of_a_page_have_not_changed(page, tmp_path):
     if page == ROOT / "docs/figures/source/plot_cortex.py":
         pytest.importorskip("pyvista")
+    if page == ROOT / "docs/figures/microstate/plot_templates.py":
+        pytest.importorskip("pycrostates")
     qa_results: dict[str, dict] = {}
     drawn = dict(figures(page, qa_results=qa_results))
     qa_failures = []

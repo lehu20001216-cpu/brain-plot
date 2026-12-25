@@ -54,6 +54,12 @@ def test_erp_joint_auto_peaks_and_qa_pass():
         disp.close()
 
 
+def test_waveforms_under_three_maps_are_twice_as_wide_as_high():
+    d = bp.erp.butterfly_topomap(_make_evoked(), times=[0.05, 0.1, 0.2])
+    panel, *_ = d.fig._brainplot_joint_axes
+    assert 1.9 < panel.bbox.width / panel.bbox.height < 2.3
+
+
 def test_erp_joint_explicit_times_and_dispatch_aliases(tmp_path: Path):
     evoked = _make_evoked(seed=7)
     out_png = tmp_path / "erp_joint.png"
@@ -109,19 +115,30 @@ def test_erp_joint_dark_ppt_slide_mode():
             disp.close()
 
 
-def test_erp_joint_inside_mosaic_subfig():
-    evoked = _make_evoked(seed=13)
-    with bp.mosaic("AB", subfigure_keys={"A", "B"}, figsize=(11.0, 4.4)) as m:
-        d_left = bp.erp.joint(evoked, times=[0.12, 0.42], subfig=m["A"], title="Joint Panel")
-        d_right = bp.erp.plot(evoked, picks=evoked.ch_names[:2], ax=m["B"].subplots(), title="Waveform")
-        assert d_left.fig is m.fig
-        assert d_right.fig is m.fig
-        m.label_panels()
-        disp = m.to_display()
-    try:
-        assert disp.qa()["fail_count"] == 0
-    finally:
-        disp.close()
+def test_erp_joint_names_its_single_figures_when_given_a_subfigure():
+    with bp.mosaic("AB", subfigure_keys={"A"}, figsize=(11.0, 4.4)) as m:
+        with pytest.raises(ValueError, match="its own figure.*butterfly and topomap"):
+            bp.erp.butterfly_topomap(_make_evoked(seed=13), times=[0.12, 0.42], subfig=m["A"])
+
+
+def test_maps_of_conditions_stand_above_their_curves():
+    """Two conditions side by side: planes equally large, the outer heads inside their width, all electrodes in the maps."""
+    from brainplot._guides import measure_head_outline_bbox_px
+
+    evoked = _make_evoked()
+    picked = evoked.ch_names[:4]
+    disp = bp.erp.butterfly_topomap({"A": evoked, "B": evoked}, times=[0.12, 0.42], picks=picked, title="All")
+    disp.fig.canvas.draw()
+    slots, mm = disp.fig._brainplot_compose_slots, disp.fig.dpi / 25.4
+    boxes = [ax.get_window_extent() for ax in disp.axes]
+    assert abs(boxes[0].y0 - boxes[1].y0) < 0.1 * mm and abs(boxes[0].width - boxes[1].width) < 0.1 * mm
+    for i, box in enumerate(boxes):
+        heads = [measure_head_outline_bbox_px(ax, None) for ax in slots[f"maps{i}"]]
+        assert heads[0][0] > box.x0 - 0.5 * mm and heads[-1][2] < box.x1 + 0.5 * mm
+    alone = bp.erp.butterfly_topomap(evoked, times=[0.12, 0.42])
+    maps = [d.fig._brainplot_compose_slots["maps0"][0].images[0].get_array() for d in (disp, alone)]
+    np.testing.assert_allclose(*(np.ma.filled(m, 0.0) for m in maps))
+    assert disp.qa()["fail_count"] == 0
 
 
 def test_erp_joint_rejects_non_evoked_without_info():

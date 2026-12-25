@@ -1,7 +1,7 @@
 """Sphinx settings of the brainplot site: Quickstart, Examples, API reference."""
 
-from pathlib import Path
 import sys
+from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [
@@ -27,7 +27,11 @@ extensions = [
     "sphinx.ext.viewcode",
     "numpydoc",
     "sphinx_gallery.gen_gallery",
+    "sphinxcontrib.bibtex",
 ]
+
+bibtex_bibfiles = ["references.bib"]
+bibtex_footbibliography_header = ""
 
 html_theme = "pydata_sphinx_theme"
 html_theme_options = {
@@ -41,7 +45,10 @@ html_theme_options = {
     },
 }
 html_favicon = "_static/logo/icon.svg"
-html_sidebars = {"quickstart/*": []}  # one page, nothing to list
+html_sidebars = {
+    "quickstart/*": [],
+    "tutorial/*": [],
+}  # one page, nothing to list
 html_static_path = ["_static"]
 html_css_files = ["site.css"]
 html_js_files = [("notes.js", {"defer": "defer"})]
@@ -69,8 +76,8 @@ numpydoc_xref_ignore = "all"
 numpydoc_xref_aliases = site_pages.TYPES
 
 sphinx_gallery_conf = {
-    "examples_dirs": ["../quickstart", "../figures"],
-    "gallery_dirs": ["quickstart", "auto_examples"],
+    "examples_dirs": ["../quickstart", "../tutorial", "../figures"],
+    "gallery_dirs": ["quickstart", "tutorial", "auto_examples"],
     "ignore_pattern": r"demo\.py$",
     "doc_module": ("brainplot",),
     "reference_url": {
@@ -95,6 +102,11 @@ suppress_warnings = ["config.cache"]  # sort keys and the scraper are functions
 
 def setup(app):
     site_pages.check_examples()
+    site_pages.fetch_recordings()
+    for cached in (REPO_ROOT / "docs" / "manual").glob(
+        "*/searchindex.*"
+    ):  # sphinx-gallery would not see functions added since
+        cached.unlink()
     app.connect("source-read", site_pages.complete)
     app.connect(
         "autodoc-process-signature", site_pages.short_signature, priority=400

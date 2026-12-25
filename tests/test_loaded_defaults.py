@@ -24,7 +24,7 @@ def _coloured_lines(fig):
 
 def test_many_unnamed_channels_become_a_butterfly(tmp_path):
     fig = bp.plot(_recording(tmp_path, 20, 1.0)).fig
-    assert not _coloured_lines(fig)
+    assert _coloured_lines(fig) == {"#000000"}  # the global field power; the channels are grey
     assert max(len(c.get_segments()) for c in fig.axes[0].collections if hasattr(c, "get_segments")) == 20
     assert len(_coloured_lines(bp.plot(_recording(tmp_path, 4, 1.0)).fig)) == 4
 

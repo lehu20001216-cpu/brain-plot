@@ -62,11 +62,13 @@ class _raincloud_fn(Protocol):
         order: Any = ...,
         hue_order: Any = ...,
         show_points: Any = ...,
+        p_values: Any = ...,
+        stars: Any = ...,
         ax: Axes | None = ...,
-        split: str | int | Sequence[str | int] | None = ...,
+        split: str | int | Sequence[str | int] | None | Literal[False] = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -78,19 +80,28 @@ class _raincloud_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
+        Draw a behavioral summary plot on one Axes.
 
-        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); without a subject column,
-        groups of equal size are joined row by row. ``points`` shows every person beside the mean; with ``hue``, one point per
-        level. ``interaction`` shows the means of group (``hue``) × condition (``x``).
+        ``points``, ``interaction``, ``bar``, and ``paired`` show the 95% CI of the mean by default (change with ``ci=``).
+        ``raincloud``, ``box``, and ``violin`` show the median, interquartile range, whiskers/outliers, or kernel density.
+        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); a table names the
+        people in ``subject``, and arrays of equal size hold them in the same order. ``points`` shows every person beside
+        the mean. ``points``, ``bar`` and ``box`` draw the levels of ``hue`` side by side. ``interaction`` shows the means of group (``hue``) × condition (``x``).
 
         ``colors`` gives one color per condition, in order or by name.
+
+        ``p_values`` draws user-supplied significance brackets above the data without running any test. Pass a dict
+        mapping condition pairs to p values — ``{("met", "lit"): 0.001}`` for one factor,
+        ``{("met/HWM", "met/LWM"): 0.01}`` with ``hue=``, or ``{("HWM", "met", "lit"): 0.001}`` with ``split=`` — or a
+        DataFrame with columns ``a``, ``b``, ``p`` (or ``emmeans`` ``contrast``, ``p.value``). Set ``stars=True`` for
+        significance stars instead of numeric p values.
 
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -107,7 +118,7 @@ class _raincloud_fn(Protocol):
         """
 
 raincloud: _raincloud_fn
-r"""Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean."""
+r"""Draw a behavioral summary plot on one Axes."""
 
 class _box_fn(Protocol):
     panel: Any
@@ -125,11 +136,13 @@ class _box_fn(Protocol):
         order: Any = ...,
         hue_order: Any = ...,
         show_points: Any = ...,
+        p_values: Any = ...,
+        stars: Any = ...,
         ax: Axes | None = ...,
-        split: str | int | Sequence[str | int] | None = ...,
+        split: str | int | Sequence[str | int] | None | Literal[False] = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -141,19 +154,28 @@ class _box_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
+        Draw a behavioral summary plot on one Axes.
 
-        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); without a subject column,
-        groups of equal size are joined row by row. ``points`` shows every person beside the mean; with ``hue``, one point per
-        level. ``interaction`` shows the means of group (``hue``) × condition (``x``).
+        ``points``, ``interaction``, ``bar``, and ``paired`` show the 95% CI of the mean by default (change with ``ci=``).
+        ``raincloud``, ``box``, and ``violin`` show the median, interquartile range, whiskers/outliers, or kernel density.
+        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); a table names the
+        people in ``subject``, and arrays of equal size hold them in the same order. ``points`` shows every person beside
+        the mean. ``points``, ``bar`` and ``box`` draw the levels of ``hue`` side by side. ``interaction`` shows the means of group (``hue``) × condition (``x``).
 
         ``colors`` gives one color per condition, in order or by name.
+
+        ``p_values`` draws user-supplied significance brackets above the data without running any test. Pass a dict
+        mapping condition pairs to p values — ``{("met", "lit"): 0.001}`` for one factor,
+        ``{("met/HWM", "met/LWM"): 0.01}`` with ``hue=``, or ``{("HWM", "met", "lit"): 0.001}`` with ``split=`` — or a
+        DataFrame with columns ``a``, ``b``, ``p`` (or ``emmeans`` ``contrast``, ``p.value``). Set ``stars=True`` for
+        significance stars instead of numeric p values.
 
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -163,6 +185,7 @@ class _box_fn(Protocol):
         whisker : whiskers of a box plot (color, width, style, alpha)
         median : median line or dot (color, width, style, alpha)
         point : one dot per observation (color, alpha, size, marker, edge_color, edge_width)
+        legend : key (loc, ncol, size, color)
 
         Style any part via ``parts={'box': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
         Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
@@ -170,7 +193,7 @@ class _box_fn(Protocol):
         """
 
 box: _box_fn
-r"""Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean."""
+r"""Draw a behavioral summary plot on one Axes."""
 
 class _violin_fn(Protocol):
     panel: Any
@@ -188,11 +211,13 @@ class _violin_fn(Protocol):
         order: Any = ...,
         hue_order: Any = ...,
         show_points: Any = ...,
+        p_values: Any = ...,
+        stars: Any = ...,
         ax: Axes | None = ...,
-        split: str | int | Sequence[str | int] | None = ...,
+        split: str | int | Sequence[str | int] | None | Literal[False] = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -204,19 +229,28 @@ class _violin_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
+        Draw a behavioral summary plot on one Axes.
 
-        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); without a subject column,
-        groups of equal size are joined row by row. ``points`` shows every person beside the mean; with ``hue``, one point per
-        level. ``interaction`` shows the means of group (``hue``) × condition (``x``).
+        ``points``, ``interaction``, ``bar``, and ``paired`` show the 95% CI of the mean by default (change with ``ci=``).
+        ``raincloud``, ``box``, and ``violin`` show the median, interquartile range, whiskers/outliers, or kernel density.
+        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); a table names the
+        people in ``subject``, and arrays of equal size hold them in the same order. ``points`` shows every person beside
+        the mean. ``points``, ``bar`` and ``box`` draw the levels of ``hue`` side by side. ``interaction`` shows the means of group (``hue``) × condition (``x``).
 
         ``colors`` gives one color per condition, in order or by name.
+
+        ``p_values`` draws user-supplied significance brackets above the data without running any test. Pass a dict
+        mapping condition pairs to p values — ``{("met", "lit"): 0.001}`` for one factor,
+        ``{("met/HWM", "met/LWM"): 0.01}`` with ``hue=``, or ``{("HWM", "met", "lit"): 0.001}`` with ``split=`` — or a
+        DataFrame with columns ``a``, ``b``, ``p`` (or ``emmeans`` ``contrast``, ``p.value``). Set ``stars=True`` for
+        significance stars instead of numeric p values.
 
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -232,7 +266,7 @@ class _violin_fn(Protocol):
         """
 
 violin: _violin_fn
-r"""Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean."""
+r"""Draw a behavioral summary plot on one Axes."""
 
 class _bar_fn(Protocol):
     panel: Any
@@ -250,12 +284,14 @@ class _bar_fn(Protocol):
         order: Any = ...,
         hue_order: Any = ...,
         show_points: Any = ...,
+        p_values: Any = ...,
+        stars: Any = ...,
         ax: Axes | None = ...,
-        split: str | int | Sequence[str | int] | None = ...,
+        split: str | int | Sequence[str | int] | None | Literal[False] = ...,
         factors: Sequence[str] | None = ...,
         within: bool | str | Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -267,31 +303,41 @@ class _bar_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
+        Draw a behavioral summary plot on one Axes.
 
-        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); without a subject column,
-        groups of equal size are joined row by row. ``points`` shows every person beside the mean; with ``hue``, one point per
-        level. ``interaction`` shows the means of group (``hue``) × condition (``x``).
+        ``points``, ``interaction``, ``bar``, and ``paired`` show the 95% CI of the mean by default (change with ``ci=``).
+        ``raincloud``, ``box``, and ``violin`` show the median, interquartile range, whiskers/outliers, or kernel density.
+        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); a table names the
+        people in ``subject``, and arrays of equal size hold them in the same order. ``points`` shows every person beside
+        the mean. ``points``, ``bar`` and ``box`` draw the levels of ``hue`` side by side. ``interaction`` shows the means of group (``hue``) × condition (``x``).
 
         ``colors`` gives one color per condition, in order or by name.
+
+        ``p_values`` draws user-supplied significance brackets above the data without running any test. Pass a dict
+        mapping condition pairs to p values — ``{("met", "lit"): 0.001}`` for one factor,
+        ``{("met/HWM", "met/LWM"): 0.01}`` with ``hue=``, or ``{("HWM", "met", "lit"): 0.001}`` with ``split=`` — or a
+        DataFrame with columns ``a``, ``b``, ``p`` (or ``emmeans`` ``contrast``, ``p.value``). Set ``stars=True`` for
+        significance stars instead of numeric p values.
 
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
         within :
             Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
-            a table of averages name the column.
+            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
+            subject column says who was in which condition); for a table of averages name the column.
 
         Parts
         -----
         bar : bar of a bar chart, histogram or null distribution (color, alpha, edge_color, edge_width)
         point : one dot per observation (color, alpha, size, marker, edge_color, edge_width)
         errorbar : interval of an estimate (color, width, cap_size, cap_width)
+        legend : key (loc, ncol, size, color)
 
         Style any part via ``parts={'bar': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
         Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
@@ -299,7 +345,7 @@ class _bar_fn(Protocol):
         """
 
 bar: _bar_fn
-r"""Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean."""
+r"""Draw a behavioral summary plot on one Axes."""
 
 class _points_fn(Protocol):
     panel: Any
@@ -312,17 +358,19 @@ class _points_fn(Protocol):
         style: str | Any | None = ...,
         x: Any = ...,
         y: Any = ...,
-        hue: str | Sequence[str] | None = ...,
+        hue: str | Sequence[str] | None | Literal[False] = ...,
         subject: Any = ...,
         order: Any = ...,
         hue_order: Any = ...,
         show_points: Any = ...,
+        p_values: Any = ...,
+        stars: Any = ...,
         ax: Axes | None = ...,
-        split: str | int | Sequence[str | int] | None = ...,
+        split: str | int | Sequence[str | int] | None | Literal[False] = ...,
         factors: Sequence[str] | None = ...,
         within: bool | str | Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -334,25 +382,34 @@ class _points_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
+        Draw a behavioral summary plot on one Axes.
 
-        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); without a subject column,
-        groups of equal size are joined row by row. ``points`` shows every person beside the mean; with ``hue``, one point per
-        level. ``interaction`` shows the means of group (``hue``) × condition (``x``).
+        ``points``, ``interaction``, ``bar``, and ``paired`` show the 95% CI of the mean by default (change with ``ci=``).
+        ``raincloud``, ``box``, and ``violin`` show the median, interquartile range, whiskers/outliers, or kernel density.
+        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); a table names the
+        people in ``subject``, and arrays of equal size hold them in the same order. ``points`` shows every person beside
+        the mean. ``points``, ``bar`` and ``box`` draw the levels of ``hue`` side by side. ``interaction`` shows the means of group (``hue``) × condition (``x``).
 
         ``colors`` gives one color per condition, in order or by name.
+
+        ``p_values`` draws user-supplied significance brackets above the data without running any test. Pass a dict
+        mapping condition pairs to p values — ``{("met", "lit"): 0.001}`` for one factor,
+        ``{("met/HWM", "met/LWM"): 0.01}`` with ``hue=``, or ``{("HWM", "met", "lit"): 0.001}`` with ``split=`` — or a
+        DataFrame with columns ``a``, ``b``, ``p`` (or ``emmeans`` ``contrast``, ``p.value``). Set ``stars=True`` for
+        significance stars instead of numeric p values.
 
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
         within :
             Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
-            a table of averages name the column.
+            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
+            subject column says who was in which condition); for a table of averages name the column.
 
         Parts
         -----
@@ -367,7 +424,7 @@ class _points_fn(Protocol):
         """
 
 points: _points_fn
-r"""Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean."""
+r"""Draw a behavioral summary plot on one Axes."""
 
 class _paired_fn(Protocol):
     panel: Any
@@ -385,14 +442,16 @@ class _paired_fn(Protocol):
         order: Any = ...,
         hue_order: Any = ...,
         show_points: Any = ...,
+        p_values: Any = ...,
+        stars: Any = ...,
         ax: Axes | None = ...,
         annotate_stats: bool | None = ...,
         nonparametric: bool | None = ...,
-        split: str | int | Sequence[str | int] | None = ...,
+        split: str | int | Sequence[str | int] | None | Literal[False] = ...,
         factors: Sequence[str] | None = ...,
         within: bool | str | Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -404,25 +463,34 @@ class _paired_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
+        Draw a behavioral summary plot on one Axes.
 
-        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); without a subject column,
-        groups of equal size are joined row by row. ``points`` shows every person beside the mean; with ``hue``, one point per
-        level. ``interaction`` shows the means of group (``hue``) × condition (``x``).
+        ``points``, ``interaction``, ``bar``, and ``paired`` show the 95% CI of the mean by default (change with ``ci=``).
+        ``raincloud``, ``box``, and ``violin`` show the median, interquartile range, whiskers/outliers, or kernel density.
+        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); a table names the
+        people in ``subject``, and arrays of equal size hold them in the same order. ``points`` shows every person beside
+        the mean. ``points``, ``bar`` and ``box`` draw the levels of ``hue`` side by side. ``interaction`` shows the means of group (``hue``) × condition (``x``).
 
         ``colors`` gives one color per condition, in order or by name.
+
+        ``p_values`` draws user-supplied significance brackets above the data without running any test. Pass a dict
+        mapping condition pairs to p values — ``{("met", "lit"): 0.001}`` for one factor,
+        ``{("met/HWM", "met/LWM"): 0.01}`` with ``hue=``, or ``{("HWM", "met", "lit"): 0.001}`` with ``split=`` — or a
+        DataFrame with columns ``a``, ``b``, ``p`` (or ``emmeans`` ``contrast``, ``p.value``). Set ``stars=True`` for
+        significance stars instead of numeric p values.
 
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
         within :
             Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
-            a table of averages name the column.
+            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
+            subject column says who was in which condition); for a table of averages name the column.
 
         Parts
         -----
@@ -438,7 +506,7 @@ class _paired_fn(Protocol):
         """
 
 paired: _paired_fn
-r"""Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean."""
+r"""Draw a behavioral summary plot on one Axes."""
 
 class _interaction_fn(Protocol):
     panel: Any
@@ -451,17 +519,19 @@ class _interaction_fn(Protocol):
         style: str | Any | None = ...,
         x: Any = ...,
         y: Any = ...,
-        hue: str | Sequence[str] | None = ...,
+        hue: str | Sequence[str] | None | Literal[False] = ...,
         subject: Any = ...,
         order: Any = ...,
         hue_order: Any = ...,
         show_points: Any = ...,
+        p_values: Any = ...,
+        stars: Any = ...,
         ax: Axes | None = ...,
-        split: str | int | Sequence[str | int] | None = ...,
+        split: str | int | Sequence[str | int] | None | Literal[False] = ...,
         factors: Sequence[str] | None = ...,
         within: bool | str | Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -473,25 +543,34 @@ class _interaction_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
+        Draw a behavioral summary plot on one Axes.
 
-        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); without a subject column,
-        groups of equal size are joined row by row. ``points`` shows every person beside the mean; with ``hue``, one point per
-        level. ``interaction`` shows the means of group (``hue``) × condition (``x``).
+        ``points``, ``interaction``, ``bar``, and ``paired`` show the 95% CI of the mean by default (change with ``ci=``).
+        ``raincloud``, ``box``, and ``violin`` show the median, interquartile range, whiskers/outliers, or kernel density.
+        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); a table names the
+        people in ``subject``, and arrays of equal size hold them in the same order. ``points`` shows every person beside
+        the mean. ``points``, ``bar`` and ``box`` draw the levels of ``hue`` side by side. ``interaction`` shows the means of group (``hue``) × condition (``x``).
 
         ``colors`` gives one color per condition, in order or by name.
+
+        ``p_values`` draws user-supplied significance brackets above the data without running any test. Pass a dict
+        mapping condition pairs to p values — ``{("met", "lit"): 0.001}`` for one factor,
+        ``{("met/HWM", "met/LWM"): 0.01}`` with ``hue=``, or ``{("HWM", "met", "lit"): 0.001}`` with ``split=`` — or a
+        DataFrame with columns ``a``, ``b``, ``p`` (or ``emmeans`` ``contrast``, ``p.value``). Set ``stars=True`` for
+        significance stars instead of numeric p values.
 
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
         within :
             Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
-            a table of averages name the column.
+            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
+            subject column says who was in which condition); for a table of averages name the column.
 
         Parts
         -----
@@ -507,7 +586,7 @@ class _interaction_fn(Protocol):
         """
 
 interaction: _interaction_fn
-r"""Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean."""
+r"""Draw a behavioral summary plot on one Axes."""
 
 class _histogram_fn(Protocol):
     panel: Any
@@ -515,15 +594,16 @@ class _histogram_fn(Protocol):
         self,
         data: Any,
         *,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         style: str | Any | None = ...,
-        value: Any = ...,
-        group: Any = ...,
+        x: Any = ...,
+        hue: str | Sequence[str] | None | Literal[False] = ...,
         bins: Any = ...,
         ax: Axes | None = ...,
-        split: str | int | Sequence[str | int] | None = ...,
+        split: str | int | Sequence[str | int] | None | Literal[False] = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -535,20 +615,22 @@ class _histogram_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a distribution diagnostic plot (ECDF, histogram, QQ, or paired) on one Axes.
+        Draw a distribution diagnostic plot (ECDF, histogram, or QQ) on one Axes.
 
         Parameters
         ----------
         data : pandas.DataFrame | Mapping[str, array-like] | array-like
             Observations as a DataFrame, mapping of group -> values, or 1-D/2-D numeric array.
-        value : str | None, optional
+        x : str | None, optional
             Numeric value column (for DataFrame input).
-        group : str | None, optional
+        hue : str | None, optional
             Optional grouping column (for DataFrame input).
-        kind : {'ecdf', 'hist', 'qq', 'paired'}, default 'ecdf'
+        kind : {'ecdf', 'hist', 'qq'}, default 'ecdf'
             Distribution plot type.
         bins : int | str | array-like, default 'auto'
             Number or edges of the histogram bins, as NumPy takes them; all groups share them.
+        colors : sequence | mapping | None, optional
+            One colour per group, in order or by name.
         ax : matplotlib.axes.Axes | None, optional
             Target Axes; created automatically if None.
         style : str | Style | None, optional
@@ -557,8 +639,9 @@ class _histogram_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -573,7 +656,7 @@ class _histogram_fn(Protocol):
         """
 
 histogram: _histogram_fn
-r"""Draw a distribution diagnostic plot (ECDF, histogram, QQ, or paired) on one Axes."""
+r"""Draw a distribution diagnostic plot (ECDF, histogram, or QQ) on one Axes."""
 
 class _ecdf_fn(Protocol):
     panel: Any
@@ -581,15 +664,16 @@ class _ecdf_fn(Protocol):
         self,
         data: Any,
         *,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         style: str | Any | None = ...,
-        value: Any = ...,
-        group: Any = ...,
+        x: Any = ...,
+        hue: str | Sequence[str] | None | Literal[False] = ...,
         bins: Any = ...,
         ax: Axes | None = ...,
-        split: str | int | Sequence[str | int] | None = ...,
+        split: str | int | Sequence[str | int] | None | Literal[False] = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -601,20 +685,22 @@ class _ecdf_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a distribution diagnostic plot (ECDF, histogram, QQ, or paired) on one Axes.
+        Draw a distribution diagnostic plot (ECDF, histogram, or QQ) on one Axes.
 
         Parameters
         ----------
         data : pandas.DataFrame | Mapping[str, array-like] | array-like
             Observations as a DataFrame, mapping of group -> values, or 1-D/2-D numeric array.
-        value : str | None, optional
+        x : str | None, optional
             Numeric value column (for DataFrame input).
-        group : str | None, optional
+        hue : str | None, optional
             Optional grouping column (for DataFrame input).
-        kind : {'ecdf', 'hist', 'qq', 'paired'}, default 'ecdf'
+        kind : {'ecdf', 'hist', 'qq'}, default 'ecdf'
             Distribution plot type.
         bins : int | str | array-like, default 'auto'
             Number or edges of the histogram bins, as NumPy takes them; all groups share them.
+        colors : sequence | mapping | None, optional
+            One colour per group, in order or by name.
         ax : matplotlib.axes.Axes | None, optional
             Target Axes; created automatically if None.
         style : str | Style | None, optional
@@ -623,8 +709,9 @@ class _ecdf_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -639,7 +726,7 @@ class _ecdf_fn(Protocol):
         """
 
 ecdf: _ecdf_fn
-r"""Draw a distribution diagnostic plot (ECDF, histogram, QQ, or paired) on one Axes."""
+r"""Draw a distribution diagnostic plot (ECDF, histogram, or QQ) on one Axes."""
 
 class _qq_fn(Protocol):
     panel: Any
@@ -647,15 +734,16 @@ class _qq_fn(Protocol):
         self,
         data: Any,
         *,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         style: str | Any | None = ...,
-        value: Any = ...,
-        group: Any = ...,
+        x: Any = ...,
+        hue: str | Sequence[str] | None | Literal[False] = ...,
         bins: Any = ...,
         ax: Axes | None = ...,
-        split: str | int | Sequence[str | int] | None = ...,
+        split: str | int | Sequence[str | int] | None | Literal[False] = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -667,20 +755,22 @@ class _qq_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a distribution diagnostic plot (ECDF, histogram, QQ, or paired) on one Axes.
+        Draw a distribution diagnostic plot (ECDF, histogram, or QQ) on one Axes.
 
         Parameters
         ----------
         data : pandas.DataFrame | Mapping[str, array-like] | array-like
             Observations as a DataFrame, mapping of group -> values, or 1-D/2-D numeric array.
-        value : str | None, optional
+        x : str | None, optional
             Numeric value column (for DataFrame input).
-        group : str | None, optional
+        hue : str | None, optional
             Optional grouping column (for DataFrame input).
-        kind : {'ecdf', 'hist', 'qq', 'paired'}, default 'ecdf'
+        kind : {'ecdf', 'hist', 'qq'}, default 'ecdf'
             Distribution plot type.
         bins : int | str | array-like, default 'auto'
             Number or edges of the histogram bins, as NumPy takes them; all groups share them.
+        colors : sequence | mapping | None, optional
+            One colour per group, in order or by name.
         ax : matplotlib.axes.Axes | None, optional
             Target Axes; created automatically if None.
         style : str | Style | None, optional
@@ -689,8 +779,9 @@ class _qq_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -698,6 +789,7 @@ class _qq_fn(Protocol):
         -----
         point : one dot per observation (color, alpha, size, marker, edge_color, edge_width)
         fit : fitted line (color, width, style, alpha)
+        legend : key (loc, ncol, size, color)
 
         Style any part via ``parts={'point': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
         Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
@@ -705,7 +797,7 @@ class _qq_fn(Protocol):
         """
 
 qq: _qq_fn
-r"""Draw a distribution diagnostic plot (ECDF, histogram, QQ, or paired) on one Axes."""
+r"""Draw a distribution diagnostic plot (ECDF, histogram, or QQ) on one Axes."""
 
 class _quantiles_fn(Protocol):
     panel: Any
@@ -714,7 +806,8 @@ class _quantiles_fn(Protocol):
         data: Any,
         *,
         times: float | Sequence[float] | ArrayLike | None = ...,
-        windows: tuple[float, float] | tuple[float, float, str] | Sequence[tuple[Any, ...]] | None = ...,
+        mask_window: tuple[float, float] | Sequence[tuple[float, float]] | None = ...,
+        mask_title: str | Sequence[str] | None = ...,
         ci: bool | float | Literal["se"] | ArrayLike | None = ...,
         mask: ArrayLike | tuple[Any, ...] | Sequence[tuple[float, float]] | None = ...,
         alpha: float | None = ...,
@@ -722,14 +815,20 @@ class _quantiles_fn(Protocol):
         baseline: float | None = ...,
         colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         style: str | Any | None = ...,
+        linestyles: str | Sequence[Any] | Mapping[str, Any] | None = ...,
         ylabel: str | None = ...,
         band_label: str | None = ...,
         ax: Axes | None = ...,
-        split: str | int | Sequence[str | int] | None = ...,
+        x: Any = ...,
+        y: Any = ...,
+        subject: Any = ...,
+        hue: str | Sequence[str] | None | Literal[False] = ...,
+        order: Any = ...,
+        split: str | int | Sequence[str | int] | None | Literal[False] = ...,
         factors: Sequence[str] | None = ...,
         within: bool | str | Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         xlim: Sequence[float] | None = ...,
@@ -745,21 +844,26 @@ class _quantiles_fn(Protocol):
         ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``ci`` = ``True``/``0.95``/``"se"`` across
         subjects) or to an ``(n_times,)`` curve without band. ``mask`` is a 1-D boolean mask, ``(start, stop)`` intervals,
         an MNE cluster result ``(clusters, p_values)``, or ``{name: mask}``; each series gets its own bar under the curves.
+        ``mask_window`` shades ``(start, stop)`` or several such windows, and ``mask_title`` names them.
         ``time_unit=None`` draws ``times`` as given, for other ordered settings such as percentiles or blocks; name that
         axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel. ``band_label`` says in the
-        caption what the band is, when it is not the plain one across subjects.
+        caption what the band is, when it is not the plain one across subjects. ``colors`` gives one colour per series, in
+        order or by name: ``{"met": "#1f4e9c"}``.
 
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
         within :
             Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
-            a table of averages name the column.
+            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
+            subject column says who was in which condition); for a table of averages name the column.
+        order :
+            Order of conditions or factor levels, such as ``['rep', 'met', 'lit']``.
 
         Parts
         -----

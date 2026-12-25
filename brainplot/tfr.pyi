@@ -11,7 +11,6 @@ if TYPE_CHECKING:
     import numpy as np
     import mne
     from matplotlib.axes import Axes
-    from matplotlib.figure import SubFigure
     from matplotlib.colors import Colormap
     from numpy.typing import ArrayLike
 
@@ -61,7 +60,7 @@ class _tfr_fn(Protocol):
         data: Any,
         values: Any = ...,
         *,
-        picks: str | int | builtins.slice | Sequence[str | int] | np.ndarray | None = ...,
+        picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
         combine: Literal["mean", "median"] | bool | None = ...,
         times: float | Sequence[float] | ArrayLike | None = ...,
         mask: ArrayLike | tuple[Any, ...] | Sequence[tuple[float, float]] | None = ...,
@@ -83,7 +82,7 @@ class _tfr_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -148,8 +147,9 @@ class _tfr_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -175,16 +175,17 @@ class _psd_fn(Protocol):
         data: Any,
         psd_values: Any = ...,
         *,
-        picks: str | int | builtins.slice | Sequence[str | int] | np.ndarray | None = ...,
+        picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
         combine: Literal["mean", "median"] | bool | None = ...,
         ci: bool | float | Literal["se"] | ArrayLike | None = ...,
         unit: str | None = ...,
-        db: bool = ...,
+        db: bool | None = ...,
         fmin: float | None = ...,
         fmax: float | None = ...,
         xscale: Literal["linear", "log"] = ...,
         bands: bool | Mapping[str, tuple[float, float]] | Sequence[tuple[str, float, float]] | None = ...,
         info: mne.Info | None = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
         style: str | Any | None = ...,
         spatial_colors: bool | None = ...,
@@ -196,8 +197,9 @@ class _psd_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         within: bool | str | Sequence[str] | None = ...,
+        order: Any = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -216,9 +218,7 @@ class _psd_fn(Protocol):
         freqs : array-like of float, shape (n_freqs,)
             Strictly increasing non-negative frequencies in Hz.
         psd : array-like of float, shape (n_freqs,) or (n_curves, n_freqs)
-            Prepared PSD values. When ``db=True`` and all finite values are strictly
-            positive, values are converted via ``10 * log10(psd)``; if negative values
-            are already present, values are treated as already in dB.
+            Prepared PSD values: power, or dB when ``unit`` or ``db=False`` says so.
         ci : bool, float, {'se'}, array-like, or None
             Uncertainty band around each curve: ``False``/``None`` draws none; ``True``/float in ``(0, 1)`` or ``'se'``
             for ``{name: (n_subjects, n_freqs)}``; or a precomputed half-width array matching ``psd``.
@@ -229,8 +229,9 @@ class _psd_fn(Protocol):
             or a dict/sequence of ``(name, lo_hz, hi_hz)``.
         fmin, fmax : float | None
             Optional frequency display limits in Hz.
-        db : bool, default True
-            Whether to display power in decibels (dB) or linear units.
+        db : bool | None, optional
+            ``True`` converts power to decibels, ``False`` draws the values as they are. By default power is converted
+            and values whose ``unit`` is in dB are not; an array needs ``unit`` or ``db``.
         xscale : {'linear', 'log'}, default 'linear'
             Frequency x-axis scale. ``'log'`` drops non-positive bins (such as 0 Hz DC)
             before applying logarithmic scaling.
@@ -240,8 +241,10 @@ class _psd_fn(Protocol):
             When True (and ``info`` has valid 3-D sensor coordinates matching the curves),
             color each channel curve by its 3-D scalp position and draw a compact sensor legend inset.
         unit : str | None
-            Optional y-axis unit string (defaults to ``'dB'`` when ``db=True`` else no unit suffix for arrays; MNE
-            ``Spectrum`` objects supply ``'dB re 1 µV²/Hz'`` or ``'µV²/Hz'`` automatically).
+            Unit of ``psd``, such as ``'µV²/Hz'`` or ``'dB'``. Power in ``'µV²/Hz'`` drawn in decibels is labelled
+            ``'dB re 1 µV²/Hz'``. MNE ``Spectrum`` objects bring their own.
+        colors : sequence | mapping | None
+            One colour per curve, in order or by name.
         band_label : str | None
             Optional caption description for the ``ci`` band.
         ax : matplotlib.axes.Axes | None
@@ -252,14 +255,17 @@ class _psd_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
         within :
             Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
-            a table of averages name the column.
+            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
+            subject column says who was in which condition); for a table of averages name the column.
+        order :
+            Order of conditions or factor levels, such as ``['rep', 'met', 'lit']``.
 
         Parts
         -----
@@ -285,7 +291,7 @@ class _tfr_topomap_fn(Protocol):
         data: Any,
         values: Any = ...,
         *,
-        picks: str | int | builtins.slice | Sequence[str | int] | np.ndarray | None = ...,
+        picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
         times: float | Sequence[float] | ArrayLike | None = ...,
         vlim: Sequence[float | None] | None = ...,
         cmap: str | Colormap | None = ...,
@@ -298,13 +304,12 @@ class _tfr_topomap_fn(Protocol):
         info: mne.Info | None = ...,
         sensors: bool | str | None = ...,
         style: str | Any | None = ...,
-        timefreqs: Sequence[tuple[float, ...]] | None = ...,
+        timefreqs: Literal["auto"] | Sequence[tuple[float, ...]] | None = ...,
         title: str | None = ...,
-        subfig: SubFigure | None = ...,
         topomap_args: Mapping[str, Any] | None = ...,
         force: bool | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
         xlim: Sequence[float] | None = ...,
@@ -319,8 +324,8 @@ class _tfr_topomap_fn(Protocol):
 
         Parameters
         ----------
-        data : AverageTFR | EpochsTFR | np.ndarray
-            Multi-channel MNE TFR object or real 3-D ``(n_channels, n_freqs, n_times)`` array.
+        data : AverageTFR | EpochsTFR | np.ndarray | dict
+            Multi-channel MNE TFR object (several by name share moments and scales) or real 3-D ``(n_channels, n_freqs, n_times)`` array.
         timefreqs : sequence of (time, freq) or (tmin, tmax, fmin, fmax) | None
             Time-frequency points or windows (in seconds and Hz) for the scalp topomaps.
 
@@ -350,17 +355,19 @@ class _waveform_tfr_fn(Protocol):
         evoked: Any,
         tfr: Any,
         *,
-        picks: str | int | builtins.slice | Sequence[str | int] | np.ndarray | None = ...,
-        windows: tuple[float, float] | tuple[float, float, str] | Sequence[tuple[Any, ...]] | None = ...,
+        picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
+        mask_window: tuple[float, float] | Sequence[tuple[float, float]] | None = ...,
+        mask_title: str | Sequence[str] | None = ...,
         unit: str | None = ...,
         baseline: float | None = ...,
         mode: Any = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         style: str | Any | None = ...,
         force: bool | None = ...,
         invert_y: bool | None = ...,
         cmap: str | Colormap | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -373,6 +380,8 @@ class _waveform_tfr_fn(Protocol):
     ) -> Display:
         r"""
         Stacked ERP waveform + TFR power spectrogram sharing the time axis.
+
+        ``colors`` gives one colour per condition of the waveform, in order or by name.
 
         Parts
         -----

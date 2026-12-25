@@ -2,7 +2,7 @@
 Waveforms with scalp maps
 =========================
 
-The maps show the mean of the shaded window.
+The maps show the mean of a time window. ``mask_window=`` shades one in the waveform.
 """
 
 import brainplot as bp

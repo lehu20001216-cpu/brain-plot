@@ -1,23 +1,22 @@
 """In-memory butterfly and GFP plots, also used by the combined figures."""
 
-import re
-
 import numpy as np
 
-from .._inputs import check_channels, scale_eeg, seconds
-from .._masks import validate_combine
+from .._aliases import current_caller
+from .._inputs import check_channels, check_mne_volts, scale_eeg, seconds
+from .._masks import check_volts_array, validate_combine
 from .._house import (
     BUTTERFLY_GFP,
     BUTTERFLY_TRACE,
     GFP_TRACE,
-    LANCET,
     MICROSTATE_TRACE,
     resolve_butterfly_colors,
 )
 from .._parts import tag
 from ._axes import apply_style, check_time_unit, house_font, new_ax, time_axis, zero_lines
 from .waveform import _array_channels, _pick_instance
-from .._slide_helpers import STATE_COLOURS as STATE_COLOURS
+from .._slide_helpers import STATE_COLOURS as STATE_COLOURS, default_state_order, state_palette
+from .summary import note_unlabelled
 
 
 def draw_butterfly(ax, x, amplitude, *, use_collection=None, **kwargs):
@@ -63,18 +62,6 @@ def draw_butterfly(ax, x, amplitude, *, use_collection=None, **kwargs):
     return lines
 
 
-def default_state_order(labels):
-    """State order used for colours when none is given: S1, S2, ... so colours match the template maps.
-
-    Numbered labels include missing numbers, so S5 keeps its colour even when S3 never occurs.
-    """
-    present = list(dict.fromkeys(s for s in labels if s is not None))
-    parsed = [re.fullmatch(r"([^\d]*)([1-9]\d?)", s) if isinstance(s, str) else None for s in present]
-    if present and all(parsed) and len({m[1] for m in parsed}) == 1:
-        return [f"{parsed[0][1]}{i}" for i in range(1, max(int(m[2]) for m in parsed) + 1)]
-    return present
-
-
 def draw_gfp(ax, x, gfp, **kwargs):
     """Render a prepared GFP trace, with caller styling."""
     return ax.plot(x, gfp, **kwargs)
@@ -98,6 +85,8 @@ def _amplitudes(data, times, info, picks, unit, combine, *, allow_trace):
                 raise ValueError("combine is only meaningful for Epochs")
             selected = _pick_instance(data, picks)
         values, times, unit, names = selected.data, selected.times, "V", selected.ch_names
+        who = f"bp.{current_caller.get()}" if current_caller.get() else "bp.microstate.plot"
+        check_mne_volts(values, who)
     else:
         if combine is not None:
             raise ValueError("combine is only meaningful for Epochs")
@@ -113,6 +102,9 @@ def _amplitudes(data, times, info, picks, unit, combine, *, allow_trace):
         else:
             dimensionality = "one-dimensional GFP or channel × time" if allow_trace else "channel × time"
             raise ValueError(f"data must be {dimensionality}")
+        who = f"bp.{current_caller.get()}" if current_caller.get() else "bp.microstate.plot"
+        if unit is not None:
+            check_volts_array(values, unit, caller=who)
     check_channels(np.atleast_2d(values), names, "EEG amplitudes")
     return seconds(times, size=values.shape[-1]), np.asarray(values, dtype=float) * scale_eeg(unit)
 
@@ -125,7 +117,7 @@ def plot_butterfly(
     picks=None,
     unit=None,
     combine=None,
-    show_gfp=False,
+    show_gfp=True,
     time_unit="ms",
     ax=None,
     style=None,
@@ -149,7 +141,7 @@ def plot_butterfly(
         Required for Epochs: average epochs equally before drawing channel traces.
     show_gfp : bool, optional
         If True, overlay the population standard deviation across selected
-        channels at each time point. The default is False.
+        channels at each time point. The default is True.
     time_unit : {"ms", "s"}, optional
         Display milliseconds (default) or seconds; input and plotted
         coordinates remain in seconds.
@@ -235,7 +227,7 @@ def plot_gfp(
     combine=None,
     labels=None,
     state_order=None,
-    state_colors=None,
+    colors=None,
     fill_alpha=0.4,
     show_butterfly=False,
     butterfly_color=None,
@@ -274,6 +266,8 @@ def plot_gfp(
     labels : array-like, optional
         One precomputed state per sample; None entries are not filled. No
         labels are fitted, reordered by amplitude, or smoothed.
+    colors : sequence or mapping, optional
+        One colour per state, in order or by name.
     gev : float, optional
         Global explained variance of the states, 0 to 1, written in the upper right corner.
     time_unit : {"ms", "s"}, optional
@@ -307,23 +301,16 @@ def plot_gfp(
         labels = np.asarray(labels, dtype=object)
         if labels.shape != gfp.shape:
             raise ValueError("labels must have one state per sample (matching times in seconds).")
-        if state_order is not None:
-            resolved_order = list(state_order)
-        else:
-            resolved_order = default_state_order(labels)
+        resolved_order = default_state_order(labels) if state_order is None else list(state_order)
+        note_unlabelled(labels, resolved_order)
 
     from .._style import _PRESETS, _current_overrides
-    from .._tokens import HOUSE_COLORS, MICROSTATE_HATCHES, OKABE_ITO_PRINT
+    from .._tokens import MICROSTATE_HATCHES
 
     ax = new_ax(ax, mode="gfp", style=style)
     active = apply_style(ax, style, mode="microstate")
     preset = _PRESETS.get(active.name)
-    default_ms = tuple(STATE_COLOURS)  # both styles: one state, one colour, as in templates and ribbons
-    palette = (
-        tuple(state_colors)
-        if state_colors is not None
-        else (default_ms if active.colors in (tuple(LANCET), OKABE_ITO_PRINT, HOUSE_COLORS) else active.colors)
-    )
+    palette = state_palette(resolved_order, colors, active)
     house = active.name in ("brain-paper", "nature", "cell")
     has_text_override = "text_color" in _current_overrides.get() or (preset is not None and active.ink != preset.ink)
     use_active_ink = active.ppt_theme == "dark" or active.mode == "fidelity" or has_text_override
@@ -337,7 +324,7 @@ def plot_gfp(
     for i, state in enumerate(resolved_order):
         if use_hatch:
             fill_kw = dict(
-                facecolor=palette[i % len(palette)],
+                facecolor=palette[i],
                 edgecolor="#FFFFFF",
                 lw=0.3,
                 alpha=fill_alpha,
@@ -347,7 +334,7 @@ def plot_gfp(
             )
         else:
             fill_kw = dict(
-                color=palette[i % len(palette)],
+                color=palette[i],
                 lw=0,
                 alpha=fill_alpha,
                 zorder=1.5 if show_butterfly else 2,

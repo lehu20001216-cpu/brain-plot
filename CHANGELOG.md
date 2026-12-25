@@ -1,7 +1,190 @@
 # Changelog
 
-## Unreleased
+## 5.0.0 (unreleased)
 
+- **Fixed:** time-frequency figures no longer label power that was not corrected as corrected. `baseline=` stops with
+  advice when the power already has a baseline, or when a logarithm meets values that are not above 0.
+- **Fixed:** `baseline=..., mode="logratio", unit="dB"` drew log10 values under the name dB, ten times too small.
+- **Fixed:** `subject=["site", "id"]` took two people as one when their joined names were equal.
+- **Fixed:** `behavior.paired(annotate_stats=True)` tested the first two of three conditions without saying so, and did not
+  follow `order=`. It now tests the two conditions drawn and refuses more.
+- **Fixed:** `alpha=` of `erp.waveform` had no effect on the clusters of an MNE test given as `mask=`.
+- **Added:** the help of `erp.waveform` explains every argument, with examples; tutorial "Plotting ERP waveforms".
+- **Added:** `erp.waveform_topomap_bar` puts waveform, maps and the mean amplitude of each component in one figure, the
+  value of every person as a dot. Component windows can have names: `windows={"N170": (0.11, 0.15)}`.
+- **Added:** `stats.topomap_waveform` draws one block per significant cluster: the map at its peak and the waveforms of
+  six electrodes in it. `stats.raster_topomap` takes `{contrast: result}` and puts the contrasts side by side.
+- **Added:** `bp.contra_ipsi` makes contralateral and ipsilateral averages (N2pc, CDA, LRP) that ERP figures take.
+- **Added:** less typing in ERP figures. `picks={"Left": ["P7", "PO7"], "Right": ["P8", "PO8"]}` draws a panel per region;
+  `colors=` and `linestyles=` take one level of a factor (`{"met": "#12A594"}`); `labels={"met": "Metaphor"}` renames
+  conditions or levels everywhere in the figure; `order=["rep", "met", "lit"]` puts them in order.
+- **Added:** `size_mm="single"` (85 mm wide) and `size_mm="double"` (180 mm); the figure chooses its height.
+- **Changed:** a misspelt electrode is answered with the right name: `no electrode "po8"; did you mean "PO8"?`
+- **Fixed:** `labels=` was dropped without a word by `stats.scatter`, `stats.paired` and source time courses.
+- **Added:** Chinese, Japanese and Korean text is drawn with a font of the computer (Microsoft YaHei, PingFang, Noto);
+  Latin text stays in Arial. A character that no font has stops the save instead of becoming an empty box.
+- **Added:** every ERP, map and cluster figure writes its caption: electrodes, conditions, windows, baseline, filter and
+  reference as far as the data know them. `caption=` replaces it.
+- **Added:** `d.save("figure.csv")` writes the numbers behind a figure as a long table; people are numbered, not named.
+- **Fixed:** `bp.compose` drew a map given as an array in V or mV with a colour bar in µV that was 1e6 or 1e3 times too
+  small, so the map was saturated. The numbers are now converted.
+- **Fixed:** in `bp.compose` waveforms of different units could share a y axis, and `vlim=` of one map changed its neighbours.
+- **Fixed:** `bp.compose` stops with advice where panels that cannot get narrower used to overlap; `stats.qq` panels share a
+  key; long names, many conditions and two-line titles are no longer cut off or drawn over each other.
+- **Changed:** in `bp.compose` maps beside a plot are as high as the plot: one map grows to its height, a table of maps
+  gets smaller heads (12 mm at least) and ends level with the tick labels, or with the name of the axis where the key of
+  the figure stands below. Plots in equal columns keep 1.6 times their height while the page has room;
+  waveforms under three linked maps are about twice as wide as high.
+- **Changed:** `erp.butterfly_topomap` and `tfr.tfr_topomap` are laid out like `bp.compose`: two conditions stand side by
+  side. They make their own figure and refuse `ax=`, `cax=` and `subfig=`.
+- **Changed:** `bp.compose(..., size_mm=(width, height))` is about seven times faster.
+- **Fixed:** a map of `AverageTFR` was labelled µV and, in V², drawn almost blank; it says "Power" and has its own scale.
+- **Fixed:** the maps of `butterfly_topomap` and `tfr_topomap` were saturated where the field peaks between electrodes.
+- **Fixed:** `tfr_topomap` of several conditions with `mode="logratio"` could not be saved: the bar label was cut off.
+- **Fixed:** on small pages (`size_mm="single"`, 88 mm) heads shrank to 7 mm and the names of windows ran together.
+- **Changed:** in `bp.compose` rows of equally many panels have the same columns, all of one width; a panel alone below
+  several is as wide as one of them and stands in the middle.
+- **Fixed:** crowded names below categories and matrices are turned; numbers in a heatmap keep enough contrast.
+- **Added:** `p_values=` draws your own p values as brackets in the behaviour figures, from `{("met", "lit"): 0.003}` or from
+  the pairs table of `emmeans` as R writes it; `stars=True` writes stars. No test is computed.
+- **Added:** `y=["RT", "ACC"]` draws a panel per measure in every figure that takes `y=`.
+- **Added:** `stats.sweep` draws the predictions of a mixed model from the tables of `emmeans`, `ggeffects` and `predict`,
+  `raw=` with the data below them; a further factor becomes panels, and rows that share a place are refused.
+- **Added:** `stats.forest` reads the table of `broom.mixed::tidy`. The intercept is left out and the caption says so;
+  `reference=1` puts the dashed line at 1 for odds ratios.
+- **Added:** ERP figures and maps warn when averages differ in filter, baseline or reference, and when a drawn channel is
+  flat, and name the person and condition.
+- **Changed:** `unit=` of maps and waveforms may be any text: with `"a.u."` the values are drawn as they are.
+- **Fixed:** every scalp map drew the electrodes about 2 cm too far forward when their positions came from a real head
+  (their origin lies between the ears, behind Cz). The head is now centred on the 10-10 names, as with MNE's
+  `sphere=(0, y, 0, r)`; values and positions in the data do not change. Nets with other names (EGI `E1`…) stay as
+  they were.
+- **Added:** `topo.electrodes` shows where the electrodes are, each name inside its circle, and regions in colour
+  (`rois=`).
+- **Fixed:** `erp.waveform` and `erp.waveform_topomap` of a 3 x 2 design in two groups could not be saved, though their
+  key named every level.
+- **Changed:** behaviour figures are wider than high (54 x 42 mm for two conditions), with `split=` as well.
+- **Added:** `behavior.bar` and `behavior.box` take `hue=`: its levels stand side by side in one panel.
+- **Fixed:** `behavior.box` ignored `show_points=True`; every observation is drawn now, and `show_points=False` leaves
+  those beyond the whiskers.
+- **Fixed:** in `bp.compose` and `erp.waveform_topomap` the letters and names of one row stand on one line, and the name
+  of a waveform always stands above its electrode name.
+- **Changed:** a level that all conditions share is not written: `Metaphor/High` and `Metaphor/Low` are `High` and `Low`
+  and repeated `butterfly_topomap` and `tfr_topomap` have bold names on the left like every other panel.
+- **Changed:** time-frequency images, single-trial images and spectra are lower (48 mm) with short colour bars.
+  `tfr.tfr_topomap` is 88 mm wide and gives the maps and the image a scale each, so the image is no longer pale; its
+  leaders run straight down to the marks. `tfr.waveform_tfr` puts up to three conditions on one time axis.
+- **Changed:** `erp.butterfly` draws the global field power unless `show_gfp=False`.
+- **Changed:** `erp.erpimage` smooths neighbouring trials by an amount that grows with their number, up to 3 trials, and
+  the caption says so; `sigma=0` draws the raw trials.
+- **Changed:** the lines of `behavior.interaction` join the means at the category itself, so they cross only where the
+  means do.
+- **Fixed:** a factor written in numbers, such as 0 and 1, is named when a behaviour figure averages over it.
+- **Fixed:** `ylim=` of one panel of `bp.compose` no longer counts the values of the other panels as outside.
+- **Fixed:** `topo.topomap(..., difference=True)` left the difference out when crossed conditions had several windows; it
+  says now that crossed factors need `bp.difference`.
+- **Changed:** every row of scalp maps in a composed figure has its own short colour bar, all on one scale. Heads above
+  or below a waveform are as large as beside it.
+
+- **Changed:** every figure draws from its data alone; only data (`times=` of an array, `observed=` of `stats.null`,
+  `screen=` of gaze) are asked for. Tables of values get their columns, single trials, power and differences the
+  electrode Pz or Fz, Cz and Pz, `microstate.tanova_gfp_topomap` its window. `erp.difference` of a plain table is the
+  first of two conditions, or of the factor with two levels, minus the second.
+- **Changed:** `erp.butterfly_topomap`, `tfr.tfr_topomap`, `erp.erpimage_waveform` and `tfr.waveform_tfr` take several
+  conditions: one drawing each, the same moments and one scale. `erp.butterfly` takes three factors, `tfr.psd`
+  `{condition: Spectrum}`. The maps of `butterfly_topomap` stand at the most prominent peaks, not the highest.
+- **Changed:** `tfr.psd` of an `EpochsSpectrum` has no band unless `ci=` asks for it.
+- **Changed:** `windows=` that only shaded is `mask_window=`, with `mask_title=`, in `difference`, `gfp`, `timecourse`,
+  `raster`, `tanova`, `quantiles`, `pupil`, `waveform_tfr` and `envelope_waveform`; the old name works with
+  `FutureWarning`. `stats.raster_topomap` no longer marks its window in the raster.
+- **Changed:** `erp.waveform_topomap` shows one window left to itself, the higher of the two most prominent peaks, and
+  puts up to six maps beside the waveform.
+- **Fixed:** `tfr.waveform_tfr` without `picks=` drew Pz above and the mean of all channels below; both show Pz.
+- **Fixed:** `behavior.quantiles` refuses a table with one value per person, whose curves would be flat.
+- **Changed:** `erp.waveform`, `topo.topomap`, `erp.waveform_topomap` and `behavior.points` draw from the data alone.
+  Conditions get colours, a second factor dashes, the `group` of people a panel each; `waveform` shows Fz, Cz and Pz in
+  a panel each, `waveform_topomap` Pz; `topomap` shows 50 ms around the two most prominent peaks of the global field power
+  of the overall mean. What was chosen is printed, with columns averaged over. `"auto"` is the default in `help()`.
+- **Changed:** time windows are shaded only with `mask_window=`, and named with `mask_title=`. `windows=` of
+  `erp.waveform` still works with `FutureWarning`; `bp.compose` and `waveform_topomap` no longer shade the windows of
+  their maps.
+- **Changed:** maps of two crossed factors stand in columns and rows, one block per window; the key below such figures
+  has one entry per level. No figure writes `n =` any more; the caption still does.
+- **Fixed:** `behavior.paired` refuses conditions of unequal length and a single condition, and a missing value
+  (`np.nan`) no longer joins the values of different people; `stats.topomap`/`stats.raster` refuse a window without
+  samples and suggest seconds; `behavior.quantiles` refuses `times=` that are not percentiles; an unknown argument is
+  answered only with names the figure takes; `microstate.templates_gfp` and `templates_butterfly_ribbon` say so when the
+  templates fit badly only because of `polarity="sensitive"`.
+- **Fixed:** figure clarity, labels, and captions: `raincloud`/`box`/`violin` caption their marks and counts and
+  correct `behavior` help text; `points`/`interaction` with `hue=` caption `Colours: <col>.`; `histogram`/`ecdf`/`qq`
+  use a named `pandas.Series` name as axis label; `stats.heatmap` writes numbers only when they fit and shows a
+  colour key when it does not;
+  `source.cortex(signed=True)` uses one shared exponent and non-overlapping ticks on the colorbar; `source.slice` of a
+  NIfTI volume labels `L`/`R` and world coordinate; `source.envelope_waveform` shares the overlapping time span or
+  refuses disjoint spans; `tfr.tfr_topomap` excludes the outer 5% border during auto peak search and never clips point
+  circles; ICA properties captions both colour scales; `decoding.decoding` help matches `(data, scores=None)`;
+  `stats.forest` accepts `labels`/`label` and reminds on unused columns; `behavior.quantiles` labels ready arrays as
+  `Value`; `source.glassbrain` warns and captions when negative maps are drawn as absolute values.
+- **Fixed:** clearer errors and reminders across figures: `_nearest` never suggests the rejected keyword itself;
+  nested `{group: {condition: ...}}` dicts explain `split=` and flat labels; `erpimage` suggests `.T` when `times`
+  matches axis 0; `topomap(windows=...)` empty-window errors include the seconds hint; `microstate` reminds on
+  `(times, people)` label arrays; `microstate.transitions` accepts `(K, K)` / `(people, K, K)` probability matrices,
+  validates row sums, notes the diagonal in the caption, and adds `self_transitions=True`; `behavior.*` refuses text
+  `y=` with a swap hint; `palette={...}` names `colors=`; `ylim=` reminds when behavior points lie outside;
+  `paired(subject=...)` reminds when another subject-named column has more values; `ecdf`/`histogram`/`qq` refuse tall
+  2-D arrays; `colors=` matches plain `-` to `−`; `waveform_tfr` names swapped arguments; ICA properties refuses
+  non-Epochs/Raw inputs clearly; `tfr.tfr` averages named `picks=[...]` and names them in the caption; `connectogram`
+  no longer warns about `subplots_adjust`; `read_evokeds` prints `1 file` / `N files` when filenames do not name
+  participants.
+- **Changed:** `microstate.templates_gfp`, `templates_butterfly_ribbon`, and `tanova_gfp_topomap` now take
+  `(templates, evoked)` and `(dissimilarity, evokeds)` in the order of their names. The old positional order and old
+  keyword names (`centers=`, `templates_by_method=`, `data=`) keep working with `FutureWarning`. Transposed or
+  mismatched template matrices report both channel counts and suggest `templates.T` when transposing fits.
+- **Changed:** `histogram`, `ecdf`, and `qq` now use `x=` for values and `hue=` for groups (`value=`/`group=` keep
+  working with `FutureWarning`). Raincloud-style `x="condition", y="rt"` calls are refused. Without `hue=`, a table
+  is drawn as one group instead of splitting by its first text column.
+- **Changed:** `min_segment_ms` is now `min_ms` on `templates_gfp` and `templates_butterfly_ribbon`, and
+  `min_peak_distance_s` is now `min_peak_distance_ms` on `butterfly_topomap` (old names keep working with
+  `FutureWarning`).
+- **New:** `behavior.quantiles` accepts a long trial table (`x=`, `y=`, `subject=`, `hue=`, `order=`) and computes
+  within-subject percentile differences, refusing missing subjects or incomplete pairs.
+- **Fixed:** `stats.topomap`, `source.cortex`, `source.ortho`, and `source.glassbrain` now expose real signatures,
+  help text, and `.pyi` stubs (along with `ica.topomap` stubs). `stats.topomap` refuses misspelt keyword arguments.
+- **Fixed:** reminders warn and note in the caption when `raincloud`/`box`/`violin` receive repeated rows per person,
+  when `bar` has `ylim=` excluding 0, when `scatter` drops rows without finite x or y, and when `microstate.tanova`
+  (or `tanova_gfp_topomap`) receives p-value-like curves. `bar(..., ci="se")` / `ci=0.9` captions now match the drawn
+  interval instead of always saying 95% CI.
+- **Fixed:** `stats.raster_topomap` (and `topo_animate`) validate `times=` with `seconds()` and refuse windows with
+  no samples by name. `hue=` errors on figures without `hue=` now suggest `split=`. `bp.read_evokeds` accepts a single
+  file path.
+- **New:** `size_mm=(width, height)` works on every figure that has a page of its own, combined figures, map rows, ICA and
+  source figures included: the panels stretch to exactly that page, maps and brains stay round, letters keep their size.
+  A page too small for the content is refused and the message gives the least it needs. `bp.compose` takes it too.
+- **Fixed:** a microstate has one colour in every figure. `share` and the rows of `ribbon` gave `S3` the colour of `S2`
+  when `S2` was missing; other names followed the order of the data in `coverage`, `ribbon` and `gfp`; `gfp` coloured
+  samples labelled `"Unassigned"`; some style presets coloured `ribbon` and `coverage` unlike the template maps.
+- **Changed:** `colors=` is the name in all microstate figures, in order or by state (`colors={"S3": "#c8321e"}`);
+  `state_colors=` still works and warns.
+- **New:** `colors=` works on every figure that shows conditions in colour, in order or by name
+  (`colors={"met": "#1f4e9c"}`): also `raincloud`, `box`, `violin`, `bar`, `paired`, `histogram`, `ecdf`, `qq`, `psd`,
+  `decoding`, `sweep`, `scatter`, `saccades`, `position`, `traces`, `waveform(by="electrode")`, `erpimage_waveform`,
+  `waveform_tfr` and `envelope_waveform`; `difference`, `gfp`, `timecourse`, `tanova`, `quantiles`, `pupil`, `looks`,
+  `waveform_topomap` and `tanova_gfp_topomap` take names too.
+- **Changed:** a list of `colors=` shorter than the conditions is refused instead of used again from the start.
+- **Fixed:** `plt.savefig` right after a figure saves that figure; without a pyplot figure of its own it wrote an empty page.
+- **Changed:** calls that drew a wrong figure without a word are refused, and the message says what to write instead:
+  `source.cortex(time=)` outside the data; `source.ortho`/`glassbrain` of an array without `affine=`; `tfr.psd` of an
+  array that does not say what it holds (`unit=` or `db=`); a `behavior.paired` table without a column for the people;
+  `histogram`/`ecdf`/`qq` of a table with several number columns and no `value=`; a `decoding.confusion` whose rows do
+  not add up to 1; several rows of `decoding.decoding` scores without `ci=` or `labels=`; several `picks=` or a `ylim=`
+  in the ICA sheet; `erp.gfp` of one channel; `unit="V"` on microvolts.
+- **Fixed:** `tfr.psd` labels converted power `dB re 1 <unit>` and no longer guesses from the sign whether values are dB;
+  loaded EEGLAB spectra (dB) and spectra in µV² keep their scale.
+- **Fixed:** `stats.topomap` without a test no longer states that no cluster is significant; `stats.null` has `tail=`, a
+  neutral axis name, and says when it shows absolute values; `stats.forest` reads `ci_low` and `ci_high`;
+  `source.glassbrain` of negative values is not blank; `xlim=` of the ICA sheet moves the trials, not the scalp map.
+- **Fixed:** microstate samples without a state (`-1`, `None`, `"Unassigned"`) are no state of their own in `coverage`,
+  `transitions`, `share` and `ribbon`; the caption says how many there are.
 - **Fixed:** `bp.tfr.waveform_tfr` no longer hardcodes the colorbar label to `dB` (defaults to `Power` unless `unit=` or
   baseline correction is given), and now accepts `baseline=` and `mode=` reusing `bp.tfr.tfr`.
 - **Changed:** When `bp.tfr.tfr` (or `waveform_tfr`) applies baseline correction itself and neither `unit=` nor

@@ -8,8 +8,10 @@ from ._display import Display
 
 if TYPE_CHECKING:
     import builtins
+    import os
     import numpy as np
     from matplotlib.axes import Axes
+    from matplotlib.figure import SubFigure
     from matplotlib.colors import Colormap
     from numpy.typing import ArrayLike
 
@@ -53,28 +55,163 @@ class _cortex_fn(Protocol):
     def __call__(
         self,
         data: Any,
-        **kwargs: Any,
+        *,
+        hemi: str = ...,
+        views: str | Sequence[str] = ...,
+        surface: str = ...,
+        time: float | None = ...,
+        windows: tuple[Any, ...] | Sequence[tuple[Any, ...]] | None = ...,
+        threshold_pct: float = ...,
+        max_pct: float = ...,
+        cmap: str | Colormap | None = ...,
+        signed: bool = ...,
+        subjects_dir: str | os.PathLike[str] | None = ...,
+        subject: str | None = ...,
+        size: int = ...,
+        colorbar_label: str = ...,
+        vlim: Sequence[float | None] | None = ...,
+        ax: Axes | None = ...,
+        cax: Axes | None = ...,
+        subfig: SubFigure | None = ...,
+        style: str | Any | None = ...,
+        title: str | None = ...,
+        caption: str | None = ...,
+        save: str | Path | dict[str, Any] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
     ) -> Display:
         r"""
-        Same as ``bp.source.plot(..., kind='cortex')``.
+        Render 3-D cortical source activation maps offscreen and compose them into a Matplotlib Figure.
+
+        Parameters
+        ----------
+        data : mne.SourceEstimate
+            Cortical source estimate (typically on ``fsaverage``).
+        hemi : {'both', 'lh', 'rh'}, default 'both'
+            Hemisphere(s) to render.
+        views : str or sequence of {'lateral', 'medial', 'dorsal', 'ventral'}, default 'lateral'
+            Cortical view(s) to capture per hemisphere.
+        surface : {'inflated', 'pial'}, default 'inflated'
+            FreeSurfer surface mesh.
+        time : float | None, optional
+            Single timepoint in seconds to plot.
+        windows : tuple of (float, float) | None, optional
+            Time window ``(tmin, tmax)`` in seconds to average.
+        threshold_pct : float, default 90.0
+            Percentile for ``fmin`` below which the cortex remains grey.
+        max_pct : float, default 99.5
+            Percentile for ``fmax`` (upper limit of the colormap).
+        cmap : str | None, optional
+            Matplotlib colormap name; ``'hot'`` by default, ``'RdBu_r'`` with ``signed=True``.
+        signed : bool, default False
+            Colour both directions (t values, differences): ``|value| <= fmin`` stays grey and the scale is ``±fmax``.
+            Without it negative values are not drawn.
+        subjects_dir : str | Path | None, optional
+            FreeSurfer ``SUBJECTS_DIR`` containing *subject*.
+        subject : str | None, optional
+            FreeSurfer subject name (defaults to ``data.subject`` or ``'fsaverage'``).
+        size : int, default 800
+            Offscreen screenshot resolution in pixels.
+        colorbar_label : str, default 'Source amplitude'
+            Label for the horizontal colorbar.
+        vlim : tuple of (float, float) | None, optional
+            Fixed ``(fmin, fmax)``, so several windows or conditions share one scale. Overrides both percentiles.
+        ax, cax, subfig : matplotlib containers, optional
+            Optional target containers for composition inside ``bp.mosaic``.
+        style : str | Style | None, optional
+            Optional style override.
+        renderer : BrainRenderer | None, optional
+            Internal hook for injecting a mock renderer in unit tests.
+        title : str | None, optional
+            Optional figure title.
+        caption : str | None, optional
+            Override the automatic figure caption.
+        save : str | Path | dict | None, optional
+            Write the figure to a file immediately after drawing.
+        size_mm : sequence of float | None, optional
+            Physical figure size ``(width, height)`` in millimetres.
         """
 
 cortex: _cortex_fn
-r"""Same as ``bp.source.plot(..., kind='cortex')``."""
+r"""Render 3-D cortical source activation maps offscreen and compose them into a Matplotlib Figure."""
 
 class _ortho_fn(Protocol):
     panel: Any
     def __call__(
         self,
         data: Any,
+        *,
+        cut_coords: Any = ...,
+        bg_img: Any = ...,
+        display_mode: str = ...,
+        threshold: float | str | None = ...,
+        cmap: str | Colormap | None = ...,
+        vlim: Sequence[float | None] | None = ...,
+        annotate: bool = ...,
+        draw_cross: bool = ...,
+        colorbar: bool = ...,
+        colorbar_label: str | None = ...,
+        black_bg: bool = ...,
+        title: str | None = ...,
+        affine: Any = ...,
+        ax: Axes | None = ...,
+        subfig: SubFigure | None = ...,
+        style: str | Any | None = ...,
+        caption: str | None = ...,
+        save: str | Path | dict[str, Any] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         **kwargs: Any,
     ) -> Display:
         r"""
-        Same as ``bp.source.plot(..., kind='ortho')``.
+        Render an affine-aware 3-plane orthogonal stat map via ``nilearn.plotting.plot_stat_map``.
+
+        Parameters
+        ----------
+        data : nibabel image | array-like | path
+            3-D volume or NIfTI statistical map.
+        cut_coords : sequence of float | int | None, optional
+            Slice coordinates in world space (or number of slices).
+        bg_img : image | str | None, default 'MNI152'
+            Background anatomical image.
+        display_mode : str, default 'ortho'
+            Nilearn slice orientation mode (e.g. ``'ortho'``, ``'x'``, ``'y'``, ``'z'``).
+        threshold : float | str | None, default 1e-6
+            Values below this magnitude remain transparent.
+        cmap : str | Colormap | None, optional
+            Colormap override.
+        vlim : tuple of float | None, optional
+            Explicit color limits ``(vmin, vmax)``.
+        annotate : bool, default True
+            Annotate orientation and slice coordinates.
+        draw_cross : bool, default True
+            Draw thin crosshairs at the cut position.
+        colorbar : bool, default True
+            Display a colorbar.
+        colorbar_label : str | None, optional
+            Label for the colorbar.
+        black_bg : bool, default False
+            Use a black background.
+        title : str | None, optional
+            Optional figure title.
+        affine : array-like | None, optional
+            4×4 voxel-to-world affine required for raw NumPy arrays.
+        ax : Axes | None, optional
+            Target Matplotlib Axes.
+        subfig : SubFigure | None, optional
+            Target Matplotlib SubFigure.
+        style : str | Style | None, optional
+            Per-call style override.
+        **kwargs
+            Forwarded to ``nilearn.plotting.plot_stat_map``.
+        caption : str | None, optional
+            Override the automatic figure caption.
+        save : str | Path | dict | None, optional
+            Write the figure to a file immediately after drawing.
+        size_mm : sequence of float | None, optional
+            Physical figure size ``(width, height)`` in millimetres.
         """
 
 ortho: _ortho_fn
-r"""Same as ``bp.source.plot(..., kind='ortho')``."""
+r"""Render an affine-aware 3-plane orthogonal stat map via ``nilearn.plotting.plot_stat_map``."""
 
 class _slice_fn(Protocol):
     panel: Any
@@ -93,7 +230,7 @@ class _slice_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -129,8 +266,9 @@ class _slice_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -152,14 +290,76 @@ class _glassbrain_fn(Protocol):
     def __call__(
         self,
         data: Any,
+        *,
+        display_mode: str = ...,
+        cut_coords: Any = ...,
+        threshold: float | str | None = ...,
+        cmap: str | Colormap | None = ...,
+        vlim: Sequence[float | None] | None = ...,
+        plot_abs: bool = ...,
+        annotate: bool = ...,
+        colorbar: bool = ...,
+        colorbar_label: str | None = ...,
+        black_bg: bool = ...,
+        title: str | None = ...,
+        affine: Any = ...,
+        ax: Axes | None = ...,
+        subfig: SubFigure | None = ...,
+        style: str | Any | None = ...,
+        caption: str | None = ...,
+        save: str | Path | dict[str, Any] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         **kwargs: Any,
     ) -> Display:
         r"""
-        Same as ``bp.source.plot(..., kind='glassbrain')``.
+        Render a glass-brain projection via ``nilearn.plotting.plot_glass_brain``.
+
+        Parameters
+        ----------
+        data : nibabel image | array-like | path
+            3-D volume or NIfTI statistical map.
+        display_mode : str, default 'ortho'
+            Projection mode (e.g. ``'ortho'``, ``'lyrz'``, ``'lzry'``).
+        cut_coords : sequence of float | int | None, optional
+            Optional projection slice coordinates.
+        threshold : float | str | None, default 'auto'
+            Threshold below which voxels are hidden; ``'auto'`` keeps the strongest fifth.
+        cmap : str | Colormap | None, optional
+            Colormap override.
+        vlim : tuple of float | None, optional
+            Explicit color limits ``(vmin, vmax)``.
+        plot_abs : bool, default True
+            Show absolute values (keeps negative peaks visible); ``False`` preserves sign.
+        annotate : bool, default True
+            Annotate orientation labels.
+        colorbar : bool, default True
+            Display a colorbar.
+        colorbar_label : str | None, optional
+            Label for the colorbar.
+        black_bg : bool, default False
+            Use a black background.
+        title : str | None, optional
+            Optional figure title.
+        affine : array-like | None, optional
+            4×4 voxel-to-world affine required for raw NumPy arrays.
+        ax : Axes | None, optional
+            Target Matplotlib Axes.
+        subfig : SubFigure | None, optional
+            Target Matplotlib SubFigure.
+        style : str | Style | None, optional
+            Per-call style override.
+        **kwargs
+            Forwarded to ``nilearn.plotting.plot_glass_brain``.
+        caption : str | None, optional
+            Override the automatic figure caption.
+        save : str | Path | dict | None, optional
+            Write the figure to a file immediately after drawing.
+        size_mm : sequence of float | None, optional
+            Physical figure size ``(width, height)`` in millimetres.
         """
 
 glassbrain: _glassbrain_fn
-r"""Same as ``bp.source.plot(..., kind='glassbrain')``."""
+r"""Render a glass-brain projection via ``nilearn.plotting.plot_glass_brain``."""
 
 class _envelope_fn(Protocol):
     panel: Any
@@ -169,13 +369,14 @@ class _envelope_fn(Protocol):
         *,
         times: float | Sequence[float] | ArrayLike | None = ...,
         time_unit: Literal["ms", "s"] = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
         style: str | Any | None = ...,
         ax: Axes | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -200,6 +401,8 @@ class _envelope_fn(Protocol):
             Strictly increasing sample times in seconds (required for arrays).
         labels : sequence of str | None, optional
             Optional labels when plotting individual ROI traces.
+        colors : sequence | mapping | None, optional
+            One colour per ROI trace, in order or by label.
         kind : {'timecourse', 'envelope', '3d'}, default 'timecourse'
             ``'timecourse'`` draws up to 6 ROI traces, or every vertex as a hairline with the mean on top;
             ``'envelope'`` draws the mean and min/max envelope across vertices.
@@ -213,8 +416,9 @@ class _envelope_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -241,13 +445,14 @@ class _traces_fn(Protocol):
         *,
         times: float | Sequence[float] | ArrayLike | None = ...,
         time_unit: Literal["ms", "s"] = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
         style: str | Any | None = ...,
         ax: Axes | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -272,6 +477,8 @@ class _traces_fn(Protocol):
             Strictly increasing sample times in seconds (required for arrays).
         labels : sequence of str | None, optional
             Optional labels when plotting individual ROI traces.
+        colors : sequence | mapping | None, optional
+            One colour per ROI trace, in order or by label.
         kind : {'timecourse', 'envelope', '3d'}, default 'timecourse'
             ``'timecourse'`` draws up to 6 ROI traces, or every vertex as a hairline with the mean on top;
             ``'envelope'`` draws the mean and min/max envelope across vertices.
@@ -285,8 +492,9 @@ class _traces_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -311,12 +519,14 @@ class _envelope_waveform_fn(Protocol):
         stc: Any,
         evoked: Any,
         *,
-        picks: str | int | builtins.slice | Sequence[str | int] | np.ndarray | None = ...,
-        windows: tuple[float, float] | tuple[float, float, str] | Sequence[tuple[Any, ...]] | None = ...,
+        picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
+        mask_window: tuple[float, float] | Sequence[tuple[float, float]] | None = ...,
+        mask_title: str | Sequence[str] | None = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         style: str | Any | None = ...,
         invert_y: bool | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -329,6 +539,8 @@ class _envelope_waveform_fn(Protocol):
     ) -> Display:
         r"""
         Source-space envelope (left) + sensor-space ROI ERP waveform (right) via mosaic.
+
+        ``colors`` gives one colour per condition of the waveform, in order or by name.
 
         Parts
         -----

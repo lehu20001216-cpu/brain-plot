@@ -42,6 +42,104 @@ def image_kind(kwargs: Mapping[str, Any]) -> str:
     return "erpimage" if kwargs.get("ax") is not None or not kwargs.get("bottom_erp", True) else "erpimage_waveform"
 
 
+def _apply_average_ref(data: Any, *, force: bool) -> tuple[Any, list[dict[str, Any]]]:
+    """Align average reference across a single recording, list, or mapping."""
+    from .compute import ensure_average_ref
+
+    prov_steps: list[dict[str, Any]] = []
+
+    def _align(item: Any) -> Any:
+        if isinstance(item, list):
+            return [_align(sub) for sub in item]
+        out, prov = ensure_average_ref(item, force=force, return_provenance=True)
+        prov_steps.extend(prov["steps"])
+        return out
+
+    if isinstance(data, Mapping):
+        return {k: _align(v) for k, v in data.items()}, prov_steps
+    return _align(data), prov_steps
+
+
+def _compute_waveform_stat_test(
+    plot_data: Any, *, stat_method: str, alpha: float, kwargs: dict[str, Any]
+) -> tuple[Any, dict[str, Any], Any, dict[str, Any]]:
+    """Run paired/one-sample waveform stats and prepare array summary inputs when needed."""
+    import numpy as np
+
+    from .compute import compute_paired_or_onesample_stats
+
+    if not isinstance(plot_data, Mapping) or len(plot_data) != 2:
+        raise ValueError(
+            "stat_test in bp.erp.plot() requires a 2-condition dict of subject Evoked lists or 2-D arrays."
+        )
+    cond_names = list(plot_data.keys())
+    cond_vals = [plot_data[c] for c in cond_names]
+    picks_arg = kwargs.get("picks")
+
+    def _extract_subject_traces(val: Any) -> tuple[np.ndarray, np.ndarray | None]:
+        if isinstance(val, list) and val and (type(val[0]).__module__ or "").startswith("mne"):
+            traces = []
+            ts = None
+            for ev in val:
+                ev_p = ev.copy().pick(picks_arg) if picks_arg is not None else ev
+                traces.append(np.asarray(ev_p.data, dtype=float).mean(axis=0))
+                if ts is None:
+                    ts = np.asarray(ev_p.times, dtype=float)
+            return np.asarray(traces, dtype=float), ts
+        arr = np.asarray(val, dtype=float)
+        if arr.ndim != 2:
+            raise ValueError("Each condition for stat_test must be a list of Evoked or a 2-D (n_subj, n_times) array.")
+        return arr, (np.asarray(kwargs["times"], dtype=float) if "times" in kwargs else None)
+
+    arr_a, ts_a = _extract_subject_traces(cond_vals[0])
+    arr_b, _ = _extract_subject_traces(cond_vals[1])
+    stat_result = compute_paired_or_onesample_stats(arr_a, arr_b, method=stat_method, alpha=alpha)
+    prov_step = {"step": "erp_stat_test", "status": "applied", "params": {"method": stat_method, "alpha": alpha}}
+
+    if not (
+        isinstance(cond_vals[0], list) and cond_vals[0] and (type(cond_vals[0][0]).__module__ or "").startswith("mne")
+    ):
+        means = np.vstack([arr_a.mean(axis=0), arr_b.mean(axis=0)])
+        if kwargs.get("ci") is None and arr_a.shape[0] >= 2 and arr_b.shape[0] >= 2:
+            sems = np.vstack(
+                [
+                    arr_a.std(axis=0, ddof=1) / np.sqrt(arr_a.shape[0]),
+                    arr_b.std(axis=0, ddof=1) / np.sqrt(arr_b.shape[0]),
+                ]
+            )
+            kwargs["ci"] = sems
+        kwargs.setdefault("labels", cond_names)
+        kwargs.setdefault("unit", "uV")
+        plot_data = means
+    return plot_data, stat_result, ts_a, prov_step
+
+
+def _draw_stat_sig_bars(ax_wf: Any, stat_result: dict[str, Any], stat_times: Any, active: Any) -> None:
+    import numpy as np
+
+    sig_mask = np.asarray(stat_result["sig_mask"], dtype=bool)
+    if sig_mask.any():
+        ymin, ymax = ax_wf.get_ylim()
+        y_bar = ymin + 0.04 * (ymax - ymin)
+        dt = float(stat_times[1] - stat_times[0]) if stat_times.size > 1 else 0.01
+        idx = np.flatnonzero(sig_mask)
+        splits = np.where(np.diff(idx) > 1)[0] + 1
+        for run in np.split(idx, splits):
+            ax_wf.plot(
+                [stat_times[run[0]] - 0.5 * dt, stat_times[run[-1]] + 0.5 * dt],
+                [y_bar, y_bar],
+                color=active.ink,
+                lw=2.4,
+                solid_capstyle="butt",
+                zorder=5,
+            )
+    ax_wf._brainplot_stats = stat_result
+
+
+def _level(alpha: Any) -> float:
+    return 0.05 if alpha is None else float(alpha)
+
+
 def plot(
     data: Any,
     *,
@@ -71,6 +169,7 @@ def plot(
         - ``'erpimage'``: single trials × time heatmap.
         - ``'erpimage_waveform'``: that heatmap above the average waveform.
         - ``'waveform_topomap'``: waveforms beside their scalp maps.
+        - ``'waveform_topomap_bar'``: waveforms, scalp maps, and per-component amplitude bars.
         - ``'butterfly_topomap'``: butterfly + GFP with scalp maps at the peaks (``'joint'`` works too).
     picks : str | sequence of str | None, optional
         Channel selection forwarded to MNE objects.
@@ -105,10 +204,9 @@ def plot(
     by = kwargs.pop("by", None)
     if by not in (None, "electrode") or (by and kind != "waveform"):
         raise ValueError(f"by={by!r} is not available for kind={kind!r}; use kind='waveform' with by='electrode'.")
-    if kind == "erpimage_waveform" and not ax is subfig is cax is None:
-        raise ValueError(
-            "erpimage_waveform makes its own figure; to fill axes of yours, draw erpimage and waveform into them."
-        )
+    if kind in ("erpimage_waveform", "butterfly_topomap") and not ax is subfig is cax is None:
+        singles = " and ".join(kind.split("_"))
+        raise ValueError(f"{kind} makes its own figure; to fill axes of yours, draw {singles} into them.")
 
     if picks is not None:
         kwargs["picks"] = picks
@@ -145,6 +243,9 @@ def plot(
             ax_bf = plot_butterfly(data, **kwargs)
             if active.polarity == "negative_up":
                 ax_bf.invert_yaxis()
+            from ._caption import note_butterfly
+
+            note_butterfly(data, kwargs, active, maps=False)
             disp = Display(root_figure(ax_bf), ax_bf, kind="microstate")
             return apply_post_plot_options(disp, post_opts, active=active)
 
@@ -160,6 +261,9 @@ def plot(
     if kind == "waveform_topomap":
         return _waveform_topomap(data, **kwargs)
 
+    if kind == "waveform_topomap_bar":
+        return _waveform_topomap_bar(data, **kwargs)
+
     if kind == "butterfly_topomap":
         post_opts = collect_post_plot_options(kwargs)
         joint_title = post_opts.pop("title", None)
@@ -167,11 +271,11 @@ def plot(
         with scoped_style(style_ov) as active:
             from ._render.joint import plot_erp_joint
 
-            fig = plot_erp_joint(data, title=joint_title, **kwargs)
-            bf_ax = getattr(fig, "_brainplot_butterfly_ax", None)
-            all_axes = list(fig.axes)
-            axes_arg = [bf_ax, *[a for a in all_axes if a is not bf_ax]] if bf_ax is not None else all_axes
-            disp = Display(fig, axes_arg, kind="erp_joint")
+            fig = plot_erp_joint(data, title=joint_title, ylim=post_opts.pop("ylim", None), **kwargs)
+            from ._caption import note_butterfly
+
+            note_butterfly(data, kwargs, active, maps=True)
+            disp = Display(fig, fig._brainplot_joint_axes, kind="erp_joint")
             return apply_post_plot_options(disp, post_opts, active=active)
 
     post_opts = collect_post_plot_options(kwargs)
@@ -197,6 +301,9 @@ def plot(
                 kwargs |= _image_axes(colorbar)
             external_cax, _ = prepare_axes_and_cax(kwargs, with_cax=colorbar)
             ax_img = plot_erp_image(data, **kwargs)
+            from ._caption import note_erp_image
+
+            note_erp_image(data, kwargs)
             ax_img._brainplot_colorbar_optional = not colorbar
             unit_name = "a.u." if unit in ("a.u.", "au") else "µV"
             image = ax_img.images[0]
@@ -209,29 +316,17 @@ def plot(
 
         if by == "electrode":
             from ._render.waveform import plot_erp_topo_grid
-            from .compute import ensure_average_ref
 
             average_ref = bool(kwargs.pop("average_ref", False))
             force = bool(kwargs.pop("force", False))
             subfig_arg = kwargs.get("subfig")
             ax_arg = kwargs.get("ax")
-            prov_steps: list[dict[str, Any]] = []
-
-            def _align_topo_ref(item: Any) -> Any:
-                if isinstance(item, list):
-                    return [_align_topo_ref(sub) for sub in item]
-                out, prov = ensure_average_ref(item, force=force, return_provenance=True)
-                prov_steps.extend(prov["steps"])
-                return out
-
-            plot_data = data
-            if average_ref:
-                if isinstance(data, Mapping):
-                    plot_data = {k: _align_topo_ref(v) for k, v in data.items()}
-                else:
-                    plot_data = _align_topo_ref(data)
+            plot_data, prov_steps = _apply_average_ref(data, force=force) if average_ref else (data, [])
             shared = {k: post_opts.pop(k) for k in ("title", "xlim", "ylim") if k in post_opts}
             fig = plot_erp_topo_grid(plot_data, **shared, **kwargs)
+            from ._caption import note_curves
+
+            note_curves(None, data, kwargs, active, average_ref=average_ref, by_electrode=True)
             if prov_steps:
                 fig._brainplot_provenance = {"steps": prov_steps}
             axes_out = (
@@ -243,113 +338,31 @@ def plot(
             return apply_post_plot_options(disp, post_opts, active=active)
 
         # kind == "waveform"
-        import numpy as np
-
         from ._render.waveform import plot_erp_waveform
-        from .compute import compute_paired_or_onesample_stats, ensure_average_ref, resolve_stat_test
+        from .compute import resolve_stat_test
 
         average_ref = bool(kwargs.pop("average_ref", False))
         force = bool(kwargs.pop("force", False))
-        stat_test = kwargs.pop("stat_test", None)
-        stat_method = resolve_stat_test(stat_test)
-        alpha = float(kwargs.pop("alpha", 0.05))
-        prov_steps_wf: list[dict[str, Any]] = []
+        stat_method = resolve_stat_test(kwargs.pop("stat_test", None))
+        alpha = _level(kwargs.pop("alpha", None))
+        plot_data, prov_steps_wf = _apply_average_ref(data, force=force) if average_ref else (data, [])
 
-        def _align_ref_item(item: Any) -> Any:
-            if isinstance(item, list):
-                return [_align_ref_item(sub) for sub in item]
-            out, prov = ensure_average_ref(item, force=force, return_provenance=True)
-            prov_steps_wf.extend(prov["steps"])
-            return out
-
-        plot_data = data
-        if average_ref:
-            if isinstance(data, Mapping):
-                plot_data = {k: _align_ref_item(v) for k, v in data.items()}
-            else:
-                plot_data = _align_ref_item(data)
-
-        stat_result = None
-        stat_times = None
+        stat_result = stat_times = None
         if stat_method is not None:
-            if not isinstance(plot_data, Mapping) or len(plot_data) != 2:
-                raise ValueError(
-                    "stat_test in bp.erp.plot() requires a 2-condition dict of subject Evoked lists or 2-D arrays."
-                )
-            cond_names = list(plot_data.keys())
-            cond_vals = [plot_data[c] for c in cond_names]
-            picks_arg = kwargs.get("picks")
-
-            def _extract_subject_traces(val: Any) -> tuple[np.ndarray, np.ndarray | None]:
-                if isinstance(val, list) and val and (type(val[0]).__module__ or "").startswith("mne"):
-                    traces = []
-                    ts = None
-                    for ev in val:
-                        ev_p = ev.copy().pick(picks_arg) if picks_arg is not None else ev
-                        traces.append(np.asarray(ev_p.data, dtype=float).mean(axis=0))
-                        if ts is None:
-                            ts = np.asarray(ev_p.times, dtype=float)
-                    return np.asarray(traces, dtype=float), ts
-                arr = np.asarray(val, dtype=float)
-                if arr.ndim != 2:
-                    raise ValueError(
-                        "Each condition for stat_test must be a list of Evoked or a 2-D (n_subj, n_times) array."
-                    )
-                return arr, (np.asarray(kwargs["times"], dtype=float) if "times" in kwargs else None)
-
-            arr_a, ts_a = _extract_subject_traces(cond_vals[0])
-            arr_b, _ = _extract_subject_traces(cond_vals[1])
-            stat_times = ts_a
-            method_key = stat_method
-            stat_result = compute_paired_or_onesample_stats(arr_a, arr_b, method=method_key, alpha=alpha)
-            prov_steps_wf.append(
-                {
-                    "step": "erp_stat_test",
-                    "status": "applied",
-                    "params": {"method": method_key, "alpha": alpha},
-                }
+            plot_data, stat_result, stat_times, prov_step = _compute_waveform_stat_test(
+                plot_data, stat_method=stat_method, alpha=alpha, kwargs=kwargs
             )
-
-            if not (
-                isinstance(cond_vals[0], list)
-                and cond_vals[0]
-                and (type(cond_vals[0][0]).__module__ or "").startswith("mne")
-            ):
-                means = np.vstack([arr_a.mean(axis=0), arr_b.mean(axis=0)])
-                if kwargs.get("ci") is None and arr_a.shape[0] >= 2 and arr_b.shape[0] >= 2:
-                    sems = np.vstack(
-                        [
-                            arr_a.std(axis=0, ddof=1) / np.sqrt(arr_a.shape[0]),
-                            arr_b.std(axis=0, ddof=1) / np.sqrt(arr_b.shape[0]),
-                        ]
-                    )
-                    kwargs["ci"] = sems
-                kwargs.setdefault("labels", cond_names)
-                kwargs.setdefault("unit", "uV")
-                plot_data = means
+            prov_steps_wf.append(prov_step)
 
         prepare_axes_and_cax(kwargs, with_cax=False)
         if post_opts.get("ylim") is not None:
             kwargs["ylim"] = post_opts["ylim"]  # ticks must follow the requested range, not this panel's data
-        ax_wf = plot_erp_waveform(plot_data, compose=compose, **kwargs)
+        ax_wf = plot_erp_waveform(plot_data, compose=compose, alpha=alpha, **kwargs)
+        from ._caption import note_curves
+
+        note_curves(ax_wf, data, kwargs, active, average_ref=average_ref, stat_method=stat_method, alpha=alpha)
         if stat_result is not None and stat_times is not None:
-            sig_mask = np.asarray(stat_result["sig_mask"], dtype=bool)
-            if sig_mask.any():
-                ymin, ymax = ax_wf.get_ylim()
-                y_bar = ymin + 0.04 * (ymax - ymin)
-                dt = float(stat_times[1] - stat_times[0]) if stat_times.size > 1 else 0.01
-                idx = np.flatnonzero(sig_mask)
-                splits = np.where(np.diff(idx) > 1)[0] + 1
-                for run in np.split(idx, splits):
-                    ax_wf.plot(
-                        [stat_times[run[0]] - 0.5 * dt, stat_times[run[-1]] + 0.5 * dt],
-                        [y_bar, y_bar],
-                        color=active.ink,
-                        lw=2.4,
-                        solid_capstyle="butt",
-                        zorder=5,
-                    )
-            ax_wf._brainplot_stats = stat_result
+            _draw_stat_sig_bars(ax_wf, stat_result, stat_times, active)
         rfig = root_figure(ax_wf)
         if prov_steps_wf:
             rfig._brainplot_provenance = {"steps": prov_steps_wf}
@@ -414,9 +427,11 @@ def _is_mne_obj(obj: Any) -> bool:
 
 def _draw_difference(data: Any, *, compose: bool = False, **kwargs: Any) -> Display:
     """Draw difference waves from MNE Evoked(s), a 2-condition Evoked dict, a difference table, or raw arrays."""
+    from ._inputs import check_flat_evoked_dict
     from ._masks import check_volts_array
 
-    from_table = bool(kwargs.pop("_from_table", False))
+    from_table, roi_label = bool(kwargs.pop("_from_table", False)), kwargs.pop("roi_label", True)
+    check_flat_evoked_dict(data, "bp.erp.difference")
     first_val = next(iter(data.values()), None) if isinstance(data, Mapping) else data
     first_item = first_val[0] if isinstance(first_val, list) and first_val else first_val
     is_mne = _is_mne_obj(first_item)
@@ -465,7 +480,11 @@ def _draw_difference(data: Any, *, compose: bool = False, **kwargs: Any) -> Disp
                 kwargs["ylim"] = post_opts["ylim"]
             if diff_label is not None and not isinstance(plot_data, Mapping):
                 kwargs.setdefault("labels", [diff_label])
-            ax_wf = plot_erp_waveform(plot_data, compose=compose, **kwargs)
+            ax_wf = plot_erp_waveform(plot_data, compose=compose, roi_label=roi_label, **kwargs)
+            from ._caption import note_curves
+
+            named = {"labels": [diff_label]} if diff_label is not None else {}
+            note_curves(ax_wf, plot_data, kwargs, active, is_difference=True, **named)
             if diff_label is not None and not compose and ax_wf.get_legend() is None:
                 key = part_looks("waveform", active)("legend")
                 if key is not None:
@@ -493,6 +512,9 @@ def _draw_difference(data: Any, *, compose: bool = False, **kwargs: Any) -> Disp
 
         prepare_axes_and_cax(kwargs, with_cax=False)
         ax_out = plot_timecourse(data, **kwargs)
+        from ._caption import note_curves
+
+        note_curves(ax_out, data, kwargs, active, is_difference=True)
         rfig = root_figure(ax_out)
         nat_size = None
         guides = None
@@ -521,6 +543,9 @@ def _draw_gfp_mapping(data: Mapping[str, Any], **kwargs: Any) -> Display:
 
         prepare_axes_and_cax(kwargs, with_cax=False)
         ax_out = plot_timecourse(data_curves, **kwargs)
+        from ._caption import note_curves
+
+        note_curves(ax_out, data, kwargs, active, is_gfp=True)
         disp = Display(root_figure(ax_out), ax_out, kind="stats")
         return apply_post_plot_options(disp, post_opts, active=active)
 
@@ -541,6 +566,8 @@ def _gfp_curves(data: Mapping[str, Any], times: Any, *, unit: str | None = None)
         curves = []
         for ev in group:
             times, amplitude = _amplitudes(ev, None, None, None, None, None, allow_trace=False)
+            if len(amplitude) < 2:
+                raise ValueError(f"GFP is the spread over channels and needs at least two; {name!r} has one.")
             curves.append(amplitude.std(axis=0))
         out[name] = np.array(curves) if group is value else curves[0]
     return out, times
@@ -553,13 +580,15 @@ def _waveform_topomap(
     combine: str | None = None,
     windows: Sequence[tuple[Any, ...]] | tuple[float, float] | None = None,
     component: str | None = None,
+    mask_window: Any = None,
+    mask_title: Any = None,
     map_placement: str | None = None,
     overlay: str | None = None,
     cond_labels: Mapping[str, str] | None = None,
     group_labels: Mapping[str, str] | None = None,
     grid: Sequence[Sequence[str]] | None = None,
-    colors: Sequence[str] | None = None,
-    linestyles: Sequence[str] | None = None,
+    colors: Sequence[Any] | Mapping[str, Any] | None = None,
+    linestyles: Sequence[Any] | Mapping[str, Any] | None = None,
     xlim: tuple[float, float] | None = None,
     cmap: str | None = None,
     gif: Any = None,
@@ -577,18 +606,22 @@ def _waveform_topomap(
     combine : {"mean", None}, optional
         Explicitly average all EEG channels when ``picks`` is omitted or selects a channel type.
     windows : tuple or sequence of tuples | None, optional
-        One window ``(tmin, tmax)`` or ``[(tmin, tmax, name), ...]`` in seconds. Several windows make a table
+        Times of the maps: ``(tmin, tmax)`` or ``[(tmin, tmax, name), ...]`` in seconds; without it 50 ms around the
+        higher of the two most prominent peaks of the global field power. Several windows make a table
         of maps on one scale: a column per window in the order given, a row per condition.
     component : str | None, optional
-        Component label (e.g. ``'N400'``) placed above the window band / panel.
+        Component label (e.g. ``'N400'``) placed above the maps.
+    mask_window, mask_title : optional
+        Shade this time window, or several, in the waveforms and name it. Nothing is shaded without them.
     map_placement : {'side', 'below', 'inset'} | None, optional
         ``'side'`` places the maps beside each waveform, ``'below'`` in rows under it with the same left and right
-        edge. By default up to four maps of one window go beside, and up to four windows of two conditions; more
-        go below. ``'inset'`` places group topomaps inside each condition waveform panel avoiding curves.
+        edge. By default up to six maps of a waveform go beside it, more go below. ``'inset'`` places group topomaps inside each condition waveform panel avoiding curves.
     overlay : {'conditions', 'groups'} | None, optional
         Which factor is overlaid as curves within each panel.
     cond_labels, group_labels : Mapping | None, optional
         Display names for condition keys and group keys.
+    colors, linestyles : sequence | Mapping | None, optional
+        One value per curve of a panel, in order or by name.
     grid : sequence of sequence of str | None, optional
         Panel key arrangement for ``map_placement='inset'``.
     gif : path | None, optional
@@ -602,6 +635,8 @@ def _waveform_topomap(
     if gif is not None:
         still = {
             "component": component,
+            "mask_window": mask_window,
+            "mask_title": mask_title,
             "overlay": overlay,
             "cond_labels": cond_labels,
             "group_labels": group_labels,
@@ -626,11 +661,90 @@ def _waveform_topomap(
             combine=combine,
             windows=windows,
             component=component,
+            mask_window=mask_window,
+            mask_title=mask_title,
             map_placement=map_placement,
             overlay=overlay,
             cond_labels=cond_labels,
             group_labels=group_labels,
             grid=grid,
+            colors=colors,
+            linestyles=linestyles,
+            xlim=xlim,
+            cmap=cmap,
+            style=style,
+        )
+        return apply_post_plot_options(disp, post_opts, active=active)
+
+
+def _waveform_topomap_bar(
+    data: Any,
+    *,
+    picks: Sequence[str] | str | None = None,
+    combine: str | None = None,
+    windows: Mapping[str, tuple[float, float]] | Sequence[tuple[Any, ...]] | tuple[float, float] | None = None,
+    component: str | None = None,
+    mask_window: Any = None,
+    mask_title: Any = None,
+    overlay: str | None = None,
+    cond_labels: Mapping[str, str] | None = None,
+    group_labels: Mapping[str, str] | None = None,
+    colors: Sequence[Any] | Mapping[str, Any] | None = None,
+    linestyles: Sequence[Any] | Mapping[str, Any] | None = None,
+    xlim: tuple[float, float] | None = None,
+    cmap: str | None = None,
+    style: Any = None,
+    **kwargs: Any,
+) -> Display:
+    """Plot ERP waveforms, per-component scalp maps, and component-amplitude bar charts.
+
+    Parameters
+    ----------
+    data : DataFrame | Mapping
+        Table of per-person averages (``bp.read_evokeds``), ``{cond_key: [mne.Evoked, ...]}``,
+        or ``{group: {cond_key: [mne.Evoked, ...]}}``. At least two people per condition are required.
+    picks : str | sequence of str | None, optional
+        ROI channel name(s) averaged for the waveform and bar amplitudes.
+    combine : {"mean", None}, optional
+        Explicitly average all EEG channels when ``picks`` is omitted or selects a channel type.
+    windows : tuple | sequence of tuples | Mapping | None, optional
+        Component time windows in seconds: ``(tmin, tmax)``, ``[(tmin, tmax, name), ...]``,
+        or ``{name: (tmin, tmax)}``. Without it, 50 ms around the main GFP peak is chosen.
+    component : str | None, optional
+        Component label (e.g. ``'N170'``) when ``windows`` is an unnamed tuple.
+    mask_window, mask_title : optional
+        Shade this time window, or several, in the waveform and name it. Nothing is shaded without them.
+    overlay : {'conditions', 'groups'} | None, optional
+        Which factor is overlaid as curves within each waveform panel.
+    cond_labels, group_labels : Mapping | None, optional
+        Display names for condition keys and group keys.
+    colors, linestyles : sequence | Mapping | None, optional
+        One value per curve and matching bar series, in order or by name.
+    xlim : tuple of float | None, optional
+        Time axis limits in seconds.
+    cmap : str | None, optional
+        Colormap for the scalp maps.
+    style : str | Style | None, optional
+        Optional style preset override.
+    parts : dict, optional
+        Looks of one panel by figure name, ``{"waveform": {"line": {"width": 2}}, "bar": {"point": False}}``.
+    """
+    from ._render.presets import plot_erp_combo_bar
+
+    post_opts = collect_post_plot_options(kwargs)
+    style_ov = extract_style_overrides(kwargs, figure="waveform_topomap_bar", takes=takes("waveform_topomap_bar"))
+    with scoped_style(style_ov) as active:
+        disp = plot_erp_combo_bar(
+            data,
+            picks=picks,
+            combine=combine,
+            windows=windows,
+            component=component,
+            mask_window=mask_window,
+            mask_title=mask_title,
+            overlay=overlay,
+            cond_labels=cond_labels,
+            group_labels=group_labels,
             colors=colors,
             linestyles=linestyles,
             xlim=xlim,
@@ -646,13 +760,11 @@ def _image_axes(colorbar: bool) -> dict[str, Any]:
     from ._style import resolve_style
     from ._tokens import LAYOUT_TOKENS
 
-    width, height = (v / MM for v in size_in((LAYOUT_TOKENS.single_panel_fig_w_mm * MM, 58.0 * MM)))
+    width, height = (v / MM for v in size_in((LAYOUT_TOKENS.single_panel_fig_w_mm * MM, 48.0 * MM)))
     fig = canvas(width, height, resolve_style(None).facecolor)
-    place = {"left": 0.14, "right": 0.87 if colorbar else 0.94, "top": 0.90, "bottom": 0.16}
-    if not colorbar:
-        return {"ax": fig.subplots(gridspec_kw=place)}
-    ax, cax = fig.subplots(1, 2, gridspec_kw={"width_ratios": [1.0, 0.031], "wspace": 0.05, **place})
-    return {"ax": ax, "cax": cax}
+    low, high = 0.19, 0.71
+    ax = fig.add_axes((0.14, low, 0.69 if colorbar else 0.80, high))
+    return {"ax": ax, **({"cax": fig.add_axes((0.85, low + 0.15 * high, 0.022, 0.7 * high))} if colorbar else {})}
 
 
 def _sort_by_column(epochs: Any, kwargs: dict[str, Any]) -> Any:
@@ -671,7 +783,6 @@ def _sort_by_column(epochs: Any, kwargs: dict[str, Any]) -> Any:
     kwargs["sort_by"] = values[keep]
     if kwargs.get("overlay_times") is not None:
         kwargs["overlay_times"] = np.asarray(kwargs["overlay_times"], dtype=float)[keep]
-    kwargs.setdefault("sigma", 3.0)
     return epochs[keep]
 
 

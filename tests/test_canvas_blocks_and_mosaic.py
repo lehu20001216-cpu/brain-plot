@@ -15,6 +15,7 @@ import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
 import mne
 import numpy as np
+import pandas as pd
 import pytest
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
@@ -443,7 +444,10 @@ def test_ingest_delegates_templates_montage_table_to_domain_apis(monkeypatch: py
         ch_names=["rt_ms", "acc"],
         provenance=Provenance(source_software="tabular", artifact_type="table"),
     )
-    d_tbl = plot_loaded(b_tbl)
+    with pytest.raises(ValueError, match='x="rt_ms", y="acc"'):
+        plot_loaded(b_tbl)
+    b_tbl.aux["dataframe"] = pd.DataFrame(b_tbl.data, columns=b_tbl.ch_names)
+    d_tbl = plot_loaded(b_tbl, x="rt_ms", y="acc")
     assert d_tbl.fig is not None
     assert calls[-1] == "behavior"
     plt.close(d_tbl.fig)
@@ -473,6 +477,7 @@ def test_waveform_array_path_does_not_import_mne_or_scipy() -> None:
 # ===========================================================================
 
 
+@pytest.mark.slow
 def test_subfigure_hosted_ax_display_wraps_root_figure_and_saves(tmp_path: Path) -> None:
     evoked = _make_evoked()
     info = evoked.info
@@ -495,7 +500,7 @@ def test_subfigure_hosted_ax_display_wraps_root_figure_and_saves(tmp_path: Path)
         bp.tfr.plot(
             np.abs(tfr_mat), kind="tfr", measure="itc", times=times, freqs=freqs, ax=subfigs[1, 0].add_subplot(111)
         ),
-        bp.tfr.plot(freqs, psd_vals, kind="psd", ax=subfigs[1, 1].add_subplot(111)),
+        bp.tfr.plot(freqs, psd_vals, kind="psd", unit="µV²/Hz", ax=subfigs[1, 1].add_subplot(111)),
         bp.topo.plot(band_power, info, by="band", ax=subfigs[1, 2].add_subplot(111)),
         bp.stats.plot(tvals, kind="raster", times=times, channels=_CHANNELS_7, ax=subfigs[2, 0].add_subplot(111)),
         bp.topo.plot(evoked, time=0.25, ax=subfigs[2, 1].add_subplot(111)),

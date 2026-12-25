@@ -236,7 +236,7 @@ def test_compose_preserves_and_distinguishes_colorbar_label_parts():
 
 def test_combined_figures_do_not_declare_ax_in_public_signature():
     combined = [(dom, name) for dom, names in FIGURES.items() for name in names if "_" in name]
-    assert len(combined) == 11
+    assert len(combined) == 13
     offenders = [
         f"{dom}.{name}"
         for dom, name in combined

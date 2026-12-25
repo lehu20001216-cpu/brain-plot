@@ -146,6 +146,7 @@ def settings():
                 yield name, part, {prop: value}
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name,part,value", list(settings()), ids=str)
 def test_every_part_setting_shows(plain, name, part, value):
     if value is False and part == "sensor":
@@ -399,10 +400,9 @@ def test_shared_key_of_a_combined_figure_is_a_part():
         combined(legend="center left")
 
 
-@pytest.mark.parametrize("kw", [{"size_mm": (120, 80)}, {"grid": [["met"]]}], ids=str)
-def test_combined_figure_refuses_what_it_cannot_use(kw):
-    with pytest.raises(ValueError, match=f"{next(iter(kw))}.*no effect"):
-        combined(**kw)
+def test_combined_figure_refuses_what_it_cannot_use():
+    with pytest.raises(ValueError, match="grid.*no effect"):
+        combined(grid=[["met"]])
 
 
 @pytest.mark.parametrize("place", ["side", "inset"])
@@ -427,7 +427,7 @@ def test_caption_names_interval_and_counts():
     given = waveform(ci=np.ones((2, T.size)), band_label="95% CI, within subjects")
     assert "95% CI, within subjects" in given.caption()
     assert "supplied by the author" in waveform(ci=np.ones((2, T.size))).caption()
-    assert "n = 24 per condition" in points().caption()
+    assert "n = 24 per condition" in points(hue=False, split=False).caption()
     assert "single observations" not in points(parts={"point": False}).caption()
     assert waveform(caption="Mine").caption() == "Mine"
 

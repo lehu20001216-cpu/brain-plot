@@ -8,7 +8,7 @@
 
 从 BIDS-EEG、MNE、Cartool、FieldTrip、EEGLAB、BESA 与标准表格绘制可直接投稿的 **ERP（含 `bp.erp.butterfly_topomap` 蝴蝶图+峰值地形图联合面板）**、**EEG 微状态**、**时频**、**cluster permutation 结果**与**源定位**图。
 
-[English](README.md) · [EEG 绘图指南](docs/README.md)
+[English](README.md) · [能读哪些文件](docs/UNIVERSAL_INGESTION_GUIDE.md) · [写插件](docs/REFERENCE_TO_PLUGIN_GUIDE.md) · [构建文档网站](docs/README.md)
 
 ![四个 ERP 成分：左边是两个条件的波形，右边是各条件的地形图和差异地形图](docs/images/example-erp.png)
 
@@ -168,7 +168,7 @@ with bp.ppt_context(dark=True):
     disp_slide = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
 ```
 
-### 3. 无侵入槽位渲染（`ax=` / `cax=` / `subfig=`）与顶层 `bp.mosaic(...)`
+### 4. 无侵入槽位渲染（`ax=` / `cax=` / `subfig=`）与顶层 `bp.mosaic(...)`
 
 支持直接向任意领域绘图函数传入调用方自建的 `Axes`、色标 `cax` 或 `SubFigure`，或使用顶层 `bp.mosaic(...)` 组装多子图：
 
@@ -187,7 +187,7 @@ with bp.mosaic([["erp", "diff"], ["summary", "summary"]], figsize=(7.1, 4.2), su
 
 对于带色标的时频图与地形图（如 `bp.tfr.plot(..., ax=ax, cax=cax)` 或 `bp.topo.topomap(..., times=[...], subfig=sf)`），传入 `cax=` 或 `subfig=` 可由调用方完全掌控排版，不侵占相邻子图。
 
-画论文组合图用 `bp.compose`：一行图写一个列表。每种图都有 `.panel(...)`，参数和单独画时一样。大小、对齐、共用色标、图例、轴名和时间窗阴影由库决定；要自己定位置，用 `compose_mosaic`（见 `brain-plot/references/compose.md`）：
+画论文组合图用 `bp.compose`：一行图写一个列表。每种图都有 `.panel(...)`，参数和单独画时一样。大小、对齐、共用色标、图例和轴名由库决定；要自己定位置，用 `compose_mosaic`（见 `brain-plot/references/compose.md`）：
 
 ```python
 wave, maps = bp.erp.waveform.panel, bp.topo.topomap.panel        # conditions = {"Faces": Evoked, "Cars": Evoked}
@@ -199,14 +199,14 @@ fig = bp.compose(
 fig.save("figure.png")
 ```
 
-### 4. 双层 QA 门控（`house` vs. `fidelity`）与 `Display.save(..., validate_qa=True)`
+### 5. 双层 QA 门控（`house` vs. `fidelity`）
 
 - **Tier 1（结构与科学真实性硬门控）**：文字/坐标轴重叠、画布裁切、非有限值、WCAG 对比度（< 3.0）等 — 在 `house` 与 `fidelity` 两种模式下**一律 `FAIL`**。
 - **Tier 2（House 风格美学与物理尺寸规范）**：默认出版色板/色盲安全检查、预设物理尺寸约束 — 在 `house` 模式下为 **`FAIL`**，在 `fidelity` 模式下自动降级为提示性 **`WARN`**。
 
 ```python
 report = disp.qa(style_mode="house")                # 或 style_mode="fidelity"
-disp.save("checked.png", dpi=600, validate_qa=True) # 若 fail_count > 0 则抛 ValueError
+disp.save("checked.png")                            # 先检查；fail_count > 0 则抛 ValueError
 ```
 
 ---
@@ -218,7 +218,7 @@ disp.save("checked.png", dpi=600, validate_qa=True) # 若 fail_count > 0 则抛 
 | 通用读取与自动分发 | `bp.inspect(path)`、`bp.load(path)`、`bp.plot(data)` | 原生支持 MNE（`.fif`/`.vhdr`/`.edf`/`.bdf`/`.stc`/`*-psd.h5`）、零依赖 BIDS-EEG、Cartool、FieldTrip、EEGLAB、BESA 与宽/长表格自动读取与绘图 |
 | ERP 与联合蝴蝶地形图 | `bp.erp.waveform(...)`、`bp.erp.erpimage(...)`、`bp.erp.waveform_topomap(...)`、`bp.erp.butterfly_topomap(evoked)` | 总平均/多条件波形（支持 `dict[str, np.ndarray]` 与 MNE）、单试次 ERP Image、2-D 头皮通道网格、蝴蝶图 + 峰值地形图与引导线 |
 | 头皮地形图 | `bp.topo.plot(...)` | 单张地形图、时间序列地形图行、PSD 频段地形图与不确定性编码 |
-| 时频与功率谱 | `bp.tfr.tfr(...)`、`bp.tfr.psd(...)`、`bp.tfr.tfr_topomap(...)`、`bp.tfr.waveform_tfr(...)` | 时频功率（dB）、ITC 与 PSD 曲线，自动附加校准色标 |
+| 时频与功率谱 | `bp.tfr.tfr(...)`、`bp.tfr.psd(...)`、`bp.tfr.tfr_topomap(...)`、`bp.tfr.waveform_tfr(...)` | 时频功率、ITC 与 PSD 曲线，自动附加校准色标 |
 | 微状态分析 | `bp.microstate.plot(...)` | 模板地形图、butterfly/GFP 分段色带、状态转移矩阵与多方法对比 |
 | MVPA 解码 | `bp.decoding.plot(...)` | 解码时间进程与 2-D 时间泛化矩阵（含随机水平参考线） |
 | 统计与连接 | `bp.stats.raster(...)`、`bp.stats.connectivity(...)`、`bp.stats.connectogram(...)` | cluster permutation 通道 × 时间栅格、功能连接矩阵/圆环、散点图与森林图 |
@@ -240,19 +240,14 @@ disp.save("checked.png", dpi=600, validate_qa=True) # 若 fail_count > 0 则抛 
 1. **检查数据**（`brainplot inspect`）并阅读分析笔记；
 2. **分轮提问**并给出推荐默认值（论文或幻灯片画布、核心比较、分组、成分与时间窗）；
 3. 确认 **v5.0 Python 绘图调用**（`bp.erp.butterfly_topomap`、`bp.mosaic` 等）；
-4. 通过 `validate_qa=True` **渲染并检查 PNG**，核验视觉 QA 清单，交付图片与图注事实。
+4. **画图并打开 PNG 检查**，交付图片和图注。
 
 ---
 
-## 规则、测试与 Pre-Commit
+## 规则与测试
 
-- [`docs/rules.md`](docs/rules.md)：完整科学、版面、风格与输出规则。
-- 测试套件位于根目录 [`tests/`](tests/)：
-  - 全量 v5.0 回归测试：`MPLBACKEND=Agg python -m pytest -q`
-  - 安装态 API 冒烟测试：`python examples/make_demo_data.py && python tests/test_brainplot_api.py`
-  - 技能同步与静态契约检查：`python scripts/sync_skill_docs.py --check && python scripts/check_skill_library_contract.py`
-- 启用本地 pre-commit 钩子（在暂存快照上自动运行 Ruff、Skill 同步与契约检查及对应模块测试）：
-  `git config core.hooksPath .githooks`
+- [`docs/rules.md`](docs/rules.md)：图应该长什么样。
+- [`docs/testing.md`](docs/testing.md)：怎么跑测试，以及提交钩子（英文）。
 
 ## 许可
 

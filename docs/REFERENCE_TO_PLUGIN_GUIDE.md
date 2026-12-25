@@ -33,7 +33,7 @@ Follow three non-negotiable engineering rules:
    - Accept `ppt: bool | Mapping | PPTLayout | None = None` in the renderer signature `(data, *, ax=None, fig=None, ppt=None, **kwargs)`.
    - Compute dynamic scaling via `brainplot.ppt.compute_ppt_layout(...)`, declutter secondary ticks with `declutter_axes(...)`, and apply transparent/dark-slide styling via `apply_ppt_figure(...)`.
 3. **Topomap circularity & zero colormap bleed**:
-   - Pass explicit `sphere=(0.0, 0.0, 0.0, 0.115)` (or `resolve_topomap_sphere(info, sphere)`), `extrapolate="head"`, and `outlines="head"` to MNE `plot_topomap`.
+   - Pass explicit `sphere=common_sphere(info)`, `extrapolate="head"`, and `outlines="head"` to MNE `plot_topomap`.
    - Allocate square sub-axes in physical inches and call `brainplot.ppt.lock_topomap_aspect(ax)` so every topomap maintains **1.000 circularity** (`width / height` in `[0.99, 1.01]`).
 4. **Add plugin-specific QA checks** (`PluginQARule`) to verify domain invariants (e.g. topomap circularity, GEV in `[0, 1]`, stacked shares summing to `1.0`).
 

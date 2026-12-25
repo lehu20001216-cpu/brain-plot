@@ -11,8 +11,10 @@ from importlib import import_module
 from textwrap import fill
 from typing import Any
 
+from ._auto import AUTO, OF_VALUES
 from ._design import ARGS, design_args
 from ._display import Display
+from ._docs import figure_doc
 from ._parts import OLD_ARGS, PARTS, flat_names, useless_style
 from ._pipeline import POST_PLOT_KEYS, STYLE_OVERRIDE_KEYS
 
@@ -41,7 +43,8 @@ _FIGURES: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
         ),
     ),
     "points": ("modalities", ("plot_behavior",), ()),
-    "waveform_topomap": ("presets", ("plot_erp_combo",), ("gif",)),
+    "waveform_topomap": ("presets", ("plot_erp_combo",), ("gif", "labels")),
+    "waveform_topomap_bar": ("presets", ("plot_erp_combo_bar",), ("labels",)),
 }
 _CONN = ("modalities", ("plot_conn",), ())
 _LINES = ("group_panels", ("plot_timecourse",), ())
@@ -51,9 +54,10 @@ _FIGURES |= {
     **dict.fromkeys(("interaction", "raincloud", "box", "violin", "bar"), _FIGURES["points"]),
     "paired": ("modalities", ("plot_behavior",), ("annotate_stats", "nonparametric")),
     **dict.fromkeys(("histogram", "ecdf", "qq"), _SPREAD),
-    "difference": ("group_panels", ("plot_timecourse",), ("picks", "combine", "unit")),
-    "gfp": ("group_panels", ("plot_timecourse",), ("unit",)),
-    **dict.fromkeys(("timecourse", "tanova", "quantiles", "pupil"), _LINES),
+    "difference": ("group_panels", ("plot_timecourse",), ("picks", "combine", "unit", "labels")),
+    "gfp": ("group_panels", ("plot_timecourse",), ("unit", "labels")),
+    **dict.fromkeys(("timecourse", "tanova", "pupil"), _LINES),
+    "quantiles": ("group_panels", ("plot_timecourse",), ("x", "y", "subject", "hue", "order")),
     **{k: ("eye", (f"plot_{k}",), ()) for k in ("scanpath", "fixations", "position", "saccades", "looks")},
     **dict.fromkeys(("scatter", "forest"), _TWO),
     "butterfly": ("microstate", ("plot_butterfly",), ()),
@@ -72,7 +76,7 @@ _FIGURES |= {
     "decoding": ("decoding", ("plot_mvpa_timecourse",), ("stat_test", "alpha")),
     "generalization": ("decoding", ("plot_mvpa_generalization",), ("alpha",)),
     "confusion": ("summary", ("plot_heatmap",), ("labels", "metric")),
-    "raster": ("spectral", ("plot_cluster_raster",), ("info", "stat_method", "alpha", "windows", "quantity")),
+    "raster": ("spectral", ("plot_cluster_raster",), ("info", "stat_method", "alpha", "mask_window", "quantity")),
     "null": ("group_panels", ("plot_null",), ()),
     "heatmap": ("summary", ("plot_heatmap",), ("quantity",)),
     "sweep": ("summary", ("plot_curve",), ()),
@@ -83,10 +87,11 @@ _FIGURES |= {
 }
 _FIGURES |= {
     "butterfly_topomap": ("joint", ("plot_erp_joint",), ()),
-    "erpimage_waveform": ("modalities", ("plot_erp_image",), ("erp_split", "ci")),
+    "erpimage_waveform": ("modalities", ("plot_erp_image",), ("erp_split", "ci", "colors")),
     "waveform_tfr": ("presets", ("plot_erp_tfr",), ()),
     "tfr_topomap": ("spectral", ("plot_tfr_joint",), ("baseline", "mode", "force")),
     "raster_topomap": ("presets", ("plot_cluster_summary",), ()),
+    "topomap_waveform": ("cluster_layouts", ("plot_cluster_waves",), ()),
     "envelope_waveform": ("presets", ("plot_source_wave",), ()),
     "templates_butterfly_ribbon": ("presets", ("plot_microstate_states",), ()),
     "templates_gfp": ("presets", ("plot_microstate_compare_grid",), ()),
@@ -95,8 +100,24 @@ _FIGURES |= {
 }
 _SAME = {"dwell": "points", "regions": "interaction"}  # drawn as these
 _NO_PARTS = {"stats.topomap", "ica.topomap"}  # share a name with bp.topo.topomap but take other arguments
-_INTERNAL = {"data", "counts", "kind", "compose", "kwargs"}
+_INTERNAL = {"data", "counts", "kind", "compose", "kwargs", "baseline_mode"}
 _KEYWORD = inspect.Parameter.KEYWORD_ONLY
+
+# Figures that have no entry in _FIGURES (so designed() leaves them alone) yet deserve a real signature and help text.
+PLAIN_FIGURES: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    "stats.topomap": (".stats", "_plot_cluster_topomap_impl", ("title", "caption", "save", "size_mm")),
+    "source.cortex": ("source_3d", "plot_source_3d", ("title", "caption", "save", "size_mm")),
+    "source.ortho": ("modalities", "plot_ortho_map", ("title", "caption", "save", "size_mm")),
+    "source.glassbrain": ("modalities", "plot_glass_brain_map", ("title", "caption", "save", "size_mm")),
+    "topo.electrodes": (".topo", "_draw_electrodes", ("title", "caption", "save", "size_mm")),
+}
+_PLAIN_SKIP = frozenset({"stat_res", "active", "post_opts", "renderer"})
+_OUTER_DOC: dict[str, str] = {
+    "title": "title : str | None, optional\n    Optional figure title.",
+    "caption": "caption : str | None, optional\n    Override the automatic figure caption.",
+    "save": "save : str | Path | dict | None, optional\n    Write the figure to a file immediately after drawing.",
+    "size_mm": "size_mm : sequence of float | None, optional\n    Physical figure size ``(width, height)`` in millimetres.",
+}
 
 
 def entry(domain: str, name: str) -> str | None:
@@ -148,6 +169,8 @@ _COMMON_ORDER = (
     "combine",
     "times",
     "windows",
+    "mask_window",
+    "mask_title",
     "ci",
     "mask",
     "alpha",
@@ -177,17 +200,19 @@ _COMMON_ORDER = (
 )
 
 _PARAM_TYPES: dict[str, str] = {
-    "picks": "str | int | builtins.slice | Sequence[str | int] | np.ndarray | None",
+    "picks": "str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None",
     "combine": "Literal['mean', 'median'] | bool | None",
     "times": "float | Sequence[float] | ArrayLike | None",
-    "windows": "tuple[float, float] | tuple[float, float, str] | Sequence[tuple[Any, ...]] | None",
+    "windows": "tuple[Any, ...] | Sequence[tuple[Any, ...]] | None",
+    "mask_window": "tuple[float, float] | Sequence[tuple[float, float]] | None",
+    "mask_title": "str | Sequence[str] | None",
     "ci": "bool | float | Literal['se'] | ArrayLike | None",
     "mask": "ArrayLike | tuple[Any, ...] | Sequence[tuple[float, float]] | None",
     "alpha": "float | None",
     "vlim": "Sequence[float | None] | None",
     "xlim": "Sequence[float] | None",
     "ylim": "Sequence[float] | None",
-    "size_mm": "Sequence[float] | None",
+    "size_mm": "Literal['single', 'double'] | Sequence[float] | None",
     "cmap": "str | Colormap | None",
     "unit": "str | None",
     "time_unit": "Literal['ms', 's']",
@@ -211,7 +236,7 @@ _PARAM_TYPES: dict[str, str] = {
     "sigma": "float | None",
     "sfreq": "float | None",
     "min_ms": "float | None",
-    "min_segment_ms": "float | None",
+    "min_peak_distance_ms": "float | None",
     "smooth_window": "int | None",
     "smooth_lambda": "float | None",
     "diameter_mm": "float | None",
@@ -305,6 +330,8 @@ def _param_type(name: str, figure: str, default: Any = inspect.Parameter.empty) 
         return "float | None"
     if name == "times" and figure == "butterfly_topomap":
         return "Literal['peaks'] | float | Sequence[float] | ArrayLike | None"
+    if name == "combine" and figure == "waveform":
+        return "Literal['mean'] | None"
     ann = _PARAM_TYPES.get(name, "Any")
     if default is None and ann != "Any" and "None" not in ann:
         ann = f"{ann} | None"
@@ -347,6 +374,12 @@ def signature(figure: str, first: list[inspect.Parameter]) -> inspect.Signature:
         params.setdefault(
             name, inspect.Parameter(name, _KEYWORD, default=None, annotation=_param_type(name, figure, None))
         )
+    for name in AUTO.get(figure, ()):
+        kind = params[name].annotation
+        kind = kind if kind.startswith("str") or kind == "Any" else f"Literal['auto'] | {kind}"
+        if figure in OF_VALUES and name in ("hue", "split"):
+            kind += " | Literal[False]"  # leave this one out
+        params[name] = params[name].replace(default="auto", annotation=kind)
     params["style_kwargs"] = inspect.Parameter("style_kwargs", inspect.Parameter.VAR_KEYWORD, annotation="Any")
     return inspect.Signature(list(params.values()), return_annotation="Display")
 
@@ -377,6 +410,14 @@ def parts_doc(figure: str) -> str:
     return "\n".join(lines)
 
 
+def parts_list(figure: str) -> str:
+    """:func:`parts_doc` as a list for the notes of a numpydoc text."""
+    entries, example = parts_doc(figure).split("\n\n")
+    items = [f"- ``{name}``: {what}" for name, what in (e.split(" : ", 1) for e in entries.splitlines()[2:])]
+    head = "Parts of the figure, for ``parts`` and for arguments such as ``line_width``:"
+    return "\n".join([head, "", *items, "", example.splitlines()[0]])
+
+
 def design_doc(figure: str) -> str:
     """What ``split``, ``factors`` and ``within`` do, for the figures that take them."""
     args = design_args(figure)
@@ -395,10 +436,52 @@ def describe(draw: Any, figure: str, plot: Any) -> None:
         first.append(p)
     if figure == "waveform_topomap":
         from .erp import _waveform_topomap as source
+    elif figure == "waveform_topomap_bar":
+        from .erp import _waveform_topomap_bar as source
+    elif figure == "decoding":
+        from .decoding import plot as source
     else:
         source = _renderers(figure)[0]
     doc = inspect.getdoc(source) or ""
     doc = doc.split("\nExamples\n")[0].split("\nReturns\n")[0].rstrip()
     draw.__signature__ = signature(figure, first)
     draw.__annotations__ = {"return": Display}
-    draw.__doc__ = f"{doc}\n\n{design_doc(figure)}{parts_doc(figure)}\n"
+    own = figure_doc(f"{draw.__module__.rsplit('.', 1)[-1]}.{draw.__name__}", parts_list(figure))
+    draw.__doc__ = f"{own}\n" if own else f"{doc}\n\n{design_doc(figure)}{parts_doc(figure)}\n"
+
+
+def describe_plain(draw: Any, domain: str, name: str) -> None:
+    """Give a figure outside ``_FIGURES`` its renderer signature and help text, with outer post-plot options."""
+    key = f"{domain}.{name}"
+    module, attr, outer = PLAIN_FIGURES[key]
+    pkg = "brainplot" if module.startswith(".") else "brainplot._render"
+    target = module if module.startswith(".") else f".{module}"
+    source = getattr(import_module(target, pkg), attr)
+    params: list[inspect.Parameter] = []
+    var_kw: inspect.Parameter | None = None
+    seen: set[str] = set()
+    for p in inspect.signature(source).parameters.values():
+        if p.name in _PLAIN_SKIP:
+            continue
+        if p.kind is inspect.Parameter.VAR_KEYWORD:
+            var_kw = p.replace(annotation="Any")
+            continue
+        ann = _param_type(p.name, name, p.default)
+        if p.name not in _PARAM_TYPES and p.annotation is not inspect.Parameter.empty:
+            ann = p.annotation if isinstance(p.annotation, str) else getattr(p.annotation, "__name__", "Any")
+        params.append(p.replace(annotation=ann))
+        seen.add(p.name)
+    for opt in outer:
+        if opt not in seen:
+            params.append(inspect.Parameter(opt, _KEYWORD, default=None, annotation=_param_type(opt, name, None)))
+            seen.add(opt)
+    if var_kw is not None:
+        params.append(var_kw)
+    doc = (inspect.getdoc(source) or "").split("\nReturns\n")[0].rstrip()
+    extra = [line for opt, line in _OUTER_DOC.items() if opt in outer and f"\n{opt} " not in doc]
+    if extra:
+        head = "" if "\nParameters\n" in doc else "\n\nParameters\n----------"
+        doc = f"{doc}{head}\n" + "\n".join(extra)
+    draw.__signature__ = inspect.Signature(params, return_annotation="Display")
+    draw.__annotations__ = {"return": Display}
+    draw.__doc__ = f"{doc}\n"

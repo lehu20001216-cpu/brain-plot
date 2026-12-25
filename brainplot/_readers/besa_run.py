@@ -1,14 +1,13 @@
-"""Convert a BESA Statistics paired-t cluster project into the run folder brainplot cluster reads.
+"""Convert a BESA Statistics paired-t cluster project into a folder of arrays.
 
     python -m brainplot._readers.besa_run convert --results R --summary S --avr-dir A --elp E --cond-a NoGO --cond-b GO --out O
 
 Reads one BESA Statistics project — the `*_Results.dat` of its `IntermediateFiles`, the exported "Summary of Cluster
-Statistics" csv, the per-subject .avr files and `channels.elp` — and writes a NEW run folder that `brainplot cluster`
-reads unchanged: `time_axis.csv`, `channel_order.csv`, `run_metadata.json`, `input_manifest.csv`,
+Statistics" csv, the per-subject .avr files and `channels.elp` — and writes a NEW run folder: `time_axis.csv`, `channel_order.csv`, `run_metadata.json`, `input_manifest.csv`,
 `evoked/<cond>/<id>_<cond>-ave.fif` and one test folder `<slug>/` with `observed_statistic.npy`,
 `significant_cluster_union_mask.npy`, `test_metadata.json` and `cluster_summary_significant.csv`. The module never
 computes a statistic: it copies BESA's t map, cluster ids and p-values as BESA wrote them and only converts units and
-shapes. It stops (`ep.die`) when BESA's own files disagree with each other. Developer reference: `docs/rules.md`.
+shapes. It stops (`ep.die`) when BESA's own files disagree with each other.
 """
 
 import argparse

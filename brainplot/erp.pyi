@@ -45,6 +45,7 @@ def plot(
         - ``'erpimage'``: single trials × time heatmap.
         - ``'erpimage_waveform'``: that heatmap above the average waveform.
         - ``'waveform_topomap'``: waveforms beside their scalp maps.
+        - ``'waveform_topomap_bar'``: waveforms, scalp maps, and per-component amplitude bars.
         - ``'butterfly_topomap'``: butterfly + GFP with scalp maps at the peaks (``'joint'`` works too).
     picks : str | sequence of str | None, optional
         Channel selection forwarded to MNE objects.
@@ -73,10 +74,11 @@ class _waveform_fn(Protocol):
         self,
         data: Any,
         *,
-        picks: str | int | builtins.slice | Sequence[str | int] | np.ndarray | None = ...,
-        combine: Literal["mean", "median"] | bool | None = ...,
+        picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
+        combine: Literal["mean"] | None = ...,
         times: float | Sequence[float] | ArrayLike | None = ...,
-        windows: tuple[float, float] | tuple[float, float, str] | Sequence[tuple[Any, ...]] | None = ...,
+        mask_window: tuple[float, float] | Sequence[tuple[float, float]] | None = ...,
+        mask_title: str | Sequence[str] | None = ...,
         ci: bool | float | Literal["se"] | ArrayLike | None = ...,
         mask: ArrayLike | tuple[Any, ...] | Sequence[tuple[float, float]] | None = ...,
         alpha: float | None = ...,
@@ -103,8 +105,9 @@ class _waveform_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         within: bool | str | Sequence[str] | None = ...,
+        order: Any = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -115,103 +118,199 @@ class _waveform_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Plot ERP waveform lines and optional uncertainty on one Axes.
+        Plot ERP waveforms of one or more conditions.
+
+        Each condition becomes one curve: the voltage at an electrode, or the mean of several electrodes, over time. With data
+        of every participant, the curves are grand averages and can carry a confidence band.
 
         Parameters
         ----------
-        data : mne.Evoked, mne.BaseEpochs, mapping, or array-like
-            An Evoked gives one mean waveform over its selected EEG channels.
-            Epochs requires `combine="mean"` and is first averaged over epochs.
-            A mapping (for example, a dict) maps condition names to Evoked objects or non-empty lists of
-            Evoked objects. Each list item is one independent, equally weighted
-            observation; `nave` does not weight the condition mean or ci. All
-            selected channels and sample times must match across conditions.
-            Array data are shaped `(n_times,)` or `(n_series, n_times)`.
-        times : array-like, optional
-            Strictly increasing sample times for arrays; do not pass for MNE
-            objects, which provide their own time grid.
-            Times are in seconds. See ``time_unit`` for display.
-        info : mne.Info, optional
-            For arrays with channel rows, supply one channel per row. Do not
-            pass it when `data` already contains MNE metadata.
-        picks : str, int, array-like, or slice, optional
-            Select EEG channels. Required for multi-channel MNE EEG data unless
-            `combine="mean"` is explicitly passed. Arrays need `info` to resolve picks.
-        combine : {"mean", None}, optional
-            Compute an EEG ROI mean. Mandatory for Epochs; Evoked already
-            averages explicit channel picks, and requires `combine="mean"` to average
-            all channels when `picks` is omitted or selects a channel type. For arrays,
-            the default retains each selected row, and "mean" averages selected rows.
-        unit : str, optional
-            Physical unit of array input. Required for arrays. MNE objects
-            naturally supply EEG values in volts. Output uses microvolts.
-        labels : str or sequence of str, optional
-            One legend label per plotted curve. Dict keys and array channel
-            names (when provided) supply default labels.
-        ci : bool, float, {"se"}, array-like, tuple of array-like, or None, optional
-            Confidence interval or error band around each curve. ``False`` or ``None``
-            draws no band; ``True`` draws a 95% confidence interval; a float between 0
-            and 1 sets the confidence level (e.g. ``0.95`` or ``0.90``); ``"se"`` draws
-            mean ± SE. Precomputed symmetric half-widths or ``(lower, upper)`` bounds
-            are also accepted in the input amplitude unit.
-        windows : tuple or iterable of tuple, optional
-            ``(start, stop)`` or ``(start, stop, label)`` (single window or sequence)
-            within the sample grid. Times are in seconds.
-        invert_y : bool | None, optional
-            When True, draw negative voltages upward. Defaults to the active style polarity.
-        time_unit : {"ms", "s"}, optional
-            Display milliseconds (default) or seconds without changing the input
-            time vector, windows, or plotted coordinates.
-        roi_label : bool or str, optional
-            True shows the averaged channel names, a string shows that text, False hides it.
-        colors : sequence or mapping, optional
-            One color per condition, in order or as ``{name: color}``.
-        band_label : str, optional
-            What a precomputed ``ci`` is, e.g. ``"95% CI, within subjects"``; written into the automatic caption.
-        mask : array-like, sequence of (start, stop), or MNE cluster result, optional
-            1-D boolean mask over time, ``(start, stop)`` intervals, or MNE cluster test output
-            ``(clusters, p_values)`` / ``(t_obs, clusters, p_values, h0)`` (filtered at ``p < alpha``).
-        alpha : float, default 0.05
-            Significance threshold used when ``mask`` is an MNE cluster test result.
-        ax : matplotlib.axes.Axes, optional
-            Draw on this axes without clearing it; otherwise create one.
-        style : str or Style, optional
-            Override the current brainplot theme for this call.
+        data : mne.Evoked | mne.Epochs | dict | pandas.DataFrame | array-like
+            What to draw:
 
-        Factorial designs
-        -----------------
-        hue :
-            With a table of averages (``bp.read_evokeds``): the column, or two, whose values are curves of their own
-            colour. Any other column chooses rows by its name: ``condition='Target'``, ``group=['HC', 'AD']``.
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
-        within :
-            Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
-            a table of averages name the column.
+            - :class:`mne.Evoked`: one curve.
+            - ``{condition: mne.Evoked}``: one curve per condition.
+            - ``{condition: [mne.Evoked, ...]}``: one curve per condition, the mean over the list, in which each participant
+              counts once. Needed for ``ci`` and ``stat_test``.
+            - the table of :func:`brainplot.read_evokeds`, with a row per participant and condition.
+            - :class:`mne.Epochs`: the mean over trials, with ``combine="mean"``.
+            - arrays of shape (n_times,) or (n_participants, n_times), alone or in a dict, with ``times`` and ``unit``.
+        picks : str | list | dict | None
+            Channels to draw, by name or index. Several channels are averaged into one curve; ``{name: channels}``
+            makes a panel per region. If ``"auto"`` (default), Fz, Cz and Pz in a panel each, and Pz alone if ``ax`` is given.
+        combine : "mean" | None
+            ``"mean"`` averages all EEG channels if ``picks`` names none. Also needed for :class:`mne.Epochs`. Defaults to
+            None.
+        times : array-like of float | None
+            Time of each sample in seconds. For arrays only; MNE objects bring their own.
+        mask_window : tuple of float | list of tuple | None
+            Time window ``(start, stop)`` to shade, in seconds, or a list of them.
+        mask_title : str | list of str | None
+            Name above each shaded window, such as ``"N170"``.
+        ci : float | bool | "se" | array-like | None
+            Band around each curve. A number between 0 and 1 is the level of a confidence interval of the mean over
+            participants, True is 0.95, ``"se"`` is the standard error. An array of half widths, or ``(lower, upper)``,
+            draws a band you calculated, in the unit of the data. If None (default), no band.
+        mask : array-like of bool | list of tuple | tuple | None
+            Times to mark as significant with a bar above the time axis: a value per sample, a list of ``(start, stop)`` in
+            seconds, or the output of an MNE cluster test such as :func:`mne.stats.permutation_cluster_1samp_test`, of which
+            the clusters with p < ``alpha`` are marked.
+        alpha : float
+            Significance level of ``stat_test`` and of the p values in an MNE cluster result given as ``mask``. Defaults to
+            0.05.
+        unit : str | None
+            Unit of the values in arrays, such as ``"V"`` or ``"uV"``; required for them. MNE objects are in volts. The
+            figure shows microvolts.
+        time_unit : "ms" | "s"
+            Unit written on the time axis. Arguments stay in seconds either way. Defaults to ``"ms"``.
+        info : mne.Info | None
+            For arrays with a row per channel: the channels of these rows. MNE objects bring their own.
+        colors : list of color | dict | None
+            One matplotlib color per curve, in order or as ``{condition: color}``. A dict may name some of the conditions
+            only. If None (default), the colors of the active theme.
+        labels : list of str | dict | None
+            Names in the legend, in order or as ``{condition: name}``. If None (default), the names of the conditions.
+        invert_y : bool | None
+            If True, negative voltage points up. If None (default), the active style decides; the default style has positive
+            voltage up.
+        by : "electrode" | None
+            ``"electrode"`` draws a small waveform for every channel at its place on the head.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        dash_redundancy : bool | None
+            If True, every curve gets a dash pattern of its own in addition to its color, for print in grayscale. If None
+            (default), only the second of two crossed factors is dashed.
+        linestyles : str | list | dict | None
+            One matplotlib line style per curve, in order or as ``{condition: style}``.
+        group_label : str | None
+            Name of the whole panel, such as the group of people, below the time axis.
+        ylim : tuple of float | None
+            Lower and upper end of the y axis, in the unit it shows. If None (default), what the curves need.
+        roi_label : bool | str
+            Name of the channels above the curves. True (default) lists them, a string replaces the list, False hides it.
+        band_label : str | None
+            What a band given as an array shows, such as ``"95% CI, within subjects"``, for the caption.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        subfig : matplotlib.figure.SubFigure | None
+            Draw into this subfigure. Not together with ``ax``.
+        average_ref : bool
+            If True, re-reference a copy of the data to the average of its good channels before drawing. Data that already
+            have the average reference are left as they are. Defaults to False.
+        force : bool
+            With ``average_ref=True``, re-reference also data that already have the average reference. Defaults to False.
+        stat_test : bool | "fdr" | "bonferroni" | "uncorrected" | None
+            Compare two conditions with a paired t test at every sample and mark where they differ. True is ``"fdr"``
+            (Benjamini–Hochberg). Row i must be the same participant in both. For a cluster test, use ``mask``. Defaults to
+            None, no test.
+        hue : str | list of str | None
+            For a table: the column whose values become curves of their own color, or two columns to cross. If ``"auto"``
+            (default), the column that varies within people.
+        split : str | int | list | None
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
+            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
+            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        within : bool | str | list of str | None
+            Remove the differences between participants from the band of ``ci`` [1]_ [2]_. True if every factor varies within
+            participants, or the names of the factors that do; for a table, the column, such as ``"condition"``. Defaults to
+            None, a band that includes these differences.
+        order : list of str | None
+            Order of the conditions, in the legend and in the colors. If None (default), the order in the data.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            First and last time to show, in seconds. If None (default), all times.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Parts
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
+
+        See Also
+        --------
+        brainplot.erp.waveform_topomap : The same waveforms with scalp maps of a time window.
+        brainplot.erp.difference : Difference waves of arrays.
+        brainplot.erp.butterfly : Every channel as a curve of its own.
+        brainplot.erp.gfp : Global field power.
+        brainplot.difference : Difference of two conditions within each participant, to draw here.
+        mne.viz.plot_compare_evokeds : The function of MNE-Python for the same purpose.
+
+        Notes
         -----
-        line : main curve (color, width, style, alpha)
-        band : shaded interval around a curve (color, alpha, edge_width)
-        event_line : vertical line at time zero (color, width, style, alpha)
-        zero_line : line at value zero (color, width, style, alpha)
-        window : marked stretch of time or frequency (color, alpha)
-        window_name : name of a window, or of the moment a map shows (color, size, weight)
-        significance : mark of significant times, cells or electrodes (color, width, y, alpha)
-        name : name of an electrode, condition, state or region (color, size, weight, loc)
-        legend : key (loc, ncol, size, color)
+        Channels in ``info["bads"]`` are left out. In a table, any other column chooses rows by its name:
+        ``condition=["Face", "Car"]``.
+
+        A band of ``ci`` and a mark of ``stat_test`` answer different questions. The band shows how precisely the mean of one
+        condition is known; two overlapping bands do not show that the conditions are equal within participants.
+
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``line``: main curve (color, width, style, alpha)
+        - ``band``: shaded interval around a curve (color, alpha, edge_width)
+        - ``event_line``: vertical line at time zero (color, width, style, alpha)
+        - ``zero_line``: line at value zero (color, width, style, alpha)
+        - ``window``: marked stretch of time or frequency (color, alpha)
+        - ``window_name``: name of a window, or of the moment a map shows (color, size, weight)
+        - ``significance``: mark of significant times, cells or electrodes (color, width, y, alpha)
+        - ``name``: name of an electrode, condition, state or region (color, size, weight, loc)
+        - ``legend``: key (loc, ncol, size, color)
 
         Style any part via ``parts={'line': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        References
+        ----------
+        .. [1] Cousineau, D. (2005). Confidence intervals in within-subject designs: A simpler solution to Loftus and Masson's
+           method. *Tutorials in Quantitative Methods for Psychology*, 1(1), 42–45. https://doi.org/10.20982/tqmp.01.1.p042
+        .. [2] Morey, R. D. (2008). Confidence intervals from normalized data: A correction to Cousineau (2005). *Tutorials in
+           Quantitative Methods for Psychology*, 4(2), 61–64. https://doi.org/10.20982/tqmp.04.2.p061
+
+        Examples
+        --------
+        Two conditions, averaged over four electrodes, from the example data of ERP CORE:
+
+        >>> import brainplot as bp
+        >>> evokeds = bp.datasets.n170_average()
+        >>> two = {"Face": evokeds["Face"], "Car": evokeds["Car"]}
+        >>> fig = bp.erp.waveform(two, picks=["PO7", "PO8", "P7", "P8"])
+
+        With the time window of the N170 and a 95% confidence interval over participants:
+
+        >>> table = bp.datasets.n170()
+        >>> fig = bp.erp.waveform(table, picks="PO8", hue="condition", condition=["Face", "Car"],
+        ...                       ci=0.95, mask_window=(0.11, 0.15), mask_title="N170")
+        Not shown, averaged over: sex.
         """
 
 waveform: _waveform_fn
-r"""Plot ERP waveform lines and optional uncertainty on one Axes."""
+r"""Plot ERP waveforms of one or more conditions."""
 
 class _difference_fn(Protocol):
     panel: Any
@@ -219,10 +318,11 @@ class _difference_fn(Protocol):
         self,
         data: Any,
         *,
-        picks: str | int | builtins.slice | Sequence[str | int] | np.ndarray | None = ...,
+        picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
         combine: Literal["mean", "median"] | bool | None = ...,
         times: float | Sequence[float] | ArrayLike | None = ...,
-        windows: tuple[float, float] | tuple[float, float, str] | Sequence[tuple[Any, ...]] | None = ...,
+        mask_window: tuple[float, float] | Sequence[tuple[float, float]] | None = ...,
+        mask_title: str | Sequence[str] | None = ...,
         ci: bool | float | Literal["se"] | ArrayLike | None = ...,
         mask: ArrayLike | tuple[Any, ...] | Sequence[tuple[float, float]] | None = ...,
         alpha: float | None = ...,
@@ -230,7 +330,9 @@ class _difference_fn(Protocol):
         time_unit: Literal["ms", "s"] = ...,
         baseline: float | None = ...,
         colors: Sequence[Any] | Mapping[str, Any] | None = ...,
+        labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
         style: str | Any | None = ...,
+        linestyles: str | Sequence[Any] | Mapping[str, Any] | None = ...,
         ylabel: str | None = ...,
         band_label: str | None = ...,
         ax: Axes | None = ...,
@@ -238,9 +340,10 @@ class _difference_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         within: bool | str | Sequence[str] | None = ...,
+        order: Any = ...,
         invert_y: bool | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         xlim: Sequence[float] | None = ...,
@@ -256,24 +359,30 @@ class _difference_fn(Protocol):
         ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``ci`` = ``True``/``0.95``/``"se"`` across
         subjects) or to an ``(n_times,)`` curve without band. ``mask`` is a 1-D boolean mask, ``(start, stop)`` intervals,
         an MNE cluster result ``(clusters, p_values)``, or ``{name: mask}``; each series gets its own bar under the curves.
+        ``mask_window`` shades ``(start, stop)`` or several such windows, and ``mask_title`` names them.
         ``time_unit=None`` draws ``times`` as given, for other ordered settings such as percentiles or blocks; name that
         axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel. ``band_label`` says in the
-        caption what the band is, when it is not the plain one across subjects.
+        caption what the band is, when it is not the plain one across subjects. ``colors`` gives one colour per series, in
+        order or by name: ``{"met": "#1f4e9c"}``.
 
         Factorial designs
         -----------------
         hue :
             With a table of averages (``bp.read_evokeds``): the column, or two, whose values are curves of their own
-            colour. Any other column chooses rows by its name: ``condition='Target'``, ``group=['HC', 'AD']``.
+            colour. Left out, it is what varies within people. Any other column chooses rows by its name:
+            ``condition='Target'``, ``group=['HC', 'AD']``.
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
         within :
             Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
-            a table of averages name the column.
+            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
+            subject column says who was in which condition); for a table of averages name the column.
+        order :
+            Order of conditions or factor levels, such as ``['rep', 'met', 'lit']``.
 
         Parts
         -----
@@ -300,7 +409,7 @@ class _butterfly_fn(Protocol):
         self,
         data: Any,
         *,
-        picks: str | int | builtins.slice | Sequence[str | int] | np.ndarray | None = ...,
+        picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
         combine: Literal["mean", "median"] | bool | None = ...,
         times: float | Sequence[float] | ArrayLike | None = ...,
         unit: str | None = ...,
@@ -313,7 +422,7 @@ class _butterfly_fn(Protocol):
         factors: Sequence[str] | None = ...,
         invert_y: bool | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -344,7 +453,7 @@ class _butterfly_fn(Protocol):
             Required for Epochs: average epochs equally before drawing channel traces.
         show_gfp : bool, optional
             If True, overlay the population standard deviation across selected
-            channels at each time point. The default is False.
+            channels at each time point. The default is True.
         time_unit : {"ms", "s"}, optional
             Display milliseconds (default) or seconds; input and plotted
             coordinates remain in seconds.
@@ -356,8 +465,9 @@ class _butterfly_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -383,7 +493,8 @@ class _gfp_fn(Protocol):
         data: Any,
         *,
         times: float | Sequence[float] | ArrayLike | None = ...,
-        windows: tuple[float, float] | tuple[float, float, str] | Sequence[tuple[Any, ...]] | None = ...,
+        mask_window: tuple[float, float] | Sequence[tuple[float, float]] | None = ...,
+        mask_title: str | Sequence[str] | None = ...,
         ci: bool | float | Literal["se"] | ArrayLike | None = ...,
         mask: ArrayLike | tuple[Any, ...] | Sequence[tuple[float, float]] | None = ...,
         alpha: float | None = ...,
@@ -391,7 +502,9 @@ class _gfp_fn(Protocol):
         time_unit: Literal["ms", "s"] = ...,
         baseline: float | None = ...,
         colors: Sequence[Any] | Mapping[str, Any] | None = ...,
+        labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
         style: str | Any | None = ...,
+        linestyles: str | Sequence[Any] | Mapping[str, Any] | None = ...,
         ylabel: str | None = ...,
         band_label: str | None = ...,
         ax: Axes | None = ...,
@@ -399,8 +512,9 @@ class _gfp_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         within: bool | str | Sequence[str] | None = ...,
+        order: Any = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         xlim: Sequence[float] | None = ...,
@@ -416,24 +530,30 @@ class _gfp_fn(Protocol):
         ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``ci`` = ``True``/``0.95``/``"se"`` across
         subjects) or to an ``(n_times,)`` curve without band. ``mask`` is a 1-D boolean mask, ``(start, stop)`` intervals,
         an MNE cluster result ``(clusters, p_values)``, or ``{name: mask}``; each series gets its own bar under the curves.
+        ``mask_window`` shades ``(start, stop)`` or several such windows, and ``mask_title`` names them.
         ``time_unit=None`` draws ``times`` as given, for other ordered settings such as percentiles or blocks; name that
         axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel. ``band_label`` says in the
-        caption what the band is, when it is not the plain one across subjects.
+        caption what the band is, when it is not the plain one across subjects. ``colors`` gives one colour per series, in
+        order or by name: ``{"met": "#1f4e9c"}``.
 
         Factorial designs
         -----------------
         hue :
             With a table of averages (``bp.read_evokeds``): the column, or two, whose values are curves of their own
-            colour. Any other column chooses rows by its name: ``condition='Target'``, ``group=['HC', 'AD']``.
+            colour. Left out, it is what varies within people. Any other column chooses rows by its name:
+            ``condition='Target'``, ``group=['HC', 'AD']``.
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
         within :
             Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
-            a table of averages name the column.
+            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
+            subject column says who was in which condition); for a table of averages name the column.
+        order :
+            Order of conditions or factor levels, such as ``['rep', 'met', 'lit']``.
 
         Parts
         -----
@@ -458,7 +578,7 @@ class _erpimage_fn(Protocol):
         self,
         data: Any,
         *,
-        picks: str | int | builtins.slice | Sequence[str | int] | np.ndarray | None = ...,
+        picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
         combine: Literal["mean", "median"] | bool | None = ...,
         times: float | Sequence[float] | ArrayLike | None = ...,
         vlim: Sequence[float | None] | None = ...,
@@ -475,7 +595,7 @@ class _erpimage_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -508,8 +628,9 @@ class _erpimage_fn(Protocol):
             Whether to draw the overlaid event/RT curve. Defaults to ``True`` when
             ``overlay_times`` is supplied or when ``sort_by`` values fall within the epoch time
             window (i.e. represent latencies in seconds).
-        sigma : float, default 0.0
-            Optional Gaussian smoothing kernel standard deviation along the trial axis.
+        sigma : float or None, optional
+            Standard deviation, in trials, of the Gaussian that smooths neighbouring trials. The default is one
+            twenty-fifth of the trials, at most 3; 0 draws the raw trials.
         vlim : tuple[float, float] | None, optional
             Explicit symmetric or custom color limits ``(vmin, vmax)`` in µV.
         cmap : str | Colormap | None, optional
@@ -524,8 +645,9 @@ class _erpimage_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -550,11 +672,14 @@ class _waveform_topomap_fn(Protocol):
         self,
         data: Any,
         *,
-        picks: str | int | builtins.slice | Sequence[str | int] | np.ndarray | None = ...,
+        picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
         combine: Literal["mean", "median"] | bool | None = ...,
-        windows: tuple[float, float] | tuple[float, float, str] | Sequence[tuple[Any, ...]] | None = ...,
+        windows: Literal["auto"] | tuple[Any, ...] | Sequence[tuple[Any, ...]] | None = ...,
+        mask_window: tuple[float, float] | Sequence[tuple[float, float]] | None = ...,
+        mask_title: str | Sequence[str] | None = ...,
         cmap: str | Colormap | None = ...,
         colors: Sequence[Any] | Mapping[str, Any] | None = ...,
+        labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
         style: str | Any | None = ...,
         component: Any = ...,
         map_placement: Any = ...,
@@ -567,9 +692,10 @@ class _waveform_topomap_fn(Protocol):
         hue: str | Sequence[str] | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
+        order: Any = ...,
         invert_y: bool | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -591,18 +717,22 @@ class _waveform_topomap_fn(Protocol):
         combine : {"mean", None}, optional
             Explicitly average all EEG channels when ``picks`` is omitted or selects a channel type.
         windows : tuple or sequence of tuples | None, optional
-            One window ``(tmin, tmax)`` or ``[(tmin, tmax, name), ...]`` in seconds. Several windows make a table
+            Times of the maps: ``(tmin, tmax)`` or ``[(tmin, tmax, name), ...]`` in seconds; without it 50 ms around the
+            higher of the two most prominent peaks of the global field power. Several windows make a table
             of maps on one scale: a column per window in the order given, a row per condition.
         component : str | None, optional
-            Component label (e.g. ``'N400'``) placed above the window band / panel.
+            Component label (e.g. ``'N400'``) placed above the maps.
+        mask_window, mask_title : optional
+            Shade this time window, or several, in the waveforms and name it. Nothing is shaded without them.
         map_placement : {'side', 'below', 'inset'} | None, optional
             ``'side'`` places the maps beside each waveform, ``'below'`` in rows under it with the same left and right
-            edge. By default up to four maps of one window go beside, and up to four windows of two conditions; more
-            go below. ``'inset'`` places group topomaps inside each condition waveform panel avoiding curves.
+            edge. By default up to six maps of a waveform go beside it, more go below. ``'inset'`` places group topomaps inside each condition waveform panel avoiding curves.
         overlay : {'conditions', 'groups'} | None, optional
             Which factor is overlaid as curves within each panel.
         cond_labels, group_labels : Mapping | None, optional
             Display names for condition keys and group keys.
+        colors, linestyles : sequence | Mapping | None, optional
+            One value per curve of a panel, in order or by name.
         grid : sequence of sequence of str | None, optional
             Panel key arrangement for ``map_placement='inset'``.
         gif : path | None, optional
@@ -617,12 +747,16 @@ class _waveform_topomap_fn(Protocol):
         -----------------
         hue :
             With a table of averages (``bp.read_evokeds``): the column, or two, whose values are curves of their own
-            colour. Any other column chooses rows by its name: ``condition='Target'``, ``group=['HC', 'AD']``.
+            colour. Left out, it is what varies within people. Any other column chooses rows by its name:
+            ``condition='Target'``, ``group=['HC', 'AD']``.
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+        order :
+            Order of conditions or factor levels, such as ``['rep', 'met', 'lit']``.
 
         Parts
         -----
@@ -649,14 +783,128 @@ class _waveform_topomap_fn(Protocol):
 waveform_topomap: _waveform_topomap_fn
 r"""Plot ERP waveforms beside their scalp maps (condition × group)."""
 
+class _waveform_topomap_bar_fn(Protocol):
+    panel: Any
+    def __call__(
+        self,
+        data: Any,
+        *,
+        picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
+        combine: Literal["mean", "median"] | bool | None = ...,
+        windows: Literal["auto"] | tuple[Any, ...] | Sequence[tuple[Any, ...]] | None = ...,
+        mask_window: tuple[float, float] | Sequence[tuple[float, float]] | None = ...,
+        mask_title: str | Sequence[str] | None = ...,
+        cmap: str | Colormap | None = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
+        labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
+        style: str | Any | None = ...,
+        component: Any = ...,
+        overlay: Any = ...,
+        cond_labels: Mapping[str, str] | None = ...,
+        group_labels: Any = ...,
+        linestyles: str | Sequence[Any] | Mapping[str, Any] | None = ...,
+        xlim: Sequence[float] | None = ...,
+        hue: str | Sequence[str] | None = ...,
+        split: str | int | Sequence[str | int] | None = ...,
+        factors: Sequence[str] | None = ...,
+        order: Any = ...,
+        invert_y: bool | None = ...,
+        style_mode: Literal["house", "fidelity"] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
+        title: str | None = ...,
+        xlabel: str | None = ...,
+        ylabel: str | None = ...,
+        ylim: Sequence[float] | None = ...,
+        caption: str | None = ...,
+        save: str | Path | dict[str, Any] | None = ...,
+        parts: Mapping[str, Any] | None = ...,
+        **style_kwargs: Any,
+    ) -> Display:
+        r"""
+        Plot ERP waveforms, per-component scalp maps, and component-amplitude bar charts.
+
+        Parameters
+        ----------
+        data : DataFrame | Mapping
+            Table of per-person averages (``bp.read_evokeds``), ``{cond_key: [mne.Evoked, ...]}``,
+            or ``{group: {cond_key: [mne.Evoked, ...]}}``. At least two people per condition are required.
+        picks : str | sequence of str | None, optional
+            ROI channel name(s) averaged for the waveform and bar amplitudes.
+        combine : {"mean", None}, optional
+            Explicitly average all EEG channels when ``picks`` is omitted or selects a channel type.
+        windows : tuple | sequence of tuples | Mapping | None, optional
+            Component time windows in seconds: ``(tmin, tmax)``, ``[(tmin, tmax, name), ...]``,
+            or ``{name: (tmin, tmax)}``. Without it, 50 ms around the main GFP peak is chosen.
+        component : str | None, optional
+            Component label (e.g. ``'N170'``) when ``windows`` is an unnamed tuple.
+        mask_window, mask_title : optional
+            Shade this time window, or several, in the waveform and name it. Nothing is shaded without them.
+        overlay : {'conditions', 'groups'} | None, optional
+            Which factor is overlaid as curves within each waveform panel.
+        cond_labels, group_labels : Mapping | None, optional
+            Display names for condition keys and group keys.
+        colors, linestyles : sequence | Mapping | None, optional
+            One value per curve and matching bar series, in order or by name.
+        xlim : tuple of float | None, optional
+            Time axis limits in seconds.
+        cmap : str | None, optional
+            Colormap for the scalp maps.
+        style : str | Style | None, optional
+            Optional style preset override.
+        parts : dict, optional
+            Looks of one panel by figure name, ``{"waveform": {"line": {"width": 2}}, "bar": {"point": False}}``.
+
+        Factorial designs
+        -----------------
+        hue :
+            With a table of averages (``bp.read_evokeds``): the column, or two, whose values are curves of their own
+            colour. Left out, it is what varies within people. Any other column chooses rows by its name:
+            ``condition='Target'``, ``group=['HC', 'AD']``.
+        split :
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
+        factors :
+            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+        order :
+            Order of conditions or factor levels, such as ``['rep', 'met', 'lit']``.
+
+        Parts
+        -----
+        line : main curve (color, width, style, alpha)
+        band : shaded interval around a curve (color, alpha, edge_width)
+        event_line : vertical line at time zero (color, width, style, alpha)
+        zero_line : line at value zero (color, width, style, alpha)
+        window : marked stretch of time or frequency (color, alpha)
+        window_name : name of a window, or of the moment a map shows (color, size, weight)
+        significance : mark of significant times, cells or electrodes (color, width, y, alpha, edge_color, edge_width, size, marker)
+        name : name of an electrode, condition, state or region (color, size, weight, loc)
+        legend : key (loc, ncol, size, color)
+        image : surface that shows values as colour (cmap, alpha, steps)
+        contour : contour lines of a scalp map (color, width, style, alpha)
+        head : head outline, nose and ears (color, width)
+        sensor : electrode (color, size, alpha)
+        colorbar : colour bar (size, length, label)
+        bar : bar of a bar chart, histogram or null distribution (color, alpha, edge_color, edge_width)
+        point : one dot per observation (color, alpha, size, marker, edge_color, edge_width)
+        errorbar : interval of an estimate (color, width, cap_size, cap_width)
+
+        Style any part via ``parts={'line': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
+        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
+        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+        """
+
+waveform_topomap_bar: _waveform_topomap_bar_fn
+r"""Plot ERP waveforms, per-component scalp maps, and component-amplitude bar charts."""
+
 class _butterfly_topomap_fn(Protocol):
     panel: Any
     def __call__(
         self,
         data: Any,
         *,
-        picks: str | int | builtins.slice | Sequence[str | int] | np.ndarray | None = ...,
-        times: Literal["peaks"] | float | Sequence[float] | ArrayLike | None = ...,
+        picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
+        times: Literal["auto"] | Literal["peaks"] | float | Sequence[float] | ArrayLike | None = ...,
         vlim: Sequence[float | None] | None = ...,
         cmap: str | Colormap | None = ...,
         unit: str | None = ...,
@@ -664,18 +912,17 @@ class _butterfly_topomap_fn(Protocol):
         sensors: bool | str | None = ...,
         style: str | Any | None = ...,
         n_peaks: Any = ...,
-        min_peak_distance_s: Any = ...,
+        min_peak_distance_ms: float | None = ...,
         show_gfp: Any = ...,
+        ylim: Sequence[float] | None = ...,
         title: str | None = ...,
-        subfig: SubFigure | None = ...,
         topomap_args: Mapping[str, Any] | None = ...,
         invert_y: bool | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
         xlim: Sequence[float] | None = ...,
-        ylim: Sequence[float] | None = ...,
         caption: str | None = ...,
         save: str | Path | dict[str, Any] | None = ...,
         parts: Mapping[str, Any] | None = ...,
@@ -686,22 +933,22 @@ class _butterfly_topomap_fn(Protocol):
 
         Parameters
         ----------
-        data : mne.Evoked | np.ndarray
-            Preprocessed ``mne.Evoked`` or 2-D ``(n_channels, n_times)`` array (with ``info``,
+        data : mne.Evoked | np.ndarray | dict
+            Preprocessed ``mne.Evoked`` (several by name share moments and scales) or 2-D ``(n_channels, n_times)`` array (with ``info``,
             ``times``, and ``unit``).
         times : sequence of float | float | 'peaks' | None, optional
             Latencies in seconds for the scalp topomaps (for ``Evoked``), or sample grid in seconds
-            (for arrays). When ``None`` or ``'peaks'``, up to ``n_peaks`` GFP peaks are auto-detected.
+            (for arrays). Without it the ``n_peaks`` most prominent GFP peaks; ``'peaks'`` takes the highest, as MNE.
         info : mne.Info | None, optional
             Sensor info required when ``data`` is a NumPy array.
         picks : str | sequence of str | None, optional
-            Optional channel selection.
+            Channels of the butterfly; the maps always show all of them.
         unit : str | None, optional
             Voltage unit for array inputs (``'V'``, ``'mV'``, ``'uV'``).
         n_peaks : int, default 3
             Maximum number of auto-detected GFP peaks when ``times`` is None.
-        min_peak_distance_s : float, default 0.05
-            Minimum separation in seconds between auto-detected GFP peaks.
+        min_peak_distance_ms : float, default 50.0
+            Minimum separation in milliseconds between auto-detected GFP peaks.
         show_gfp : bool, default True
             Overlay the Global Field Power (GFP) envelope on the butterfly trace.
         vlim : tuple[float, float] | None, optional
@@ -712,8 +959,6 @@ class _butterfly_topomap_fn(Protocol):
             Whether to draw sensor markers on the topomaps (defaults to active style).
         title : str | None, optional
             Optional overall title for the joint panel.
-        subfig : matplotlib.figure.SubFigure | None, optional
-            Optional ``SubFigure`` container (e.g. from ``bp.mosaic(..., subfigure_keys=...)``).
         style : str | Style | None, optional
             Optional style preset override.
         topomap_args : dict | None, optional
@@ -748,7 +993,7 @@ class _erpimage_waveform_fn(Protocol):
         self,
         data: Any,
         *,
-        picks: str | int | builtins.slice | Sequence[str | int] | np.ndarray | None = ...,
+        picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
         combine: Literal["mean", "median"] | bool | None = ...,
         times: float | Sequence[float] | ArrayLike | None = ...,
         ci: bool | float | Literal["se"] | ArrayLike | None = ...,
@@ -756,6 +1001,7 @@ class _erpimage_waveform_fn(Protocol):
         cmap: str | Colormap | None = ...,
         unit: str | None = ...,
         time_unit: Literal["ms", "s"] = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         style: str | Any | None = ...,
         sort_by: Any = ...,
         overlay_times: Any = ...,
@@ -765,7 +1011,7 @@ class _erpimage_waveform_fn(Protocol):
         erp_split: Any = ...,
         invert_y: bool | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -798,8 +1044,9 @@ class _erpimage_waveform_fn(Protocol):
             Whether to draw the overlaid event/RT curve. Defaults to ``True`` when
             ``overlay_times`` is supplied or when ``sort_by`` values fall within the epoch time
             window (i.e. represent latencies in seconds).
-        sigma : float, default 0.0
-            Optional Gaussian smoothing kernel standard deviation along the trial axis.
+        sigma : float or None, optional
+            Standard deviation, in trials, of the Gaussian that smooths neighbouring trials. The default is one
+            twenty-fifth of the trials, at most 3; 0 draws the raw trials.
         vlim : tuple[float, float] | None, optional
             Explicit symmetric or custom color limits ``(vmin, vmax)`` in µV.
         cmap : str | Colormap | None, optional

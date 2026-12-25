@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 from unittest.mock import patch
 import warnings
 
@@ -713,6 +714,15 @@ def test_pre_commit_routing_coverage_guard():
         "Add a routing rule in .githooks/pre-commit (or document as CI-only if genuinely cross-cutting)."
     )
 
+    # 3. A new module names its own tests; these older ones have only the general ones of their folder
+    general = {f"brainplot/{m}.py" for m in ("_adapters", "_check_env", "_color", "_house", "_safe_query")}
+    general |= {f"brainplot/_render/{m}.py" for m in ("__init__", "_axes", "decoding", "microstate_comparison")}
+    readers = ("__init__", "besa", "besa_run", "cartool", "eeglab", "fieldtrip", "schema", "validation")
+    general |= {f"brainplot/_readers/{m}.py" for m in readers}
+    modules = {p.relative_to(REPO_ROOT).as_posix() for p in (REPO_ROOT / "brainplot").rglob("*.py")}
+    unnamed = sorted(modules - set(hook.EXPLICIT_TEST_MAP) - general)
+    assert not unnamed, f"name the tests of these modules in EXPLICIT_TEST_MAP of .githooks/pre-commit: {unnamed}"
+
 
 def test_pre_commit_deletion_only_staged_changes_trigger_contract_and_routing():
     hook = _load_pre_commit_module()
@@ -761,30 +771,49 @@ def test_pre_commit_deletion_only_staged_changes_trigger_contract_and_routing():
     assert any("tests/test_skill_contract_and_plugins.py" in cmd for cmd in recorded_cmds), recorded_cmds
 
 
-def test_pre_commit_test_command_fails_fast_when_pytest_missing(tmp_path: Path):
+def test_commit_tests_leave_out_slow_tests_and_name_what_did_not_fit(tmp_path: Path):
+    (tmp_path / "pytest.ini").write_text("[pytest]\nmarkers = slow: x\n", encoding="utf-8")
+    (tmp_path / "test_some.py").write_text(
+        "import pytest\n@pytest.mark.slow\ndef test_slow(): assert False\ndef test_quick(): pass\n", encoding="utf-8"
+    )
+    (tmp_path / "test_wrong.py").write_text("def test_wrong(): assert False\n", encoding="utf-8")
+
+    def run(stop, *files, part=0, parts=1):
+        cmd = [
+            sys.executable,
+            str(REPO_ROOT / ".githooks/commit_tests.py"),
+            str(part),
+            str(parts),
+            str(stop),
+            "all",
+            *files,
+        ]
+        done = subprocess.run(cmd, cwd=tmp_path, capture_output=True, text=True)
+        return done.returncode, done.stdout
+
+    code, out = run(time.time() + 60, "test_some.py")
+    assert code == 0 and "1 passed" in out and "NOT RUN" not in out
+    code, out = run(0, "test_some.py", "test_wrong.py")
+    assert code == 0 and "NOT RUN 1 test_wrong.py" in out
+    assert run(time.time() + 60, "test_wrong.py")[0] == 1
+    assert run(time.time() + 60, "test_wrong.py", part=1, parts=2)[0] == 0  # an empty share
+
+
+def test_pre_commit_runs_data_tests_first_and_draws_only_the_pages_concerned():
     hook = _load_pre_commit_module()
-    tests_dir = tmp_path / "tests"
-    tests_dir.mkdir(parents=True)
-
-    # 1. Pytest-based module must raise MissingPytestError when has_pytest=False
-    (tests_dir / "test_pytest_only.py").write_text("def test_example():\n    assert True\n", encoding="utf-8")
-    with pytest.raises(hook.MissingPytestError) as exc_info:
-        hook.test_command(str(tmp_path), "tests/test_pytest_only.py", has_pytest=False)
-    assert "pip install -e '.[dev]'" in str(exc_info.value)
-    assert hook.test_command(str(tmp_path), "tests/test_pytest_only.py", has_pytest=True) == [
-        sys.executable,
-        "-m",
-        "pytest",
-        "-q",
-        "tests/test_pytest_only.py",
+    routed = hook.route_tests(["brainplot/tfr.py", "tests/test_eye.py"])
+    order = [
+        *hook.DATA_TESTS,
+        hook.LOOK_TEST,
+        hook.SIZE_TEST,
+        "tests/test_eye.py",
+        "tests/test_wave5_plotting_parity.py",
     ]
-
-    # 2. Script-only module (no pytest functions/classes) continues to run via plain Python
-    (tests_dir / "test_script_only.py").write_text("if __name__ == '__main__':\n    print('ok')\n", encoding="utf-8")
-    assert hook.test_command(str(tmp_path), "tests/test_script_only.py", has_pytest=False) == [
-        sys.executable,
-        "tests/test_script_only.py",
-    ]
+    assert routed[: len(order)] == order
+    assert hook.picture_domains(["brainplot/tfr.py", "docs/figures/erp/plot_gfp.py", "README.md"]) == "erp,tfr"
+    assert hook.picture_domains(["tests/baseline/figures/topo_topomap_0.png"]) == "topo"
+    assert hook.picture_domains(["brainplot/tfr.py", "brainplot/_page.py"]) == "all"
+    assert hook.picture_domains(["brainplot/_render/spectral.py"]) == "all"
 
 
 def test_pre_commit_main_exits_1_with_stderr_when_pytest_missing(capsys: pytest.CaptureFixture[str]):
@@ -817,7 +846,7 @@ def test_pre_commit_main_exits_1_with_stderr_when_pytest_missing(capsys: pytest.
     assert rc == 1
     assert "pytest" in captured.err
     assert "pip install -e '.[dev]'" in captured.err
-    assert [sys.executable, "tests/test_skill_contract_and_plugins.py"] not in recorded_cmds
+    assert not any(".githooks/commit_tests.py" in cmd for cmd in recorded_cmds)
 
 
 def test_pyproject_dev_extra_includes_pytest():

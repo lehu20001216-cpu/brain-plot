@@ -54,7 +54,18 @@ class _topomap_fn(Protocol):
     panel: Any
     def __call__(
         self,
-        data: Any,
+        ica: Any,
+        *,
+        picks: int | Sequence[int] | None = ...,
+        ncols: int = ...,
+        nrows: int | None = ...,
+        vlim: tuple[float, float] | None = ...,
+        cmap: Any = ...,
+        sensors: Any = ...,
+        ax: Any = ...,
+        subfig: Any = ...,
+        cax: Any = ...,
+        style: Any = ...,
         **kwargs: Any,
     ) -> Display:
         r"""
@@ -76,14 +87,14 @@ class _topomap_erpimage_psd_variance_fn(Protocol):
         ica: Any,
         inst: Any = ...,
         *,
-        picks: str | int | builtins.slice | Sequence[str | int] | np.ndarray | None = ...,
+        picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
         cmap: str | Colormap | None = ...,
         sensors: bool | str | None = ...,
         style: str | Any | None = ...,
         psd_fmin: Any = ...,
         psd_fmax: Any = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -109,8 +120,8 @@ class _topomap_erpimage_psd_variance_fn(Protocol):
             Fitted MNE ICA instance.
         inst : mne.Epochs | mne.io.Raw
             Required epoched or continuous signal instance for trial activity, PSD, and variance.
-        picks : int | sequence of int | None, optional
-            Component index to inspect (defaults to ``0``).
+        picks : int | None, optional
+            The component to inspect (defaults to ``0``).
         psd_fmin : float, default 0.0
             Lower frequency bound in Hz for the PSD panel.
         psd_fmax : float | None, optional

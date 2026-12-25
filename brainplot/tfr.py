@@ -13,12 +13,13 @@ Single figures: ``tfr`` (power, or ITC with ``measure="itc"``) and ``psd``. Comb
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import partial
 from typing import Any
 
-from ._adapters import extract_spectrum, spectrum_unit
+from ._adapters import extract_spectrum, spectrum_scaling, spectrum_unit
 from ._display import Display
 from ._namespace import figure_getattr, validate_kind
-from ._parts import tag
+from ._parts import size_in, tag
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
@@ -34,22 +35,59 @@ __all__ = ["plot"]
 _TFR_KINDS = ("tfr", "psd", "tfr_topomap")
 
 
+def _spectrum_band(data: Any, ci: Any, sem: Any) -> Any:
+    """``ci`` over the epochs of an ``EpochsSpectrum`` as a half width."""
+    from scipy.stats import t
+
+    from ._masks import parse_ci_spec
+
+    kind, level = parse_ci_spec(ci)
+    if sem is None or kind not in ("se", "ci"):
+        return ci
+    return sem if kind == "se" else sem * t.ppf(0.5 + float(level) / 2, len(data) - 1)
+
+
+def _spectra(data: Any, kwargs: dict[str, Any]) -> Any:
+    """``{condition: Spectrum}`` as one curve of each, a row per epoch where there are epochs; else ``data``."""
+    import numpy as np
+
+    if not isinstance(data, Mapping) or not all(hasattr(v, "freqs") and hasattr(v, "get_data") for v in data.values()):
+        return data
+    picks = kwargs.pop("picks", None)
+    kwargs.pop("combine", None)
+    read = {}
+    for name, spectrum in data.items():
+        own = spectrum.copy().pick("data" if picks is None else picks, exclude="bads")
+        freqs, info = np.asarray(own.freqs, dtype=float), own.info
+        read[name] = np.asarray(own.get_data(), dtype=float).mean(axis=-2) * spectrum_scaling(info)[0]
+        if "freqs" in kwargs and not np.array_equal(kwargs["freqs"], freqs):
+            raise ValueError(f"The spectra have different frequencies; {name!r} differs from the others.")
+        kwargs["freqs"] = freqs
+        kwargs.setdefault("unit", spectrum_unit(info, db=False))
+    if kwargs.get("db") is None:
+        kwargs["db"] = True
+    return read
+
+
 def _plot_psd_direct(data: Any, psd_values: Any = None, **kwargs: Any) -> Any:
     from ._masks import validate_combine
     from ._render.spectral import plot_psd
 
+    data = _spectra(data, kwargs)
     if hasattr(data, "freqs") and hasattr(data, "get_data"):
         picks = kwargs.pop("picks", None)
         combine = kwargs.pop("combine", None)
         validate_combine(combine, allow_false=True)
         average_channels = (not bool(kwargs.get("spatial_colors", False))) if combine is None else (combine == "mean")
         freqs, values, sem, spec_info = extract_spectrum(data, picks=picks, average_channels=average_channels)
-        if sem is not None and "ci" not in kwargs:
-            kwargs["ci"] = sem
+        if kwargs.get("ci") is not None:
+            kwargs["ci"] = _spectrum_band(data, kwargs["ci"], sem)
         if spec_info is not None and "info" not in kwargs:
             kwargs["info"] = spec_info
         if "unit" not in kwargs and spec_info is not None:
-            kwargs["unit"] = spectrum_unit(spec_info, db=bool(kwargs.get("db", True)))
+            kwargs["unit"] = spectrum_unit(spec_info, db=False)
+        if kwargs.get("db") is None:
+            kwargs["db"] = True  # MNE keeps power in a Spectrum, never dB
         return plot_psd(freqs, values, **kwargs)
     if psd_values is not None and not isinstance(psd_values, bool):
         return plot_psd(data, psd_values, **kwargs)
@@ -139,20 +177,41 @@ def _plot_aperiodic_direct(data: Any, values: Any, **kwargs: Any) -> Any:
     return plot_aperiodic(data, values, **kwargs)
 
 
-def _apply_tfr_cbar_label(container: Any, measure: str, bl_mode: str | None, lbl_unit: str | None) -> None:
-    """Override the colorbar label on a TFR joint/grid figure when baseline mode supplies it."""
-    if not (bl_mode and lbl_unit is None):
-        return
-    cax = getattr(container, "_brainplot_cbar_ax", None)
-    if cax is not None:
-        from ._render.spectral import _tfr_colorbar_label
-
-        # set_ylabel would move the label back to the middle of the bar
-        cax.yaxis.label.set_text(_tfr_colorbar_label(measure, None, baseline_mode=bl_mode))
-
-
 def _tfr_display_unit(unit: Any, quantity: Any) -> str | None:
     return unit or (quantity if isinstance(quantity, str) and quantity.lower() != "power" else None)
+
+
+def _correct_power(power: Any, *, times: Any, baseline: Any, mode: str, unit: Any, force: bool) -> tuple[Any, Any]:
+    """Baseline-corrected power, in decibels with ``unit="dB"``; refuses what would be drawn under a wrong label."""
+    import numpy as np
+
+    from .compute import apply_tfr_baseline
+
+    from_mne = hasattr(power, "apply_baseline")
+    values = np.asarray(power.data if from_mne else power)
+    if mode in ("logratio", "zlogratio") and not force and np.any(values <= 0):
+        raise ValueError(
+            f"mode={mode!r} takes a logarithm, so every power value must be above 0. If the power is already "
+            "baseline-corrected or in dB, leave out baseline= and name its unit with unit=."
+        )
+    out, steps = apply_tfr_baseline(
+        power, times=times, baseline=baseline, mode=mode, force=force, return_provenance=True
+    )
+    # an array whose baseline is already 0 (mean) or 1 (ratio) would not change
+    unchanged = not from_mne and mode in ("mean", "ratio")
+    if steps["steps"][0]["status"] == "skipped_already_applied" and not unchanged:
+        raise ValueError(
+            "The power already has a baseline correction. Leave out baseline= to draw it as it is, "
+            "or pass force=True to correct it again."
+        )
+    if str(unit).lower() == "db":
+        if mode == "logratio" and from_mne:
+            out.data = 10 * out.data
+        elif mode == "logratio":
+            out = 10 * out
+        elif mode != "mean":
+            raise ValueError(f'mode={mode!r} does not give decibels; use mode="logratio" with unit="dB".')
+    return out, steps
 
 
 def _tfr_baseline_label_mode(bl_mode: str, baseline: Any, measure: str) -> str | None:
@@ -226,6 +285,10 @@ def plot(
     if by not in (None, "electrode") or (by and kind != "tfr"):
         raise ValueError(f"by={by!r} is not available for kind={kind!r}; use kind='tfr' with by='electrode'.")
 
+    if kind == "tfr_topomap" and not ax is subfig is cax is None:
+        raise ValueError(
+            "tfr_topomap makes its own figure; to fill axes of yours, draw bp.tfr.tfr and bp.topo.topomap into them."
+        )
     if ax is not None:
         kwargs["ax"] = ax
     if subfig is not None:
@@ -259,8 +322,6 @@ def plot(
             ax_ap = _plot_aperiodic_direct(data, values, **kwargs)
             return apply_post_plot_options(Display(root_figure(ax_ap), ax_ap, kind="psd"), post_opts, active=active)
 
-        from .compute import apply_tfr_baseline
-
         baseline = kwargs.pop("baseline", None)
         force = bool(kwargs.pop("force", False))
         prov_steps: list[dict[str, Any]] = []
@@ -276,14 +337,19 @@ def plot(
         measure = kwargs.get("measure", "power")
         bl_mode = _pop_tfr_baseline_mode(kind, kwargs, baseline, measure)
         if baseline is not None and measure == "power":
-            plot_data, bl_prov = apply_tfr_baseline(
-                plot_data,
+            corrected = partial(
+                _correct_power,
                 times=kwargs.get("times"),
                 baseline=baseline,
                 mode=bl_mode,
+                unit=kwargs.get("unit"),
                 force=force,
-                return_provenance=True,
             )
+            if isinstance(data, Mapping):  # the conditions of tfr_topomap
+                each = {name: corrected(v) for name, v in data.items()}
+                plot_data, bl_prov = {name: v for name, (v, _) in each.items()}, next(iter(each.values()))[1]
+            else:
+                plot_data, bl_prov = corrected(plot_data)
             prov_steps.extend(bl_prov["steps"])
 
         bl_lbl_mode = _tfr_baseline_label_mode(bl_mode, baseline, measure)
@@ -293,16 +359,10 @@ def plot(
             from ._render.spectral import plot_tfr_joint
 
             joint_title = post_opts.pop("title", None)
-            subfig_arg = kwargs.get("subfig")
-            fig = plot_tfr_joint(plot_data, title=joint_title, **kwargs)
-            _apply_tfr_cbar_label(subfig_arg or fig, measure, bl_lbl_mode, lbl_unit)
-            meta_host = subfig_arg if subfig_arg is not None else fig
-            tfr_ax = getattr(meta_host, "_brainplot_tfr_ax", None)
-            all_axes = list(subfig_arg.axes) if subfig_arg is not None else list(fig.axes)
-            axes_arg = [tfr_ax, *[a for a in all_axes if a is not tfr_ax]] if tfr_ax is not None else all_axes
+            fig = plot_tfr_joint(plot_data, title=joint_title, baseline_mode=bl_lbl_mode, **kwargs)
             if prov_steps:
                 fig._brainplot_provenance = {"steps": prov_steps}
-            disp = Display(fig, axes_arg, kind="tfr_joint")
+            disp = Display(fig, fig._brainplot_joint_axes, kind="tfr_joint")
             return apply_post_plot_options(disp, post_opts, active=active)
 
         if by == "electrode":
@@ -311,8 +371,7 @@ def plot(
             grid_title = post_opts.pop("title", None)
             subfig_arg = kwargs.get("subfig")
             ax_arg = kwargs.get("ax")
-            fig = plot_tfr_topo_grid(plot_data, title=grid_title, **kwargs)
-            _apply_tfr_cbar_label(subfig_arg or ax_arg or fig, measure, bl_lbl_mode, lbl_unit)
+            fig = plot_tfr_topo_grid(plot_data, title=grid_title, baseline_mode=bl_lbl_mode, **kwargs)
             if prov_steps:
                 fig._brainplot_provenance = {"steps": prov_steps}
             axes_out = (
@@ -341,9 +400,10 @@ def plot(
             style_colorbar(cb, vlim=ax_tfr.collections[0].get_clim(), label=label)
         elif own_fig and ax_tfr.collections:
             w_in, h_in = ax_tfr.figure.get_size_inches()
-            ax_tfr.figure.set_size_inches(max(w_in, 82.0 * MM), max(h_in, 54.0 * MM), forward=True)
+            size = size_in((max(w_in, 82.0 * MM), max(h_in, 48.0 * MM)))
+            ax_tfr.figure.set_size_inches(*size, forward=True)
             ax_tfr.figure.set_layout_engine("constrained")
-            own_colorbar(ax_tfr, ax_tfr.collections[0], vlim=ax_tfr.collections[0].get_clim(), label=label)
+            own_colorbar(ax_tfr, ax_tfr.collections[0], vlim=ax_tfr.collections[0].get_clim(), label=label, shrink=0.7)
 
         rfig = root_figure(ax_tfr)
         if prov_steps:

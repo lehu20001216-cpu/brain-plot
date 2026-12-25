@@ -195,6 +195,7 @@ def _has_local_setuptools_77() -> bool:
         return bool(major) and int(major) >= 77
 
 
+@pytest.mark.slow
 def test_wheel_build_zero_setuptools_warnings_and_contains_fonts_and_license(tmp_path: Path) -> None:
     cmd = [sys.executable, "-m", "pip", "wheel", "--no-deps"]
     if _has_local_setuptools_77():

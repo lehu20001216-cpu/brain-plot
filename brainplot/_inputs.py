@@ -1,5 +1,7 @@
 """Small validators shared by the array-facing EEG rendering API."""
 
+import re
+
 import numpy as np
 
 
@@ -20,15 +22,97 @@ def seconds(times, *, size=None, name="times"):
             f"{name} must be a non-empty, finite, strictly increasing 1-D vector"
             f"{f' of length {size}' if size is not None else ''} in seconds."
         )
+    if values.size > 1:
+        dt = float(np.median(np.diff(values)))
+        span = float(values[-1] - values[0])
+        # shortcut: rejects seconds sampled slower than 4 Hz over more than 20 s.
+        if dt > 0.25 and span > 20.0:
+            raise ValueError(
+                f"{name} run from {values[0]:.1f} to {values[-1]:.1f} in steps of {dt:.1f}, "
+                f"which looks like milliseconds; brainplot takes seconds: pass {name} / 1000."
+            )
     return values
+
+
+def seconds_hint(value, times):
+    """Suggest dividing by 1000 when a time or window falls inside ``times`` after conversion from ms to s."""
+    first, last = float(times[0]), float(times[-1])
+    if isinstance(value, (tuple, list)):
+        lo, hi = float(value[0]), float(value[1])
+        if first <= lo / 1000 <= last or first <= hi / 1000 <= last:
+            return f" Times are in seconds: did you mean ({lo / 1000:g}, {hi / 1000:g})?"
+        return ""
+    return f" Times are in seconds: did you mean {value / 1000:g}?" if first <= value / 1000 <= last else ""
+
+
+def check_time_inside(time, times):
+    """Refuse a time the data do not cover, instead of taking the nearest end."""
+    first, last = float(times[0]), float(times[-1])
+    reach = 0.5 * float(np.median(np.diff(times))) if len(times) > 1 else 1e-9
+    if not first - reach <= time <= last + reach:
+        hint = seconds_hint(time, times)
+        raise ValueError(f"time={time:g} s is outside the data ({first:g} to {last:g} s).{hint}")
+
+
+def check_flat_evoked_dict(data, caller):
+    """Refuse nested ``{group: {condition: ...}}`` dicts with a plain message naming ``split=``."""
+    from collections.abc import Mapping
+
+    if isinstance(data, Mapping) and any(isinstance(v, Mapping) for v in data.values()):
+        sample_g = next(iter(data))
+        sample_c = next(iter(data[sample_g])) if isinstance(data[sample_g], Mapping) and data[sample_g] else "met"
+        raise ValueError(
+            f"{caller} expects conditions one level deep, not nested dicts like {{group: {{condition: ...}}}}; "
+            f'pass a table with split= or flat labels such as "{sample_g} {sample_c}".'
+        )
+
+
+def check_time_orientation(mat, times, *, name="data"):
+    """Suggest ``.T`` when ``len(times)`` matches the first axis of a 2-D matrix instead of the last."""
+    arr = np.asarray(mat)
+    n_times = len(times)
+    if arr.ndim == 2 and arr.shape[0] == n_times and arr.shape[1] != n_times:
+        raise ValueError(
+            f"{name} has shape {arr.shape} (times on axis 0) but times has length {n_times}; "
+            f"expected (trials, times). Try {name}.T."
+        )
+
+
+_VOLTAGE_SCALES = {"V": 1e6, "mV": 1e3, "uV": 1.0, "µV": 1.0, "μV": 1.0}
+_VOLTAGE_PREFIX = re.compile(r"^(µV|μV|uV|mV|V)(?=$|[^A-Za-z])")
 
 
 def scale_eeg(unit):
     """Multiplier to express a supplied EEG amplitude in microvolts."""
     try:
-        return {"V": 1e6, "mV": 1e3, "uV": 1.0, "µV": 1.0, "μV": 1.0}[unit]
+        return _VOLTAGE_SCALES[unit]
     except (TypeError, KeyError) as exc:
         raise ValueError("EEG amplitude unit must be 'V', 'mV', or 'µV' ('uV').") from exc
+
+
+def parse_eeg_unit(unit, *, is_evoked: bool = False) -> tuple[float, str, bool]:
+    """Return ``(scale, label, is_voltage)`` for an EEG voltage or custom display unit.
+
+    Plain voltage units (``'V'``, ``'mV'``, ``'uV'``, ``'µV'``) scale to ``'µV'``.
+    A unit starting with a voltage unit (such as ``'µV / SD'``) scales like that voltage
+    (from SI volts when ``is_evoked`` is True) and keeps the full text as the label.
+    Any other non-empty string (such as ``'a.u.'``) draws stored values unscaled with that text.
+    """
+    if unit is None:
+        if is_evoked:
+            return 1e6, "µV", True
+        raise ValueError("EEG amplitude unit must be 'V', 'mV', or 'µV' ('uV').")
+    if not isinstance(unit, str) or not unit.strip():
+        raise ValueError(f"unit must be a non-empty string; got {unit!r}.")
+    if unit in _VOLTAGE_SCALES:
+        return (1e6 if is_evoked else _VOLTAGE_SCALES[unit]), "µV", True
+    if m := _VOLTAGE_PREFIX.match(unit):
+        prefix = m.group(1)
+        if is_evoked:
+            scale = {"V": 1.0, "mV": 1e3, "uV": 1e6, "µV": 1e6, "μV": 1e6}[prefix]
+            return scale, unit, True
+        return _VOLTAGE_SCALES[prefix], unit, True
+    return 1.0, unit, False
 
 
 def uniform_centers(times, *, name="times", unit="seconds"):
@@ -78,6 +162,19 @@ def averaged(data, name=""):
         return {k: averaged(v, k) for k, v in data.items()}
     several = isinstance(data, list) and data and all(hasattr(v, "nave") and hasattr(v, "ch_names") for v in data)
     return mean_evoked(data, name or "data") if several else data
+
+
+def check_mne_volts(values, caller):
+    """Refuse MNE EEG data whose amplitude looks like µV rather than volts (peak > 0.01 V)."""
+    arr = np.asarray(values, dtype=float)
+    finite = arr[np.isfinite(arr)]
+    if finite.size:
+        peak = float(np.max(np.abs(finite)))
+        if peak > 0.01:
+            raise ValueError(
+                f"{caller}() received MNE EEG data with max |amplitude| = {peak:.3g} V, "
+                "which looks like µV rather than volts. Divide the data by 1e6 before creating the Evoked or Epochs."
+            )
 
 
 def check_channels(values, names, what):

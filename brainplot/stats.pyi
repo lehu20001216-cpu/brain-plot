@@ -7,8 +7,11 @@ from typing import TYPE_CHECKING, Any, Protocol, Literal
 from ._display import Display
 
 if TYPE_CHECKING:
+    import builtins
+    import numpy as np
     import mne
     from matplotlib.axes import Axes
+    from matplotlib.figure import SubFigure
     from matplotlib.colors import Colormap
     from numpy.typing import ArrayLike
 
@@ -55,7 +58,7 @@ class _raster_fn(Protocol):
         data: Any,
         *,
         times: float | Sequence[float] | ArrayLike | None = ...,
-        windows: tuple[float, float] | tuple[float, float, str] | Sequence[tuple[Any, ...]] | None = ...,
+        mask_window: tuple[float, float] | Sequence[tuple[float, float]] | None = ...,
         mask: ArrayLike | tuple[Any, ...] | Sequence[tuple[float, float]] | None = ...,
         alpha: float | None = ...,
         vlim: Sequence[float | None] | None = ...,
@@ -73,7 +76,7 @@ class _raster_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -131,8 +134,9 @@ class _raster_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -155,15 +159,103 @@ class _topomap_fn(Protocol):
     panel: Any
     def __call__(
         self,
-        data: Any,
-        **kwargs: Any,
+        values: Any,
+        *,
+        stat_method: str | None = ...,
+        alpha: float | None = ...,
+        info: mne.Info | None = ...,
+        times: float | Sequence[float] | ArrayLike | None = ...,
+        ch_names: Sequence[str] | None = ...,
+        mask: ArrayLike | tuple[Any, ...] | Sequence[tuple[float, float]] | None = ...,
+        statistic: str = ...,
+        windows: tuple[Any, ...] | Sequence[tuple[Any, ...]] | None = ...,
+        n_maps: int = ...,
+        vlim: Sequence[float | None] | None = ...,
+        cmap: str | Colormap | None = ...,
+        sensors: bool | str | None = ...,
+        mask_params: Mapping[str, Any] | None = ...,
+        show_waveform: bool = ...,
+        conditions: dict[str, Any] | None = ...,
+        prob: Any = ...,
+        cluster_ids: Any = ...,
+        posclusters: Any = ...,
+        negclusters: Any = ...,
+        clusters: Any = ...,
+        subfig: SubFigure | None = ...,
+        ax: Axes | None = ...,
+        cax: Axes | None = ...,
+        style: str | Any | None = ...,
+        title: str | None = ...,
+        caption: str | None = ...,
+        save: str | Path | dict[str, Any] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
     ) -> Display:
         r"""
-        Same as ``bp.stats.plot(..., kind='topomap')``.
+        Render cluster-permutation scalp topomap sequence with optional cluster-averaged waveform.
+
+        Accepts both ``(n_channels, n_times)`` and MNE-style ``(n_times, n_channels)`` arrays when
+        ``n_times != n_channels``; square matrices are interpreted as ``(n_channels, n_times)``.
+
+        Parameters
+        ----------
+        values : array-like | mne.Evoked | Mapping | tuple
+            Statistic matrix ``(n_channels, n_times)``, 3-D subject array, paired Evoked lists, or MNE cluster tuple.
+        stat_method : str, default 'fdr'
+            Multiple-comparison method when computing statistics from 3-D subject data.
+        alpha : float, default 0.05
+            Significance threshold.
+        info : mne.Info | None, optional
+            Sensor metadata with head-frame montage positions.
+        times : array-like | None, optional
+            1-D time vector in seconds.
+        ch_names : sequence of str | None, optional
+            Channel names matching the channel axis of *values*.
+        mask : array-like | tuple | None, optional
+            Boolean significance mask or MNE cluster result.
+        statistic : str, default 't'
+            Statistic label (``'t'`` or ``'F'``).
+        windows : tuple | sequence of tuple | None, optional
+            Explicit ``(tmin, tmax)`` averaging windows in seconds.
+        n_maps : int, default 4
+            Number of topomap windows when *windows* is omitted.
+        vlim : tuple of float | None, optional
+            Explicit color limits ``(vmin, vmax)``.
+        cmap : str | Colormap | None, optional
+            Colormap override.
+        sensors : bool | str | None, optional
+            Whether to show sensor markers.
+        mask_params : dict | None, optional
+            Style parameters for significant-sensor markers.
+        show_waveform : bool, default False
+            Add a cluster-averaged waveform panel beneath the topomap row.
+        conditions : dict | None, optional
+            Optional ``{name: array}`` condition traces for the waveform panel.
+        prob : array-like | None, optional
+            Optional per-cell p-value array.
+        cluster_ids : array-like | None, optional
+            Optional integer cluster id array matching *values*.
+        posclusters, negclusters : sequence of dict | None, optional
+            Optional FieldTrip-style positive/negative cluster summaries with ``'prob'``.
+        clusters : sequence | None, optional
+            Optional cluster definitions.
+        subfig : SubFigure | None, optional
+            Target Matplotlib SubFigure for composition.
+        ax, cax : Axes | None, optional
+            Target Axes and optional colorbar Axes.
+        style : str | Style | None, optional
+            Per-call style override.
+        title : str | None, optional
+            Optional figure title.
+        caption : str | None, optional
+            Override the automatic figure caption.
+        save : str | Path | dict | None, optional
+            Write the figure to a file immediately after drawing.
+        size_mm : sequence of float | None, optional
+            Physical figure size ``(width, height)`` in millimetres.
         """
 
 topomap: _topomap_fn
-r"""Same as ``bp.stats.plot(..., kind='topomap')``."""
+r"""Render cluster-permutation scalp topomap sequence with optional cluster-averaged waveform."""
 
 class _null_fn(Protocol):
     panel: Any
@@ -175,12 +267,13 @@ class _null_fn(Protocol):
         style: str | Any | None = ...,
         observed: Any = ...,
         bins: Any = ...,
+        tail: Any = ...,
         xlabel: str | None = ...,
         ax: Axes | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         ylabel: str | None = ...,
         xlim: Sequence[float] | None = ...,
@@ -191,13 +284,17 @@ class _null_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Histogram of the permutation statistic, its ``1 - alpha`` cut-off, and the observed value(s) with their p.
+        Histogram of the permutation statistic, its cut-off, and the observed value(s) with their p.
+
+        ``tail`` is that of the test, as in MNE: ``0`` compares absolute values, ``1`` looks for large values, ``-1`` for
+        small ones. ``xlabel`` names the statistic.
 
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -214,7 +311,7 @@ class _null_fn(Protocol):
         """
 
 null: _null_fn
-r"""Histogram of the permutation statistic, its ``1 - alpha`` cut-off, and the observed value(s) with their p."""
+r"""Histogram of the permutation statistic, its cut-off, and the observed value(s) with their p."""
 
 class _timecourse_fn(Protocol):
     panel: Any
@@ -223,7 +320,8 @@ class _timecourse_fn(Protocol):
         data: Any,
         *,
         times: float | Sequence[float] | ArrayLike | None = ...,
-        windows: tuple[float, float] | tuple[float, float, str] | Sequence[tuple[Any, ...]] | None = ...,
+        mask_window: tuple[float, float] | Sequence[tuple[float, float]] | None = ...,
+        mask_title: str | Sequence[str] | None = ...,
         ci: bool | float | Literal["se"] | ArrayLike | None = ...,
         mask: ArrayLike | tuple[Any, ...] | Sequence[tuple[float, float]] | None = ...,
         alpha: float | None = ...,
@@ -231,14 +329,16 @@ class _timecourse_fn(Protocol):
         baseline: float | None = ...,
         colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         style: str | Any | None = ...,
+        linestyles: str | Sequence[Any] | Mapping[str, Any] | None = ...,
         ylabel: str | None = ...,
         band_label: str | None = ...,
         ax: Axes | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         within: bool | str | Sequence[str] | None = ...,
+        order: Any = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         xlim: Sequence[float] | None = ...,
@@ -254,21 +354,26 @@ class _timecourse_fn(Protocol):
         ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``ci`` = ``True``/``0.95``/``"se"`` across
         subjects) or to an ``(n_times,)`` curve without band. ``mask`` is a 1-D boolean mask, ``(start, stop)`` intervals,
         an MNE cluster result ``(clusters, p_values)``, or ``{name: mask}``; each series gets its own bar under the curves.
+        ``mask_window`` shades ``(start, stop)`` or several such windows, and ``mask_title`` names them.
         ``time_unit=None`` draws ``times`` as given, for other ordered settings such as percentiles or blocks; name that
         axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel. ``band_label`` says in the
-        caption what the band is, when it is not the plain one across subjects.
+        caption what the band is, when it is not the plain one across subjects. ``colors`` gives one colour per series, in
+        order or by name: ``{"met": "#1f4e9c"}``.
 
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
         within :
             Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
-            a table of averages name the column.
+            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
+            subject column says who was in which condition); for a table of averages name the column.
+        order :
+            Order of conditions or factor levels, such as ``['rep', 'met', 'lit']``.
 
         Parts
         -----
@@ -308,7 +413,7 @@ class _heatmap_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -325,8 +430,9 @@ class _heatmap_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -353,18 +459,20 @@ class _forest_fn(Protocol):
         data: Any,
         *,
         ci: bool | float | Literal["se"] | ArrayLike | None = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
         style: str | Any | None = ...,
         x: Any = ...,
         y: Any = ...,
         hue: str | Sequence[str] | None = ...,
+        reference: Any = ...,
         ax: Axes | None = ...,
         annotate_stats: bool | None = ...,
         nonparametric: bool | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -389,9 +497,12 @@ class _forest_fn(Protocol):
         kind : {'paired', 'scatter', 'forest'}, default 'paired'
             Statistical plot layout.
         ci : array-like | None, optional
-            Optional symmetric half-width confidence intervals for ``kind='forest'``.
+            Half the width of each interval for ``kind='forest'``. A table may hold it in a column ``ci``, or the two
+            ends of the interval in ``ci_low`` and ``ci_high``.
         labels : sequence of str | None, optional
             Optional row/effect labels for ``kind='forest'``.
+        colors : sequence | mapping | None, optional
+            One colour per level of ``hue`` for ``kind='scatter'``, in order or by name.
         ax : matplotlib.axes.Axes | None, optional
             Target Axes; created automatically if None.
         style : str | Style | None, optional
@@ -400,8 +511,9 @@ class _forest_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -426,18 +538,20 @@ class _scatter_fn(Protocol):
         data: Any,
         *,
         ci: bool | float | Literal["se"] | ArrayLike | None = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
         style: str | Any | None = ...,
         x: Any = ...,
         y: Any = ...,
         hue: str | Sequence[str] | None = ...,
+        reference: Any = ...,
         ax: Axes | None = ...,
         annotate_stats: bool | None = ...,
         nonparametric: bool | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -462,9 +576,12 @@ class _scatter_fn(Protocol):
         kind : {'paired', 'scatter', 'forest'}, default 'paired'
             Statistical plot layout.
         ci : array-like | None, optional
-            Optional symmetric half-width confidence intervals for ``kind='forest'``.
+            Half the width of each interval for ``kind='forest'``. A table may hold it in a column ``ci``, or the two
+            ends of the interval in ``ci_low`` and ``ci_high``.
         labels : sequence of str | None, optional
             Optional row/effect labels for ``kind='forest'``.
+        colors : sequence | mapping | None, optional
+            One colour per level of ``hue`` for ``kind='scatter'``, in order or by name.
         ax : matplotlib.axes.Axes | None, optional
             Target Axes; created automatically if None.
         style : str | Style | None, optional
@@ -473,8 +590,9 @@ class _scatter_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -501,8 +619,17 @@ class _sweep_fn(Protocol):
         data: Any,
         *,
         ci: bool | float | Literal["se"] | ArrayLike | None = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         style: str | Any | None = ...,
         x: Any = ...,
+        y: Any = ...,
+        hue: str | Sequence[str] | None = ...,
+        order: Any = ...,
+        hue_order: Any = ...,
+        raw: Any = ...,
+        raw_y: Any = ...,
+        p_values: Any = ...,
+        stars: Any = ...,
         threshold: Any = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -510,7 +637,7 @@ class _sweep_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlim: Sequence[float] | None = ...,
         ylim: Sequence[float] | None = ...,
@@ -520,17 +647,25 @@ class _sweep_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw score curves over an ordered setting such as K.
+        Draw score curves over an ordered setting such as K, or user-supplied model predictions.
 
-        ``data`` maps a series name to a 1-D curve or an ``(n_repeats, n_x)`` array (mean drawn). ``ci="sd"``,
-        ``"iqr"``, ``"se"``, ``True`` / float in ``(0, 1)`` shades the spread over repeats, or pass ``{name: (lower, upper)}``.
-        ``mark`` rings the chosen x.
+        For arrays or mappings, ``data`` maps a series name to a 1-D curve or an ``(n_repeats, n_x)`` array (mean drawn)
+        over ``x``. ``ci="sd"``, ``"iqr"``, ``"se"``, ``True`` / float in ``(0, 1)`` shades the spread over repeats, or pass
+        ``{name: (lower, upper)}``. ``mark`` rings the chosen x.
+
+        For a DataFrame of model predictions (e.g. from ``ggeffects``, ``emmeans``, ``predict``, or ``statsmodels``),
+        accepts ``predicted`` / ``emmean`` / ``fit`` / ``estimate`` / ``prob`` and asymmetric interval columns
+        (``conf.low``/``conf.high``, ``lower.CL``/``upper.CL``, ``asymp.LCL``/``asymp.UCL``, ``lwr``/``upr``,
+        ``ci_low``/``ci_high``). Continuous ``x`` draws a line and band; categorical ``x`` draws dots and error bars.
+        Pass ``raw=df`` (and optional ``raw_y=``) to show the raw observations as pale dots underneath.
+        ``colors`` gives one colour per series, in order or by name.
 
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -548,7 +683,7 @@ class _sweep_fn(Protocol):
         """
 
 sweep: _sweep_fn
-r"""Draw score curves over an ordered setting such as K."""
+r"""Draw score curves over an ordered setting such as K, or user-supplied model predictions."""
 
 class _connectivity_fn(Protocol):
     panel: Any
@@ -573,7 +708,7 @@ class _connectivity_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -624,8 +759,9 @@ class _connectivity_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -659,7 +795,7 @@ class _network_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -679,8 +815,9 @@ class _network_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -723,7 +860,7 @@ class _connectogram_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -774,8 +911,9 @@ class _connectogram_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -801,7 +939,8 @@ class _raster_topomap_fn(Protocol):
         stat_data: Any,
         *,
         times: float | Sequence[float] | ArrayLike | None = ...,
-        windows: tuple[float, float] | tuple[float, float, str] | Sequence[tuple[Any, ...]] | None = ...,
+        windows: Literal["auto"] | tuple[Any, ...] | Sequence[tuple[Any, ...]] | None = ...,
+        mask_window: tuple[float, float] | Sequence[tuple[float, float]] | None = ...,
         mask: ArrayLike | tuple[Any, ...] | Sequence[tuple[float, float]] | None = ...,
         alpha: float | None = ...,
         vlim: Sequence[float | None] | None = ...,
@@ -809,8 +948,9 @@ class _raster_topomap_fn(Protocol):
         info: mne.Info | None = ...,
         ch_names: Sequence[str] | None = ...,
         style: str | Any | None = ...,
+        statistic: Any = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -822,11 +962,11 @@ class _raster_topomap_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Cluster-permutation raster (left) + mean statistic topomap (right) via mosaic.
+        Cluster-permutation raster (left) + mean statistic topomap (right), or multi-contrast ``columns`` layout.
 
-        When ``info=`` is supplied, ``ch_names`` is optional and MNE ``(n_times, n_channels)`` arrays
-        are transposed automatically whenever ``n_times != n_channels``. When both dimensions are equal,
-        ``(n_channels, n_times)`` orientation is assumed.
+        When *stat_data* is a mapping of 1 to 3 contrasts (``{title: result, ...}``), renders the ``columns``
+        layout with Left / Midline / Right hemisphere rasters above 8-bin (or ``windows=``) topomap rows.
+        When *stat_data* is a single statistic array, draws the single-contrast raster + topomap figure.
 
         Parts
         -----
@@ -845,6 +985,61 @@ class _raster_topomap_fn(Protocol):
         """
 
 raster_topomap: _raster_topomap_fn
-r"""Cluster-permutation raster (left) + mean statistic topomap (right) via mosaic."""
+r"""Cluster-permutation raster (left) + mean statistic topomap (right), or multi-contrast ``columns`` layout."""
+
+class _topomap_waveform_fn(Protocol):
+    panel: Any
+    def __call__(
+        self,
+        result: Any,
+        *,
+        picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
+        times: float | Sequence[float] | ArrayLike | None = ...,
+        ci: bool | float | Literal["se"] | ArrayLike | None = ...,
+        alpha: float | None = ...,
+        vlim: Sequence[float | None] | None = ...,
+        cmap: str | Colormap | None = ...,
+        style: str | Any | None = ...,
+        clusters: Any = ...,
+        invert_y: bool | None = ...,
+        style_mode: Literal["house", "fidelity"] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
+        title: str | None = ...,
+        xlabel: str | None = ...,
+        ylabel: str | None = ...,
+        xlim: Sequence[float] | None = ...,
+        ylim: Sequence[float] | None = ...,
+        caption: str | None = ...,
+        save: str | Path | dict[str, Any] | None = ...,
+        parts: Mapping[str, Any] | None = ...,
+        **style_kwargs: Any,
+    ) -> Display:
+        r"""
+        Cluster-permutation ``waves`` layout: one peak µV-difference topomap + condition ERPs per cluster.
+
+        Parts
+        -----
+        line : main curve (color, width, style, alpha)
+        band : shaded interval around a curve (color, alpha, edge_width)
+        event_line : vertical line at time zero (color, width, style, alpha)
+        zero_line : line at value zero (color, width, style, alpha)
+        window : marked stretch of time or frequency (color, alpha)
+        window_name : name of a window, or of the moment a map shows (color, size, weight)
+        significance : mark of significant times, cells or electrodes (color, width, y, alpha, edge_color, edge_width, size, marker)
+        name : name of an electrode, condition, state or region (color, size, weight, loc)
+        legend : key (loc, ncol, size, color)
+        image : surface that shows values as colour (cmap, alpha, steps)
+        contour : contour lines of a scalp map (color, width, style, alpha)
+        head : head outline, nose and ears (color, width)
+        sensor : electrode (color, size, alpha)
+        colorbar : colour bar (size, length, label)
+
+        Style any part via ``parts={'line': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
+        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
+        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+        """
+
+topomap_waveform: _topomap_waveform_fn
+r"""Cluster-permutation ``waves`` layout: one peak µV-difference topomap + condition ERPs per cluster."""
 
 def __getattr__(name: str) -> Any: ...

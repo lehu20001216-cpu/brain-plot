@@ -63,6 +63,7 @@ SACCADES = pd.DataFrame({"amplitude": np.r_[1:9], "velocity": 80.0 * np.r_[1:9] 
 SACCADES.loc[SACCADES.cond == "B", "velocity"] *= 1.4
 LOOKS = {n: rng().uniform(0.2, 0.5 + 0.2 * i, (8, T.size)) for i, n in enumerate("AB")}
 BY = dict(x="cond", y="y")
+HALF = ["first"] * 12 + ["second"] * 12  # box and bar have a key only with a second factor
 IMAGE = rng().normal(size=(6, T.size))
 FREQS = np.arange(4.0, 10.0)
 IMAGE_MASK = np.zeros(IMAGE.shape, bool)
@@ -85,7 +86,13 @@ DRAW = {
     ),
     "tfr": lambda **k: bp.tfr.tfr(IMAGE, times=T, freqs=FREQS, mask=IMAGE_MASK, **k),
     "psd": lambda **k: bp.tfr.psd(
-        np.arange(2.0, 40), 1 + rng().random((2, 38)), ci=np.full((2, 38), 0.1), labels=["A", "B"], bands=True, **k
+        np.arange(2.0, 40),
+        1 + rng().random((2, 38)),
+        ci=np.full((2, 38), 0.1),
+        labels=["A", "B"],
+        bands=True,
+        unit="µV²/Hz",
+        **k,
     ),
     "psd fit": lambda **k: bp.tfr.psd(
         np.arange(2.0, 40),
@@ -95,12 +102,14 @@ DRAW = {
     ),
     "raincloud": lambda **k: bp.behavior.raincloud(table(), **BY, **k),
     "box": lambda **k: bp.behavior.box(outliers(), **BY, **k),
+    "box by hue": lambda **k: bp.behavior.box(outliers().assign(half=HALF), hue="half", **BY, **k),
     "violin": lambda **k: bp.behavior.violin(table(), **BY, **k),
     "bar": lambda **k: bp.behavior.bar(table(), **BY, **k),
+    "bar by hue": lambda **k: bp.behavior.bar(table().assign(half=HALF), hue="half", **BY, **k),
     "paired": lambda **k: bp.behavior.paired(table(), annotate_stats=True, **BY, **k),
-    "histogram": lambda **k: bp.behavior.histogram(table(), value="y", group="cond", **k),
-    "ecdf": lambda **k: bp.behavior.ecdf(table(), value="y", group="cond", **k),
-    "qq": lambda **k: bp.behavior.qq(table(), value="y", **k),
+    "histogram": lambda **k: bp.behavior.histogram(table(), x="y", hue="cond", **k),
+    "ecdf": lambda **k: bp.behavior.ecdf(table(), x="y", hue="cond", **k),
+    "qq": lambda **k: bp.behavior.qq(table(), x="y", **k),
     "scatter": lambda **k: bp.stats.scatter(table(), x="x", y="y", hue="cond", annotate_stats=True, **k),
     "forest": lambda **k: bp.stats.forest({"effect": [0.2, 0.5], "ci": [0.1, 0.2]}, **k),
     "heatmap": lambda **k: bp.stats.heatmap(rng().normal(size=(4, 5)), mask=MASK, **k),
@@ -172,8 +181,20 @@ COMBINED = {
         windows=[(0.1, 0.2, "P1")],
         **k,
     ),
+    "waveform_topomap_bar": lambda **k: bp.erp.waveform_topomap_bar(
+        {"A": [evoked(), evoked(0.2)], "B": [evoked(1.0), evoked(1.2)]},
+        picks=["Cz"],
+        windows=[(0.1, 0.2, "P1")],
+        **k,
+    ),
     "raster_topomap": lambda **k: bp.stats.raster_topomap(
         CHANNELS, times=T, ch_names=NAMES, info=info(), mask=np.abs(CHANNELS) > 1.0, **k
+    ),
+    "topomap_waveform": lambda **k: bp.stats.topomap_waveform(
+        (CHANNELS.T, [np.outer(T > 0.3, np.arange(13) < 8)], [0.01], np.zeros(200)),
+        {n: [evoked(i * CHANNELS[:, :1] + 0.1 * s) for s in range(4)] for i, n in enumerate("AB")},
+        ci=0.95,
+        **k,
     ),
     "envelope_waveform": lambda **k: bp.source.envelope_waveform(
         mne.SourceEstimate(np.abs(CHANNELS), [np.arange(7), np.arange(6)], T[0], T[1] - T[0]),
@@ -182,19 +203,21 @@ COMBINED = {
         **k,
     ),
     "templates_butterfly_ribbon": lambda **k: bp.microstate.templates_butterfly_ribbon(
-        {"A": evoked(), "B": evoked(1.0)}, CENTERS, windows=(-0.2, 0.6), **k
+        CENTERS, {"A": evoked(), "B": evoked(1.0)}, windows=(-0.2, 0.6), **k
     ),
-    "templates_gfp": lambda **k: bp.microstate.templates_gfp(evoked(), {"Run 1": CENTERS, "Run 2": CENTERS[::-1]}, **k),
+    "templates_gfp": lambda **k: bp.microstate.templates_gfp({"Run 1": CENTERS, "Run 2": CENTERS[::-1]}, evoked(), **k),
     "tanova_gfp_topomap": lambda **k: bp.microstate.tanova_gfp_topomap(
-        {"A": evoked(), "B": evoked(1.0)}, {"A − B": T**2}, windows=[(0.1, 0.2), (0.3, 0.4)], mask=LATE, **k
+        {"A − B": T**2}, {"A": evoked(), "B": evoked(1.0)}, windows=[(0.1, 0.2), (0.3, 0.4)], mask=LATE, **k
     ),
     "topomap_erpimage_psd_variance": lambda **k: bp.ica.topomap_erpimage_psd_variance(*ica_sources(), **k),
 }
 DRAW |= COMBINED
-VARIANTS = {"psd fit": "psd", "ribbon rows": "ribbon"}
+VARIANTS = {"psd fit": "psd", "ribbon rows": "ribbon", "box by hue": "box", "bar by hue": "bar"}
 # drawn by one layout of the figure only
 ABSENT = {
     "psd": {"fit"},
+    "box": {"legend"},
+    "bar": {"legend"},
     "psd fit": {"window", "window_name"},
     "ribbon": {"divider", "legend"},
     "ribbon rows": {"state", "name"},
@@ -205,6 +228,7 @@ ABSENT = {
     "confusion": {"colorbar"},
     "transitions": {"colorbar"},  # with more than eight states
     "waveform_tfr": {"band", "significance", "legend_loc"},
+    "waveform_topomap_bar": {"band", "window", "window_name", "significance", "sensor", "legend_loc", "name_loc"},
     "envelope_waveform": {"band_edge_width", "window", "window_name", "significance"},
     "tanova_gfp_topomap": {"sensor", "band", "zero_line", "name_loc"}
     | {f"significance_{p}" for p in ("edge_color", "edge_width", "size", "marker")},  # those of electrodes
@@ -213,6 +237,8 @@ ABSENT = {
     | {f"significance_{p}" for p in ("edge_color", "edge_width", "size", "marker")},
     "templates_butterfly_ribbon": {"legend", "stat_text"},  # the named maps are the key
     "templates_gfp": {"legend", "divider", "event_line"},
+    "topomap_waveform": {"legend_loc", "significance"}
+    | {f"{n}{p}" for n in ("name", "window_name") for p in ("", "_size", "_color", "_weight", "_italic", "_loc")},
     "topomap_erpimage_psd_variance": {
         *("sensor", "significance", "name", "overlay", "band", "fit", "window", "window_name", "legend")
     },
@@ -243,6 +269,7 @@ def test_every_figure_is_covered():
     assert combined == {*COMBINED, "waveform_topomap"}
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name", DRAW)
 def test_every_setting_shows(name):
     plain, unseen = pixels(DRAW[name]()), []
@@ -252,6 +279,7 @@ def test_every_setting_shows(name):
     assert not unseen
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("name", DRAW)
 def test_every_style_argument_shows_or_is_refused(name):
     plain, unseen = pixels(DRAW[name]()), []

@@ -104,10 +104,10 @@ FIGURES = {
     "templates": lambda b: bp.microstate.templates(_people(b)[:4], _info()),
     "templates, several": lambda b: bp.microstate.templates({3: _people(b)[:3], 4: _people(b)[:4]}, _info()),
     "templates_gfp": lambda b: bp.microstate.templates_gfp(
-        _evoked(b), {"K=3": _people(b)[:3], "K=4": _people(b)[:4]}, windows=WINDOW
+        {"K=3": _people(b)[:3], "K=4": _people(b)[:4]}, _evoked(b), windows=WINDOW
     ),
     "templates_butterfly_ribbon": lambda b: bp.microstate.templates_butterfly_ribbon(
-        _two(b), _people(b)[:4], windows=WINDOW
+        _people(b)[:4], _two(b), windows=WINDOW
     ),
     "tfr, mean": lambda b: bp.tfr.tfr(_tfr(b), combine="mean"),
     "stats.topomap": _stats_topomap,

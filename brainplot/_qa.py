@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, asdict, field
+from functools import lru_cache
 from pathlib import Path
 import re
 from typing import Any
+import unicodedata
 
 import matplotlib.collections as mcollections
 import matplotlib.colors as mcolors
@@ -25,6 +27,7 @@ TIER1_HARD_CHECKS: frozenset[str] = frozenset(
         "text_colorbar_overlap",
         "axes_overlap",
         "text_contrast",
+        "missing_glyph",
         "topomap_circularity",
         "empty_data_panel",
         "missing_legend",
@@ -174,9 +177,15 @@ def _visible_texts(fig):
         leg = ax.get_legend()
         if leg is not None and leg.get_visible():
             out.extend((lt, ax, "legend") for lt in leg.get_texts())
+            ltitle = leg.get_title()
+            if ltitle is not None and ltitle.get_visible() and (ltitle.get_text() or "").strip():
+                out.append((ltitle, ax, "legend_title"))
     for leg in getattr(fig, "legends", []):
         if leg.get_visible():
             out.extend((lt, None, "legend") for lt in leg.get_texts())
+            ltitle = leg.get_title()
+            if ltitle is not None and ltitle.get_visible() and (ltitle.get_text() or "").strip():
+                out.append((ltitle, None, "legend_title"))
     seen = set()
     uniq = []
     for t, owner, role in out:
@@ -232,6 +241,16 @@ def _effective_text_bg_hex(
             bottom = min(y_bot, h_px - 1 - int(np.ceil(bounds.y0)))
             if top < bottom:
                 y_top, y_bot = top, bottom
+        cell_box = getattr(text_artist, "_brainplot_cell_box", None)
+        if cell_box is not None and owner is not None:
+            pts = owner.transData.transform([(cell_box[0], cell_box[1]), (cell_box[2], cell_box[3])])
+            cx0, cx1 = int(np.ceil(min(pts[:, 0]))), int(np.floor(max(pts[:, 0])))
+            cy_top = h_px - int(np.floor(max(pts[:, 1])))
+            cy_bot = h_px - 1 - int(np.ceil(min(pts[:, 1])))
+            if max(x0, cx0) < min(x1, cx1):
+                x0, x1 = max(x0, cx0), min(x1, cx1)
+            if max(y_top, cy_top) < min(y_bot, cy_bot):
+                y_top, y_bot = max(y_top, cy_top), min(y_bot, cy_bot)
         xs = np.linspace(x0, x1, num=min(12, max(2, x1 - x0 + 1)), dtype=int)
         ys = np.linspace(min(y_top, y_bot), max(y_top, y_bot), num=min(8, max(2, abs(y_bot - y_top) + 1)), dtype=int)
         samples = np.concatenate(
@@ -2071,6 +2090,13 @@ def _has_sensor_key(ax: Any) -> bool:
     return False
 
 
+def _key_names_each_factor(names: list[str], key: set[str]) -> bool:
+    """The key of a design names the levels apart: "met", "lit" (colour), "high", "low" (line) for "met, high" and so on."""
+    levels = [_normalize_legend_label(n).split(", ") for n in names]
+    shown = {_normalize_legend_label(k) for k in key}
+    return len(levels[0]) > 1 and len({len(p) for p in levels}) == 1 and {x for p in levels for x in p} <= shown
+
+
 def _unexplained(ax: Any, own: list[str], on_figure: set[str], anywhere: set[str], texts: set[str], background: str):
     """What is wrong when the key does not name every series of the axes; None if it does."""
 
@@ -2084,6 +2110,7 @@ def _unexplained(ax: Any, own: list[str], on_figure: set[str], anywhere: set[str
         explained = (
             (len(own) >= len(names) and _legend_covers_labels(names, set(own)))
             or _legend_covers_labels(names, anywhere)
+            or _key_names_each_factor(names, anywhere)
             or (len(inline) >= len(names) and inline_shown and _legend_covers_labels(names, set(inline)))
         )
         what = {"reason": "unexplained_labeled_series", "n_labeled_series": len(names), "labels": names[:6]}
@@ -2167,6 +2194,78 @@ def _check_text_readable(drawn: _Drawn) -> QACheck:
         clean="all visible text contrast >= 3.0:1",
         expected="all visible text WCAG contrast ratio >= 3.0",
         fix="use darker ink on light backgrounds or light ink (dark_slide=True) on dark backgrounds",
+    )
+
+
+@lru_cache(maxsize=64)
+def _font_charmap(path: str, face_index: int = 0) -> frozenset[int]:
+    from matplotlib.ft2font import FT2Font
+
+    try:
+        return frozenset(FT2Font(path, face_index=face_index).get_charmap().keys())
+    except Exception:
+        return frozenset()
+
+
+def _resolve_text_font_paths(text_artist: Any) -> list[tuple[str, int]]:
+    from matplotlib import font_manager
+
+    fp = text_artist.get_fontproperties()
+    fm = font_manager.fontManager
+    finder = getattr(fm, "_find_fonts_by_props", None)
+    if callable(finder):
+        raw_paths = finder(fp)
+    else:
+        raw_paths = [font_manager.findfont(fp)]
+    out: list[tuple[str, int]] = []
+    for item in raw_paths:
+        if hasattr(item, "path"):
+            out.append((str(item.path), int(getattr(item, "face_index", 0))))
+        else:
+            out.append((str(item), 0))
+    return out
+
+
+_MATH_SPAN_RE = re.compile(r"(?<!\\)\$[^$]+(?<!\\)\$")
+
+
+def _check_text_glyphs(drawn: _Drawn) -> QACheck:
+    faults: list[dict[str, Any]] = []
+    missing_chars: list[str] = []
+    seen_chars: set[str] = set()
+    for _start, _box, t, _owner, panel, role in drawn.texts:
+        raw = t.get_text() or ""
+        check_str = _MATH_SPAN_RE.sub("", raw) if (t.get_parse_math() and raw.count("$") >= 2) else raw
+        chars = [
+            ch for ch in dict.fromkeys(check_str) if not ch.isspace() and unicodedata.category(ch) not in ("Cc", "Cf")
+        ]
+        if not chars:
+            continue
+        charmaps = [_font_charmap(p, idx) for p, idx in _resolve_text_font_paths(t)]
+        lacking = [ch for ch in chars if not any(ord(ch) in cm for cm in charmaps)]
+        if lacking:
+            for ch in lacking:
+                if ch not in seen_chars:
+                    seen_chars.add(ch)
+                    missing_chars.append(ch)
+            faults.append(
+                {
+                    "panel_id": panel,
+                    "role": role,
+                    "text": raw[:60],
+                    "missing": [f"{ch!r} (U+{ord(ch):04X})" for ch in lacking],
+                }
+            )
+    shown_chars = ", ".join(f"{ch!r} (U+{ord(ch):04X})" for ch in missing_chars[:8])
+    if len(missing_chars) > 8:
+        shown_chars += f" (+{len(missing_chars) - 8} more)"
+    return _verdict(
+        "missing_glyph",
+        faults,
+        seen=f"missing glyph(s) for {shown_chars}",
+        clean="all visible characters covered by resolved fonts",
+        expected="every visible character has a glyph in the resolved font family list",
+        fix="install a font covering these characters (e.g. Noto Sans CJK / Microsoft YaHei) or pass a font family that includes them",
     )
 
 
@@ -2324,6 +2423,7 @@ def evaluate_figure(
             _check_series_named(drawn),
             _check_colours_named(drawn),
             _check_text_readable(drawn),
+            _check_text_glyphs(drawn),
         ]
     finally:
         if lowered:

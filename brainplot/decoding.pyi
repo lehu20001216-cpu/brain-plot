@@ -31,7 +31,7 @@ def plot(
         - ``times`` array (in seconds) when ``scores`` is passed as the second positional argument.
         - ``{condition: (n_subjects, n_times)}`` with ``times=...``: one curve each, the mean (``ci=0.95`` adds its interval).
         - ``scores`` array when ``times=...`` is passed as a keyword argument.
-        - Class × class counts or shares for ``kind='confusion'``.
+        - Class × class shares for ``kind='confusion'``: rows are the true class and add up to 1.
     scores : array-like | None, optional
         Decoding scores array when ``data`` is ``times``.
     kind : {'auto', 'decoding', 'generalization', 'confusion'}, default 'auto'
@@ -64,6 +64,7 @@ class _decoding_fn(Protocol):
         mask: ArrayLike | tuple[Any, ...] | Sequence[tuple[float, float]] | None = ...,
         alpha: float | None = ...,
         time_unit: Literal["ms", "s"] = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
         style: str | Any | None = ...,
         chance: Any = ...,
@@ -74,8 +75,9 @@ class _decoding_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         within: bool | str | Sequence[str] | None = ...,
+        order: Any = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -87,47 +89,44 @@ class _decoding_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw 1-D MVPA decoding time-course(s) with chance line, error band, and significance bars.
+        Plot time-resolved decoding, temporal generalization, or a confusion matrix.
 
         Parameters
         ----------
-        times : array-like of float, shape (n_times,)
-            Strictly increasing sample times in seconds.
-        scores : array-like of float, shape (n_times,) or (n_curves, n_times)
-            Prepared decoding scores (e.g. ROC AUC, accuracy, correlation).
-        ci : bool, float, {'se'}, array-like, or None
-            Uncertainty band around each curve: ``False``/``None`` draws none; ``True``/float in ``(0, 1)`` or ``'se'``
-            for subject arrays; or a precomputed non-negative half-width array matching ``scores``.
-        chance : float | None, default 0.5
-            Theoretical chance level drawn as a horizontal dashed reference line.
-        mask : array-like of bool, (start, stop) intervals, or MNE cluster result | None
-            Optional 1-D ``(n_times,)`` or 2-D ``(n_curves, n_times)`` significance mask or MNE cluster test result.
-        alpha : float, default 0.05
-            Significance threshold used when ``mask`` is an MNE cluster test result.
-        metric : str, default "AUC"
-            Metric label for the y-axis.
-        labels : sequence of str | None
-            Optional curve labels for the legend.
-        band_label : str | None
-            Optional caption description for the ``ci`` band.
-        time_unit : {"ms", "s"}, default "ms"
-            Display milliseconds or seconds (input ``times`` is always in seconds).
-        ax : matplotlib.axes.Axes | None
-            Target axes, or None to create one.
-        style : brainplot.Style | str | None
-            Per-call style or preset.
+        data : array-like
+            - ``times`` array (in seconds) when ``scores`` is passed as the second positional argument.
+            - ``{condition: (n_subjects, n_times)}`` with ``times=...``: one curve each, the mean (``ci=0.95`` adds its interval).
+            - ``scores`` array when ``times=...`` is passed as a keyword argument.
+            - Class × class shares for ``kind='confusion'``: rows are the true class and add up to 1.
+        scores : array-like | None, optional
+            Decoding scores array when ``data`` is ``times``.
+        kind : {'auto', 'decoding', 'generalization', 'confusion'}, default 'auto'
+            Decoding plot variant. ``'auto'`` chooses ``'generalization'`` when ``scores`` is
+            a square 2-D ``(n_times, n_times)`` matrix (or 3-D subject stack), otherwise ``'decoding'``.
+        ax, subfig, cax : matplotlib Axes / SubFigure, optional
+            Optional target containers for composition inside ``bp.mosaic``.
+        style : str | Style | None, optional
+            Optional style preset override.
+        **kwargs
+            Forwarded to the underlying renderer (e.g. ``ci``, ``chance``, ``mask``,
+            ``metric``, ``vlim``, ``cmap``, ``stat_test``, ``alpha``)
+            plus post-plot options (``title``, ``xlabel``, ``ylabel``, ``xlim``, ``ylim``,
+            ``caption``, ``save``).
 
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
         within :
             Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
-            a table of averages name the column.
+            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
+            subject column says who was in which condition); for a table of averages name the column.
+        order :
+            Order of conditions or factor levels, such as ``['rep', 'met', 'lit']``.
 
         Parts
         -----
@@ -144,7 +143,7 @@ class _decoding_fn(Protocol):
         """
 
 decoding: _decoding_fn
-r"""Draw 1-D MVPA decoding time-course(s) with chance line, error band, and significance bars."""
+r"""Plot time-resolved decoding, temporal generalization, or a confusion matrix."""
 
 class _generalization_fn(Protocol):
     panel: Any
@@ -166,7 +165,7 @@ class _generalization_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -208,8 +207,9 @@ class _generalization_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -251,7 +251,7 @@ class _confusion_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -268,8 +268,9 @@ class _confusion_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 

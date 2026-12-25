@@ -14,11 +14,13 @@ Single figures: ``templates``, ``gfp`` (state-coloured), ``ribbon``, ``share``, 
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from functools import partial
+from collections.abc import Callable, Mapping
+from functools import partial, wraps
+import inspect
 from typing import Any
 
 from ._display import Display
+from ._inputs import check_channels
 from ._namespace import figure_getattr, validate_kind
 from ._parts import size_in
 from ._pipeline import (
@@ -30,7 +32,7 @@ from ._pipeline import (
     root_figure,
     scoped_style,
 )
-from ._slide_helpers import STATE_COLOURS, match_state_colours, segment, state_colour  # noqa: F401
+from ._slide_helpers import STATE_COLOURS, match_state_colours, segment, state_colour, state_palette  # noqa: F401
 from .compute import (
     align_templates,
     backfit_microstates as backfit,
@@ -109,9 +111,7 @@ def plot(
 
         return erp.plot(data, kind="butterfly", **kwargs)
     if kind == "tanova":
-        from . import stats
-
-        return stats.plot(data, kind="timecourse", **{"ylabel": "Map dissimilarity", "baseline": None, **kwargs})
+        return _plot_tanova(data, kwargs)
 
     if kind == "transitions" and "cmap" in kwargs:
         kwargs.setdefault("image_cmap", kwargs.pop("cmap"))
@@ -132,7 +132,7 @@ def plot(
             own_fig = kwargs.get("ax") is None
             ax_out = draw(data, **kwargs)
             if own_fig:  # beside templates the coloured frames are the key; alone the panel needs its own
-                summary.state_key(ax_out, data, kwargs.get("state_order"), kwargs.get("state_colors"), active)
+                summary.state_key(ax_out, data, kwargs.get("state_order"), kwargs.get("colors"), active)
             disp = Display(root_figure(ax_out), ax_out, kind="microstate")
             return apply_post_plot_options(disp, post_opts, active=active)
 
@@ -272,8 +272,8 @@ def _templates(
         Sensor metadata with head-frame montage positions.
     labels : sequence of str | None, optional
         State names shown above each frame; defaults to ``S1..SK``.
-    colors : sequence of str | None, optional
-        Border and label color per state; defaults to house ``STATE_COLOURS``.
+    colors : sequence | mapping | None, optional
+        Border and label colour per state, in order or by name; by default the house colour of its number.
     sub_labels : sequence of str | None, optional
         Optional short text lines drawn below each framed template map.
     vlim : tuple of float | None, optional
@@ -306,7 +306,13 @@ def _templates(
     from matplotlib.figure import Figure, SubFigure
 
     from ._house import MM
-    from ._slide_helpers import common_sphere, shared_vmax, topomap as slide_topomap, without_bads
+    from ._slide_helpers import (
+        check_templates_channels,
+        common_sphere,
+        shared_vmax,
+        topomap as slide_topomap,
+        without_bads,
+    )
     from ._style import resolve_style
 
     if info is None:
@@ -319,23 +325,16 @@ def _templates(
         return _template_rows(centers, info, reference, correlation, polarity == "sensitive", **look)
     if reference is not None or correlation:
         raise ValueError("reference= and correlation= are for several solutions; give {name: centers}.")
-    mat = np.asarray(centers, dtype=float)
-    if mat.ndim == 1:
-        mat = mat[np.newaxis, :]
-    if mat.ndim != 2 or mat.shape[1] != len(info["ch_names"]):
-        raise ValueError(
-            f"centers must have shape (K, n_channels) matching info ({len(info['ch_names'])}); got {mat.shape}."
-        )
+    mat = check_templates_channels(centers, len(info["ch_names"]), what="templates", against="info")
     mat, info = without_bads(mat, info)
+    check_channels(mat.T, info["ch_names"], "Templates")
     k = mat.shape[0]
     active = resolve_style(style)
     use_cmap = cmap if cmap is not None else active.cmap
     use_labels = list(labels) if labels is not None else [f"S{i + 1}" for i in range(k)]
     if len(use_labels) != k:
         raise ValueError(f"labels length ({len(use_labels)}) must match number of templates ({k}).")
-    use_colors = list(colors) if colors is not None else [STATE_COLOURS[i % len(STATE_COLOURS)] for i in range(k)]
-    if len(use_colors) != k:
-        raise ValueError(f"colors length ({len(use_colors)}) must match number of templates ({k}).")
+    use_colors = state_palette(use_labels, colors, active)
     use_subs = list(sub_labels) if sub_labels is not None else [""] * k
     if len(use_subs) != k:
         raise ValueError(f"sub_labels length ({len(use_subs)}) must match number of templates ({k}).")
@@ -438,7 +437,6 @@ def _template_rows(
             maps,
             info,
             labels=[f"S{i + 1}" for i in number],
-            colors=[STATE_COLOURS[i % len(STATE_COLOURS)] for i in number],
             sub_labels=r_text(r, correlation),
             ax=axes,
             **look,
@@ -459,22 +457,74 @@ def _template_rows(
     return compose_mosaic([[k] for k in specs], specs, style=look["style"], kind="microstate_templates")
 
 
-def _draw_templates_butterfly_ribbon(data: Any, centers: Any, **kwargs: Any) -> Display:
+def _recording_last(draw: Callable[..., Display]) -> Callable[..., Display]:
+    """Let the recording alone be given by place, as in ``templates_gfp(evoked, templates=...)``."""
+    first = next(iter(inspect.signature(draw).parameters))
+
+    @wraps(draw)
+    def ordered(*args: Any, **kwargs: Any) -> Display:
+        if len(args) == 1 and first in kwargs:
+            args = (kwargs.pop(first), *args)
+        return draw(*args, **kwargs)
+
+    return ordered
+
+
+@_recording_last
+def _draw_templates_butterfly_ribbon(templates: Any, evoked: Any, **kwargs: Any) -> Display:
     from ._render.presets import plot_microstate_states
 
-    return draw_combined("templates_butterfly_ribbon", plot_microstate_states, data, centers, **kwargs)
+    return draw_combined("templates_butterfly_ribbon", plot_microstate_states, templates, evoked, **kwargs)
 
 
-def _draw_templates_gfp(evoked: Any, templates_by_method: Any, **kwargs: Any) -> Display:
+@_recording_last
+def _draw_templates_gfp(templates: Any, evoked: Any, **kwargs: Any) -> Display:
     from ._render.presets import plot_microstate_compare_grid
 
-    return draw_combined("templates_gfp", plot_microstate_compare_grid, evoked, templates_by_method, **kwargs)
+    return draw_combined("templates_gfp", plot_microstate_compare_grid, templates, evoked, **kwargs)
 
 
-def _draw_tanova_gfp_topomap(evokeds: Any, dissimilarity: Any, **kwargs: Any) -> Display:
+def _plot_tanova(data: Any, kwargs: dict[str, Any]) -> Display:
+    from . import stats
+    from ._parts import remind
+
+    p_msg = _tanova_p_warning(data)
+    if p_msg:
+        remind(p_msg)
+    disp = stats.plot(data, kind="timecourse", **{"ylabel": "Map dissimilarity", "baseline": None, **kwargs})
+    if p_msg and "caption" not in kwargs and p_msg not in (disp.caption() or ""):
+        disp.caption(" ".join(filter(None, [disp.caption(), p_msg])))
+    return disp
+
+
+def _tanova_p_warning(data: Any) -> str | None:
+    """Warn if a TANOVA curve looks like p values rather than map dissimilarity."""
+    import numpy as np
+
+    series = data if isinstance(data, Mapping) else {"": data}
+    found = []
+    for name, values in series.items():
+        arr = np.asarray(values, dtype=float)
+        fin = arr[np.isfinite(arr)]
+        if (
+            fin.size
+            and float(fin.min()) >= 0.0
+            and float(fin.max()) <= 1.0
+            and float(fin.min()) < 0.05
+            and float(fin.max()) > 0.9
+        ):
+            found.append(str(name))
+    if not found:
+        return None
+    who = ", ".join(filter(None, found)) or "The curve"
+    return f"{who} looks like p values, not map dissimilarity: between 0 and 1, from below 0.05 to above 0.9."
+
+
+@_recording_last
+def _draw_tanova_gfp_topomap(dissimilarity: Any, evokeds: Any, **kwargs: Any) -> Display:
     from ._render.presets import plot_tanova_combo
 
-    return draw_combined("tanova_gfp_topomap", plot_tanova_combo, evokeds, dissimilarity, **kwargs)
+    return draw_combined("tanova_gfp_topomap", plot_tanova_combo, dissimilarity, evokeds, **kwargs)
 
 
 __getattr__ = figure_getattr(__name__)

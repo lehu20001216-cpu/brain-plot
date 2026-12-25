@@ -41,7 +41,6 @@ from ._axes import house_font
 from .microstate import fill_state
 from .topomap import draw_topomap
 
-DEFAULT_STANDARD_SPHERE: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.115)
 WARN_RED_LIGHT = "#DC2626"
 WARN_RED_DARK = "#F87171"
 
@@ -66,12 +65,7 @@ def _make_info_from_channels(ch_names: Sequence[str], sfreq: float = 160.0, mont
 
 
 def resolve_topomap_sphere(info: Any, sphere: Any = None) -> tuple[float, float, float, float]:
-    """Return an explicit head sphere preventing colormap bleed outside the head outline.
-
-    Uses ``(0.0, 0.0, 0.0, 0.115)`` by default for standard 10-20 / 10-05 /
-    ``colin27_1020`` montages, expanding the radius only if projected sensor
-    coordinates exceed ``0.115`` m.
-    """
+    """The head sphere of these maps: the one given, else that of every other map (``common_sphere``)."""
     if sphere is not None:
         if isinstance(sphere, (int, float, np.floating)):
             return (0.0, 0.0, 0.0, float(sphere))
@@ -79,12 +73,7 @@ def resolve_topomap_sphere(info: Any, sphere: Any = None) -> tuple[float, float,
         if len(vals) == 4:
             return vals
         raise ValueError(f"sphere must be a scalar radius or 4-tuple (x, y, z, r); got {sphere!r}")
-    try:
-        cs = common_sphere(info)
-        radius = max(DEFAULT_STANDARD_SPHERE[3], float(cs[3]))
-        return (0.0, 0.0, 0.0, radius)
-    except Exception:
-        return DEFAULT_STANDARD_SPHERE
+    return tuple(common_sphere(info))
 
 
 def _resolve_info_and_sphere(data: Mapping[str, Any], sphere_override: Any = None):
@@ -958,7 +947,7 @@ def render_microstate_approach_share(
         ax_rib.tick_params(axis="y", which="both", left=False, labelleft=False)
         if col == 0:
             ax_rib.set_ylabel(
-                f"Subjects\n(n={n_subj})",
+                "Subjects",
                 fontproperties=house_font(max(5.5, ctx.layout.label_pt * 0.85)),
                 color=ctx.primary_ink,
                 labelpad=4,
@@ -1235,18 +1224,16 @@ def build_demo_approach_data_from_eegbci(
         mode=kind_key,
         state_names=state_names,
     )
-    out["sphere"] = DEFAULT_STANDARD_SPHERE
     out["title"] = (
         "No-Go Templates and GFP: All Eight Approaches"
         if kind_key == "gfp"
         else "Go Templates and Child Share: Eight Approaches"
     )
-    out["footnote"] = "EEGBCI 64-ch real fixture · sphere=(0,0,0,0.115) · extrapolate='head'"
+    out["footnote"] = "EEGBCI 64-ch real fixture · extrapolate='head'"
     return out
 
 
 __all__ = [
-    "DEFAULT_STANDARD_SPHERE",
     "build_demo_approach_data_from_eegbci",
     "qa_check_gfp_bounds",
     "qa_check_share_bounds",

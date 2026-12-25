@@ -99,7 +99,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pip-synthetic-regressions-3.12-
       - name: Install regression and ingestion dependencies
-        run: python -m pip install -e ".[eeglab,neuro,excel]" pytest eeglabio scikit-learn
+        run: python -m pip install -e ".[eeglab,neuro,excel]" pytest eeglabio scikit-learn pycrostates
       - run: python -m pip check
       - run: python examples/make_demo_data.py
       - name: Run full v5.0 regression suite (real EEGLAB + BIDS-EEG + hard-gate QA)

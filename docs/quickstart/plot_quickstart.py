@@ -11,13 +11,13 @@ evokeds = bp.datasets.n170_average()  # an mne.Evoked per condition
 two = {"Face": evokeds["Face"], "Car": evokeds["Car"]}
 roi = ["PO7", "PO8", "P7", "P8"]
 
-bp.erp.waveform(two, picks=roi)
+bp.erp.waveform(two)
 
 # %%
-# Times are in seconds. A window is ``(start, end)`` or ``(start, end, name)``.
+# The data are enough; an argument changes one thing. Times are in seconds.
 # The N170 window (110–150 ms) follows Kappenman et al. (2021), Table 2.
 
-bp.erp.waveform(two, picks=roi, windows=[(0.11, 0.15, "N170")])
+bp.erp.waveform(two, picks=roi, mask_window=(0.11, 0.15), mask_title="N170")
 
 # %%
 # ``.save("n170.png", dpi=600)`` after any figure writes it at its printed size, as PNG, PDF or SVG.

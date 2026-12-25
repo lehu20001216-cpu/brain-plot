@@ -10,7 +10,7 @@ description: Paper-ready EEG & neuroscience figures (ERP waveforms + joint butte
 `brain-plot` separates two strictly layered tracks with a **one-way dependency (Skill -> Library)**:
 
 1. **Headless Python Library (`brainplot/`)**: Pure in-process plotting, universal ingestion, styling, mosaic composition, and QA API (`import brainplot as bp`, plus the 4-command inspection CLI: `brainplot version`, `brainplot check-env`, `brainplot list-types`, `brainplot inspect`). Zero dependency on `SKILL.md`, chat loops, or agent state—safe for scripts, notebooks, and CI.
-2. **Agent Skill Shell (`SKILL.md` + `brain-plot/references/`)**: Interactive workflow wrapper where multi-turn user interviews, caption-fact handoff, and visual PNG QA checklists live.
+2. **Agent Skill Shell (`SKILL.md` + `brain-plot/references/`)**: Interactive workflow wrapper where the interview, the caption and the look at the finished picture live.
 
 > **Reference location**: Read the matching guide under `brain-plot/references/` (or `references/` when installed from `brain-plot/`). Keep `SKILL.md` and `brain-plot/SKILL.md` in sync with `python scripts/sync_skill_docs.py`.
 
@@ -41,12 +41,12 @@ Route first, then read the corresponding reference doc before running:
 | Multi-panel / composite figure (any mix of modalities) | `bp.compose([panel, ...], [...])`; exact placement: `bp.mosaic.compose_mosaic(...)`; own axes: `bp.mosaic(...)` | `references/compose.md` |
 | ERP waveforms, joint butterfly + peak topomaps, ERP images | `bp.erp.waveform(...)` / `bp.erp.butterfly_topomap(...)` / `bp.erp.erpimage(...)` | `references/erp.md` |
 | Scalp topomaps (single, row, PSD band, uncertainty) | `bp.topo.plot(...)` | `references/erp.md` |
-| Microstate templates, butterfly, GFP, segmentation ribbon, approach grids | `bp.microstate.plot(...)` | `references/microstate.md` |
-| Time-frequency figures (power, ITC, PSD spectra) | `bp.tfr.plot(...)` | `references/tfr.md` |
-| Saved cluster-permutation results (raster + topomaps; incl. BESA runs) | `bp.stats.plot(..., kind="raster")` | `references/cluster.md` |
-| Behavioral–brain, stats summary, connectivity, distributions | `bp.stats.plot(...)` / `bp.behavior.plot(...)` | `references/spec.md` |
-| Source reconstruction time-courses & neuroimaging slices | `bp.source.plot(...)` | `references/source.md` |
-| MVPA decoding (time-course + temporal generalization) | `bp.decoding.plot(...)` | `references/spec.md` |
+| Microstate templates, butterfly, GFP, segmentation ribbon, methods side by side | `bp.microstate.templates_butterfly_ribbon(...)` / `bp.microstate.templates_gfp(...)` | `references/microstate.md` |
+| Time-frequency figures (power, ITC, PSD spectra) | `bp.tfr.tfr(...)` / `bp.tfr.tfr_topomap(...)` / `bp.tfr.psd(...)` | `references/tfr.md` |
+| Saved cluster-permutation results (raster + topomaps; incl. BESA runs) | `bp.stats.raster(...)` / `bp.stats.raster_topomap(...)` | `references/cluster.md` |
+| Behaviour, statistical summaries, connectivity, eye movements | `bp.behavior.*` / `bp.stats.*` / `bp.eye.*` | `references/spec.md` |
+| Source maps, time courses and slices | `bp.source.cortex(...)` / `bp.source.envelope(...)` / `bp.source.ortho(...)` | `references/source.md` |
+| MVPA decoding (time-course + temporal generalization) | `bp.decoding.decoding(...)` / `bp.decoding.generalization(...)` | `references/spec.md` |
 | Reference-to-Figure customization (Fidelity vs House-Style) | `bp.look.read(...)` / `bp.theme(...)` / `bp.ppt_context(...)` | `references/customize.md` |
 | Authoring or inspecting domain/composite plugins | `brainplot inspect` / `brainplot.plugins` | `references/plugins.md` |
 
@@ -68,8 +68,10 @@ Ask once in round 1 whether the figure is for a **paper** or a **slide** (never 
 
 1. **Inspect** — Run `brainplot inspect` (or `bp.inspect(path)`) and read study notes/scripts first; never ask for facts already on disk.
 2. **Interview in rounds** — Ask only unsettled questions, numbered, each with a recommended default and one-line rationale. Never invent caption values.
-3. **Render** — Load with `bp.load(...)` and plot with `bp.plot(...)` / domain namespaces (`bp.erp`, `bp.topo`, `bp.tfr`, `bp.microstate`, `bp.stats`, `bp.decoding`, `bp.source`, `bp.behavior`) or `bp.mosaic(...)`.
-4. **QA & Export** — Verify `disp.qa()` (0 Tier-1 failures) and export via `disp.save("figure.png", formats=["png", "svg"])`.
-5. **Visual QA & Report** — Open each PNG, describe every region objectively, verify layout and contrast, list `open_items`, and hand over caption facts under `## Whole figure` and `## Panels`.
+3. **Render** — Read with `bp.read_evokeds(...)` (a file per person) or `bp.load(...)` (one file), then draw with `bp.<domain>.<figure>(...)` or `bp.compose(...)`.
+4. **Save** — `disp.save("figure.png", formats=["png", "svg"])` checks the figure first and refuses to write one that fails; `disp.qa()` says why.
+5. **Look** — Open each PNG and go through "Look at the picture" of the reference guide. Report what is still open, and give the caption: `disp.caption()` plus what the study notes say.
+
+What a figure must look like is in `docs/rules.md` of the repository (`U1`–`U21`; `../docs/rules.md` from a linked skill folder). The defaults follow it, so do not ask about style.
 
 Agent-level eval cases: `brain-plot/evals/cases.md` (or `evals/cases.md` when inside `brain-plot/`).

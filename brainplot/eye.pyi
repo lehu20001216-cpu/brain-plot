@@ -63,7 +63,7 @@ class _scanpath_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -92,8 +92,9 @@ class _scanpath_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -134,7 +135,7 @@ class _fixations_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -168,8 +169,9 @@ class _fixations_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -196,6 +198,7 @@ class _position_fn(Protocol):
         *,
         times: float | Sequence[float] | ArrayLike | None = ...,
         time_unit: Literal["ms", "s"] = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
         style: str | Any | None = ...,
         saccades: Any = ...,
@@ -203,7 +206,7 @@ class _position_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -225,12 +228,15 @@ class _position_fn(Protocol):
             Time in seconds.
         saccades : sequence of (start, end) | None
             Times of saccades in seconds, shaded.
+        colors : sequence | dict | None
+            One colour per line, in order or by its label.
 
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -255,6 +261,7 @@ class _saccades_fn(Protocol):
         self,
         data: Any,
         *,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         style: str | Any | None = ...,
         amplitude: Any = ...,
         velocity: Any = ...,
@@ -263,7 +270,7 @@ class _saccades_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -276,7 +283,8 @@ class _saccades_fn(Protocol):
     ) -> Display:
         r"""
         Draw the main sequence: peak velocity of saccades against their amplitude, on log axes with a power-law fit
-        (Theil-Sen, which a few blinks do not bend).
+        (Theil-Sen, which a few blinks do not bend). Groups above 2000 saccades are fitted on 2000 drawn with a fixed seed;
+        all points are still drawn.
 
         Parameters
         ----------
@@ -285,6 +293,8 @@ class _saccades_fn(Protocol):
             are recognised; otherwise name them.
         hue : str | None
             Column with the condition or group: one colour and one fit each.
+        colors : sequence | dict | None
+            One colour per group, in order or by name.
 
         Notes
         -----
@@ -293,8 +303,9 @@ class _saccades_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -319,7 +330,8 @@ class _pupil_fn(Protocol):
         data: Any,
         *,
         times: float | Sequence[float] | ArrayLike | None = ...,
-        windows: tuple[float, float] | tuple[float, float, str] | Sequence[tuple[Any, ...]] | None = ...,
+        mask_window: tuple[float, float] | Sequence[tuple[float, float]] | None = ...,
+        mask_title: str | Sequence[str] | None = ...,
         ci: bool | float | Literal["se"] | ArrayLike | None = ...,
         mask: ArrayLike | tuple[Any, ...] | Sequence[tuple[float, float]] | None = ...,
         alpha: float | None = ...,
@@ -327,14 +339,16 @@ class _pupil_fn(Protocol):
         baseline: float | None = ...,
         colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         style: str | Any | None = ...,
+        linestyles: str | Sequence[Any] | Mapping[str, Any] | None = ...,
         ylabel: str | None = ...,
         band_label: str | None = ...,
         ax: Axes | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         within: bool | str | Sequence[str] | None = ...,
+        order: Any = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         xlim: Sequence[float] | None = ...,
@@ -350,21 +364,26 @@ class _pupil_fn(Protocol):
         ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``ci`` = ``True``/``0.95``/``"se"`` across
         subjects) or to an ``(n_times,)`` curve without band. ``mask`` is a 1-D boolean mask, ``(start, stop)`` intervals,
         an MNE cluster result ``(clusters, p_values)``, or ``{name: mask}``; each series gets its own bar under the curves.
+        ``mask_window`` shades ``(start, stop)`` or several such windows, and ``mask_title`` names them.
         ``time_unit=None`` draws ``times`` as given, for other ordered settings such as percentiles or blocks; name that
         axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel. ``band_label`` says in the
-        caption what the band is, when it is not the plain one across subjects.
+        caption what the band is, when it is not the plain one across subjects. ``colors`` gives one colour per series, in
+        order or by name: ``{"met": "#1f4e9c"}``.
 
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
         within :
             Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
-            a table of averages name the column.
+            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
+            subject column says who was in which condition); for a table of averages name the column.
+        order :
+            Order of conditions or factor levels, such as ``['rep', 'met', 'lit']``.
 
         Parts
         -----
@@ -401,7 +420,7 @@ class _looks_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -427,12 +446,15 @@ class _looks_fn(Protocol):
             Error band of the mean.
         mask : array-like | sequence | MNE cluster result | None
             Optional significance mask over time.
+        colors : sequence | dict | None
+            One colour per area, in order or by name.
 
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -465,17 +487,19 @@ class _dwell_fn(Protocol):
         style: str | Any | None = ...,
         x: Any = ...,
         y: Any = ...,
-        hue: str | Sequence[str] | None = ...,
+        hue: str | Sequence[str] | None | Literal[False] = ...,
         subject: Any = ...,
         order: Any = ...,
         hue_order: Any = ...,
         show_points: Any = ...,
+        p_values: Any = ...,
+        stars: Any = ...,
         ax: Axes | None = ...,
-        split: str | int | Sequence[str | int] | None = ...,
+        split: str | int | Sequence[str | int] | None | Literal[False] = ...,
         factors: Sequence[str] | None = ...,
         within: bool | str | Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -487,25 +511,34 @@ class _dwell_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
+        Draw a behavioral summary plot on one Axes.
 
-        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); without a subject column,
-        groups of equal size are joined row by row. ``points`` shows every person beside the mean; with ``hue``, one point per
-        level. ``interaction`` shows the means of group (``hue``) × condition (``x``).
+        ``points``, ``interaction``, ``bar``, and ``paired`` show the 95% CI of the mean by default (change with ``ci=``).
+        ``raincloud``, ``box``, and ``violin`` show the median, interquartile range, whiskers/outliers, or kernel density.
+        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); a table names the
+        people in ``subject``, and arrays of equal size hold them in the same order. ``points`` shows every person beside
+        the mean. ``points``, ``bar`` and ``box`` draw the levels of ``hue`` side by side. ``interaction`` shows the means of group (``hue``) × condition (``x``).
 
         ``colors`` gives one color per condition, in order or by name.
+
+        ``p_values`` draws user-supplied significance brackets above the data without running any test. Pass a dict
+        mapping condition pairs to p values — ``{("met", "lit"): 0.001}`` for one factor,
+        ``{("met/HWM", "met/LWM"): 0.01}`` with ``hue=``, or ``{("HWM", "met", "lit"): 0.001}`` with ``split=`` — or a
+        DataFrame with columns ``a``, ``b``, ``p`` (or ``emmeans`` ``contrast``, ``p.value``). Set ``stars=True`` for
+        significance stars instead of numeric p values.
 
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
         within :
             Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
-            a table of averages name the column.
+            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
+            subject column says who was in which condition); for a table of averages name the column.
 
         Parts
         -----
@@ -520,7 +553,7 @@ class _dwell_fn(Protocol):
         """
 
 dwell: _dwell_fn
-r"""Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean."""
+r"""Draw a behavioral summary plot on one Axes."""
 
 class _regions_fn(Protocol):
     panel: Any
@@ -533,17 +566,19 @@ class _regions_fn(Protocol):
         style: str | Any | None = ...,
         x: Any = ...,
         y: Any = ...,
-        hue: str | Sequence[str] | None = ...,
+        hue: str | Sequence[str] | None | Literal[False] = ...,
         subject: Any = ...,
         order: Any = ...,
         hue_order: Any = ...,
         show_points: Any = ...,
+        p_values: Any = ...,
+        stars: Any = ...,
         ax: Axes | None = ...,
-        split: str | int | Sequence[str | int] | None = ...,
+        split: str | int | Sequence[str | int] | None | Literal[False] = ...,
         factors: Sequence[str] | None = ...,
         within: bool | str | Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -555,25 +590,34 @@ class _regions_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
+        Draw a behavioral summary plot on one Axes.
 
-        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); without a subject column,
-        groups of equal size are joined row by row. ``points`` shows every person beside the mean; with ``hue``, one point per
-        level. ``interaction`` shows the means of group (``hue``) × condition (``x``).
+        ``points``, ``interaction``, ``bar``, and ``paired`` show the 95% CI of the mean by default (change with ``ci=``).
+        ``raincloud``, ``box``, and ``violin`` show the median, interquartile range, whiskers/outliers, or kernel density.
+        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); a table names the
+        people in ``subject``, and arrays of equal size hold them in the same order. ``points`` shows every person beside
+        the mean. ``points``, ``bar`` and ``box`` draw the levels of ``hue`` side by side. ``interaction`` shows the means of group (``hue``) × condition (``x``).
 
         ``colors`` gives one color per condition, in order or by name.
+
+        ``p_values`` draws user-supplied significance brackets above the data without running any test. Pass a dict
+        mapping condition pairs to p values — ``{("met", "lit"): 0.001}`` for one factor,
+        ``{("met/HWM", "met/LWM"): 0.01}`` with ``hue=``, or ``{("HWM", "met", "lit"): 0.001}`` with ``split=`` — or a
+        DataFrame with columns ``a``, ``b``, ``p`` (or ``emmeans`` ``contrast``, ``p.value``). Set ``stars=True`` for
+        significance stars instead of numeric p values.
 
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
         within :
             Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
-            a table of averages name the column.
+            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
+            subject column says who was in which condition); for a table of averages name the column.
 
         Parts
         -----
@@ -589,6 +633,6 @@ class _regions_fn(Protocol):
         """
 
 regions: _regions_fn
-r"""Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean."""
+r"""Draw a behavioral summary plot on one Axes."""
 
 def __getattr__(name: str) -> Any: ...

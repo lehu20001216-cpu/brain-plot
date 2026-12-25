@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from math import ceil
 from typing import Any, NamedTuple
 
 from ._compose import Measured, PanelSpec, measure, panel_spec
@@ -15,13 +16,14 @@ from ._guides import (
     LegendGuide,
     canvas,
     draw_bar,
+    by_factor,
     draw_key,
     key_handles,
     measure_bar_mm,
     measure_head_outline_bbox_px,
     measure_key_mm,
 )
-from ._parts import shared_colorbar, shared_legend, trial
+from ._parts import asked_size_mm, shared_colorbar, shared_legend, trial
 from ._restyle import apply_look
 from ._style import resolve_style
 from ._tokens import LAYOUT_TOKENS
@@ -30,9 +32,13 @@ _EMPTY = (".", None)
 _KEY_GAP_MM = 3.0  # a key stands closer to its panels than these to each other
 # Widest gap between maps of one row, in map diameters; templates have some room around the head already
 _MAX_SPREAD = {"grid": 0.5, "templates": 0.25}
-_NARROWEST = 0.45  # of its natural width, for a panel in a full row
+_NARROWEST = 0.35  # of its natural width, for a panel in a full row
+_LOWEST_BAR = 7.0  # mm; room for three numbers
+_WIDE = 1.6  # a plot in equal columns is this many times as wide as high, while the page has room
+_SMALLEST_GAP = 1.5  # mm between panels that cannot get narrower
 _MUCH_ROOM = 0.2  # of the width: a panel alone in its row with more than this left goes to the middle
 _PT = 72 / 25.4  # points in a millimetre
+_SMALLEST, _LARGEST = 0.4, 8.0  # data boxes with size_mm=, of their natural size
 
 
 def compose_mosaic(
@@ -74,10 +80,7 @@ def compose_mosaic(
     page.choose_bars(extra_guides, justify)
     page.choose_keys(keys, extra_guides, legend_inside)
     page.measure_guides(legend_ncol, cbar_titles or {}, cbar_height_by_group or {})
-    page.size_grid()
-    if justify is not None:
-        page.justify(justify, beside_bar or {})
-    page.scale_to_fit()
+    page.place(justify, beside_bar or {})
     page.spread_rows_of_maps()
     fig = page.draw_panels()
     if inset_fn is not None:
@@ -175,6 +178,8 @@ class _Page:
         self.specs = _outer_labels(specs, self.spans, outer_labels)
         with trial():
             self.measured = {k: measure(spec, style) for k, spec in self.specs.items()}
+        self.natural_w = {k: m.data_w_mm for k, m in self.measured.items()}
+        self.narrow: dict[tuple[Any, int], Measured] = {}
         self.lettered = [k for k, s in specs.items() if s.label_panel] if letters and len(specs) > 1 else []
         self.bar_x: dict[Any, float] = {}
         self.justified = False
@@ -244,6 +249,7 @@ class _Page:
             for k, slot in alone.items():
                 if self.draw_key_inside(self.measured[k].axes[0], self.keys[slot]):
                     self.inside[k] = self.keys.pop(slot)
+        self.keys = {slot: by_factor(guide) for slot, guide in self.keys.items()}
         if inside:  # rows of slots left without a key are dropped
             self._set_grid(
                 [row for row in self.grid if any(k in self.keys or not _is_key(k) and k not in _EMPTY for k in row)]
@@ -272,11 +278,12 @@ class _Page:
                 )
                 for r in range(len(self.grid))
             )
+            limit_w = min(above, self.max_w - 2 * self.margin)
             fixed = self.key_look["ncol"] or ncol
             for n in [fixed] if fixed else [c for c in key_columns(range(len(guide.entries))) if c <= 8]:
                 width, height = measure_key_mm(guide, style=self.style, ncol=n, size=self.key_look["size"])
                 self.rooms[slot], self.key_columns[slot] = _Room(width, height), int(n)
-                if width <= above:  # no wider than its panels
+                if width <= limit_w:  # no wider than its panels or max_width_mm
                     break
         self.bar_heights = {slot: self._bar_height(slot, guide) for slot, guide in self.bars.items()}
         for slot, guide in self.bars.items():
@@ -309,13 +316,93 @@ class _Page:
 
     # ------------------------------------------------------------ places
 
+    def place(self, flexible: Collection[Any] | None, beside_bar: Mapping[Any, Any]) -> None:
+        """Everything at its natural size, or as large as the ``size_mm=`` of the call leaves room for."""
+
+        def lay_out() -> None:
+            self.size_grid()
+            if flexible is not None:
+                self.justify(flexible, beside_bar)
+
+        if (size := asked_size_mm()) is None:
+            lay_out()
+            self.scale_to_fit()
+        else:
+            self._fill(size, lay_out)
+
+    def _fill(self, size: tuple[float, float | None], lay_out: Callable[[], None]) -> None:
+        """Stretch the data boxes until the page matches *size*; text and gaps stay in points/mm."""
+        self.scale, self.max_w = 1.0, float("inf")
+        natural, rooms, heights = self.measured, self.rooms, self.bar_heights
+        served = {s: self._served(s, g) for s, g in self.bars.items()}
+        width_only = size[1] is None
+
+        def extent(by: list[float]) -> tuple[float, float]:
+            self.measured = {k: m.resized(*by) for k, m in natural.items()}
+            heads = {
+                s: min((self.measured[k].head_mm / (natural[k].head_mm or 1.0) for k in served[s]), default=0.0)
+                for s in heights
+            }
+            self.bar_heights = {s: max(h * (heads[s] or by[1]), min(h, _LOWEST_BAR)) for s, h in heights.items()}
+            self.rooms = rooms | {s: rooms[s]._replace(height=h) for s, h in self.bar_heights.items()}
+            lay_out()
+            return self.width, self.height
+
+        by = [1.0, 1.0]
+        for fitted in (False, True):
+            least = extent([_SMALLEST, _SMALLEST])
+            if width_only:
+                if least[0] > size[0]:
+                    raise ValueError(
+                        f"size_mm={size[0]:g} mm is too narrow: this figure needs at least {ceil(least[0])} mm."
+                    )
+                low, high = _SMALLEST, _LARGEST
+                for _ in range(18):
+                    mid = 0.5 * (low + high)
+                    low, high = (mid, high) if extent([mid, mid])[0] <= size[0] else (low, mid)
+                by = [low, low]
+            else:
+                if least[0] > size[0] or least[1] > size[1]:
+                    wide, high_mm = (ceil(max(pair)) for pair in zip(least, size, strict=True))
+                    raise ValueError(
+                        f"size_mm=({size[0]:g}, {size[1]:g}) is too small: "
+                        f"this figure needs at least size_mm=({wide}, {high_mm})."
+                    )
+                for side in (0, 1) * 4:  # the maps, always round, tie width and height together
+                    low, high = _SMALLEST, _LARGEST
+                    for _ in range(16):
+                        by[side] = 0.5 * (low + high)
+                        fits = extent(by)[side] <= size[side]
+                        if side:  # heads as high as the plots beside them need more width too
+                            fits = fits and extent([_SMALLEST, by[1]])[0] <= size[0]
+                        low, high = (by[side], high) if fits else (low, by[side])
+                    by[side] = low
+            if not fitted:  # a larger box has other ticks, and these need other room
+                with trial():
+                    now = {k: measure(spec, self.style, by) for k, spec in self.specs.items()}
+                around = ("left_mm", "right_mm", "top_mm", "bottom_mm")
+                natural = {k: replace(m, **{a: getattr(now[k], a) for a in around}) for k, m in natural.items()}
+        extent(by)
+        target_h = self.height if width_only else float(size[1])
+        right, down = (0.5 * (size[0] - self.width), 0.5 * (target_h - self.height))
+        for tracks, more in ((self.cols, right), (self.rows, down)):
+            for track in tracks:
+                track.start += more
+        self.measured = {
+            k: m if m.x0_mm is None else replace(m, x0_mm=m.x0_mm + right) for k, m in self.measured.items()
+        }
+        self.bar_x = {slot: x + right for slot, x in self.bar_x.items()}
+        self.heights = {s: self.bar_heights[s] for s in self.heights if s in self.bar_heights}
+        self.width, self.height = size[0], target_h
+
     def size_grid(self) -> None:
         """Rows as high and columns as wide as what they hold; what spans several stretches the last of them."""
         self.rows = [_Track() for _ in self.grid]
         self.cols = [_Track() for _ in self.grid[0]]
         need = {}
         for k, m in self.measured.items():
-            letter = float(LAYOUT_TOKENS.panel_label_extra_mm) if k in self.lettered else 0.0
+            extra_up = float(self.specs[k].meta.get("room_up", 0.0)) / _PT
+            letter = (float(LAYOUT_TOKENS.panel_label_extra_mm) if k in self.lettered else 0.0) + extra_up
             need[k] = (m.left_mm, m.data_w_mm, m.right_mm), (m.top_mm + letter, m.data_h_mm, m.bottom_mm)
         for k, (across, down) in need.items():
             self._hold(self.rows, self.spans[k][0], down)
@@ -361,9 +448,32 @@ class _Page:
 
     def justify(self, flexible: Collection[Any], beside_bar: Mapping[Any, Any]) -> None:
         self.justified = True
-        self.width, self.bar_x = _justify_rows(
-            self.grid, self.measured, self.rooms, flexible, beside_bar, self.margin, self.gap, self.max_w
-        )
+        natural = dict(self.measured)
+
+        def rows() -> None:
+            self.width, self.bar_x = _justify_rows(
+                self.grid, self.measured, self.rooms, flexible, beside_bar, self.margin, self.gap, self.max_w
+            )
+
+        rows()
+        wrapped = {}
+        for k in (k for k in flexible if k in natural and self.measured[k].data_w_mm < natural[k].data_w_mm - 0.5):
+            now, was = self._drawn_as_wide_as(k, round(self.measured[k].data_w_mm)), natural[k]
+            sides = {a: getattr(now, a) for a in ("top_mm", "bottom_mm", "left_mm", "right_mm")}
+            if any(v > getattr(was, a) + 1.5 for a, v in sides.items()):
+                sides = {a: max(getattr(was, a), v) for a, v in sides.items()}
+                wrapped[k] = replace(was, **sides, min_w_mm=max(was.min_w_mm, now.min_w_mm))
+        if wrapped:
+            self.measured = natural | wrapped
+            self.size_grid()
+            rows()
+
+    def _drawn_as_wide_as(self, k: Any, width: int) -> Measured:
+        """Panel ``k`` with a data box of ``width`` mm: narrow panels wrap their text, which then needs other room."""
+        if (k, width) not in self.narrow:
+            with trial():
+                self.narrow[k, width] = measure(self.specs[k], self.style, (width / self.natural_w[k], 1.0))
+        return self.narrow[k, width]
 
     def scale_to_fit(self) -> None:
         self.scale = min(1.0, self.max_w / self.width) if self.width > self.max_w + 1e-6 else 1.0
@@ -410,9 +520,12 @@ class _Page:
         return [x / self.width, y / self.height, w / self.width, h / self.height]
 
     def _lower(self, k: Any) -> float:
-        """How far a panel in the middle of its row is below the top of the row."""
-        row = self.rows[self.spans[k][0].start]
-        return 0.5 * (row.data - self.measured[k].data_h_mm) if self.specs[k].meta.get("middle") else 0.0
+        """How far a panel in the middle of its row, with the names above it, is below the top of the row."""
+        meta = self.specs[k].meta
+        if not meta.get("middle"):
+            return 0.0
+        free = 0.5 * (self.rows[self.spans[k][0].start].data - self.measured[k].data_h_mm)
+        return free + min(free, 0.5 * meta.get("letter_up", 0.0) / _PT / self.scale)
 
     def _letter_right(self, k: Any) -> float:
         """Points from the axes edge to the panel edge, where letters and names line up."""
@@ -420,8 +533,15 @@ class _Page:
         return self.scale * (m.inset_mm if m.letter_mm is None else m.letter_mm) * _PT
 
     def _letter_up(self, k: Any) -> float:
-        """Points from the top of the first axes to the letter, above the usual distance."""
-        return self.specs[k].meta.get("letter_up", 0.0) + self.scale * self._lower(k) * _PT
+        """Points from the top of the first axes to the letter, above the usual distance.
+
+        Letters and names of a row stand on one line, that of the highest.
+        """
+        row = self.spans[k][0].start
+        beside = [j for j in self.specs if self.spans[j][0].start == row]
+        low = {j: self.scale * (self._lower(j) - self.measured[j].over_mm) * _PT for j in beside}
+        up = max(self.specs[j].meta.get("letter_up", 0.0) - below for j, below in low.items())
+        return max(up, 0.0) + low[k]
 
     def _left(self, k: Any) -> float:
         m, cols = self.measured[k], self.spans[k][1]
@@ -436,6 +556,9 @@ class _Page:
     def draw_panels(self) -> Any:
         self.fig = canvas(self.scale * self.width, self.scale * self.height, self.active.facecolor)
         self.fig._brainplot_compose_scale = self.scale
+        for k, spec in self.specs.items():
+            if spec.kind == "single":
+                spec.meta["row_up"] = self._letter_up(k)
         for k, m in self.measured.items():
             row = self.rows[self.spans[k][0].start]
             x, y = self._left(k), self.height - row.start - row.before - self._lower(k) - m.data_h_mm
@@ -473,14 +596,17 @@ class _Page:
     def draw_bars(self) -> None:
         for slot, guide in self.bars.items():
             x = self.bar_x.get(slot, self.cols[self.spans[slot][1].start].start)
-            y, height = self._bar_place(slot, guide)
-            cax = self.fig.add_axes(self._box(x, y, float(LAYOUT_TOKENS.cbar_width_mm), height))
-            draw_bar(self.fig, cax, guide, self.titles.get(slot), self.active)
-            if self.bar_look:
-                apply_look(cax, self.bar_look, "colorbar")
+            for y, height in self._bar_places(slot, guide):
+                cax = self.fig.add_axes(self._box(x, y, float(LAYOUT_TOKENS.cbar_width_mm), height))
+                draw_bar(self.fig, cax, guide, self.titles.get(slot), self.active)
+                if self.bar_look:
+                    apply_look(cax, self.bar_look, "colorbar")
 
-    def _bar_place(self, slot: Any, guide: ColorGuide) -> tuple[float, float]:
-        """Lower end and height of a bar: beside the drawn heads (their axes also hold the nose) or images it belongs to."""
+    def _bar_places(self, slot: Any, guide: ColorGuide) -> list[tuple[float, float]]:
+        """Lower end and height of each bar: beside the drawn heads (their axes also hold the nose) or images it is for.
+
+        In ``bp.compose`` every row of heads has a bar.
+        """
         self.fig.canvas.draw()  # equal-aspect boxes settle only after a draw
         height = self.bar_heights[slot]
         axes = [ax for k in self._served(slot, guide) for ax in self.measured[k].axes]
@@ -489,13 +615,19 @@ class _Page:
         if self.justified and self.specs[_owner(slot)].kind == "single":
             box = self.first_axes[_owner(slot)].get_window_extent()
             ends = [(box.y0, box.y1)]
-        elif not ends and slot not in self.heights:
+        elif not ends:
             ends = [(b.y0, b.y1) for b in (ax.get_window_extent() for ax in axes)]
         if not ends:
-            return self._middle(slot) - 0.5 * height, height
+            return [(self._middle(slot) - 0.5 * height, height)]
         mm = 25.4 / float(self.fig.dpi) / self.scale
+        if self.justified and any(h is not None for h in heads):
+            rows: list[tuple[float, float]] = []
+            for low, high in sorted(ends):
+                if not rows or low >= rows[-1][1]:
+                    rows.append((low, high))
+            return [(0.5 * mm * (low + high) - 0.5 * height, height) for low, high in rows]
         low, high = min(e[0] for e in ends) * mm, max(e[1] for e in ends) * mm
-        return (0.5 * (low + high) - 0.5 * height, height) if slot in self.heights else (low, high - low)
+        return [(0.5 * (low + high) - 0.5 * height, height) if slot in self.heights else (low, high - low)]
 
     def finish(self) -> None:
         """No titles above the axes, and a letter for each panel."""
@@ -567,73 +699,212 @@ def _justify_rows(
     gap: float,
     max_w: float,
 ) -> tuple[float, dict[Any, float]]:
-    """Give all rows the same left and right edge by widening the ``flexible`` panels; places go into ``measured``.
+    """Give all rows the same left and right edge; the places and widths of the panels go into ``measured``.
 
-    A row without such a panel gets larger gaps instead, first between the heads of its scalp maps, then between its
-    panels; a panel that is alone in its row stands in the middle when much room is left.
+    Rows of equally many panels have the same columns, all of one width. Where a panel does not fit into them, each row
+    shares out its own room. A panel alone in its row is as wide as one of the others, in the middle.
 
-    Returns the width of the figure and the left edge of each colour bar. Rows with equally many cells line up too;
-    a panel in ``beside_bar`` leaves as much room as that bar takes in another row.
+    Returns the width of the figure and the left edge of each colour bar. A panel in ``beside_bar`` leaves as much room
+    as that bar takes in another row.
     """
     rows = [[k for k in row if k in measured or k in rooms and _is_bar(k)] for row in grid]
     rows = [[c for k in row for c in ([k, (beside_bar[k],)] if beside_bar.get(k) in rooms else [k])] for row in rows]
     rooms = {**rooms, **{(bar,): rooms[bar] for bar in beside_bar.values() if bar in rooms}}
-    rows = [r for r in rows if r]
+    cells = _cells([r for r in rows if r], measured, rooms)
+    natural = [sum(c.left + measured[c.k].data_w_mm + c.right + gap for c in row) - gap for row in cells]
+    page = _Rows(measured, flexible, margin, gap)
+    groups = [[row for row in cells if len(row) == n] for n in sorted({len(row) for row in cells}, reverse=True)]
+    natural += [page.columns(rows, page.wished)[0] for rows in groups if len(rows) > 1]
+    width = min(max_w, max(2 * margin + max(natural), _widest_key(rooms, margin, max_w)))
+    page.room = width - 2 * margin
+    for alike in groups:  # a panel alone comes last: it follows the others
+        n = len(alike[0])
+        if len(alike) > 1 and n > 1 and page.same_columns(alike):
+            continue
+        for row in alike:
+            i = cells.index(row) + 1
+            if n > 1 or not page.as_wide_as_others(row[0], cells):
+                page.share_out(row, i)
+    return width, page.bars
 
+
+def _aligned_sides(rows: Sequence[Sequence[tuple[float, float, float]]]) -> tuple[dict[Any, float], dict[Any, float]]:
+    """The room left and right of every box, equal at the edges of the figure and in rows of equally many cells."""
+    out = []
+    for side, outermost in ((0, lambda row: 0), (2, lambda row: len(row) - 1)):
+        room = {(r, i): cell[side] for r, row in enumerate(rows) for i, cell in enumerate(row)}
+        groups: dict[Any, list[tuple[int, int]]] = {}
+        for r, i in room:
+            groups.setdefault("edge" if i == outermost(rows[r]) else (len(rows[r]), i), []).append((r, i))
+        for cells in groups.values():
+            room.update(dict.fromkeys(cells, max(room[c] for c in cells)))
+        out.append(room)
+    return out[0], out[1]
+
+
+class _Cell(NamedTuple):
+    """A panel in its row with the room it needs at both sides; its colour bars follow at these distances."""
+
+    k: Any
+    left: float
+    right: float
+    bars: dict[Any, float]
+
+
+def _cells(
+    rows: Sequence[Sequence[Any]], measured: Mapping[Any, Measured], rooms: Mapping[Any, _Room]
+) -> list[list[_Cell]]:
     def sides(k: Any) -> tuple[float, float, float]:
         if k in measured:
             return measured[k].left_mm, measured[k].data_w_mm, measured[k].right_mm
         return 0.0, rooms[k].width, rooms[k].right
 
-    def boxes(row: Sequence[Any]) -> float:
-        return sum(sides(k)[1] for k in row)
-
-    left = {(r, i): sides(k)[0] for r, row in enumerate(rows) for i, k in enumerate(row)}
-    right = {(r, i): sides(k)[2] for r, row in enumerate(rows) for i, k in enumerate(row)}
-    for side, at in ((left, lambda row, i: i), (right, lambda row, i: i - len(row))):
-        groups: dict[Any, list[tuple[int, int]]] = {}
-        for r, i in side:
-            outer = at(rows[r], i) == (0 if side is left else -1)
-            groups.setdefault("edge" if outer else (len(rows[r]), i), []).append((r, i))
-        for cells in groups.values():
-            most = max(side[c] for c in cells)
-            side.update(dict.fromkeys(cells, most))
-
-    def before(row: Sequence[Any], i: int) -> float:
-        return 0.0 if i == 0 else float(LAYOUT_TOKENS.cbar_gap_mm) if row[i] in rooms else gap
-
-    around = [sum(left[r, i] + right[r, i] + before(row, i) for i in range(len(row))) for r, row in enumerate(rows)]
-    natural = [2 * margin + around[r] + boxes(row) for r, row in enumerate(rows)]
-    width, bars = min(max_w, max(natural)), {}
+    left, right = _aligned_sides([[sides(k) for k in row] for row in rows])
+    out: list[list[_Cell]] = []
     for r, row in enumerate(rows):
-        spare, stretch = width - natural[r], [k for k in row if k in flexible]
-        room = boxes(stretch)
-        if stretch and room + spare < _NARROWEST * room:
-            raise ValueError(
-                f"Row {r + 1} needs {natural[r]:.0f} mm and has {width:.0f}; put its panels on more rows, or give fewer."
-            )
-        if not stretch:
-            _widen_gaps(measured, [k for k in row if k in measured], spare)
-        inner = [k for k in row[1:] if k in measured]
-        left_over = 0.0 if stretch else width - 2 * margin - around[r] - boxes(row)
-        x = margin
+        out.append([])
         for i, k in enumerate(row):
-            x += before(row, i) + left[r, i] + (left_over / len(inner) if k in inner else 0.0)
-            w = sides(k)[1]
-            if k in stretch:
-                w += spare * w / room
-            if k in rooms:
-                bars[k] = x
-            else:
-                measured[k] = replace(measured[k], data_w_mm=w, x0_mm=x)
-            x += w + right[r, i]
-        panels = [k for k in row if k in measured]
-        if len(panels) == 1 and not stretch:
-            m = measured[panels[0]]
-            if m.spec.kind == "templates" or left_over > _MUCH_ROOM * width:
-                measured[panels[0]] = _in_the_middle(m, x, width - margin)
-                bars |= {k: bars[k] + 0.5 * (width - margin - x) for k in row if k in bars}
-    return width, bars
+            if k in measured:
+                out[-1].append(_Cell(k, left[r, i], right[r, i], {}))
+            elif out[-1]:
+                cell = out[-1][-1]
+                at = cell.right + float(LAYOUT_TOKENS.cbar_gap_mm) + left[r, i]
+                cell.bars[k] = at
+                out[-1][-1] = cell._replace(right=at + rooms[k].width + right[r, i])
+    return [row for row in out if row]
+
+
+class _Rows:
+    """Places in rows that begin at ``start`` and have ``room`` mm; ``flexible`` panels take any width."""
+
+    def __init__(self, measured: dict[Any, Measured], flexible: Collection[Any], start: float, gap: float) -> None:
+        self.measured, self.flexible, self.start, self.gap = measured, flexible, start, gap
+        self.room = 0.0
+        self.bars: dict[Any, float] = {}
+
+    def put(self, cell: _Cell, m: Measured, x: float, wide: float) -> None:
+        """The panel of ``cell`` at ``x`` with a data box of ``wide`` mm, its bars behind it."""
+        self.measured[cell.k] = replace(m, x0_mm=x, data_w_mm=wide)
+        self.bars |= {k: x + wide + at for k, at in cell.bars.items()}
+
+    def least(self, cell: _Cell) -> float:
+        """The smallest width of a data box; a key above it must not be cut off."""
+        m = self.measured[cell.k]
+        if cell.k not in self.flexible:
+            return m.data_w_mm
+        after = min(cell.bars.values(), default=cell.right)
+        return max(_NARROWEST * m.data_w_mm, m.min_w_mm + 0.5 - after if m.min_w_mm > 0 else 0.0)
+
+    def wished(self, cell: _Cell) -> float:
+        """The width of a data box that is not narrowed for the sake of the maps in its column."""
+        m = self.measured[cell.k]
+        return max(self.least(cell), min(m.data_w_mm, _WIDE * m.data_h_mm))
+
+    def columns(
+        self, rows: Sequence[Sequence[_Cell]], width: Callable[[_Cell], float]
+    ) -> tuple[float, list[float], list[float]]:
+        """The room for columns of one width, that of the widest panel, and what each needs at its left and right."""
+        columns = list(zip(*rows))
+        left = [max(c.left for c in column) for column in columns]
+        found = []
+        for inside in ({c.k for row in rows for c in row if self.measured[c.k].spec.kind != "single"}, set()):
+            right = [max(0.0 if c.k in inside else c.right for c in column) for column in columns]
+            wide = max(width(c) + (c.right if c.k in inside else 0.0) for row in rows for c in row)
+            around = sum(left) + sum(right) + (len(columns) - 1) * self.gap
+            found.append((around + len(columns) * wide, left, right))
+        return min(found, key=lambda f: f[0])
+
+    def same_columns(self, rows: Sequence[Sequence[_Cell]]) -> bool:
+        """Columns of one width, if every panel fits; the bar of scalp maps may stand inside their cell."""
+        for width in (self.wished, self.least):
+            needed, left, right = self.columns(rows, width)
+            if needed <= self.room + 0.01:
+                break
+        else:
+            return False
+        wide = (self.room - sum(left) - sum(right) - (len(left) - 1) * self.gap) / len(left)
+        x = self.start
+        for column, before, after in zip(zip(*rows), left, right):
+            for c in column:
+                self.in_cell(c, x + before, wide, after)
+            x += before + wide + after + self.gap
+        return True
+
+    def in_cell(self, c: _Cell, x: float, wide: float, after: float) -> None:
+        """Flexible panels fill the cell, others stand at its left; scalp maps in the middle, their letter at the left."""
+        m = self.measured[c.k]
+        if m.spec.kind == "single":
+            self.put(c, m, x, wide if c.k in self.flexible else m.data_w_mm)
+            return
+        own = min(c.right, wide + after - m.data_w_mm)
+        _widen_gaps(self.measured, [c.k], wide - m.data_w_mm - own)
+        m = replace(self.measured[c.k], x0_mm=x)
+        end = x + m.data_w_mm + own
+        m = _in_the_middle(m, end, max(end, x + wide))
+        self.put(c, m, m.x0_mm, m.data_w_mm)
+
+    def as_wide_as_others(self, cell: _Cell, rows: Sequence[Sequence[_Cell]]) -> bool:
+        """A panel alone, with several in another row, as wide as one of these and in the middle, if room is left."""
+        others = [self.measured[c.k].data_w_mm for row in rows if len(row) > 1 for c in row if c.k in self.flexible]
+        if not others or cell.k not in self.flexible:
+            return False
+        m = self.measured[cell.k]
+        wide = max(m.data_w_mm, *others)
+        spare = self.room - cell.left - wide - cell.right
+        if spare > _MUCH_ROOM * self.room:
+            self.put(cell, m, self.start + cell.left + 0.5 * spare, wide)
+        return spare > _MUCH_ROOM * self.room
+
+    def share_out(self, row: Sequence[_Cell], number: int) -> None:
+        """A row from edge to edge: flexible panels take what is left, else the gaps, first those between heads."""
+        room = self.room - sum(c.left + c.right for c in row) - (len(row) - 1) * self.gap
+        wide = {c.k: self.measured[c.k].data_w_mm for c in row}
+        stretch = [c for c in row if c.k in self.flexible]
+        spare = room - sum(wide.values())
+        if stretch:
+            wide |= _shared(wide, {c.k: self.least(c) for c in stretch}, spare + sum(wide[c.k] for c in stretch))
+            fits = sum(wide.values()) <= room + 0.01
+        else:
+            fits = -spare <= (len(row) - 1) * max(0.0, self.gap - _SMALLEST_GAP) + 0.5
+            _widen_gaps(self.measured, list(wide), spare)
+            wide = {k: self.measured[k].data_w_mm for k in wide}
+        if not fits:
+            raise ValueError(
+                f"Row {number} needs {self.room - spare + 2 * self.start:.0f} mm and has "
+                f"{self.room + 2 * self.start:.0f}; put its panels on more rows, or give fewer."
+            )
+        between = (room - sum(wide.values())) / max(1, len(row) - 1)
+        x = self.start
+        for c in row:
+            self.put(c, self.measured[c.k], x + c.left, wide[c.k])
+            x += c.left + wide[c.k] + c.right + self.gap + between
+        if len(row) == 1 and not stretch:
+            (c,), m = row, self.measured[row[0].k]
+            if m.spec.kind == "templates" or between > _MUCH_ROOM * (self.room + 2 * self.start):
+                edge = self.start + self.room
+                m = _in_the_middle(m, edge - between, edge)
+                self.put(c, m, m.x0_mm, m.data_w_mm)
+
+
+def _shared(wide: Mapping[Any, float], least: Mapping[Any, float], room: float) -> dict[Any, float]:
+    """``room`` in proportion to the widths ``wide``; a panel that would get less than its ``least`` keeps that."""
+    held: dict[Any, float] = {}
+    while free := [k for k in least if k not in held]:
+        share = (room - sum(held.values())) / sum(wide[k] for k in free)
+        if not (small := {k: least[k] for k in free if share * wide[k] < least[k]}):
+            return held | {k: share * wide[k] for k in free}
+        held |= small
+    return held
+
+
+def _widest_key(rooms: Mapping[Any, _Room], margin: float, max_w: float) -> float:
+    """The width the widest key needs, with its margins."""
+    widest = max((2 * margin + room.width for slot, room in rooms.items() if _is_key(slot)), default=0.0)
+    if widest > max_w + 0.5:
+        raise ValueError(
+            f"The legend needs {widest:.0f} mm and has {max_w:.0f}; shorten condition names or increase max_width_mm."
+        )
+    return widest
 
 
 def _widen_gaps(measured: dict[Any, Measured], maps: Sequence[Any], spare: float) -> None:

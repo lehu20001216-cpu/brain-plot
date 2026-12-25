@@ -6,8 +6,10 @@ from collections.abc import Mapping
 
 import numpy as np
 
+from brainplot._aliases import current_caller
 from brainplot._house import ERP_CMAP, MM, TOPO, common_sphere
-from brainplot._inputs import check_channels, require_voltage, scale_eeg, seconds
+from brainplot._inputs import check_channels, check_mne_volts, parse_eeg_unit, require_voltage, seconds
+from brainplot._masks import check_volts_array
 from brainplot._parts import LOOKS, note, part_looks, size_in, tag
 from brainplot._style import resolve_active_style
 from brainplot._render._axes import apply_style, house_font, new_ax, own_colorbar, style_colorbar
@@ -99,6 +101,7 @@ def draw_topomap(values, pos, *, axes, show=False, look=None, **kwargs):
     """Draw a prepared map using MNE; callers supply the axis and render settings, ``look`` the looks of the parts."""
     from mne.viz import plot_topomap
 
+    from .._slide_helpers import centred
     from .._style import resolve_active_style
 
     _validate_topomap_min_channels(values, pos)
@@ -120,6 +123,8 @@ def draw_topomap(values, pos, *, axes, show=False, look=None, **kwargs):
         if lines is None:
             kwargs["contours"] = 0
     before = set(axes.lines)
+    if "sphere" in kwargs:
+        pos, kwargs["sphere"] = centred(pos, kwargs["sphere"])
     im, cn = plot_topomap(values, pos, axes=axes, show=show, **kwargs)
     axes._brainplot_is_topomap = True
     tag("image", im)
@@ -176,23 +181,26 @@ def _picked_info(info, picks, ch_type):
 
 
 _DIMENSIONLESS_UNITS = frozenset({"t", "F", "a.u.", "dB"})
+_PLAIN_VOLTAGE_UNITS = frozenset({"V", "mV", "uV", "µV", "μV"})
 
 
-def _factor(unit, kind, is_evoked):
-    if is_evoked and unit is not None:
-        raise ValueError("unit applies only to arrays; Evoked already stores data in SI units.")
-    if not is_evoked and unit in _DIMENSIONLESS_UNITS:
-        return 1.0
+def _factor_and_label(unit, kind, is_evoked):
     if kind in {"eeg", "ecog", "seeg", "dbs"}:
-        if is_evoked:
-            return 1e6
-        if unit is None:
+        if not is_evoked and unit is None:
             raise ValueError("Set unit='V', unit='mV', or unit='uV' for EEG arrays.")
-        return scale_eeg(unit)
+        return parse_eeg_unit(unit, is_evoked=is_evoked)
+    if unit is not None and unit not in _PLAIN_VOLTAGE_UNITS:
+        if not isinstance(unit, str) or not unit.strip():
+            raise ValueError(f"unit must be a non-empty string; got {unit!r}.")
+        return 1.0, unit, False
     native = {"mag": "T", "grad": "T/m"}
     if not is_evoked and (kind not in native or unit != native[kind]):
         raise ValueError(f"Specify the native SI unit for {kind!r} maps (mag='T', grad='T/m').")
-    return 1.0
+    return 1.0, native.get(kind, ""), True
+
+
+def _factor(unit, kind, is_evoked):
+    return _factor_and_label(unit, kind, is_evoked)[0]
 
 
 def _window_average(value):
@@ -232,7 +240,21 @@ def _resolve_topomap_masks(mask, is_evoked, n_channels, n_maps, idx, data_times,
     raise ValueError(f"mask must have shape (n_channels,), (n_maps, n_channels){extra} matching info.")
 
 
-def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_channels=None):
+def check_map_volts(values, kind, unit, is_evoked):
+    """Refuse EEG maps in µV where volts belong, and the other way round."""
+    if kind not in {"eeg", "ecog", "seeg", "dbs"}:
+        return
+    who = f"bp.{current_caller.get() or 'topo.topomap'}"
+    _, _, is_voltage = parse_eeg_unit(unit, is_evoked=is_evoked)
+    if not is_voltage:
+        return
+    if is_evoked:
+        check_mne_volts(values, who)
+    elif unit in _PLAIN_VOLTAGE_UNITS:
+        check_volts_array(values, unit, caller=who)
+
+
+def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_channels=None, check=True):
     import mne
 
     if mask is not None and highlight_channels is not None:
@@ -251,7 +273,7 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_ch
     n_channels = len(info["ch_names"])
     if is_evoked and kind in {"eeg", "ecog", "seeg", "dbs"}:
         require_voltage(picked)
-    scale = _factor(unit, kind, is_evoked)
+    scale, _, _ = _factor_and_label(unit, kind, is_evoked)
     nearest_idx: list[int] = []
     if is_evoked:
         if centers is None:
@@ -287,6 +309,8 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_ch
             raise ValueError("The number of times must match the number of array maps.")
         values = raw[:, idx]
     # MNE receives prepared values and private channel metadata only.
+    if check:
+        check_map_volts(values, kind, unit, is_evoked)
     values = values * scale
     check_channels(values.T, [info["ch_names"][i] for i in idx], "Scalp map")
     masks = [None] * len(values)
@@ -440,6 +464,75 @@ def _time_centers(times):
     return np.array([seconds([value], size=1, name="times")[0] for value in arr], dtype=float)
 
 
+def _prepare_topomap_axes(ax, subfig, cax, style):
+    """Validate and create or reuse the target topomap Axes and optional colorbar Axes."""
+    from matplotlib.axes import Axes
+    from matplotlib.figure import SubFigure
+
+    if ax is not None and subfig is not None:
+        raise ValueError("Cannot specify both 'ax' and 'subfig'.")
+    if cax is not None and ax is None and subfig is None:
+        raise ValueError("Supply 'ax' or 'subfig' when passing an explicit colorbar 'cax'.")
+
+    own_fig = ax is None and subfig is None
+    auto_subfig_cax = None
+    if subfig is not None:
+        if not isinstance(subfig, SubFigure):
+            raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
+        if cax is None:
+            ax, auto_subfig_cax = subfig.subplots(1, 2, gridspec_kw={"width_ratios": [1.0, 0.08]})
+        else:
+            ax = subfig.add_subplot(111)
+    else:
+        ax = new_ax(ax, mode="topomap", style=style)
+
+    active_cax = cax if cax is not None else auto_subfig_cax
+    if cax is not None:
+        if not isinstance(cax, Axes) or cax is ax or _root_figure(cax) is not _root_figure(ax):
+            raise ValueError("cax must be a separate Matplotlib Axes in the same Figure as ax.")
+    return ax, active_cax, own_fig
+
+
+def _attach_topomap_colorbar(ax, im, *, active_cax, own_fig, styled, look, vlim, cbar_unit, compose):
+    """Attach the standalone or supplied colorbar and size an owned figure."""
+    if compose:
+        return
+    bar = None
+    if styled is not None and (active_cax is not None or own_fig):
+        bar = look("colorbar")
+        if bar is None and active_cax is not None:
+            active_cax.set_visible(False)
+            active_cax = None
+    if active_cax is not None:
+        cb = _root_figure(ax).colorbar(im, cax=active_cax)
+        style_colorbar(
+            cb,
+            vlim=vlim,
+            label=cbar_unit if bar is None else bar["label"] or cbar_unit,
+            size=6 if bar is None else bar["size"],
+        )
+        tag("colorbar", cb.ax)
+    elif own_fig:
+        from .._house import MM
+        from .._tokens import LAYOUT_TOKENS
+
+        shown_bar_label = cbar_unit if bar is None else bar["label"] or cbar_unit
+        extra_w_mm = max(0.0, (len(str(shown_bar_label)) - 4) * 1.6) if shown_bar_label else 0.0
+        size = (LAYOUT_TOKENS.topo_single_fig_w_mm + extra_w_mm) * MM, LAYOUT_TOKENS.topo_single_fig_h_mm * MM
+        ax.figure.set_size_inches(*size_in(size), forward=True)
+        ax.figure.set_layout_engine("constrained")
+        if bar is not None:
+            cb = own_colorbar(
+                ax,
+                im,
+                vlim=vlim,
+                label=bar["label"] or cbar_unit,
+                shrink=0.72 if bar["length"] is None else bar["length"],
+                size=bar["size"],
+            )
+            tag("colorbar", cb.ax)
+
+
 def plot_topomap(
     data,
     *,
@@ -520,7 +613,16 @@ def plot_topomap(
     """
     centers = None if times is None else _time_centers(times)
     values, picked, kind, masks, idx, n_channels = _maps(
-        data, info, picks, ch_type, unit, centers, average, mask, highlight_channels=highlight_channels
+        data,
+        info,
+        picks,
+        ch_type,
+        unit,
+        centers,
+        average,
+        mask,
+        highlight_channels=highlight_channels,
+        check=not compose,  # a figure of panels has checked the data these maps are means of
     )
     if len(values) != 1:
         raise ValueError("plot_topomap requires exactly one map; use plot_topomap_row for multiple maps.")
@@ -546,37 +648,12 @@ def plot_topomap(
             marked=any(m is not None and np.any(m) for m in masks),
         )
     )
-    if ax is not None and subfig is not None:
-        raise ValueError("Cannot specify both 'ax' and 'subfig'.")
-    if cax is not None and ax is None and subfig is None:
-        raise ValueError("Supply 'ax' or 'subfig' when passing an explicit colorbar 'cax'.")
+    ax, active_cax, own_fig = _prepare_topomap_axes(ax, subfig, cax, style)
 
-    from matplotlib.axes import Axes
-    from matplotlib.figure import SubFigure
-
-    own_fig = ax is None and subfig is None
-    auto_subfig_cax = None
-    if subfig is not None:
-        if not isinstance(subfig, SubFigure):
-            raise TypeError("subfig must be a matplotlib.figure.SubFigure.")
-        if cax is None:
-            ax, auto_subfig_cax = subfig.subplots(1, 2, gridspec_kw={"width_ratios": [1.0, 0.08]})
-        else:
-            ax = subfig.add_subplot(111)
-    else:
-        ax = new_ax(ax, mode="topomap", style=style)
-
-    active_cax = cax if cax is not None else auto_subfig_cax
-    if cax is not None:
-        if not isinstance(cax, Axes) or cax is ax or _root_figure(cax) is not _root_figure(ax):
-            raise ValueError("cax must be a separate Matplotlib Axes in the same Figure as ax.")
+    import mne
 
     spec = apply_style(ax, style, mode="topomap")
-    cbar_unit = (
-        str(unit)
-        if unit in _DIMENSIONLESS_UNITS
-        else {"eeg": "µV", "ecog": "µV", "seeg": "µV", "dbs": "µV", "mag": "T", "grad": "T/m"}.get(kind, "")
-    )
+    _, cbar_unit, _ = _factor_and_label(unit, kind, isinstance(data, mne.Evoked))
     im, _cn = draw_topomap(
         values[0],
         picked,
@@ -586,41 +663,30 @@ def plot_topomap(
         look=styled,
         **house,
     )
+    ax._brainplot_source_data = [
+        {
+            "condition": str(label or ""),
+            "electrode": str(ch),
+            "time_ms": float(centers[0] * 1000.0) if centers is not None else "",
+            "value": float(val_i),
+            "unit": cbar_unit,
+        }
+        for ch, val_i in zip(picked["ch_names"], np.asarray(values[0], dtype=float))
+    ]
     _note_range(values, house["vlim"], cbar_unit, masks)
     if cbar_unit:
         ax._brainplot_cbar_unit = cbar_unit
-    bar = None
-    if styled is not None and not compose and (active_cax is not None or own_fig):
-        bar = look("colorbar")
-        if bar is None and active_cax is not None:
-            active_cax.set_visible(False)
-            active_cax = None
-    if active_cax is not None and not compose:
-        cb = _root_figure(ax).colorbar(im, cax=active_cax)
-        style_colorbar(
-            cb,
-            vlim=house["vlim"],
-            label=cbar_unit if bar is None else bar["label"] or cbar_unit,
-            size=6 if bar is None else bar["size"],
-        )
-        tag("colorbar", cb.ax)
-    elif own_fig and not compose:
-        from .._house import MM
-        from .._tokens import LAYOUT_TOKENS
-
-        size = LAYOUT_TOKENS.topo_single_fig_w_mm * MM, LAYOUT_TOKENS.topo_single_fig_h_mm * MM
-        ax.figure.set_size_inches(*size_in(size), forward=True)
-        ax.figure.set_layout_engine("constrained")
-        if bar is not None:
-            cb = own_colorbar(
-                ax,
-                im,
-                vlim=house["vlim"],
-                label=bar["label"] or cbar_unit,
-                shrink=0.72 if bar["length"] is None else bar["length"],
-                size=bar["size"],
-            )
-            tag("colorbar", cb.ax)
+    _attach_topomap_colorbar(
+        ax,
+        im,
+        active_cax=active_cax,
+        own_fig=own_fig,
+        styled=styled,
+        look=look,
+        vlim=house["vlim"],
+        cbar_unit=cbar_unit,
+        compose=compose,
+    )
     if label is not None and str(label) != "":
         _write_name(ax, look, str(label))
     elif centers is not None:
@@ -684,7 +750,7 @@ def level_with_head(row, cax, length=None):
     return row[-1].inset_axes([1.12, mid - length / 2, 0.12, length])
 
 
-def _row_axes(axes, n_maps, cax, subfig=None):
+def _row_axes(axes, n_maps, cax, subfig=None, *, unit_lbl=None):
     from matplotlib.axes import Axes
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure, SubFigure
@@ -721,12 +787,13 @@ def _row_axes(axes, n_maps, cax, subfig=None):
         from .._tokens import LAYOUT_TOKENS, snap_width_mm
 
         topo_s = LAYOUT_TOKENS.topo_row_mm
-        w_mm = snap_width_mm(topo_s * n_maps + 3.0 * max(0, n_maps - 1) + 18.0)
+        extra_r = max(0.0, (len(str(unit_lbl)) - 4) * 1.6) if unit_lbl else 0.0
+        w_mm = snap_width_mm(topo_s * n_maps + 3.0 * max(0, n_maps - 1) + 18.0 + extra_r)
         h_mm = topo_s + 16.0
         w_mm, h_mm = (v / MM for v in size_in((w_mm * MM, h_mm * MM)))
         fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=300, facecolor=resolve_active_style().facecolor)
         FigureCanvasAgg(fig)
-        left_mm, right_mm, top_mm, bottom_mm = 3.0, 20.0, 9.0, 7.5
+        left_mm, right_mm, top_mm, bottom_mm = 3.0, 20.0 + extra_r, 9.0, 7.5
         gap_mm = 2.0
         slot_w = (w_mm - left_mm - right_mm - (n_maps - 1) * gap_mm) / n_maps
         slot_h = h_mm - top_mm - bottom_mm
@@ -877,17 +944,24 @@ def plot_topomap_row(
             marked=any(m is not None and np.any(m) for m in masks),
         )
     )
-    unit_lbl = None
-    if unit in _DIMENSIONLESS_UNITS:
-        unit_lbl = str(unit)
-    elif kind in {"eeg", "ecog", "seeg", "dbs"}:
-        unit_lbl = "µV"
-    elif kind in {"mag", "grad"}:
-        unit_lbl = "T" if kind == "mag" else "T/m"
-    fig, row, active_cax = _row_axes(ax, len(values), cax, subfig=subfig)
-    for ax, val, name, marked in zip(row, values, labels, masks):
+    import mne
+
+    _, unit_lbl, _ = _factor_and_label(unit, kind, isinstance(data, mne.Evoked))
+    unit_lbl = unit_lbl or None
+    fig, row, active_cax = _row_axes(ax, len(values), cax, subfig=subfig, unit_lbl=unit_lbl)
+    for i, (ax, val, name, marked) in enumerate(zip(row, values, labels, masks)):
         apply_style(ax, style, mode="topomap")
         im, _ = draw_topomap(val, picked, axes=ax, ch_type=kind, mask=_shown_mask(styled, marked), look=styled, **house)
+        ax._brainplot_source_data = [
+            {
+                "condition": str(name or ""),
+                "electrode": str(ch),
+                "time_ms": float(centers[i] * 1000.0) if centers is not None else "",
+                "value": float(v),
+                "unit": unit_lbl or "",
+            }
+            for ch, v in zip(picked["ch_names"], np.asarray(val, dtype=float))
+        ]
         if unit_lbl is not None:
             ax._brainplot_cbar_unit = unit_lbl
         if name is not None:

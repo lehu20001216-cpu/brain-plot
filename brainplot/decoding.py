@@ -31,6 +31,54 @@ __all__ = ["plot"]
 _DECODING_KINDS = ("auto", *FIGURES["decoding"])
 
 
+def _refuse_over_one(values: Any, expects: str, remedy: str) -> None:
+    import numpy as np
+
+    arr = np.asarray(values, dtype=float)
+    peak = float(np.max(arr[np.isfinite(arr)], initial=0.0))
+    if peak > 1 + 1e-6:
+        raise ValueError(f"{expects}, but got values up to {peak:.3g}. {remedy}")
+
+
+def _check_confusion(data: Any) -> None:
+    """Refuse cells that are not shares of the true class: negative, in columns, or not adding up to one."""
+    import numpy as np
+
+    _refuse_over_one(
+        data,
+        "bp.decoding.confusion() expects row shares between 0 and 1",
+        'Divide each row by its sum (use normalize="true" in sklearn).',
+    )
+    cells = np.asarray(data, dtype=float)
+    if cells.ndim != 2 or cells.shape[0] != cells.shape[1]:
+        raise ValueError(f"A confusion matrix has a row and a column per class; got shape {cells.shape}.")
+    if (cells < 0).any():
+        raise ValueError("A confusion matrix has no negative shares.")
+    slack = 0.005 * len(cells) + 1e-6  # cells rounded to two decimals
+
+    def whole(axis: int) -> bool:
+        sums = np.nansum(cells, axis=axis)
+        return bool(np.all((np.abs(sums - 1) <= slack) | (sums == 0)))  # a class without trials is empty
+
+    if not whole(1):
+        turned = " The columns do, so the matrix may be transposed: rows are the true class." if whole(0) else ""
+        shown = ", ".join(f"{v:.0%}" for v in np.nansum(cells, axis=1)[:6])
+        raise ValueError(
+            f"Each row of a confusion matrix must add up to 100%; the rows give {shown}.{turned} "
+            'Divide each row by its sum (normalize="true" in sklearn).'
+        )
+
+
+def _refuse_nameless_curves(scores: Any, kwargs: Mapping[str, Any], stat_test: Any) -> None:
+    """Rows of a plain array may be people or conditions; only the caller knows."""
+    if scores.ndim == 2 and len(scores) > 1 and stat_test is None:
+        if kwargs.get("labels") is None and (kwargs.get("ci") is None or kwargs["ci"] is False):
+            raise ValueError(
+                f"{len(scores)} rows of scores: if they are people, pass ci=0.95 to draw their mean and its interval; "
+                "if they are conditions, name them with {name: curve} or labels=[...]."
+            )
+
+
 def _prepare_decoding_group(
     arr: Any, t_arr: Any, kwargs: dict[str, Any], stat_test: Any, alpha: float
 ) -> tuple[Any, Any, list[dict[str, Any]]]:
@@ -95,7 +143,7 @@ def plot(
         - ``times`` array (in seconds) when ``scores`` is passed as the second positional argument.
         - ``{condition: (n_subjects, n_times)}`` with ``times=...``: one curve each, the mean (``ci=0.95`` adds its interval).
         - ``scores`` array when ``times=...`` is passed as a keyword argument.
-        - Class × class counts or shares for ``kind='confusion'``.
+        - Class × class shares for ``kind='confusion'``: rows are the true class and add up to 1.
     scores : array-like | None, optional
         Decoding scores array when ``data`` is ``times``.
     kind : {'auto', 'decoding', 'generalization', 'confusion'}, default 'auto'
@@ -137,6 +185,7 @@ def plot(
     if kind == "confusion":  # rows true class, columns predicted class, cells as shares of each row
         from . import stats
 
+        _check_confusion(data)
         cells = {
             "cmap": MAGNITUDE_CMAP,
             "fmt": ".0%",
@@ -181,6 +230,16 @@ def plot(
     )
 
     figure = "generalization" if is_gen else "decoding"
+    has_own_label = post_opts.get("ylabel") is not None or (
+        "metric" in kwargs and str(kwargs["metric"]).strip().upper() != "AUC"
+    )
+    has_own_chance = "chance" in kwargs and (kwargs["chance"] is None or not np.isclose(float(kwargs["chance"]), 0.5))
+    if not has_own_label and not has_own_chance:
+        _refuse_over_one(
+            arr,
+            f"bp.decoding.{figure}() uses AUC (0 to 1) by default",
+            "Divide scores by 100 if they are percentages (or pass metric=/ylabel= and chance= for another score).",
+        )
     style_ov = extract_style_overrides(kwargs, keep=frozenset({"cmap"}), figure=figure)
     with scoped_style(style_ov) as active:
         if is_gen:
@@ -247,6 +306,7 @@ def plot(
         from ._render.decoding import plot_mvpa_timecourse
 
         prepare_axes_and_cax(kwargs, with_cax=False)
+        _refuse_nameless_curves(arr, kwargs, stat_test)
         plot_scores, stat_res, prov_steps_tc = _prepare_decoding_group(arr, t_arr, kwargs, stat_test, alpha)
         ax_out = plot_mvpa_timecourse(times_arg, plot_scores, alpha=alpha, **kwargs)
         if stat_res is not None:

@@ -254,6 +254,37 @@ def _check_xlim_seconds(target_ax: Any, lo: float, hi: float, *, unit: str | Non
         )
 
 
+def _remind_points_outside_ylim(disp: Display, ax: Any, lo: float, hi: float) -> None:
+    """Warn and note in the caption when ``ylim=`` hides plotted single-value points."""
+    import numpy as np
+
+    own = {ax, *ax.get_shared_y_axes().get_siblings(ax)}  # bp.compose has other panels on the same figure
+    point_artists = [art for art in disp.parts.get("point", ()) if art.axes in own]
+    ys: list[np.ndarray] = []
+    for art in point_artists:
+        if hasattr(art, "get_offsets"):
+            offs = np.asarray(art.get_offsets(), dtype=float)
+            if offs.ndim == 2 and offs.shape[1] == 2 and offs.size:
+                ys.append(offs[:, 1])
+        elif hasattr(art, "get_ydata"):
+            yd = np.asarray(art.get_ydata(), dtype=float)
+            if yd.size:
+                ys.append(yd)
+    if not ys:
+        return
+    vals = np.concatenate(ys)
+    vals = vals[np.isfinite(vals)]
+    if not vals.size:
+        return
+    outside = int(np.sum((vals < lo) | (vals > hi)))
+    if outside:
+        from ._parts import remind
+
+        msg = f"{outside} of {int(vals.size)} values lie outside ylim."
+        remind(msg)
+        disp.caption(" ".join(filter(None, [disp.caption(), msg])))
+
+
 def apply_post_plot_options(
     disp: Display,
     opts: dict[str, Any] | None,
@@ -294,14 +325,31 @@ def apply_post_plot_options(
         if target_ax.yaxis_inverted() and lo < hi:  # limits do not turn an axis that points down
             lo, hi = hi, lo
         target_ax.set_ylim(lo, hi)
+        if call_figure() == "bar" and (min(lo, hi) > 0 or max(lo, hi) < 0):
+            from ._parts import remind
+
+            msg = "ylim leaves out 0, so bar lengths no longer compare."
+            remind(msg)
+            disp.caption(" ".join(filter(None, [disp.caption(), msg])))
+        if call_figure() in ("points", "interaction", "raincloud", "bar", "paired"):  # these draw every value
+            _remind_points_outside_ylim(disp, target_ax, min(lo, hi), max(lo, hi))
     settle_keys(grow=0.0 if "ylim" in opts else 0.3)
     if "title" in opts:
         key = key_height_pt(target_ax)
         target_ax.set_title(str(opts["title"]), pad=key + 4 if key else None)
+        from ._render._axes import house_families
+
+        target_ax.title.set_fontfamily(house_families())
     if "xlabel" in opts:
         target_ax.set_xlabel(str(opts["xlabel"]))
+        from ._render._axes import house_families
+
+        target_ax.xaxis.label.set_fontfamily(house_families())
     if "ylabel" in opts:
         target_ax.set_ylabel(str(opts["ylabel"]))
+        from ._render._axes import house_families
+
+        target_ax.yaxis.label.set_fontfamily(house_families())
     if "caption" in opts:
         disp.caption(str(opts["caption"]))
     if "save" in opts:

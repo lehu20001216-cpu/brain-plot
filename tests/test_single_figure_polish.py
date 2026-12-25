@@ -198,6 +198,8 @@ def test_bar_shows_the_95_percent_interval_and_the_people():
 
 def test_box_keeps_values_past_the_whiskers():
     ax = bp.behavior.box({"A": [*np.linspace(0, 1, 30), 9.0]}).ax
+    assert 9.0 in ax.collections[0].get_offsets()[:, 1] and ax.get_ylim()[1] > 9
+    ax = bp.behavior.box({"A": [*np.linspace(0, 1, 30), 9.0]}, show_points=False).ax
     assert any(9.0 in np.asarray(ln.get_ydata()) and ln.get_marker() == "o" for ln in ax.lines)
 
 

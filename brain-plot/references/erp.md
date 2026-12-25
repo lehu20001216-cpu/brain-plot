@@ -1,108 +1,73 @@
-# ERP figures (`bp.erp.plot(...)` / `bp.erp.butterfly_topomap(...)`)
+# ERP and scalp maps (`bp.erp`, `bp.topo`)
 
-Read after `SKILL.md` when the request is an ERP figure (waveforms, topomaps, combo, overview). Spec keys:
-`spec.md`. The script enforces layout, style, naming and the data contract itself (developer reference:
-`docs/rules.md` in the repository; rule IDs in its messages point there) — you don't need those details to draw.
+Read after `SKILL.md`. Arguments and defaults: `help(bp.erp.waveform)`.
 
-## Commands
-
-| Command | Use |
+| Figure | Call |
 |---|---|
-| `brainplot inspect <data_dir>` / `bp.inspect(data_dir)` | Facts about the data: subjects, groups, conditions, channels, epoch, baseline. Run first. |
-| `bp.erp.butterfly_topomap(evoked)` | Optional butterfly + GFP + peak topomap overview (alias: `bp.erp.butterfly_topomap(evoked)`). |
-| `bp.erp.waveform_topomap(data, picks=..., windows=..., map_placement="side"\|"inset")` | Condition × group waveforms with scalp maps, from a `{group: {cond: Evoked}}` or `{cond: Evoked}` mapping). |
-| `bp.topo.topomap(data, components=...)` | Condition × component topomap table with optional `differences=` rows. |
-| `bp.compute.extract_gfp_peaks(...)` | Optional candidate windows (below). |
-| `bp.erp.plot(...)` | The figure(s). |
+| Waveforms, one electrode or the mean of several | `bp.erp.waveform` |
+| Waveforms beside the maps of every condition | `bp.erp.waveform_topomap` |
+| Waveforms, maps and mean amplitudes with a dot per person | `bp.erp.waveform_topomap_bar(..., windows={"N170": (0.11, 0.15)})` |
+| Contralateral against ipsilateral (N2pc, CDA, LRP) | `bp.erp.waveform(bp.contra_ipsi(left, right, picks=("PO7", "PO8")))` |
+| All channels of one condition with maps at the peaks | `bp.erp.butterfly_topomap` |
+| Difference wave with an interval | `bp.erp.difference` |
+| Single trials | `bp.erp.erpimage`, `bp.erp.erpimage_waveform` |
+| Scalp maps only, one or a table | `bp.topo.topomap` |
+| Where the electrodes are, regions in colour | `bp.topo.electrodes(info, rois={...})` |
 
-## Explore (optional, before windows are known)
+```python
+import brainplot as bp
 
-If the user doesn't yet know the components or windows, draw overview figures first — no interview needed: 3 × 3
-waveforms (F3 Fz F4 / C3 Cz C4 / P3 Pz P4, one figure per group) plus a condition × component topomap table,
-optionally with difference maps (keys: `spec.md`, section Explore). These are candidates for choosing windows, not
-paper figures: no `_run.json`, no QA record; just look at the PNGs before showing them. Windows read off them are
-still candidates for the user to fix in round 3.
+table = bp.datasets.n170()          # own data: bp.read_evokeds("data/{group}/{subject}-ave.fif")
+roi = ["PO7", "PO8", "P7", "P8"]
+two = ["Face", "Car"]
 
-## Interview rounds
+bp.erp.waveform(table, picks=roi, condition=two)                                 # one panel, a curve per condition
+bp.erp.waveform(table, picks=roi, condition=two, split="sex")                    # a panel per group
+bp.erp.waveform_topomap(table, picks=roi, condition=two, windows=(0.11, 0.15))   # with the maps
+effect = bp.difference(table, condition=("Face", "Car"))                         # within each person
+bp.erp.waveform(effect, picks=roi, hue="sex", ci=0.95)                           # does the effect differ?
+```
 
-Also read the study's own notes if they exist (analysis plan, results, preprocessing log) to learn the analysed
-components and windows, exclusions, reference and stimulus timing.
+`bp.read_evokeds` gives a table with a row per person and condition. `hue=` names the column for the colours, `split=` the
+one for the panels, any other column chooses rows. Averages that are ready go in as `{"Face": Evoked, "Car": Evoked}`.
 
-| Round | Decide |
+## Ask
+
+1. Which figure, and what the reader must see first. That comparison goes into one panel, as colours.
+2. Electrodes, and the time window of each component. If the user has none, show `bp.erp.butterfly_topomap(evoked)`; the
+   windows seen there are candidates and the user fixes them.
+3. Groups, exclusions, order of conditions.
+
+Do not ask about polarity, colours, fonts, an error band, the range of the time axis or marks of significance. The
+defaults follow `docs/rules.md` (U1–U21); change them only when the user asks:
+
+| Asked for | Argument |
 |---|---|
-| 1 | Figure type: `combo` (waveforms + maps, one figure per component), `topo` (maps only), or `erp` (waveforms by channel: `layout` `roi` mean, `single` one figure per channel incl. `channels: "all"`, or `grid`; channels asked here). For `combo`, the maps go beside each waveform panel (default `map_placement: "side"`); when the user wants the maps inside the waveforms, in one multi-panel figure, use `"inset"` with a `grid` for the design (e.g. a 2 × 3 design as 2 rows of 3; not asked by default). Paper or slides (canvas from the table below; `SKILL.md`, Canvas). What the reader must see first (one sentence → `claim`; always ask — it decides the figure type, components and channels). |
-| 2 | Key comparison → `key_comparison` (always ask), which decides `overlay` (the compared variable goes in the same panel) and how lines pair up in `colors`/`linestyles` (e.g. colour = task, line style = level); groups and order (first = reference, drawn in the first house colour); exclusions; trial selection (all trials or e.g. correct only → `query`, epochs only). |
-| 3 | Components (one figure each); channels per component (ROI); windows. `kind: "erp"`: gray component bands only if the user wants them once windows are confirmed — default none. |
+| Confidence interval or standard error | `ci=0.95`, `ci="se"` |
+| Shaded window, its name | `mask_window=(0.11, 0.15)`, `mask_title="N170"` |
+| Significant times from a saved test | `mask=` |
+| Negative up | `invert_y=True` |
+| Maps inside the waveform | `bp.erp.waveform.panel(..., inset=(0.11, 0.15, "N170"))` in `bp.compose` |
+| One panel per region | `picks={"Left": ["P7", "PO7"], "Right": ["P8", "PO8"]}` |
+| Other names | `labels={"met": "Metaphor"}`: whole conditions or single levels |
+| Another order | `order=["rep", "met", "lit"]` |
+| Colour or dash by level | `colors={"met": "#12A594"}`, `linestyles={"high": "-", "low": "--"}` |
+| Other colours | `bp.set_style(theme="lagoon")`, or `colors={"Face": "#12A594"}` |
 
-Never ask (settled by the user; leave out or use the default):
-- **Where a window comes from** — the figure draws the window given; `window_source` is optional, caption only.
-- **Display range** — the whole epoch; `xlim_ms` only when the user asks for it (it must include 0).
-- **Statistics or the figure's role** — no significance marks exist; if the user volunteers a statistical statement,
-  copy it verbatim into `stats_note`, never derive one.
-- **`time_locked_to`, `reference`** — caption only: read them from the preprocessing scripts and files; if they are
-  not there, leave them out. Never ask, never fill from memory.
-- **Style** — polarity (`positive_up` default; `negative_up` opt-in), colours (house palette in order, any line count; ordered
-  levels viridis), line styles, fonts, colour map (RdBu_r), SEM band (none): house defaults; change only when the
-  user asks (`polarity`, `colors`, `linestyles`, `cmap`, `error: "sem"`). Line pairing from round 2 is part of the
-  key comparison, not a style question.
-- **Journal or width** — ask paper or slides instead (`SKILL.md`, Canvas).
+## When it stops
 
-Caption-only fields (`claim`, `key_comparison`, `time_locked_to`, `reference`, `window_source`, `stats_note`,
-exclusion reasons) are optional: unknown → leave the key out, never "to be confirmed". Never put n in labels or
-titles; n goes into the caption facts automatically.
+The message names the person, the channel or the argument. Fix the data in MNE; tell the user when that changes the
+figure. Never drop a person or a channel without the user's word.
 
-Candidate windows, only if the user wants help: `windows` needs a spec whose components carry either ROI
-`channels` or `region` (list of channel names) + `polarity` (`"positive"` / `"negative"`), with search ranges in
-`tmin_ms`/`tmax_ms`. With `region`, it localizes peak channel, latency, amplitude, FWHP window, and ROI (deflection from the peak's base >= 80 % of its prominence; peak channel always included), prints a GFP cross-check, and outputs a `WINDOWS_JSON` line. A `kind: "erp"` spec without channels or region
-is refused — tell the user so, don't guess an ROI. Its output is heuristic candidates; the user names components and
-fixes windows.
+- Two warnings do not stop the figure, and stand in the caption of a table of averages: a filter, baseline or reference
+  that is not the same for everybody, and a drawn channel that is flat. Ask the user: a flat channel is the reference or
+  a dead electrode; unlike processing has to be repeated upstream. They read what the file stores, and EEGLAB `.set`
+  files store neither filter nor baseline, so look that up in the preprocessing.
+- Not supported: lateralised components (N2pc, LRP) and current source density. Compute them upstream and pass the result.
 
-## Canvas sizes (`width_mm` × `height_mm`)
+## Look at the picture
 
-| Use | Figure | Size |
-|---|---|---|
-| Paper | `combo`, 1 panel | 180 × 90 |
-| Paper | `combo`, 2 panels (e.g. two groups stacked) | 180 × 150 |
-| Paper | `combo`, 3 panels | 180 × 210 |
-| Paper | `erp` grid 3 × 3 | 180 × 150 |
-| Paper | `erp` / `topo`, single column | 88 × 70 |
-| Slides | full slide, 1–2 panels | 180 × 100 |
-| Slides | half slide, `erp` / `topo` | 90 × 100 |
-
-Other figures: paper 180 mm wide, at most 230 mm tall; slides at most 100 mm tall (more panels → one figure per
-slide). `combo` never goes single column (the waveform would be ~26 mm wide).
-
-## When the script stops
-
-Fix the cause, never work around it; tell the user when the fix changes the figure.
-- **Stacked panels shorter than 15 mm** — take the `height_mm` the message names, or the other `overlay` it
-  proposes.
-- **Flat channel** (constant over the epoch) — ask whether it is the reference electrode (then add it to
-  `flat_channels`) or a broken channel to fix upstream; never add it without that answer.
-- **Data contract** (channels, time grid, baseline, filter, reference flag, bad channels, projectors differ between
-  subjects) — report it; the loader never re-references, resamples or interpolates.
-- **Paired condition differences** — combo/topo: A minus B within each subject, then average. Explore: map rows only. No group inference.
-- **Unsupported request** — standalone erp difference waves, lateralised components (N2pc, LRP), CSD/source/time–frequency data,
-  significance marks, more than 7 overlaid lines: say "not supported", don't approximate.
-
-## QA after every `plot` render (open each PNG)
-
-1. Nothing overlaps: legend vs lines, SEM shading, gray band and its label; tick labels vs lines; titles vs letters.
-   The script checks texts, legends and lines itself (`layout_issues` in `_run.json`, also printed): report every
-   entry, fix what the spec can fix, and still look for what it cannot see (SEM shading, bands).
-2. Gray band, topomap window text and caption window agree (inset: no band and no window text; the caption states it).
-3. combo/topo: no dots or other electrode marks on the maps.
-4. `open_items` in `_run.json` is empty, or every listed field is reported to the user as open.
-5. `colour_distinctness`: report a normal-vision value below 10 with the two colours (colour-blind values are
-   recorded, not reported). The palette stays the user's choice.
-6. Readability (report, don't change the figure on your own): `xlim_ms` hides part of the baseline; or one map
-   dominates the shared colour scale so the others look near-white — correct, but readers may read it as no activity.
-7. `map_placement: "inset"`: `inset_audit` in `_run.json` has no clashes (the script has already stopped on any: maps
-   over a curve, an axis or a text, rule L13); look anyway. One legend under the grid, panel letters in
-   reading order, and the same y-range and map size in every panel. If the script stops because nothing fits, follow
-   its message (fewer panels per row, larger canvas, fewer lines) — never fall back to overlapping maps.
-8. `_run.json`: `lines`/`maps` fit the kind (combo: both = expected; erp: maps 0; topo: lines 0); `size_mm` equals
-   the spec canvas; `legend` says where the legend went; then replace its `qa` field with the result ("passed" or the
-   open problems).
-9. The map block fills its column: no large empty band between the waveform and the maps or between map rows. A stretched
-   column is a layout fix (canvas size from the Canvas table), not something to pass.
+1. Each condition has its curve and its map, and the colours of curve and key agree.
+2. The window of the maps is the one the user named.
+3. One map does not set the scale so that the others look white. If so, say it; do not change the scale silently.
+4. No `n =` on the figure (U4). `disp.caption()` gives the caption with the number of people; add to it, do not invent.

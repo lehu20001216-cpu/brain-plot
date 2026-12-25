@@ -12,16 +12,19 @@ Follows ``docs/review/compose-layout-spec.md`` v2 (R1–R4):
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from functools import partial
 from typing import Any
+import warnings
 
 import numpy as np
 
+from .._namespace import caller_level
 from .._panels import BLOCK_HEAD_MM, TEMPLATE_BOX, full_rows
 from .._design import shown
+from .._parts import with_colors
 from .._display import Display
-from .._slide_helpers import STATE_COLOURS, segment, without_bads
+from .._slide_helpers import check_templates_channels, segment, state_palette, without_bads
 from .._style import resolve_style
 from .._guides import round_symmetric_limit
 from .._tokens import COMPOSE_CELL_MM
@@ -56,6 +59,8 @@ def _normalize_erp_combo_data(
     data: Any,
 ) -> tuple[list[str], list[str], dict[tuple[str, str], Any], Any, np.ndarray]:
     """Normalize ``{group: {cond: Evoked}}`` or ``{cond: Evoked}`` into canonical structures."""
+    if _is_mne_recording(data):
+        data = {data.comment or "Mean": data}
     if not isinstance(data, Mapping) or not data:
         raise ValueError(
             "bp.erp.waveform_topomap() expects a non-empty dict of {group: {cond: Evoked}} or {cond: Evoked}."
@@ -85,15 +90,32 @@ def _normalize_erp_combo_data(
 
 
 def _resolve_combo_roi(ref_ev: Any, info: Any, picks: Any, combine: Any) -> list[str]:
-    from .._masks import check_multi_channel_picks, validate_combine
+    from .._masks import check_multi_channel_picks, validate_combine, validate_picks
 
     validate_combine(combine)
+    validate_picks(ref_ev, picks, caller="bp.erp.waveform_topomap")
     check_multi_channel_picks(ref_ev, picks, combine, caller="bp.erp.waveform_topomap")
     if picks is None:
         return list(info["ch_names"])
     if isinstance(picks, str):
         return list(ref_ev.copy().pick(picks).ch_names) if picks not in info["ch_names"] else [picks]
     return list(picks)
+
+
+def _combo_regions(ref_ev: Any, info: Any, picks: Any, combine: Any, place: Any) -> dict[str | None, list[str]]:
+    """The electrodes of each waveform row by region name; None names the one row of plain ``picks``."""
+    from .._masks import validate_combine, validate_picks
+
+    if not isinstance(picks, Mapping):
+        return {None: _resolve_combo_roi(ref_ev, info, picks, combine)}
+    validate_combine(combine)
+    validate_picks(ref_ev, picks, caller="bp.erp.waveform_topomap")
+    if len(picks) > 1 and place == "inset":
+        raise ValueError(
+            "bp.erp.waveform_topomap(): map_placement='inset' supports one region; "
+            "use map_placement='side' or 'below' for multiple regions."
+        )
+    return {str(region): [chs] if isinstance(chs, str) else list(chs) for region, chs in picks.items()}
 
 
 def _combo_xlim_ms(ms: np.ndarray, xlim: Any) -> tuple[float, float]:
@@ -112,6 +134,55 @@ def _combo_xlim_ms(ms: np.ndarray, xlim: Any) -> tuple[float, float]:
     return lo_s * 1000.0, hi_s * 1000.0
 
 
+def _by_name_shown(values: Any, lines: Sequence[tuple[str, str]]) -> Any:
+    """``{condition: value}`` under the names the panels know the curves by."""
+    return {dict(lines).get(k, k): v for k, v in values.items()} if isinstance(values, Mapping) else values
+
+
+_ONE_COLUMN_MM = 100.0  # a narrower page has no room for a waveform beside a table of maps
+
+
+def _waves_and_maps(
+    sets: list[dict[str, Any]],
+    names: list[str | None],
+    wins: list[tuple[float, float, str]],
+    place: str | None,
+    cmap: Any,
+    look: dict[str, Any],
+    regions: Mapping[str | None, list[str]],
+) -> list[list[Any]]:
+    """Rows of ``bp.compose``: a waveform per set of conditions, with its maps beside or below."""
+    from .. import erp as _erp
+    from .. import topo as _topo
+    from .._panels import map_blocks
+    from .._parts import asked_size_mm
+
+    spans = [(lo / 1000.0, hi / 1000.0, *([name] if name else [])) for lo, hi, name in wins]
+    maps = [_topo.topomap.panel(s, windows=spans if len(spans) > 1 else spans[0], cmap=cmap) for s in sets]
+    rows = [
+        [
+            _erp.waveform.panel(
+                s, title=None if i else name, picks=chs, **({"roi_label": region} if region else {}), **look
+            )
+            for s, name in zip(sets, names)
+        ]
+        for i, (region, chs) in enumerate(regions.items())
+    ]
+    if len(rows) > 1:
+        return [*rows, *map_blocks(maps)]
+    waves = rows[0]
+    n, crossed = len(sets[0]), maps[0].crossed is not None
+    if place is None:  # more maps than this make a block much higher than the waveform beside it
+        asked = asked_size_mm()
+        narrow = asked is not None and asked[0] < _ONE_COLUMN_MM and len(wins) > 1
+        place = "side" if n * len(wins) <= 6 and not narrow else "below"
+    if place == "side":
+        return [list(row) for row in zip(waves, maps)]
+    if len(sets) * n * len(wins) <= 6 or (crossed and len(sets) < 3):
+        return [waves, *map_blocks(maps)]
+    return [[panel] for row in zip(waves, maps) for panel in row]
+
+
 def plot_erp_combo(
     data: Any,
     *,
@@ -119,20 +190,21 @@ def plot_erp_combo(
     combine: Any = None,
     windows: tuple[Any, ...] | Sequence[tuple[Any, ...]] | None = None,
     component: str | None = None,
+    mask_window: Any = None,
+    mask_title: Any = None,
     map_placement: str | None = None,
     overlay: str | None = None,
     cond_labels: Mapping[str, str] | None = None,
     group_labels: Mapping[str, str] | None = None,
     grid: Sequence[Sequence[str]] | None = None,
-    colors: Sequence[str] | None = None,
-    linestyles: Sequence[str] | None = None,
+    colors: Sequence[Any] | Mapping[str, Any] | None = None,
+    linestyles: Any = None,
     xlim: tuple[float, float] | None = None,
     cmap: str | None = None,
     style: Any = None,
 ) -> Display:
     """Waveforms and their scalp maps: ``bp.compose`` panels, or maps inside the waveforms (``inset``)."""
     from .. import erp as _erp
-    from .. import topo as _topo
     from .._assemble import compose
     from .._masks import normalize_windows
 
@@ -152,7 +224,8 @@ def plot_erp_combo(
     use_cmap = cmap if cmap is not None else active.cmap
     negative_up = active.polarity == "negative_up"
 
-    roi_names = _resolve_combo_roi(ev_map[(groups[0], conds[0])], info, picks, combine)
+    regions = _combo_regions(ev_map[(groups[0], conds[0])], info, picks, combine, map_placement)
+    roi_names = next(iter(regions.values()))
     roi_idx = [info["ch_names"].index(ch) for ch in roi_names]
 
     lo_ms, hi_ms = _combo_xlim_ms(ms, xlim)
@@ -174,29 +247,19 @@ def plot_erp_combo(
         panels_meta = [(c, c_lab[c]) for c in conds]
         lines = [(g, g_lab[g]) for g in groups]
         get_ev = lambda p, l: ev_map[(l, p)]
+    colors, linestyles = _by_name_shown(colors, lines), _by_name_shown(linestyles, lines)
 
     if map_placement != "inset":
         if grid is not None:
             raise ValueError("grid= has no effect here; it belongs to map_placement='inset'.")
         sets = [{lab: get_ev(p, l) for l, lab in lines} for p, _ in panels_meta]
         look = dict(colors=colors, linestyles=linestyles, invert_y=negative_up, xlim=(lo_ms / 1000.0, hi_ms / 1000.0))
-        waves = [
-            _erp.waveform.panel(s, title=label or None, picks=roi_names, **look)
-            for s, (_, label) in zip(sets, panels_meta)
-        ]
-        spans = [(lo / 1000.0, hi / 1000.0, *([name] if name else [])) for lo, hi, name in wins]
-        maps = [_topo.topomap.panel(s, windows=spans if len(spans) > 1 else spans[0], cmap=use_cmap) for s in sets]
-        if map_placement is None:  # a block as high as the waveform goes beside it, a larger one below
-            beside = len(lines) <= 4 if len(wins) == 1 else len(lines) == 2 and len(wins) <= 4
-            map_placement = "side" if beside else "below"
-        if map_placement == "side":
-            rows = [list(row) for row in zip(waves, maps)]
-        elif len(sets) * len(lines) * len(wins) <= 6:
-            rows = [waves, maps]
-        else:
-            rows = [[panel] for row in zip(waves, maps) for panel in row]
-        return compose(*rows, style=style)
+        look |= dict(mask_window=mask_window, mask_title=mask_title)
+        names = [label or None for _, label in panels_meta]
+        return compose(*_waves_and_maps(sets, names, wins, map_placement, use_cmap, look, regions), style=style)
 
+    if mask_window is not None:
+        raise ValueError("mask_window= has no room beside maps inside the frame; use map_placement='side' or 'below'.")
     from matplotlib.colors import Normalize
 
     from .._guides import ColorGuide
@@ -312,6 +375,415 @@ def plot_erp_combo(
     )
 
 
+def _combo_bar_people_error() -> ValueError:
+    return ValueError(
+        "bp.erp.waveform_topomap_bar() needs per-person Evoked objects (at least two per condition) "
+        "to draw bars with error bars and subject dots; pass one Evoked per person "
+        "(e.g. a table from bp.read_evokeds() or {condition: [evoked, ...]}), "
+        "or use bp.erp.waveform_topomap() for grand averages."
+    )
+
+
+def _normalize_erp_combo_bar_data(
+    data: Any,
+) -> tuple[list[str], list[str], dict[tuple[str, str], list[Any]], Any, np.ndarray]:
+    """Normalize ``{group: {cond: [Evoked, ...]}}`` or ``{cond: [Evoked, ...]}`` into per-person lists."""
+    if _is_mne_recording(data) or not isinstance(data, Mapping) or not data:
+        raise _combo_bar_people_error()
+
+    first_val = next(iter(data.values()))
+    if isinstance(first_val, Mapping):
+        groups = list(data.keys())
+        conds = list(first_val.keys())
+        ev_lists: dict[tuple[str, str], list[Any]] = {}
+        for g in groups:
+            g_dict = data[g]
+            if not isinstance(g_dict, Mapping):
+                raise ValueError(f"bp.erp.waveform_topomap_bar(): group {g!r} must map condition keys to Evoked lists.")
+            for c in conds:
+                if c not in g_dict:
+                    raise ValueError(f"bp.erp.waveform_topomap_bar(): condition {c!r} missing from group {g!r}.")
+                val = g_dict[c]
+                if _is_mne_recording(val) or not isinstance(val, (list, tuple)) or len(val) < 2:
+                    raise _combo_bar_people_error()
+                if not all(_is_mne_recording(ev) for ev in val):
+                    raise _combo_bar_people_error()
+                ev_lists[(g, c)] = list(val)
+    else:
+        groups = [""]
+        conds = list(data.keys())
+        ev_lists = {}
+        for c in conds:
+            val = data[c]
+            if _is_mne_recording(val) or not isinstance(val, (list, tuple)) or len(val) < 2:
+                raise _combo_bar_people_error()
+            if not all(_is_mne_recording(ev) for ev in val):
+                raise _combo_bar_people_error()
+            ev_lists[("", c)] = list(val)
+
+    ref_ev = ev_lists[(groups[0], conds[0])][0]
+    info = ref_ev.info
+    ms = np.asarray(ref_ev.times, dtype=float) * 1000.0
+    return groups, conds, ev_lists, info, ms
+
+
+def _compute_combo_bar_data(
+    panels_meta: list[tuple[str, str]],
+    lines: list[tuple[str, str]],
+    get_evs: Any,
+    wins: list[tuple[float, float, str]],
+    t_mask: np.ndarray,
+    *,
+    picks: Any,
+    combine: Any,
+) -> tuple[list[dict[str, Any]], list[list[dict[str, Any]]], dict[tuple[str, str], tuple[np.ndarray, None]]]:
+    from .._inputs import mean_evoked
+    from ..compute import extract_window_amplitude
+    from .waveform import _evoked_trace
+
+    mean_sets: list[dict[str, Any]] = []
+    bar_rows: list[list[dict[str, Any]]] = [[] for _ in wins]
+    all_curves_for_ylim: dict[tuple[str, str], tuple[np.ndarray, None]] = {}
+
+    for p_key, p_lab in panels_meta:
+        mset: dict[str, Any] = {}
+        for l_key, l_lab in lines:
+            evs = get_evs(p_key, l_key)
+            mset[l_lab] = mean_evoked(evs, l_lab)
+            subj_curves = []
+            for ev in evs:
+                ts, _, curve_uv = _evoked_trace(ev, picks, combine)
+                subj_curves.append(curve_uv)
+                for w_i, (w_lo, w_hi, _) in enumerate(wins):
+                    amp = float(extract_window_amplitude(curve_uv, ts, (w_lo / 1000.0, w_hi / 1000.0), method="mean"))
+                    bar_rows[w_i].append({"group": p_lab or "All", "condition": l_lab, "amplitude": amp})
+            all_curves_for_ylim[(p_lab, l_lab)] = (np.mean(subj_curves, axis=0)[t_mask], None)
+        mean_sets.append(mset)
+    return mean_sets, bar_rows, all_curves_for_ylim
+
+
+def _combo_bar_geometry(
+    n_groups: int, n_comp: int, n_conds: int, arrangement: str
+) -> tuple[str, float, float, float, float, float]:
+    """Compute arrangement ('a'/'b') and panel dimensions (mm) within 180 mm."""
+    use_arrangement = arrangement if (n_groups == 1 and n_conds <= 3) else "b"
+    if use_arrangement == "a":
+        head_mm = 18.0 if n_conds <= 2 else 15.5
+        maps_block_w = n_conds * head_mm + max(0, n_conds - 1) * 5.0
+        bar_w_mm = min(maps_block_w, max(24.0, 9.5 * n_conds + 7.0))
+        if n_comp == 1:
+            wave_h_mm = 32.0
+            bar_h_mm = 32.0
+        else:
+            bar_h_mm = max(21.0, head_mm + 3.0)
+            wave_h_mm = max(36.0, n_comp * (bar_h_mm + 5.0) - 5.0)
+        wave_w_mm = 62.0 if n_conds <= 2 else 56.0
+    else:
+        head_mm = 19.0 if n_conds <= 2 else 17.0 if n_conds == 3 else 15.0
+        maps_block_w = n_conds * head_mm + max(0, n_conds - 1) * 5.0
+        if n_groups == 1:
+            bar_w_mm = min(maps_block_w, max(26.0, 12.5 * n_conds + 6.0))
+        else:
+            bar_w_mm = min(64.0, max(32.0, 7.5 * n_groups * n_conds + 10.0))
+        bar_h_mm = 25.0
+        wave_w_mm = 68.0 if n_conds <= 3 else 58.0
+        wave_h_mm = max(34.0, n_comp * (head_mm + 11.0) - 8.0)
+    return use_arrangement, head_mm, bar_w_mm, bar_h_mm, wave_w_mm, wave_h_mm
+
+
+def _make_combo_bar_drawer(
+    df_comp: Any,
+    y_label: str,
+    *,
+    has_groups: bool,
+    group_order: list[str],
+    line_labels: list[str],
+    line_colors: list[Any],
+    active: Any,
+    negative_up: bool,
+    style: Any,
+) -> Any:
+    from .. import behavior as _behavior
+    from .._render._axes import house_font
+
+    def _draw(ax):
+        if has_groups:
+            _behavior.bar(
+                df_comp,
+                x="group",
+                y="amplitude",
+                hue="condition",
+                order=group_order,
+                hue_order=line_labels,
+                colors=line_colors,
+                ax=ax,
+                compose=True,
+                style=style,
+            )
+        else:
+            _behavior.bar(
+                df_comp,
+                x="condition",
+                y="amplitude",
+                order=line_labels,
+                colors=line_colors,
+                ax=ax,
+                compose=True,
+                style=style,
+            )
+        if ax.get_legend() is not None:
+            ax.get_legend().remove()
+        ax.set_xlabel("")
+        ax.set_ylabel(y_label, fontproperties=house_font(active.font_size))
+        if (df_comp["amplitude"] < 0).any():
+            ax.axhline(0.0, color=active.ink, lw=0.5, alpha=0.5, zorder=0)
+        if negative_up:
+            ax.invert_yaxis()
+        return ax
+
+    return _draw
+
+
+def _build_combo_bar_layout(use_arrangement: str, n_groups: int, n_comp: int) -> tuple[list[list[str]], bool]:
+    layout: list[list[str]] = []
+    if use_arrangement == "a":
+        for w_i in range(n_comp):
+            layout.append(["W", f"M{w_i}", f"cbar:M{w_i}", f"B{w_i}"])
+        layout.append(["legend", "legend", "legend", "legend"])
+        return layout, True
+    n_cols = max(3, n_comp)
+    if n_groups == 1:
+        if n_comp == 1:
+            layout.append(["W", "M0", "cbar:M0"])
+            layout.append(["B0", ".", "."])
+            layout.append(["legend", "legend", "legend"])
+        else:
+            w_cols = max(1, n_cols - 2)
+            for w_i in range(n_comp):
+                layout.append(["W"] * w_cols + [f"M{w_i}", f"cbar:M{w_i}"])
+            bar_row = [f"B{w_i}" for w_i in range(n_comp)]
+            bar_row += ["."] * (len(layout[0]) - len(bar_row))
+            layout.append(bar_row)
+            layout.append(["legend"] * len(layout[0]))
+        return layout, True
+    w_cols = max(1, n_cols - 2)
+    for g_i in range(n_groups):
+        for w_i in range(n_comp):
+            layout.append([f"W{g_i}"] * w_cols + [f"M{g_i}_{w_i}", f"cbar:M{g_i}_{w_i}"])
+    bar_row = [f"B{w_i}" for w_i in range(n_comp)]
+    bar_row += ["."] * (len(layout[0]) - len(bar_row))
+    layout.append(bar_row)
+    layout.append(["legend"] * len(layout[0]))
+    return layout, False
+
+
+def _draw_erp_combo_bar(
+    data: Any,
+    *,
+    picks: Sequence[str] | str | None = None,
+    combine: Any = None,
+    windows: Mapping[str, tuple[float, float]] | tuple[Any, ...] | Sequence[tuple[Any, ...]] | None = None,
+    component: str | None = None,
+    mask_window: Any = None,
+    mask_title: Any = None,
+    overlay: str | None = None,
+    cond_labels: Mapping[str, str] | None = None,
+    group_labels: Mapping[str, str] | None = None,
+    colors: Sequence[Any] | Mapping[str, Any] | None = None,
+    linestyles: Any = None,
+    xlim: tuple[float, float] | None = None,
+    cmap: str | None = None,
+    style: Any = None,
+    arrangement: str = "a",
+) -> Display:
+    """Render ERP waveforms + per-component scalp maps + per-component amplitude bars via ``compose_mosaic``."""
+    import pandas as pd
+
+    from .. import erp as _erp
+    from .. import topo as _topo
+    from .._compose import panel_spec
+    from .._guides import shared_rounded_vlim
+    from .._house import data_ylim
+    from .._masks import normalize_windows
+    from .._page import compose_mosaic
+
+    if arrangement not in ("a", "b"):
+        raise ValueError(f"arrangement must be 'a' or 'b'; got {arrangement!r}.")
+
+    groups, conds, ev_lists, info, ms = _normalize_erp_combo_bar_data(data)
+    win_norm = normalize_windows(windows)
+    if not win_norm:
+        raise ValueError(
+            "bp.erp.waveform_topomap_bar() requires windows=(tmin_s, tmax_s), "
+            "[(tmin_s, tmax_s, name), ...], or {name: (tmin_s, tmax_s)} in seconds."
+        )
+    wins = [_normalize_window(w, component) for w in win_norm]
+
+    if len(wins) > 4:
+        raise ValueError(
+            f"bp.erp.waveform_topomap_bar() supports at most 4 component windows; got {len(wins)}. "
+            "Split into two figures or use bp.erp.waveform_topomap()."
+        )
+
+    lo_ms, hi_ms = _combo_xlim_ms(ms, xlim)
+    for lo, hi, _ in wins:
+        if not _sample_mask(ms, lo, hi).any():
+            raise ValueError(
+                f"bp.erp.waveform_topomap_bar(): window [{lo:g}, {hi:g}] ms contains no samples "
+                f"(data span {ms[0]:g} to {ms[-1]:g} ms)."
+            )
+
+    active = resolve_style(style)
+    use_cmap = cmap if cmap is not None else active.cmap
+    negative_up = active.polarity == "negative_up"
+
+    c_lab = {c: (cond_labels[c] if cond_labels and c in cond_labels else c) for c in conds}
+    g_lab = {g: (group_labels[g] if group_labels and g in group_labels else g) for g in groups}
+
+    use_overlay = overlay or "conditions"
+    if use_overlay not in ("conditions", "groups"):
+        raise ValueError(f"bp.erp.waveform_topomap_bar(): overlay must be 'conditions' or 'groups'; got {overlay!r}.")
+    if use_overlay == "conditions":
+        panels_meta = [(g, g_lab[g]) for g in groups]
+        lines = [(c, c_lab[c]) for c in conds]
+        get_evs = lambda p, l: ev_lists[(p, l)]
+    else:
+        panels_meta = [(c, c_lab[c]) for c in conds]
+        lines = [(g, g_lab[g]) for g in groups]
+        get_evs = lambda p, l: ev_lists[(l, p)]
+
+    if len(lines) > 6 or len(panels_meta) > 4:
+        raise ValueError(
+            f"bp.erp.waveform_topomap_bar() cannot lay out {len(panels_meta)} panel(s) × {len(lines)} condition(s) "
+            "sensibly within 180 mm; filter to fewer groups/conditions or draw waveform_topomap and bar separately."
+        )
+
+    line_labels = [lab for _, lab in lines]
+    colored = with_colors(active, _by_name_shown(colors, lines), line_labels)
+    line_colors = list(colored.colors[: len(line_labels)])
+    color_map = dict(zip(line_labels, line_colors))
+    user_linestyles = _by_name_shown(linestyles, lines)
+
+    mean_sets, bar_rows, all_curves_for_ylim = _compute_combo_bar_data(
+        panels_meta, lines, get_evs, wins, _sample_mask(ms, lo_ms, hi_ms), picks=picks, combine=combine
+    )
+
+    n_groups, n_comp, n_conds = len(panels_meta), len(wins), len(line_labels)
+    map_panels: dict[tuple[int, int], Any] = {}
+    for g_i, mset in enumerate(mean_sets):
+        for w_i, (w_lo, w_hi, w_name) in enumerate(wins):
+            span = (w_lo / 1000.0, w_hi / 1000.0, *([w_name] if w_name else []))
+            map_panels[(g_i, w_i)] = _topo.topomap.panel(mset, windows=span, cmap=use_cmap, nrow=1)
+
+    vlim_shared = shared_rounded_vlim([m for mp in map_panels.values() for m in mp.maps], info)
+    use_arrangement, head_mm, bar_w_mm, bar_h_mm, wave_w_mm, wave_h_mm = _combo_bar_geometry(
+        n_groups, n_comp, n_conds, arrangement
+    )
+    shared_wf_ylim = data_ylim(all_curves_for_ylim, wave_h_mm * 72.0 / 25.4, negative_up) if n_groups > 1 else None
+
+    from .._caption import note_waves_maps_bars
+
+    note_waves_maps_bars(line_labels, picks, wins)
+    specs: dict[str, Any] = {}
+    cbar_heights: dict[str, float] = {}
+    wave_look = dict(
+        picks=picks,
+        combine=combine,
+        colors=color_map,
+        linestyles=user_linestyles,
+        invert_y=negative_up,
+        xlim=(lo_ms / 1000.0, hi_ms / 1000.0),
+        mask_window=mask_window,
+        mask_title=mask_title,
+    )
+    if shared_wf_ylim is not None:
+        wave_look["ylim"] = shared_wf_ylim
+
+    for g_i, (_, g_name) in enumerate(panels_meta):
+        w_key = "W" if n_groups == 1 else f"W{g_i}"
+        wf_panel = _erp.waveform.panel(mean_sets[g_i], title=g_name or None, **wave_look)
+        specs[w_key] = wf_panel.spec(
+            {"legend": False} if n_groups > 1 else {},
+            size=(wave_w_mm, wave_h_mm),
+            inset={"bar": False, "key": False, "largest": head_mm},
+            style=style,
+        )
+        for w_i in range(n_comp):
+            m_key = f"M{w_i}" if n_groups == 1 else f"M{g_i}_{w_i}"
+            specs[m_key] = map_panels[(g_i, w_i)].spec(
+                {"vlim": vlim_shared}, head=head_mm, rows=1, flush=True, style=style
+            )
+            cbar_heights[f"cbar:{m_key}"] = 0.6 * head_mm
+
+    group_order = [lab for _, lab in panels_meta]
+    for w_i, (w_lo, w_hi, w_name) in enumerate(wins):
+        df_comp = pd.DataFrame(bar_rows[w_i])
+        y_label = f"{w_name} (µV)" if w_name else f"{w_lo:g}–{w_hi:g} ms (µV)"
+        specs[f"B{w_i}"] = panel_spec(
+            _make_combo_bar_drawer(
+                df_comp,
+                y_label,
+                has_groups=n_groups > 1,
+                group_order=group_order,
+                line_labels=line_labels,
+                line_colors=line_colors,
+                active=active,
+                negative_up=negative_up,
+                style=style,
+            ),
+            natural_size_mm=(bar_w_mm, bar_h_mm),
+        )
+
+    layout, legend_inside = _build_combo_bar_layout(use_arrangement, n_groups, n_comp)
+    return compose_mosaic(
+        layout,
+        specs,
+        style=style,
+        max_width_mm=180.0,
+        cbar_height_by_group=cbar_heights,
+        legend_inside=legend_inside,
+        kind="erp_combo_bar",
+    )
+
+
+def plot_erp_combo_bar(
+    data: Any,
+    *,
+    picks: Sequence[str] | str | None = None,
+    combine: Any = None,
+    windows: Mapping[str, tuple[float, float]] | tuple[Any, ...] | Sequence[tuple[Any, ...]] | None = None,
+    component: str | None = None,
+    mask_window: Any = None,
+    mask_title: Any = None,
+    overlay: str | None = None,
+    cond_labels: Mapping[str, str] | None = None,
+    group_labels: Mapping[str, str] | None = None,
+    colors: Sequence[Any] | Mapping[str, Any] | None = None,
+    linestyles: Any = None,
+    xlim: tuple[float, float] | None = None,
+    cmap: str | None = None,
+    style: Any = None,
+) -> Display:
+    """Waveforms, per-component scalp maps, and per-component amplitude bars."""
+    return _draw_erp_combo_bar(
+        data,
+        picks=picks,
+        combine=combine,
+        windows=windows,
+        component=component,
+        mask_window=mask_window,
+        mask_title=mask_title,
+        overlay=overlay,
+        cond_labels=cond_labels,
+        group_labels=group_labels,
+        colors=colors,
+        linestyles=linestyles,
+        xlim=xlim,
+        cmap=cmap,
+        style=style,
+    )
+
+
 def _first_window_ms(windows: Any) -> tuple[float, float]:
     from .._masks import normalize_windows
 
@@ -321,32 +793,66 @@ def _first_window_ms(windows: Any) -> tuple[float, float]:
     return (float(win_norm[0][0]) * 1000.0, float(win_norm[0][1]) * 1000.0)
 
 
+def _is_mne_recording(obj: Any) -> bool:
+    mod = (type(obj).__module__ or "").split(".", 1)[0]
+    return mod == "mne" and hasattr(obj, "data") and hasattr(obj, "info")
+
+
+def _is_recording(obj: Any) -> bool:
+    if _is_mne_recording(obj):
+        return True
+    return isinstance(obj, Mapping) and bool(obj) and all(_is_mne_recording(v) for v in obj.values())
+
+
+def _templates_before_recording(
+    first: Any,
+    second: Any,
+    *,
+    caller: str,
+    old_desc: str,
+    new_desc: str,
+) -> tuple[Any, Any]:
+    """Return ``(first, second)`` in the new order, warning when given in the old recording-first order."""
+    if _is_recording(first) and not _is_recording(second):
+        warnings.warn(
+            f"{caller} now takes {new_desc}, not {old_desc}; the old order still works.",
+            FutureWarning,
+            stacklevel=caller_level(),
+        )
+        first, second = second, first
+    recordings = second.values() if isinstance(second, Mapping) else [second]
+    if any(not hasattr(r, "times") for r in recordings):
+        raise TypeError(f"{caller} takes {new_desc} with an MNE Evoked as the second; got {type(second).__name__}.")
+    return first, second
+
+
 def plot_microstate_states(
-    data: Any,
-    centers: Any,
+    templates: Any,
+    evoked: Any,
     *,
     info: Any = None,
     cond_labels: Mapping[str, str] | None = None,
     grid: Sequence[Sequence[str]] | None = None,
     windows: tuple[float, float] = (0.0, 0.8),
-    min_segment_ms: float = 30.0,
+    min_ms: float = 30.0,
     polarity: str = "sensitive",
     blocks: Sequence[str] = ("topo", "butterfly", "ribbon"),
     state_labels: Sequence[str] | None = None,
     reference: Any = None,
     correlation: bool = False,
     layout: str = "side",
-    colors: Sequence[str] | None = None,
+    colors: Sequence[Any] | Mapping[Any, Any] | None = None,
     cmap: str | None = None,
     style: Any = None,
     **kwargs: Any,
 ) -> Display:
     """Templates above the channels, GFP and state ribbon of each condition.
 
-    ``centers`` is one set of templates, or ``{condition: templates}``: then each condition is a row with its own maps,
-    such as averages of 1, 2, 4 and 8 trials. ``reference`` is a set of templates that gives these states their order;
-    ``correlation=True`` writes the correlation with it below each map. ``layout="stacked"`` puts the maps of a row close above its GFP instead of
-    beside it. ``windows`` is ``(tmin, tmax)`` in seconds.
+    ``templates`` is one set of templates, or ``{condition: templates}``: then each condition is a row with its own
+    maps, such as averages of 1, 2, 4 and 8 trials. ``reference`` is a set of templates that gives these states their
+    order; ``correlation=True`` writes the correlation with it below each map. ``layout="stacked"`` puts the maps of a
+    row close above its GFP instead of beside it. ``windows`` is ``(tmin, tmax)`` in seconds. ``colors`` gives one
+    colour per state, in order or by name.
     """
     from .. import microstate as _ms
     from ..mosaic import (
@@ -357,6 +863,13 @@ def plot_microstate_states(
         templates_panel_spec,
     )
 
+    centers, data = _templates_before_recording(
+        templates,
+        evoked,
+        caller="templates_butterfly_ribbon",
+        old_desc="(evoked, templates)",
+        new_desc="(templates, evoked)",
+    )
     window_ms = _first_window_ms(windows)
     tok = COMPOSE_CELL_MM["microstate_states"]
     if isinstance(data, Mapping):
@@ -370,7 +883,7 @@ def plot_microstate_states(
         raise ValueError(f"layout must be 'side' or 'stacked'; got {layout!r}.")
     if isinstance(centers, Mapping):
         if set(centers) != set(ev_map):
-            raise ValueError(f"centers= needs one set of templates per condition: {cond_keys}; got {list(centers)}.")
+            raise ValueError(f"templates= needs one set of templates per condition: {cond_keys}; got {list(centers)}.")
         lost = {"state_labels": state_labels, "colors": colors, "grid": grid}
         if lost := [n for n, v in lost.items() if v is not None]:
             raise ValueError(f"{', '.join(lost)} has no effect when each condition has its own templates.")
@@ -380,7 +893,7 @@ def plot_microstate_states(
             reference=reference,
             correlation=correlation,
             window_ms=window_ms,
-            min_segment_ms=min_segment_ms,
+            min_ms=min_ms,
             sensitive=polarity == "sensitive",
             stacked=layout == "stacked",
             cmap=cmap if cmap is not None else resolve_style(style).cmap,
@@ -388,17 +901,18 @@ def plot_microstate_states(
         )
     if correlation:
         raise ValueError(
-            "correlation= is for conditions with their own templates; give centers={condition: templates}."
+            "correlation= is for conditions with their own templates; give templates={condition: templates}."
         )
     if layout != "side":
-        raise ValueError("layout= arranges conditions with their own templates; give centers={condition: templates}.")
+        raise ValueError("layout= arranges conditions with their own templates; give templates={condition: templates}.")
     if reference is not None:
         raise ValueError(
-            "reference= orders templates that differ between conditions; give centers={condition: templates}."
+            "reference= orders templates that differ between conditions; give templates={condition: templates}."
         )
 
     ref_ev = ev_map[cond_keys[0]]
     raw_info = info if info is not None else ref_ev.info
+    centers = check_templates_channels(centers, len(raw_info["ch_names"]), what="templates", against="the recording")
     c_mat, use_info = without_bads(centers, raw_info)
     ms = np.asarray(ref_ev.times, dtype=float) * 1000.0
     lo_ms, hi_ms = float(window_ms[0]), float(window_ms[1])
@@ -414,8 +928,8 @@ def plot_microstate_states(
 
     active = resolve_style(style)
     use_cmap = cmap if cmap is not None else active.cmap
-    use_colors = list(colors) if colors is not None else [STATE_COLOURS[i % len(STATE_COLOURS)] for i in range(k)]
     use_slabels = list(state_labels) if state_labels is not None else [f"S{i + 1}" for i in range(k)]
+    use_colors = state_palette(use_slabels, colors, active)
     c_lab = {c: (cond_labels or {}).get(c, s) for c, s in zip(cond_keys, shown(cond_keys))}
     sens = polarity == "sensitive"
 
@@ -424,8 +938,10 @@ def plot_microstate_states(
     for ck in cond_keys:
         x_uv = without_bads(np.asarray(ev_map[ck].data, dtype=float).T, raw_info)[0].T * 1e6
         data_by_cond[ck] = x_uv[:, w_mask]
-        idx_lab = segment(x_uv[:, w_mask], c_mat, use_info["sfreq"], min_segment_ms, sens)
+        idx_lab = segment(x_uv[:, w_mask], c_mat, use_info["sfreq"], min_ms, sens)
         labels_by_cond[ck] = [use_slabels[int(v)] for v in idx_lab]
+    recordings = dict(zip(c_lab.values(), data_by_cond.values()))
+    _remind_polarity(recordings, [c_mat] * len(recordings), use_info["sfreq"], min_ms, sens)
 
     if grid is not None:
         rows = _grid_rows(grid)
@@ -495,7 +1011,7 @@ def plot_microstate_states(
                             unit="uV",
                             labels=l_c,
                             state_order=use_slabels,
-                            state_colors=use_colors,
+                            colors=use_colors,
                             fill_alpha=0.45,
                             show_butterfly=True,
                             butterfly_color=active.butterfly_color,
@@ -526,7 +1042,7 @@ def plot_microstate_states(
                                 kind="ribbon",
                                 times=t_s,
                                 state_order=use_slabels,
-                                state_colors=use_colors,
+                                colors=use_colors,
                                 compose=True,
                                 ax=ax,
                                 style=style,
@@ -594,6 +1110,7 @@ def plot_erpimage_waveform(
     time_unit: str = "ms",
     erp_split: str = "all",
     ci: Any = False,
+    colors: Sequence[Any] | Mapping[str, Any] | None = None,
     xlabel: str | None = None,
     style: Any = None,
     **image: Any,
@@ -602,6 +1119,7 @@ def plot_erpimage_waveform(
 
     ``erp_split="extremes"`` averages the first and the last fifth of the trials in the order of ``sort_by``;
     ``ci`` shades an uncertainty band (``False``/``None`` none, ``True``/``0.95`` 95% CI, ``"se"`` SE).
+    ``colors`` gives one colour per average, in order or by name.
     """
     from .. import erp as _erp
     from .._adapters import extract_epochs_matrix
@@ -649,6 +1167,7 @@ def plot_erpimage_waveform(
         times=t,
         unit="uV",
         labels=list(groups) if split else None,
+        colors=colors,
         ci=band_arr,
         band_label=band_lbl,
         time_unit=time_unit,
@@ -663,6 +1182,7 @@ def plot_erpimage_waveform(
         panel_gap_mm=2.5,
         label_panels=False,
         legend_inside=True,
+        cbar_height_by_group={"cbar": 28.0},
         style=style,
     )
     axes = {k: placed[0] for k, placed in out.fig._brainplot_compose_slots.items()}
@@ -675,17 +1195,25 @@ def plot_erp_tfr(
     tfr: Any,
     *,
     picks: Sequence[str] | str | None = None,
-    windows: Sequence[tuple[Any, ...]] | None = None,
+    mask_window: Any = None,
+    mask_title: Any = None,
     baseline: tuple[float | None, float | None] | None = None,
     mode: str | None = None,
     force: bool = False,
     unit: str | None = None,
+    colors: Sequence[Any] | Mapping[str, Any] | None = None,
     style: Any = None,
 ) -> Display:
-    """Stacked ERP waveform + TFR power spectrogram sharing the time axis."""
+    """Stacked ERP waveform + TFR power spectrogram sharing the time axis.
+
+    ``colors`` gives one colour per condition of the waveform, in order or by name.
+    """
     from .. import erp as _erp
     from .. import tfr as _tfr
     from .._assemble import compose
+
+    if hasattr(evoked, "freqs") and not hasattr(tfr, "freqs"):
+        raise TypeError("waveform_tfr() takes (evoked, tfr), not (tfr, evoked); swap the two arguments.")
 
     tfr_kw: dict[str, Any] = {"picks": picks, "combine": "mean", "unit": unit}
     if baseline is not None:
@@ -694,11 +1222,18 @@ def plot_erp_tfr(
         tfr_kw["mode"] = mode
     if force:
         tfr_kw["force"] = force
-    disp = compose(
-        [_erp.waveform.panel(evoked, picks=picks, windows=windows)],
-        [_tfr.tfr.panel(tfr, **tfr_kw)],
-        style=style,
-    )
+    wave = _erp.waveform.panel(evoked, picks=picks, mask_window=mask_window, mask_title=mask_title, colors=colors)
+    if isinstance(tfr, Mapping) and len(tfr) > 1:  # each condition its own power, below the waveforms of all
+        maps = [_tfr.tfr.panel(t, title=name, **tfr_kw) for name, t in zip(shown(tfr), tfr.values())]
+        if len(maps) > 3:
+            across = 2 if len(maps) == 4 else 3
+            return compose([wave], *(maps[i : i + across] for i in range(0, len(maps), across)), style=style)
+        return _on_one_time_axis(compose([wave], *([m] for m in maps), style=style))
+    tfr = next(iter(tfr.values())) if isinstance(tfr, Mapping) else tfr
+    return _on_one_time_axis(compose([wave], [_tfr.tfr.panel(tfr, **tfr_kw)], style=style))
+
+
+def _on_one_time_axis(disp: Display) -> Display:
     stacked = [ax for ax in disp.fig.axes if not hasattr(ax, "_colorbar")]
     start, stop = zip(*(ax.get_xlim() for ax in stacked))
     for ax in stacked:  # the two recordings rarely span the same time; one axis serves both only where they overlap
@@ -713,28 +1248,48 @@ def plot_cluster_summary(
     info: Any,
     ch_names: Sequence[str] | None = None,
     windows: tuple[float, float] | Sequence[tuple[float, float]] | None = None,
+    mask_window: Any = None,
     mask: Any = None,
     alpha: float = 0.05,
     vlim: tuple[float, float] | None = None,
     cmap: str | None = None,
+    statistic: str = "t",
     style: Any = None,
 ) -> Display:
-    """Cluster-permutation raster (left) + mean statistic topomap (right) via mosaic.
+    """Cluster-permutation raster (left) + mean statistic topomap (right), or multi-contrast ``columns`` layout.
 
-    When ``info=`` is supplied, ``ch_names`` is optional and MNE ``(n_times, n_channels)`` arrays
-    are transposed automatically whenever ``n_times != n_channels``. When both dimensions are equal,
-    ``(n_channels, n_times)`` orientation is assumed.
+    When *stat_data* is a mapping of 1 to 3 contrasts (``{title: result, ...}``), renders the ``columns``
+    layout with Left / Midline / Right hemisphere rasters above 8-bin (or ``windows=``) topomap rows.
+    When *stat_data* is a single statistic array, draws the single-contrast raster + topomap figure.
     """
+    if isinstance(stat_data, Mapping):
+        from .cluster_layouts import plot_cluster_columns
+
+        return plot_cluster_columns(
+            stat_data,
+            times=times,
+            info=info,
+            ch_names=ch_names,
+            windows=windows,
+            mask=mask,
+            alpha=alpha,
+            vlim=vlim,
+            cmap=cmap,
+            statistic=statistic,
+            style=style,
+        )
     from .. import stats as _stats
     from .. import topo as _topo
     from .._assemble import compose
+    from .._auto import say
+    from .._inputs import seconds
     from .._masks import normalize_windows, orient_channel_time, resolve_mask
     from .._panels import panel_maker
     from .._parts import note
     from ._axes import house_font
 
     active = resolve_style(style)
-    ts = np.asarray(times, dtype=float)
+    ts = seconds(times)
     arr, resolved_ch, transposed = orient_channel_time(stat_data, times=ts, ch_names=ch_names, info=info)
     if resolved_ch is None:
         raise ValueError("raster_topomap requires info= (or ch_names=).")
@@ -763,10 +1318,14 @@ def plot_cluster_summary(
             t_idx = np.where(sig_bool.any(axis=0))[0]
             w_lo, w_hi = float(ts[t_idx[0]]), float(ts[t_idx[-1]])
         else:
-            w_lo, w_hi = float(ts[len(ts) // 2]), float(ts[-1])
+            peak = float(ts[int(np.argmax(np.nanstd(arr, axis=0)))])
+            w_lo, w_hi = max(peak - 0.025, float(ts[0])), min(peak + 0.025, float(ts[-1]))
+        say({"windows": (round(w_lo, 3), round(w_hi, 3))})
     else:
         w_lo, w_hi = float(win_norm[0][0]), float(win_norm[0][1])
     w_mask = (ts >= w_lo - 1e-9) & (ts <= w_hi + 1e-9)
+    if not np.any(w_mask):
+        raise ValueError(f"windows=({w_lo:g}, {w_hi:g}) has no samples in times ({ts[0]:g} to {ts[-1]:g} s).")
     topo_vec = np.nanmean(arr[:, w_mask], axis=1)
 
     ch = [str(c) for c in resolved_ch]
@@ -779,7 +1338,7 @@ def plot_cluster_summary(
             times=ts,
             ch_names=ch,
             mask=sig_bool,
-            windows=(w_lo, w_hi),
+            mask_window=mask_window,
             vlim=vlim,
             cmap=cmap,
             compose=True,
@@ -800,8 +1359,11 @@ def plot_cluster_summary(
     )
     if mask_note is not None:
         note(mask_note)
-        if out.caption() is None:
+        cur = out.caption()
+        if not cur:
             out.caption(mask_note)
+        elif mask_note not in cur:
+            out.caption(f"{cur} {mask_note}")
     return out
 
 
@@ -810,17 +1372,49 @@ def plot_source_wave(
     evoked: Any,
     *,
     picks: Sequence[str] | str | None = None,
-    windows: Sequence[tuple[Any, ...]] | None = None,
+    mask_window: Any = None,
+    mask_title: Any = None,
+    colors: Sequence[Any] | Mapping[str, Any] | None = None,
     style: Any = None,
 ) -> Display:
-    """Source-space envelope (left) + sensor-space ROI ERP waveform (right) via mosaic."""
+    """Source-space envelope (left) + sensor-space ROI ERP waveform (right) via mosaic.
+
+    ``colors`` gives one colour per condition of the waveform, in order or by name.
+    """
     from .. import erp as _erp
     from .. import source as _source
     from .._assemble import compose
+    from .._auto import auto_picks, say
 
-    return compose(
-        [_source.envelope.panel(stc), _erp.waveform.panel(evoked, picks=picks, windows=windows)], style=style
-    )
+    ev_ref = next(iter(evoked.values())) if isinstance(evoked, Mapping) else evoked
+    if isinstance(ev_ref, list) and ev_ref:
+        ev_ref = ev_ref[0]
+    stc_t = getattr(stc, "times", None)
+    ev_t = getattr(ev_ref, "times", None)
+    shared_note = None
+    xlim = None
+    if stc_t is not None and ev_t is not None and len(stc_t) and len(ev_t):
+        s_lo, s_hi = float(stc_t[0]), float(stc_t[-1])
+        e_lo, e_hi = float(ev_t[0]), float(ev_t[-1])
+        if not (np.isclose(s_lo, e_lo, atol=1e-6) and np.isclose(s_hi, e_hi, atol=1e-6)):
+            o_lo, o_hi = max(s_lo, e_lo), min(s_hi, e_hi)
+            if o_lo >= o_hi:
+                raise ValueError(
+                    f"source and evoked have no shared time span ({s_lo:g} to {s_hi:g} s vs {e_lo:g} to {e_hi:g} s)."
+                )
+            xlim = (o_lo, o_hi)
+            shared_note = f"Both panels show the shared time span ({o_lo:g} to {o_hi:g} s)."
+
+    if picks is None and (picks := auto_picks(evoked, one=True) or None):
+        say({"picks": picks})
+    wave = _erp.waveform.panel(evoked, picks=picks, mask_window=mask_window, mask_title=mask_title, colors=colors)
+    disp = compose([_source.envelope.panel(stc), wave], style=style)
+    if xlim is not None:
+        for ax_i in disp.fig.axes:
+            if not hasattr(ax_i, "_colorbar"):
+                ax_i.set_xlim(*xlim)
+        disp.caption(" ".join(filter(None, [disp.caption(), shared_note])))
+    return disp
 
 
 def match_states(centers: Any, reference: Any, sensitive: bool) -> tuple[np.ndarray, list[int], list[float] | None]:
@@ -872,6 +1466,25 @@ def _back_fit(
     return np.array(names)[lab], float(((u * c[lab].T).sum(axis=0) ** 2).sum() / (u**2).sum())
 
 
+def _remind_polarity(
+    recordings: Mapping[str, np.ndarray], templates: Iterable[np.ndarray], sfreq: float, min_ms: float, sensitive: bool
+) -> None:
+    """Say so when templates fit their recording badly only because opposite maps count as different."""
+    from .._parts import remind
+
+    said = []
+    for (name, x_uv), c in zip(recordings.items(), templates) if sensitive else ():
+        names = [str(i) for i in range(len(c))]
+        kept, ignored = (_back_fit(x_uv, c, names, sfreq, min_ms, s)[1] for s in (True, False))
+        if kept < 0.5 * ignored:
+            said.append(f"{name}: {kept:.2f}, against {ignored:.2f} when polarity is ignored")
+    if said:
+        remind(
+            f"The templates explain little of the variance with polarity='sensitive' ({'; '.join(said)}). "
+            "Templates clustered without regard to polarity need polarity='insensitive'."
+        )
+
+
 def r_text(r: Sequence[float] | None, shown: bool) -> list[str] | None:
     """What stands below the maps: nothing, or the correlation with the reference."""
     if not shown:
@@ -882,31 +1495,40 @@ def r_text(r: Sequence[float] | None, shown: bool) -> list[str] | None:
 
 
 def plot_microstate_compare_grid(
+    templates: Mapping[str, Any],
     evoked: Any,
-    templates_by_method: Mapping[str, Any],
     *,
     reference: Any = None,
     correlation: bool = False,
     windows: tuple[float, float] = (0.0, 1.0),
-    min_segment_ms: float = 30.0,
+    min_ms: float = 30.0,
     polarity: str = "sensitive",
     cmap: str | None = None,
     style: Any = None,
 ) -> Display:
     """One cell per solution: its templates above the GFP coloured by them, with the variance they explain.
 
-    ``evoked`` is one recording, or one per solution under the same names. ``reference`` is a set of templates that
-    gives the states their order; ``correlation=True`` writes the correlation with it below each map. ``windows`` is
-    ``(tmin, tmax)`` in seconds.
+    ``templates`` is a ``{label: centers}`` mapping. ``evoked`` is one recording, or one per solution under the same
+    names. ``reference`` is a set of templates that gives the states their order; ``correlation=True`` writes the
+    correlation with it below each map. ``windows`` is ``(tmin, tmax)`` in seconds.
     """
     from .. import microstate as _ms
     from ..mosaic import compose_mosaic, panel_spec, shared_rounded_vlim, templates_panel_spec
 
+    templates_by_method, evoked = _templates_before_recording(
+        templates,
+        evoked,
+        caller="templates_gfp",
+        old_desc="(evoked, templates)",
+        new_desc="(templates, evoked)",
+    )
     window_ms = _first_window_ms(windows)
 
+    if not isinstance(templates_by_method, Mapping):
+        raise TypeError("templates_gfp compares solutions: give templates={name: array of (states, channels)}.")
     methods = list(templates_by_method)
     if not methods:
-        raise ValueError("templates_by_method must be a non-empty {label: centers} mapping.")
+        raise ValueError("templates must be a non-empty {label: centers} mapping.")
     evokeds = dict(evoked) if isinstance(evoked, Mapping) else dict.fromkeys(methods, evoked)
     if missing := set(methods) - set(evokeds):
         raise ValueError(f"no recording for {sorted(missing)}; give one Evoked, or one under each name.")
@@ -920,12 +1542,16 @@ def plot_microstate_compare_grid(
     clean_templates = {}
     info = raw_info
     for m in methods:
-        clean_templates[m], info = without_bads(templates_by_method[m], raw_info)
+        checked = check_templates_channels(
+            templates_by_method[m], len(raw_info["ch_names"]), what="templates", against="the recording"
+        )
+        clean_templates[m], info = without_bads(checked, raw_info)
     ref_clean = without_bads(reference, raw_info)[0] if reference is not None else None
     fits = {}
     for m, (c, number, r) in number_states(clean_templates, ref_clean, sens).items():
         names = [f"S{i + 1}" for i in number]
-        fits[m] = c, names, *_back_fit(x[m], c, names, info["sfreq"], min_segment_ms, sens), r
+        fits[m] = c, names, *_back_fit(x[m], c, names, info["sfreq"], min_ms, sens), r
+    _remind_polarity(x, [fits[m][0] for m in methods], info["sfreq"], min_ms, sens)
     vlim = shared_rounded_vlim(np.concatenate([fits[m][0] for m in methods]), info)
     top = 1.2 * max(float(v.std(axis=0).max()) for v in x.values())  # room for the GEV
 
@@ -942,17 +1568,14 @@ def plot_microstate_compare_grid(
         layout += [[f"{kind}_{i}" if i else "." for i in cells] for kind in ("tpl", "gfp")]
     for i, m in enumerate(methods):
         c, names, seq, gev, corr = fits[m]
-        colors = [STATE_COLOURS[(int(n[1:]) - 1) % len(STATE_COLOURS)] for n in names]
-        look = dict(
-            info=info, labels=names, sub_labels=r_text(corr, correlation), colors=colors, vlim=vlim, cmap=use_cmap
-        )
+        look = dict(info=info, labels=names, sub_labels=r_text(corr, correlation), vlim=vlim, cmap=use_cmap)
         specs[f"tpl_{i}"] = templates_panel_spec(
             partial(_ms.plot, c, kind="templates", style=style, **look),
             n_templates=len(c),
             diameter_mm=d_map,
             title=m.replace("K=", "K = "),
         )
-        states = dict(labels=seq, state_order=names, state_colors=colors, fill_alpha=0.55)
+        states = dict(labels=seq, state_order=names, fill_alpha=0.55)
         gfp = partial(
             _ms.plot, x[m], kind="gfp", times=ms[w_mask] / 1000.0, unit="uV", ylim=(0.0, top), gev=gev, **states
         )
@@ -967,7 +1590,7 @@ def _plot_states_by_row(
     reference: Any,
     correlation: bool,
     window_ms: tuple[float, float],
-    min_segment_ms: float,
+    min_ms: float,
     sensitive: bool,
     stacked: bool,
     cmap: Any,
@@ -994,12 +1617,16 @@ def _plot_states_by_row(
     clean_centers = {}
     info = raw_info
     for n in names:
-        clean_centers[n], info = without_bads(centers[n], raw_info)
+        checked = check_templates_channels(
+            centers[n], len(raw_info["ch_names"]), what="templates", against="the recording"
+        )
+        clean_centers[n], info = without_bads(checked, raw_info)
     ref_clean = without_bads(reference, raw_info)[0] if reference is not None else None
     fits = {}
     for n, (c, number, r) in number_states(clean_centers, ref_clean, sensitive).items():
         labels = [f"S{i + 1}" for i in number]
-        fits[n] = c, labels, *_back_fit(x[n], c, labels, info["sfreq"], min_segment_ms, sensitive), r
+        fits[n] = c, labels, *_back_fit(x[n], c, labels, info["sfreq"], min_ms, sensitive), r
+    _remind_polarity(x, [fits[n][0] for n in names], info["sfreq"], min_ms, sensitive)
     vlim = shared_rounded_vlim(np.concatenate([f[0] for f in fits.values()]), info)
     top = 1.25 * max(float(v.std(axis=0).max()) for v in x.values())
     amp = 1.08 * max(float(np.abs(v).max()) for v in x.values())
@@ -1013,8 +1640,8 @@ def _plot_states_by_row(
     specs: dict[Any, Any] = {}
     for i, name in enumerate(names):
         c, labels, seq, gev, corr = fits[name]
-        colors = [STATE_COLOURS[(int(s[1:]) - 1) % len(STATE_COLOURS)] for s in labels]
-        states = dict(state_order=labels, state_colors=colors, style=style)
+        colors = state_palette(labels, None, resolve_style(style))
+        states = dict(state_order=labels, colors=colors, style=style)
         last = i == len(names) - 1
         shown_names = [""] * len(c) if same and i else labels
         maps = dict(
@@ -1033,7 +1660,7 @@ def _plot_states_by_row(
         specs[f"gfp_{i}"] = panel_spec(partial(power, ylim=(0.0, top), **states), tok["gfp"], label_panel=False)
 
         def channels(ax, name=name):
-            disp = _erp.plot(x[name], kind="butterfly", times=t_s, unit="uV", ax=ax, style=style)
+            disp = _erp.plot(x[name], kind="butterfly", times=t_s, unit="uV", show_gfp=False, ax=ax, style=style)
             ax.set(ylim=(-amp, amp), xlabel="", xlim=span)
             ax.tick_params(axis="x", labelbottom=False)
             return disp
@@ -1060,40 +1687,57 @@ def _plot_states_by_row(
 
 
 def plot_tanova_combo(
-    evokeds: Mapping[str, Any],
     dissimilarity: Any,
+    evokeds: Mapping[str, Any],
     *,
-    windows: Sequence[tuple[Any, ...]],
+    windows: Sequence[tuple[Any, ...]] | None = None,
     times: Any = None,
     mask: Any = None,
     alpha: float = 0.05,
-    difference_colors: Sequence[Any] | None = None,
-    colors: Sequence[Any] | None = None,
+    difference_colors: Sequence[Any] | Mapping[str, Any] | None = None,
+    colors: Sequence[Any] | Mapping[str, Any] | None = None,
     cmap: str | None = None,
     style: Any = None,
 ) -> Display:
     """Where the maps of conditions differ: dissimilarity, GFP, and the maps in the windows of interest.
 
     ``dissimilarity`` is a curve or ``{comparison: curve}`` computed before; ``mask`` marks its significant times.
-    ``evokeds`` is ``{condition: Evoked}``. ``windows`` is ``(start, end)`` or ``[(start, end[, name])]`` in seconds.
+    ``evokeds`` is ``{condition: Evoked}``. ``windows`` is ``(start, end)`` or ``[(start, end[, name])]`` in seconds;
+    without it 50 ms around the higher of the two most prominent peaks of the global field power. ``colors`` (one per condition) and ``difference_colors`` (one per comparison) are given in order or by name.
     """
     from .. import erp as _erp
     from .. import microstate as _ms
     from .. import topo as _topo
     from .._assemble import compose
+    from .._auto import auto_windows, say
     from .._masks import normalize_windows
 
+    dissimilarity, evokeds = _templates_before_recording(
+        dissimilarity,
+        evokeds,
+        caller="tanova_gfp_topomap",
+        old_desc="(evokeds, dissimilarity)",
+        new_desc="(dissimilarity, evokeds)",
+    )
+
+    if not evokeds:
+        raise ValueError("evokeds= needs at least one entry.")
+    if windows is None:
+        windows = auto_windows(evokeds, 1)[0]
+        say({"windows": windows})
     spans = normalize_windows(windows)
-    if not evokeds or not spans:
-        raise ValueError("evokeds= and windows= need at least one entry.")
+    if not spans:
+        raise ValueError("windows= needs at least one (start, end) in seconds.")
     active = resolve_style(style)
     use_cmap = cmap if cmap is not None else active.cmap
     own = list(active.colors)
-    colors = list(colors) if colors is not None else own[: len(evokeds)]
+    colors = own[: len(evokeds)] if colors is None else list(with_colors(active, colors, list(evokeds)).colors)
     others = [c for c in own if c not in colors] or own  # comparisons are not conditions
+    n = len(dissimilarity) if isinstance(dissimilarity, Mapping) else 1
+    difference_colors = difference_colors or [others[i % len(others)] for i in range(n)]
     times = next(iter(evokeds.values())).times if times is None else times
     curves = _ms.tanova.panel(
-        dissimilarity, times=times, mask=mask, alpha=alpha, colors=list(difference_colors or others), size=(50.0, 30.0)
+        dissimilarity, times=times, mask=mask, alpha=alpha, colors=difference_colors, size=(50.0, 30.0)
     )
     power = _erp.gfp.panel(evokeds, colors=colors, size=(50.0, 30.0))
     look = dict(cmap=use_cmap)

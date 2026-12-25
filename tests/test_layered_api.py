@@ -75,7 +75,9 @@ def test_layered_namespaces_zero_warnings_and_no_subprocess(real_eeg: dict):
         assert isinstance(d4, bp.Display) and d4.kind == "tfr"
         d4.close()
 
-        d5 = bp.tfr.plot(d["psd_freqs"], np.vstack([psd_ec, psd_eo]), kind="psd", labels=["EC", "EO"], bands=True)
+        d5 = bp.tfr.plot(
+            d["psd_freqs"], np.vstack([psd_ec, psd_eo]), kind="psd", labels=["EC", "EO"], bands=True, db=True
+        )
         assert isinstance(d5, bp.Display) and d5.kind == "psd"
         d5.close()
 

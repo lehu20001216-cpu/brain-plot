@@ -11,15 +11,17 @@ import numpy as np
 from .._guides import name_width_mm
 from .._aliases import current_caller
 from .._design import design_dashes, shown
-from .._inputs import check_channels, require_voltage, scale_eeg, seconds
+from .._inputs import check_channels, check_mne_volts, parse_eeg_unit, require_voltage, scale_eeg, seconds
 from .._masks import (
     check_multi_channel_picks,
+    check_volts_array,
     ci_caption_text,
     ci_half_width,
-    normalize_windows,
+    titled_windows,
     parse_ci_spec,
     resolve_mask,
     validate_combine,
+    validate_picks,
 )
 from .._pipeline import _parse_axis_limits
 from .._house import (
@@ -31,7 +33,7 @@ from .._house import (
     format_tick_value,
     journal_l_axes,
 )
-from .._parts import MPL_LINE, note, note_counts, part_looks, picked, tag, with_colors
+from .._parts import MPL_LINE, note, note_counts, part_looks, picked, resolve_linestyles, tag, with_colors
 from .._tokens import MULTI_CONDITION_DASHES, TWO_FACTOR_DASHES
 from ._axes import (
     apply_style,
@@ -182,6 +184,8 @@ def _pick_instance(inst, picks):
             raise ValueError("No usable EEG channels remain; provide valid EEG picks.")
         picked = inst.copy().pick(good)
     else:
+        who = f"bp.{current_caller.get()}" if current_caller.get() else "bp.erp.waveform"
+        validate_picks(inst, picks, caller=who)
         picked = inst.copy().pick(picks, exclude="bads")  # a bad channel stays only if picks names it
     if not picked.ch_names or set(picked.get_channel_types()) != {"eeg"}:
         raise ValueError("picks must select one or more EEG channels (MNE EEG is in volts).")
@@ -189,14 +193,16 @@ def _pick_instance(inst, picks):
     return picked
 
 
-def _evoked_trace(evoked, picks, combine):
+def _evoked_trace(evoked, picks, combine, *, scale=1e6, check_volts=True):
     validate_combine(combine)
     who = f"bp.{current_caller.get()}" if current_caller.get() else "bp.erp.waveform"
     check_multi_channel_picks(evoked, picks, combine, caller=who)
     evoked = _pick_instance(evoked, picks)
+    if check_volts:
+        check_mne_volts(evoked.data, who)
     ts = seconds(evoked.times, size=evoked.data.shape[-1])
     check_channels(evoked.data, evoked.ch_names, "Waveform")
-    curve = np.asarray(evoked.data, dtype=float).mean(axis=0) * scale_eeg("V")
+    curve = np.asarray(evoked.data, dtype=float).mean(axis=0) * scale
     return ts, tuple(evoked.ch_names), curve
 
 
@@ -210,6 +216,7 @@ class _Curves:
     limits: list | None = None  # lower and upper bound of each row, estimated from its observations
     channels: Any = None  # those averaged into the curves
     scale: float = 1.0  # from the unit of the input to µV
+    unit_label: str = "µV"
 
 
 def _limits_around(observations, ci, what):
@@ -219,7 +226,7 @@ def _limits_around(observations, ci, what):
     return mean - half, mean + half
 
 
-def _evoked_groups(data, mne, picks, combine, ci):
+def _evoked_groups(data, mne, picks, combine, ci, *, scale=1e6, check_volts=True):
     if not data:
         raise ValueError("Provide at least one named Evoked condition.")
     ci_kind, _ = parse_ci_spec(ci)
@@ -238,7 +245,7 @@ def _evoked_groups(data, mne, picks, combine, ci):
             raise TypeError(f"Condition {name!r} must contain an Evoked or a non-empty list of Evoked objects.")
         curves = []
         for subj_i, evoked in enumerate(values):
-            ts, names, curve = _evoked_trace(evoked, picks, combine)
+            ts, names, curve = _evoked_trace(evoked, picks, combine, scale=scale, check_volts=check_volts)
             selected_bads = set(evoked.info.get("bads") or []) & set(names)
             if reference_times is None:
                 reference_times, reference_names = ts, names
@@ -332,35 +339,37 @@ def _precomputed(ci, y, scale):
     return y - err, y + err
 
 
-def _windows(windows, x):
-    norm = normalize_windows(windows)
+def _windows(windows, x, titles=None):
+    norm = titled_windows(windows, titles)
     if norm is None:
         return []
     out = []
     for window in norm:
         if len(window) not in (2, 3):
             raise ValueError("Each window needs (start, stop[, label]); times are in seconds.")
-        a, b = seconds(window[:2], size=2, name="windows")
+        a, b = seconds(window[:2], size=2, name="mask_window")
         if a < x[0] or b > x[-1]:
             raise ValueError("Windows must fit the sample grid; times are in seconds.")
         out.append((a, b, None if len(window) == 2 else str(window[2])))
     return out
 
 
-def _read_mne(data, picks, combine, ci):
+def _read_mne(data, picks, combine, ci, *, scale=1e6, check_volts=True):
     import mne
 
     if isinstance(data, Mapping):
-        ts, channels, values, names, limits = _evoked_groups(data, mne, picks, combine, ci)
-        return _Curves(ts, values, names, limits, channels)
+        ts, channels, values, names, limits = _evoked_groups(
+            data, mne, picks, combine, ci, scale=scale, check_volts=check_volts
+        )
+        return _Curves(ts, values, names, limits, channels, scale)
     if isinstance(data, mne.BaseEpochs):
         if combine != "mean":
             raise ValueError("Epochs waveform input requires combine='mean' to average epochs.")
         selected = _pick_instance(data, picks)
         data = selected.average(picks=selected.ch_names)
         picks = data.ch_names
-    ts, channels, curve = _evoked_trace(data, picks, combine)
-    return _Curves(ts, curve[np.newaxis, :], channels=channels)
+    ts, channels, curve = _evoked_trace(data, picks, combine, scale=scale, check_volts=check_volts)
+    return _Curves(ts, curve[np.newaxis, :], channels=channels, scale=scale)
 
 
 def _read_conditions(data, ts, info, picks, ci, scale):
@@ -421,13 +430,16 @@ def _read(data, *, times, info, picks, combine, unit, ci):
             'such as {"Face": ev1, "Car": ev2} (or {"Face": [ev_sub1, ev_sub2]} for multiple subjects); '
             f"got a {type(data).__name__} of {type(data[0]).__name__}."
         )
+    who = f"bp.{current_caller.get()}" if current_caller.get() else "bp.erp.waveform"
+    from .._inputs import check_flat_evoked_dict
+
+    check_flat_evoked_dict(data, who)
     if _from_mne(data):
         if times is not None or info is not None:
             raise ValueError("MNE data supply times and info; do not override the time grid.")
-        if unit not in (None, "V"):
-            raise ValueError("MNE EEG data already use volts; omit unit or use 'V'.")
-        curves = _read_mne(data, picks, combine, ci)
-        curves.scale = scale_eeg("V")
+        scale, unit_label, is_voltage = parse_eeg_unit(unit, is_evoked=True)
+        curves = _read_mne(data, picks, combine, ci, scale=scale, check_volts=is_voltage)
+        curves.unit_label = unit_label
     else:
         conditions = isinstance(data, Mapping)
         if conditions and not data:
@@ -442,11 +454,15 @@ def _read(data, *, times, info, picks, combine, unit, ci):
             raise ValueError("Array input needs a sample grid in seconds (pass times=...).")
         if unit is None:
             raise ValueError("Array input needs an explicit EEG unit such as 'V' or 'uV'.")
-        scale = scale_eeg(unit)
+        who = f"bp.{current_caller.get()}" if current_caller.get() else "bp.erp.waveform"
+        scale, unit_label, is_voltage = parse_eeg_unit(unit, is_evoked=False)
+        if is_voltage and unit in ("V", "mV", "uV", "µV", "μV"):
+            check_volts_array(data, unit, caller=who)
         if conditions:
             curves = _read_conditions(data, seconds(times), info, picks, ci, scale)
         else:
             curves = _read_rows(data, times, info, picks, combine, scale)
+        curves.unit_label = unit_label
     if not np.isfinite(curves.values).all():
         raise ValueError("ERP waveform values must be finite.")
     if curves.limits is None:
@@ -485,16 +501,8 @@ def _draw_windows(ax, windows, look, name_look, theme, font, span):
 
 
 def _styles_in_order(linestyles, names):
-    """``linestyles=`` as one per curve: a list, one style for all, or ``{name: style}`` as in MNE."""
-    if isinstance(linestyles, str):
-        return [linestyles]
-    if not isinstance(linestyles, Mapping):
-        return list(linestyles)
-    names = [str(n) for n in names or ()]
-    unknown = [k for k in linestyles if k not in names]
-    if unknown:
-        raise ValueError(f"linestyles names {unknown!r}, which this figure does not show; it shows: {names}.")
-    return [linestyles.get(n, "-") for n in names]
+    """``linestyles=`` as one per curve: a list, one style for all, or ``{name_or_level: style}`` as in MNE."""
+    return resolve_linestyles(linestyles, names)
 
 
 def _line_kinds(n, theme, names, colors, linestyles, dash_redundancy):
@@ -605,6 +613,25 @@ def _draw_significance(ax, ts, mask, look, alpha=0.05):
         note("Bars along the time axis: time points marked as significant by the author's test.")
 
 
+def _draw_waveform_guides(ax, ts, look):
+    """Draw horizontal zero and vertical onset reference lines when enabled by the style."""
+    for part, draw, there in (("zero_line", ax.axhline, True), ("event_line", ax.axvline, ts[0] <= 0 <= ts[-1])):
+        rule = look(part) if there else None
+        if rule is not None:
+            tag(part, draw(0.0, zorder=1, **{MPL_LINE[k]: v for k, v in rule.items()}))
+
+
+def _place_waveform_labels(ax, electrodes, name, group_label, theme, renderer, *, compose):
+    """Position the ROI electrode label and optional group/panel label."""
+    if electrodes is not None and (compose or name["loc"] is not None):
+        x, y, ha, va = _ROI_SPOTS[name["loc"] or "above"]  # one spot in every combined figure, whatever the data
+        electrodes.set(x=x, y=y, ha=ha, va=va)
+    elif electrodes is not None:
+        _place_roi_label(ax, electrodes, renderer)
+    if group_label:
+        _name_group(ax, group_label, theme, electrodes, renderer, inside=compose)
+
+
 def plot_erp_waveform(
     data,
     *,
@@ -615,7 +642,8 @@ def plot_erp_waveform(
     unit=None,
     labels=None,
     ci=None,
-    windows=None,
+    mask_window=None,
+    mask_title=None,
     invert_y=None,
     dash_redundancy=None,
     linestyles=None,
@@ -671,9 +699,10 @@ def plot_erp_waveform(
         and 1 sets the confidence level (e.g. ``0.95`` or ``0.90``); ``"se"`` draws
         mean ± SE. Precomputed symmetric half-widths or ``(lower, upper)`` bounds
         are also accepted in the input amplitude unit.
-    windows : tuple or iterable of tuple, optional
-        ``(start, stop)`` or ``(start, stop, label)`` (single window or sequence)
-        within the sample grid. Times are in seconds.
+    mask_window : tuple or iterable of tuple, optional
+        Shade ``(start, stop)`` or several such windows, in seconds. Nothing is shaded without it.
+    mask_title : str or sequence of str, optional
+        Name above each shaded window, such as ``"N400"``. Without it the windows have no name.
     invert_y : bool | None, optional
         When True, draw negative voltages upward. Defaults to the active style polarity.
     time_unit : {"ms", "s"}, optional
@@ -722,7 +751,7 @@ def plot_erp_waveform(
     labels = [labels] if isinstance(labels, str) else (list(labels) if labels is not None else curves.names)
     if labels is not None and (len(labels) != n or any(not isinstance(s, str) for s in labels)):
         raise ValueError("labels must contain one string per plotted series.")
-    window_list = _windows(windows, ts)
+    window_list = _windows(mask_window, ts, mask_title)
     ci_kind, _ = parse_ci_spec(ci)
     if band_label is not None and ci_kind == "none":
         raise ValueError("band_label names the band; pass ci= as well.")
@@ -774,21 +803,14 @@ def plot_erp_waveform(
         font_size=theme.font_size,
         zero_lines=False,
     )
-    for part, draw, there in (("zero_line", ax.axhline, True), ("event_line", ax.axvline, ts[0] <= 0 <= ts[-1])):
-        rule = look(part) if there else None
-        if rule is not None:
-            tag(part, draw(0.0, zorder=1, **{MPL_LINE[k]: v for k, v in rule.items()}))
+    if curves.unit_label != "µV":
+        ax.set_ylabel(curves.unit_label, fontsize=theme.font_size, color=theme.ink)
+    _draw_waveform_guides(ax, ts, look)
     set_tick_fonts(ax)
     bar = look("significance") if mask is not None else None
     if bar is not None:
         _draw_significance(ax, ts, mask, bar, alpha=alpha)
-    if electrodes is not None and (compose or name["loc"] is not None):
-        x, y, ha, va = _ROI_SPOTS[name["loc"] or "above"]  # one spot in every combined figure, whatever the data
-        electrodes.set(x=x, y=y, ha=ha, va=va)
-    elif electrodes is not None:
-        _place_roi_label(ax, electrodes, renderer)
-    if group_label:
-        _name_group(ax, group_label, theme, electrodes, renderer, inside=compose)
+    _place_waveform_labels(ax, electrodes, name, group_label, theme, renderer, compose=compose)
     if shade is not None:
         counts = data.items() if ci_kind in ("se", "ci") and isinstance(data, Mapping) else ()
         note_band(ci, band_label, {k: len(v) for k, v in counts if isinstance(v, (list, np.ndarray)) and len(v) > 1})
@@ -887,7 +909,7 @@ def _attach_topo_grid_click_handler(
             unit="uV",
             labels=list(labels) if labels is not None else None,
             ci=band_arg,
-            windows=win_sec or None,
+            mask_window=win_sec or None,
             linestyles=linestyles,
             invert_y=bool(negative_up),
             time_unit=time_unit,
@@ -1243,13 +1265,15 @@ def plot_erp_topo_grid(
     unit=None,
     labels=None,
     band=None,
-    windows=None,
+    mask_window=None,
+    mask_title=None,
     polarity=None,
     invert_y=None,
     xlim=None,
     ylim=None,
     dash_redundancy=None,
     linestyles=None,
+    colors=None,
     time_unit="ms",
     title=None,
     figsize=None,
@@ -1345,7 +1369,7 @@ def plot_erp_topo_grid(
     if len(use_labels) != means.shape[0] or any(not isinstance(s, str) for s in use_labels):
         raise ValueError("labels must contain one string per plotted condition.")
 
-    window_list = _windows(windows, ts)
+    window_list = _windows(mask_window, ts, mask_title)
     active_style = resolve_style(style)
     if invert_y is not None:
         negative_up = bool(invert_y)
@@ -1354,6 +1378,7 @@ def plot_erp_topo_grid(
     else:
         negative_up = active_style.polarity == "negative_up"
 
+    active_style = with_colors(active_style, colors, use_labels)
     n_series = means.shape[0]
     auto_dash = dash_redundancy is True or (dash_redundancy is None and n_series >= 4)
     if linestyles is not None:

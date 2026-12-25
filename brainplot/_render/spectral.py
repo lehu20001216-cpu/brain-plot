@@ -1,14 +1,19 @@
 """Axes-local spectral and cluster renderers shared by both plotting interfaces."""
 
+from collections.abc import Mapping
+from functools import partial
+
 import numpy as np
 from matplotlib.axes import Axes
 
-from .._design import design_colors, design_dashes, shown
-from .._slide_helpers import without_bads
+from .._design import shown
+from .._guides import peak_limit
+from .._slide_helpers import shared_vmax, without_bads
 from .._inputs import seconds, uniform_centers
+from .._auto import say
 from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, format_tick_value
 from .._masks import orient_channel_time, parse_ci_spec, resolve_mask, validate_combine
-from .._parts import note, tag
+from .._parts import note, size_in, tag, with_colors_and_dashes
 from .._style import resolve_style
 from .._tokens import MAGNITUDE_CMAP
 from ._axes import (
@@ -177,7 +182,13 @@ def _tfr_values(data, times, freqs, picks, combine):
         raise ValueError("TFR input is complex; compute power or ITC explicitly before plotting")
     if not all(values.shape):
         raise ValueError("TFR input must contain at least one observation, channel, frequency and time point")
-    if combine is None and any(n > 1 for n in values.shape[:-2]):
+    if combine is None and isinstance(picks, (list, tuple)) and len(picks) > 1:
+        combine = "mean"
+        note(f"Channels averaged: {', '.join(obj.ch_names)}.")
+    elif combine is None and values.ndim == 4 and values.shape[1] == 1:
+        combine = "mean"
+        note(f"Mean over {len(values)} trials.")
+    elif combine is None and any(n > 1 for n in values.shape[:-2]):
         raise ValueError("select one channel with picks and/or use combine='mean' for channels and epochs")
     mat = values.mean(axis=tuple(range(values.ndim - 2))) if combine == "mean" else values.reshape(values.shape[-2:])
     return _real_matrix(mat, "data"), obj.times, obj.freqs
@@ -205,11 +216,10 @@ def _validate_tfr_measure_and_freqs(values, freqs, *, measure, unit):
 def _resolve_tfr_vlim(values, measure, vlim):
     if vlim is None:
         if measure == "power":
-            peak = float(np.ceil(np.nanmax(np.abs(values)) * 10) / 10) or 1.0
+            peak = peak_limit(np.nanmax(np.abs(values)), 1)
             vlim = (-peak, peak)
         else:
-            peak = float(np.ceil(np.nanmax(values) * 100) / 100) or 1.0
-            vlim = (0.0, peak)
+            vlim = (0.0, peak_limit(np.nanmax(values), 2))
     return _limits(vlim)
 
 
@@ -246,11 +256,12 @@ def _configure_tfr_axes(ax, times, freqs, *, time_unit, active):
     if len(freqs) > 1:
         ax.set_ylim(freqs[0], freqs[-1])
     y_ticks = [f for f in TFR_HZ_TICKS if freqs[0] <= f <= freqs[-1]]
-    if not y_ticks:
-        y_ticks = sorted({float(freqs[0]), float(freqs[-1])})
+    for end in (float(freqs[0]), float(freqs[-1])):  # both ends are named unless a band edge is next to them
+        if all(abs(np.log2(end / f)) > 0.3 for f in y_ticks):
+            y_ticks.append(end)
     ax.yaxis.set_minor_locator(NullLocator())
     ax.yaxis.set_minor_formatter(NullFormatter())
-    ax.set_yticks(y_ticks, [f"{f:g}" for f in y_ticks])
+    ax.set_yticks(y_ticks, [f"{f:.3g}" for f in y_ticks])
     time_axis(ax, times, time_unit, mode="tfr", style=active)
     ax.set_ylabel(
         "Frequency (Hz)",
@@ -455,25 +466,30 @@ def _normalize_timefreqs(timefreqs, times_s, freqs_hz, mean_tfr):
     f_lo, f_hi = float(freqs_hz[0]), float(freqs_hz[-1])
 
     if timefreqs is None:
-        # Auto-select 2 representative post-stimulus (or full-range) peaks.
+        # Auto-select 2 representative post-stimulus peaks, excluding the outer 5% border in time and frequency.
         post_idx = np.flatnonzero(times_s >= 0.0)
-        search_t = post_idx if post_idx.size >= 2 else np.arange(times_s.size)
-        sub = np.abs(mean_tfr[:, search_t])
+        base_t = post_idx if post_idx.size >= 2 else np.arange(times_s.size)
+        pad_t = max(1, int(round(0.05 * base_t.size))) if base_t.size >= 6 else 0
+        search_t = base_t[pad_t : base_t.size - pad_t] if pad_t and base_t.size - 2 * pad_t >= 2 else base_t
+        pad_f = max(1, int(round(0.05 * freqs_hz.size))) if freqs_hz.size >= 6 else 0
+        search_f = (
+            np.arange(pad_f, freqs_hz.size - pad_f)
+            if pad_f and freqs_hz.size - 2 * pad_f >= 2
+            else np.arange(freqs_hz.size)
+        )
+        sub = np.abs(mean_tfr[np.ix_(search_f, search_t)])
         flat_best = int(np.nanargmax(sub))
-        f_b1, t_b1_rel = divmod(flat_best, search_t.size)
+        f_b1_rel, t_b1_rel = divmod(flat_best, search_t.size)
+        f_b1 = int(search_f[f_b1_rel])
         t_b1 = int(search_t[t_b1_rel])
-        # Pick a second peak separated in time/freq if possible
-        t_mid = int(search_t[len(search_t) // 3])
-        t_late = int(search_t[(2 * len(search_t)) // 3])
-        f_mid = min(freqs_hz.size - 1, max(0, freqs_hz.size // 2))
-        if abs(t_b1 - t_mid) > abs(t_b1 - t_late):
-            pts = sorted(
-                [(float(times_s[t_mid]), float(freqs_hz[f_mid])), (float(times_s[t_b1]), float(freqs_hz[f_b1]))]
-            )
-        else:
-            pts = sorted(
-                [(float(times_s[t_b1]), float(freqs_hz[f_b1])), (float(times_s[t_late]), float(freqs_hz[f_mid]))]
-            )
+        # The second is the largest value a quarter of the time or an octave away from it
+        apart = np.abs(times_s[search_t] - times_s[t_b1]) >= 0.25 * np.ptp(times_s[search_t])
+        octave = np.abs(np.log2(np.maximum(freqs_hz[search_f], 1e-9) / max(freqs_hz[f_b1], 1e-9))) >= 1
+        elsewhere = np.where(octave[:, None] | apart[None, :], sub, -np.inf)
+        f_rel, t_rel = np.unravel_index(int(np.nanargmax(elsewhere)), sub.shape)
+        pts = sorted(
+            {(float(times_s[t]), float(freqs_hz[f])) for t, f in ((t_b1, f_b1), (search_t[t_rel], search_f[f_rel]))}
+        )
         return [("point", t, t, f, f) for t, f in pts]
 
     if isinstance(timefreqs, (str, bytes)):
@@ -515,6 +531,23 @@ def _normalize_timefreqs(timefreqs, times_s, freqs_hz, mean_tfr):
     return parsed
 
 
+def _tfr_joint_inputs(data, *, times, freqs, info, picks):
+    """Extract full-scalp data for topomaps and (optionally picked) data for the TFR plane."""
+    if picks is None:
+        full_3d, t_s, f_hz, full_info = _tfr_multichannel_values(data, times=times, freqs=freqs, info=info, picks=None)
+        return full_3d, full_3d, t_s, f_hz, full_info, None
+    plane_3d, t_s, f_hz, plane_info = _tfr_multichannel_values(data, times=times, freqs=freqs, info=info, picks=picks)
+    map_picks = None
+    if hasattr(data, "get_channel_types"):
+        all_types = set(_good_channels(data, None).get_channel_types())
+        if len(all_types) > 1:
+            map_picks = next(iter(set(plane_info.get_channel_types())))
+    full_3d, _, _, full_info = _tfr_multichannel_values(data, times=times, freqs=freqs, info=info, picks=map_picks)
+    ch_names = list(plane_info["ch_names"])
+    ch_label = ", ".join(ch_names) if len(ch_names) <= 6 else f"{', '.join(ch_names[:4])} (+{len(ch_names) - 4})"
+    return full_3d, plane_3d, t_s, f_hz, full_info, ch_label
+
+
 def plot_tfr_joint(
     data,
     *,
@@ -525,12 +558,12 @@ def plot_tfr_joint(
     picks=None,
     measure="power",
     unit=None,
+    baseline_mode=None,
     vlim=None,
     cmap=None,
     time_unit="ms",
     sensors=None,
     title=None,
-    subfig=None,
     style=None,
     topomap_args=None,
 ):
@@ -538,138 +571,114 @@ def plot_tfr_joint(
 
     Parameters
     ----------
-    data : AverageTFR | EpochsTFR | np.ndarray
-        Multi-channel MNE TFR object or real 3-D ``(n_channels, n_freqs, n_times)`` array.
+    data : AverageTFR | EpochsTFR | np.ndarray | dict
+        Multi-channel MNE TFR object (several by name share moments and scales) or real 3-D ``(n_channels, n_freqs, n_times)`` array.
     timefreqs : sequence of (time, freq) or (tmin, tmax, fmin, fmax) | None
         Time-frequency points or windows (in seconds and Hz) for the scalp topomaps.
     """
-    from matplotlib.figure import SubFigure
-    from matplotlib.patches import Rectangle
-
     from .._house import TOPO, common_sphere
     from ._scalp import _project_scalp_positions
-    from .joint import leader, maps_above_panel
-    from .topomap import _validate_topomap_min_channels, draw_topomap
+    from .joint import Linked, draw_linked_map, headings, linked_figure
+    from .topomap import _validate_topomap_min_channels
 
     check_time_unit(time_unit)
-    vals_3d, t_s, f_hz, picked_info = _tfr_multichannel_values(data, times=times, freqs=freqs, info=info, picks=picks)
-    f_hz = _validate_tfr_measure_and_freqs(vals_3d, f_hz, measure=measure, unit=unit)
-    _validate_topomap_min_channels(vals_3d[:, 0, 0], picked_info)
-    _project_scalp_positions(picked_info)
+    values = data.values() if isinstance(data, Mapping) else [data]
+    read = [_tfr_joint_inputs(v, times=times, freqs=freqs, info=info, picks=picks) for v in values]
+    if len({(tuple(r[4]["ch_names"]), r[1].shape) for r in read}) > 1:
+        raise ValueError("The conditions have different channels, frequencies or times, so they share no scale.")
+    _, _, t_s, f_hz, _, ch_label = read[0]
+    for vals_3d, _, _, _, full_info, _ in read:
+        f_hz = _validate_tfr_measure_and_freqs(vals_3d, f_hz, measure=measure, unit=unit)
+        _validate_topomap_min_channels(vals_3d[:, 0, 0], full_info)
+        _project_scalp_positions(full_info)
 
-    mean_tfr = np.nanmean(vals_3d, axis=0)
-    tf_entries = _normalize_timefreqs(timefreqs, t_s, f_hz, mean_tfr)
-    n_maps = len(tf_entries)
+    planes = [np.nanmean(r[1], axis=0) for r in read]
+    entries = _normalize_timefreqs(timefreqs, t_s, f_hz, np.mean(planes, axis=0))
+    if timefreqs is None:
+        say({"timefreqs": [(round(t, 3), round(f, 2)) for _, t, _, f, _ in entries]})
+    vectors = [[_tf_map(r[0], t_s, f_hz, entry) for entry in entries] for r in read]
 
-    map_vecs = []
-    map_titles = []
-    for kind_tf, t0, t1, f0, f1 in tf_entries:
-        if kind_tf == "point":
-            ti = int(np.argmin(np.abs(t_s - t0)))
-            fi = int(np.argmin(np.abs(f_hz - f0)))
-            vec = vals_3d[:, fi, ti]
-            t_lbl = f"{int(round(t0 * 1000.0))} ms" if time_unit == "ms" else f"{t0:g} s"
-            map_titles.append(f"{t_lbl}\n{f0:.3g} Hz")
-        else:
-            t_mask = (t_s >= t0 - 1e-12) & (t_s <= t1 + 1e-12)
-            f_mask = (f_hz >= f0 - 1e-12) & (f_hz <= f1 + 1e-12)
-            if not t_mask.any() or not f_mask.any():
-                raise ValueError(f"timefreqs window ({t0:g}, {t1:g}, {f0:g}, {f1:g}) contains no data bins.")
-            vec = np.nanmean(vals_3d[:, f_mask, :][:, :, t_mask], axis=(1, 2))
-            if time_unit == "ms":
-                t_lbl = f"{int(round(t0 * 1000.0))}–{int(round(t1 * 1000.0))} ms"
-            else:
-                t_lbl = f"{t0:g}–{t1:g} s"
-            map_titles.append(f"{t_lbl}\n{f0:g}–{f1:g} Hz")
-        map_vecs.append(np.asarray(vec, dtype=float))
-
-    combined_for_vlim = np.concatenate([mean_tfr.ravel(), *[v.ravel() for v in map_vecs]])
-    low, high = _resolve_tfr_vlim(combined_for_vlim, measure, vlim)
-
+    # the mean over channels is far smaller than the peaks of the maps: on one scale it would be blank
+    low, high = _resolve_tfr_vlim(np.stack(planes), measure, vlim)
+    sphere = common_sphere(read[0][4])
+    peak = shared_vmax(sum(vectors, []), read[0][4], sphere)  # the field between the electrodes counts too
+    map_vlim = (topomap_args or {}).get("vlim") or _resolve_tfr_vlim(np.array([peak]), measure, vlim)
     active = resolve_style(style)
-    use_cmap = _resolve_tfr_cmap(measure, cmap, active)
-    cbar_label = _tfr_colorbar_label(measure, unit)
-
-    slots = maps_above_panel(n_maps, subfig=subfig, title=title, facecolor=active.facecolor)
-    container, root = slots.container, slots.root
-
-    sphere = common_sphere(picked_info)
-    use_sensors = active.topomap_sensors if sensors is None else sensors
+    use_cmap, label = _resolve_tfr_cmap(measure, cmap, active), _tfr_colorbar_label(measure, unit, baseline_mode)
     topo_kw = {
         **TOPO,
         "sphere": sphere,
         "cmap": use_cmap,
-        "vlim": (low, high),
-        "sensors": use_sensors,
+        "sensors": active.topomap_sensors if sensors is None else sensors,
+        **(topomap_args or {}),
+        "vlim": map_vlim,
     }
-    if topomap_args:
-        topo_kw.update(topomap_args)
-
-    topo_axes = []
-    for i, (vec, m_title) in enumerate(zip(map_vecs, map_titles)):
-        ax_t = slots.maps[i]()
-        ax_t.patch.set_facecolor(active.facecolor)
-        draw_topomap(vec, picked_info, axes=ax_t, show=False, **topo_kw)
-        when = ax_t.set_title(
-            m_title,
-            fontproperties=house_font(active.title_size),
-            color=active.ink,
-            pad=3.0,
+    look = {"cmap": use_cmap, "vmin": low, "vmax": high}
+    parts = [
+        Linked(
+            maps=[partial(draw_linked_map, vec, r[4], topo_kw, label, active) for vec in vecs],
+            names=[_tf_name(entry, time_unit) for entry in entries],
+            panel=partial(_draw_linked_plane, plane, t_s, f_hz, entries, ch_label, time_unit, look, label, active),
+            moments=[0.5 * (t0 + t1) if kind == "window" else t0 for kind, t0, t1, _, _ in entries],
+            title=name,
         )
-        tag("window_name", when)
-        topo_axes.append(ax_t)
+        for name, r, plane, vecs in zip(headings(data, title), read, planes, vectors, strict=True)
+    ]
+    same = tuple(map_vlim) == (low, high)
+    fig = linked_figure(parts, bars={"panel"} if same else {"maps", "panel"}, style=style)
+    bars = [ax for ax in fig.axes if hasattr(ax, "_colorbar")]
+    fig._brainplot_cbar_axes = sorted(bars, key=lambda ax: ax._brainplot_cbar_quantity == "maps")
+    fig._brainplot_limits = {"vlim": (low, high), "map_vlim": map_vlim}
+    return fig
 
-    ax_tfr = slots.panel()
-    apply_style(ax_tfr, active, mode="tfr")
-    mesh = draw_tfr_mesh(
-        ax_tfr,
-        t_s,
-        f_hz,
-        mean_tfr,
-        shading=TFR_SHADING if min(mean_tfr.shape) > 1 else "auto",
-        cmap=use_cmap,
-        vmin=low,
-        vmax=high,
-        rasterized=True,
-    )
-    _configure_tfr_axes(ax_tfr, t_s, f_hz, time_unit=time_unit, active=active)
 
-    # Mark each time-frequency window/point and draw callout connectors
-    for ax_t, (kind_tf, t0, t1, f0, f1) in zip(topo_axes, tf_entries):
-        if kind_tf == "window":
-            rect = Rectangle(
-                (t0, f0),
-                t1 - t0,
-                f1 - f0,
-                fill=False,
-                edgecolor=active.ink,
-                lw=0.95,
-                ls="--",
-                zorder=5,
-            )
-            tag("mark", ax_tfr.add_patch(rect))
-            t_anchor, f_anchor = 0.5 * (t0 + t1), f1
+def _tf_map(values, t_s, f_hz, entry):
+    """The mean of every channel over a window, or its value at a point."""
+    kind, t0, t1, f0, f1 = entry
+    if kind == "point":
+        return np.asarray(values[:, int(np.argmin(np.abs(f_hz - f0))), int(np.argmin(np.abs(t_s - t0)))], dtype=float)
+    t_mask = (t_s >= t0 - 1e-12) & (t_s <= t1 + 1e-12)
+    f_mask = (f_hz >= f0 - 1e-12) & (f_hz <= f1 + 1e-12)
+    if not t_mask.any() or not f_mask.any():
+        raise ValueError(f"timefreqs window ({t0:g}, {t1:g}, {f0:g}, {f1:g}) contains no data bins.")
+    return np.nanmean(values[:, f_mask, :][:, :, t_mask], axis=(1, 2)).astype(float)
+
+
+def _tf_name(entry, time_unit):
+    kind, t0, t1, f0, f1 = entry
+    at = [f"{int(round(t * 1000.0))}" if time_unit == "ms" else f"{t:g}" for t in (t0, t1)]
+    if kind == "point":
+        return f"{at[0]} {time_unit}\n{f0:.3g} Hz"
+    return f"{at[0]}–{at[1]} {time_unit}\n{f0:g}–{f1:g} Hz"
+
+
+def _draw_linked_plane(mean_tfr, t_s, f_hz, entries, ch_label, time_unit, look, label, active, ax):
+    """Time by frequency with the windows and points of the maps, each joined to the top."""
+    from types import SimpleNamespace
+
+    from matplotlib.patches import Rectangle
+
+    from .._guides import mappable_guides
+
+    apply_style(ax, active, mode="tfr")
+    shading = TFR_SHADING if min(mean_tfr.shape) > 1 else "auto"
+    mesh = draw_tfr_mesh(ax, t_s, f_hz, mean_tfr, shading=shading, rasterized=True, **look)
+    _configure_tfr_axes(ax, t_s, f_hz, time_unit=time_unit, active=active)
+    if ch_label:
+        font = {"fontproperties": house_font(active.tick_size), "color": active.ink}
+        tag("name", ax.text(0.0, 1.02, ch_label, transform=ax.transAxes, ha="left", va="bottom", **font))
+    top = ax.get_ylim()[1]
+    for kind, t0, t1, f0, f1 in entries:
+        if kind == "window":
+            box = {"fill": False, "edgecolor": active.ink, "lw": 0.95, "ls": "--", "zorder": 5}
+            tag("mark", ax.add_patch(Rectangle((t0, f0), t1 - t0, f1 - f0, **box)))
+            foot, below = (0.5 * (t0 + t1), f1), 0.0
         else:
-            ring = ax_tfr.plot(t0, f0, "o", ms=5, mfc="none", mec=active.ink, mew=0.8, zorder=6)
-            tag("mark", *ring)
-            t_anchor, f_anchor = t0, f0
-
-        leader(root, ax_t, ax_tfr, (t_anchor, f_anchor), color=active.ink, stop=2.5 if kind_tf == "point" else 0.0)
-
-    cax = slots.panel_bar()
-    cb = root.colorbar(mesh, cax=cax)
-    style_colorbar(cb, vlim=(low, high), label=cbar_label)
-
-    if title:
-        if isinstance(container, SubFigure):
-            container.suptitle(title, fontproperties=house_font(active.title_size + 1.0), color=active.ink)
-        else:
-            container.suptitle(title, fontproperties=house_font(active.title_size + 1.0), color=active.ink, y=0.97)
-
-    container._brainplot_tfr_ax = ax_tfr
-    container._brainplot_topomap_axes = list(topo_axes)
-    container._brainplot_cbar_ax = cax
-    return root
+            tag("mark", *ax.plot(t0, f0, "o", ms=5, mfc="none", mec=active.ink, mew=0.8, zorder=6, clip_on=False))
+            foot, below = (t0, f0), 2.5  # the ring stays open
+        line = {"arrowstyle": "-", "shrinkA": 0, "shrinkB": below, "color": active.ink, "lw": 0.5}
+        tag("link", ax.annotate("", foot, (foot[0], top), arrowprops=line, zorder=5))
+    return SimpleNamespace(guides=mappable_guides([mesh], label, "mean over channels", label=label))
 
 
 def plot_tfr_topo_grid(
@@ -681,6 +690,7 @@ def plot_tfr_topo_grid(
     picks=None,
     measure="power",
     unit=None,
+    baseline_mode=None,
     vlim=None,
     cmap=None,
     time_unit="ms",
@@ -717,7 +727,7 @@ def plot_tfr_topo_grid(
     low, high = _resolve_tfr_vlim(vals_3d, measure, vlim)
     active = resolve_style(style)
     use_cmap = _resolve_tfr_cmap(measure, cmap, active)
-    cbar_label = _tfr_colorbar_label(measure, unit)
+    cbar_label = _tfr_colorbar_label(measure, unit, baseline_mode)
 
     grid = _electrode_grid(picked_info["ch_names"], xy_norm)
     bar_mm = 20.0  # the colorbar and the scale take the two bottom corners, outside the head
@@ -845,7 +855,6 @@ def plot_tfr_topo_grid(
 
     target_meta = host_ax if host_ax is not None else container
     target_meta._brainplot_topo_grid_axes = list(channel_axes)
-    target_meta._brainplot_cbar_ax = cax
     return root_fig
 
 
@@ -972,6 +981,13 @@ def plot_cluster_raster(
     palette = palette.with_extremes(bad="white")
     artist = draw_cluster_raster(ax, mat, sig, display, times, palette, low, high)
     tag("image", artist)
+    ax._brainplot_source_data = {
+        "kind": "raster",
+        "channels": list(channels),
+        "times_ms": np.asarray(times, dtype=float) * 1000.0,
+        "values": np.asarray(mat, dtype=float),
+        "unit": str(statistic),
+    }
     if mask_note is not None:
         note(mask_note)
     ytick_size = max(5.5, active.tick_size)
@@ -1055,9 +1071,21 @@ def _integrate_psd_bands(freqs, psd_2d, band_items, *, normalize=False, db=False
     return band_maps
 
 
-def _spatial_sensor_rgb(info):
+def _spatial_sensor_rgb(info, n_curves, colors):
     """Map 3-D sensor coordinates in ``info`` to RGB colors and return ``(rgb_list, xy_norm)``."""
+    import mne
+
     from ._scalp import _project_scalp_positions
+
+    if colors is not None:
+        raise ValueError("colors= and spatial_colors=True both colour the curves; give one.")
+    if not isinstance(info, mne.Info):
+        raise ValueError("spatial_colors=True requires info= (mne.Info with valid 3-D sensor coordinates).")
+    if n_curves != len(info["ch_names"]):
+        raise ValueError(
+            f"spatial_colors=True requires one PSD curve per channel in info "
+            f"(got {n_curves} curves vs {len(info['ch_names'])} channels; pass combine=False)."
+        )
 
     xy_norm, _sphere = _project_scalp_positions(info)
     locs = np.array([np.asarray(ch["loc"][:3], dtype=float) for ch in info["chs"]], dtype=float)
@@ -1069,6 +1097,36 @@ def _spatial_sensor_rgb(info):
     return [tuple(float(c) for c in row) for row in rgb], xy_norm
 
 
+def _psd_scale(values, half, db, unit):
+    """The curves as they are drawn, both edges of their bands, and the unit on the axis. Never guessed from the sign."""
+    in_db = unit is not None and "db" in str(unit).lower()
+    if db is None:
+        if unit is None:
+            raise ValueError(
+                "Say what the spectrum holds: unit='µV²/Hz' for power (it is drawn in dB; db=False keeps it linear), "
+                "or unit='dB' if it is in dB already."
+            )
+        if in_db and np.nanmin(values) >= 0:
+            raise ValueError(
+                f"unit={unit!r}, but no value is negative, so this could still be power. "
+                "Pass db=False if the values are in dB already, or db=True to convert them."
+            )
+        db = not in_db
+    edges = (None, None) if half is None else (values - half, values + half)
+    if not db:
+        return values, *edges, unit
+    if np.nanmin(values) < 0:
+        raise ValueError(
+            "Power has no negative values, so these cannot be converted to dB. In dB already? Pass db=False."
+        )
+
+    def decibels(v):
+        return None if v is None else 10.0 * np.log10(np.maximum(v, 1e-30))
+
+    label = unit if in_db else (f"dB re 1 {unit}" if unit else "dB")
+    return decibels(np.where(values > 0, values, np.nan)), *map(decibels, edges), label
+
+
 def plot_psd(
     freqs,
     psd,
@@ -1078,10 +1136,11 @@ def plot_psd(
     bands=None,
     fmin=None,
     fmax=None,
-    db=True,
+    db=None,
     xscale="linear",
     info=None,
     spatial_colors=False,
+    colors=None,
     unit=None,
     band_label=None,
     counts=None,
@@ -1095,9 +1154,7 @@ def plot_psd(
     freqs : array-like of float, shape (n_freqs,)
         Strictly increasing non-negative frequencies in Hz.
     psd : array-like of float, shape (n_freqs,) or (n_curves, n_freqs)
-        Prepared PSD values. When ``db=True`` and all finite values are strictly
-        positive, values are converted via ``10 * log10(psd)``; if negative values
-        are already present, values are treated as already in dB.
+        Prepared PSD values: power, or dB when ``unit`` or ``db=False`` says so.
     ci : bool, float, {'se'}, array-like, or None
         Uncertainty band around each curve: ``False``/``None`` draws none; ``True``/float in ``(0, 1)`` or ``'se'``
         for ``{name: (n_subjects, n_freqs)}``; or a precomputed half-width array matching ``psd``.
@@ -1108,8 +1165,9 @@ def plot_psd(
         or a dict/sequence of ``(name, lo_hz, hi_hz)``.
     fmin, fmax : float | None
         Optional frequency display limits in Hz.
-    db : bool, default True
-        Whether to display power in decibels (dB) or linear units.
+    db : bool | None, optional
+        ``True`` converts power to decibels, ``False`` draws the values as they are. By default power is converted
+        and values whose ``unit`` is in dB are not; an array needs ``unit`` or ``db``.
     xscale : {'linear', 'log'}, default 'linear'
         Frequency x-axis scale. ``'log'`` drops non-positive bins (such as 0 Hz DC)
         before applying logarithmic scaling.
@@ -1119,8 +1177,10 @@ def plot_psd(
         When True (and ``info`` has valid 3-D sensor coordinates matching the curves),
         color each channel curve by its 3-D scalp position and draw a compact sensor legend inset.
     unit : str | None
-        Optional y-axis unit string (defaults to ``'dB'`` when ``db=True`` else no unit suffix for arrays; MNE
-        ``Spectrum`` objects supply ``'dB re 1 µV²/Hz'`` or ``'µV²/Hz'`` automatically).
+        Unit of ``psd``, such as ``'µV²/Hz'`` or ``'dB'``. Power in ``'µV²/Hz'`` drawn in decibels is labelled
+        ``'dB re 1 µV²/Hz'``. MNE ``Spectrum`` objects bring their own.
+    colors : sequence | mapping | None
+        One colour per curve, in order or by name.
     band_label : str | None
         Optional caption description for the ``ci`` band.
     ax : matplotlib.axes.Axes | None
@@ -1172,16 +1232,7 @@ def plot_psd(
     spatial_rgb = None
     spatial_xy = None
     if spatial_colors:
-        import mne
-
-        if info is None or not isinstance(info, mne.Info):
-            raise ValueError("spatial_colors=True requires info= (mne.Info with valid 3-D sensor coordinates).")
-        if n_curves != len(info["ch_names"]):
-            raise ValueError(
-                f"spatial_colors=True requires one PSD curve per channel in info "
-                f"(got {n_curves} curves vs {len(info['ch_names'])} channels; pass combine=False)."
-            )
-        spatial_rgb, spatial_xy = _spatial_sensor_rgb(info)
+        spatial_rgb, spatial_xy = _spatial_sensor_rgb(info, n_curves, colors)
 
     lo_f = float(freqs_arr[0]) if fmin is None else float(fmin)
     hi_f = float(freqs_arr[-1]) if fmax is None else float(fmax)
@@ -1201,32 +1252,18 @@ def plot_psd(
     y_raw = psd_2d[:, keep]
     e_raw = sem_2d[:, keep] if sem_2d is not None else None
 
-    already_db = bool(db and np.nanmin(y_raw) <= 0)
-    if db and not already_db:
-        eps = 1e-30
-        y_plot = 10.0 * np.log10(np.maximum(y_raw, eps))
-        if e_raw is not None:
-            y_lo = 10.0 * np.log10(np.maximum(y_raw - e_raw, eps))
-            y_hi = 10.0 * np.log10(np.maximum(y_raw + e_raw, eps))
-        else:
-            y_lo = y_hi = None
-    else:
-        y_plot = y_raw
-        if e_raw is not None:
-            y_lo = y_raw - e_raw
-            y_hi = y_raw + e_raw
-        else:
-            y_lo = y_hi = None
+    y_plot, y_lo, y_hi, unit = _psd_scale(y_raw, e_raw, db, unit)
 
     band_items = _normalize_psd_bands(bands) if bands is not None and bands is not False else []
 
-    ax = new_ax(ax, mode="waveform", style=style)
+    ax = new_ax(ax, mode="psd", style=style)
     active = apply_style(ax, style)
     names = labels if labels is not None else list(map(str, range(n_curves)))
-    palette, dash = design_colors(names, active.colors), design_dashes(names, active.colors)
+    active, dash = with_colors_and_dashes(active, colors, names)
+    palette = active.colors
 
     for i in range(n_curves):
-        color = spatial_rgb[i] if spatial_rgb is not None else palette[i]
+        color = spatial_rgb[i] if spatial_rgb is not None else palette[i % len(palette)]
         lbl = shown(names)[i] if labels is not None else None
         ls = "-" if spatial_rgb is not None else dash[i]
         lw_curve = 0.85 if spatial_rgb is not None else (active.linewidth)
@@ -1377,7 +1414,7 @@ def plot_psd(
             zorder=4,
         )
 
-    y_label = f"PSD ({unit})" if unit is not None else ("PSD (dB)" if db else "PSD")
+    y_label = f"PSD ({unit})" if unit is not None else "PSD"
     ax.set_xlabel("Frequency (Hz)", fontproperties=house_font(), labelpad=2)
     ax.set_ylabel(y_label, fontproperties=house_font(), labelpad=2)
     if labels is not None:
@@ -1634,7 +1671,7 @@ def plot_psd_topomap(
     elif own_fig and ax.images:
         from .._house import MM
 
-        ax.figure.set_size_inches(54.0 * MM, 40.0 * MM, forward=True)
+        ax.figure.set_size_inches(*size_in((54.0 * MM, 40.0 * MM)), forward=True)
         ax.figure.set_layout_engine("constrained")
         own_colorbar(ax, ax.images[-1], vlim=vlim, label=cbar_lbl, shrink=0.72)
     if band_label:

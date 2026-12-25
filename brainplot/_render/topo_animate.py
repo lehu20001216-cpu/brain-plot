@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 
+from .._parts import with_colors
 from ._axes import apply_style, house_font, style_colorbar, time_axis
 from .topo_uncertainty import _base_map, _new_fig, write_gif
 
@@ -54,15 +55,13 @@ def animate(
     if any(e.ch_names != first.ch_names or not np.array_equal(e.times, first.times) for e in evs.values()):
         raise ValueError("Every Evoked needs the same EEG channels and the same times.")
     t = first.times
-    when = np.arange(t[0], t[-1] + 1e-9, 0.02) if times is None else np.atleast_1d(np.asarray(times, dtype=float))
-    if len(when) < 2 or (np.diff(when) <= 0).any() or when[0] < t[0] - 1e-9 or when[-1] > t[-1] + 1e-9:
+    from .._inputs import seconds
+
+    when = np.arange(t[0], t[-1] + 1e-9, 0.02) if times is None else seconds(np.atleast_1d(times), name="times")
+    if len(when) < 2 or when[0] < t[0] - 1e-9 or when[-1] > t[-1] + 1e-9:
         raise ValueError("times must be at least two increasing values in seconds inside the data.")
-    if colors is None:
-        colors = [active.colors[i % len(active.colors)] for i in range(len(evs))]
-    elif isinstance(colors, Mapping):
-        colors = [colors[k] for k in evs]
-    if len(colors) != len(evs):
-        raise ValueError("colors needs one entry per Evoked.")
+    given = with_colors(active, colors, list(evs)).colors
+    colors = [given[i % len(given)] for i in range(len(evs))]
 
     if picks is None and (ci is not None or windows is not None):
         raise ValueError("ci and windows describe an ERP; name its electrodes with picks.")
@@ -105,7 +104,7 @@ def animate(
                     first if single else evs,
                     picks=list(picks),
                     ci=ci,
-                    windows=windows,
+                    mask_window=windows,
                     ylim=ylim,
                     roi_label=False,
                     ax=ax,

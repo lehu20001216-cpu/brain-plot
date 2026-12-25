@@ -13,6 +13,7 @@ Reading data
 
    read_evokeds
    difference
+   contra_ipsi
    load
    ingest.plot_loaded
    inspect
@@ -49,6 +50,7 @@ ERP
    gfp
    erpimage
    waveform_topomap
+   waveform_topomap_bar
    butterfly_topomap
    erpimage_waveform
    plot
@@ -62,6 +64,7 @@ Scalp maps
    :toctree: generated/
 
    topomap
+   electrodes
    common_sphere
    shared_vmax
    to_info_order
@@ -139,6 +142,7 @@ Statistics
    network
    connectogram
    raster_topomap
+   topomap_waveform
    plot
 
 Behaviour

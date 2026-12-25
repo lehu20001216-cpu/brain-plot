@@ -49,6 +49,7 @@ bp.stats.timecourse(
     times=times,
     ci=0.95,
     mask=res["sig_mask"],
-    windows=[(0.11, 0.15, "N170")],
+    mask_window=(0.11, 0.15),
+    mask_title="N170",
     ylabel="Difference (µV)",
 )

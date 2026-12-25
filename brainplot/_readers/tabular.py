@@ -526,12 +526,12 @@ def load_stats_table(path: str | Path, sheet: str | int | None = 0, nrows: int |
     suf = p.suffix.lower()
     if suf in (".csv", ".tsv"):
         sep = "\t" if suf == ".tsv" else ","
-        df = pd.read_csv(p, sep=sep, nrows=nrows)
+        df = pd.read_csv(p, sep=sep, nrows=nrows, na_values=["."])
     elif suf == ".txt":
         sep = _sniff_txt_delimiter(p)
         if sep is None:
             raise ValueError(f"{p}: could not detect a tabular delimiter for .txt file")
-        df = pd.read_csv(p, sep=sep, nrows=nrows)
+        df = pd.read_csv(p, sep=sep, nrows=nrows, na_values=["."])
     elif suf in (".xlsx", ".xls"):
         df = pd.read_excel(p, sheet_name=0 if sheet is None else sheet, nrows=nrows)
     elif suf == ".parquet":

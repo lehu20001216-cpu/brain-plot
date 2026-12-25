@@ -21,6 +21,8 @@ from typing import Any
 import numpy as np
 
 from .._house import ERP_CMAP, MM
+from .._inputs import check_time_inside
+from .._parts import size_in
 from ._axes import apply_style, house_font, style_colorbar
 
 __all__ = [
@@ -398,6 +400,7 @@ def _extract_stc_hemi_values(
         t_req = float(time)
         if not np.isfinite(t_req):
             raise ValueError("time must be a finite float in seconds.")
+        check_time_inside(t_req, times)
         idx = int(np.argmin(np.abs(times - t_req)))
         vec = data[:, idx]
         time_label = f"{times[idx] * 1000:g} ms"
@@ -460,6 +463,24 @@ def _pad_and_hstack(images: Sequence[np.ndarray], *, gap_px: int = 16) -> np.nda
         if i < len(rgb_imgs) - 1:
             padded.append(np.full((max_h, gap_px, c), bg_val, dtype=dtype))
     return np.concatenate(padded, axis=1)
+
+
+_SUPERSCRIPT = str.maketrans("-0123456789", "⁻⁰¹²³⁴⁵⁶⁷⁸⁹")
+
+
+def _format_cortex_colorbar_ticks(
+    fmin: float, fmid: float, fmax: float, signed: bool, colorbar_label: str
+) -> tuple[tuple[float, ...], list[str], str]:
+    ticks = (-fmax, 0.0, fmax) if signed else (fmin, fmid, fmax)
+    exp = int(np.floor(np.log10(fmax))) if fmax > 0 else 0
+    if abs(exp) >= 3:
+        scale, power = 10.0**exp, f"×10{str(exp).translate(_SUPERSCRIPT)}"
+        return (
+            ticks,
+            [f"{v / scale:.2g}".replace("-", "−") for v in ticks],
+            f"{colorbar_label} ({power})" if colorbar_label else power,
+        )
+    return ticks, [f"{v:.3g}".replace("-", "−") for v in ticks], colorbar_label
 
 
 def plot_source_3d(
@@ -634,7 +655,8 @@ def plot_source_3d(
     else:
         fig_w_mm = max(72.0, 38.0 * n_cols + 16.0)
         fig_h_mm = 52.0
-        root_fig = Figure(figsize=(fig_w_mm * MM, fig_h_mm * MM), dpi=150, facecolor=active.facecolor)
+        size = size_in((fig_w_mm * MM, fig_h_mm * MM))
+        root_fig = Figure(figsize=size, dpi=150, facecolor=active.facecolor)
         FigureCanvasAgg(root_fig)
         container = root_fig
 
@@ -670,15 +692,15 @@ def plot_source_3d(
         box = cbar_ax.get_position()
         cbar_ax.set_position([box.x0 + 0.34 * box.width, box.y0, 0.32 * box.width, box.height * 0.8])
     cb = root_fig.colorbar(sm, cax=cbar_ax, orientation="horizontal")
-    ticks = (-fmax, -fmin, fmin, fmax) if signed else (fmin, fmid, fmax)
+    ticks, tick_labels, use_label = _format_cortex_colorbar_ticks(fmin, fmid, fmax, signed, colorbar_label)
     cb.set_ticks(ticks)
-    cb.set_ticklabels([f"{v:.3g}" for v in ticks])
+    cb.set_ticklabels(tick_labels)
     cb.outline.set_linewidth(0.5)
     cb.outline.set_edgecolor(active.ink)
     cb.ax.tick_params(labelsize=6.5, length=2.0, width=0.5, colors=active.ink)
     for lbl in cb.ax.get_xticklabels():
         lbl.set_fontproperties(house_font(6.5))
-    cb.set_label(colorbar_label, fontproperties=house_font(7.0), color=active.ink, labelpad=2)
+    cb.set_label(use_label, fontproperties=house_font(7.0), color=active.ink, labelpad=2)
 
     root_fig._brainplot_provenance = {
         "steps": [

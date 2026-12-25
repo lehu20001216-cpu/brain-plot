@@ -16,10 +16,10 @@ fig = bp.compose(
 fig.save("figure.png")
 ```
 
-What it decides, so do not write it: sizes (at most 180 mm), rows flush left and right, one voltage axis for waveforms of the same conditions, one scale and head size for all scalp maps, one bar per row of maps outside the right edge, the arrangement of the maps (a block as high as a lone waveform; side by side when every row of the figure is a component), the key (inside a lone waveform, below when panels share it), axis names once, and the shaded windows, with their names, of the maps beside or below a waveform. An argument given to a panel wins.
+What it decides, so do not write it: sizes (at most 180 mm), rows flush left and right, one voltage axis for waveforms of the same conditions, one scale and head size for all scalp maps, one bar per row of maps outside the right edge, the arrangement of the maps (a block as high as a lone waveform; side by side when every row of the figure is a component), the key (inside a lone waveform, below when panels share it), and axis names once. An argument given to a panel wins.
 
 `bp.microstate.templates.panel(centers, info)` is a row of template maps; panels with `labels=` need no other key.
-`bp.microstate.templates({3: k3, 4: k4, 5: k5}, info)` compares numbers of states, a row each; `templates_butterfly_ribbon(data, {name: centers}, reference=)` gives every condition (such as 1, 2, 4, 8 trials) its own templates; `layout="stacked"` puts the maps above the GFP, `correlation=True` writes r below them.
+`bp.microstate.templates({3: k3, 4: k4, 5: k5}, info)` compares numbers of states, a row each; `templates_butterfly_ribbon({name: centers}, evoked, reference=)` gives every condition (such as 1, 2, 4, 8 trials) its own templates; `layout="stacked"` puts the maps above the GFP, `correlation=True` writes r below them.
 
 `topomap.panel` takes `{name: Evoked}` with `windows=(start, end)` or `(start, end, "N170")` in seconds, a list of windows for a table (a row per condition, a column per window), or `{name: array}` with `info=`. `difference=True` adds first minus second; `mask=` marks electrodes on the last map.
 

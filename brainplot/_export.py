@@ -26,6 +26,13 @@ def validate_formats(formats: Iterable[str] | None) -> list[str]:
         fmt = raw.strip().lower()
         if fmt == "tif":
             fmt = "tiff"
+        if fmt == "pptx":
+            raise ValueError(
+                "Unsupported export format 'pptx': brainplot does not write PowerPoint files directly. "
+                "Save an SVG instead (e.g. d.save('figure.svg')) and insert it in PowerPoint, where "
+                "'Convert to Shape' makes it editable. Use bp.ppt.ppt_context(size=...) for slide sizes "
+                "(and bp.ppt_context(dark=...) for light/dark slide styling)."
+            )
         if fmt not in SUPPORTED_FORMATS:
             raise ValueError(f"Unsupported export format {raw!r}; supported formats: {', '.join(SUPPORTED_FORMATS)}")
         if fmt not in out:

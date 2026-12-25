@@ -67,3 +67,6 @@ details.source pre {
   height: auto;
   margin: 0.5rem 0 1.25rem;
 }
+.sphx-glr-script-out .highlight pre {
+  white-space: pre-wrap;
+}

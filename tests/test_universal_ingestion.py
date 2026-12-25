@@ -892,7 +892,7 @@ class TestEndToEndPlotting:
                 }
             },
         )
-        d_img = plot_loaded(load_analysis(p_set), kind="erpimage_waveform")
+        d_img = plot_loaded(load_analysis(p_set), kind="erpimage_waveform", picks="E1")
         assert d_img.fig is not None
         plt.close(d_img.fig)
 
@@ -1528,7 +1528,9 @@ class TestMNEAndTabularIngestion:
         assert b_stats.software == "tabular"
         assert b_stats.artifact_type == "table"
         assert b_stats.provenance.recomputed is False
-        d_stats = plot_loaded(b_stats)
+        with pytest.raises(ValueError, match="bp\\.behavior\\.bar"):
+            plot_loaded(b_stats)
+        d_stats = plot_loaded(b_stats, x="subject_id", y="rt_ms")
         assert d_stats.fig is not None
         plt.close(d_stats.fig)
 

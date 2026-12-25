@@ -50,5 +50,5 @@ bp.stats.raster(
     times=face[0].times,
     ch_names=face[0].ch_names,
     mask=sig.T,
-    windows=[(0.11, 0.15)],
+    mask_window=(0.11, 0.15),
 )

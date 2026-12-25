@@ -9,11 +9,12 @@ from typing import Any
 
 import numpy as np
 
-from .._design import design_colors, design_dashes, shown
+from .._design import shown
 from .._house import ERP_CMAP
-from .._masks import ci_half_width, normalize_windows, parse_ci_spec, resolve_mask
+from .._inputs import seconds
+from .._masks import ci_half_width, parse_ci_spec, resolve_mask, titled_windows
 from .._tokens import MAGNITUDE_CMAP
-from .._parts import call_figure, note, tag
+from .._parts import call_figure, note, tag, with_colors, with_colors_and_dashes
 from ..compute import p_text
 from ._axes import apply_style, house_font, legend_above, measure_on, new_ax, time_axis, zero_lines
 
@@ -38,8 +39,7 @@ def named_curves(data: Mapping[str, Any], ci: Any = None) -> dict[str, Any]:
     return out
 
 
-def _draw_timecourse_windows(ax: Any, windows: Any, t: np.ndarray, active: Any) -> None:
-    norm = normalize_windows(windows)
+def _draw_timecourse_windows(ax: Any, norm: Any, t: np.ndarray, active: Any) -> None:
     if not norm:
         return
     for i, win in enumerate(norm):
@@ -91,8 +91,10 @@ def plot_timecourse(
     baseline: float | None = 0.0,
     mask: Any = None,
     alpha: float = 0.05,
-    windows: Any = None,
-    colors: Sequence[str] | None = None,
+    mask_window: Any = None,
+    mask_title: Any = None,
+    colors: Sequence[Any] | Mapping[str, Any] | None = None,
+    linestyles: str | Sequence[Any] | Mapping[str, Any] | None = None,
     ylabel: str = "Value",
     time_unit: str | None = "ms",
     legend: bool = True,
@@ -105,24 +107,30 @@ def plot_timecourse(
     ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``ci`` = ``True``/``0.95``/``"se"`` across
     subjects) or to an ``(n_times,)`` curve without band. ``mask`` is a 1-D boolean mask, ``(start, stop)`` intervals,
     an MNE cluster result ``(clusters, p_values)``, or ``{name: mask}``; each series gets its own bar under the curves.
+    ``mask_window`` shades ``(start, stop)`` or several such windows, and ``mask_title`` names them.
     ``time_unit=None`` draws ``times`` as given, for other ordered settings such as percentiles or blocks; name that
     axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel. ``band_label`` says in the
-    caption what the band is, when it is not the plain one across subjects.
+    caption what the band is, when it is not the plain one across subjects. ``colors`` gives one colour per series, in
+    order or by name: ``{"met": "#1f4e9c"}``.
     """
     from .waveform import draw_significance_mask_bar, note_band
 
     series = dict(data) if isinstance(data, Mapping) else {"": data}
     ci_kind, _ = parse_ci_spec(ci)
-    t = np.asarray(times, dtype=float)
-    if t.ndim != 1 or t.size < 2 or not (np.diff(t) > 0).all():
-        raise ValueError("times must be a strictly increasing 1-D array.")
+    if time_unit is not None:
+        t = seconds(times, name="times")
+        if t.size < 2:
+            raise ValueError("times must be a strictly increasing 1-D array.")
+    else:
+        t = np.asarray(times, dtype=float)
+        if t.ndim != 1 or t.size < 2 or not (np.diff(t) > 0).all():
+            raise ValueError("times must be a strictly increasing 1-D array.")
     masks, mask_notes = _resolve_timecourse_masks(mask, series, t, alpha)
     ax = new_ax(ax, mode="waveform", style=style)
     active = apply_style(ax, style, n_series=len(series))
-    _draw_timecourse_windows(ax, windows, t, active)
-    palette = list(colors) if colors is not None else design_colors(series, active.colors)
-    dash = design_dashes(series, active.colors if colors is None else range(len(palette)))
-    col = {n: palette[i % len(palette)] for i, n in enumerate(series)}
+    _draw_timecourse_windows(ax, titled_windows(mask_window, mask_title), t, active)
+    active, dash = with_colors_and_dashes(active, colors, list(series), linestyles=linestyles)
+    col = {n: active.colors[i % len(active.colors)] for i, n in enumerate(series)}
     names = shown(series)
     for i, (name, values) in enumerate(series.items()):
         v = np.asarray(values, dtype=float)
@@ -179,28 +187,44 @@ def plot_null(
     observed: float | Sequence[float],
     alpha: float = 0.05,
     bins: int = 40,
-    xlabel: str = "Largest cluster mass under permutation",
+    tail: int = 0,
+    xlabel: str | None = None,
     ax: Any = None,
     style: Any = None,
 ) -> Any:
-    """Histogram of the permutation statistic, its ``1 - alpha`` cut-off, and the observed value(s) with their p."""
-    x = np.abs(np.asarray(null, dtype=float).ravel())
-    obs = np.abs(np.atleast_1d(np.asarray(observed, dtype=float)))
+    """Histogram of the permutation statistic, its cut-off, and the observed value(s) with their p.
+
+    ``tail`` is that of the test, as in MNE: ``0`` compares absolute values, ``1`` looks for large values, ``-1`` for
+    small ones. ``xlabel`` names the statistic.
+    """
+    x = np.asarray(null, dtype=float).ravel()
+    obs = np.atleast_1d(np.asarray(observed, dtype=float))
     if x.size < 20 or not np.isfinite(x).all() or not np.isfinite(obs).all():
         raise ValueError("null needs at least 20 finite values, and observed must be finite.")
+    if tail not in (-1, 0, 1):
+        raise ValueError(f"tail must be 0 (two-sided), 1 or -1; got {tail!r}.")
+    folded = tail == 0 and bool((x < 0).any())
+    if tail == 0:
+        x, obs = np.abs(x), np.abs(obs)
+    if folded:
+        note("Two-sided test: absolute values are shown.")
+    xlabel = xlabel or ("Absolute statistic under permutation" if folded else "Statistic under permutation")
+    side = -1 if tail == -1 else 1  # which end is the extreme one
     ax = new_ax(ax, mode="waveform", style=style)
     active = apply_style(ax, style)
-    cut = float(np.quantile(x, 1 - alpha))
-    n, edges, bars = ax.hist(x, bins=np.linspace(0, max(x.max(), cut) * 1.02, bins + 1), color="#C9CCD1", lw=0)
-    for b, left in zip(bars, edges):
-        if left >= cut:
+    cut = float(np.quantile(x, 1 - alpha if side == 1 else alpha))
+    start = 0.0 if x.min() >= 0 else float(x.min()) * 1.02
+    n, edges, bars = ax.hist(x, bins=np.linspace(start, float(x.max()) * 1.02, bins + 1), color="#C9CCD1", lw=0)
+    for b, left, right in zip(bars, edges, edges[1:]):
+        if left >= cut if side == 1 else right <= cut:
             b.set_facecolor(active.muted)
     tag("bar", *bars)
     tag("reference", ax.axvline(cut, color=active.muted, lw=0.8, ls=(0, (4, 3))))
     top = float(n.max())
     ax.set_ylim(0, top * 1.28)
     end = max(x.max(), obs.max()) * 1.05
-    ax.set_xlim(0, end)
+    start = min(start, float(obs.min()) * 1.05)
+    ax.set_xlim(start, end)
     renderer, wide = measure_on(ax), ax.get_window_extent().width
     limit = ax.annotate(
         f"{100 * (1 - alpha):g}%",
@@ -214,7 +238,7 @@ def plot_null(
     )
     tag("stat_text", limit)
     for i, o in enumerate(np.sort(obs)[::-1]):
-        p = float((x >= o - 1e-9).mean())
+        p = float((side * x >= side * o - 1e-9).mean())
         p = max(p, 1 / x.size)
         txt = f"observed, {p_text(p)}"
         tag(
@@ -230,11 +254,14 @@ def plot_null(
             color=active.ink,
             fontproperties=house_font(active.tick_size),
         )
-        one_line, room = text.get_text(), (1 - o / end) * wide  # to its right
+        one_line, room = text.get_text(), (end - o) / (end - start) * wide  # to its right
         if text.get_window_extent(renderer).width > room:
             text.set_text(one_line.replace(", ", "\n"))
             if text.get_window_extent(renderer).width > room:
                 text.set(text=one_line, ha="right")
+                if text.get_window_extent(renderer).width > (o - start) / (end - start) * wide:
+                    text.set_text(one_line.replace(", ", "\n"))
+                    limit.xy = (cut, top * 1.13)  # clear of the two lines
         tag("stat_text", text)
     label = ax.set_xlabel(xlabel, fontproperties=house_font(active.font_size))
     if label.get_window_extent(renderer).width > wide:
@@ -265,6 +292,22 @@ def plot_network(
     from matplotlib.colors import Normalize
 
     from ._scalp import _draw_head_outline, _project_scalp_positions
+
+    if hasattr(matrix, "index") and hasattr(matrix, "columns"):
+        row_names = [str(x) for x in matrix.index]
+        col_names = [str(x) for x in matrix.columns]
+        if row_names != col_names:
+            raise ValueError(
+                f"bp.stats.network() received a DataFrame whose row and column names differ "
+                f"(rows: {row_names[:5]}, columns: {col_names[:5]})."
+            )
+        info_names = list(info["ch_names"])
+        if odd := sorted(set(col_names) ^ set(info_names)):
+            raise ValueError(
+                f"bp.stats.network() needs the same channels in the DataFrame and in info; only one of them has {odd}."
+            )
+        order = [col_names.index(n) for n in info_names]
+        matrix = matrix.iloc[order, order]
 
     m = np.asarray(matrix, dtype=float)
     pos = np.asarray(_project_scalp_positions(info)[0], dtype=float)
@@ -344,19 +387,21 @@ def plot_aperiodic(
     fit_range: tuple[float, float] | None = None,
     fits: Mapping[str, tuple[float, float]] | None = None,
     unit: str = "µV²/Hz",
+    colors: Sequence[Any] | Mapping[str, Any] | None = None,
     ax: Any = None,
     style: Any = None,
 ) -> Any:
     """Spectra on log-log axes with their 1/f fit (dashed) and the power above it (shaded).
 
     ``power`` is one spectrum or ``{name: spectrum}``. Fit values are kept on ``ax._brainplot_stats``.
+    ``colors`` gives one colour per spectrum, in order or by name.
     """
     from matplotlib.ticker import FuncFormatter, LogLocator, NullFormatter, NullLocator
 
     f = np.asarray(freqs, dtype=float)
     series = dict(power) if isinstance(power, Mapping) else {"": power}
     ax = new_ax(ax, mode="psd", style=style)
-    active = apply_style(ax, style, n_series=len(series))
+    active = with_colors(apply_style(ax, style, n_series=len(series)), colors, list(series))
     lo, hi = fit_range or (f[0], f[-1])
     m = (f >= lo) & (f <= hi)
     if m.sum() < 5 or f[m][0] <= 0:

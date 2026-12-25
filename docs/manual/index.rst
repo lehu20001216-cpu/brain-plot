@@ -14,10 +14,13 @@ Figures of EEG for papers, from MNE objects, arrays and tables.
    :hidden:
 
    Quickstart <quickstart/plot_quickstart>
+   Tutorials <tutorial/index>
    Examples <auto_examples/index>
    API reference <api>
 
 :doc:`Quickstart <quickstart/plot_quickstart>`
+
+:doc:`Tutorials <tutorial/index>`
 
 :doc:`Examples <auto_examples/index>`
 

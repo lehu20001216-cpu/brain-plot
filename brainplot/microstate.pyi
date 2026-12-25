@@ -70,7 +70,7 @@ class _templates_fn(Protocol):
         correlation: bool = ...,
         polarity: str = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -95,8 +95,8 @@ class _templates_fn(Protocol):
             Sensor metadata with head-frame montage positions.
         labels : sequence of str | None, optional
             State names shown above each frame; defaults to ``S1..SK``.
-        colors : sequence of str | None, optional
-            Border and label color per state; defaults to house ``STATE_COLOURS``.
+        colors : sequence | mapping | None, optional
+            Border and label colour per state, in order or by name; by default the house colour of its number.
         sub_labels : sequence of str | None, optional
             Optional short text lines drawn below each framed template map.
         vlim : tuple of float | None, optional
@@ -143,13 +143,14 @@ class _ribbon_fn(Protocol):
         times: float | Sequence[float] | ArrayLike | None = ...,
         vlim: Sequence[float | None] | None = ...,
         time_unit: Literal["ms", "s"] = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         by: str | None = ...,
         style: str | Any | None = ...,
         state_order: Sequence[str] | None = ...,
         row_labels: Any = ...,
-        state_colors: Sequence[str] | Mapping[str, str] | None = ...,
         show_state_labels: Any = ...,
         bar_height: Any = ...,
+        self_transitions: Any = ...,
         grayscale: bool | None = ...,
         hatch: bool | None = ...,
         ax: Axes | None = ...,
@@ -157,7 +158,7 @@ class _ribbon_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -174,11 +175,14 @@ class _ribbon_fn(Protocol):
         Parameters
         ----------
         states : array-like | pandas.Series
-            1-D sequence of discrete state labels.
+            1-D sequence of discrete state labels. ``-1`` (Pycrostates), ``None`` and ``'Unassigned'`` mark samples
+            without a state: they are no state of their own, and the caption says how many there are.
         times : array-like of float | None, optional
             Optional 1-D time vector in seconds (used when ``kind='ribbon'``).
         state_order : sequence | None, optional
             Explicit ordered list of states.
+        colors : sequence | mapping | None, optional
+            One colour per state, in order or by name.
         kind : {'occupancy', 'transitions', 'ribbon'}, default 'occupancy'
             Sequence visualization type.
         vlim : (float, float) | None, optional
@@ -194,8 +198,9 @@ class _ribbon_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -222,14 +227,14 @@ class _share_fn(Protocol):
         *,
         times: float | Sequence[float] | ArrayLike | None = ...,
         time_unit: Literal["ms", "s"] = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         style: str | Any | None = ...,
         state_order: Sequence[str] | None = ...,
-        state_colors: Sequence[str] | Mapping[str, str] | None = ...,
         ax: Axes | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -243,11 +248,15 @@ class _share_fn(Protocol):
         r"""
         Draw the share of subjects in each microstate over time as stacked areas.
 
+        The share is of all subjects: where some have no state (``-1``), the areas end below 100%.
+        ``colors`` gives one colour per state, in order or by name.
+
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -273,19 +282,20 @@ class _coverage_fn(Protocol):
         times: float | Sequence[float] | ArrayLike | None = ...,
         vlim: Sequence[float | None] | None = ...,
         time_unit: Literal["ms", "s"] = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         style: str | Any | None = ...,
         state_order: Sequence[str] | None = ...,
         row_labels: Any = ...,
-        state_colors: Sequence[str] | Mapping[str, str] | None = ...,
         show_state_labels: Any = ...,
         bar_height: Any = ...,
+        self_transitions: Any = ...,
         grayscale: bool | None = ...,
         hatch: bool | None = ...,
         ax: Axes | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -302,11 +312,14 @@ class _coverage_fn(Protocol):
         Parameters
         ----------
         states : array-like | pandas.Series
-            1-D sequence of discrete state labels.
+            1-D sequence of discrete state labels. ``-1`` (Pycrostates), ``None`` and ``'Unassigned'`` mark samples
+            without a state: they are no state of their own, and the caption says how many there are.
         times : array-like of float | None, optional
             Optional 1-D time vector in seconds (used when ``kind='ribbon'``).
         state_order : sequence | None, optional
             Explicit ordered list of states.
+        colors : sequence | mapping | None, optional
+            One colour per state, in order or by name.
         kind : {'occupancy', 'transitions', 'ribbon'}, default 'occupancy'
             Sequence visualization type.
         vlim : (float, float) | None, optional
@@ -322,8 +335,9 @@ class _coverage_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -348,12 +362,13 @@ class _transitions_fn(Protocol):
         times: float | Sequence[float] | ArrayLike | None = ...,
         vlim: Sequence[float | None] | None = ...,
         time_unit: Literal["ms", "s"] = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         style: str | Any | None = ...,
         state_order: Sequence[str] | None = ...,
         row_labels: Any = ...,
-        state_colors: Sequence[str] | Mapping[str, str] | None = ...,
         show_state_labels: Any = ...,
         bar_height: Any = ...,
+        self_transitions: Any = ...,
         grayscale: bool | None = ...,
         hatch: bool | None = ...,
         ax: Axes | None = ...,
@@ -361,7 +376,7 @@ class _transitions_fn(Protocol):
         factors: Sequence[str] | None = ...,
         cmap: str | Colormap | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -378,11 +393,14 @@ class _transitions_fn(Protocol):
         Parameters
         ----------
         states : array-like | pandas.Series
-            1-D sequence of discrete state labels.
+            1-D sequence of discrete state labels. ``-1`` (Pycrostates), ``None`` and ``'Unassigned'`` mark samples
+            without a state: they are no state of their own, and the caption says how many there are.
         times : array-like of float | None, optional
             Optional 1-D time vector in seconds (used when ``kind='ribbon'``).
         state_order : sequence | None, optional
             Explicit ordered list of states.
+        colors : sequence | mapping | None, optional
+            One colour per state, in order or by name.
         kind : {'occupancy', 'transitions', 'ribbon'}, default 'occupancy'
             Sequence visualization type.
         vlim : (float, float) | None, optional
@@ -398,8 +416,9 @@ class _transitions_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -424,16 +443,16 @@ class _gfp_fn(Protocol):
         self,
         data: Any,
         *,
-        picks: str | int | builtins.slice | Sequence[str | int] | np.ndarray | None = ...,
+        picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
         combine: Literal["mean", "median"] | bool | None = ...,
         times: float | Sequence[float] | ArrayLike | None = ...,
         unit: str | None = ...,
         time_unit: Literal["ms", "s"] = ...,
         info: mne.Info | None = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
         style: str | Any | None = ...,
         state_order: Sequence[str] | None = ...,
-        state_colors: Sequence[str] | Mapping[str, str] | None = ...,
         fill_alpha: float | None = ...,
         show_butterfly: bool | None = ...,
         butterfly_color: Any = ...,
@@ -455,7 +474,7 @@ class _gfp_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -488,6 +507,8 @@ class _gfp_fn(Protocol):
         labels : array-like, optional
             One precomputed state per sample; None entries are not filled. No
             labels are fitted, reordered by amplitude, or smoothed.
+        colors : sequence or mapping, optional
+            One colour per state, in order or by name.
         gev : float, optional
             Global explained variance of the states, 0 to 1, written in the upper right corner.
         time_unit : {"ms", "s"}, optional
@@ -501,8 +522,9 @@ class _gfp_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
 
@@ -530,7 +552,8 @@ class _tanova_fn(Protocol):
         data: Any,
         *,
         times: float | Sequence[float] | ArrayLike | None = ...,
-        windows: tuple[float, float] | tuple[float, float, str] | Sequence[tuple[Any, ...]] | None = ...,
+        mask_window: tuple[float, float] | Sequence[tuple[float, float]] | None = ...,
+        mask_title: str | Sequence[str] | None = ...,
         ci: bool | float | Literal["se"] | ArrayLike | None = ...,
         mask: ArrayLike | tuple[Any, ...] | Sequence[tuple[float, float]] | None = ...,
         alpha: float | None = ...,
@@ -538,14 +561,16 @@ class _tanova_fn(Protocol):
         baseline: float | None = ...,
         colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         style: str | Any | None = ...,
+        linestyles: str | Sequence[Any] | Mapping[str, Any] | None = ...,
         ylabel: str | None = ...,
         band_label: str | None = ...,
         ax: Axes | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         within: bool | str | Sequence[str] | None = ...,
+        order: Any = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         xlim: Sequence[float] | None = ...,
@@ -561,21 +586,26 @@ class _tanova_fn(Protocol):
         ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``ci`` = ``True``/``0.95``/``"se"`` across
         subjects) or to an ``(n_times,)`` curve without band. ``mask`` is a 1-D boolean mask, ``(start, stop)`` intervals,
         an MNE cluster result ``(clusters, p_values)``, or ``{name: mask}``; each series gets its own bar under the curves.
+        ``mask_window`` shades ``(start, stop)`` or several such windows, and ``mask_title`` names them.
         ``time_unit=None`` draws ``times`` as given, for other ordered settings such as percentiles or blocks; name that
         axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel. ``band_label`` says in the
-        caption what the band is, when it is not the plain one across subjects.
+        caption what the band is, when it is not the plain one across subjects. ``colors`` gives one colour per series, in
+        order or by name: ``{"met": "#1f4e9c"}``.
 
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
         within :
             Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
-            a table of averages name the column.
+            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
+            subject column says who was in which condition); for a table of averages name the column.
+        order :
+            Order of conditions or factor levels, such as ``['rep', 'met', 'lit']``.
 
         Parts
         -----
@@ -598,16 +628,16 @@ class _templates_butterfly_ribbon_fn(Protocol):
     panel: Any
     def __call__(
         self,
-        data: Any,
-        centers: Any,
+        templates: Any,
+        evoked: Any,
         *,
-        windows: tuple[float, float] | tuple[float, float, str] | Sequence[tuple[Any, ...]] | None = ...,
+        windows: tuple[Any, ...] | Sequence[tuple[Any, ...]] | None = ...,
         cmap: str | Colormap | None = ...,
         info: mne.Info | None = ...,
         colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         style: str | Any | None = ...,
         cond_labels: Mapping[str, str] | None = ...,
-        min_segment_ms: float | None = ...,
+        min_ms: float | None = ...,
         polarity: str = ...,
         blocks: Sequence[str] | None = ...,
         state_labels: Sequence[str] | None = ...,
@@ -615,7 +645,7 @@ class _templates_butterfly_ribbon_fn(Protocol):
         correlation: bool = ...,
         layout: str = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -629,10 +659,11 @@ class _templates_butterfly_ribbon_fn(Protocol):
         r"""
         Templates above the channels, GFP and state ribbon of each condition.
 
-        ``centers`` is one set of templates, or ``{condition: templates}``: then each condition is a row with its own maps,
-        such as averages of 1, 2, 4 and 8 trials. ``reference`` is a set of templates that gives these states their order;
-        ``correlation=True`` writes the correlation with it below each map. ``layout="stacked"`` puts the maps of a row close above its GFP instead of
-        beside it. ``windows`` is ``(tmin, tmax)`` in seconds.
+        ``templates`` is one set of templates, or ``{condition: templates}``: then each condition is a row with its own
+        maps, such as averages of 1, 2, 4 and 8 trials. ``reference`` is a set of templates that gives these states their
+        order; ``correlation=True`` writes the correlation with it below each map. ``layout="stacked"`` puts the maps of a
+        row close above its GFP instead of beside it. ``windows`` is ``(tmin, tmax)`` in seconds. ``colors`` gives one
+        colour per state, in order or by name.
 
         Parts
         -----
@@ -659,18 +690,18 @@ class _templates_gfp_fn(Protocol):
     panel: Any
     def __call__(
         self,
+        templates: Any,
         evoked: Any,
-        templates_by_method: Any,
         *,
-        windows: tuple[float, float] | tuple[float, float, str] | Sequence[tuple[Any, ...]] | None = ...,
+        windows: tuple[Any, ...] | Sequence[tuple[Any, ...]] | None = ...,
         cmap: str | Colormap | None = ...,
         style: str | Any | None = ...,
         reference: Any = ...,
         correlation: bool = ...,
-        min_segment_ms: float | None = ...,
+        min_ms: float | None = ...,
         polarity: str = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -684,9 +715,9 @@ class _templates_gfp_fn(Protocol):
         r"""
         One cell per solution: its templates above the GFP coloured by them, with the variance they explain.
 
-        ``evoked`` is one recording, or one per solution under the same names. ``reference`` is a set of templates that
-        gives the states their order; ``correlation=True`` writes the correlation with it below each map. ``windows`` is
-        ``(tmin, tmax)`` in seconds.
+        ``templates`` is a ``{label: centers}`` mapping. ``evoked`` is one recording, or one per solution under the same
+        names. ``reference`` is a set of templates that gives the states their order; ``correlation=True`` writes the
+        correlation with it below each map. ``windows`` is ``(tmin, tmax)`` in seconds.
 
         Parts
         -----
@@ -713,11 +744,11 @@ class _tanova_gfp_topomap_fn(Protocol):
     panel: Any
     def __call__(
         self,
-        evokeds: Any,
         dissimilarity: Any,
+        evokeds: Any,
         *,
         times: float | Sequence[float] | ArrayLike | None = ...,
-        windows: tuple[float, float] | tuple[float, float, str] | Sequence[tuple[Any, ...]] | None = ...,
+        windows: Literal["auto"] | tuple[Any, ...] | Sequence[tuple[Any, ...]] | None = ...,
         mask: ArrayLike | tuple[Any, ...] | Sequence[tuple[float, float]] | None = ...,
         alpha: float | None = ...,
         cmap: str | Colormap | None = ...,
@@ -725,7 +756,7 @@ class _tanova_gfp_topomap_fn(Protocol):
         style: str | Any | None = ...,
         difference_colors: Any = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -740,7 +771,8 @@ class _tanova_gfp_topomap_fn(Protocol):
         Where the maps of conditions differ: dissimilarity, GFP, and the maps in the windows of interest.
 
         ``dissimilarity`` is a curve or ``{comparison: curve}`` computed before; ``mask`` marks its significant times.
-        ``evokeds`` is ``{condition: Evoked}``. ``windows`` is ``(start, end)`` or ``[(start, end[, name])]`` in seconds.
+        ``evokeds`` is ``{condition: Evoked}``. ``windows`` is ``(start, end)`` or ``[(start, end[, name])]`` in seconds;
+        without it 50 ms around the higher of the two most prominent peaks of the global field power. ``colors`` (one per condition) and ``difference_colors`` (one per comparison) are given in order or by name.
 
         Parts
         -----

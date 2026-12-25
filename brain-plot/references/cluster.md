@@ -1,107 +1,69 @@
-# Cluster-permutation result figures (`bp.stats.plot(..., kind='raster')`)
+# Results of a cluster permutation test (`bp.stats`)
 
-Read after `SKILL.md` when the request is a figure of saved cluster-permutation results. Two layouts (`layout`):
-`"columns"` (default, the house style) draws ONE figure for all tests (the user's reference, 2026-10-11) — one column
-per test whose three stacked sub-panels are the Left / Midline / Right raster rows, with one shared raster colour bar,
-and below it one row of topomaps per test with one shared map colour bar. Topomap row labels drop "(N = …)" and break
-at ": " onto two lines. `"waves"` draws ONE figure per drawable test, one block per significant cluster: a
-µV-difference topomap at the cluster peak window (white dots: channels significant in at least half of the window's
-samples; black rings: the channels the waveforms average) beside the two compared conditions' grand-average
-waveforms over the user-chosen channels `waves_channels` (each with a 95 % CI band, the cluster window shaded gray,
-colours from `difference_definition`); 1 block sits in one column, 2–6 in two (three clusters = 2 + 1), more than 6 split
-into `_part1`, `_part2` of 6; one small µV colour bar right of every topomap (shared scale across the figure). It needs
-`waves_channels` and takes `polarity` (`"positive_up"` default, `"negative_up"` opt-in),
-`peak_window_ms` and `waves_xlim`; tests with no single difference wave (the F interaction) or no significant cluster
-are skipped with one terminal line and a `waves_skipped` record — the batch never stops for them. Spec keys: `spec.md`.
-Draws only: the module never computes a test, threshold or p-value; the only computed number is the µV mean
-difference. Developer reference: `docs/rules.md`.
+Read after `SKILL.md`. Arguments and defaults: `help(bp.stats.raster)`.
 
-## Command
-
-| Command | Use |
+| Figure | Call |
 |---|---|
-| `bp.stats.plot(data, kind='raster', ...)` | Read a saved cluster run and draw one figure per test. |
+| Channel × time statistic, significant cells outlined | `bp.stats.raster` |
+| Maps of the statistic over time, significant electrodes marked | `bp.stats.topomap` |
+| Both | `bp.stats.raster_topomap` |
+| Several contrasts side by side: rasters over 8 maps each | `bp.stats.raster_topomap({"Met − Lit": result, ...}, times=, info=)` |
+| Per significant cluster its map and the waveforms in it | `bp.stats.topomap_waveform(result, conditions={"Face": [...], "Car": [...]})` |
+| Waveforms with the significant times | `bp.erp.waveform(..., mask=)` |
 
-## BESA Statistics input
+Pass the saved result. MNE's `(t_obs, clusters, p_values, h0)` goes into `mask=` as it is, with `alpha=`:
 
-`python -m brainplot._readers.besa_run convert --results R --summary S --avr-dir A --elp E --cond-a NoGO --cond-b GO --out O` (or `brainplot.load(besa_dir)`) turns one
-BESA Statistics paired-t cluster project into a run folder this module reads unchanged (`--group-dir`, `--slug` and
-`--alpha` are optional). It copies BESA's numbers — the t map, the cluster ids and the p-values exactly as written (a
-`p = 0` stays 0 and means `p < 1/permutations`) — and computes nothing except the cluster-forming threshold from the
-summary's Cluster Alpha and the pair count. It needs the project's `*_Results.dat` (its `IntermediateFiles`), the
-exported "Summary of Cluster Statistics" csv, the per-subject `.avr` files and `channels.elp`, and stops when those
-files disagree with each other. The per-subject `.fif` files are rebuilt from the `.avr` files, so their `nave` stays
-empty. Draw with the normal cluster spec, `data` = the new run folder.
+```python
+import brainplot as bp
+import mne
+import numpy as np
 
-## Interview rounds
+table = bp.datasets.n170()
+face, car = (list(table.evoked[table.condition == c]) for c in ("Face", "Car"))
+info, times = face[0].info, face[0].times
 
-Read the run's own notes first (`run_metadata.json`, `test_metadata.json`): they settle the tests, the difference
-definition and the counts.
+# upstream: the test, times before channels as MNE wants it
+diff = np.stack([(f.data - c.data).T for f, c in zip(face, car)])
+adjacency, _ = mne.channels.find_ch_adjacency(info, ch_type="eeg")
+result = mne.stats.spatio_temporal_cluster_1samp_test(diff, adjacency=adjacency, n_permutations=200, seed=0)
 
-| Round | Decide |
-|---|---|
-| 1 | Which tests become figures (`tests`: the test folder names, in order) and their titles (`labels`: `{folder: title}`, default the test's own `name`). |
-| 2 | What the colour shows (`color`: `"stat"` (default) for the test statistic, `"uv"` for the µV difference), how significance appears (`display`: `"masked"` (default) colours only significant samples, `"contour"` outlines them), the topomaps (`topo`: `"bins"` (default) or `"clusters"`; `topo_bin_ms`, default 100), the raster row order (`channel_order`: `"lmr"` (default) groups left / midline / right by the channel name as MNE `make_1020_channel_selections(midline="12z")` reads it — names ending in 1, 2 or z are Midline, other odd digits Left, other even digits Right; `"file"` keeps the result-file order), paper or slides (`SKILL.md`, Canvas) and the layout (`layout`: `"columns"` (default) one figure for all tests — `columns` needs `channel_order: "lmr"`, at most 3 tests and, under `color: "stat"`, one statistic across the tests). Default `layout: "columns"` — the user's approved house style (2026-10-11: tests as columns, equal L/M/R sub-panels by MNE `midline="12z"`, 8 topomaps of 100 ms per row, centred short row labels) With more than 3 tests, split them over figures of at most 3 (the code stops otherwise). Offer `layout: "waves"` (the user's approved second figure type, 2026-10-11: shared µV scale with a small colour bar right of each map, 3 clusters as 2 + 1) when the user wants to "show the two compared conditions per cluster": one figure per drawable test, one block per significant cluster with the µV-difference topomap at the cluster peak window and the two conditions' waveforms (95 % CI bands, cluster window shaded) over the channels the waveforms average (`waves_channels`: the interview proposes the six channels with the largest summed |t| in the cluster window and the user confirms, or the user gives one list for all clusters, or names `peak_window_ms` / the x range `waves_xlim`); it works on the kinds with a single difference wave (`condition_pooled` / `condition_group`, so not an F interaction) and at least one significant cluster per test, and skips the rest (one terminal line, `waves_skipped` in `_run.json`); more than 6 clusters split into parts; output `cluster/cluster_waves_t<NN>[_partN][_lock-<event>]_vNN`. |
+# the figures
+bp.stats.raster(result[0], times=times, info=info, mask=result, alpha=0.05)
+bp.stats.raster_topomap(result[0], times=times, info=info, mask=result, windows=(0.11, 0.15))
+bp.stats.topomap_waveform(result, conditions={"Face": face, "Car": car}, alpha=0.05)   # picks= for own electrodes
+```
 
-Never ask (settled by house conventions; leave out or use the default):
-- **Style** — the raster row order (default left / midline / right from `channel_order.csv`), colormaps (`RdBu_r` for
-  t / µV, `Reds` for F), the channel marker on the maps (`sig_marker`: white dots unless the user asks for stars), one colour bar per raster and one per map grid
-  (`columns`: one shared bar per block), panel letters.
-- **Statistics** — the module copies the tail, forming threshold, permutation count and cluster p-values from the run
-  files; it never recomputes them.
-- **µV difference** — the subjects and A − B come from `test_metadata.kind` and `run_metadata.difference_definition`;
-  do not invent them.
+Two lists of averages instead of a statistic make `bp.stats.raster` compute paired t values with an FDR correction. That is
+for a first look. For a paper pass the user's own test (U2).
 
-## When the script stops
+## BESA Statistics
 
-Fix the cause, never work around it; tell the user when the fix changes the figure:
-- **`layout must be 'columns' or 'waves'`** — fix the value (`side` and `maps` were removed 2026-10-12).
-- **`polarity must be 'positive_up' or 'negative_up'`** — fix the value.
-- **`layout "columns" splits the raster by hemisphere; set channel_order to "lmr"`** — the columns layout splits the
-  raster rows into Left / Midline / Right, so it needs `channel_order: "lmr"` (drop `"file"`).
-- **`layout "columns" draws one column per test; it holds at most 3 tests`** — draw fewer tests per figure.
-- **`layout "columns" shares one colour scale; tests mix t and F`** — under `color: "stat"` give the columns tests one
-  statistic, or split them across figures.
-- **`layout "waves": no test left to draw; skipped: <slugs and reasons>`** — every selected test was skipped (no
-  single difference wave or no significant cluster); select at least one t contrast with a significant cluster.
-- **`layout "waves" needs waves_channels for <slug>/<id> (recommended: <names>)`** — the waves layout needs the
-  channels the waveforms average; add `waves_channels` (a list, or a `"<test slug>/<cluster id>"` mapping) with a
-  non-empty name list for every cluster the message lists; it suggests the channels with the largest summed |t|.
-- **`waves_channels: unknown channel(s) <names> for <slug>/<id>`** — a listed channel is not one of the run's
-  channels; fix the name (or the run's `channel_order.csv`).
-- **`test <slug> (kind ...) has no single difference wave`** — `color: "uv"` was asked for a test with no single
-  difference (e.g. an interaction); use `color: "stat"`.
-- **`unsupported spec keys`** — remove or rename the key (see `spec.md`).
-- **`test folder <slug> not found`** — fix the folder name; the message lists the folders that exist.
-- **`observed_statistic ... and mask ... must both be (len(time_axis), len(channel_order))`** — the saved arrays do
-  not match the run's axes; re-export the test.
-- **`... missing channel(s) ...` / `cannot find the manifest root` / `participant ... is missing a ... file`** — the
-  manifest and the evoked files disagree; fix the run folder or the manifest.
+`python -m brainplot._readers.besa_run convert --results R --summary S --avr-dir A --elp E --cond-a NoGO --cond-b GO --out O`
+writes BESA's t values, clusters and p values, unchanged, into a folder. Load the arrays from it:
 
-## QA after every `plot` render (open each PNG)
+```text
+t = np.load("O/<test>/observed_statistic.npy")                       # times × channels
+mask = np.load("O/<test>/significant_cluster_union_mask.npy")
+times, channels: O/time_axis.csv, O/channel_order.csv
+```
 
-Visual QA: first look at the changed region with `python tests/qa_crop.py <png> x0 y0 x1 y1` (0-1 fractions); view the whole figure only for the final acceptance.
+A `p` of 0 there means p < 1 / permutations.
 
-1. **No overlaps**: titles, panel letters, channel labels and map time ranges must be cleanly separated.
-2. **Channel labels legible**: every other channel is a y tick label in display order; the rows are grouped left /
-   midline / right by the channel name (MNE `make_1020_channel_selections(midline="12z")`), row 0 at the top.
-3. **Maps ≥ 15 mm, every other channel labelled, group names readable**: the map rows sit under the raster with
-   maps at least 15 mm across.
-4. **Colour bar per block**: one bar beside the raster and one beside the map rows, the statistic (t/F) or µV named.
-5. **Markers**: significant channels are marked on the maps (white dots by default; `sig_marker` `stars` changes the shape only) (a map with no significant channel is bare); under
-   `topo: "bins"` a channel is marked only when it is significant in at least half of the bin's samples.
-6. **Run record**: `layout_issues` in `_run.json` must be empty.
+The layouts `columns` and `waves` that the user wants (U18) are not in the library yet. Until then compose them with
+`bp.compose` from the panels above.
 
-`layout: "columns"` also:
-7. **Three sub-panels per column**: each test column stacks Left, Midline and Right at EQUAL height (the three groups
-   share the raster block's height, whatever their row counts); only the bottom sub-panel carries the x tick labels
-   and "Time (ms)"; the group names sit once, left of the first column.
-8. **One colour bar per block**: a single shared raster bar right of the last column and a single shared map bar
-   spanning the map block; a test with no maps shows "no significant cluster" in its row.
-9. **Map labels readable**: the row label (test title) sits left of each row's first map, every map carries its time
-   label, and the panel letters run across the columns and then down the rows.
-10. **Outline, dots, fixed windows (house style, decided 2026-10-11)**: the masked raster outlines each significant
-    region in black; no cluster notes under the raster and no "N found, M significant" line. Maps are 8 x 100 ms
-    fixed bins (not cluster windows: clusters can overlap, and TFCE papers also use fixed bins); a channel gets a dot
-    when significant in >= half of a bin's samples. The caption must say the cluster is inferred as a whole
-    (Sassenhagen & Draschkow 2019): outline, dots and windows are descriptive only.
+## Ask
+
+Which contrasts, their titles, which electrodes the waveforms show, and the windows of the maps.
+
+## Look at the picture
+
+1. The outline agrees with the mask; a contrast without a significant cluster says so in the caption.
+2. Contrasts that are compared have one scale. t values are signed, F values are not (`statistic="F"`).
+3. Significant electrodes are marked, others are not (U14).
+
+## Say in the caption
+
+Test, tail, cluster-forming threshold, number of permutations and p of each cluster, copied from the result. The test
+speaks about the cluster as a whole: the outline, the marks and the start and end times are descriptive
+(Sassenhagen & Draschkow, 2019).

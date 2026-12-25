@@ -10,6 +10,19 @@ from typing import Any
 
 MM = 1.0 / 25.4
 FONT_ORDER: tuple[str, ...] = ("Arial", "Helvetica", "Arimo", "Liberation Sans", "DejaVu Sans")
+# for characters the house fonts lack; the first one installed is used
+CJK_FALLBACK_FONTS: tuple[str, ...] = (
+    "Microsoft YaHei",
+    "SimHei",
+    "PingFang SC",
+    "Noto Sans CJK SC",
+    "Noto Sans CJK",
+    "Source Han Sans SC",
+    "WenQuanYi Zen Hei",
+    "Hiragino Sans GB",
+    "STHeiti",
+    "Arial Unicode MS",
+)
 
 # Print-safe Okabe-Ito 6-color palette (house order: vermilion, blue, bluish green).
 OKABE_ITO_PRINT: tuple[str, ...] = ("#D55E00", "#0072B2", "#009E73", "#B86092", "#332288", "#222222")
@@ -261,6 +274,7 @@ class LayoutTokens:
     # Behavior plot spacing (mm per condition)
     behavior_cond_step_mm: float = 9.0
     behavior_margin_mm: float = 26.0
+    behavior_height_mm: float = 42.0
 
     # Canonical figure width tiers (mm)
     width_tiers_mm: tuple[float, ...] = (88.0, 120.0, 180.0)

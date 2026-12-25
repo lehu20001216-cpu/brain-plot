@@ -9,7 +9,7 @@
 Paper-ready **ERP** (including joint butterfly + peak topomaps via `bp.erp.butterfly_topomap`), **EEG microstate**, **time-frequency**, **cluster-permutation result**, and **source** figures
 from BIDS-EEG, MNE, Cartool, FieldTrip, EEGLAB, BESA, and tidy/wide tables — in one clean `brainplot` Python library, inspection CLI, and optional Agent Skill.
 
-[中文说明](README.zh-CN.md) · [EEG plotting guide](docs/README.md)
+[中文说明](README.zh-CN.md) · [Files it reads](docs/UNIVERSAL_INGESTION_GUIDE.md) · [Write a plugin](docs/REFERENCE_TO_PLUGIN_GUIDE.md) · [Build the documentation](docs/README.md)
 
 ![Four ERP components: both conditions, each condition on the head, and their difference](docs/images/example-erp.png)
 
@@ -169,7 +169,7 @@ with bp.ppt_context(dark=True):
     disp_slide = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
 ```
 
-### 3. Non-invasive slot rendering (`ax=` / `cax=` / `subfig=`) & top-level `bp.mosaic(...)`
+### 4. Non-invasive slot rendering (`ax=` / `cax=` / `subfig=`) & top-level `bp.mosaic(...)`
 
 Pass your own Matplotlib `Axes`, colorbar `cax`, or `SubFigure` into any domain renderer, or compose multi-panel figures with top-level `bp.mosaic(...)`:
 
@@ -189,7 +189,7 @@ with bp.mosaic([["erp", "diff"], ["summary", "summary"]], figsize=(7.1, 4.2), su
 
 For heatmaps and topomaps that include colorbars (e.g., `bp.tfr.plot(..., ax=ax, cax=cax)` or `bp.topo.topomap(..., times=[...], subfig=sf)`), supplying `cax=` or `subfig=` keeps layout geometry under the caller's control without stealing neighboring axes.
 
-For paper figures, `bp.compose` takes one list of panels per row. Every figure has a `.panel(...)` with the same arguments as the figure. Sizes, alignment, shared colour scale, keys, axis names and shaded windows follow from the panels; to place everything yourself, use `compose_mosaic` (`brain-plot/references/compose.md`):
+For paper figures, `bp.compose` takes one list of panels per row. Every figure has a `.panel(...)` with the same arguments as the figure. Sizes, alignment, shared colour scale, keys and axis names follow from the panels; to place everything yourself, use `compose_mosaic` (`brain-plot/references/compose.md`):
 
 ```python
 wave, maps = bp.erp.waveform.panel, bp.topo.topomap.panel        # conditions = {"Faces": Evoked, "Cars": Evoked}
@@ -201,14 +201,14 @@ fig = bp.compose(
 fig.save("figure.png")
 ```
 
-### 4. Two-tier QA gate (`house` vs. `fidelity`) & `Display.save(..., validate_qa=True)`
+### 5. Two-tier QA gate (`house` vs. `fidelity`)
 
 - **Tier 1 (Hard structural & truthfulness checks)**: text/axis overlap, clipping, non-finite values, WCAG contrast (< 3.0), data-integrity checks — **always `FAIL`** in both `house` and `fidelity` modes.
 - **Tier 2 (House-style aesthetic & physical size checks)**: house palette/CVD rules, preset physical sizing — **`FAIL` in `house` mode**, downgraded to advisory **`WARN` in `fidelity` mode** so reference-matching figures pass cleanly while preserving structural safety.
 
 ```python
 report = disp.qa(style_mode="house")                # or style_mode="fidelity"
-disp.save("checked.png", dpi=600, validate_qa=True) # raises ValueError if fail_count > 0
+disp.save("checked.png")                            # checks first; raises ValueError if fail_count > 0
 ```
 
 ---
@@ -220,7 +220,7 @@ disp.save("checked.png", dpi=600, validate_qa=True) # raises ValueError if fail_
 | Universal ingest & auto-dispatch | `bp.inspect(path)`, `bp.load(path)`, `bp.plot(data)` | Native MNE (`.fif`, `.vhdr`, `.edf`, `.bdf`, `.stc`, `*-psd.h5`), zero-dependency BIDS-EEG, Cartool, FieldTrip, EEGLAB, BESA, and tidy/wide CSV/TSV/Excel ingestion with automatic plotting |
 | ERP & joint butterfly + topomaps | `bp.erp.waveform(...)`, `bp.erp.erpimage(...)`, `bp.erp.waveform_topomap(...)`, `bp.erp.butterfly_topomap(evoked)` | Grand-average / multi-condition waveforms (`dict[str, np.ndarray]` or MNE), single-trial ERP images, 2-D scalp topo grids, and joint butterfly + peak topomaps with callout lines |
 | Scalp topographies | `bp.topo.plot(...)` | Single scalp maps, time-series topomap rows, PSD band maps, and uncertainty encodings |
-| Time-frequency & PSD | `bp.tfr.tfr(...)`, `bp.tfr.psd(...)`, `bp.tfr.tfr_topomap(...)`, `bp.tfr.waveform_tfr(...)` | Time-frequency power (dB), ITC, and PSD curves with automatic calibrated colorbars |
+| Time-frequency & PSD | `bp.tfr.tfr(...)`, `bp.tfr.psd(...)`, `bp.tfr.tfr_topomap(...)`, `bp.tfr.waveform_tfr(...)` | Time-frequency power, ITC, and PSD curves with automatic calibrated colorbars |
 | Microstate analysis | `bp.microstate.plot(...)` | Template maps, butterfly or GFP segmentation ribbons, transition matrices, and approach comparisons |
 | MVPA decoding | `bp.decoding.plot(...)` | Decoding time-courses and 2-D temporal generalization matrices with chance reference |
 | Statistics & connectivity | `bp.stats.raster(...)`, `bp.stats.connectivity(...)`, `bp.stats.connectogram(...)` | Cluster-permutation channel × time rasters, connectivity matrices/circles, scatter, and forest plots |
@@ -242,19 +242,14 @@ In a Claude Code session, run `/brain-plot path/to/your/epochs` or ask *"draw th
 1. **inspects** the data (`brainplot inspect`) and reads study notes;
 2. **asks in rounds** with recommended defaults (paper vs. slide canvas, key comparison, groups, components, windows);
 3. confirms the **v5.0 Python plotting script** (`bp.erp.butterfly_topomap`, `bp.mosaic`, etc.);
-4. **renders** with `validate_qa=True`, opens the PNG, verifies the visual QA checklist, and delivers the files and caption facts.
+4. **renders**, opens the PNG, checks it, and delivers the files and the caption.
 
 ---
 
-## Rules, Testing & Pre-Commit
+## Rules and testing
 
-- [`docs/rules.md`](docs/rules.md): complete science, layout, style, and output rules enforced in code.
-- Full test suite lives under [`tests/`](tests/):
-  - Full v5.0 regression suite: `MPLBACKEND=Agg python -m pytest -q`
-  - Installed API smoke test: `python examples/make_demo_data.py && python tests/test_brainplot_api.py`
-  - Skill sync & static contract guards: `python scripts/sync_skill_docs.py --check && python scripts/check_skill_library_contract.py`
-- Enable the local pre-commit hook (runs Ruff, Skill sync & contract checks, and mapped module tests on the staged snapshot):
-  `git config core.hooksPath .githooks`
+- [`docs/rules.md`](docs/rules.md): what a figure must look like.
+- [`docs/testing.md`](docs/testing.md): running the tests, and the commit hook.
 
 ## License
 

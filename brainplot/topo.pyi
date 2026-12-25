@@ -49,7 +49,7 @@ def plot(
     windows : (start, end) | list of (start, end) | None, optional
         Seconds; the mean map of an ``Evoked``, or one per condition of ``{condition: Evoked}``, on one scale.
         ``difference=True`` adds first minus second, or with more conditions each minus the first; ``mask`` then marks
-        electrodes on the last map.
+        electrodes on the last map. For crossed factors subtract two levels first with ``bp.difference``.
     uncertainty : array-like | None, optional
         Per-channel SE or SD drawn beside the mean. For subjects × channels data pass ``error='se'`` or ``'sd'``
         instead. ``method``: ``'adjacent'`` (mean beside SE; the default for papers), ``'ci'`` (lower limit, mean,
@@ -75,9 +75,9 @@ class _topomap_fn(Protocol):
         data: Any,
         second: Any = ...,
         *,
-        picks: str | int | builtins.slice | Sequence[str | int] | np.ndarray | None = ...,
+        picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
         times: float | Sequence[float] | ArrayLike | None = ...,
-        windows: tuple[float, float] | tuple[float, float, str] | Sequence[tuple[Any, ...]] | None = ...,
+        windows: Literal["auto"] | tuple[Any, ...] | Sequence[tuple[Any, ...]] | None = ...,
         mask: ArrayLike | tuple[Any, ...] | Sequence[tuple[float, float]] | None = ...,
         vlim: Sequence[float | None] | None = ...,
         cmap: str | Colormap | None = ...,
@@ -108,8 +108,9 @@ class _topomap_fn(Protocol):
         difference: bool | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
+        order: Any = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -163,10 +164,13 @@ class _topomap_fn(Protocol):
         Factorial designs
         -----------------
         split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
+            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
+            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
+            a name in ``factors`` or its place in the name (0, 1).
         factors :
             Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+        order :
+            Order of conditions or factor levels, such as ``['rep', 'met', 'lit']``.
 
         Parts
         -----
@@ -185,5 +189,53 @@ class _topomap_fn(Protocol):
 
 topomap: _topomap_fn
 r"""Draw one sensor topography on a Matplotlib Axes."""
+
+class _electrodes_fn(Protocol):
+    panel: Any
+    def __call__(
+        self,
+        info: mne.Info | None,
+        rois: Any = ...,
+        names: bool | Sequence[str] | None = ...,
+        *,
+        ax: Axes | None = ...,
+        subfig: SubFigure | None = ...,
+        style: str | Any | None = ...,
+        compose: bool = ...,
+        title: str | None = ...,
+        caption: str | None = ...,
+        save: str | Path | dict[str, Any] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
+        **kwargs: Any,
+    ) -> Display:
+        r"""
+        Plot scalp electrode positions and optional coloured ROI groups.
+
+        Parameters
+        ----------
+        info : mne.Info | Evoked | Epochs | Raw | list of Evoked | mne.channels.DigMontage
+            Object carrying sensor positions (EEG channels only; EOG/non-EEG channels are excluded).
+        rois : dict[str, list[str]] | list[str] | None, optional
+            Named ROI groups (drawn as filled circles in house colours with a legend) or a single
+            unnamed list of channel names.
+        names : bool | {'rois'}, default True
+            ``True`` labels all electrodes (falling back to ROI names when too dense to fit legibly),
+            ``False`` hides labels, ``'rois'`` labels only ROI electrodes.
+        ax, subfig : matplotlib Axes / SubFigure, optional
+            Optional target container for composition.
+        style : str | Style | None, optional
+            Optional style preset override.
+        title : str | None, optional
+            Optional figure title.
+        caption : str | None, optional
+            Override the automatic figure caption.
+        save : str | Path | dict | None, optional
+            Write the figure to a file immediately after drawing.
+        size_mm : sequence of float | None, optional
+            Physical figure size ``(width, height)`` in millimetres.
+        """
+
+electrodes: _electrodes_fn
+r"""Plot scalp electrode positions and optional coloured ROI groups."""
 
 def __getattr__(name: str) -> Any: ...

@@ -7,7 +7,7 @@ Correlation/scatter/forest plots route to :mod:`brainplot.stats`::
     import brainplot as bp
 
     disp = bp.behavior.raincloud(df, x="condition", y="rt_ms")
-    disp = bp.behavior.ecdf(df, value="rt_ms", group="condition")
+    disp = bp.behavior.ecdf(df, x="rt_ms", hue="condition")
     disp = bp.behavior.plot(df, x="alpha_db", y="accuracy", hue="condition", kind="grammar", geom="point")
 """
 
@@ -99,7 +99,11 @@ def plot(
     if kind == "quantiles":
         from . import stats
 
-        labels = {"time_unit": None, "xlabel": "Percentile", "ylabel": "Difference"}
+        _check_percentiles(kwargs.get("times"))
+        from_table = hasattr(data, "columns") and hasattr(data, "groupby")
+        if from_table:
+            data, kwargs = _quantiles_from_table(data, kwargs)
+        labels = {"time_unit": None, "xlabel": "Percentile", "ylabel": "Difference" if from_table else "Value"}
         return stats.plot(data, kind="timecourse", **{**labels, **kwargs})
 
     post_opts = collect_post_plot_options(kwargs)
@@ -117,8 +121,9 @@ def plot(
             return apply_post_plot_options(disp, post_opts, active=active)
 
         if kind in ("ecdf", "histogram", "qq"):
-            from ._render.modalities import plot_distribution
+            from ._render.modalities import plot_distribution, refuse_distribution_y
 
+            refuse_distribution_y(kind, kwargs)
             dist_kind = "hist" if kind == "histogram" else kind
             ax_out = plot_distribution(data, kind=dist_kind, **kwargs)
             disp = Display(root_figure(ax_out), ax_out, kind="distribution")
@@ -135,6 +140,66 @@ def plot(
             ax_out.get_legend().remove()
         disp = Display(root_figure(ax_out), ax_out, kind="behavior", guides=guides)
         return apply_post_plot_options(disp, post_opts, active=active)
+
+
+def _check_percentiles(times: Any) -> None:
+    """Refuse seconds, milliseconds and proportions, which would stand on an axis named Percentile."""
+    import numpy as np
+
+    if times is None or not np.size(times):
+        return
+    lo, hi = float(np.min(times)), float(np.max(times))
+    if lo >= 0 and 5 <= hi <= 100:
+        return
+    fix = " Multiply proportions by 100." if 0 <= lo and hi <= 1 else ""
+    raise ValueError(
+        f"times= of quantiles are percentiles from 0 to 100; got {lo:g} to {hi:g}.{fix} "
+        "For a curve over time use stats.timecourse."
+    )
+
+
+def _quantiles_from_table(data: Any, kwargs: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+    """Compute per-subject percentile differences from a long trial table."""
+    import numpy as np
+
+    from ._people import one_name_each
+    from ._render.modalities import subject_column
+
+    x, y, hue, order = (kwargs.pop(k, None) for k in ("x", "y", "hue", "order"))
+    if x is None or y is None:
+        raise ValueError("quantiles of a table requires x= (condition column) and y= (value column).")
+    for col in (x, y, *([hue] if hue is not None else [])):
+        if col not in data.columns:
+            raise ValueError(f"Column {col!r} not found; available: {list(data.columns)}.")
+    data = one_name_each(data, kwargs)
+    who = subject_column(data, kwargs.pop("subject", None))
+    if who is None:
+        raise ValueError(
+            f"quantiles needs a column that names the people; say which with subject=. Columns: {list(data.columns)}."
+        )
+    pcts = np.asarray(kwargs.get("times") if kwargs.get("times") is not None else np.arange(10.0, 100.0, 10.0), float)
+    kwargs["times"] = pcts
+    data = data.dropna(subset=[x, y])
+    names = data[x].astype(str)
+    levels = list(dict.fromkeys(names)) if order is None else [str(v) for v in order]
+    if len(levels) != 2:
+        raise ValueError(
+            f"quantiles compares two levels of {x!r} (got {levels}); choose two with order=[first, second]."
+        )
+    first, second = levels
+    curve = "" if hue is None else data[hue].astype(str)
+    diffs: dict[str, list[np.ndarray]] = {}
+    most = 0
+    for (name, person), rows in data.assign(_curve=curve, _level=names).groupby(["_curve", who], sort=False):
+        a, b = (rows.loc[rows["_level"] == v, y].to_numpy(dtype=float) for v in levels)
+        if a.size == 0 or b.size == 0:
+            raise ValueError(f"{person} has no values for {second if a.size else first!r} in {x!r}.")
+        most = max(most, a.size, b.size)
+        diffs.setdefault(name, []).append(np.percentile(a, pcts) - np.percentile(b, pcts))
+    if most < 2:  # a percentile of one value is that value: flat lines
+        raise ValueError(f"quantiles needs the single trials; the table has one value of {y!r} per person and level.")
+    kwargs.setdefault("ylabel", f"{first} − {second}")
+    return {k: np.stack(v, axis=0) for k, v in diffs.items()}, kwargs
 
 
 __getattr__ = figure_getattr(__name__)

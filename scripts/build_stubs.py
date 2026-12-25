@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from brainplot._namespace import FIGURES  # noqa: E402
-from brainplot._signature import entry  # noqa: E402
+from brainplot._signature import PLAIN_FIGURES, entry  # noqa: E402
 
 DOMAINS = tuple(FIGURES)
 
@@ -41,7 +41,7 @@ def stub(domain: str) -> str:
     out: list[str] = []
     for name in ["plot", *FIGURES[domain]]:
         draw = getattr(module, name)
-        listed = name == "plot" or entry(domain, name)
+        listed = name == "plot" or entry(domain, name) or f"{domain}.{name}" in (*PLAIN_FIGURES, "ica.topomap")
         args = _arguments(inspect.signature(draw)) if listed else ["data: Any", "**kwargs: Any"]
         if name == "plot":
             doc = [f"    {line}".rstrip() for line in (inspect.getdoc(draw) or "").splitlines()]
@@ -78,6 +78,8 @@ def stub(domain: str) -> str:
     tc_lines = []
     if "builtins." in sig_text:
         tc_lines.append("    import builtins")
+    if "os.PathLike" in sig_text:
+        tc_lines.append("    import os")
     if "np.ndarray" in sig_text:
         tc_lines.append("    import numpy as np")
     if ": mne.Info" in sig_text:

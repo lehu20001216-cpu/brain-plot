@@ -6,6 +6,7 @@ import importlib
 import inspect
 from pathlib import Path
 import re
+import warnings
 from typing import Any
 
 from sphinx.errors import ExtensionError
@@ -52,12 +53,20 @@ TYPES = {  # words of the docstrings that lead to a page
 }
 
 
+def shows(page: Path) -> str:
+    """The figure of an example: the one it is named after, else the first one it draws, as in ``plot_bar_p_values``."""
+    domain, name = page.parent.name, page.stem.removeprefix("plot_")
+    if name not in FIGURES[domain]:
+        called = re.search(
+            rf"^bp\.{domain}\.(\w+)\(", page.read_text(encoding="utf-8"), re.M
+        )
+        name = called[1] if called else name
+    return f"{domain}.{name}"
+
+
 def check_examples() -> None:
     """A figure without examples stops the build, and so does a page of a figure that is gone."""
-    have = {
-        f"{p.parent.name}.{p.stem.removeprefix('plot_')}"
-        for p in PAGES.glob("*/plot_*.py")
-    }
+    have = {shows(p) for p in PAGES.glob("*/plot_*.py")}
     want = {f"{d}.{name}" for d in DONE for name in FIGURES[d]}
     if have != want:
         raise ExtensionError(
@@ -65,12 +74,43 @@ def check_examples() -> None:
         )
 
 
-def order(path: str) -> int:
-    """Sort key of sphinx-gallery: domains and figures in the order of ``FIGURES``."""
+def _warning(message, category, *_) -> str:
+    """A page shows what a warning says, not where the library lies on the computer that built the site."""
+    return f"{category.__name__}: {message}\n"
+
+
+warnings.formatwarning = _warning
+
+
+def fetch_recordings() -> None:
+    """The recordings of ERP CORE that the tutorial reads, as their authors published them; kept between builds."""
+    import pooch
+
+    folder = REPO_ROOT / "docs" / "tutorial"
+    rows = [
+        line.split()
+        for line in (folder / "n170_files.txt")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    files = pooch.create(
+        folder / "N170",
+        base_url="",
+        registry={n: f"sha256:{h}" for n, h, _ in rows},
+        urls={n: u for n, _, u in rows},
+    )
+    for name in files.registry:
+        files.fetch(name)
+
+
+def order(path: str) -> Any:
+    """Sort key of sphinx-gallery: domains and figures in the order of ``FIGURES``, further examples of one after it."""
     at = Path(path)
     if at.suffix != ".py":
         return list(FIGURES).index(at.name) if at.name in FIGURES else -1
-    return FIGURES[at.parent.name].index(at.stem.removeprefix("plot_"))
+    figure = shows(PAGES / at.parent.name / at.name).split(".")[1]
+    further = at.stem != f"plot_{figure}"
+    return FIGURES[at.parent.name].index(figure), further, at.stem
 
 
 class Within:
@@ -238,7 +278,14 @@ def tidy(
         if start is None
         else (text[: start.start()], text[start.end() :])
     )
-    if (figure := _figure_of(name)) and (related := _related(*figure)):
+    named = re.search(
+        r"^See Also\n-+$", text, flags=re.M
+    )  # the text names them itself
+    if (
+        not named
+        and (figure := _figure_of(name))
+        and (related := _related(*figure))
+    ):
         before += "\n\nSee Also\n--------\n" + "\n".join(related) + "\n\n"
     text = before
     if own or after:
@@ -254,8 +301,12 @@ def complete(app: Any, docname: str, source: list[str]) -> None:
         source[0] += DATA
     elif docname == "quickstart/plot_quickstart":
         source[0] += "\n.. rst-class:: size\n" + DATA
+    elif docname == "tutorial/plot_eeglab":  # the recordings themselves
+        source[0] += "\n.. rst-class:: size\n" + DATA.replace(
+            ",\naveraged for these pages", ""
+        )
     elif page := re.fullmatch(r"auto_examples/(\w+)/plot_(\w+)", docname):
-        full = f"brainplot.{page[1]}.{page[2]}"
+        full = f"brainplot.{shows(PAGES / page[1] / f'plot_{page[2]}.py')}"
         title = re.search(r"^=+\n", source[0], flags=re.M)
         source[0] = (
             source[0][: title.end()]
@@ -301,6 +352,7 @@ def check_links(app: Any, exception: Exception | None) -> None:
     for page in [
         *(out / "auto_examples").glob("*/plot_*.html"),
         *(out / "quickstart").glob("plot_*.html"),
+        *(out / "tutorial").glob("plot_*.html"),
     ]:
         code = "".join(
             re.findall(
