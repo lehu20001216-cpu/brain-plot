@@ -163,7 +163,7 @@ def _quantiles_from_table(data: Any, kwargs: dict[str, Any]) -> tuple[Any, dict[
     import numpy as np
 
     from ._people import one_name_each
-    from ._render.modalities import subject_column
+    from ._render.modalities import all_levels, subject_column
 
     x, y, hue, order = (kwargs.pop(k, None) for k in ("x", "y", "hue", "order"))
     if x is None or y is None:
@@ -171,6 +171,7 @@ def _quantiles_from_table(data: Any, kwargs: dict[str, Any]) -> tuple[Any, dict[
     for col in (x, y, *([hue] if hue is not None else [])):
         if col not in data.columns:
             raise ValueError(f"Column {col!r} not found; available: {list(data.columns)}.")
+    curves = all_levels(data, ())  # before the table is changed
     data = one_name_each(data, kwargs)
     who = subject_column(data, kwargs.pop("subject", None))
     if who is None:
@@ -199,6 +200,17 @@ def _quantiles_from_table(data: Any, kwargs: dict[str, Any]) -> tuple[Any, dict[
     if most < 2:  # a percentile of one value is that value: flat lines
         raise ValueError(f"quantiles needs the single trials; the table has one value of {y!r} per person and level.")
     kwargs.setdefault("ylabel", f"{first} − {second}")
+    if curves:  # one panel of several: the looks go by the levels of all of them
+        from ._parts import with_colors_and_dashes
+        from ._render._axes import resolve_active_style
+
+        active = resolve_active_style(kwargs.get("style"))
+        active, dashes = with_colors_and_dashes(active, kwargs.get("colors"), curves, kwargs.get("linestyles"))
+        shown = [k for k in curves if k in diffs]
+        at = [curves.index(k) for k in shown]
+        kwargs["colors"] = [active.colors[i % len(active.colors)] for i in at]
+        kwargs["linestyles"] = [dashes[i] for i in at]
+        diffs = {k: diffs[k] for k in shown}
     return {k: np.stack(v, axis=0) for k, v in diffs.items()}, kwargs
 
 

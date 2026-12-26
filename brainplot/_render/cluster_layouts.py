@@ -21,9 +21,10 @@ from .._masks import (
     orient_channel_time,
     parse_ci_spec,
     resolve_mask,
+    rows_of,
 )
 from .._parts import call_scope, part_looks, shared_colorbar, shared_legend, size_in, tag, trial
-from .._slide_helpers import centred, without_bads
+from .._slide_helpers import centred
 from .._style import resolve_style
 from ._axes import (
     apply_style,
@@ -265,16 +266,13 @@ def _parse_columns_contrasts(
     alpha_f: float,
 ) -> tuple[list[dict[str, Any]], Any, bool]:
     n_contrasts, parsed, use_info, has_mne = len(contrasts), [], info.copy(), False
-    has_bads = bool(use_info.get("bads"))
     for title, item in contrasts.items():
         arr, sig, resolved_ch, from_mne = _unpack_contrast(
             str(title), item, mask_arg=mask, n_contrasts=n_contrasts, ts=ts, ch_names=ch_names, info=info, alpha=alpha_f
         )
         has_mne |= from_mne
-        if has_bads and arr.shape[0] == len(info["ch_names"]):
-            good = [i for i, c in enumerate(info["ch_names"]) if c not in info["bads"]]
-            arr_t, use_info = without_bads(arr.T, info)
-            arr, sig, resolved_ch = arr_t.T, without_bads(sig.T, info)[0].T.astype(bool), [resolved_ch[i] for i in good]
+        rows, use_info = rows_of(info, resolved_ch)
+        arr, sig, resolved_ch = arr[rows], sig[rows], use_info["ch_names"]
         parsed.append({"title": str(title), "arr": arr, "sig": sig, "ch": resolved_ch, "has_sig": bool(sig.any())})
     return parsed, use_info, has_mne
 

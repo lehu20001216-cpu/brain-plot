@@ -12,7 +12,7 @@ distribution diagnostics, and connectivity matrices::
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping
 from typing import Any
 
 from ._display import Display
@@ -154,6 +154,31 @@ def _validate_paired_evokeds(
             )
 
 
+def _stats_of_good(a: Any, b: Any, names: Any, info: Any, kwargs: Mapping[str, Any], method: str, alpha: float) -> Any:
+    """The test of people x channels x times (or times x channels); a bad channel is neither tested nor counted."""
+    import numpy as np
+
+    from ._masks import orient_channel_time
+    from .compute import compute_paired_or_onesample_stats
+
+    info = info if info is not None else kwargs.get("info")
+    names = names if names is not None else kwargs.get("ch_names")
+    _, names, turned = orient_channel_time(a[0], times=kwargs.get("times"), ch_names=names, info=info)
+    axis = 1 if turned else 0
+    bads = set() if info is None else set(info["bads"])
+    good = np.array([n not in bads for n in names or ()], dtype=bool)
+    if good.all() or not good.any() or good.size != a.shape[axis + 1]:
+        return compute_paired_or_onesample_stats(a, b, method=method, alpha=alpha)
+    tested = [None if x is None else np.compress(good, x, axis=axis + 1) for x in (a, b)]
+    found = compute_paired_or_onesample_stats(*tested, method=method, alpha=alpha)
+    where = (slice(None), good) if turned else good
+    out = {}
+    for key, empty in (("tvals", np.nan), ("pvals", 1.0), ("pvals_corr", 1.0), ("sig_mask", False)):
+        out[key] = np.full(a.shape[1:], empty)
+        out[key][where] = found[key]
+    return out
+
+
 def _resolve_cluster_input(
     data: Any, kind: str, kwargs: dict[str, Any], stat_method: str, alpha: float
 ) -> tuple[Any, Any, Any, Any]:
@@ -161,7 +186,6 @@ def _resolve_cluster_input(
     import numpy as np
 
     from ._masks import _detect_mne_cluster_tuple
-    from .compute import compute_paired_or_onesample_stats
 
     paired = _unpack_paired_input(data)
     if paired is not None:
@@ -170,8 +194,10 @@ def _resolve_cluster_input(
         b_arr, t_b, ch_b, info_b = _as_3d_subject_tensor(raw_b, kind, name_b)
         _validate_paired_evokeds(kind, name_a, ch_a, t_a, info_a, name_b, ch_b, t_b, info_b)
         extracted_info = info_a if info_a is not None else info_b
+        if kind == "raster" and extracted_info is not None:
+            kwargs.setdefault("info", extracted_info)  # names the bad channels, which it leaves out
         if a_arr.ndim == 3 and b_arr.ndim == 3:
-            stat_res = compute_paired_or_onesample_stats(a_arr, b_arr, method=stat_method, alpha=alpha)
+            stat_res = _stats_of_good(a_arr, b_arr, ch_a, extracted_info, kwargs, stat_method, alpha)
             kwargs.setdefault("mask", stat_res["sig_mask"])
             if t_a is not None and "times" not in kwargs:
                 kwargs["times"] = t_a
@@ -193,8 +219,10 @@ def _resolve_cluster_input(
             return t_obs, None, None, None
 
     arr_3d, t_a, ch_a, info_a = _as_3d_subject_tensor(data, kind)
+    if kind == "raster" and info_a is not None:
+        kwargs.setdefault("info", info_a)
     if arr_3d.ndim == 3:
-        stat_res = compute_paired_or_onesample_stats(arr_3d, method=stat_method, alpha=alpha)
+        stat_res = _stats_of_good(arr_3d, None, ch_a, info_a, kwargs, stat_method, alpha)
         kwargs.setdefault("mask", stat_res["sig_mask"])
         if t_a is not None and "times" not in kwargs:
             kwargs["times"] = t_a
@@ -654,18 +682,6 @@ def _window_cluster_pvalue(
     return None
 
 
-def _rows_of(info: Any, names: Sequence[str]) -> tuple[list[int], Any]:
-    """The rows of a statistic whose channels are ``names``, in the order of ``info`` without its bad channels."""
-    from mne import pick_info
-
-    if sorted(names) != sorted(info["ch_names"]):
-        raise ValueError(f"ch_names= and info name different channels: {sorted(set(names) ^ set(info['ch_names']))}.")
-    good = [i for i, ch in enumerate(info["ch_names"]) if ch not in info["bads"]]
-    if not good:
-        raise ValueError("Every channel is marked bad in info['bads'].")
-    return [names.index(info["ch_names"][i]) for i in good], pick_info(info, good)
-
-
 def _picked(rows: list[int], *arrays: Any) -> list[Any]:
     return [a if a is None else a[rows] for a in arrays]
 
@@ -862,7 +878,7 @@ def _plot_cluster_topomap_impl(
 
     from ._house import MM
     from ._inputs import seconds
-    from ._masks import normalize_windows, orient_channel_time
+    from ._masks import normalize_windows, orient_channel_time, rows_of
     from ._render._axes import apply_style, house_font, set_tick_fonts, time_axis
     from ._render.topomap import plot_topomap_row
 
@@ -888,7 +904,7 @@ def _plot_cluster_topomap_impl(
     prob = _like_values(prob, "prob", mat.shape, transposed)
     p_of = _cluster_p(posclusters, negclusters)
     mask_arr = _resolve_cluster_mask(mask, mat.shape, alpha, transposed, p_of=p_of, ids=cluster_ids, prob=prob)
-    rows, info = _rows_of(info, [str(c) for c in names])
+    rows, info = rows_of(info, [str(c) for c in names])
     conditions = _condition_rows(conditions, mat.shape, rows)
     mat, mask_arr, cluster_ids, prob = _picked(rows, mat, mask_arr, cluster_ids, prob)
     norm_windows = [(float(w[0]), float(w[1])) for w in normalize_windows(windows) or ()] or None

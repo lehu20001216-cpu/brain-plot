@@ -279,6 +279,25 @@ def plot_null(
     return ax
 
 
+def _channel_places(table: Any, info: Any, name: str) -> list[int] | None:
+    """Where the channels of ``info`` stand in a channel x channel DataFrame; None for a plain array."""
+    if not (hasattr(table, "index") and hasattr(table, "columns")):
+        return None
+    row_names = [str(x) for x in table.index]
+    col_names = [str(x) for x in table.columns]
+    if row_names != col_names:
+        raise ValueError(
+            f"bp.stats.network() received a DataFrame whose row and column names differ in {name} "
+            f"(rows: {row_names[:5]}, columns: {col_names[:5]})."
+        )
+    if odd := sorted(set(col_names) ^ set(info["ch_names"])):
+        raise ValueError(
+            f"bp.stats.network() needs the same channels in the DataFrame and in info; only one of them has {odd} "
+            f"({name})."
+        )
+    return [col_names.index(n) for n in info["ch_names"]]
+
+
 def plot_network(
     matrix: Any,
     info: Any,
@@ -302,20 +321,14 @@ def plot_network(
 
     from ._scalp import _draw_head_outline, _project_scalp_positions
 
-    if hasattr(matrix, "index") and hasattr(matrix, "columns"):
-        row_names = [str(x) for x in matrix.index]
-        col_names = [str(x) for x in matrix.columns]
-        if row_names != col_names:
-            raise ValueError(
-                f"bp.stats.network() received a DataFrame whose row and column names differ "
-                f"(rows: {row_names[:5]}, columns: {col_names[:5]})."
-            )
-        info_names = list(info["ch_names"])
-        if odd := sorted(set(col_names) ^ set(info_names)):
-            raise ValueError(
-                f"bp.stats.network() needs the same channels in the DataFrame and in info; only one of them has {odd}."
-            )
-        order = [col_names.index(n) for n in info_names]
+    order = _channel_places(matrix, info, "matrix")
+    own = _channel_places(edge_mask, info, "edge_mask")
+    if edge_mask is not None:
+        edge_mask = np.asarray(edge_mask, dtype=bool)
+        own = order if own is None else own  # a plain mask stands as the matrix beside it
+        if own is not None and edge_mask.shape == (len(own), len(own)):
+            edge_mask = edge_mask[np.ix_(own, own)]
+    if order is not None:
         matrix = matrix.iloc[order, order]
 
     m = np.asarray(matrix, dtype=float)
@@ -328,10 +341,9 @@ def plot_network(
     w = m[i, j]
     keep = np.isfinite(w)
     if edge_mask is not None:
-        k = np.asarray(edge_mask, dtype=bool)
-        if k.shape != m.shape:
-            raise ValueError(f"edge_mask shape {k.shape} must match matrix shape {m.shape}.")
-        keep &= (k | k.T)[i, j]
+        if edge_mask.shape != m.shape:
+            raise ValueError(f"edge_mask shape {edge_mask.shape} must match matrix shape {m.shape}.")
+        keep &= (edge_mask | edge_mask.T)[i, j]
     order = np.flatnonzero(keep)
     order = order[np.argsort(np.abs(w[order]))]
     if n_edges is not None:

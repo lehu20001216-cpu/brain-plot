@@ -23,7 +23,7 @@ from .._adapters import (
     normalize_dataframe,
     validate_times,
 )
-from .._design import ERRORS, NOTE, factors_of
+from .._design import ERRORS, LEVELS, NOTE, factors_of
 from .._guides import peak_limit
 from .._house import ERP_CMAP, MM, PANEL_SIZE_MM, STYLE
 from .._source_data import attach_categories, mean_marks, median_marks
@@ -1434,6 +1434,11 @@ def refuse_distribution_y(kind: str, kwargs: dict[str, Any]) -> None:
         raise ValueError(f"{kind} takes the values in x= and the groups in hue=, not x=/y=; write {hint}.")
 
 
+def all_levels(data: Any, shown: Sequence[str]) -> list[str]:
+    """The levels of ``hue`` in the table a split figure was cut from, in one order for all panels; else ``shown``."""
+    return list(getattr(data, "attrs", {}).get(LEVELS) or shown)
+
+
 def plot_distribution(
     data: Any,
     *,
@@ -1502,26 +1507,28 @@ def plot_distribution(
         groups, arrays, _, val_lbl = _grouped_arrays(data, x=hue, y=x, name="distribution data")
         if not is_df and not isinstance(data, Mapping) and getattr(data, "name", None):
             val_lbl = str(data.name)
+    levels = all_levels(data, groups)
+    series = sorted(zip(map(levels.index, groups), groups, arrays), key=lambda s: s[0])
     ax = new_ax(ax, mode="erp", style=style)
-    active = apply_style(ax, style, n_series=len(groups))
-    active, dash = with_colors_and_dashes(active, colors, groups)
+    active = apply_style(ax, style, n_series=len(levels))
+    active, dash = with_colors_and_dashes(active, colors, levels)
 
     if kind == "ecdf":
         ax._brainplot_fixed_y = True  # no room for the key above a probability of 1
-        for i, (g, vals) in enumerate(zip(groups, arrays)):
+        for i, g, vals in series:
             s = np.sort(vals)
             p = np.arange(1, s.size + 1, dtype=float) / s.size
             col = active.colors[i % len(active.colors)]
-            name = g if len(groups) > 1 else None
+            name = g if len(levels) > 1 else None
             tag("line", *ax.step(s, p, where="post", color=col, lw=1.2, ls=dash[i], label=name), item=i)
         ax.set_xlabel(_axis_label(val_lbl), fontproperties=house_font())
         ax.set_ylabel("Cumulative probability", fontproperties=house_font())
         ax.set_ylim(0.0, 1.02)
     elif kind == "hist":
         edges = np.histogram_bin_edges(np.concatenate(arrays), bins=bins)  # one set of bins, or counts do not compare
-        for i, (g, vals) in enumerate(zip(groups, arrays)):
+        for i, g, vals in series:
             col = active.colors[i % len(active.colors)]
-            name = g if len(groups) > 1 else None
+            name = g if len(levels) > 1 else None
             _, _, bars = ax.hist(vals, bins=edges, color=col, alpha=0.45, edgecolor=col, lw=0.7, label=name)
             tag("bar", *bars, item=i)
         ax.set_xlabel(_axis_label(val_lbl), fontproperties=house_font())
@@ -1529,10 +1536,10 @@ def plot_distribution(
     elif kind == "qq":
         from scipy.stats import norm
 
-        for i, (g, values) in enumerate(zip(groups, arrays)):
+        for i, g, values in series:
             vals, col = np.sort(values), active.colors[i % len(active.colors)]
             theo = norm.ppf((np.arange(1, vals.size + 1) - 0.5) / vals.size)
-            name = g if len(groups) > 1 else None
+            name = g if len(levels) > 1 else None
             tag("point", ax.scatter(theo, vals, s=12, color=col, alpha=0.8, lw=0, label=name), item=i)
             slope, intercept = np.polyfit(theo, vals, 1) if vals.size >= 2 else (1.0, 0.0)
             line = ax.plot(theo, slope * theo + intercept, color=active.ink if name is None else col, lw=0.8, ls="--")
@@ -1540,7 +1547,7 @@ def plot_distribution(
         ax.set_xlabel("Theoretical quantiles", fontproperties=house_font())
         ax.set_ylabel(f"Sample quantiles ({_axis_label(val_lbl)})", fontproperties=house_font())
 
-    if len(groups) > 1:
+    if len(levels) > 1:
         legend_above(ax, active)
     return ax
 
@@ -2039,8 +2046,11 @@ def plot_stats(
             tag("point", ax.scatter(xv, yv, s=12, color=active.colors[0], alpha=0.65, lw=0))
         else:
             hv = np.asarray(df[hue]).astype(str)[ok]
-            active = with_colors(active, colors, list(dict.fromkeys(hv)))
-            for i, h in enumerate(dict.fromkeys(hv)):
+            levels = all_levels(data, list(dict.fromkeys(hv)))
+            active = with_colors(active, colors, levels)
+            for i, h in enumerate(levels):
+                if h not in hv:
+                    continue
                 dots = ax.scatter(
                     xv[hv == h],
                     yv[hv == h],

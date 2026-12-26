@@ -13,6 +13,21 @@ Fixed: files and tables that gave a wrong number, or a result for something else
 - `bp.load` refuses options that a `.erp` or `.fif` file has no use for, such as `voltage_unit`; they were ignored.
 - `bp.load` refuses a `.set` file whose rejection marks are for another number of epochs; the marks were ignored.
 
+Fixed: figures that showed something else than the data, without a word.
+
+- `within=` changes the error band only. It also lowered the curves of `erp.gfp`, weakened the paired test of
+  `erp.waveform(stat_test=)` and widened the interval of `erp.difference`.
+- `stats.raster` and `stats.raster_topomap` match `ch_names` with `info` by name; another order gave a wrong map and left
+  out the wrong channel. `stats.network` does the same for `edge_mask`.
+- `stats.raster` and `stats.topomap` leave bad channels out of the FDR or Bonferroni correction, and `raster` does not draw
+  them.
+- With `split=`, a level of `hue` has one colour in every panel of `ecdf`, `histogram`, `qq`, `quantiles` and `scatter`, and
+  of every figure with several measures in `y=[...]`; there the order of `x` and the scale of a measure are the same too.
+- `erp.waveform_topomap(map_placement="inset")` draws negative up when the style asks for it.
+- `bp.compose` shares a key only between panels with the same line styles, and a colour bar only between panels with the
+  same colour map and quantity.
+- `erp.waveform_topomap(windows=)` past 10 s is no longer read as milliseconds.
+
 ## 0.1.1
 
 **Code written for 0.1.0 may need a change:** `bp.load` now returns MNE objects.

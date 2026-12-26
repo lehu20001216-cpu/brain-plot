@@ -957,14 +957,11 @@ def plot_cluster_raster(
         sig, mask_note = resolve_mask(
             mask, expected_shape=mat.shape, times=times, alpha=alpha, allow_transpose=True, transposed=transposed
         )
-    if info is not None and info.get("bads") and mat.shape[0] == len(info["ch_names"]):
-        from .._slide_helpers import without_bads
-
-        bads = set(info["bads"])
-        good = [i for i, name in enumerate(info["ch_names"]) if name not in bads]
-        mat = without_bads(mat.T, info)[0].T
-        sig = without_bads(sig.T, info)[0].T.astype(bool)
-        channels = tuple(channels[i] for i in good)
+    if info is not None and set(channels) & set(info["bads"]):
+        good = [i for i, name in enumerate(channels) if name not in info["bads"]]
+        if not good:
+            raise ValueError("Every channel is marked bad in info['bads'].")
+        mat, sig, channels = mat[good], sig[good], tuple(channels[i] for i in good)
     if vlim is None:
         shown = mat[sig] if display == "masked" else mat.ravel()
         finite = shown[np.isfinite(shown)]
