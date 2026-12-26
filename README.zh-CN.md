@@ -10,19 +10,19 @@
 <table>
 <tr>
 <td width="50%" align="center"><b><a href="#分脑区的-erp">分脑区的 ERP</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-regions.png" width="430" alt="四个条件在四个脑区的 ERP 波形，共用同一电压刻度"></td>
-<td width="50%" align="center"><b><a href="#erp-和地形图">随时间变化的地形图</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-maps.gif" width="430" alt="时间线沿波形移动，人脸和汽车的地形图随之变化"></td>
-</tr>
-<tr>
 <td width="50%" align="center"><b><a href="#erp-和地形图">ERP 和地形图</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-maps.png" width="430" alt="PO8 的 ERP 波形，右边是物体乘图像的地形图"></td>
-<td width="50%" align="center"><b><a href="#行为">行为</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/behavior.png" width="380" alt="四个条件反应时的 raincloud 图"></td>
 </tr>
 <tr>
+<td width="50%" align="center"><b><a href="#行为">行为</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/behavior.png" width="380" alt="四个条件反应时的 raincloud 图"></td>
 <td width="50%" align="center"><b><a href="#时频">时频</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/time-frequency.png" width="360" alt="时频功率图和两个时频点的地形图"></td>
+</tr>
+<tr>
 <td width="50%" align="center"><b><a href="#微状态">微状态</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/microstates.png" width="430" alt="四个微状态模板，下方是两个条件的蝴蝶图和分段"></td>
+<td width="50%" align="center"><b><a href="#cluster-permutation-检验">全部电极和时间点</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/cluster-columns.png" width="430" alt="两个对比的电极乘时间图，下方是六个时间窗的地形图"></td>
 </tr>
 <tr>
 <td width="50%" align="center"><b><a href="#cluster-permutation-检验">显著的 cluster</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/cluster-waves.png" width="430" alt="四个显著 cluster，各有一张地形图和波形"></td>
-<td width="50%" align="center"><b><a href="#cluster-permutation-检验">全部电极和时间点</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/cluster-columns.png" width="430" alt="两个对比的电极乘时间图，下方是六个时间窗的地形图"></td>
+<td width="50%" align="center"><b><a href="#拼成一整张图">拼成一整张图</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/whole-page.png" width="330" alt="反应时、ERP、地形图、时频和解码拼成的一张图"></td>
 </tr>
 </table>
 
@@ -78,6 +78,8 @@ import numpy as np
 two = {"Face": n170["Face"], "Car": n170["Car"]}
 bp.erp.waveform_topomap(two, picks="PO8", times=np.arange(0, 0.401, 0.01), average=0.01, gif="erp-maps.gif")
 ```
+
+<img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-maps.gif" width="430" alt="时间线沿波形移动，人脸和汽车的地形图随之变化">
 
 ## 行为
 
@@ -149,8 +151,6 @@ figure.save("microstates.png")
 ## 拼成一整张图
 
 每个函数都有 `.panel`。`bp.compose` 每行接收一个列表，自动安排尺寸、字母、共用刻度和图例。
-
-<img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/whole-page.png" width="560" alt="反应时、ERP、地形图、时频和解码拼成的一张图">
 
 ```python
 roi = ["PO7", "PO8", "P7", "P8"]
