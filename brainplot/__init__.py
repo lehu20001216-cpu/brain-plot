@@ -1,4 +1,4 @@
-"""brainplot v5.0: single-track, publication-ready EEG/neuroscience plotting library.
+"""brainplot: single-track, publication-ready EEG/neuroscience plotting library.
 
 Organized into 9 clean domain namespaces plus a polymorphic top-level
 :func:`plot` dispatcher, universal :func:`load` / :func:`inspect` ingestion,
@@ -69,7 +69,7 @@ if TYPE_CHECKING:
     from ._themes import COLOR_THEMES as COLOR_THEMES
     from .ingest import load_analysis as load
 
-__version__ = "5.0.0"
+__version__ = "0.1.0"
 
 _LAZY_SUBMODULES: frozenset[str] = frozenset(
     {

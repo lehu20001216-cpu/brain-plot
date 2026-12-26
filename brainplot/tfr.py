@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from functools import partial
+import re
 from typing import Any
 
 from ._adapters import extract_spectrum, spectrum_scaling, spectrum_unit
@@ -204,6 +205,8 @@ def _correct_power(power: Any, *, times: Any, baseline: Any, mode: str, unit: An
             "The power already has a baseline correction. Leave out baseline= to draw it as it is, "
             "or pass force=True to correct it again."
         )
+    if mode != "mean" and re.search(r"V\s*(²|\^?2|\*\*2)", str(unit)):
+        raise ValueError(f"mode={mode!r} gives a relative change, not {unit}; leave out unit=.")
     if str(unit).lower() == "db":
         if mode == "logratio" and from_mne:
             out.data = 10 * out.data
@@ -304,6 +307,8 @@ def plot(
         return stats.plot(data, kind="raster", **kwargs)
 
     quantity = kwargs.pop("quantity", None)  # keeps this colour scale apart from others with the same unit
+    if str(quantity).lower() == "db":
+        kwargs.setdefault("unit", "dB")
     kwargs.pop("compose", None)  # with ax= no colorbar is drawn anyway; accepted so every panel is called alike
     post_opts = collect_post_plot_options(kwargs)
     single = by is None

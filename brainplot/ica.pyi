@@ -9,6 +9,8 @@ from ._display import Display
 if TYPE_CHECKING:
     import builtins
     import numpy as np
+    from matplotlib.axes import Axes
+    from matplotlib.figure import SubFigure
     from matplotlib.colors import Colormap
 
 def plot(
@@ -69,16 +71,71 @@ class _topomap_fn(Protocol):
         **kwargs: Any,
     ) -> Display:
         r"""
-        Render a multi-component ICA scalp topomap grid in the brainplot house style.
+        Plot scalp topographies of fitted ICA components in a grid.
 
-        Components listed in ``ica.exclude`` are visually distinguished with muted
-        typography, an ``(excluded)`` tag, and dimmed/dashed styling.
+        Components listed in ``ica.exclude`` are dimmed, framed with a dashed border, and labelled ``(excl)``. Because ICA
+        component scale is arbitrary, each map is normalised to its own maximum absolute weight unless ``vlim`` is given.
 
-        The size of a component is arbitrary, so each map is scaled to its own largest weight; ``vlim`` keeps the raw weights.
+        Parameters
+        ----------
+        ica : mne.preprocessing.ICA
+            Fitted MNE ICA object with ``get_components()`` and ``info``. Raises ``TypeError`` if not an ICA object or
+            ``ValueError`` if unfitted.
+        picks : int | sequence of int | None
+            Component index or indices to plot. If None (default), plots all components.
+        ncols : int
+            Number of columns in the component grid. Defaults to 5.
+        nrows : int | None
+            Number of rows in the component grid. If None (default), computed from ``len(picks)`` and ``ncols``. Raises
+            ``ValueError`` if ``nrows * ncols`` is smaller than the number of selected components.
+        vlim : tuple of float | None
+            Lower and upper limits ``(vmin, vmax)`` of the colour scale. If None (default), computed from the data.
+        cmap : str | matplotlib.colors.Colormap | None
+            Colormap for the figure. If None (default), the active style or figure default is used.
+        sensors : bool | str | None
+            How to draw sensor markers on the scalp map (True, False, or a matplotlib marker string). If None (default),
+            follows the active style.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        subfig : matplotlib.figure.SubFigure | None
+            Draw into this subfigure. Not together with ``ax``.
+        cax : matplotlib.axes.Axes | None
+            Axes for the colour bar, in the same figure as ``ax``. If None (default), a colour bar is placed automatically.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        **kwargs
+            Post-plot options (``title``, ``caption``, ``save``, ``size_mm``) and style overrides. Unknown names raise
+            ``TypeError``.
+
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
+
+        See Also
+        --------
+        brainplot.ica.topomap_erpimage_psd_variance : Four-panel diagnostic sheet for one ICA component.
+        brainplot.topo.topomap : General scalp topography plot.
+
+        Examples
+        --------
+        All 12 FastICA components from the ERP CORE N170 single-subject trials:
+
+        >>> import brainplot as bp
+        >>> ica = bp.datasets.n170_ica()
+        >>> fig = bp.ica.topomap(ica)
+
+        Six components in three columns with one component marked excluded:
+
+        >>> ica_ex = ica.copy()
+        >>> ica_ex.exclude = [4]
+        >>> fig = bp.ica.topomap(ica_ex, picks=[0, 1, 2, 3, 4, 5], ncols=3)
         """
 
 topomap: _topomap_fn
-r"""Render a multi-component ICA scalp topomap grid in the brainplot house style."""
+r"""Plot scalp topographies of fitted ICA components in a grid."""
 
 class _topomap_erpimage_psd_variance_fn(Protocol):
     panel: Any
@@ -106,51 +163,112 @@ class _topomap_erpimage_psd_variance_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Render a four-panel ICA component diagnostic property sheet.
+        Plot a four-panel diagnostic property sheet for one ICA component.
 
-        Panels:
-        1. Top-left: component scalp topography (``bp.topo.plot``)
-        2. Top-right: single-trial epoch image (``bp.erp.erpimage``)
-        3. Bottom-left: component power spectral density (``bp.tfr.psd``)
-        4. Bottom-right: per-epoch component variance
+        Shows the component scalp topography (top left), standardised single-trial epoch activity image (top right), Welch
+        power spectral density in dB (bottom left), and per-epoch variance (bottom right).
 
         Parameters
         ----------
         ica : mne.preprocessing.ICA
-            Fitted MNE ICA instance.
+            Fitted MNE ICA object.
         inst : mne.Epochs | mne.io.Raw
-            Required epoched or continuous signal instance for trial activity, PSD, and variance.
-        picks : int | None, optional
-            The component to inspect (defaults to ``0``).
-        psd_fmin : float, default 0.0
-            Lower frequency bound in Hz for the PSD panel.
-        psd_fmax : float | None, optional
-            Upper frequency bound in Hz for the PSD panel (defaults to ``min(45.0, sfreq / 2)``).
+            Epoched or continuous recording from which single-trial activity, PSD, and epoch variance are computed via
+            ``ica.get_sources(inst)``. Continuous ``Raw`` data are split into 2-second segments. Raises ``ValueError`` if
+            None or ``TypeError`` for other types.
+        picks : int | sequence of int | None
+            Single component index to inspect. Defaults to ``0`` when None. Passing more than one component raises
+            ``ValueError``.
+        cmap : str | matplotlib.colors.Colormap | None
+            Colormap for the figure. If None (default), the active style or figure default is used.
+        sensors : bool | str | None
+            How to draw sensor markers on the scalp map (True, False, or a matplotlib marker string). If None (default),
+            follows the active style.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        psd_fmin : float
+            Lower frequency bound in Hz for the PSD panel. Defaults to 0.0.
+        psd_fmax : float | None
+            Upper frequency bound in Hz for the PSD panel. If None (default), uses ``min(45.0, sfreq / 2)``.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : None
+            Not supported because the figure has four panels; passing a non-None value raises ``ValueError``.
+        ylabel : None
+            Not supported because the figure has four panels; passing a non-None value raises ``ValueError``.
+        xlim : tuple of float | None
+            Time range ``(tmin, tmax)`` in seconds for the epoch-activity image panel. If None (default), full epoch range.
+        ylim : None
+            Not supported because the figure has four panels; passing a non-None value raises ``ValueError``.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Parts
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
+
+        See Also
+        --------
+        brainplot.ica.topomap : Multi-component ICA scalp map grid.
+        brainplot.erp.erpimage : Standalone single-trial ERP image.
+        brainplot.tfr.psd : Standalone power spectral density plot.
+
+        Notes
         -----
-        image : surface that shows values as colour (cmap, alpha, steps)
-        contour : contour lines of a scalp map (color, width, style, alpha)
-        head : head outline, nose and ears (color, width)
-        sensor : electrode (color, size, alpha)
-        significance : mark of significant times, cells or electrodes (color, edge_color, edge_width, size, marker)
-        name : name of an electrode, condition, state or region (color, size, weight, loc)
-        colorbar : colour bar (size, length, label)
-        overlay : curve over a single-trial image (color, width, style, alpha)
-        event_line : vertical line at time zero (color, width, style, alpha)
-        line : main curve (color, width, style, alpha)
-        band : shaded interval around a curve (color, alpha)
-        fit : fitted line (color, width, style, alpha)
-        window : marked stretch of time or frequency (color, width, alpha)
-        window_name : name of a window, or of the moment a map shows (color, size, weight)
-        legend : key (loc, ncol, size, color)
+        Also available under the alias ``bp.ica.properties``. Component activations are z-scored across all epochs before
+        drawing the epoch image so the colour scale is centred and never flat.
+
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``image``: surface that shows values as colour (cmap, alpha, steps)
+        - ``contour``: contour lines of a scalp map (color, width, style, alpha)
+        - ``head``: head outline, nose and ears (color, width)
+        - ``sensor``: electrode (color, size, alpha)
+        - ``significance``: mark of significant times, cells or electrodes (color, edge_color, edge_width, size, marker)
+        - ``name``: name of an electrode, condition, state or region (color, size, weight, loc)
+        - ``colorbar``: colour bar (size, length, label)
+        - ``overlay``: curve over a single-trial image (color, width, style, alpha)
+        - ``event_line``: vertical line at time zero (color, width, style, alpha)
+        - ``line``: main curve (color, width, style, alpha)
+        - ``band``: shaded interval around a curve (color, alpha)
+        - ``fit``: fitted line (color, width, style, alpha)
+        - ``window``: marked stretch of time or frequency (color, width, alpha)
+        - ``window_name``: name of a window, or of the moment a map shows (color, size, weight)
+        - ``legend``: key (loc, ncol, size, color)
 
         Style any part via ``parts={'image': {'cmap': 'viridis'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        Diagnostic sheet for component 0 of the ERP CORE N170 single-subject trials:
+
+        >>> import brainplot as bp
+        >>> ica = bp.datasets.n170_ica()
+        >>> trials, _ = bp.datasets.n170_trials()
+        >>> fig = bp.ica.topomap_erpimage_psd_variance(ica, trials, picks=0, psd_fmax=20)
         """
 
 topomap_erpimage_psd_variance: _topomap_erpimage_psd_variance_fn
-r"""Render a four-panel ICA component diagnostic property sheet."""
+r"""Plot a four-panel diagnostic property sheet for one ICA component."""
 
 def __getattr__(name: str) -> Any: ...

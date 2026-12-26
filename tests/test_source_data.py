@@ -176,3 +176,22 @@ def test_pptx_export_refused_with_svg_and_ppt_context_guidance(tmp_path: Path):
         assert not dest.exists()
     finally:
         d.close()
+
+
+def test_times_are_milliseconds_whatever_the_axis_is_called(tmp_path):
+    face = bp.datasets.n170_average()["Face"]
+    bp.erp.waveform(face, picks="PO8", xlabel="时间 (ms)").save(tmp_path / "wave.csv")
+    assert np.allclose(pd.read_csv(tmp_path / "wave.csv")["time_ms"], face.times * 1000)
+
+
+def test_a_spectrum_has_no_time_column(tmp_path):
+    trials, _ = bp.datasets.n170_trials()
+    bp.tfr.psd(trials.compute_psd(verbose="ERROR")).save(tmp_path / "psd.csv")
+    table = pd.read_csv(tmp_path / "psd.csv")
+    assert "time_ms" not in table and table["x"].max() == 128  # Hz
+
+
+def test_an_mne_cluster_result_needs_no_picks():
+    face = bp.datasets.n170_average()["Face"]
+    result = (np.zeros(face.times.size), [(np.array([3, 4]),)], np.array([0.01]), np.zeros(100))
+    assert len(bp.erp.waveform(face, mask=result).fig.axes) == len(bp.erp.waveform(face).fig.axes) == 3

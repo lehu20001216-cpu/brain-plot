@@ -176,6 +176,14 @@ def format_tick_value(val: float, tol: float = 1e-9) -> str:
     return txt.replace("-", "−")
 
 
+def whole_ends(lo, hi, scale=1000):
+    """Ends of a time axis: an epoch that stops a sample short of a full 100 ms (796.9) gets the full one (800)."""
+    room = 0.012 * (hi - lo) * scale
+    full = 100 * np.floor(lo * scale / 100), 100 * np.ceil(hi * scale / 100)
+    start = full[0] / scale if lo * scale - full[0] <= room else lo
+    return float(start), float(full[1] / scale if full[1] - hi * scale <= room else hi)
+
+
 def x_ticks(ax, fig, lo, hi, zero, *, scale=1, ms_labels=True, renderer=None, text_style=None):
     """x tick values (multiples of 200/100/50 ms in [lo, hi], 0 only if `zero`), their labels and label boxes; the step
     doubles until neighbouring labels keep a 3-pt gap."""
@@ -315,6 +323,8 @@ def journal_l_axes(
     use_zh_col = zero_h_color if zero_h_color is not None else active.zero_h_color
     use_zh_lw = zero_h_lw if zero_h_lw is not None else active.zero_h_lw
 
+    ax._brainplot_seconds = scale == 1000
+    lo, hi = whole_ends(lo, hi, scale)
     ax.set_xlim(lo, hi)
     ax.set_ylim(*(ylim[::-1] if negative_up else ylim))
     sides = ("left", "bottom") if active.spines is None else active.spines

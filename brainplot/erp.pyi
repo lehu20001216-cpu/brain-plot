@@ -354,54 +354,155 @@ class _difference_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw one or more quantities over time (difference wave, band power, GFP, map dissimilarity ...).
+        Plot the difference between two evoked responses or show prepared differences.
 
-        ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``ci`` = ``True``/``0.95``/``"se"`` across
-        subjects) or to an ``(n_times,)`` curve without band. ``mask`` is a 1-D boolean mask, ``(start, stop)`` intervals,
-        an MNE cluster result ``(clusters, p_values)``, or ``{name: mask}``; each series gets its own bar under the curves.
-        ``mask_window`` shades ``(start, stop)`` or several such windows, and ``mask_title`` names them.
-        ``time_unit=None`` draws ``times`` as given, for other ordered settings such as percentiles or blocks; name that
-        axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel. ``band_label`` says in the
-        caption what the band is, when it is not the plain one across subjects. ``colors`` gives one colour per series, in
-        order or by name: ``{"met": "#1f4e9c"}``.
+        For two named evoked responses the curve is the first minus the second. For lists, subtraction precedes averaging
+        across participants.
 
-        Factorial designs
-        -----------------
-        hue :
-            With a table of averages (``bp.read_evokeds``): the column, or two, whose values are curves of their own
-            colour. Left out, it is what varies within people. Any other column chooses rows by its name:
-            ``condition='Target'``, ``group=['HC', 'AD']``.
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
-        within :
-            Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
-            subject column says who was in which condition); for a table of averages name the column.
-        order :
-            Order of conditions or factor levels, such as ``['rep', 'met', 'lit']``.
+        Parameters
+        ----------
+        data : mne.Evoked | dict | pandas.DataFrame | array-like
+            Give two conditions as a dict of evoked responses or equal-length lists in participant order. Match channels and
+            times. A single evoked response, a table from ``brainplot.difference`` or arrays already contain differences.
+            Arrays have shape (n_times,) or (n_participants, n_times), alone or keyed by curve name.
+        picks : str | list | dict | None
+            For evoked responses, average the named electrodes or give ``{region: channels}`` for separate panels. ``"auto"``
+            (default) uses available Fz, Cz and Pz in separate panels, or the last available one for a single axes.
+        combine : "mean" | None
+            For evoked responses, use ``"mean"`` to average all EEG channels. Omit for prepared arrays.
+        times : array-like of float | None
+            Strictly increasing sample times in seconds, one per column. Required for arrays. MNE objects supply their own.
+        mask_window : tuple of float | list of tuple | None
+            Interval ``(start, stop)`` in seconds to shade, or a list of intervals. None (default) leaves the background
+            clear.
+        mask_title : str | list of str | None
+            Label above each shaded interval. None (default) leaves the intervals unnamed.
+        ci : bool | float | "se" | None
+            Band around the mean of at least two participants. True gives a 95% confidence interval, a number between 0 and
+            1 sets its level, and ``"se"`` gives one standard error on either side. None (default) draws no band.
+        mask : array-like of bool | list of tuple | tuple | dict | None
+            Mark samples with a bar. Give one boolean per sample, intervals in seconds, or an MNE cluster result. For several
+            curves, a dict can specify a mask per curve. None (default) draws no bar.
+        alpha : float
+            Mark clusters with p values below this threshold. Defaults to 0.05.
+        unit : str | None
+            Arrays default to microvolts. Give ``"V"`` or ``"mV"`` to convert to microvolts. Very small values without a
+            suitable unit raise an error. MNE data are in volts.
+        time_unit : "ms" | "s"
+            Unit written on the time axis. Arguments stay in seconds either way. Defaults to ``"ms"``.
+        baseline : float | None
+            Draw a horizontal reference at this value in displayed units. Defaults to zero. None omits the line. For prepared
+            arrays only.
+        colors : list of color | dict | None
+            One matplotlib color per curve, in order or as ``{condition: color}``. A dict may name some of the conditions
+            only. If None (default), the colors of the active theme.
+        labels : dict | None
+            Rename conditions with ``{old_name: new_name}``. By default keep the original names.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        linestyles : str | list | dict | None
+            One matplotlib line style per curve, in order or as ``{condition: style}``.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        band_label : str | None
+            Description of the band for the caption. None (default) uses the description inferred from ``ci``.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        hue : str | list of str | None
+            For a table: the column whose values become curves of their own color, or two columns to cross. If ``"auto"``
+            (default), the column that varies within people.
+        split : str | int | list | None
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
+            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
+            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        within : bool | str | int | list | None
+            Adjust the band for repeated measures across curves [1]_ [2]_. Use True for all factors or specify the
+            within-participant factors by name or zero-based position. Rows must match across conditions. None (default)
+            makes no adjustment. For a table, name the repeated factor. For arrays, use a dict of prepared participant
+            differences.
+        order : list of str | None
+            Order of the conditions, in the legend and in the colors. If None (default), the order in the data.
+        invert_y : bool | None
+            If True, negative voltage points up. If None (default), the active style decides; the default style has positive
+            voltage up.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        xlim : tuple of float | None
+            First and last time to show in seconds. None (default) shows the full recording.
+        ylim : tuple of float | None
+            Lower and upper end of the y axis, in the unit it shows. If None (default), what the curves need.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Parts
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
+
+        See Also
+        --------
+        brainplot.difference : Subtract conditions within each participant in a table.
+        brainplot.erp.waveform : Plot the original conditions.
+
+        Notes
         -----
-        line : main curve (color, width, style, alpha)
-        band : shaded interval around a curve (color, alpha)
-        event_line : vertical line at time zero (color, width, style, alpha)
-        zero_line : line at value zero (color, width, style, alpha)
-        significance : mark of significant times, cells or electrodes (color, width, alpha)
-        legend : key (loc, ncol, size, color)
-        window : marked stretch of time or frequency (color, alpha)
-        window_name : name of a window, or of the moment a map shows (color, size, weight)
+        For a table with two conditions, the first is taken minus the second. With crossed condition names, the last
+        two-level factor is used. To choose the comparison explicitly, prepare the table with ``brainplot.difference``.
+
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``line``: main curve (color, width, style, alpha)
+        - ``band``: shaded interval around a curve (color, alpha)
+        - ``event_line``: vertical line at time zero (color, width, style, alpha)
+        - ``zero_line``: line at value zero (color, width, style, alpha)
+        - ``significance``: mark of significant times, cells or electrodes (color, width, alpha)
+        - ``legend``: key (loc, ncol, size, color)
+        - ``window``: marked stretch of time or frequency (color, alpha)
+        - ``window_name``: name of a window, or of the moment a map shows (color, size, weight)
 
         Style any part via ``parts={'line': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        References
+        ----------
+        .. [1] Cousineau, D. (2005). Confidence intervals in within-subject designs: A simpler solution to Loftus and Masson's
+           method. *Tutorials in Quantitative Methods for Psychology*, 1(1), 42–45. https://doi.org/10.20982/tqmp.01.1.p042
+        .. [2] Morey, R. D. (2008). Confidence intervals from normalized data: A correction to Cousineau (2005). *Tutorials in
+           Quantitative Methods for Psychology*, 4(2), 61–64. https://doi.org/10.20982/tqmp.04.2.p061
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> ev = bp.datasets.n170_average()
+        >>> two = {"Face": ev["Face"], "Car": ev["Car"]}
+        >>> fig = bp.erp.difference(two, picks=["PO7", "PO8"])
         """
 
 difference: _difference_fn
-r"""Draw one or more quantities over time (difference wave, band power, GFP, map dissimilarity ...)."""
+r"""Plot the difference between two evoked responses or show prepared differences."""
 
 class _butterfly_fn(Protocol):
     panel: Any
@@ -434,57 +535,107 @@ class _butterfly_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw individual EEG channel traces on one Axes.
+        Overlay the ERP traces of individual EEG channels.
+
+        Each thin line shows one channel in microvolts. The heavier line shows global field power (GFP).
 
         Parameters
         ----------
-        data : mne.Evoked, mne.BaseEpochs or array-like, shape (n_channels, n_times)
-            Channel amplitudes. Evoked/Epochs use their own times, info and volts.
-        times : array-like, optional
-            Strictly increasing array time axis. Times are in seconds.
-            Required for arrays.
-        info : mne.Info, optional
-            Metadata corresponding to array rows. Required when using picks.
-        picks : str, int or sequence, optional
-            EEG channels by name/index, or 'eeg'. Mixed-channel data need explicit picks.
-        unit : {'V', 'mV', 'µV'}, optional
-            Array amplitude units, required for arrays. Values are displayed in µV.
-        combine : {"mean", None}, optional
-            Required for Epochs: average epochs equally before drawing channel traces.
-        show_gfp : bool, optional
-            If True, overlay the population standard deviation across selected
-            channels at each time point. The default is True.
-        time_unit : {"ms", "s"}, optional
-            Display milliseconds (default) or seconds; input and plotted
-            coordinates remain in seconds.
-        ax : matplotlib.axes.Axes, optional
-            Target axes. Other axes and the figure's canvas are unchanged.
-        style : str or Style, optional
-            brainplot style preset or resolved style.
+        data : mne.Evoked | mne.Epochs | array-like | dict | pandas.DataFrame
+            An evoked response, epochs to average, or a matrix of shape (n_channels, n_times). Named conditions or a table of
+            evoked responses give separate panels. Participant averages are combined before drawing.
+        picks : str | int | list | None
+            EEG channels by name or index. None (default) uses all good channels in EEG-only data. Select EEG explicitly for
+            mixed data. Array selection requires ``info``.
+        combine : "mean" | None
+            Use ``"mean"`` to average epochs across trials. Leave at None (default) for other inputs.
+        times : array-like of float | None
+            Strictly increasing sample times in seconds, one per column. Required for arrays. MNE objects supply their own.
+        unit : "V" | "mV" | "uV" | "µV" | None
+            Unit of array values, required for arrays. Leave unset for MNE objects, which store volts. The plot shows
+            microvolts.
+        time_unit : "ms" | "s"
+            Unit written on the time axis. Arguments stay in seconds either way. Defaults to ``"ms"``.
+        info : mne.Info | None
+            For arrays with a row per channel: the channels of these rows. MNE objects bring their own.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        show_gfp : bool
+            If True (default), add global field power, the standard deviation across the selected channels at each sample.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        split : str | int | list | None
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
+            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
+            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        invert_y : bool | None
+            If True, negative voltage points up. If None (default), the active style decides; the default style has positive
+            voltage up.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            First and last time to show in seconds. None (default) shows the full recording.
+        ylim : tuple of float | None
+            Lower and upper end of the y axis, in the unit it shows. If None (default), what the curves need.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Parts
+        See Also
+        --------
+        brainplot.erp.butterfly_topomap : Link the traces to scalp maps.
+        brainplot.erp.gfp : Compare global field power across conditions.
+
+        Notes
         -----
-        line : main curve (color, width, style, alpha)
-        gfp : global field power on a butterfly plot (color, width, style, alpha)
-        name : name of an electrode, condition, state or region (color, size, weight)
-        event_line : vertical line at time zero (color, width, style, alpha)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``line``: main curve (color, width, style, alpha)
+        - ``gfp``: global field power on a butterfly plot (color, width, style, alpha)
+        - ``name``: name of an electrode, condition, state or region (color, size, weight)
+        - ``event_line``: vertical line at time zero (color, width, style, alpha)
 
         Style any part via ``parts={'line': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> ev = bp.datasets.n170_average()
+        >>> fig = bp.erp.butterfly(ev["Face"])
         """
 
 butterfly: _butterfly_fn
-r"""Draw individual EEG channel traces on one Axes."""
+r"""Overlay the ERP traces of individual EEG channels."""
 
 class _gfp_fn(Protocol):
     panel: Any
@@ -525,52 +676,144 @@ class _gfp_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw one or more quantities over time (difference wave, band power, GFP, map dissimilarity ...).
+        Plot global field power (GFP) over time.
 
-        ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``ci`` = ``True``/``0.95``/``"se"`` across
-        subjects) or to an ``(n_times,)`` curve without band. ``mask`` is a 1-D boolean mask, ``(start, stop)`` intervals,
-        an MNE cluster result ``(clusters, p_values)``, or ``{name: mask}``; each series gets its own bar under the curves.
-        ``mask_window`` shades ``(start, stop)`` or several such windows, and ``mask_title`` names them.
-        ``time_unit=None`` draws ``times`` as given, for other ordered settings such as percentiles or blocks; name that
-        axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel. ``band_label`` says in the
-        caption what the band is, when it is not the plain one across subjects. ``colors`` gives one colour per series, in
-        order or by name: ``{"met": "#1f4e9c"}``.
+        GFP is the population standard deviation across EEG channels at each sample, in microvolts. With lists of
+        participants, each curve is the mean of their individual GFP traces.
 
-        Factorial designs
-        -----------------
-        hue :
-            With a table of averages (``bp.read_evokeds``): the column, or two, whose values are curves of their own
-            colour. Left out, it is what varies within people. Any other column chooses rows by its name:
-            ``condition='Target'``, ``group=['HC', 'AD']``.
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
-        within :
-            Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
-            subject column says who was in which condition); for a table of averages name the column.
-        order :
-            Order of conditions or factor levels, such as ``['rep', 'met', 'lit']``.
+        Parameters
+        ----------
+        data : mne.Evoked | dict | pandas.DataFrame | array-like
+            Use at least two good EEG channels. Give an evoked response, a dict of evoked responses or participant lists, or
+            a table of participant evoked responses. A single array is a nonnegative GFP vector or a matrix of shape
+            (n_channels, n_times). Arrays in a dict are already GFP, of shape (n_times,) or (n_participants, n_times).
+        times : array-like of float | None
+            Strictly increasing sample times in seconds, one per column. Required for arrays. MNE objects supply their own.
+        mask_window : tuple of float | list of tuple | None
+            Interval ``(start, stop)`` in seconds to shade, or a list of intervals. None (default) leaves the background
+            clear.
+        mask_title : str | list of str | None
+            Label above each shaded interval. None (default) leaves the intervals unnamed.
+        ci : bool | float | "se" | None
+            Band around the mean of at least two participants. True gives a 95% confidence interval, a number between 0 and
+            1 sets its level, and ``"se"`` gives one standard error on either side. None (default) draws no band.
+        mask : array-like of bool | list of tuple | tuple | dict | None
+            Mark samples with a bar. Give one boolean per sample, intervals in seconds, or an MNE cluster result. For several
+            curves, a dict can specify a mask per curve. None (default) draws no bar.
+        alpha : float
+            Mark clusters with p values below this threshold. Defaults to 0.05.
+        unit : str | None
+            Unit of array values, ``"V"``, ``"mV"`` or ``"uV"``. Required for a single array. Named GFP arrays default to
+            microvolts. Omit for evoked responses.
+        time_unit : "ms" | "s"
+            Unit written on the time axis. Arguments stay in seconds either way. Defaults to ``"ms"``.
+        baseline : float | None
+            Draw a horizontal reference at this value in displayed units. Defaults to zero. None omits the line.
+        colors : list of color | dict | None
+            One color per named GFP curve, in order or keyed by condition. For one recording with state labels, colors refer
+            to states. None (default) uses the active style.
+        labels : dict | array-like | None
+            Rename dict keys with ``{old_name: new_name}``. For one unnamed recording, give one state label per sample to
+            color the trace by state. None (default) keeps the original curve.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        linestyles : str | list | dict | None
+            One matplotlib line style per curve, in order or as ``{condition: style}``.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        band_label : str | None
+            Description of the band for the caption. None (default) uses the description inferred from ``ci``.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        hue : str | list of str | None
+            For a table: the column whose values become curves of their own color, or two columns to cross. If ``"auto"``
+            (default), the column that varies within people.
+        split : str | int | list | None
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
+            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
+            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        within : bool | str | int | list | None
+            Adjust the band for repeated measures across curves [1]_ [2]_. Use True for all factors or specify the
+            within-participant factors by name or zero-based position. Rows must match across conditions. None (default)
+            makes no adjustment.
+        order : list of str | None
+            Order of the conditions, in the legend and in the colors. If None (default), the order in the data.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        xlim : tuple of float | None
+            First and last time to show in seconds. None (default) shows the full recording.
+        ylim : tuple of float | None
+            Lower and upper end of the y axis, in the unit it shows. If None (default), what the curves need.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Parts
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
+
+        See Also
+        --------
+        brainplot.erp.butterfly : Show the channels contributing to GFP.
+        brainplot.erp.butterfly_topomap : Show scalp maps at GFP peaks.
+
+        Notes
         -----
-        line : main curve (color, width, style, alpha)
-        band : shaded interval around a curve (color, alpha)
-        event_line : vertical line at time zero (color, width, style, alpha)
-        zero_line : line at value zero (color, width, style, alpha)
-        significance : mark of significant times, cells or electrodes (color, width, alpha)
-        legend : key (loc, ncol, size, color)
+        Use named curves for confidence bands, masks, shaded windows and the horizontal reference. A single recording uses
+        the single-trace GFP renderer.
+
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``line``: main curve (color, width, style, alpha)
+        - ``band``: shaded interval around a curve (color, alpha)
+        - ``event_line``: vertical line at time zero (color, width, style, alpha)
+        - ``zero_line``: line at value zero (color, width, style, alpha)
+        - ``significance``: mark of significant times, cells or electrodes (color, width, alpha)
+        - ``legend``: key (loc, ncol, size, color)
 
         Style any part via ``parts={'line': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        References
+        ----------
+        .. [1] Cousineau, D. (2005). Confidence intervals in within-subject designs: A simpler solution to Loftus and Masson's
+           method. *Tutorials in Quantitative Methods for Psychology*, 1(1), 42–45. https://doi.org/10.20982/tqmp.01.1.p042
+        .. [2] Morey, R. D. (2008). Confidence intervals from normalized data: A correction to Cousineau (2005). *Tutorials in
+           Quantitative Methods for Psychology*, 4(2), 61–64. https://doi.org/10.20982/tqmp.04.2.p061
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> ev = bp.datasets.n170_average()
+        >>> two = {"Face": ev["Face"], "Car": ev["Car"]}
+        >>> fig = bp.erp.gfp(two)
         """
 
 gfp: _gfp_fn
-r"""Draw one or more quantities over time (difference wave, band power, GFP, map dissimilarity ...)."""
+r"""Plot global field power (GFP) over time."""
 
 class _erpimage_fn(Protocol):
     panel: Any
@@ -607,64 +850,122 @@ class _erpimage_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a single-trial ERP image (trials × time) on one Axes.
+        Show single trials as rows of color.
+
+        Each column is a sample time. Color shows the amplitude at the selected electrodes. The optional curve marks an event
+        such as the response on each trial.
 
         Parameters
         ----------
-        data : mne.BaseEpochs | array-like
-            Epoched MNE object or 2-D array of shape ``(n_trials, n_times)``.
-        times : array-like of float | None, optional
-            Strictly increasing sample times in seconds (required for arrays).
-        picks : str | sequence | None, optional
-            Channel selection for MNE ``Epochs`` (defaults to all EEG channels).
-        unit : {'V', 'mV', 'uV', 'µV'} | None, optional
-            Amplitude unit for array input; MNE ``Epochs`` default to volts.
-        sort_by : array-like of float | None, optional
-            Optional 1-D vector of length ``n_trials`` used to sort trials in ascending order.
-        overlay_times : array-like of float | None, optional
-            Optional 1-D vector of per-trial event/RT latencies (in seconds) to overlay across
-            trial rows. Reordered by ``sort_by`` when ``sort_by`` is provided.
-        show_sort_curve : bool | None, optional
-            Whether to draw the overlaid event/RT curve. Defaults to ``True`` when
-            ``overlay_times`` is supplied or when ``sort_by`` values fall within the epoch time
-            window (i.e. represent latencies in seconds).
-        sigma : float or None, optional
-            Standard deviation, in trials, of the Gaussian that smooths neighbouring trials. The default is one
-            twenty-fifth of the trials, at most 3; 0 draws the raw trials.
-        vlim : tuple[float, float] | None, optional
-            Explicit symmetric or custom color limits ``(vmin, vmax)`` in µV.
-        cmap : str | Colormap | None, optional
-            Colormap override (defaults to ``'RdBu_r'``).
-        time_unit : {'ms', 's'}, default 'ms'
-            Display unit for time ticks (input ``times`` is always in seconds).
-        ax, cax : matplotlib.axes.Axes | None, optional
-            Target plotting Axes and optional colorbar Axes in the same Figure.
-        style : str | Style | None, optional
-            Per-call brainplot style preset override.
+        data : mne.Epochs | array-like | dict
+            Epochs or a finite matrix of shape (n_trials, n_times) with ``times`` and ``unit``. A dict groups trials by
+            condition.
+        picks : str | list | None
+            Electrodes to average within each trial of an Epochs object. ``"auto"`` (default) chooses Pz, then Cz, then Fz in
+            order of availability. If none is present, it chooses the channel with the largest standard deviation over time
+            in the overall mean.
+        combine : "mean" | None
+            Use ``"mean"`` to average all EEG channels when no electrodes are named or when selecting the EEG channel type.
+            Defaults to None.
+        times : array-like of float | None
+            Strictly increasing sample times in seconds, one per column. Required for arrays. MNE objects supply their own.
+        vlim : tuple of float | None
+            Increasing color limits in microvolts or arbitrary units. None (default) uses symmetric limits covering the image
+            after smoothing.
+        cmap : str | matplotlib.colors.Colormap | None
+            Color map for trial amplitudes. None (default) uses the diverging ERP color map.
+        unit : str | None
+            Arrays require ``"V"``, ``"mV"``, ``"uV"``, ``"µV"`` or ``"a.u."``. Voltages appear in microvolts. For epochs,
+            omit this argument or give ``"V"``.
+        time_unit : "ms" | "s"
+            Unit written on the time axis. Arguments stay in seconds either way. Defaults to ``"ms"``.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        sort_by : array-like | str | None
+            One finite value per trial, sorted in ascending order from bottom to top. A metadata column name drops trials
+            with missing values and converts milliseconds to seconds if the median absolute value exceeds 10. None (default)
+            keeps the input order.
+        overlay_times : array-like | None
+            Event latencies in seconds, one per trial in the original order. They follow the rows after sorting and take
+            precedence over ``sort_by`` for the overlay.
+        show_sort_curve : bool | None
+            Show or hide the latency curve. None (default) shows ``overlay_times`` if supplied, otherwise the sort values
+            when all fall within the epoch extended by 15% of its duration at either end.
+        sigma : float | None
+            Standard deviation in trials of Gaussian smoothing across neighboring rows after sorting. None (default) uses the
+            smaller of 3 and the trial count divided by 25. Zero disables smoothing.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        cax : matplotlib.axes.Axes | None
+            Separate colorbar axes in the same figure as ``ax``. None (default) lets the renderer place the colorbar.
+        split : str | int | list | None
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
+            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
+            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            First and last time to show in seconds. None (default) shows the full recording.
+        ylim : tuple of float | None
+            Trial numbers to show, starting at one. None (default) shows all trials.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Parts
+        See Also
+        --------
+        brainplot.erp.erpimage_waveform : Add the average below the trials.
+
+        Notes
         -----
-        image : surface that shows values as colour (cmap, alpha)
-        overlay : curve over a single-trial image (color, width, style, alpha)
-        event_line : vertical line at time zero (color, width, style, alpha)
-        colorbar : colour bar (size, length, label)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``image``: surface that shows values as colour (cmap, alpha)
+        - ``overlay``: curve over a single-trial image (color, width, style, alpha)
+        - ``event_line``: vertical line at time zero (color, width, style, alpha)
+        - ``colorbar``: colour bar (size, length, label)
 
         Style any part via ``parts={'image': {'cmap': 'viridis'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> trials, rt = bp.datasets.n170_trials()
+        >>> fig = bp.erp.erpimage(trials, picks="PO8", sort_by=rt, overlay_times=rt, sigma=2)
         """
 
 erpimage: _erpimage_fn
-r"""Draw a single-trial ERP image (trials × time) on one Axes."""
+r"""Show single trials as rows of color."""
 
 class _waveform_topomap_fn(Protocol):
     panel: Any
@@ -706,82 +1007,147 @@ class _waveform_topomap_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Plot ERP waveforms beside their scalp maps (condition × group).
+        Plot ERP waveforms and scalp maps of the same conditions.
+
+        Each curve shows the mean voltage at the selected electrodes. Each map shows the voltage averaged over a time window
+        at every electrode.
 
         Parameters
         ----------
-        data : Mapping
-            ``{group: {cond_key: mne.Evoked}}`` or single-group ``{cond_key: mne.Evoked}``.
-        picks : str | sequence of str | None, optional
-            ROI channel name(s) averaged for the waveform panels.
-        combine : {"mean", None}, optional
-            Explicitly average all EEG channels when ``picks`` is omitted or selects a channel type.
-        windows : tuple or sequence of tuples | None, optional
-            Times of the maps: ``(tmin, tmax)`` or ``[(tmin, tmax, name), ...]`` in seconds; without it 50 ms around the
-            higher of the two most prominent peaks of the global field power. Several windows make a table
-            of maps on one scale: a column per window in the order given, a row per condition.
-        component : str | None, optional
-            Component label (e.g. ``'N400'``) placed above the maps.
-        mask_window, mask_title : optional
-            Shade this time window, or several, in the waveforms and name it. Nothing is shaded without them.
-        map_placement : {'side', 'below', 'inset'} | None, optional
-            ``'side'`` places the maps beside each waveform, ``'below'`` in rows under it with the same left and right
-            edge. By default up to six maps of a waveform go beside it, more go below. ``'inset'`` places group topomaps inside each condition waveform panel avoiding curves.
-        overlay : {'conditions', 'groups'} | None, optional
-            Which factor is overlaid as curves within each panel.
-        cond_labels, group_labels : Mapping | None, optional
-            Display names for condition keys and group keys.
-        colors, linestyles : sequence | Mapping | None, optional
-            One value per curve of a panel, in order or by name.
-        grid : sequence of sequence of str | None, optional
-            Panel key arrangement for ``map_placement='inset'``.
-        gif : path | None, optional
-            Write an animation instead and return its path: the maps move through time above the waveform of ``picks``.
-            ``data`` is then one Evoked or ``{name: Evoked}``; without ``picks`` the lower panel is the butterfly plot of
-            the Evoked, or one GFP curve per name. Takes ``times``, ``average``, ``ci``, ``vlim``, ``ms_per_frame``, ``dpi``.
-        parts : dict, optional
-            Looks of one panel by figure name, ``{"waveform": {"line": {"width": 2}}, "topomap.2": {"head": False}}``;
-            ``.2`` is the second map drawn. Arguments such as ``head_width=1`` go to every panel that has the part.
+        data : mne.Evoked | dict | pandas.DataFrame
+            An evoked response, ``{condition: evoked}``, a dict of these dicts keyed by group, or a table of participant
+            averages. Use the same conditions in each group and the same channels and times throughout.
+        picks : str | list of str | dict | None
+            Electrode or electrodes to average for each curve. ``"auto"`` (default) chooses Pz, then Cz, then Fz in order of
+            availability. If none is present, it chooses the channel with the largest standard deviation over time in the
+            overall mean. A dict maps region names to channels for separate waveform rows.
+        combine : "mean" | None
+            Use ``"mean"`` to average all EEG channels when no electrodes are named or when selecting the EEG channel type.
+            Defaults to None.
+        windows : tuple | list of tuple | dict | None
+            Map the mean in ``(start, stop)`` in seconds. Give several windows as ``(start, stop, name)`` triples or ``{name:
+            (start, stop)}``. ``"auto"`` (default) or None selects 50 ms around the higher of up to two prominent global
+            field power (GFP) peaks in the overall mean.
+        mask_window : tuple of float | list of tuple | None
+            Interval ``(start, stop)`` in seconds to shade, or a list of intervals. None (default) leaves the background
+            clear.
+        mask_title : str | list of str | None
+            Label above each shaded interval. None (default) leaves the intervals unnamed.
+        cmap : str | matplotlib.colors.Colormap | None
+            Color map for the scalp maps. None (default) uses the active style.
+        colors : list of color | dict | None
+            One matplotlib color per curve, in order or as ``{condition: color}``. A dict may name some of the conditions
+            only. If None (default), the colors of the active theme.
+        labels : dict | None
+            Rename conditions with ``{old_name: new_name}``. By default keep the original names.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        component : str | None
+            Name of a component for an unnamed window, such as ``"N170"``. None (default) supplies no name.
+        map_placement : "side" | "below" | "inset" | None
+            Place maps beside, below or inside the waveform. None (default) chooses between side and below according to
+            space. Insets require one region, one window and no ``mask_window``.
+        overlay : "conditions" | "groups" | None
+            Factor to draw as curves in one panel. By default, conditions share a panel, except for inset maps with several
+            groups, where the groups share a panel.
+        cond_labels : dict | None
+            Display names keyed by condition. None (default) keeps the condition names.
+        group_labels : dict | None
+            Display names keyed by group. None (default) keeps the group names.
+        linestyles : str | list | dict | None
+            One matplotlib line style per curve, in order or as ``{condition: style}``.
+        xlim : tuple of float | None
+            First and last time to show in seconds. None (default) shows the full recording.
+        gif : path-like | None
+            Write an animated GIF and return its path. Use one evoked response or a dict of them. Without ``picks`` the lower
+            panel shows channel traces for one recording or GFP for named conditions. Omit ``component``, ``mask_window``,
+            ``mask_title``, ``overlay``, ``cond_labels``, ``group_labels``, ``linestyles`` and ``xlim``. None (default) draws
+            a still figure.
+        hue : str | list of str | None
+            For a table: the column whose values become curves of their own color, or two columns to cross. If ``"auto"``
+            (default), the column that varies within people.
+        split : str | int | list | None
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
+            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
+            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        order : list of str | None
+            Order of the conditions, in the legend and in the colors. If None (default), the order in the data.
+        invert_y : bool | None
+            If True, negative voltage points up. If None (default), the active style decides; the default style has positive
+            voltage up.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        ylim : tuple of float | None
+            Lower and upper end of the y axis, in the unit it shows. If None (default), what the curves need.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Style panels by name, for example ``{"waveform": {"line": {"width": 2}}}``. A suffix such as ``"topomap.2"``
+            selects the second map. None (default) uses the active style.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Factorial designs
-        -----------------
-        hue :
-            With a table of averages (``bp.read_evokeds``): the column, or two, whose values are curves of their own
-            colour. Left out, it is what varies within people. Any other column chooses rows by its name:
-            ``condition='Target'``, ``group=['HC', 'AD']``.
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
-        order :
-            Order of conditions or factor levels, such as ``['rep', 'met', 'lit']``.
+        Returns
+        -------
+        brainplot.Display | pathlib.Path
+            The figure, or the path to the animation when using ``gif``.
 
-        Parts
+        See Also
+        --------
+        brainplot.erp.waveform : Show waveforms alone.
+        brainplot.erp.waveform_topomap_bar : Include participant amplitudes.
+
+        Notes
         -----
-        line : main curve (color, width, style, alpha)
-        band : shaded interval around a curve (color, alpha, edge_width)
-        event_line : vertical line at time zero (color, width, style, alpha)
-        zero_line : line at value zero (color, width, style, alpha)
-        window : marked stretch of time or frequency (color, alpha)
-        window_name : name of a window, or of the moment a map shows (color, size, weight)
-        significance : mark of significant times, cells or electrodes (color, width, y, alpha, edge_color, edge_width, size, marker)
-        name : name of an electrode, condition, state or region (color, size, weight, loc)
-        legend : key (loc, ncol, size, color)
-        image : surface that shows values as colour (cmap, alpha, steps)
-        contour : contour lines of a scalp map (color, width, style, alpha)
-        head : head outline, nose and ears (color, width)
-        sensor : electrode (color, size, alpha)
-        colorbar : colour bar (size, length, label)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``line``: main curve (color, width, style, alpha)
+        - ``band``: shaded interval around a curve (color, alpha, edge_width)
+        - ``event_line``: vertical line at time zero (color, width, style, alpha)
+        - ``zero_line``: line at value zero (color, width, style, alpha)
+        - ``window``: marked stretch of time or frequency (color, alpha)
+        - ``window_name``: name of a window, or of the moment a map shows (color, size, weight)
+        - ``significance``: mark of significant times, cells or electrodes (color, width, y, alpha, edge_color, edge_width, size, marker)
+        - ``name``: name of an electrode, condition, state or region (color, size, weight, loc)
+        - ``legend``: key (loc, ncol, size, color)
+        - ``image``: surface that shows values as colour (cmap, alpha, steps)
+        - ``contour``: contour lines of a scalp map (color, width, style, alpha)
+        - ``head``: head outline, nose and ears (color, width)
+        - ``sensor``: electrode (color, size, alpha)
+        - ``colorbar``: colour bar (size, length, label)
 
         Style any part via ``parts={'line': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> ev = bp.datasets.n170_average()
+        >>> two = {"Face": ev["Face"], "Car": ev["Car"]}
+        >>> fig = bp.erp.waveform_topomap(two, picks="PO8", windows=(0.11, 0.15), component="N170")
         """
 
 waveform_topomap: _waveform_topomap_fn
-r"""Plot ERP waveforms beside their scalp maps (condition × group)."""
+r"""Plot ERP waveforms and scalp maps of the same conditions."""
 
 class _waveform_topomap_bar_fn(Protocol):
     panel: Any
@@ -821,81 +1187,145 @@ class _waveform_topomap_bar_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Plot ERP waveforms, per-component scalp maps, and component-amplitude bar charts.
+        Plot grand average ERPs, scalp maps and individual window amplitudes.
+
+        Each dot is one participant’s mean voltage over the selected electrodes and time window. Bars show the mean across
+        participants and error bars show its 95% confidence interval. Maps show the window mean at each electrode.
 
         Parameters
         ----------
-        data : DataFrame | Mapping
-            Table of per-person averages (``bp.read_evokeds``), ``{cond_key: [mne.Evoked, ...]}``,
-            or ``{group: {cond_key: [mne.Evoked, ...]}}``. At least two people per condition are required.
-        picks : str | sequence of str | None, optional
-            ROI channel name(s) averaged for the waveform and bar amplitudes.
-        combine : {"mean", None}, optional
-            Explicitly average all EEG channels when ``picks`` is omitted or selects a channel type.
-        windows : tuple | sequence of tuples | Mapping | None, optional
-            Component time windows in seconds: ``(tmin, tmax)``, ``[(tmin, tmax, name), ...]``,
-            or ``{name: (tmin, tmax)}``. Without it, 50 ms around the main GFP peak is chosen.
-        component : str | None, optional
-            Component label (e.g. ``'N170'``) when ``windows`` is an unnamed tuple.
-        mask_window, mask_title : optional
-            Shade this time window, or several, in the waveform and name it. Nothing is shaded without them.
-        overlay : {'conditions', 'groups'} | None, optional
-            Which factor is overlaid as curves within each waveform panel.
-        cond_labels, group_labels : Mapping | None, optional
-            Display names for condition keys and group keys.
-        colors, linestyles : sequence | Mapping | None, optional
-            One value per curve and matching bar series, in order or by name.
-        xlim : tuple of float | None, optional
-            Time axis limits in seconds.
-        cmap : str | None, optional
-            Colormap for the scalp maps.
-        style : str | Style | None, optional
-            Optional style preset override.
-        parts : dict, optional
-            Looks of one panel by figure name, ``{"waveform": {"line": {"width": 2}}, "bar": {"point": False}}``.
+        data : pandas.DataFrame | dict
+            Participant averages in a table or ``{condition: [evoked, ...]}``, optionally nested by group. Supply at least
+            two participants per cell, with matching channels and times. Use at most four waveform panels and six curves per
+            panel.
+        picks : str | list of str | None
+            Electrode or electrodes to average for each curve. ``"auto"`` (default) chooses Pz, then Cz, then Fz in order of
+            availability. If none is present, it chooses the channel with the largest standard deviation over time in the
+            overall mean.
+        combine : "mean" | None
+            Use ``"mean"`` to average all EEG channels when no electrodes are named or when selecting the EEG channel type.
+            Defaults to None.
+        windows : tuple | list of tuple | dict | None
+            Map the mean in ``(start, stop)`` in seconds. Give several windows as ``(start, stop, name)`` triples or ``{name:
+            (start, stop)}``. ``"auto"`` (default) or None selects 50 ms around the higher of up to two prominent global
+            field power (GFP) peaks in the overall mean. At most four windows.
+        mask_window : tuple of float | list of tuple | None
+            Interval ``(start, stop)`` in seconds to shade, or a list of intervals. None (default) leaves the background
+            clear.
+        mask_title : str | list of str | None
+            Label above each shaded interval. None (default) leaves the intervals unnamed.
+        cmap : str | matplotlib.colors.Colormap | None
+            Color map for the scalp maps. None (default) uses the active style.
+        colors : list of color | dict | None
+            One matplotlib color per curve, in order or as ``{condition: color}``. A dict may name some of the conditions
+            only. If None (default), the colors of the active theme.
+        labels : dict | None
+            Rename conditions with ``{old_name: new_name}``. By default keep the original names.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        component : str | None
+            Name of a component for an unnamed window, such as ``"N170"``. None (default) supplies no name.
+        overlay : "conditions" | "groups" | None
+            Draw curves for conditions within groups (default) or groups within conditions. Bar colors follow the curves.
+        cond_labels : dict | None
+            Display names keyed by condition. None (default) keeps the condition names.
+        group_labels : dict | None
+            Display names keyed by group. None (default) keeps the group names.
+        linestyles : str | list | dict | None
+            One matplotlib line style per curve, in order or as ``{condition: style}``.
+        xlim : tuple of float | None
+            First and last time to show in seconds. None (default) shows the full recording.
+        hue : str | list of str | None
+            For a table: the column whose values become curves of their own color, or two columns to cross. If ``"auto"``
+            (default), the column that varies within people.
+        split : str | int | list | None
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
+            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
+            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        order : list of str | None
+            Order of the conditions, in the legend and in the colors. If None (default), the order in the data.
+        invert_y : bool | None
+            If True, negative voltage points up. If None (default), the active style decides; the default style has positive
+            voltage up.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        ylim : tuple of float | None
+            Lower and upper end of the y axis, in the unit it shows. If None (default), what the curves need.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Style panels by name, for example ``{"waveform": {"line": {"width": 2}}}``. A suffix such as ``"topomap.2"``
+            selects the second map. None (default) uses the active style.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Factorial designs
-        -----------------
-        hue :
-            With a table of averages (``bp.read_evokeds``): the column, or two, whose values are curves of their own
-            colour. Left out, it is what varies within people. Any other column chooses rows by its name:
-            ``condition='Target'``, ``group=['HC', 'AD']``.
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
-        order :
-            Order of conditions or factor levels, such as ``['rep', 'met', 'lit']``.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Parts
+        See Also
+        --------
+        brainplot.erp.waveform_topomap : Draw waveforms and maps without bars.
+        brainplot.behavior.bar : Plot participant values and means.
+
+        Notes
         -----
-        line : main curve (color, width, style, alpha)
-        band : shaded interval around a curve (color, alpha, edge_width)
-        event_line : vertical line at time zero (color, width, style, alpha)
-        zero_line : line at value zero (color, width, style, alpha)
-        window : marked stretch of time or frequency (color, alpha)
-        window_name : name of a window, or of the moment a map shows (color, size, weight)
-        significance : mark of significant times, cells or electrodes (color, width, y, alpha, edge_color, edge_width, size, marker)
-        name : name of an electrode, condition, state or region (color, size, weight, loc)
-        legend : key (loc, ncol, size, color)
-        image : surface that shows values as colour (cmap, alpha, steps)
-        contour : contour lines of a scalp map (color, width, style, alpha)
-        head : head outline, nose and ears (color, width)
-        sensor : electrode (color, size, alpha)
-        colorbar : colour bar (size, length, label)
-        bar : bar of a bar chart, histogram or null distribution (color, alpha, edge_color, edge_width)
-        point : one dot per observation (color, alpha, size, marker, edge_color, edge_width)
-        errorbar : interval of an estimate (color, width, cap_size, cap_width)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``line``: main curve (color, width, style, alpha)
+        - ``band``: shaded interval around a curve (color, alpha, edge_width)
+        - ``event_line``: vertical line at time zero (color, width, style, alpha)
+        - ``zero_line``: line at value zero (color, width, style, alpha)
+        - ``window``: marked stretch of time or frequency (color, alpha)
+        - ``window_name``: name of a window, or of the moment a map shows (color, size, weight)
+        - ``significance``: mark of significant times, cells or electrodes (color, width, y, alpha, edge_color, edge_width, size, marker)
+        - ``name``: name of an electrode, condition, state or region (color, size, weight, loc)
+        - ``legend``: key (loc, ncol, size, color)
+        - ``image``: surface that shows values as colour (cmap, alpha, steps)
+        - ``contour``: contour lines of a scalp map (color, width, style, alpha)
+        - ``head``: head outline, nose and ears (color, width)
+        - ``sensor``: electrode (color, size, alpha)
+        - ``colorbar``: colour bar (size, length, label)
+        - ``bar``: bar of a bar chart, histogram or null distribution (color, alpha, edge_color, edge_width)
+        - ``point``: one dot per observation (color, alpha, size, marker, edge_color, edge_width)
+        - ``errorbar``: interval of an estimate (color, width, cap_size, cap_width)
 
         Style any part via ``parts={'line': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> table = bp.datasets.n170()
+        >>> face = table.loc[table.condition == "Face", "evoked"]
+        >>> car = table.loc[table.condition == "Car", "evoked"]
+        >>> fig = bp.erp.waveform_topomap_bar({"Face": list(face), "Car": list(car)}, picks="PO8",
+        ...                                   windows={"N170": (0.11, 0.15)})
         """
 
 waveform_topomap_bar: _waveform_topomap_bar_fn
-r"""Plot ERP waveforms, per-component scalp maps, and component-amplitude bar charts."""
+r"""Plot grand average ERPs, scalp maps and individual window amplitudes."""
 
 class _butterfly_topomap_fn(Protocol):
     panel: Any
@@ -929,63 +1359,121 @@ class _butterfly_topomap_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Render an ERP joint plot: scalp topomaps at GFP peaks connected to a butterfly + GFP trace.
+        Link individual EEG traces to scalp maps at selected times.
+
+        Each map shows the nearest sample, with a common voltage scale. For several conditions, automatic times come from the
+        global field power (GFP) of their mean.
 
         Parameters
         ----------
-        data : mne.Evoked | np.ndarray | dict
-            Preprocessed ``mne.Evoked`` (several by name share moments and scales) or 2-D ``(n_channels, n_times)`` array (with ``info``,
-            ``times``, and ``unit``).
-        times : sequence of float | float | 'peaks' | None, optional
-            Latencies in seconds for the scalp topomaps (for ``Evoked``), or sample grid in seconds
-            (for arrays). Without it the ``n_peaks`` most prominent GFP peaks; ``'peaks'`` takes the highest, as MNE.
-        info : mne.Info | None, optional
-            Sensor info required when ``data`` is a NumPy array.
-        picks : str | sequence of str | None, optional
-            Channels of the butterfly; the maps always show all of them.
-        unit : str | None, optional
-            Voltage unit for array inputs (``'V'``, ``'mV'``, ``'uV'``).
-        n_peaks : int, default 3
-            Maximum number of auto-detected GFP peaks when ``times`` is None.
-        min_peak_distance_ms : float, default 50.0
-            Minimum separation in milliseconds between auto-detected GFP peaks.
-        show_gfp : bool, default True
-            Overlay the Global Field Power (GFP) envelope on the butterfly trace.
-        vlim : tuple[float, float] | None, optional
-            Shared symmetric color limits ``(vmin, vmax)`` in µV across all topomaps.
-        cmap : str | None, optional
-            Diverging colormap name (defaults to active style or ``'RdBu_r'``).
-        sensors : bool | str | None, optional
-            Whether to draw sensor markers on the topomaps (defaults to active style).
-        title : str | None, optional
-            Optional overall title for the joint panel.
-        style : str | Style | None, optional
-            Optional style preset override.
-        topomap_args : dict | None, optional
-            Extra keyword arguments forwarded to the scalp maps.
+        data : mne.Evoked | dict | array-like
+            An evoked response with at least two EEG channels and sensor positions, a dict of such responses on the same
+            channels and time grid, or a finite array of shape (n_channels, n_times) with ``times``, ``info`` and ``unit``.
+        picks : list of str | None
+            Channels for the traces and GFP peak selection. Keep at least two. None (default) uses all good EEG channels of
+            an evoked response. Maps retain the full set of electrodes.
+        times : "auto" | "peaks" | float | array-like | None
+            For evoked responses, give one or more map times in seconds. ``"auto"`` (default) or None selects prominent GFP
+            peaks. ``"peaks"`` selects the highest peaks. For arrays, give the time of every sample in seconds. Map times are
+            then automatic.
+        vlim : tuple of float | None
+            Lower and upper map limits in microvolts. None (default) uses a symmetric scale across maps.
+        cmap : str | matplotlib.colors.Colormap | None
+            Color map for the scalp maps. None (default) uses the active style.
+        unit : "V" | "mV" | "uV" | "µV" | None
+            Unit of array values, required for arrays. Leave unset for MNE objects, which store volts. The plot shows
+            microvolts.
+        info : mne.Info | None
+            For arrays with a row per channel: the channels of these rows. MNE objects bring their own.
+        sensors : bool | str | None
+            Show or hide sensor locations, or give a matplotlib marker format. None (default) uses the active style.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        n_peaks : int
+            Maximum number of automatic map times. Defaults to 3.
+        min_peak_distance_ms : float
+            Minimum separation of candidate peaks in milliseconds. Defaults to 50.
+        show_gfp : bool
+            If True (default), add global field power, the standard deviation across the selected channels at each sample.
+        ylim : tuple of float | None
+            Lower and upper end of the y axis, in the unit it shows. If None (default), what the curves need.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        topomap_args : dict | None
+            Additional arguments for the scalp maps, such as ``{"contours": 4}``. These override the corresponding map
+            settings. None (default) adds none.
+        invert_y : bool | None
+            If True, negative voltage points up. If None (default), the active style decides; the default style has positive
+            voltage up.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            First and last time to show in seconds. None (default) shows the full recording.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Parts
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
+
+        See Also
+        --------
+        brainplot.erp.butterfly : Show the channel traces alone.
+        brainplot.erp.waveform_topomap : Map time windows beside selected waveforms.
+
+        Notes
         -----
-        line : main curve (color, width, style, alpha)
-        gfp : global field power on a butterfly plot (color, width, style, alpha)
-        event_line : vertical line at time zero (color, width, style, alpha)
-        zero_line : line at value zero (color, width, style, alpha)
-        mark : observed or chosen value (color, width, style, alpha)
-        name : name of an electrode, condition, state or region (color, size, weight)
-        image : surface that shows values as colour (cmap, alpha)
-        contour : contour lines of a scalp map (color, width, alpha)
-        head : head outline, nose and ears (color, width, alpha)
-        window_name : name of a window, or of the moment a map shows (color, size, weight)
-        link : line joining the values of one person, fixations in order, or a map and its moment (color, width, style, alpha)
-        colorbar : colour bar (size, length, label)
+        Peak selection starts at time zero when at least three samples remain. If there are no local peaks, the maximum is
+        used.
+
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``line``: main curve (color, width, style, alpha)
+        - ``gfp``: global field power on a butterfly plot (color, width, style, alpha)
+        - ``event_line``: vertical line at time zero (color, width, style, alpha)
+        - ``zero_line``: line at value zero (color, width, style, alpha)
+        - ``mark``: observed or chosen value (color, width, style, alpha)
+        - ``name``: name of an electrode, condition, state or region (color, size, weight)
+        - ``image``: surface that shows values as colour (cmap, alpha)
+        - ``contour``: contour lines of a scalp map (color, width, alpha)
+        - ``head``: head outline, nose and ears (color, width, alpha)
+        - ``window_name``: name of a window, or of the moment a map shows (color, size, weight)
+        - ``link``: line joining the values of one person, fixations in order, or a map and its moment (color, width, style, alpha)
+        - ``colorbar``: colour bar (size, length, label)
 
         Style any part via ``parts={'line': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> ev = bp.datasets.n170_average()
+        >>> fig = bp.erp.butterfly_topomap(ev["Face"], times=[0.1, 0.15, 0.25])
         """
 
 butterfly_topomap: _butterfly_topomap_fn
-r"""Render an ERP joint plot: scalp topomaps at GFP peaks connected to a butterfly + GFP trace."""
+r"""Link individual EEG traces to scalp maps at selected times."""
 
 class _erpimage_waveform_fn(Protocol):
     panel: Any
@@ -1023,58 +1511,133 @@ class _erpimage_waveform_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a single-trial ERP image (trials × time) on one Axes.
+        Plot individual trials above their average waveform.
+
+        Color shows the amplitude of each trial over time. The curves below use the original amplitudes, before smoothing
+        across trials.
 
         Parameters
         ----------
-        data : mne.BaseEpochs | array-like
-            Epoched MNE object or 2-D array of shape ``(n_trials, n_times)``.
-        times : array-like of float | None, optional
-            Strictly increasing sample times in seconds (required for arrays).
-        picks : str | sequence | None, optional
-            Channel selection for MNE ``Epochs`` (defaults to all EEG channels).
-        unit : {'V', 'mV', 'uV', 'µV'} | None, optional
-            Amplitude unit for array input; MNE ``Epochs`` default to volts.
-        sort_by : array-like of float | None, optional
-            Optional 1-D vector of length ``n_trials`` used to sort trials in ascending order.
-        overlay_times : array-like of float | None, optional
-            Optional 1-D vector of per-trial event/RT latencies (in seconds) to overlay across
-            trial rows. Reordered by ``sort_by`` when ``sort_by`` is provided.
-        show_sort_curve : bool | None, optional
-            Whether to draw the overlaid event/RT curve. Defaults to ``True`` when
-            ``overlay_times`` is supplied or when ``sort_by`` values fall within the epoch time
-            window (i.e. represent latencies in seconds).
-        sigma : float or None, optional
-            Standard deviation, in trials, of the Gaussian that smooths neighbouring trials. The default is one
-            twenty-fifth of the trials, at most 3; 0 draws the raw trials.
-        vlim : tuple[float, float] | None, optional
-            Explicit symmetric or custom color limits ``(vmin, vmax)`` in µV.
-        cmap : str | Colormap | None, optional
-            Colormap override (defaults to ``'RdBu_r'``).
-        time_unit : {'ms', 's'}, default 'ms'
-            Display unit for time ticks (input ``times`` is always in seconds).
-        ax, cax : matplotlib.axes.Axes | None, optional
-            Target plotting Axes and optional colorbar Axes in the same Figure.
-        style : str | Style | None, optional
-            Per-call brainplot style preset override.
+        data : mne.Epochs | array-like | dict
+            Epochs or a finite matrix of shape (n_trials, n_times) with ``times`` and ``unit``. A dict groups trials by
+            condition.
+        picks : str | list | None
+            Electrodes to average within each trial of an Epochs object. ``"auto"`` (default) chooses Pz, then Cz, then Fz in
+            order of availability. If none is present, it chooses the channel with the largest standard deviation over time
+            in the overall mean.
+        combine : "mean" | None
+            Use ``"mean"`` to average all EEG channels when no electrodes are named or when selecting the EEG channel type.
+            Defaults to None.
+        times : array-like of float | None
+            Strictly increasing sample times in seconds, one per column. Required for arrays. MNE objects supply their own.
+        ci : bool | float | "se" | array-like | None
+            Band around each trial mean. True gives a 95% confidence interval, a fraction sets the level, and ``"se"`` shows
+            one standard error. An array supplies precomputed half widths per curve and time. False (default) or None draws
+            no band.
+        vlim : tuple of float | None
+            Increasing color limits in microvolts or arbitrary units. None (default) uses symmetric limits covering the image
+            after smoothing.
+        cmap : str | matplotlib.colors.Colormap | None
+            Color map for trial amplitudes. None (default) uses the diverging ERP color map.
+        unit : str | None
+            Arrays require ``"V"``, ``"mV"``, ``"uV"``, ``"µV"`` or ``"a.u."``. Voltages appear in microvolts. For epochs,
+            omit this argument or give ``"V"``.
+        time_unit : "ms" | "s"
+            Unit written on the time axis. Arguments stay in seconds either way. Defaults to ``"ms"``.
+        colors : list of color | dict | None
+            One matplotlib color per curve, in order or as ``{condition: color}``. A dict may name some of the conditions
+            only. If None (default), the colors of the active theme.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        sort_by : array-like | str | None
+            One finite value per trial, sorted in ascending order from bottom to top. A metadata column name drops trials
+            with missing values and converts milliseconds to seconds if the median absolute value exceeds 10. None (default)
+            keeps the input order.
+        overlay_times : array-like | None
+            Event latencies in seconds, one per trial in the original order. They follow the rows after sorting and take
+            precedence over ``sort_by`` for the overlay.
+        show_sort_curve : bool | None
+            Show or hide the latency curve. None (default) shows ``overlay_times`` if supplied, otherwise the sort values
+            when all fall within the epoch extended by 15% of its duration at either end.
+        sigma : float | None
+            Standard deviation in trials of Gaussian smoothing across neighboring rows after sorting. None (default) uses the
+            smaller of 3 and the trial count divided by 25. Zero disables smoothing.
+        cax : None
+            Leave unset. This figure creates its own colorbar and rejects external axes.
+        erp_split : "all" | "extremes"
+            Average all trials (default), or average the first and last fifth separately in row order. With fewer than five
+            trials, draw one mean. Sort by response time for the fast and slow labels.
+        invert_y : bool | None
+            If True, negative voltage points up. If None (default), the active style decides; the default style has positive
+            voltage up.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            First and last time to show in seconds. None (default) shows the full recording.
+        ylim : tuple of float | None
+            Limits of the main vertical axis. None (default) fits the data.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Parts
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
+
+        See Also
+        --------
+        brainplot.erp.erpimage : Show trials alone.
+        brainplot.erp.waveform : Compare evoked responses.
+
+        Notes
         -----
-        image : surface that shows values as colour (cmap, alpha)
-        overlay : curve over a single-trial image (color, width, style, alpha)
-        event_line : vertical line at time zero (color, width, style, alpha)
-        line : main curve (color, width, style, alpha)
-        band : shaded interval around a curve (color, alpha)
-        zero_line : line at value zero (color, width, style, alpha)
-        legend : key (loc, ncol, size, color)
-        colorbar : colour bar (size, length, label)
+        For several conditions in one dict, use common electrode and image settings. Sorting, splitting and confidence bands
+        require one condition per call.
+
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``image``: surface that shows values as colour (cmap, alpha)
+        - ``overlay``: curve over a single-trial image (color, width, style, alpha)
+        - ``event_line``: vertical line at time zero (color, width, style, alpha)
+        - ``line``: main curve (color, width, style, alpha)
+        - ``band``: shaded interval around a curve (color, alpha)
+        - ``zero_line``: line at value zero (color, width, style, alpha)
+        - ``legend``: key (loc, ncol, size, color)
+        - ``colorbar``: colour bar (size, length, label)
 
         Style any part via ``parts={'image': {'cmap': 'viridis'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> trials, rt = bp.datasets.n170_trials()
+        >>> fig = bp.erp.erpimage_waveform(trials, picks="PO8", sort_by=rt, erp_split="extremes")
         """
 
 erpimage_waveform: _erpimage_waveform_fn
-r"""Draw a single-trial ERP image (trials × time) on one Axes."""
+r"""Plot individual trials above their average waveform."""
 
 def __getattr__(name: str) -> Any: ...

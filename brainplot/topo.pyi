@@ -122,73 +122,189 @@ class _topomap_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw one sensor topography on a Matplotlib Axes.
+        Map measurements at sensor locations on the scalp.
+
+        Plot a single sample, a row of samples or mean values in time windows. Conditions and windows share a color scale so
+        that a color represents the same value across maps.
 
         Parameters
         ----------
-        data : mne.Evoked or array-like, shape (n_channels,)
-            Evoked containing sensor locations, or prepared values ordered as ``info``.
-        info : mne.Info | None
-            Channel and montage metadata. Required for arrays, not accepted for Evoked.
-        times : float | None
-            Requested center in seconds, required for Evoked.
-            Unless averaging, the nearest sample is used. For a prepared array,
-            the center is optional and only sets the title, displayed in ms.
-        average : float | None
-            Width in seconds of a window centered on ``times``; available sample values
-            in the window are averaged. If None or zero, use the nearest sample.
-        picks : str, int, sequence of str or int, or None, optional
-            Channels to draw. By default use unmarked channels of the chosen type.
-        ch_type : str | None
-            Sensor type. Required if otherwise the selection mixes channel types.
-        unit : str | None
-            Required for arrays: V, mV or µV for EEG, T for magnetometers, T/m for
-            gradiometers. Evoked uses its native SI units. EEG is shown in µV.
-        vlim : tuple of float | None
-            Color limits in displayed units. With None, use a symmetric scale
-            covering the interpolated field, as in the ERP spec.
+        data : mne.Evoked | dict | pandas.DataFrame | array-like | list | mne.time_frequency.Spectrum
+            An evoked response, named responses or a table of participant averages. Prepared maps have shape (n_channels,) or
+            (n_maps, n_channels) with ``by="time"``. For uncertainty use participant rows or a list of evoked responses. A
+            spectrum supplies power by channel and frequency.
+        second : mne.Info | float | None
+            Positional alternative to ``info`` for arrays or a single ``times`` value in seconds. Do not give the same
+            argument twice.
+        picks : str | int | list | None
+            Channels by name or zero-based index for sample maps. By default use good channels of the selected type. Select
+            at least two with positions. Duplicate or bad channels raise an error.
+        times : float | array-like | None
+            Map centers in seconds. Several times give a row. For prepared maps, times only label the maps. With a list of
+            evoked responses and adjacent error maps, a sequence defines one averaging interval and None averages all
+            samples.
+        windows : tuple | list of tuple | dict | None
+            Mean voltage over ``(start, stop)`` in seconds, a list of windows with optional third item for the name, or
+            ``{name: (start, stop)}``. With no other time selection, ``"auto"`` (default) chooses up to two 50 ms windows
+            around prominent peaks of global field power, at least 100 ms apart. Explicit windows require a whole figure.
         mask : array-like of bool | None
-            Sensor significance mask aligned to the input channel order.
-        cmap : str or matplotlib.colors.Colormap | None
-            Color map override. None uses the ERP spec's diverging colormap.
-        ax : matplotlib.axes.Axes | None
-            Axes to draw on; otherwise create one. Existing data are not cleared.
+            Mark sensors in input order. Give shape (n_channels,) or (n_maps, n_channels). For evoked samples, (n_channels,
+            n_times) selects the nearest sample even when averaging. Ambiguous shapes raise an error. With ``windows``, use
+            one window only. In a window comparison the mask marks the last map.
+        vlim : tuple of float | None
+            Color limits in displayed units. None (default) uses a common symmetric scale for voltage maps.
+        cmap : str | matplotlib.colors.Colormap | None
+            Color map for the scalp maps. None (default) uses the active style.
+        unit : str | None
+            Prepared EEG arrays require a unit such as ``"V"``, ``"mV"`` or ``"uV"``. Voltages appear in microvolts. Use
+            ``"T"`` for magnetometers and ``"T/m"`` for gradiometers. Evoked responses supply SI values.
+        bands : bool | dict | list of tuple | None
+            Integrate spectral power over frequency bands in Hz. Give True for delta (1–4), theta (4–8), alpha (8–13), beta
+            (13–30) and gamma (30–80), ``{name: (low, high)}`` or triples ``(name, low, high)``. Power arrays need shape
+            (n_channels, n_freqs), ``freqs`` in Hz and ``info``.
+        info : mne.Info | None
+            Sensor positions in array channel order. Required for prepared arrays. Do not supply alongside an evoked
+            response.
+        sensors : bool | str | None
+            Show or hide sensor locations, or give a matplotlib marker format. None (default) uses the active style.
+        names : bool | list of str | None
+            True labels sensors by name. A list gives labels for all input or all selected channels. False or None (default)
+            omits names.
+        labels : list of str | dict | None
+            One title per map in a row, replacing the default times in milliseconds. A dict renames condition keys.
+        average : float | None
+            Width in seconds of a window centered on each requested sample time. Zero or None (default) takes the nearest
+            sample. Prepared arrays cannot be averaged this way.
+        by : "time" | "band" | None
+            Draw a row over time or map spectral power. None (default) infers the layout from ``times``, ``bands`` or a
+            spectrum.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        ch_type : str | None
+            Sensor type, such as ``"eeg"``, ``"mag"`` or ``"grad"``. Required when the selection would otherwise mix types.
+        mask_params : dict | None
+            Matplotlib marker properties for marked sensors. None (default) uses the figure style.
+        highlight_channels : str | list of str | None
+            Mark channels by name on all sample maps. Mutually exclusive with ``mask``. None (default) selects none.
+        label : str | None
+            Name of a single map. None (default) leaves the sample time as its label when available.
+        row_label : str | None
+            Text to the left of a single map, for example a row name. None (default) omits it.
+        ax : matplotlib.axes.Axes | list | None
+            Axes for one map or one per map in a row, all in one figure. None (default) creates axes. For one map in existing
+            axes, specify ``times`` and optionally ``average``.
         cax : matplotlib.axes.Axes | None
-            Optional separate colorbar Axes in the same root Figure.
+            Separate colorbar axes in the same figure. Supply the map axes as well, or a subfigure for a single map. None
+            (default) uses the layout of the figure.
         subfig : matplotlib.figure.SubFigure | None
-            Optional SubFigure slot to populate without mutating the parent Figure's
-            size, facecolor, or layout engine.
-        style : str or brainplot.Style | None
-            brain-plot style override. It does not configure Matplotlib globally.
+            Draw into this subfigure. Not together with ``ax``.
+        group_title : str | None
+            Heading above a row of maps. None (default) adds no heading.
+        components : list of tuple | None
+            For named evoked responses, give ``(name, start, stop)`` per column. Times are seconds unless an absolute
+            endpoint exceeds 10, when both are read as milliseconds. Dicts use ``name``, ``tmin_ms`` and ``tmax_ms``.
+        uncertainty : array-like | None
+            Finite nonnegative errors in the same units as a prepared mean vector, one per channel. If omitted, errors can be
+            estimated from participant rows.
+        error : "se" | "sd" | None
+            Compute the standard error of the mean or the sample standard deviation across at least two participants.
+            Standard deviation is available only for adjacent maps. Omit for ordinary maps.
+        method : str | None
+            With uncertainty, ``"adjacent"`` (default) shows the mean and error side by side. ``"ci"`` shows lower limit,
+            mean and upper limit. ``"markers"`` encodes error by ring size. ``"range"`` and ``"corners"`` encode mean and
+            error in color. ``"hop"`` shows resampled means.
+        quantity : str | None
+            Name of the measured quantity for sharing a color scale in a composed figure. Defaults to the unit label.
+        diameter_mm : float | None
+            Preferred map diameter in millimeters for composition. None (default) uses the layout spacing.
+        difference : bool | None
+            With a single factor and time windows, append first minus second for two conditions, or each remaining condition
+            minus the first for more than two. By default no difference is added.
+        split : str | int | list | None
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
+            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
+            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        order : list of str | None
+            Order of named conditions or factor levels. The first condition defines the reference for ``difference``. None
+            (default) keeps the input order.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Horizontal limits of the map axes in plot coordinates. None (default) fits the map.
+        ylim : tuple of float | None
+            Vertical limits of the map axes in plot coordinates. None (default) fits the map.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
-        order :
-            Order of conditions or factor levels, such as ``['rep', 'met', 'lit']``.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Parts
+        See Also
+        --------
+        brainplot.topo.electrodes : Inspect channel positions and regions.
+        brainplot.erp.waveform_topomap : Show the corresponding ERP curves.
+        mne.viz.plot_topomap : Draw one map with MNE-Python.
+
+        Notes
         -----
-        image : surface that shows values as colour (cmap, alpha, steps)
-        contour : contour lines of a scalp map (color, width, style, alpha)
-        head : head outline, nose and ears (color, width)
-        sensor : electrode (color, size, alpha)
-        significance : mark of significant times, cells or electrodes (color, edge_color, edge_width, size, marker)
-        name : name of an electrode, condition, state or region (color, size, weight, loc)
-        colorbar : colour bar (size, length, label)
+        For uncertainty displays other than adjacent maps, use at least three participant rows or supply a mean and its
+        standard error. The interval maps use a 95% Student t interval for participant rows and one standard error for
+        supplied errors. Interval and resampled maps require their own figure.
+
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``image``: surface that shows values as colour (cmap, alpha, steps)
+        - ``contour``: contour lines of a scalp map (color, width, style, alpha)
+        - ``head``: head outline, nose and ears (color, width)
+        - ``sensor``: electrode (color, size, alpha)
+        - ``significance``: mark of significant times, cells or electrodes (color, edge_color, edge_width, size, marker)
+        - ``name``: name of an electrode, condition, state or region (color, size, weight, loc)
+        - ``colorbar``: colour bar (size, length, label)
 
         Style any part via ``parts={'image': {'cmap': 'viridis'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> ev = bp.datasets.n170_average()
+        >>> fig = bp.topo.topomap(ev["Face"], times=0.13, average=0.04)
+
+        Compare two conditions and their difference over the same interval:
+
+        >>> two = {"Face": ev["Face"], "Car": ev["Car"]}
+        >>> fig = bp.topo.topomap(two, windows=(0.11, 0.15), difference=True)
         """
 
 topomap: _topomap_fn
-r"""Draw one sensor topography on a Matplotlib Axes."""
+r"""Map measurements at sensor locations on the scalp."""
 
 class _electrodes_fn(Protocol):
     panel: Any
@@ -209,33 +325,63 @@ class _electrodes_fn(Protocol):
         **kwargs: Any,
     ) -> Display:
         r"""
-        Plot scalp electrode positions and optional coloured ROI groups.
+        Show EEG electrode locations and highlight regions of interest.
+
+        Colored circles identify the selected electrodes. Gray crosses mark bad channels with known positions. These channels
+        are excluded from the regions.
 
         Parameters
         ----------
-        info : mne.Info | Evoked | Epochs | Raw | list of Evoked | mne.channels.DigMontage
-            Object carrying sensor positions (EEG channels only; EOG/non-EEG channels are excluded).
-        rois : dict[str, list[str]] | list[str] | None, optional
-            Named ROI groups (drawn as filled circles in house colours with a legend) or a single
-            unnamed list of channel names.
-        names : bool | {'rois'}, default True
-            ``True`` labels all electrodes (falling back to ROI names when too dense to fit legibly),
-            ``False`` hides labels, ``'rois'`` labels only ROI electrodes.
-        ax, subfig : matplotlib Axes / SubFigure, optional
-            Optional target container for composition.
-        style : str | Style | None, optional
-            Optional style preset override.
-        title : str | None, optional
-            Optional figure title.
-        caption : str | None, optional
-            Override the automatic figure caption.
-        save : str | Path | dict | None, optional
-            Write the figure to a file immediately after drawing.
-        size_mm : sequence of float | None, optional
-            Physical figure size ``(width, height)`` in millimetres.
+        info : mne.Info | mne.Evoked | mne.Epochs | mne.io.Raw | mne.channels.DigMontage | list
+            Sensor positions for at least two good EEG channels. For a list of recordings, use the first recording. Other
+            channel types are omitted.
+        rois : dict | list of str | None
+            Map region names to nonempty lists of electrode names, or give one unnamed list. Unknown electrodes and
+            overlapping regions raise an error. None (default) highlights no region.
+        names : bool | "rois"
+            True (default) labels all electrodes when space permits, falling back to selected electrodes. ``"rois"`` labels
+            only selected electrodes. False hides names.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        subfig : matplotlib.figure.SubFigure | None
+            Draw into this subfigure. Not together with ``ax``.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        compose : bool
+            Reserved for figure composition. Defaults to False and does not change the electrode drawing.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        **kwargs
+            Additional style settings for this figure, such as ``font_size=8``.
+
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
+
+        See Also
+        --------
+        brainplot.topo.topomap : Show measurements at the electrode locations.
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> ev = bp.datasets.n170_average()
+        >>> fig = bp.topo.electrodes(ev["Face"], rois={"Left": ["P7", "PO7"], "Right": ["P8", "PO8"]})
         """
 
 electrodes: _electrodes_fn
-r"""Plot scalp electrode positions and optional coloured ROI groups."""
+r"""Show EEG electrode locations and highlight regions of interest."""
 
 def __getattr__(name: str) -> Any: ...

@@ -12,6 +12,7 @@ distribution diagnostics, and connectivity matrices::
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from ._display import Display
@@ -633,25 +634,14 @@ def _window_cluster_pvalue(
     *,
     prob: Any = None,
     cluster_ids: Any = None,
-    posclusters: Any = None,
-    negclusters: Any = None,
+    p_of: dict[int, float],
     sig_mask: Any = None,
 ) -> float | None:
-    """Extract minimum cluster p-value overlapping time slice [i0, i1]."""
+    """The smallest p value of the clusters in the samples ``i0`` to ``i1``; None where no cluster can be told."""
     import numpy as np
 
-    if cluster_ids is not None and (posclusters or negclusters):
-        cids = np.asarray(cluster_ids)[:, i0 : i1 + 1]
-        p_lookup: dict[int, float] = {}
-        for idx, cl in enumerate(posclusters or [], start=1):
-            if isinstance(cl, dict) and "prob" in cl:
-                p_lookup[idx] = float(cl["prob"])
-        for idx, cl in enumerate(negclusters or [], start=1):
-            if isinstance(cl, dict) and "prob" in cl:
-                p_lookup[-idx] = float(cl["prob"])
-        present = [int(v) for v in np.unique(cids) if int(v) != 0 and int(v) in p_lookup]
-        if present:
-            return min(p_lookup[v] for v in present)
+    if cluster_ids is not None and p_of:
+        return min((p_of[int(v)] for v in np.unique(cluster_ids[:, i0 : i1 + 1]) if int(v) in p_of), default=None)
 
     if prob is not None:
         p_arr = np.asarray(prob, dtype=float)
@@ -668,21 +658,81 @@ def _window_cluster_pvalue(
             if vals.size:
                 return float(np.min(vals))
 
-    # Fallback: minimum p from posclusters/negclusters if provided
-    all_p = [
-        float(cl["prob"])
-        for cl in list(posclusters or []) + list(negclusters or [])
-        if isinstance(cl, dict) and "prob" in cl
-    ]
-    if all_p and sig_mask is not None and np.any(np.asarray(sig_mask, dtype=bool)[:, i0 : i1 + 1]):
-        return min(all_p)
+    # Without cluster_ids, marked cells belong to a known cluster only when there is just one
+    if len(p_of) == 1 and sig_mask is not None and np.any(np.asarray(sig_mask, dtype=bool)[:, i0 : i1 + 1]):
+        return next(iter(p_of.values()))
     return None
 
 
-def _resolve_cluster_mask(mask: Any, shape: tuple[int, int], alpha: float, transposed: bool) -> Any:
+def _rows_of(info: Any, names: Sequence[str]) -> tuple[list[int], Any]:
+    """The rows of a statistic whose channels are ``names``, in the order of ``info`` without its bad channels."""
+    from mne import pick_info
+
+    if sorted(names) != sorted(info["ch_names"]):
+        raise ValueError(f"ch_names= and info name different channels: {sorted(set(names) ^ set(info['ch_names']))}.")
+    good = [i for i, ch in enumerate(info["ch_names"]) if ch not in info["bads"]]
+    if not good:
+        raise ValueError("Every channel is marked bad in info['bads'].")
+    return [names.index(info["ch_names"][i]) for i in good], pick_info(info, good)
+
+
+def _picked(rows: list[int], *arrays: Any) -> list[Any]:
+    return [a if a is None else a[rows] for a in arrays]
+
+
+def _condition_rows(conditions: Any, shape: tuple[int, int], rows: list[int]) -> dict[str, Any]:
+    import numpy as np
+
+    arrays = {name: np.asarray(v, dtype=float) for name, v in (conditions or {}).items()}
+    if wrong := {name: v.shape for name, v in arrays.items() if v.shape != shape}:
+        raise ValueError(f"conditions= have the shapes {wrong}; expected {shape} to match the statistic.")
+    return {name: v[rows] for name, v in arrays.items()}
+
+
+def _like_values(cells: Any, name: str, shape: tuple[int, int], transposed: bool) -> Any:
+    """A channel x time array given beside the statistic, turned as this one was."""
+    import numpy as np
+
+    if cells is None:
+        return None
+    arr = np.asarray(cells)
+    if transposed and arr.shape == shape[::-1]:
+        arr = arr.T
+    if arr.shape != shape:
+        raise ValueError(f"{name}= has shape {arr.shape}; the statistic has {shape} (channels x times).")
+    return arr
+
+
+def _cluster_p(posclusters: Any, negclusters: Any) -> dict[int, float]:
+    """The p value of each cluster by its number in ``cluster_ids``: 1, 2, … and -1, -2, …"""
+    return {
+        sign * i: float(cl["prob"])
+        for sign, found in ((1, posclusters), (-1, negclusters))
+        for i, cl in enumerate(found or [], start=1)
+        if isinstance(cl, dict) and "prob" in cl
+    }
+
+
+def _resolve_cluster_mask(
+    mask: Any,
+    shape: tuple[int, int],
+    alpha: float,
+    transposed: bool,
+    *,
+    p_of: Any = None,
+    ids: Any = None,
+    prob: Any = None,
+) -> Any:
+    """The significant cells: ``mask``, or else those of the clusters or p values below ``alpha``."""
+    import numpy as np
+
     from ._masks import resolve_mask
     from ._parts import note
 
+    if mask is None and ids is not None and p_of:
+        return np.isin(ids, [i for i, p in p_of.items() if p < alpha])
+    if mask is None and prob is not None:
+        return np.asarray(prob, dtype=float) < alpha
     if mask is None:
         return None
     mask_arr, mask_note = resolve_mask(
@@ -691,31 +741,6 @@ def _resolve_cluster_mask(mask: Any, shape: tuple[int, int], alpha: float, trans
     if mask_note:
         note(mask_note)
     return mask_arr
-
-
-def _drop_bad_cluster_channels(mat: Any, mask_arr: Any, conditions: Any, info: Any) -> tuple[Any, Any, Any, Any]:
-    """Remove channels marked bad in ``info['bads']`` from statistic matrix, mask, conditions, and info."""
-    import numpy as np
-
-    from ._slide_helpers import without_bads
-
-    if not info["bads"]:
-        return mat, mask_arr, conditions, info
-    bads = set(info["bads"])
-    good_idx = [i for i, name in enumerate(info["ch_names"]) if name not in bads]
-    trimmed, clean_info = without_bads(mat.T, info)
-    mat = trimmed.T
-    if mask_arr is not None:
-        mask_arr = without_bads(mask_arr.T, info)[0].T.astype(bool)
-    if conditions:
-        n_orig = len(info["ch_names"])
-        conditions = {
-            k: np.asarray(v, dtype=float)[good_idx]
-            if np.asarray(v).ndim == 2 and np.asarray(v).shape[0] == n_orig
-            else v
-            for k, v in conditions.items()
-        }
-    return mat, mask_arr, conditions, clean_info
 
 
 def _cluster_topomap_vlim(win_maps: Any, vlim: Any, stat_unit: str) -> tuple[float, float]:
@@ -863,14 +888,19 @@ def _plot_cluster_topomap_impl(
     if times is None:
         raise ValueError("bp.stats.topomap() requires times= (1-D array in seconds).")
     times_s = seconds(times)
-    mat, _ch_list, transposed = orient_channel_time(values, times=times_s, ch_names=ch_names, info=info)
+    mat, names, transposed = orient_channel_time(values, times=times_s, ch_names=ch_names, info=info)
     if mat.shape[0] != len(info["ch_names"]):
         raise ValueError(
             f"Statistic channel count ({mat.shape[0]}) does not match info channel count ({len(info['ch_names'])})."
         )
 
-    mask_arr = _resolve_cluster_mask(mask, mat.shape, alpha, transposed)
-    mat, mask_arr, conditions, info = _drop_bad_cluster_channels(mat, mask_arr, conditions, info)
+    cluster_ids = _like_values(cluster_ids, "cluster_ids", mat.shape, transposed)
+    prob = _like_values(prob, "prob", mat.shape, transposed)
+    p_of = _cluster_p(posclusters, negclusters)
+    mask_arr = _resolve_cluster_mask(mask, mat.shape, alpha, transposed, p_of=p_of, ids=cluster_ids, prob=prob)
+    rows, info = _rows_of(info, [str(c) for c in names])
+    conditions = _condition_rows(conditions, mat.shape, rows)
+    mat, mask_arr, cluster_ids, prob = _picked(rows, mat, mask_arr, cluster_ids, prob)
     norm_windows = [(float(w[0]), float(w[1])) for w in normalize_windows(windows) or ()] or None
 
     stat_name = str(statistic or "t").strip()
@@ -894,8 +924,7 @@ def _plot_cluster_topomap_impl(
             i1,
             prob=prob,
             cluster_ids=cluster_ids,
-            posclusters=posclusters,
-            negclusters=negclusters,
+            p_of=p_of,
             sig_mask=mask_arr,
         )
         if pval is not None and np.isfinite(pval):
@@ -963,12 +992,7 @@ def _plot_cluster_topomap_impl(
         if conditions:
             cond_traces: list[tuple[str, np.ndarray]] = []
             for c_name, c_mat in conditions.items():
-                c_arr = np.asarray(c_mat, dtype=float)
-                if c_arr.ndim != 2 or c_arr.shape != mat.shape:
-                    raise ValueError(
-                        f"Condition {c_name!r} has shape {c_arr.shape}; expected {mat.shape} to match statistic map."
-                    )
-                cond_traces.append((str(c_name), np.mean(c_arr[cluster_chs], axis=0)))
+                cond_traces.append((str(c_name), np.mean(c_mat[cluster_chs], axis=0)))
 
             # Decide V -> uV scaling consistently across all condition traces combined
             peak_amp = max((float(np.max(np.abs(tr))) for _, tr in cond_traces), default=0.0)
@@ -1035,7 +1059,8 @@ def _plot_cluster_topomap_impl(
         )
         primary_ax = fig.axes[0]
 
-    _say_nothing_found(fig, has_sig, tested=(mask, stat_res, prob, posclusters, negclusters, clusters))
+    found = has_sig or min(p_of.values(), default=1.0) < alpha  # perhaps nothing tells where
+    _say_nothing_found(fig, found, tested=(mask, stat_res, prob, posclusters, negclusters, clusters))
 
     if title_opt is not None:
         fig.suptitle(

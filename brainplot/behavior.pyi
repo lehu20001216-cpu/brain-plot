@@ -80,45 +80,116 @@ class _raincloud_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a behavioral summary plot on one Axes.
+        Plot individual observations beside a smoothed distribution.
 
-        ``points``, ``interaction``, ``bar``, and ``paired`` show the 95% CI of the mean by default (change with ``ci=``).
-        ``raincloud``, ``box``, and ``violin`` show the median, interquartile range, whiskers/outliers, or kernel density.
-        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); a table names the
-        people in ``subject``, and arrays of equal size hold them in the same order. ``points`` shows every person beside
-        the mean. ``points``, ``bar`` and ``box`` draw the levels of ``hue`` side by side. ``interaction`` shows the means of group (``hue``) × condition (``x``).
+        Each dot on the left represents one value. The line spans the middle half of the values and the central dot marks the
+        median. The half violin shows a Gaussian density estimate for at least three values with nonzero spread.
 
-        ``colors`` gives one color per condition, in order or by name.
+        Parameters
+        ----------
+        data : pandas.DataFrame | dict | array-like
+            A table of observations, a dict of one-dimensional arrays keyed by condition, or an array of shape (n_values,) or
+            (n_conditions, n_values). Each row of a table counts once, even with repeated trials from one person.
+        ci : bool | float | "se" | None
+            This plot shows quartiles and does not draw a confidence interval. Defaults to True.
+        colors : list of color | dict | None
+            One matplotlib color per condition, or per level of ``hue`` when used. Give colors in order or by name. None
+            (default) uses the theme.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        x : str | None
+            Condition column. ``"auto"`` (default) prefers a factor that varies within participants, then one that varies
+            between them.
+        y : str | list of str | None
+            Numeric column to plot, in its original units. ``"auto"`` (default) prefers the first floating-point measurement.
+            A list gives one panel per measure and requires a separate figure.
+        hue : str | None
+            Leave at None (default). A second grouping column raises an error. Use ``split`` for separate panels.
+        subject : str | list of str | None
+            Column or columns identifying each participant. By default, look for ``subject``, ``sub``, ``participant``,
+            ``participant_id`` or ``id``.
+        order : list of str | None
+            Conditions to show, from left to right. None (default) keeps their first appearance. For a dict, list the keys in
+            display order. Omit for unnamed arrays.
+        hue_order : list of str | None
+            Order of color groups. Leave at None for this single-factor plot.
+        show_points : bool
+            The raincloud always includes individual dots. The default is True.
+        p_values : dict | pandas.DataFrame | None
+            Draw brackets for supplied p values. Give ``{("A", "B"): 0.02}`` or a table with columns ``a``, ``b``, ``p``. For
+            separate panels, use keys such as ``("Group 1", "A", "B")``. None (default) adds no brackets.
+        stars : bool
+            Label brackets with stars instead of numeric p values. Defaults to False.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        split : str | int | list | False | None
+            Make panels for one factor or rows and columns for two. Use table columns or positions in slash-separated keys,
+            starting at zero. ``"auto"`` (default) uses remaining table factors, preferring a group column. False or None
+            disables this. When splitting, omit ``ax`` and ``title``.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Horizontal limits in axis units. Categories start at zero. None (default) fits the data.
+        ylim : tuple of float | None
+            Vertical limits in axis units. None (default) fits the data.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        ``p_values`` draws user-supplied significance brackets above the data without running any test. Pass a dict
-        mapping condition pairs to p values — ``{("met", "lit"): 0.001}`` for one factor,
-        ``{("met/HWM", "met/LWM"): 0.01}`` with ``hue=``, or ``{("HWM", "met", "lit"): 0.001}`` with ``split=`` — or a
-        DataFrame with columns ``a``, ``b``, ``p`` (or ``emmeans`` ``contrast``, ``p.value``). Set ``stars=True`` for
-        significance stars instead of numeric p values.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+        See Also
+        --------
+        brainplot.behavior.violin : Compare densities and medians.
 
-        Parts
+        Notes
         -----
-        density : outline of a violin or raincloud (color, alpha, edge_color, edge_width)
-        point : one dot per observation (color, alpha, size, marker, edge_color, edge_width)
-        box : middle half of the values (color, width, alpha)
-        median : median line or dot (color, alpha, size, marker, edge_color, edge_width)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``density``: outline of a violin or raincloud (color, alpha, edge_color, edge_width)
+        - ``point``: one dot per observation (color, alpha, size, marker, edge_color, edge_width)
+        - ``box``: middle half of the values (color, width, alpha)
+        - ``median``: median line or dot (color, alpha, size, marker, edge_color, edge_width)
 
         Style any part via ``parts={'density': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> rt = bp.datasets.n170_response_times()
+        >>> fig = bp.behavior.raincloud(rt, x="condition", y="response_time", ylabel="Response time (ms)")
         """
 
 raincloud: _raincloud_fn
-r"""Draw a behavioral summary plot on one Axes."""
+r"""Plot individual observations beside a smoothed distribution."""
 
 class _box_fn(Protocol):
     panel: Any
@@ -154,46 +225,117 @@ class _box_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a behavioral summary plot on one Axes.
+        Compare medians and the spread of observations with box plots.
 
-        ``points``, ``interaction``, ``bar``, and ``paired`` show the 95% CI of the mean by default (change with ``ci=``).
-        ``raincloud``, ``box``, and ``violin`` show the median, interquartile range, whiskers/outliers, or kernel density.
-        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); a table names the
-        people in ``subject``, and arrays of equal size hold them in the same order. ``points`` shows every person beside
-        the mean. ``points``, ``bar`` and ``box`` draw the levels of ``hue`` side by side. ``interaction`` shows the means of group (``hue``) × condition (``x``).
+        The box spans the middle half of the values. Its line marks the median. By default, whiskers reach the outermost
+        observations within 1.5 interquartile ranges of the box.
 
-        ``colors`` gives one color per condition, in order or by name.
+        Parameters
+        ----------
+        data : pandas.DataFrame | dict | array-like
+            A table of observations, a dict of one-dimensional arrays keyed by condition, or an array of shape (n_values,) or
+            (n_conditions, n_values). Each row of a table counts once, even with repeated trials from one person.
+        ci : bool | float | "se" | None
+            This plot shows quartiles and does not draw a confidence interval. Defaults to True.
+        colors : list of color | dict | None
+            One matplotlib color per condition, or per level of ``hue`` when used. Give colors in order or by name. None
+            (default) uses the theme.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        x : str | None
+            Condition column. ``"auto"`` (default) prefers a factor that varies within participants, then one that varies
+            between them.
+        y : str | list of str | None
+            Numeric column to plot, in its original units. ``"auto"`` (default) prefers the first floating-point measurement.
+            A list gives one panel per measure and requires a separate figure.
+        hue : str | None
+            Column whose levels appear side by side within each condition. None (default) uses one color per condition.
+        subject : str | list of str | None
+            Column or columns identifying each participant. By default, look for ``subject``, ``sub``, ``participant``,
+            ``participant_id`` or ``id``.
+        order : list of str | None
+            Conditions to show, from left to right. None (default) keeps their first appearance. For a dict, list the keys in
+            display order. Omit for unnamed arrays.
+        hue_order : list of str | None
+            Levels of ``hue`` in display order. None (default) keeps their first appearance.
+        show_points : bool
+            True (default) shows every observation. False shows only observations beyond the whiskers as dots.
+        p_values : dict | pandas.DataFrame | None
+            Draw brackets for supplied p values. Give ``{("A", "B"): 0.02}`` or a table with columns ``a``, ``b``, ``p``. For
+            separate panels, use keys such as ``("Group 1", "A", "B")``. None (default) adds no brackets.
+        stars : bool
+            Label brackets with stars instead of numeric p values. Defaults to False.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        split : str | int | list | False | None
+            Make panels for one factor or rows and columns for two. Use table columns or positions in slash-separated keys,
+            starting at zero. ``"auto"`` (default) uses remaining table factors, preferring a group column. False or None
+            disables this. When splitting, omit ``ax`` and ``title``.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Horizontal limits in axis units. Categories start at zero. None (default) fits the data.
+        ylim : tuple of float | None
+            Vertical limits in axis units. None (default) fits the data.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        ``p_values`` draws user-supplied significance brackets above the data without running any test. Pass a dict
-        mapping condition pairs to p values — ``{("met", "lit"): 0.001}`` for one factor,
-        ``{("met/HWM", "met/LWM"): 0.01}`` with ``hue=``, or ``{("HWM", "met", "lit"): 0.001}`` with ``split=`` — or a
-        DataFrame with columns ``a``, ``b``, ``p`` (or ``emmeans`` ``contrast``, ``p.value``). Set ``stars=True`` for
-        significance stars instead of numeric p values.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+        See Also
+        --------
+        brainplot.behavior.raincloud : Show observations alongside their density.
 
-        Parts
+        Notes
         -----
-        box : middle half of the values (color, alpha, edge_color, edge_width)
-        whisker : whiskers of a box plot (color, width, style, alpha)
-        median : median line or dot (color, width, style, alpha)
-        point : one dot per observation (color, alpha, size, marker, edge_color, edge_width)
-        legend : key (loc, ncol, size, color)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``box``: middle half of the values (color, alpha, edge_color, edge_width)
+        - ``whisker``: whiskers of a box plot (color, width, style, alpha)
+        - ``median``: median line or dot (color, width, style, alpha)
+        - ``point``: one dot per observation (color, alpha, size, marker, edge_color, edge_width)
+        - ``legend``: key (loc, ncol, size, color)
 
         Style any part via ``parts={'box': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> rt = bp.datasets.n170_response_times()
+        >>> fig = bp.behavior.box(rt, x="condition", y="response_time", ylabel="Response time (ms)")
         """
 
 box: _box_fn
-r"""Draw a behavioral summary plot on one Axes."""
+r"""Compare medians and the spread of observations with box plots."""
 
 class _violin_fn(Protocol):
     panel: Any
@@ -229,44 +371,115 @@ class _violin_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a behavioral summary plot on one Axes.
+        Compare distributions with violin plots.
 
-        ``points``, ``interaction``, ``bar``, and ``paired`` show the 95% CI of the mean by default (change with ``ci=``).
-        ``raincloud``, ``box``, and ``violin`` show the median, interquartile range, whiskers/outliers, or kernel density.
-        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); a table names the
-        people in ``subject``, and arrays of equal size hold them in the same order. ``points`` shows every person beside
-        the mean. ``points``, ``bar`` and ``box`` draw the levels of ``hue`` side by side. ``interaction`` shows the means of group (``hue``) × condition (``x``).
+        Width shows the estimated density at each value. The central line joins the first and third quartiles. The dot marks
+        the median.
 
-        ``colors`` gives one color per condition, in order or by name.
+        Parameters
+        ----------
+        data : pandas.DataFrame | dict | array-like
+            A table of observations, a dict of one-dimensional arrays keyed by condition, or an array of shape (n_values,) or
+            (n_conditions, n_values). Each row of a table counts once, even with repeated trials from one person.
+        ci : bool | float | "se" | None
+            This plot shows quartiles and does not draw a confidence interval. Defaults to True.
+        colors : list of color | dict | None
+            One matplotlib color per condition, or per level of ``hue`` when used. Give colors in order or by name. None
+            (default) uses the theme.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        x : str | None
+            Condition column. ``"auto"`` (default) prefers a factor that varies within participants, then one that varies
+            between them.
+        y : str | list of str | None
+            Numeric column to plot, in its original units. ``"auto"`` (default) prefers the first floating-point measurement.
+            A list gives one panel per measure and requires a separate figure.
+        hue : str | None
+            Leave at None (default). A second grouping column raises an error. Use ``split`` for separate panels.
+        subject : str | list of str | None
+            Column or columns identifying each participant. By default, look for ``subject``, ``sub``, ``participant``,
+            ``participant_id`` or ``id``.
+        order : list of str | None
+            Conditions to show, from left to right. None (default) keeps their first appearance. For a dict, list the keys in
+            display order. Omit for unnamed arrays.
+        hue_order : list of str | None
+            Order of color groups. Leave at None for this single-factor plot.
+        show_points : bool
+            The violin shows a median dot only, regardless of this setting. Defaults to True.
+        p_values : dict | pandas.DataFrame | None
+            Draw brackets for supplied p values. Give ``{("A", "B"): 0.02}`` or a table with columns ``a``, ``b``, ``p``. For
+            separate panels, use keys such as ``("Group 1", "A", "B")``. None (default) adds no brackets.
+        stars : bool
+            Label brackets with stars instead of numeric p values. Defaults to False.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        split : str | int | list | False | None
+            Make panels for one factor or rows and columns for two. Use table columns or positions in slash-separated keys,
+            starting at zero. ``"auto"`` (default) uses remaining table factors, preferring a group column. False or None
+            disables this. When splitting, omit ``ax`` and ``title``.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Horizontal limits in axis units. Categories start at zero. None (default) fits the data.
+        ylim : tuple of float | None
+            Vertical limits in axis units. None (default) fits the data.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        ``p_values`` draws user-supplied significance brackets above the data without running any test. Pass a dict
-        mapping condition pairs to p values — ``{("met", "lit"): 0.001}`` for one factor,
-        ``{("met/HWM", "met/LWM"): 0.01}`` with ``hue=``, or ``{("HWM", "met", "lit"): 0.001}`` with ``split=`` — or a
-        DataFrame with columns ``a``, ``b``, ``p`` (or ``emmeans`` ``contrast``, ``p.value``). Set ``stars=True`` for
-        significance stars instead of numeric p values.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+        See Also
+        --------
+        brainplot.behavior.raincloud : Show observations alongside their density.
 
-        Parts
+        Notes
         -----
-        density : outline of a violin or raincloud (color, alpha, edge_color, edge_width)
-        box : middle half of the values (color, width, alpha)
-        median : median line or dot (color, alpha, size, marker, edge_color, edge_width)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``density``: outline of a violin or raincloud (color, alpha, edge_color, edge_width)
+        - ``box``: middle half of the values (color, width, alpha)
+        - ``median``: median line or dot (color, alpha, size, marker, edge_color, edge_width)
 
         Style any part via ``parts={'density': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> rt = bp.datasets.n170_response_times()
+        >>> fig = bp.behavior.violin(rt, x="condition", y="response_time", ylabel="Response time (ms)")
         """
 
 violin: _violin_fn
-r"""Draw a behavioral summary plot on one Axes."""
+r"""Compare distributions with violin plots."""
 
 class _bar_fn(Protocol):
     panel: Any
@@ -303,49 +516,128 @@ class _bar_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a behavioral summary plot on one Axes.
+        Plot condition means as bars from zero.
 
-        ``points``, ``interaction``, ``bar``, and ``paired`` show the 95% CI of the mean by default (change with ``ci=``).
-        ``raincloud``, ``box``, and ``violin`` show the median, interquartile range, whiskers/outliers, or kernel density.
-        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); a table names the
-        people in ``subject``, and arrays of equal size hold them in the same order. ``points`` shows every person beside
-        the mean. ``points``, ``bar`` and ``box`` draw the levels of ``hue`` side by side. ``interaction`` shows the means of group (``hue``) × condition (``x``).
+        Each dot represents one participant when the table identifies people, or one observation otherwise. Error bars show
+        95% confidence intervals by default.
 
-        ``colors`` gives one color per condition, in order or by name.
+        Parameters
+        ----------
+        data : pandas.DataFrame | dict | array-like
+            A table of observations, a dict of one-dimensional arrays keyed by condition, or an array of shape (n_values,) or
+            (n_conditions, n_values). With participant identifiers, repeated rows are averaged within each participant and
+            plotted cell.
+        ci : bool | float | "se" | None
+            Error bars about the mean. True (default) gives a 95% confidence interval. A number between 0 and 1 sets its
+            level. ``"se"`` shows one standard error on either side. False or None omits the interval.
+        colors : list of color | dict | None
+            One matplotlib color per condition, or per level of ``hue`` when used. Give colors in order or by name. None
+            (default) uses the theme.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        x : str | None
+            Condition column. ``"auto"`` (default) prefers a factor that varies within participants, then one that varies
+            between them.
+        y : str | list of str | None
+            Numeric column to plot, in its original units. ``"auto"`` (default) prefers the first floating-point measurement.
+            A list gives one panel per measure and requires a separate figure.
+        hue : str | None
+            Column whose levels appear side by side within each condition. None (default) uses one color per condition.
+        subject : str | list of str | None
+            Column or columns identifying each participant. By default, look for ``subject``, ``sub``, ``participant``,
+            ``participant_id`` or ``id``.
+        order : list of str | None
+            Conditions to show, from left to right. None (default) keeps their first appearance. For a dict, list the keys in
+            display order. Omit for unnamed arrays.
+        hue_order : list of str | None
+            Levels of ``hue`` in display order. None (default) keeps their first appearance.
+        show_points : bool
+            Show individual observations as dots, offset horizontally to reduce overlap. Defaults to True.
+        p_values : dict | pandas.DataFrame | None
+            Draw brackets for supplied p values. Give ``{("A", "B"): 0.02}`` or a table with columns ``a``, ``b``, ``p``. For
+            separate panels, use keys such as ``("Group 1", "A", "B")``. None (default) adds no brackets.
+        stars : bool
+            Label brackets with stars instead of numeric p values. Defaults to False.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        split : str | int | list | False | None
+            Make panels for one factor or rows and columns for two. Use table columns or positions in slash-separated keys,
+            starting at zero. ``"auto"`` (default) uses remaining table factors, preferring a group column. False or None
+            disables this. When splitting, omit ``ax`` and ``title``.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        within : bool | None
+            For a table, True removes differences between people from the error bars [1]_ [2]_. Each person must occur in at
+            least two cells. None (default) keeps these differences.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Horizontal limits in axis units. Categories start at zero. None (default) fits the data.
+        ylim : tuple of float | None
+            Vertical limits in axis units. None (default) fits the data.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        ``p_values`` draws user-supplied significance brackets above the data without running any test. Pass a dict
-        mapping condition pairs to p values — ``{("met", "lit"): 0.001}`` for one factor,
-        ``{("met/HWM", "met/LWM"): 0.01}`` with ``hue=``, or ``{("HWM", "met", "lit"): 0.001}`` with ``split=`` — or a
-        DataFrame with columns ``a``, ``b``, ``p`` (or ``emmeans`` ``contrast``, ``p.value``). Set ``stars=True`` for
-        significance stars instead of numeric p values.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
-        within :
-            Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
-            subject column says who was in which condition); for a table of averages name the column.
+        See Also
+        --------
+        brainplot.behavior.points : Show individual values and means.
 
-        Parts
+        Notes
         -----
-        bar : bar of a bar chart, histogram or null distribution (color, alpha, edge_color, edge_width)
-        point : one dot per observation (color, alpha, size, marker, edge_color, edge_width)
-        errorbar : interval of an estimate (color, width, cap_size, cap_width)
-        legend : key (loc, ncol, size, color)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``bar``: bar of a bar chart, histogram or null distribution (color, alpha, edge_color, edge_width)
+        - ``point``: one dot per observation (color, alpha, size, marker, edge_color, edge_width)
+        - ``errorbar``: interval of an estimate (color, width, cap_size, cap_width)
+        - ``legend``: key (loc, ncol, size, color)
 
         Style any part via ``parts={'bar': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        References
+        ----------
+        .. [1] Cousineau, D. (2005). Confidence intervals in within-subject designs: A simpler solution to Loftus and Masson's
+           method. *Tutorials in Quantitative Methods for Psychology*, 1(1), 42–45. https://doi.org/10.20982/tqmp.01.1.p042
+        .. [2] Morey, R. D. (2008). Confidence intervals from normalized data: A correction to Cousineau (2005). *Tutorials in
+           Quantitative Methods for Psychology*, 4(2), 61–64. https://doi.org/10.20982/tqmp.04.2.p061
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> rt = bp.datasets.n170_response_times()
+        >>> fig = bp.behavior.bar(rt, x="condition", y="response_time", ylabel="Response time (ms)")
         """
 
 bar: _bar_fn
-r"""Draw a behavioral summary plot on one Axes."""
+r"""Plot condition means as bars from zero."""
 
 class _points_fn(Protocol):
     panel: Any
@@ -382,49 +674,129 @@ class _points_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a behavioral summary plot on one Axes.
+        Plot observations alongside the mean and its confidence interval.
 
-        ``points``, ``interaction``, ``bar``, and ``paired`` show the 95% CI of the mean by default (change with ``ci=``).
-        ``raincloud``, ``box``, and ``violin`` show the median, interquartile range, whiskers/outliers, or kernel density.
-        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); a table names the
-        people in ``subject``, and arrays of equal size hold them in the same order. ``points`` shows every person beside
-        the mean. ``points``, ``bar`` and ``box`` draw the levels of ``hue`` side by side. ``interaction`` shows the means of group (``hue``) × condition (``x``).
+        Small dots show individual values. The larger marker shows the mean. With a participant column, each person
+        contributes one value per cell.
 
-        ``colors`` gives one color per condition, in order or by name.
+        Parameters
+        ----------
+        data : pandas.DataFrame | dict | array-like
+            A table of observations, a dict of one-dimensional arrays keyed by condition, or an array of shape (n_values,) or
+            (n_conditions, n_values). With participant identifiers, repeated rows are averaged within each participant and
+            plotted cell.
+        ci : bool | float | "se" | None
+            Error bars about the mean. True (default) gives a 95% confidence interval. A number between 0 and 1 sets its
+            level. ``"se"`` shows one standard error on either side. False or None omits the interval.
+        colors : list of color | dict | None
+            One matplotlib color per condition, or per level of ``hue`` when used. Give colors in order or by name. None
+            (default) uses the theme.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        x : str | None
+            Condition column. ``"auto"`` (default) prefers a factor that varies within participants, then one that varies
+            between them.
+        y : str | list of str | None
+            Numeric column to plot, in its original units. ``"auto"`` (default) prefers the first floating-point measurement.
+            A list gives one panel per measure and requires a separate figure.
+        hue : str | False | None
+            Column for side-by-side estimates in different colors. ``"auto"`` (default) looks for another factor varying
+            within people. False or None disables grouping by color.
+        subject : str | list of str | None
+            Column or columns identifying each participant. By default, look for ``subject``, ``sub``, ``participant``,
+            ``participant_id`` or ``id``.
+        order : list of str | None
+            Conditions to show, from left to right. None (default) keeps their first appearance. For a dict, list the keys in
+            display order. Omit for unnamed arrays.
+        hue_order : list of str | None
+            Levels of ``hue`` in display order. None (default) keeps their first appearance.
+        show_points : bool
+            Show individual observations as dots, offset horizontally to reduce overlap. Defaults to True.
+        p_values : dict | pandas.DataFrame | None
+            Draw brackets for supplied p values. Give ``{("A", "B"): 0.02}`` or a table with columns ``a``, ``b``, ``p``. For
+            separate panels, use keys such as ``("Group 1", "A", "B")``. None (default) adds no brackets.
+        stars : bool
+            Label brackets with stars instead of numeric p values. Defaults to False.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        split : str | int | list | False | None
+            Make panels for one factor or rows and columns for two. Use table columns or positions in slash-separated keys,
+            starting at zero. ``"auto"`` (default) uses remaining table factors, preferring a group column. False or None
+            disables this. When splitting, omit ``ax`` and ``title``.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        within : bool | None
+            For a table, True removes differences between people from the error bars [1]_ [2]_. Each person must occur in at
+            least two cells. None (default) keeps these differences.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Horizontal limits in axis units. Categories start at zero. None (default) fits the data.
+        ylim : tuple of float | None
+            Vertical limits in axis units. None (default) fits the data.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        ``p_values`` draws user-supplied significance brackets above the data without running any test. Pass a dict
-        mapping condition pairs to p values — ``{("met", "lit"): 0.001}`` for one factor,
-        ``{("met/HWM", "met/LWM"): 0.01}`` with ``hue=``, or ``{("HWM", "met", "lit"): 0.001}`` with ``split=`` — or a
-        DataFrame with columns ``a``, ``b``, ``p`` (or ``emmeans`` ``contrast``, ``p.value``). Set ``stars=True`` for
-        significance stars instead of numeric p values.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
-        within :
-            Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
-            subject column says who was in which condition); for a table of averages name the column.
+        See Also
+        --------
+        brainplot.behavior.paired : Connect values from the same participant.
 
-        Parts
+        Notes
         -----
-        point : one dot per observation (color, alpha, size)
-        estimate : mean or effect size (color, edge_color, edge_width, size, marker)
-        errorbar : interval of an estimate (color, width, cap_size, cap_width)
-        legend : key (loc, ncol, size, color)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``point``: one dot per observation (color, alpha, size)
+        - ``estimate``: mean or effect size (color, edge_color, edge_width, size, marker)
+        - ``errorbar``: interval of an estimate (color, width, cap_size, cap_width)
+        - ``legend``: key (loc, ncol, size, color)
 
         Style any part via ``parts={'point': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        References
+        ----------
+        .. [1] Cousineau, D. (2005). Confidence intervals in within-subject designs: A simpler solution to Loftus and Masson's
+           method. *Tutorials in Quantitative Methods for Psychology*, 1(1), 42–45. https://doi.org/10.20982/tqmp.01.1.p042
+        .. [2] Morey, R. D. (2008). Confidence intervals from normalized data: A correction to Cousineau (2005). *Tutorials in
+           Quantitative Methods for Psychology*, 4(2), 61–64. https://doi.org/10.20982/tqmp.04.2.p061
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> rt = bp.datasets.n170_response_times()
+        >>> fig = bp.behavior.points(rt, x="condition", y="response_time", ylabel="Response time (ms)")
         """
 
 points: _points_fn
-r"""Draw a behavioral summary plot on one Axes."""
+r"""Plot observations alongside the mean and its confidence interval."""
 
 class _paired_fn(Protocol):
     panel: Any
@@ -463,50 +835,133 @@ class _paired_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a behavioral summary plot on one Axes.
+        Join the observations of each participant across conditions.
 
-        ``points``, ``interaction``, ``bar``, and ``paired`` show the 95% CI of the mean by default (change with ``ci=``).
-        ``raincloud``, ``box``, and ``violin`` show the median, interquartile range, whiskers/outliers, or kernel density.
-        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); a table names the
-        people in ``subject``, and arrays of equal size hold them in the same order. ``points`` shows every person beside
-        the mean. ``points``, ``bar`` and ``box`` draw the levels of ``hue`` side by side. ``interaction`` shows the means of group (``hue``) × condition (``x``).
+        A line joins dots from the same person. Larger markers show condition means with 95% confidence intervals by
+        default.
 
-        ``colors`` gives one color per condition, in order or by name.
+        Parameters
+        ----------
+        data : pandas.DataFrame | dict | array-like
+            At least two conditions. Give a table with participant identifiers, a dict of equal-length vectors or an array of
+            shape (n_conditions, n_participants). Keep participants in the same order. In a dict, use NaN for missing
+            observations. Repeated table rows are averaged per person and cell.
+        ci : bool | float | "se" | None
+            Error bars about the mean. True (default) gives a 95% confidence interval. A number between 0 and 1 sets its
+            level. ``"se"`` shows one standard error on either side. False or None omits both the mean and the interval.
+        colors : list of color | dict | None
+            One matplotlib color per condition, or per level of ``hue`` when used. Give colors in order or by name. None
+            (default) uses the theme.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        x : str | None
+            Condition column. ``"auto"`` (default) prefers a factor that varies within participants, then one that varies
+            between them.
+        y : str | list of str | None
+            Numeric column to plot, in its original units. ``"auto"`` (default) prefers the first floating-point measurement.
+            A list gives one panel per measure and requires a separate figure.
+        hue : str | None
+            Leave at None (default). A second grouping column raises an error. Use ``split`` for separate panels.
+        subject : str | list of str | None
+            Column or columns identifying each participant. By default, look for ``subject``, ``sub``, ``participant``,
+            ``participant_id`` or ``id``.
+        order : list of str | None
+            Conditions to show, from left to right. None (default) keeps their first appearance. For a dict, list the keys in
+            display order. Omit for unnamed arrays.
+        hue_order : list of str | None
+            Order of color groups. Leave at None for this single-factor plot.
+        show_points : bool
+            Participant dots are always drawn. Defaults to True.
+        p_values : dict | pandas.DataFrame | None
+            Draw brackets for supplied p values. Give ``{("A", "B"): 0.02}`` or a table with columns ``a``, ``b``, ``p``. For
+            separate panels, use keys such as ``("Group 1", "A", "B")``. None (default) adds no brackets.
+        stars : bool
+            Label brackets with stars instead of numeric p values. Defaults to False.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        annotate_stats : bool | None
+            If True, report a paired t test. This requires exactly two conditions. By default no test is run.
+        nonparametric : bool | None
+            Use the Wilcoxon signed-rank test when ``annotate_stats=True``. Defaults to the paired t test.
+        split : str | int | list | False | None
+            Make panels for one factor or rows and columns for two. Use table columns or positions in slash-separated keys,
+            starting at zero. ``"auto"`` (default) uses remaining table factors, preferring a group column. False or None
+            disables this. When splitting, omit ``ax`` and ``title``.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        within : bool | None
+            For a table, True removes differences between people from the error bars [1]_ [2]_. Each person must occur in at
+            least two cells. None (default) keeps these differences.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Horizontal limits in axis units. Categories start at zero. None (default) fits the data.
+        ylim : tuple of float | None
+            Vertical limits in axis units. None (default) fits the data.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        ``p_values`` draws user-supplied significance brackets above the data without running any test. Pass a dict
-        mapping condition pairs to p values — ``{("met", "lit"): 0.001}`` for one factor,
-        ``{("met/HWM", "met/LWM"): 0.01}`` with ``hue=``, or ``{("HWM", "met", "lit"): 0.001}`` with ``split=`` — or a
-        DataFrame with columns ``a``, ``b``, ``p`` (or ``emmeans`` ``contrast``, ``p.value``). Set ``stars=True`` for
-        significance stars instead of numeric p values.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
-        within :
-            Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
-            subject column says who was in which condition); for a table of averages name the column.
+        See Also
+        --------
+        brainplot.behavior.points : Show individual values and means.
 
-        Parts
+        Notes
         -----
-        link : line joining the values of one person, fixations in order, or a map and its moment (color, width, style, alpha)
-        point : one dot per observation (color, alpha, size, marker, edge_color, edge_width)
-        estimate : mean or effect size (color, alpha, size, marker, edge_color, edge_width)
-        errorbar : interval of an estimate (color, width, cap_size, cap_width)
-        stat_text : p value, correlation or similar (color, size, weight)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``link``: line joining the values of one person, fixations in order, or a map and its moment (color, width, style, alpha)
+        - ``point``: one dot per observation (color, alpha, size, marker, edge_color, edge_width)
+        - ``estimate``: mean or effect size (color, alpha, size, marker, edge_color, edge_width)
+        - ``errorbar``: interval of an estimate (color, width, cap_size, cap_width)
+        - ``stat_text``: p value, correlation or similar (color, size, weight)
 
         Style any part via ``parts={'link': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        References
+        ----------
+        .. [1] Cousineau, D. (2005). Confidence intervals in within-subject designs: A simpler solution to Loftus and Masson's
+           method. *Tutorials in Quantitative Methods for Psychology*, 1(1), 42–45. https://doi.org/10.20982/tqmp.01.1.p042
+        .. [2] Morey, R. D. (2008). Confidence intervals from normalized data: A correction to Cousineau (2005). *Tutorials in
+           Quantitative Methods for Psychology*, 4(2), 61–64. https://doi.org/10.20982/tqmp.04.2.p061
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> rt = bp.datasets.n170_response_times()
+        >>> fig = bp.behavior.paired(rt, x="condition", y="response_time", ylabel="Response time (ms)")
         """
 
 paired: _paired_fn
-r"""Draw a behavioral summary plot on one Axes."""
+r"""Join the observations of each participant across conditions."""
 
 class _interaction_fn(Protocol):
     panel: Any
@@ -543,50 +998,130 @@ class _interaction_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a behavioral summary plot on one Axes.
+        Plot means for two crossed factors.
 
-        ``points``, ``interaction``, ``bar``, and ``paired`` show the 95% CI of the mean by default (change with ``ci=``).
-        ``raincloud``, ``box``, and ``violin`` show the median, interquartile range, whiskers/outliers, or kernel density.
-        ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); a table names the
-        people in ``subject``, and arrays of equal size hold them in the same order. ``points`` shows every person beside
-        the mean. ``points``, ``bar`` and ``box`` draw the levels of ``hue`` side by side. ``interaction`` shows the means of group (``hue``) × condition (``x``).
+        Each line joins the means of one color group across the horizontal axis. Small dots show individual values. Error
+        bars show 95% confidence intervals by default.
 
-        ``colors`` gives one color per condition, in order or by name.
+        Parameters
+        ----------
+        data : pandas.DataFrame
+            A table with a numeric measure and two distinct factors. Repeated observations of a participant are averaged
+            within each cell when the table identifies people.
+        ci : bool | float | "se" | None
+            Error bars about the mean. True (default) gives a 95% confidence interval. A number between 0 and 1 sets its
+            level. ``"se"`` shows one standard error on either side. False or None omits the interval.
+        colors : list of color | dict | None
+            One matplotlib color per condition, or per level of ``hue`` when used. Give colors in order or by name. None
+            (default) uses the theme.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        x : str | None
+            Condition column. ``"auto"`` (default) prefers a factor that varies within participants, then one that varies
+            between them.
+        y : str | list of str | None
+            Numeric column to plot, in its original units. ``"auto"`` (default) prefers the first floating-point measurement.
+            A list gives one panel per measure and requires a separate figure.
+        hue : str
+            Column defining the lines. ``"auto"`` (default) looks for a second factor within participants, then a factor
+            between participants. A second factor is required.
+        subject : str | list of str | None
+            Column or columns identifying each participant. By default, look for ``subject``, ``sub``, ``participant``,
+            ``participant_id`` or ``id``.
+        order : list of str | None
+            Conditions to show, from left to right. None (default) keeps their first appearance.
+        hue_order : list of str | None
+            Levels of ``hue`` in display order. None (default) keeps their first appearance.
+        show_points : bool
+            Show a dot for each observed value, offset from the line by color group. Defaults to True.
+        p_values : dict | pandas.DataFrame | None
+            Draw brackets for supplied p values. Give ``{("A", "B"): 0.02}`` or a table with columns ``a``, ``b``, ``p``. For
+            separate panels, use keys such as ``("Group 1", "A", "B")``. None (default) adds no brackets.
+        stars : bool
+            Label brackets with stars instead of numeric p values. Defaults to False.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        split : str | int | list | False | None
+            Make panels for one factor or rows and columns for two. Use table columns or positions in slash-separated keys,
+            starting at zero. ``"auto"`` (default) uses remaining table factors, preferring a group column. False or None
+            disables this. When splitting, omit ``ax`` and ``title``.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        within : bool | None
+            For a table, True removes differences between people from the error bars [1]_ [2]_. Each person must occur in at
+            least two cells. None (default) keeps these differences.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Horizontal limits in axis units. Categories start at zero. None (default) fits the data.
+        ylim : tuple of float | None
+            Vertical limits in axis units. None (default) fits the data.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        ``p_values`` draws user-supplied significance brackets above the data without running any test. Pass a dict
-        mapping condition pairs to p values — ``{("met", "lit"): 0.001}`` for one factor,
-        ``{("met/HWM", "met/LWM"): 0.01}`` with ``hue=``, or ``{("HWM", "met", "lit"): 0.001}`` with ``split=`` — or a
-        DataFrame with columns ``a``, ``b``, ``p`` (or ``emmeans`` ``contrast``, ``p.value``). Set ``stars=True`` for
-        significance stars instead of numeric p values.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
-        within :
-            Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
-            subject column says who was in which condition); for a table of averages name the column.
+        See Also
+        --------
+        brainplot.behavior.points : Show individual values and means.
 
-        Parts
+        Notes
         -----
-        line : main curve (color, width, style, alpha)
-        point : one dot per observation (color, alpha, size)
-        estimate : mean or effect size (color, edge_color, edge_width, size, marker)
-        errorbar : interval of an estimate (color, width, cap_size, cap_width)
-        legend : key (loc, ncol, size, color)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``line``: main curve (color, width, style, alpha)
+        - ``point``: one dot per observation (color, alpha, size)
+        - ``estimate``: mean or effect size (color, edge_color, edge_width, size, marker)
+        - ``errorbar``: interval of an estimate (color, width, cap_size, cap_width)
+        - ``legend``: key (loc, ncol, size, color)
 
         Style any part via ``parts={'line': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        References
+        ----------
+        .. [1] Cousineau, D. (2005). Confidence intervals in within-subject designs: A simpler solution to Loftus and Masson's
+           method. *Tutorials in Quantitative Methods for Psychology*, 1(1), 42–45. https://doi.org/10.20982/tqmp.01.1.p042
+        .. [2] Morey, R. D. (2008). Confidence intervals from normalized data: A correction to Cousineau (2005). *Tutorials in
+           Quantitative Methods for Psychology*, 4(2), 61–64. https://doi.org/10.20982/tqmp.04.2.p061
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> rt = bp.datasets.n170_response_times()
+        >>> rt[["object", "image"]] = rt.condition.str.split("/", expand=True)
+        >>> fig = bp.behavior.interaction(rt.drop(columns="condition"), x="object", hue="image",
+        ...                               y="response_time", ylabel="Response time (ms)")
         """
 
 interaction: _interaction_fn
-r"""Draw a behavioral summary plot on one Axes."""
+r"""Plot means for two crossed factors."""
 
 class _histogram_fn(Protocol):
     panel: Any
@@ -615,48 +1150,97 @@ class _histogram_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a distribution diagnostic plot (ECDF, histogram, or QQ) on one Axes.
+        Count observations in intervals shared by all groups.
+
+        Each bar counts the values of one group in that interval. Bars for different groups overlap.
 
         Parameters
         ----------
-        data : pandas.DataFrame | Mapping[str, array-like] | array-like
-            Observations as a DataFrame, mapping of group -> values, or 1-D/2-D numeric array.
-        x : str | None, optional
-            Numeric value column (for DataFrame input).
-        hue : str | None, optional
-            Optional grouping column (for DataFrame input).
-        kind : {'ecdf', 'hist', 'qq'}, default 'ecdf'
-            Distribution plot type.
-        bins : int | str | array-like, default 'auto'
-            Number or edges of the histogram bins, as NumPy takes them; all groups share them.
-        colors : sequence | mapping | None, optional
-            One colour per group, in order or by name.
-        ax : matplotlib.axes.Axes | None, optional
-            Target Axes; created automatically if None.
-        style : str | Style | None, optional
-            Per-call brainplot style override.
+        data : pandas.DataFrame | dict | array-like
+            A table, a dict of named vectors or an array of shape (n_values,) or (n_groups, n_values). A matrix must have at
+            least as many columns as rows. Each observation counts once.
+        colors : list of color | dict | None
+            One matplotlib color per condition, or per level of ``hue`` when used. Give colors in order or by name. None
+            (default) uses the theme.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        x : str | None
+            Numeric column of observations, in the units recorded. ``"auto"`` (default) prefers the first floating-point
+            measurement.
+        hue : str | False | None
+            Column defining the groups. ``"auto"`` (default) looks for a factor varying within people. False or None pools
+            the rows in each panel.
+        bins : int | str | array-like
+            Number of intervals, increasing bin edges in data units, or a rule for ``numpy.histogram_bin_edges``. The default
+            ``"auto"`` chooses edges from the pooled values.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        split : str | int | list | False | None
+            Make panels for one factor or rows and columns for two. Use table columns or positions in slash-separated keys,
+            starting at zero. ``"auto"`` (default) uses remaining table factors, preferring a group column. False or None
+            disables this. When splitting, omit ``ax`` and ``title``.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Horizontal limits in axis units. None (default) fits the data.
+        ylim : tuple of float | None
+            Vertical limits in axis units. None (default) fits the data.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Parts
+        See Also
+        --------
+        brainplot.behavior.ecdf : Compare cumulative probabilities.
+
+        Notes
         -----
-        bar : bar of a bar chart, histogram or null distribution (color, alpha, edge_color, edge_width)
-        legend : key (loc, ncol, size, color)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``bar``: bar of a bar chart, histogram or null distribution (color, alpha, edge_color, edge_width)
+        - ``legend``: key (loc, ncol, size, color)
 
         Style any part via ``parts={'bar': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> rt = bp.datasets.n170_response_times()
+        >>> fig = bp.behavior.histogram(rt, x="response_time", hue="condition", bins=12)
         """
 
 histogram: _histogram_fn
-r"""Draw a distribution diagnostic plot (ECDF, histogram, or QQ) on one Axes."""
+r"""Count observations in intervals shared by all groups."""
 
 class _ecdf_fn(Protocol):
     panel: Any
@@ -685,48 +1269,96 @@ class _ecdf_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a distribution diagnostic plot (ECDF, histogram, or QQ) on one Axes.
+        Plot the empirical cumulative distribution of each group.
+
+        At each observed value the step height is the fraction of observations less than or equal to that value.
 
         Parameters
         ----------
-        data : pandas.DataFrame | Mapping[str, array-like] | array-like
-            Observations as a DataFrame, mapping of group -> values, or 1-D/2-D numeric array.
-        x : str | None, optional
-            Numeric value column (for DataFrame input).
-        hue : str | None, optional
-            Optional grouping column (for DataFrame input).
-        kind : {'ecdf', 'hist', 'qq'}, default 'ecdf'
-            Distribution plot type.
-        bins : int | str | array-like, default 'auto'
-            Number or edges of the histogram bins, as NumPy takes them; all groups share them.
-        colors : sequence | mapping | None, optional
-            One colour per group, in order or by name.
-        ax : matplotlib.axes.Axes | None, optional
-            Target Axes; created automatically if None.
-        style : str | Style | None, optional
-            Per-call brainplot style override.
+        data : pandas.DataFrame | dict | array-like
+            A table, a dict of named vectors or an array of shape (n_values,) or (n_groups, n_values). A matrix must have at
+            least as many columns as rows. Each observation counts once.
+        colors : list of color | dict | None
+            One matplotlib color per condition, or per level of ``hue`` when used. Give colors in order or by name. None
+            (default) uses the theme.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        x : str | None
+            Numeric column of observations, in the units recorded. ``"auto"`` (default) prefers the first floating-point
+            measurement.
+        hue : str | False | None
+            Column defining the groups. ``"auto"`` (default) looks for a factor varying within people. False or None pools
+            the rows in each panel.
+        bins : int | str | array-like
+            Histogram bin specification. This unbinned plot does not use it. Defaults to ``"auto"``.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        split : str | int | list | False | None
+            Make panels for one factor or rows and columns for two. Use table columns or positions in slash-separated keys,
+            starting at zero. ``"auto"`` (default) uses remaining table factors, preferring a group column. False or None
+            disables this. When splitting, omit ``ax`` and ``title``.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Horizontal limits in axis units. None (default) fits the data.
+        ylim : tuple of float | None
+            Vertical limits in axis units. None (default) fits the data.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Parts
+        See Also
+        --------
+        brainplot.behavior.histogram : Compare counts in shared intervals.
+
+        Notes
         -----
-        line : main curve (color, width, style, alpha)
-        legend : key (loc, ncol, size, color)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``line``: main curve (color, width, style, alpha)
+        - ``legend``: key (loc, ncol, size, color)
 
         Style any part via ``parts={'line': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> rt = bp.datasets.n170_response_times()
+        >>> fig = bp.behavior.ecdf(rt, x="response_time", hue="condition")
         """
 
 ecdf: _ecdf_fn
-r"""Draw a distribution diagnostic plot (ECDF, histogram, or QQ) on one Axes."""
+r"""Plot the empirical cumulative distribution of each group."""
 
 class _qq_fn(Protocol):
     panel: Any
@@ -755,49 +1387,98 @@ class _qq_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a distribution diagnostic plot (ECDF, histogram, or QQ) on one Axes.
+        Compare the ordered observations with quantiles of a standard normal distribution.
+
+        Dot number i pairs the ith smallest value with the normal quantile at probability ``(i - 0.5) / n``, counting from
+        one. The dashed line is a least-squares fit for each group with at least two observations.
 
         Parameters
         ----------
-        data : pandas.DataFrame | Mapping[str, array-like] | array-like
-            Observations as a DataFrame, mapping of group -> values, or 1-D/2-D numeric array.
-        x : str | None, optional
-            Numeric value column (for DataFrame input).
-        hue : str | None, optional
-            Optional grouping column (for DataFrame input).
-        kind : {'ecdf', 'hist', 'qq'}, default 'ecdf'
-            Distribution plot type.
-        bins : int | str | array-like, default 'auto'
-            Number or edges of the histogram bins, as NumPy takes them; all groups share them.
-        colors : sequence | mapping | None, optional
-            One colour per group, in order or by name.
-        ax : matplotlib.axes.Axes | None, optional
-            Target Axes; created automatically if None.
-        style : str | Style | None, optional
-            Per-call brainplot style override.
+        data : pandas.DataFrame | dict | array-like
+            A table, a dict of named vectors or an array of shape (n_values,) or (n_groups, n_values). A matrix must have at
+            least as many columns as rows. Each observation counts once.
+        colors : list of color | dict | None
+            One matplotlib color per condition, or per level of ``hue`` when used. Give colors in order or by name. None
+            (default) uses the theme.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        x : str | None
+            Numeric column of observations, in the units recorded. ``"auto"`` (default) prefers the first floating-point
+            measurement.
+        hue : str | False | None
+            Column defining the groups. ``"auto"`` (default) looks for a factor varying within people. False or None pools
+            the rows in each panel.
+        bins : int | str | array-like
+            Histogram bin specification. This unbinned plot does not use it. Defaults to ``"auto"``.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        split : str | int | list | False | None
+            Make panels for one factor or rows and columns for two. Use table columns or positions in slash-separated keys,
+            starting at zero. ``"auto"`` (default) uses remaining table factors, preferring a group column. False or None
+            disables this. When splitting, omit ``ax`` and ``title``.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Horizontal limits in axis units. None (default) fits the data.
+        ylim : tuple of float | None
+            Vertical limits in axis units. None (default) fits the data.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Parts
+        See Also
+        --------
+        brainplot.behavior.histogram : Compare counts in shared intervals.
+
+        Notes
         -----
-        point : one dot per observation (color, alpha, size, marker, edge_color, edge_width)
-        fit : fitted line (color, width, style, alpha)
-        legend : key (loc, ncol, size, color)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``point``: one dot per observation (color, alpha, size, marker, edge_color, edge_width)
+        - ``fit``: fitted line (color, width, style, alpha)
+        - ``legend``: key (loc, ncol, size, color)
 
         Style any part via ``parts={'point': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> rt = bp.datasets.n170_response_times()
+        >>> fig = bp.behavior.qq(rt, x="response_time", hue="condition")
         """
 
 qq: _qq_fn
-r"""Draw a distribution diagnostic plot (ECDF, histogram, or QQ) on one Axes."""
+r"""Compare the ordered observations with quantiles of a standard normal distribution."""
 
 class _quantiles_fn(Protocol):
     panel: Any
@@ -839,46 +1520,144 @@ class _quantiles_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw one or more quantities over time (difference wave, band power, GFP, map dissimilarity ...).
+        Compare response distributions at selected percentiles.
 
-        ``data`` maps a series name to ``(n_subjects, n_times)`` (mean and ``ci`` = ``True``/``0.95``/``"se"`` across
-        subjects) or to an ``(n_times,)`` curve without band. ``mask`` is a 1-D boolean mask, ``(start, stop)`` intervals,
-        an MNE cluster result ``(clusters, p_values)``, or ``{name: mask}``; each series gets its own bar under the curves.
-        ``mask_window`` shades ``(start, stop)`` or several such windows, and ``mask_title`` names them.
-        ``time_unit=None`` draws ``times`` as given, for other ordered settings such as percentiles or blocks; name that
-        axis with ``xlabel=``. ``legend=False`` leaves the names to a neighbouring panel. ``band_label`` says in the
-        caption what the band is, when it is not the plain one across subjects. ``colors`` gives one colour per series, in
-        order or by name: ``{"met": "#1f4e9c"}``.
+        For each participant, subtract the second condition’s percentile from the first condition’s corresponding percentile.
+        The line shows the mean of these differences in the original measurement units.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
-        within :
-            Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
-            subject column says who was in which condition); for a table of averages name the column.
-        order :
-            Order of conditions or factor levels, such as ``['rep', 'met', 'lit']``.
+        Parameters
+        ----------
+        data : pandas.DataFrame | dict | array-like
+            A trial table with both conditions for each person in each color group. A table of participant means is
+            insufficient. Alternatively, supply ready-made values of shape (n_percentiles,) or (n_participants,
+            n_percentiles), alone or keyed by curve name. These are plotted without subtraction.
+        times : array-like of float | None
+            Increasing percentiles from 0 to 100, at least two, with the largest at least 5. Required for arrays. A table
+            defaults to 10, 20, ..., 90.
+        mask_window : tuple of float | list of tuple | None
+            Interval ``(start, stop)`` in percentile units to shade, or a list of intervals. None (default) leaves the
+            background clear.
+        mask_title : str | list of str | None
+            Label above each shaded interval. None (default) leaves the intervals unnamed.
+        ci : bool | float | "se" | None
+            Band around the mean of at least two participants. True gives a 95% confidence interval, a number between 0 and
+            1 sets its level, and ``"se"`` gives one standard error on either side. None (default) draws no band.
+        mask : array-like of bool | list of tuple | tuple | dict | None
+            Mark percentiles with a bar. Give one boolean per percentile, intervals in percentile units, or an MNE cluster
+            result. For several curves, a dict can specify a mask per curve. None (default) draws no bar.
+        alpha : float
+            Mark clusters with p values below this threshold. Defaults to 0.05.
+        time_unit : None | "ms" | "s"
+            None (default) keeps the horizontal coordinates in percentiles. Time labels apply to time courses only.
+        baseline : float | None
+            Draw a horizontal reference at this value in displayed units. Defaults to zero. None omits the line.
+        colors : list of color | dict | None
+            One matplotlib color per curve, in order or as ``{condition: color}``. A dict may name some of the conditions
+            only. If None (default), the colors of the active theme.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        linestyles : str | list | dict | None
+            One matplotlib line style per curve, in order or as ``{condition: style}``.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        band_label : str | None
+            Description of the band for the caption. None (default) uses the description inferred from ``ci``.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        x : str | None
+            Condition column. ``"auto"`` (default) prefers a two-level factor within participants.
+        y : str | list of str | None
+            Numeric column to plot, in its original units. ``"auto"`` (default) prefers the first floating-point measurement.
+            A list gives one panel per measure and requires a separate figure.
+        subject : str | list of str | None
+            Column or columns identifying each participant. By default, look for ``subject``, ``sub``, ``participant``,
+            ``participant_id`` or ``id``.
+        hue : str | False | None
+            Column defining separate curves. ``"auto"`` (default) looks for another factor within participants. False or None
+            pools its levels.
+        order : list of str | None
+            For tables, the two levels in subtraction order. None (default) uses first appearance. For named arrays, the
+            order of the curves.
+        split : str | int | list | False | None
+            Make panels for one factor or rows and columns for two. Use table columns or positions in slash-separated keys,
+            starting at zero. ``"auto"`` (default) uses remaining table factors, preferring a group column. False or None
+            disables this. When splitting, omit ``ax`` and ``title``.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        within : bool | str | int | list | None
+            Adjust the band for repeated measures across curves [1]_ [2]_. Use True for all factors or specify the
+            within-participant factors by name or zero-based position. Rows must match across conditions. None (default)
+            makes no adjustment. Use this only with a dict of participant arrays.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        xlim : tuple of float | None
+            First and last percentile to show. None (default) uses the supplied range.
+        ylim : tuple of float | None
+            Lower and upper end of the y axis, in the unit it shows. If None (default), what the curves need.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Parts
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
+
+        See Also
+        --------
+        brainplot.behavior.ecdf : Show cumulative probabilities for individual observations.
+        brainplot.behavior.qq : Compare sample and normal quantiles.
+
+        Notes
         -----
-        line : main curve (color, width, style, alpha)
-        band : shaded interval around a curve (color, alpha)
-        zero_line : line at value zero (color, width, style, alpha)
-        significance : mark of significant times, cells or electrodes (color, width, alpha)
-        legend : key (loc, ncol, size, color)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``line``: main curve (color, width, style, alpha)
+        - ``band``: shaded interval around a curve (color, alpha)
+        - ``zero_line``: line at value zero (color, width, style, alpha)
+        - ``significance``: mark of significant times, cells or electrodes (color, width, alpha)
+        - ``legend``: key (loc, ncol, size, color)
 
         Style any part via ``parts={'line': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        References
+        ----------
+        .. [1] Cousineau, D. (2005). Confidence intervals in within-subject designs: A simpler solution to Loftus and Masson's
+           method. *Tutorials in Quantitative Methods for Psychology*, 1(1), 42–45. https://doi.org/10.20982/tqmp.01.1.p042
+        .. [2] Morey, R. D. (2008). Confidence intervals from normalized data: A correction to Cousineau (2005). *Tutorials in
+           Quantitative Methods for Psychology*, 4(2), 61–64. https://doi.org/10.20982/tqmp.04.2.p061
+
+        Examples
+        --------
+        >>> import brainplot as bp
+        >>> import numpy as np
+        >>> _, rt = bp.datasets.n170_trials()
+        >>> p = [10, 25, 50, 75, 90]
+        >>> fig = bp.behavior.quantiles(np.percentile(rt, p), times=p, ylabel="Response time (s)")
         """
 
 quantiles: _quantiles_fn
-r"""Draw one or more quantities over time (difference wave, band power, GFP, map dissimilarity ...)."""
+r"""Compare response distributions at selected percentiles."""
 
 def __getattr__(name: str) -> Any: ...

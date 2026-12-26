@@ -296,6 +296,10 @@ def designed(plot: Callable[..., Any], domain: str, name: str | None = None) -> 
         if not places:
             return _call_with_caller(plot, fig_key, short, (data, *rest), kwargs)
         if short in ("waveform_topomap", "waveform_topomap_bar"):
+            if (
+                user_split and kwargs.get("overlay") is None
+            ):  # the levels of split= are the panels, also with inset maps
+                kwargs["overlay"] = "conditions"
             return _call_with_caller(plot, fig_key, short, (_grouped(data, places), *rest), kwargs)
         return _split(
             plot, domain, short, data, rest, places, table, kwargs, fixed=name is not None, user_split=user_split

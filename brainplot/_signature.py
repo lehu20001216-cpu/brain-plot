@@ -100,7 +100,7 @@ _FIGURES |= {
 }
 _SAME = {"dwell": "points", "regions": "interaction"}  # drawn as these
 _NO_PARTS = {"stats.topomap", "ica.topomap"}  # share a name with bp.topo.topomap but take other arguments
-_INTERNAL = {"data", "counts", "kind", "compose", "kwargs", "baseline_mode"}
+_INTERNAL = {"data", "counts", "kind", "compose", "kwargs", "baseline_mode", "row_middle_mm"}
 _KEYWORD = inspect.Parameter.KEYWORD_ONLY
 
 # Figures that have no entry in _FIGURES (so designed() leaves them alone) yet deserve a real signature and help text.
@@ -484,4 +484,4 @@ def describe_plain(draw: Any, domain: str, name: str) -> None:
         doc = f"{doc}{head}\n" + "\n".join(extra)
     draw.__signature__ = inspect.Signature(params, return_annotation="Display")
     draw.__annotations__ = {"return": Display}
-    draw.__doc__ = f"{doc}\n"
+    draw.__doc__ = f"{figure_doc(key, '') or doc}\n"

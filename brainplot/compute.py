@@ -980,6 +980,9 @@ def compute_paired_or_onesample_stats(
     if a.ndim < 1 or a.shape[0] < 2:
         raise ValueError(f"cond_a must have at least 2 observations along axis 0; got shape {a.shape}.")
 
+    if not 0 < float(alpha) <= 1:
+        raise ValueError(f"alpha must be between 0 and 1; got {alpha!r}.")
+
     from scipy import stats
 
     if cond_b is not None:
@@ -1121,7 +1124,7 @@ def apply_tfr_baseline(
         elif mode_key in ("logratio", "zlogratio"):
             # Raw power is strictly positive (and can be ~1e-13..1e-12 V^2 for EEG);
             # compare baseline mean relative to array scale rather than an absolute 1e-12 floor.
-            already_bl = scale == 0.0 or bool(np.any(arr <= 0.0)) or b_mean_max <= 1e-12 * scale
+            already_bl = scale == 0.0 or bool(np.any(arr < 0.0)) or b_mean_max <= 1e-12 * scale
 
     if already_bl:
         prov = {

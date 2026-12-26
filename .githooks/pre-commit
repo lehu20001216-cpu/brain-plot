@@ -40,6 +40,13 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_systematic_breakpoints.py",
     ),
     "brainplot/_docs.py": ("tests/test_docs.py",),
+    "brainplot/_docs_a.py": ("tests/test_docs.py",),
+    "brainplot/_docs_b.py": ("tests/test_docs.py",),
+    "brainplot/_docs_c.py": ("tests/test_docs.py",),
+    "brainplot/_render/_axes.py": ("tests/test_two_factors.py",),
+    "README.md": ("tests/test_readme.py",),
+    "README.zh-CN.md": ("tests/test_readme.py",),
+    "CITATION.cff": ("tests/test_readme.py",),
     "pyproject.toml": ("tests/test_p1_plot_loaded_packaging_export_qa.py",),
     "brainplot/_qa.py": (
         "tests/test_tiered_qa_and_display.py",
@@ -201,6 +208,7 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_p2_parity_source_3d.py",
     ),
     "brainplot/stats.py": (
+        "tests/test_silent_errors_1226.py",
         "tests/test_colors_and_sizes.py",
         "tests/test_wrong_but_drawn.py",
         "tests/test_silent_bugs.py",
@@ -300,7 +308,10 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
 }
 
 PATTERN_TEST_RULES: tuple[tuple[re.Pattern[str], tuple[str, ...]], ...] = (
-    (re.compile(r"^brain-plot/references/[^/]+\.md$"), ("tests/test_skill_contract_and_plugins.py",)),
+    (
+        re.compile(r"^brain-plot/references/[^/]+\.md$"),
+        ("tests/test_skill_contract_and_plugins.py", "tests/test_skill_examples.py"),
+    ),
     (
         re.compile(r"^brainplot/_readers/[^/]+\.py$"),
         ("tests/test_universal_ingestion.py", "tests/test_ingest_mne_and_bids.py", "tests/test_load_handoff.py"),

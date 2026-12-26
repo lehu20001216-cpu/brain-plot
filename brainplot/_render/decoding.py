@@ -281,12 +281,7 @@ def plot_mvpa_generalization(
 
     time_axis(ax, t_sec, time_unit, mode="tfr")
     ax.set_ylim(t_sec[0], t_sec[-1])
-    xticks = ax.get_xticks()
-    in_range = [v for v in xticks if t_sec[0] - 1e-9 <= v <= t_sec[-1] + 1e-9]
-    if in_range:
-        ax.set_yticks(in_range)
-        scale = 1000.0 if time_unit == "ms" else 1.0
-        ax.set_yticklabels([f"{v * scale:g}" for v in in_range])
+    ax.set_yticks(ax.get_xticks(), [t.get_text() for t in ax.get_xticklabels()])
     unit_suffix = "ms" if time_unit == "ms" else "s"
     ax.set_xlabel(f"Test time ({unit_suffix})", fontproperties=house_font(), labelpad=2)
     ax.set_ylabel(f"Train time ({unit_suffix})", fontproperties=house_font(), labelpad=2)

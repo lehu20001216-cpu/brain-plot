@@ -163,7 +163,7 @@ class TestColumnsLayout:
         # Automatic full-sentence caption + user caption= override
         cap = d_mask.caption()
         assert cap is not None
-        assert "t-statistic" in cap and "p < 0.05" in cap and "white dots" in cap and "Null" in cap
+        assert "t-statistic" in cap and "p < 0.05" in cap and "dots mark" in cap and "Null" in cap
         d_custom = bp.stats.raster_topomap(
             {"Face vs Car": res_mask}, times=times, info=info, caption="Custom col caption."
         )
@@ -277,7 +277,7 @@ class TestWavesLayout:
         assert np.array_equal(_fig_rgba(d_mask.fig), _fig_rgba(d_idx.fig))
 
         joined = "\n".join(_all_texts(d_mask.fig))
-        assert f"Cluster 1: {t0 * 1000:.0f}–{t1 * 1000:.0f} ms, p < 0.005, 8 channels" in joined
+        assert f"Cluster 1: {t0 * 1000:.0f}–{t1 * 1000:.0f} ms, p = 0.005, 8 channels" in joined
         assert f"peak {peak_s * 1000:.0f} ms" in joined
         # Positive up by default
         wf_axes = [
@@ -296,7 +296,7 @@ class TestWavesLayout:
         assert cap is not None
         assert "Face minus Car" in cap and "µV" in cap and "±25 ms" in cap
         assert "Black dots: electrodes averaged in the waveforms" in cap
-        assert "white dots" not in cap
+        assert "dots mark" not in cap
         assert "200 permutations" in cap and "Sassenhagen & Draschkow, 2019" in cap
         assert "shaded bands" not in cap
         for ch in expected_top6:

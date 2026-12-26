@@ -551,6 +551,7 @@ def plot_topomap(
     highlight_channels=None,
     label=None,
     row_label=None,
+    row_middle_mm=None,
     compose=False,
     ax=None,
     cax=None,
@@ -692,7 +693,7 @@ def plot_topomap(
     elif centers is not None:
         _write_name(ax, look, f"{centers[0] * 1000:g} ms", base={"size": max(6.5, spec.tick_size)}, on_axis=True)
     if row_label is not None and str(row_label) != "":
-        _write_name(ax, look, str(row_label), loc="left", of_row=True)
+        _write_name(ax, look, str(row_label), loc="left", of_row=True, row_middle_mm=row_middle_mm)
     return ax
 
 
@@ -703,8 +704,9 @@ _LABEL_SPOTS = {
 }
 
 
-def _write_name(ax, look, text, *, base=None, loc=None, on_axis=False, of_row=False) -> None:
-    """The name of a map, below the head unless ``name_loc`` moves it. ``of_row``: the name of a whole row, left of it."""
+def _write_name(ax, look, text, *, base=None, loc=None, on_axis=False, of_row=False, row_middle_mm=None) -> None:
+    """The name of a map, below the head unless ``name_loc`` moves it. ``of_row``: the name of a whole row, left of it,
+    or below its middle, ``row_middle_mm`` right of this head."""
     named = look("name", base=base)
     if named is None:
         return
@@ -714,7 +716,11 @@ def _write_name(ax, look, text, *, base=None, loc=None, on_axis=False, of_row=Fa
     font = {"color": named["color"], "fontproperties": house_font(float(named["size"]))}
     if named["weight"] is not None and not of_row:
         font["fontweight"] = named["weight"]
-    if on_axis and where == "below":
+    if row_middle_mm is not None:
+        x, y, ha, va = _LABEL_SPOTS["below"]
+        at = {"xycoords": "axes fraction", "xytext": (row_middle_mm / 25.4 * 72, 0), "textcoords": "offset points"}
+        artist = ax.annotate(text, (x, y), ha=ha, va=va, annotation_clip=False, **at, **font)
+    elif on_axis and where == "below":
         artist = ax.set_xlabel(text, labelpad=2, **font)
     else:
         x, y, ha, va = _LABEL_SPOTS[where]

@@ -349,7 +349,7 @@ class _Page:
             return self.width, self.height
 
         by = [1.0, 1.0]
-        for fitted in (False, True):
+        for fitted in (False, False, True):  # twice: the room for the ticks changes the box again
             least = extent([_SMALLEST, _SMALLEST])
             if width_only:
                 if least[0] > size[0]:

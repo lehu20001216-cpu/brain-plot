@@ -198,6 +198,7 @@ def topo_maps_panel_spec(
     diameter_mm: float | None = None,
     name_size: float = 5.5,
     columns: Sequence[str] = (),
+    row_names_below: bool = False,
     style: Any = None,
     parts: Mapping[str, Any] | None = None,
     **grid: Any,
@@ -206,7 +207,8 @@ def topo_maps_panel_spec(
 
     Without ``vlim`` the maps set the scale themselves. To share it with other panels, take ``vlim, cmap`` from
     :func:`shared_topo_scale`. ``quantity`` tells scales with the same unit apart (``cbar:<quantity>`` in the layout).
-    ``columns`` makes a table: these names stand above its columns, and ``labels`` name the rows.
+    ``columns`` makes a table: these names stand above its columns, and ``labels`` name the rows, at their left or
+    below them (``row_names_below``).
     ``grid`` goes to :func:`topo_grid_panel_spec` (``group_header``, ``label_panel``, gaps).
     """
     from ._render.topomap import _factor, _picked_info
@@ -222,6 +224,8 @@ def topo_maps_panel_spec(
         ]
         for look, name in zip(looks[:: len(columns)], labels or ()):
             look |= {"row_label": name} if name else {}
+            if row_names_below:
+                look["row_middle_mm"] = 0.5 * (len(columns) - 1) * (diameter_mm + grid["col_gap_mm"])
         looks = [look | bold if look else look for look in looks]
         labels, nrow = None, n // len(columns)
     labels = [None] * n if labels is None else labels

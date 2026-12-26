@@ -4,12 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "brainplot"
-version = "5.0.0"
-description = "Paper-ready ERP, microstate, time-frequency, cluster and source figures from MNE files, in one house style."
+version = "0.1.0"
+description = "Figures for EEG papers, one line each, from MNE objects: ERP, scalp maps, time-frequency, clusters, microstates."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "brainplot/_data/ERP-CORE.txt", "brainplot/fonts/OFL.txt"]
+keywords = ["EEG", "ERP", "MNE", "neuroscience", "visualization"]
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Scientific/Engineering :: Medical Science Apps.",
+    "Topic :: Scientific/Engineering :: Visualization",
+]
 authors = [{ name = "kyrieove" }]
 dependencies = [
     "mne>=1.7",
@@ -34,6 +42,9 @@ brainplot = "brainplot.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/lehu20001216-cpu/brain-plot"
+Repository = "https://github.com/lehu20001216-cpu/brain-plot"
+Issues = "https://github.com/lehu20001216-cpu/brain-plot/issues"
+Changelog = "https://github.com/lehu20001216-cpu/brain-plot/blob/main/CHANGELOG.md"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -55,9 +66,10 @@ ignore = ["E402", "E731", "E741"]
 "!docs/{figures,quickstart}/**/*.py" = ["SLF001"]
 
 [tool.setuptools]
+include-package-data = false
 packages = ["brainplot", "brainplot._data", "brainplot._readers", "brainplot._render", "brainplot.fonts"]
 
 [tool.setuptools.package-data]
 brainplot = ["py.typed", "*.pyi"]
-"brainplot._data" = ["*.npz", "*.tsv", "*.fif"]
+"brainplot._data" = ["*.npz", "*.tsv", "*.csv", "*.fif", "ERP-CORE.txt"]
 "brainplot.fonts" = ["*.ttf", "OFL.txt"]

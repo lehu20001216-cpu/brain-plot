@@ -183,6 +183,12 @@ def _waves_and_maps(
     return [[panel] for row in zip(waves, maps) for panel in row]
 
 
+def _ends_mm(ax: Any, heads: Sequence[Any]) -> tuple[float, float]:
+    """Lower and upper end of the heads, above the time axis of ``ax``."""
+    boxes, mm, floor = [h.get_window_extent() for h in heads], 25.4 / ax.figure.dpi, ax.get_window_extent().y0
+    return (min(b.y0 for b in boxes) - floor) * mm, (max(b.y1 for b in boxes) - floor) * mm
+
+
 def plot_erp_combo(
     data: Any,
     *,
@@ -253,17 +259,18 @@ def plot_erp_combo(
         if grid is not None:
             raise ValueError("grid= has no effect here; it belongs to map_placement='inset'.")
         sets = [{lab: get_ev(p, l) for l, lab in lines} for p, _ in panels_meta]
-        look = dict(colors=colors, linestyles=linestyles, invert_y=negative_up, xlim=(lo_ms / 1000.0, hi_ms / 1000.0))
+        look = dict(colors=colors, linestyles=linestyles, invert_y=negative_up, xlim=xlim)
         look |= dict(mask_window=mask_window, mask_title=mask_title)
         names = [label or None for _, label in panels_meta]
         return compose(*_waves_and_maps(sets, names, wins, map_placement, use_cmap, look, regions), style=style)
 
     if mask_window is not None:
         raise ValueError("mask_window= has no room beside maps inside the frame; use map_placement='side' or 'below'.")
+    from matplotlib.cm import ScalarMappable
     from matplotlib.colors import Normalize
 
-    from .._guides import ColorGuide
     from .._house import data_ylim
+    from .._inset import bar_beside
     from .._parts import part_looks
     from ..mosaic import compose_mosaic, panel_spec, place_inset_topomaps, shared_rounded_vlim
     from .topomap import banded_cmap
@@ -295,8 +302,12 @@ def plot_erp_combo(
     names = dict(panels_meta)
     roi_text = " · ".join(s for s in (comp_name, ", ".join(roi_names)) if s)
     c_cnt = max(len(r) for r in rows)
-    layout = [[f"wf_{k}" for k in row] + ["."] * (c_cnt - len(row)) + ["cbar"] for row in rows]
-    layout.append(["legend"] * c_cnt + ["."])
+    layout = [[f"wf_{k}" for k in row] + ["."] * (c_cnt - len(row)) for row in rows]
+    layout.append(["legend"] * c_cnt)
+    scale = ScalarMappable(
+        Normalize(*vlim_shared), banded_cmap(use_cmap, part_looks("topomap", active)("image")["steps"])
+    )
+    bar = {"vlim": vlim_shared, "unit": "µV", "active": active}
 
     panel_specs = {}
     for r_i, row in enumerate(rows):
@@ -313,20 +324,20 @@ def plot_erp_combo(
                     disp = _erp.plot(
                         sd,
                         picks=roi_names,
-                        windows=None,
                         colors=colors,
                         linestyles=linestyles,
                         invert_y=negative_up,
                         group_label=lbl,
                         roi_label=roi_text if first else False,
                         ylim=ylim_shared,
+                        xlim=xlim,
                         compose=True,
                         ax=ax,
                         style=style,
                     )
-                    ax.set_xlim(lo_ms / 1000.0, hi_ms / 1000.0)
                     # Enforce exact unified ylim after journal_l_axes
                     ax.set_ylim(ylim_shared[0], ylim_shared[1])
+                    bar_beside(ax, scale, 0.0, float(tok["inset_ax"]), **bar)  # asks for its room; put level later
                     return disp
 
                 return _draw
@@ -338,7 +349,7 @@ def plot_erp_combo(
         for row in rows:
             for key in row:
                 ax_wf = lead_axes[f"wf_{key}"]
-                place_inset_topomaps(
+                heads = place_inset_topomaps(
                     ax_wf,
                     [topo[(key, l)] for l, _ in lines],
                     info,
@@ -353,21 +364,14 @@ def plot_erp_combo(
                     compose=True,
                     style=style,
                 )
+                ax_wf.child_axes[-1].remove()
+                bar_beside(ax_wf, scale, *_ends_mm(ax_wf, heads), **bar)
 
-    shared_cg = ColorGuide(
-        cmap=banded_cmap(use_cmap, part_looks("topomap", active)("image")["steps"]),
-        norm=Normalize(vlim_shared[0], vlim_shared[1]),
-        unit="µV",
-        quantity="µV",
-    )
     return compose_mosaic(
         layout,
         panel_specs,
-        extra_guides=[shared_cg],
         inset_fn=_place_insets,
         legend_ncol=min(len(lines), 4),
-        cbar_titles={"cbar": "µV"},
-        cbar_height_by_group={"cbar": float(tok["cbar_h"])},
         outer_labels="xy",  # all panels share both scales
         style=style,
         kind="erp_combo",
@@ -466,9 +470,9 @@ def _combo_bar_geometry(
     n_groups: int, n_comp: int, n_conds: int, arrangement: str
 ) -> tuple[str, float, float, float, float, float]:
     """Compute arrangement ('a'/'b') and panel dimensions (mm) within 180 mm."""
-    use_arrangement = arrangement if (n_groups == 1 and n_conds <= 3) else "b"
+    use_arrangement = arrangement if (n_groups == 1 and n_conds <= 2) else "b"
     if use_arrangement == "a":
-        head_mm = 18.0 if n_conds <= 2 else 15.5
+        head_mm = 18.0
         maps_block_w = n_conds * head_mm + max(0, n_conds - 1) * 5.0
         bar_w_mm = min(maps_block_w, max(24.0, 9.5 * n_conds + 7.0))
         if n_comp == 1:
@@ -477,17 +481,16 @@ def _combo_bar_geometry(
         else:
             bar_h_mm = max(21.0, head_mm + 3.0)
             wave_h_mm = max(36.0, n_comp * (bar_h_mm + 5.0) - 5.0)
-        wave_w_mm = 62.0 if n_conds <= 2 else 56.0
+        wave_w_mm = 72.0
     else:
         head_mm = 19.0 if n_conds <= 2 else 17.0 if n_conds == 3 else 15.0
         maps_block_w = n_conds * head_mm + max(0, n_conds - 1) * 5.0
-        if n_groups == 1:
-            bar_w_mm = min(maps_block_w, max(26.0, 12.5 * n_conds + 6.0))
-        else:
-            bar_w_mm = min(64.0, max(32.0, 7.5 * n_groups * n_conds + 10.0))
+        bar_w_mm = min(64.0, max(32.0, 7.5 * n_groups * n_conds + 10.0))
         bar_h_mm = 25.0
-        wave_w_mm = 68.0 if n_conds <= 3 else 58.0
-        wave_h_mm = max(34.0, n_comp * (head_mm + 11.0) - 8.0)
+        wave_w_mm = 72.0
+        wave_h_mm = max(44.0, n_comp * (head_mm + 11.0) - 8.0)
+        if n_groups == 1:  # the bars are as wide as the maps above them
+            bar_w_mm = maps_block_w
     return use_arrangement, head_mm, bar_w_mm, bar_h_mm, wave_w_mm, wave_h_mm
 
 
@@ -535,8 +538,6 @@ def _make_combo_bar_drawer(
             ax.get_legend().remove()
         ax.set_xlabel("")
         ax.set_ylabel(y_label, fontproperties=house_font(active.font_size))
-        if (df_comp["amplitude"] < 0).any():
-            ax.axhline(0.0, color=active.ink, lw=0.5, alpha=0.5, zorder=0)
         if negative_up:
             ax.invert_yaxis()
         return ax
@@ -555,7 +556,7 @@ def _build_combo_bar_layout(use_arrangement: str, n_groups: int, n_comp: int) ->
     if n_groups == 1:
         if n_comp == 1:
             layout.append(["W", "M0", "cbar:M0"])
-            layout.append(["B0", ".", "."])
+            layout.append(["W", "B0", "."])
             layout.append(["legend", "legend", "legend"])
         else:
             w_cols = max(1, n_cols - 2)
@@ -692,7 +693,7 @@ def _draw_erp_combo_bar(
         colors=color_map,
         linestyles=user_linestyles,
         invert_y=negative_up,
-        xlim=(lo_ms / 1000.0, hi_ms / 1000.0),
+        xlim=xlim,
         mask_window=mask_window,
         mask_title=mask_title,
     )
@@ -713,6 +714,7 @@ def _draw_erp_combo_bar(
             specs[m_key] = map_panels[(g_i, w_i)].spec(
                 {"vlim": vlim_shared}, head=head_mm, rows=1, flush=True, style=style
             )
+            specs[m_key].label_panel = w_i == 0  # one letter for all maps, one for all bars
             cbar_heights[f"cbar:{m_key}"] = 0.6 * head_mm
 
     group_order = [lab for _, lab in panels_meta]
@@ -732,6 +734,7 @@ def _draw_erp_combo_bar(
                 style=style,
             ),
             natural_size_mm=(bar_w_mm, bar_h_mm),
+            label_panel=w_i == 0,
         )
 
     layout, legend_inside = _build_combo_bar_layout(use_arrangement, n_groups, n_comp)

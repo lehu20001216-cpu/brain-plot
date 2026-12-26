@@ -94,79 +94,152 @@ class _tfr_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw an already computed power or inter-trial coherence map.
+        Plot a time-frequency power or inter-trial coherence (ITC) map.
+
+        Draws precomputed time-frequency values on a logarithmic frequency axis with a dashed vertical line at time zero.
+        With ``by="electrode"``, draws one small spectrogram per channel arranged on a 2-D head outline.
 
         Parameters
         ----------
-        data : numpy.ndarray | mne.time_frequency.AverageTFR | mne.time_frequency.EpochsTFR
-            Real frequency by time matrix of shape ``(n_freqs, n_times)``, or
-            an MNE TFR with channel and optional
-            epoch axes. No time-frequency transform, baseline, power conversion,
-            ITC computation or logarithm is applied.
+        data : mne.time_frequency.AverageTFR | mne.time_frequency.EpochsTFR | array-like
+            Real 2-D ``(n_freqs, n_times)`` array (with ``times`` and ``freqs``) or an MNE TFR object. With
+            ``by="electrode"``, a multi-channel MNE TFR object or a 3-D ``(n_channels, n_freqs, n_times)`` array (with
+            ``times``, ``freqs`` and ``info``). Complex coefficients raise ``ValueError``.
+        values : None
+            Unused for time-frequency plots (shared with :func:`brainplot.tfr.plot`). Leave as None.
+        picks : str | int | slice | list | None
+            Channels to select from an MNE TFR (one physical channel type). Several named channels are averaged
+            automatically. If ``"auto"`` (default), selects a single representative channel.
+        combine : "mean" | None
+            With MNE TFR objects, ``"mean"`` averages across selected channels and (for ``EpochsTFR``) across epochs.
+            Without it, multi-channel or multi-epoch objects raise unless a list of ``picks`` or a single-channel
+            ``EpochsTFR`` is given. Defaults to None.
         times : array-like of float | None
-            Strictly increasing sample times for arrays, in seconds,
-            not milliseconds. MNE objects supply their own time grid.
-        freqs : array-like of float | None
-            Strictly increasing positive frequency bin centers in Hertz for
-            arrays. Required with array input, as is ``times``. MNE objects
-            supply their own frequencies.
-        picks : str | array-like | None
-            MNE channel selection. Select one physical channel type at a time.
-            Applied to a copy; never changes the input.
-        combine : {'mean', None}
-            With MNE objects, 'mean' computes an arithmetic mean over selected
-            channels and, for EpochsTFR, over epochs. Without an explicit combiner,
-            only singleton channel and epoch dimensions may be squeezed.
-        measure : {'power', 'itc'}
-            Meaning of the plotted values. ITC must already be a fraction in
-            [0, 1]; it does not represent phase or complex coefficients.
-        unit : str | None
-            Label of the supplied power values, e.g. 'dB' for values already
-            converted to decibels. ITC is dimensionless (None or 'fraction').
-        vlim : (float, float) | None
-            Explicit color limits. By default as in the spec renderer: power
-            is symmetric and rounded up to 0.1; ITC starts at zero and its
-            upper limit is rounded up to 0.01.
+            Strictly increasing sample times in seconds for array input. MNE TFR objects supply their own and raise
+            ``ValueError`` if ``times`` is also passed.
+        mask : array-like | tuple | list of tuple | None
+            Optional significance mask: a 2-D ``(n_freqs, n_times)`` boolean array or MNE cluster test result drawn as
+            stepped outlines, or a 1-D boolean array or ``(start, stop)`` intervals in seconds drawn as a bar above the time
+            axis.
+        alpha : float | None
+            Significance threshold for MNE cluster test results passed to ``mask``. Defaults to 0.05.
+        vlim : tuple of float | None
+            Explicit colour limits ``(vmin, vmax)``. If None (default), symmetric around zero (rounded up to 0.1) for power,
+            or ``(0, vmax)`` (rounded up to 0.01) for ITC.
         cmap : str | matplotlib.colors.Colormap | None
-            Override the scientific colormap; unrelated to the theme palette.
-        mask : array-like or MNE cluster result | None
-            Optional 2-D ``(n_freqs, n_times)`` boolean mask or MNE cluster test result
-            drawn as stepped contours (or 1-D time mask / intervals drawn as a bar).
-        alpha : float, default 0.05
-            Significance threshold used when ``mask`` is an MNE cluster test result.
-        time_unit : {"ms", "s"}, optional
-            Display milliseconds (default) or seconds. Input and plotted
-            coordinates remain in seconds.
-        ax, cax : matplotlib.axes.Axes | None
-            If ``ax`` is None, create an axes. Pass ``cax`` only for an
-            explicit colorbar in the same Figure. No colorbar is added when
-            ``cax`` is omitted.
-        style : brainplot.Style | str | None
-            Per-call brainplot style or preset. Does not change Matplotlib globals.
+            Colormap for the figure. If None (default), the active style or figure default is used.
+        unit : str | None
+            Label of the power values, such as ``"dB"``. With ``baseline`` and ``mode="logratio"``, ``unit="dB"`` (or
+            ``quantity="dB"``) multiplies ``log10(ratio)`` by 10 to give decibels; ``unit="dB"`` is refused with other
+            baseline modes except ``"mean"``. A power unit such as ``"µV²"`` is refused with every baseline mode except
+            ``"mean"``. For ``measure="itc"``, only None or ``"fraction"`` is accepted.
+        time_unit : "ms" | "s"
+            Unit written on the time axis. Arguments stay in seconds either way. Defaults to ``"ms"``.
+        baseline : tuple of float | None
+            Time interval ``(tmin, tmax)`` in seconds for baseline correction of power; either end may be None to use the
+            start or end of the epoch. Refused when ``measure="itc"``. Defaults to None (no baseline correction).
+        mode : "mean" | "ratio" | "logratio" | "percent" | "zscore" | "zlogratio" | None
+            Baseline correction method, as in MNE. Requires ``baseline``; raises ``ValueError`` if given without
+            ``baseline`` or with ``measure="itc"``. Defaults to ``"logratio"`` when ``baseline`` is set. ``"logratio"`` and
+            ``"zlogratio"`` require strictly positive power values unless ``force=True``.
+        measure : "power" | "itc"
+            Quantity represented by the values: ``"power"`` (default) or ``"itc"`` (inter-trial coherence, already a real
+            fraction in ``[0, 1]`` without baseline correction).
+        freqs : array-like of float | None
+            Strictly increasing positive frequencies in Hz for array input. MNE TFR objects supply their own and raise
+            ``ValueError`` if ``freqs`` is also passed.
+        by : "electrode" | None
+            If ``"electrode"``, draw one spectrogram per channel positioned inside a 2-D head outline. Defaults to None.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        cax : matplotlib.axes.Axes | None
+            Axes for the colour bar, in the same figure as ``ax``. If None (default), a colour bar is placed automatically.
+        force : bool | None
+            With ``baseline``, apply baseline correction even if the data are already baseline-corrected or contain
+            non-positive values. Defaults to False.
+        quantity : str | None
+            Colour-bar label override that also keeps this colour scale apart from other panels in a composed figure. With
+            ``baseline`` and ``mode="logratio"``, ``quantity="dB"`` converts ``log10(ratio)`` to decibels (``10 * log10``).
+        split : str | int | list | None
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
+            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
+            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Lower and upper end of the x axis. For time axes, values are in seconds. If None (default), what the data need.
+        ylim : tuple of float | None
+            Lower and upper end of the y axis, in the unit it shows. If None (default), what the curves need.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Parts
+        See Also
+        --------
+        brainplot.tfr.tfr_topomap : Time-frequency map linked to scalp topographies at chosen moments.
+        brainplot.tfr.waveform_tfr : ERP waveform stacked above a time-frequency spectrogram.
+        brainplot.tfr.psd : One-dimensional power spectral density curves.
+        mne.time_frequency.AverageTFR.plot : The MNE-Python method for plotting a TFR.
+
+        Notes
         -----
-        image : surface that shows values as colour (cmap, alpha)
-        significance : mark of significant times, cells or electrodes (color, width, alpha)
-        event_line : vertical line at time zero (color, width, style, alpha)
-        colorbar : colour bar (size, length, label)
+        Channels in ``info["bads"]`` are excluded unless named in ``picks``. ``bp.tfr.tfr`` does not compute wavelets or
+        short-time Fourier transforms; compute the TFR upstream in MNE, FieldTrip or EEGLAB.
+
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``image``: surface that shows values as colour (cmap, alpha)
+        - ``significance``: mark of significant times, cells or electrodes (color, width, alpha)
+        - ``event_line``: vertical line at time zero (color, width, style, alpha)
+        - ``colorbar``: colour bar (size, length, label)
 
         Style any part via ``parts={'image': {'cmap': 'viridis'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        Morlet power at PO8 from the ERP CORE N170 trials, baseline-corrected to decibels:
+
+        >>> import numpy as np
+        >>> import brainplot as bp
+        >>> trials, _ = bp.datasets.n170_trials()
+        >>> tfr = trials.compute_tfr("morlet", np.arange(6, 21, 2.0), n_cycles=3.0, average=True, verbose="ERROR")
+        >>> fig = bp.tfr.tfr(tfr, picks="PO8", baseline=(-0.2, 0.0), mode="logratio", unit="dB")
         """
 
 tfr: _tfr_fn
-r"""Draw an already computed power or inter-trial coherence map."""
+r"""Plot a time-frequency power or inter-trial coherence (ITC) map."""
 
 class _psd_fn(Protocol):
     panel: Any
@@ -211,78 +284,162 @@ class _psd_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw 1-D power spectral density curve(s) with optional error ribbons, log-x, spatial colors, and band shading.
+        Plot one-dimensional power spectral density (PSD) curves.
+
+        Draws power or decibel spectra against frequency, with optional confidence bands, canonical frequency-band markers,
+        logarithmic frequency axis, spatial channel colouring, or a log-log 1/f aperiodic fit (``aperiodic=True``).
 
         Parameters
         ----------
-        freqs : array-like of float, shape (n_freqs,)
-            Strictly increasing non-negative frequencies in Hz.
-        psd : array-like of float, shape (n_freqs,) or (n_curves, n_freqs)
-            Prepared PSD values: power, or dB when ``unit`` or ``db=False`` says so.
-        ci : bool, float, {'se'}, array-like, or None
-            Uncertainty band around each curve: ``False``/``None`` draws none; ``True``/float in ``(0, 1)`` or ``'se'``
-            for ``{name: (n_subjects, n_freqs)}``; or a precomputed half-width array matching ``psd``.
-        labels : sequence of str | None
-            Optional curve labels for the legend.
-        bands : dict[str, tuple[float, float]] | sequence[tuple[str, float, float]] | bool | None
-            Canonical frequency bands to shade. Pass ``True`` for Delta/Theta/Alpha/Beta/Gamma,
-            or a dict/sequence of ``(name, lo_hz, hi_hz)``.
-        fmin, fmax : float | None
-            Optional frequency display limits in Hz.
-        db : bool | None, optional
-            ``True`` converts power to decibels, ``False`` draws the values as they are. By default power is converted
-            and values whose ``unit`` is in dB are not; an array needs ``unit`` or ``db``.
-        xscale : {'linear', 'log'}, default 'linear'
-            Frequency x-axis scale. ``'log'`` drops non-positive bins (such as 0 Hz DC)
-            before applying logarithmic scaling.
-        info : mne.Info | None, optional
-            Sensor metadata used when ``spatial_colors=True``.
-        spatial_colors : bool, default False
-            When True (and ``info`` has valid 3-D sensor coordinates matching the curves),
-            color each channel curve by its 3-D scalp position and draw a compact sensor legend inset.
+        data : mne.time_frequency.Spectrum | mne.time_frequency.EpochsSpectrum | dict | array-like
+            What to draw:
+
+            - MNE ``Spectrum`` or ``EpochsSpectrum``: one curve (channel mean by default) or one curve per channel with
+              ``combine=False`` or ``spatial_colors=True``.
+            - ``{condition: Spectrum}``: one curve per condition.
+            - ``{condition: (n_subjects, n_freqs)}`` (with ``freqs=``): mean per condition, with optional ``ci`` band.
+            - 1-D frequency array in Hz (strictly increasing, non-negative) when ``psd_values`` is supplied.
+        psd_values : array-like | None
+            Prepared PSD values of shape ``(n_freqs,)`` or ``(n_curves, n_freqs)`` when ``data`` is the frequency vector.
+        picks : str | int | slice | list | None
+            Channels to select from MNE Spectrum objects. Channels in ``info["bads"]`` are excluded.
+        combine : "mean" | False | None
+            For MNE Spectrum objects, ``"mean"`` averages selected channels and ``False`` keeps one curve per channel
+            (needed for ``spatial_colors=True``). If None (default), averages channels unless ``spatial_colors=True``.
+        ci : bool | float | "se" | array-like | None
+            Shaded uncertainty band around each curve: ``True`` (95% CI), float in ``(0, 1)``, or ``"se"`` over epochs or
+            participants, or a non-negative finite half-width array matching ``psd_values``. If None (default), no band.
         unit : str | None
-            Unit of ``psd``, such as ``'µV²/Hz'`` or ``'dB'``. Power in ``'µV²/Hz'`` drawn in decibels is labelled
-            ``'dB re 1 µV²/Hz'``. MNE ``Spectrum`` objects bring their own.
-        colors : sequence | mapping | None
-            One colour per curve, in order or by name.
+            Unit of the supplied values, such as ``"µV²/Hz"`` or ``"dB"``. Required for array input when ``db`` is None.
+            MNE Spectrum objects supply their own.
+        db : bool | None
+            If True, convert strictly positive power to decibels (``10 * log10``). If False, draw values as given. If None
+            (default), MNE spectra and non-dB arrays are converted to decibels; raises ``ValueError`` if ``unit`` is in dB
+            with all non-negative values or if ``db=True`` with negative values.
+        fmin : float | None
+            Lower frequency display limit in Hz. Must be less than ``fmax`` with at least two frequency bins in range.
+        fmax : float | None
+            Upper frequency display limit in Hz.
+        xscale : "linear" | "log"
+            Frequency axis scale. ``"log"`` drops non-positive frequencies (such as 0 Hz DC). Defaults to ``"linear"``.
+        bands : bool | dict | sequence of tuple | None
+            Mark canonical frequency bands above the curves: True marks Delta (1–4 Hz), Theta (4–8 Hz), Alpha (8–13 Hz),
+            Beta (13–30 Hz) and Gamma (30–80 Hz), or pass ``{name: (fmin, fmax)}`` or ``[(name, fmin, fmax), ...]``.
+        info : mne.Info | None
+            For arrays with a row per channel: the channels of these rows. MNE objects bring their own.
+        colors : list of color | dict | None
+            One matplotlib color per curve, in order or as ``{condition: color}``. A dict may name some of the conditions
+            only. If None (default), the colors of the active theme.
+        labels : str | sequence of str | None
+            Curve names for the legend; length must match the number of curves.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        spatial_colors : bool | None
+            If True, colour each channel curve by its 3-D sensor position in ``info`` and add a head-outline legend inset.
+            Cannot be combined with ``colors``. Defaults to False.
         band_label : str | None
-            Optional caption description for the ``ci`` band.
+            Description of the error band for the caption, such as ``"95%% CI, within subjects"``.
         ax : matplotlib.axes.Axes | None
-            Target axes, or None to create one.
-        style : brainplot.Style | str | None
-            Per-call style or preset.
+            Draw into these axes. If None (default), a figure is made.
+        aperiodic : bool | None
+            If True, draw log-log power spectra with a dashed 1/f asymmetric least-squares fit and shaded oscillatory power
+            above the fit; fit offsets and exponents are stored on ``ax._brainplot_stats``. Defaults to False.
+        fit_range : tuple of float | None
+            Frequency range ``(fmin, fmax)`` in Hz used when ``aperiodic=True`` (at least five positive bins). Defaults to
+            the full positive frequency range.
+        fits : dict | None
+            Precomputed ``{name: (offset, exponent)}`` aperiodic fits (for example from specparam) drawn instead of the
+            built-in fit when ``aperiodic=True``.
+        split : str | int | list | None
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
+            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
+            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        within : bool | str | list of str | None
+            Remove between-participant differences from the ``ci`` band (Cousineau–Morey [1]_ [2]_). True when every factor
+            varies within participants, or the names of the factors that do. Defaults to None.
+        order : list of str | None
+            Order of the conditions, in the legend and in the colors. If None (default), the order in the data.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Lower and upper end of the x axis. For time axes, values are in seconds. If None (default), what the data need.
+        ylim : tuple of float | None
+            Lower and upper end of the y axis, in the unit it shows. If None (default), what the curves need.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. In a
-            table, left out, it is the ``group`` of people. A column of the DataFrame or, for ``{'Face/Intact': ...}``,
-            a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
-        within :
-            Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame pass ``True`` (the
-            subject column says who was in which condition); for a table of averages name the column.
-        order :
-            Order of conditions or factor levels, such as ``['rep', 'met', 'lit']``.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Parts
+        See Also
+        --------
+        brainplot.tfr.tfr : Time-frequency power and ITC maps.
+        brainplot.topo.topomap : Scalp topographies of band power.
+        mne.time_frequency.Spectrum.plot : The MNE-Python method for plotting a spectrum.
+
+        Notes
         -----
-        line : main curve (color, width, style, alpha)
-        band : shaded interval around a curve (color, alpha)
-        fit : fitted line (color, width, style, alpha)
-        window : marked stretch of time or frequency (color, width, alpha)
-        window_name : name of a window, or of the moment a map shows (color, size, weight)
-        legend : key (loc, ncol, size, color)
+        With ``aperiodic=True``, the built-in fit is an asymmetric least-squares line in log-log space without a knee or
+        explicit peak model; compute fits upstream with specparam and pass ``fits`` when those matter.
+
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``line``: main curve (color, width, style, alpha)
+        - ``band``: shaded interval around a curve (color, alpha)
+        - ``fit``: fitted line (color, width, style, alpha)
+        - ``window``: marked stretch of time or frequency (color, width, alpha)
+        - ``window_name``: name of a window, or of the moment a map shows (color, size, weight)
+        - ``legend``: key (loc, ncol, size, color)
 
         Style any part via ``parts={'line': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        References
+        ----------
+        .. [1] Cousineau, D. (2005). Confidence intervals in within-subject designs: A simpler solution to Loftus and Masson's
+           method. *Tutorials in Quantitative Methods for Psychology*, 1(1), 42–45. https://doi.org/10.20982/tqmp.01.1.p042
+        .. [2] Morey, R. D. (2008). Confidence intervals from normalized data: A correction to Cousineau (2005). *Tutorials in
+           Quantitative Methods for Psychology*, 4(2), 61–64. https://doi.org/10.20982/tqmp.04.2.p061
+
+        Examples
+        --------
+        Power spectrum of the ERP CORE N170 trials with canonical frequency bands and 95% confidence interval:
+
+        >>> import brainplot as bp
+        >>> trials, _ = bp.datasets.n170_trials()
+        >>> spec = trials.compute_psd(fmin=1.0, fmax=20.0, verbose="ERROR")
+        >>> fig = bp.tfr.psd(spec, picks=["PO7", "PO8"], ci=0.95, bands=True)
         """
 
 psd: _psd_fn
-r"""Draw 1-D power spectral density curve(s) with optional error ribbons, log-x, spatial colors, and band shading."""
+r"""Plot one-dimensional power spectral density (PSD) curves."""
 
 class _tfr_topomap_fn(Protocol):
     panel: Any
@@ -320,33 +477,142 @@ class _tfr_topomap_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Render a TFR spectrogram linked to scalp topomaps at specified ``timefreqs``.
+        Plot a time-frequency map linked to scalp topographies at selected time-frequency points or windows.
+
+        Draws the channel-averaged spectrogram below one or more scalp maps, with connecting lines linking each map to its
+        marked point (open ring) or window (dashed box) on the spectrogram. Passing a dict of conditions compares them on
+        shared time-frequency moments and colour scales.
 
         Parameters
         ----------
-        data : AverageTFR | EpochsTFR | np.ndarray | dict
-            Multi-channel MNE TFR object (several by name share moments and scales) or real 3-D ``(n_channels, n_freqs, n_times)`` array.
-        timefreqs : sequence of (time, freq) or (tmin, tmax, fmin, fmax) | None
-            Time-frequency points or windows (in seconds and Hz) for the scalp topomaps.
+        data : mne.time_frequency.AverageTFR | mne.time_frequency.EpochsTFR | array-like | dict
+            Multi-channel MNE TFR object, a 3-D ``(n_channels, n_freqs, n_times)`` real array (with ``times``, ``freqs`` and
+            ``info``), or ``{condition: tfr}`` to compare conditions on shared moments and scales.
+        values : None
+            Unused for time-frequency plots (shared with :func:`brainplot.tfr.plot`). Leave as None.
+        picks : str | int | slice | list | None
+            Channels averaged for the time-frequency spectrogram. The scalp maps still show all good channels of the same
+            physical type. If None (default), all good channels are averaged.
+        times : array-like of float | None
+            Strictly increasing sample times in seconds for array input. MNE TFR objects supply their own and raise
+            ``ValueError`` if ``times`` is also passed.
+        vlim : tuple of float | None
+            Explicit colour limits ``(vmin, vmax)`` applied to both the spectrogram and the scalp maps (unless overridden in
+            ``topomap_args``). If None (default), the spectrogram and scalp maps choose separate scales from their own data.
+        cmap : str | matplotlib.colors.Colormap | None
+            Colormap for the figure. If None (default), the active style or figure default is used.
+        unit : str | None
+            Label of the power values, such as ``"dB"``. With ``baseline`` and ``mode="logratio"``, ``unit="dB"`` (or
+            ``quantity="dB"``) multiplies ``log10(ratio)`` by 10 to give decibels; ``unit="dB"`` is refused with other
+            baseline modes except ``"mean"``. A power unit such as ``"µV²"`` is refused with every baseline mode except
+            ``"mean"``. For ``measure="itc"``, only None or ``"fraction"`` is accepted.
+        time_unit : "ms" | "s"
+            Unit written on the time axis. Arguments stay in seconds either way. Defaults to ``"ms"``.
+        baseline : tuple of float | None
+            Time interval ``(tmin, tmax)`` in seconds for baseline correction of power; either end may be None to use the
+            start or end of the epoch. Refused when ``measure="itc"``. Defaults to None (no baseline correction).
+        mode : "mean" | "ratio" | "logratio" | "percent" | "zscore" | "zlogratio" | None
+            Baseline correction method, as in MNE. Requires ``baseline``; raises ``ValueError`` if given without
+            ``baseline`` or with ``measure="itc"``. Defaults to ``"logratio"`` when ``baseline`` is set. ``"logratio"`` and
+            ``"zlogratio"`` require strictly positive power values unless ``force=True``.
+        measure : "power" | "itc"
+            Quantity represented by the values: ``"power"`` (default) or ``"itc"`` (inter-trial coherence, already a real
+            fraction in ``[0, 1]`` without baseline correction).
+        freqs : array-like of float | None
+            Strictly increasing positive frequencies in Hz for array input. MNE TFR objects supply their own and raise
+            ``ValueError`` if ``freqs`` is also passed.
+        info : mne.Info | None
+            For arrays with a row per channel: the channels of these rows. MNE objects bring their own.
+        sensors : bool | str | None
+            How to draw sensor markers on the scalp map (True, False, or a matplotlib marker string). If None (default),
+            follows the active style.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        timefreqs : "auto" | sequence of tuple | None
+            Sequence of ``(time, freq)`` points or ``(tmin, tmax, fmin, fmax)`` windows in seconds and Hz at which to draw
+            scalp maps. If ``"auto"`` or None (default), selects up to two post-stimulus peak points at least a quarter of the
+            time span or one octave apart.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        topomap_args : dict | None
+            Extra keyword arguments forwarded to the scalp-map renderer, such as ``{"vlim": (-2.0, 2.0)}``.
+        force : bool | None
+            With ``baseline``, apply baseline correction even if the data are already baseline-corrected or contain
+            non-positive values. Defaults to False.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Lower and upper end of the x axis. For time axes, values are in seconds. If None (default), what the data need.
+        ylim : tuple of float | None
+            Lower and upper end of the y axis, in the unit it shows. If None (default), what the curves need.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Parts
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
+
+        See Also
+        --------
+        brainplot.tfr.tfr : Single time-frequency map or per-electrode head grid.
+        brainplot.tfr.waveform_tfr : ERP waveform stacked above a time-frequency map.
+        brainplot.erp.butterfly_topomap : Butterfly ERP linked to scalp maps.
+        mne.time_frequency.AverageTFR.plot_joint : The MNE-Python function for the same layout.
+
+        Notes
         -----
-        event_line : vertical line at time zero (color, width, style, alpha)
-        mark : observed or chosen value (edge_color, edge_width)
-        image : surface that shows values as colour (cmap, alpha)
-        contour : contour lines of a scalp map (color, width, alpha)
-        head : head outline, nose and ears (color, width, alpha)
-        window_name : name of a window, or of the moment a map shows (color, size, weight)
-        link : line joining the values of one person, fixations in order, or a map and its moment (color, width, style, alpha)
-        colorbar : colour bar (size, length, label)
+        ``tfr_topomap`` creates its own figure and does not accept ``ax``, ``subfig`` or ``cax``. Channels in
+        ``info["bads"]`` are excluded.
+
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``event_line``: vertical line at time zero (color, width, style, alpha)
+        - ``mark``: observed or chosen value (edge_color, edge_width)
+        - ``image``: surface that shows values as colour (cmap, alpha)
+        - ``contour``: contour lines of a scalp map (color, width, alpha)
+        - ``head``: head outline, nose and ears (color, width, alpha)
+        - ``window_name``: name of a window, or of the moment a map shows (color, size, weight)
+        - ``link``: line joining the values of one person, fixations in order, or a map and its moment (color, width, style, alpha)
+        - ``colorbar``: colour bar (size, length, label)
 
         Style any part via ``parts={'event_line': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        Time-frequency map with scalp maps at two chosen time-frequency windows:
+
+        >>> import numpy as np
+        >>> import brainplot as bp
+        >>> trials, _ = bp.datasets.n170_trials()
+        >>> tfr = trials.compute_tfr("morlet", np.arange(6, 21, 2.0), n_cycles=3.0, average=True, verbose="ERROR")
+        >>> fig = bp.tfr.tfr_topomap(tfr, timefreqs=[(0.12, 0.20, 6.0, 10.0), (0.25, 0.40, 10.0, 14.0)],
+        ...                          baseline=(-0.2, 0.0), mode="logratio", unit="dB")
         """
 
 tfr_topomap: _tfr_topomap_fn
-r"""Render a TFR spectrogram linked to scalp topomaps at specified ``timefreqs``."""
+r"""Plot a time-frequency map linked to scalp topographies at selected time-frequency points or windows."""
 
 class _waveform_tfr_fn(Protocol):
     panel: Any
@@ -379,30 +645,125 @@ class _waveform_tfr_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Stacked ERP waveform + TFR power spectrogram sharing the time axis.
+        Plot an ERP waveform stacked above a time-frequency spectrogram on a shared time axis.
 
-        ``colors`` gives one colour per condition of the waveform, in order or by name.
+        When ``tfr`` is a dict of conditions, draws one spectrogram per condition below the waveform panel. If the waveform
+        and spectrogram have different time spans, single-column stacks are cropped to their overlapping time range.
 
-        Parts
+        Parameters
+        ----------
+        evoked : mne.Evoked | dict | pandas.DataFrame
+            ERP data for the upper waveform panel, in any form accepted by :func:`brainplot.erp.waveform`. Passing
+            ``(tfr, evoked)`` in reversed order raises ``TypeError``.
+        tfr : mne.time_frequency.AverageTFR | mne.time_frequency.EpochsTFR | dict
+            Precomputed time-frequency object for the lower spectrogram panel, or ``{condition: tfr}`` for one spectrogram per
+            condition.
+        picks : str | int | slice | list | None
+            Channels shared by the waveform and spectrogram panels (averaged in the spectrogram with ``combine="mean"``).
+            If ``"auto"`` (default), picks one representative midline channel.
+        mask_window : tuple of float | list of tuple | None
+            Time window ``(start, stop)`` to shade, in seconds, or a list of them.
+        mask_title : str | list of str | None
+            Name drawn above each shaded window, such as ``"N170"``.
+        unit : str | None
+            Label of the power values, such as ``"dB"``. With ``baseline`` and ``mode="logratio"``, ``unit="dB"`` (or
+            ``quantity="dB"``) multiplies ``log10(ratio)`` by 10 to give decibels; ``unit="dB"`` is refused with other
+            baseline modes except ``"mean"``. A power unit such as ``"µV²"`` is refused with every baseline mode except
+            ``"mean"``. For ``measure="itc"``, only None or ``"fraction"`` is accepted.
+        baseline : tuple of float | None
+            Time interval ``(tmin, tmax)`` in seconds for baseline correction of power; either end may be None to use the
+            start or end of the epoch. Refused when ``measure="itc"``. Defaults to None (no baseline correction).
+        mode : "mean" | "ratio" | "logratio" | "percent" | "zscore" | "zlogratio" | None
+            Baseline correction method, as in MNE. Requires ``baseline``; raises ``ValueError`` if given without
+            ``baseline`` or with ``measure="itc"``. Defaults to ``"logratio"`` when ``baseline`` is set. ``"logratio"`` and
+            ``"zlogratio"`` require strictly positive power values unless ``force=True``.
+        colors : list of color | dict | None
+            One matplotlib color per curve, in order or as ``{condition: color}``. A dict may name some of the conditions
+            only. If None (default), the colors of the active theme.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        force : bool | None
+            With ``baseline``, apply baseline correction even if the data are already baseline-corrected or contain
+            non-positive values. Defaults to False.
+        invert_y : bool | None
+            If True, negative voltage points up. If None (default), the active style decides; the default style has positive
+            voltage up.
+        cmap : str | matplotlib.colors.Colormap | None
+            Colormap for the figure. If None (default), the active style or figure default is used.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Lower and upper end of the x axis. For time axes, values are in seconds. If None (default), what the data need.
+        ylim : tuple of float | None
+            Lower and upper end of the y axis, in the unit it shows. If None (default), what the curves need.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
+
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
+
+        See Also
+        --------
+        brainplot.erp.waveform : Standalone ERP waveform plot.
+        brainplot.tfr.tfr : Standalone time-frequency spectrogram.
+        brainplot.tfr.tfr_topomap : Time-frequency map linked to scalp maps.
+
+        Notes
         -----
-        line : main curve (color, width, style, alpha)
-        band : shaded interval around a curve (color, alpha, edge_width)
-        event_line : vertical line at time zero (color, width, style, alpha)
-        zero_line : line at value zero (color, width, style, alpha)
-        window : marked stretch of time or frequency (color, alpha)
-        window_name : name of a window, or of the moment a map shows (color, size, weight)
-        significance : mark of significant times, cells or electrodes (color, width, y, alpha)
-        name : name of an electrode, condition, state or region (color, size, weight, loc)
-        legend : key (loc, ncol, size, color)
-        image : surface that shows values as colour (cmap, alpha)
-        colorbar : colour bar (size, length, label)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``line``: main curve (color, width, style, alpha)
+        - ``band``: shaded interval around a curve (color, alpha, edge_width)
+        - ``event_line``: vertical line at time zero (color, width, style, alpha)
+        - ``zero_line``: line at value zero (color, width, style, alpha)
+        - ``window``: marked stretch of time or frequency (color, alpha)
+        - ``window_name``: name of a window, or of the moment a map shows (color, size, weight)
+        - ``significance``: mark of significant times, cells or electrodes (color, width, y, alpha)
+        - ``name``: name of an electrode, condition, state or region (color, size, weight, loc)
+        - ``legend``: key (loc, ncol, size, color)
+        - ``image``: surface that shows values as colour (cmap, alpha)
+        - ``colorbar``: colour bar (size, length, label)
 
         Style any part via ``parts={'line': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        Face ERP and Morlet power at PO8 on one time axis:
+
+        >>> import numpy as np
+        >>> import brainplot as bp
+        >>> trials, _ = bp.datasets.n170_trials()
+        >>> tfr = trials.compute_tfr("morlet", np.arange(6, 21, 2.0), n_cycles=3.0, average=True, verbose="ERROR")
+        >>> fig = bp.tfr.waveform_tfr(trials.average(), tfr, picks="PO8",
+        ...                           baseline=(-0.2, 0.0), mode="logratio", unit="dB")
         """
 
 waveform_tfr: _waveform_tfr_fn
-r"""Stacked ERP waveform + TFR power spectrogram sharing the time axis."""
+r"""Plot an ERP waveform stacked above a time-frequency spectrogram on a shared time axis."""
 
 def __getattr__(name: str) -> Any: ...

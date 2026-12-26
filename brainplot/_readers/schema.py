@@ -328,6 +328,8 @@ class AnalysisBundle:
             if self.montage is not None:
                 dig = mne.channels.make_dig_montage(ch_pos=self.montage.to_pos_dict(), coord_frame="head")
                 info.set_montage(dig, on_missing="ignore")
+            marked = {*self.aux.get("bads", ()), *self.aux.get("bad_channels", ())}
+            info["bads"] = [ch for ch in self.ch_names if ch in marked]
             return info
         except Exception:
             return None

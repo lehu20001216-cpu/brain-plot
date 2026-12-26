@@ -171,7 +171,26 @@ def test_pyproject_pep639_and_fonts_packaging_metadata() -> None:
     requires = data["build-system"]["requires"]
     assert any(r.startswith("setuptools>=77") for r in requires), requires
     assert data["project"]["license"] == "MIT"
-    assert data["project"]["license-files"] == ["LICENSE"]
+    licenses = data["project"]["license-files"]
+    assert "LICENSE" in licenses
+    for folder, notice, marker in (
+        ("_data", "ERP-CORE.txt", "https://creativecommons.org/licenses/by/4.0/"),
+        ("fonts", "OFL.txt", "SIL Open Font License"),
+    ):
+        directory = REPO_ROOT / "brainplot" / folder
+        path = directory / notice
+        assert path.relative_to(REPO_ROOT).as_posix() in licenses
+        assert notice in data["tool"]["setuptools"]["package-data"][f"brainplot.{folder}"]
+        attribution = path.read_text(encoding="utf-8")
+        assert marker in attribution
+        for asset in directory.rglob("*"):
+            if asset.is_file() and asset != path and "__pycache__" not in asset.parts:
+                name = asset.relative_to(directory).as_posix()
+                if folder == "fonts":
+                    assert name in {f"Arimo-{style}.ttf" for style in ("Regular", "Bold", "Italic", "BoldItalic")}
+                    assert "Arimo" in attribution
+                else:
+                    assert name in attribution.split()
     assert "brainplot.fonts" in data["tool"]["setuptools"]["packages"]
     assert data["tool"]["setuptools"]["package-data"]["brainplot.fonts"] == ["*.ttf", "OFL.txt"]
 

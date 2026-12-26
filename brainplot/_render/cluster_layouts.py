@@ -40,7 +40,6 @@ __all__ = ["plot_cluster_columns", "plot_cluster_waves"]
 
 _MARK_FRAC = 0.5
 # Beside the looks of their parts: small dots without rings
-_WHITE_DOT = dict(color="white", edge_color="black", edge_width=0.3, size=1.9)
 _BLACK_DOT = dict(color="black", size=2.2)
 
 
@@ -61,12 +60,7 @@ def _fmt_ms_range(lo: float, hi: float) -> str:
     return f"{_fmt_ms(lo)} to {_fmt_ms(hi)} ms" if hi < 0.0 else f"{_fmt_ms(lo)}–{_fmt_ms(hi)} ms"
 
 
-def _format_cluster_p(p_val: float, n_perm: int) -> str:
-    if n_perm > 0:
-        floor = 1.0 / float(n_perm)
-        if p_val <= floor + 1e-12:
-            txt = f"{floor:.4f}".rstrip("0").rstrip(".") if floor >= 1e-4 else f"{floor:.2g}"
-            return f"p < {txt}"
+def _format_cluster_p(p_val: float) -> str:
     return f"p = {p_val:.3f}" if p_val >= 0.001 else f"p = {p_val:.4f}".rstrip("0").rstrip(".")
 
 
@@ -119,24 +113,24 @@ def _draw_cluster_map(
     info: Any,
     coords: np.ndarray,
     *,
-    white_idx: Sequence[int] = (),
+    marked_idx: Sequence[int] = (),
     black_idx: Sequence[int] = (),
     unit: str,
     active: Any,
     style: Any,
     topo_kw: dict[str, Any],
 ) -> tuple[Any, Any]:
-    """Draw one scalp map with fixed-size white/black electrode dots (contours untouched)."""
+    """Draw one scalp map with fixed-size electrode dots (contours untouched)."""
     with call_scope(figure="topomap"):
         m_ax = fig.add_axes(rect)
         apply_style(m_ax, style, mode="topomap")
         look = part_looks("topomap", active)
         im, _ = draw_topomap(vec, info, axes=m_ax, mask=None, look=look, **topo_kw)
         m_ax._brainplot_cbar_unit = unit
-        others = look("significance", base=_WHITE_DOT) if len(white_idx) else None
+        others = look("significance") if len(marked_idx) else None
         if others:
             dot = dict(ls="None", marker=others["marker"], ms=others["size"], mfc=others["color"], zorder=5)
-            xy = coords[list(white_idx)]
+            xy = coords[list(marked_idx)]
             line = m_ax.plot(xy[:, 0], xy[:, 1], mec=others["edge_color"], mew=others["edge_width"], **dot)
             tag("significance", *line)
         chosen = look("sensor", base=_BLACK_DOT, show=True) if len(black_idx) else None
@@ -260,7 +254,7 @@ def _columns_caption(
     parts = [
         f"Rasters show the {statistic}-statistic per electrode and time (Left, Midline, Right, anterior to posterior){outline}.",
         f"Scalp maps show the mean {statistic} of each {'given time window' if custom_windows else 'time bin'} on a shared scale; "
-        "white dots mark electrodes significant in at least half of the bin's samples.",
+        "dots mark electrodes significant in at least half of the bin's samples.",
     ]
     if empty := [e["title"] for e in parsed if not e["has_sig"]]:
         parts.append(f"No significant cluster was found for {', '.join(empty)}.")
@@ -460,7 +454,7 @@ def _draw_columns_topomaps(
             fontproperties=house_font(5.5),
             color=active.ink,
         )
-        for m_idx, (vec, white_idx, b_lbl) in enumerate(entry["maps"]):
+        for m_idx, (vec, marked_idx, b_lbl) in enumerate(entry["maps"]):
             mx = left_m + m_idx * (map_mm + map_gap)
             _, row_im = _draw_cluster_map(
                 fig,
@@ -468,7 +462,7 @@ def _draw_columns_topomaps(
                 vec,
                 use_info,
                 coords,
-                white_idx=white_idx,
+                marked_idx=marked_idx,
                 unit=statistic,
                 active=active,
                 style=style,
@@ -898,7 +892,6 @@ def _draw_wave_cluster_block(
     yhi: float,
     name_a: str,
     name_b: str,
-    n_perm: int,
     ci_label: str | None,
     active: Any,
     style: Any,
@@ -912,7 +905,7 @@ def _draw_wave_cluster_block(
         map_x / W,
         (H - (y_top - 1.6)) / H,
         f"Cluster {item['id']}: {_fmt_ms(item['t_start'])}–{_fmt_ms(item['t_end'])} ms, "
-        f"{_format_cluster_p(item['p'], n_perm)}, {n_clu_ch} {'channel' if n_clu_ch == 1 else 'channels'}",
+        f"{_format_cluster_p(item['p'])}, {n_clu_ch} {'channel' if n_clu_ch == 1 else 'channels'}",
         ha="left",
         va="bottom",
         fontproperties=house_font(geom["title_size"] * active.font_scale),
@@ -1101,7 +1094,6 @@ def plot_cluster_waves(
             yhi=yhi,
             name_a=name_a,
             name_b=name_b,
-            n_perm=n_perm,
             ci_label=ci_caption_text(ci),
             active=active,
             style=style,

@@ -22,6 +22,7 @@ from typing import Any
 import numpy as np
 
 from ._display import Display
+from ._docs import figure_doc
 from ._house import MM
 from ._namespace import FIGURES, figure_getattr, validate_kind
 from ._parts import size_in
@@ -363,6 +364,7 @@ def topomap(
 from ._panels import panel_maker as _panel_maker
 
 topomap.panel = _panel_maker("ica.topomap", topomap)
+topomap.__doc__ = figure_doc("ica.topomap", "")
 
 
 def _extract_component_epochs(ica: Any, inst: Any, comp_idx: int) -> tuple[np.ndarray, np.ndarray, float]:

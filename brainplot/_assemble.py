@@ -60,6 +60,8 @@ def compose(
     figure.try_out()
     figure.share_what_was_drawn()
     out = figure.draw()
+    if figure.room_for_heads_differs(out.fig):
+        out = figure.draw()
     if notes := [*figure.notes, *_too_high(out.fig, figure.grid)]:
         warnings.warn("bp.compose: " + " ".join(notes), stacklevel=2)
     return out
@@ -153,8 +155,7 @@ class _Figure:
             )
             for k in same:
                 (self.insets if k in self.inside else self.found)[k]["vlim"] = vlim
-            if inside := [k for k in self.panels if k in same and k in self.inside]:
-                self.insets[inside[-1]]["bar"] = True
+                self.insets[k]["bar"] = k in self.inside
 
     def try_out(self) -> None:
         """Draw every panel once, to see its shape, its scales and the conditions it names."""
@@ -223,6 +224,21 @@ class _Figure:
                         "Check the units if you expected the same."
                     )
         return out
+
+    def room_for_heads_differs(self, fig: Any) -> bool:
+        """Panels on one voltage axis that made different room for their maps: all of them then take the widest axis."""
+        groups: dict[Any, list[str]] = {}
+        for k in self.inside:
+            if "ylim" in self.found[k]:
+                groups.setdefault(self.found[k]["ylim"], []).append(k)
+        differs = False
+        for same in groups.values():
+            drawn = [fig._brainplot_compose_slots[k][0].get_ylim() for k in same]
+            widest = (min(v[0] for v in drawn), max(v[1] for v in drawn))
+            differs |= not np.allclose(drawn, widest)
+            for k in same:
+                self.found[k]["ylim"] = widest
+        return differs
 
     def _share_keys(self, named: dict[str, LegendGuide]) -> None:
         """One key for the panels that show the same names in the same look; a panel alone keeps its own."""

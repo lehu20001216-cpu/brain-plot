@@ -17,6 +17,7 @@ _CANONICAL_COLUMNS: tuple[str, ...] = (
     "person",
     "electrode",
     "time_ms",
+    "x",
     "value",
     "unit",
     "low",
@@ -142,8 +143,7 @@ def _rows_from_lines(ax: Any, panel: str) -> list[dict[str, Any]]:
         return []
 
     bands = [c for c in ax.collections if getattr(c, "_brainplot_part", None) == "band"]
-    xlabel = ax.get_xlabel() or ""
-    x_is_sec = "Time" in xlabel or not xlabel
+    is_time = getattr(ax, "_brainplot_seconds", False) or "Time" in ax.get_xlabel()
     unit = str(getattr(ax, "_brainplot_unit", "") or _unit_from_ylabel(ax.get_ylabel() or ""))
     electrode = str(getattr(ax, "_brainplot_electrode", "") or "")
     if not electrode:
@@ -161,13 +161,12 @@ def _rows_from_lines(ax: Any, panel: str) -> list[dict[str, Any]]:
         if lbl.startswith("_"):
             lbl = ""
         bounds = _band_bounds(bands[idx], x) if idx < len(bands) else None
-        times_ms = x * 1000.0 if x_is_sec else x
         for i in range(x.size):
             row: dict[str, Any] = {
                 "panel": panel,
                 "condition": lbl,
                 "electrode": electrode,
-                "time_ms": float(times_ms[i]),
+                "time_ms" if is_time else "x": float(1000 * x[i] if is_time else x[i]),
                 "value": float(y[i]),
                 "unit": unit,
             }

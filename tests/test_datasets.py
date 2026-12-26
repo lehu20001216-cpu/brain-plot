@@ -23,6 +23,10 @@ def test_trials_and_steps():
     trials, response_times = bp.datasets.n170_trials()
     assert len(trials) == len(response_times) == 73 and 0.1 < response_times.mean() < 2
     assert len(bp.datasets.n170_speeds()) == 6
+    table = bp.datasets.n170_response_times()
+    assert table.subject.nunique() == 39 and len(table) == 4 * 39 and table.response_time.notna().all()
+    own = table[(table.subject == "sub-004") & (table.condition == "Face/Intact")].response_time.item()
+    assert abs(own - 1000 * response_times.mean()) < 0.1  # the person of the trials
 
 
 def test_a_figure_is_the_same_function_every_time():

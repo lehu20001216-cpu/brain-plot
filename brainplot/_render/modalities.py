@@ -626,6 +626,11 @@ def _bars(ax: Axes, shown: tuple[Any, ...], halves: Sequence[float], ink: Any) -
     bars = list(ax.bar(pos, means, width=width, color=faces, edgecolor=cols, lw=0.9, zorder=1))
     for i, bar in zip(series, bars):
         tag("bar", bar, item=i)
+    if min(np.min(v) for v in arrays) < 0:  # they stand on the zero line, so it is the axis and there is no second one
+        ax.spines["bottom"].set_visible(False)
+        ax.tick_params(axis="x", length=0)
+        side = ax.spines["left"]
+        ax.axhline(0.0, color=side.get_edgecolor(), lw=side.get_linewidth(), zorder=2)
     spread = ax.errorbar(pos, means, yerr=halves, fmt="none", ecolor=ink, elinewidth=1.1, capsize=2.2, zorder=4)
     tag("errorbar", *spread[1], *spread[2])
     return bars

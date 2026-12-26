@@ -26,6 +26,7 @@ from .._house import (
     normalize_zero,
     register_bundled_fonts,
     row_major,
+    whole_ends,
     x_ticks,
 )
 from .._parts import drawn_parts, composing, size_in, tag
@@ -146,7 +147,9 @@ def wrapped_name(ax, text, *, size, color, row_up=0.0):
             lines[-1] = note.get_text()
     note.set(text="\n".join(lines), linespacing=1.15)
     note.xyann = (note.xyann[0], note.xyann[1] + up)
-    added = up + (len(lines) - 1) * 1.3 * size
+    added = up
+    if len(lines) > 1:  # lines of Arimo are higher than those of Arial
+        added += max((len(lines) - 1) * 1.3 * size, note.get_window_extent(renderer).height / pt - 0.9 * size)
     if added > 0:
         shift_key(ax, up=added)
     return level(added)
@@ -293,12 +296,18 @@ def check_time_unit(time_unit):
 
 
 def time_axis(ax, times, time_unit, *, mode=None, style=None):
+    ax._brainplot_seconds = True
     active = resolve_active_style(style)
     lo, hi = float(times[0]), float(times[-1])
     if mode == "microstate" and len(times) > 1:
         hi += float(times[1] - times[0])
     if lo != hi:
-        if mode != "cluster":
+        first, last = lo, hi
+        if mode != "microstate":
+            lo, hi = whole_ends(lo, hi)
+        if mode == "tfr":
+            ax.set_xlim(first, last)
+        elif mode != "cluster":
             ax.set_xlim(lo, hi)
         if mode == "microstate" and hi - lo <= 2.4:  # longer recordings need a wider step than 200 ms
             step = 200 if (hi - lo) * 1000 >= 600 - 1e-8 else 100
@@ -320,6 +329,8 @@ def time_axis(ax, times, time_unit, *, mode=None, style=None):
                 renderer=measure_on(ax),
                 text_style={"fontfamily": house_families()},
             )
+            if mode in ("cluster", "tfr"):  # the end of an image stands for the full time; more axis would stay white
+                xt = np.clip(xt, first, last)
     else:
         xt = [normalize_zero(lo)]
         labs = [format_tick_value(lo * (1000 if time_unit == "ms" else 1))]

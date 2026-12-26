@@ -30,6 +30,7 @@ Example data
    n170
    n170_average
    n170_speeds
+   n170_response_times
    n170_trials
    n170_microstates
    n170_ica

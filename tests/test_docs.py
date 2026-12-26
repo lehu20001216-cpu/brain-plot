@@ -49,8 +49,9 @@ def test_sections_stand_in_the_order_of_numpydoc(name):
 def test_the_examples_run(name):
     test = doctest.DocTestParser().get_doctest(inspect.getdoc(_figure(name)), {}, name, None, 0)
     assert test.examples
-    result = doctest.DocTestRunner(verbose=False, optionflags=doctest.ELLIPSIS).run(test, out=lambda _: None)
-    assert result.failed == 0
+    said: list[str] = []
+    result = doctest.DocTestRunner(verbose=False, optionflags=doctest.ELLIPSIS).run(test, out=said.append)
+    assert result.failed == 0, "".join(said)
 
 
 def test_no_shared_text_is_left_over():

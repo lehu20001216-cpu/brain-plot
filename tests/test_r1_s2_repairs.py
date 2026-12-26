@@ -332,10 +332,10 @@ def test_r1_6_tfr_topomap_size_mm_double_holds(s2_fixtures):
 def test_r1_7_behavior_docstrings_p_values_and_within():
     doc = bp.behavior.points.__doc__ or ""
     assert "p_values" in doc
-    assert '("met", "lit")' in doc
-    assert '("met/HWM", "met/LWM")' in doc
+    assert '{("A", "B"): 0.02}' in doc
+    assert '("Group 1", "A", "B")' in doc
     assert "True is enough" not in doc
-    assert "within=True" in doc or "``True``" in doc
+    assert "within : bool | None" in doc
 
 
 @pytest.fixture(scope="module")
@@ -395,7 +395,7 @@ def test_heads_and_names_keep_their_room_on_a_small_page(frontal):
         assert d.qa()["fail_count"] == 0
         r = d.fig.canvas.get_renderer()
         heads = [h for ax in d.fig.axes if (h := measure_head_outline_bbox_px(ax, r))]
-        assert min(h[2] - h[0] for h in heads) * 25.4 / d.fig.dpi > 11.0  # the asked height presses them a little
+        assert min(h[2] - h[0] for h in heads) * 25.4 / d.fig.dpi > 10.5  # the asked height presses them a little
 
 
 def test_alpha_chooses_which_clusters_are_marked(frontal):

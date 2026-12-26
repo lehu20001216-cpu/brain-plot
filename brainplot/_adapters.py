@@ -1,4 +1,4 @@
-"""Unified data adapters and unit/shape validators for the v5.0 single-track API.
+"""Unified data adapters and unit/shape validators for the single-track API.
 
 Heavy optional dependencies (``pyvista``, ``nilearn``, ``nibabel``) are never imported here.
 All adapters operate non-destructively and never mutate caller inputs.

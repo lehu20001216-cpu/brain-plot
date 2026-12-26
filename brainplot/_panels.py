@@ -36,6 +36,8 @@ class Panel:
     title: str | None = None
     size: tuple[float, float] | None = None
     continues: bool = False  # goes on from the panel above it, so it has no letter
+    lettered: bool = True
+    row_names_below: bool = False  # beside other tables, where names at the left would push them apart
     about: str = ""  # who is in it, for the caption
 
     width_mm: ClassVar[float] = 50.0
@@ -445,12 +447,13 @@ class Maps(Panel):
             "flush": flush,
             "middle": True,
             "name_size": active.tick_size,
-            "label_panel": not self.continues,
+            "label_panel": self.lettered and not self.continues,
         }
         maps, names = self.maps, self.names
         widest, title, above = name_width_mm(names, active.tick_size), self.title, self.span_names()
         if len(above) < 2 and self.crossed:
             look["columns"], names, order = self.crossed
+            look["row_names_below"] = self.row_names_below
             maps = [maps[i] for i in order]
             widest = name_width_mm(look["columns"], active.title_size)
         if len(above) > 1:
@@ -580,8 +583,13 @@ def panel_maker(figure: str, draw: Callable[..., Any]) -> Callable[..., Panel]:
 
 
 def map_blocks(panels: Sequence[Maps]) -> list[list[Maps]]:
-    """Rows of ``bp.compose`` for blocks of maps: groups side by side, windows below each other, as the page allows."""
-    split = [p.per_window() for p in panels]
+    """Rows of ``bp.compose`` for blocks of maps: groups side by side, windows below each other, as the page allows.
+
+    The maps of one group have one letter.
+    """
+    split = [[replace(w, lettered=i == 0) for i, w in enumerate(p.per_window())] for p in panels]
+    if len(split) == 1 and len(split[0]) > 1:
+        split = [[replace(w, row_names_below=True) for w in split[0]]]
     rows = split if len(split) == 1 else [list(row) for row in zip(*split)]
     most = max(1, _PAGE_MAPS // max(p.n_columns for row in rows for p in row))
     return [row[i : i + most] for row in rows for i in range(0, len(row), most)]

@@ -88,6 +88,11 @@ def _extract_mne_montage(info: Any, ch_names: list[str]) -> ElectrodeMontage | N
     return None
 
 
+def _bads(*sources: Any) -> list[str]:
+    """Channels marked bad in any of these; a bundle has one list for all its conditions."""
+    return sorted({ch for s in sources if s is not None for ch in getattr(s, "info", s)["bads"]})
+
+
 def _bundle_from_mne_raw(
     raw: Any,
     p: Path,
@@ -122,7 +127,7 @@ def _bundle_from_mne_raw(
             original_shape=tuple(raw_data.shape),
             extra={"format": fmt},
         ),
-        aux={"bads": list(raw.info.get("bads", []))},
+        aux={"bads": _bads(raw.info)},
     )
 
 
@@ -348,7 +353,13 @@ def read_mne(
                     recomputed=False,
                     original_shape=tuple(raw_psd.shape),
                 ),
-                aux={"measure": "psd", "label": "PSD", "psd_2d": psd_2d, "spectrum": spec},
+                aux={
+                    "measure": "psd",
+                    "label": "PSD",
+                    "psd_2d": psd_2d,
+                    "spectrum": spec,
+                    "bads": _bads(spec.info),
+                },
             )
         )
 
@@ -385,7 +396,11 @@ def read_mne(
                     recomputed=False,
                     original_shape=tuple(arr.shape),
                 ),
-                aux={"measure": str(res["measure"]), "label": str(res["label"])},
+                aux={
+                    "measure": str(res["measure"]),
+                    "label": str(res["label"]),
+                    "bads": _bads(tfr_info),
+                },
             )
         )
 
@@ -474,7 +489,11 @@ def read_mne(
                         recomputed=False,
                         original_shape=tuple(ev0.data.shape),
                     ),
-                    aux={"comment": str(ev0.comment), "nave": int(ev0.nave)},
+                    aux={
+                        "comment": str(ev0.comment),
+                        "nave": int(ev0.nave),
+                        "bads": _bads(*evokeds),
+                    },
                 )
             )
 
@@ -519,6 +538,7 @@ def read_mne(
                         "event_id": dict(epochs.event_id),
                         "epochs": epochs,
                         "condition_indices": condition_indices,
+                        "bads": _bads(epochs.info),
                     },
                 )
             )

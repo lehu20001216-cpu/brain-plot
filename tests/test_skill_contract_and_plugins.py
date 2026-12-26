@@ -75,7 +75,7 @@ def test_skill_docs_sync_check_passes_on_repo():
     assert root_skill == mirror_skill
 
     # Key progressive-disclosure sections and reference docs exist
-    for keyword in ("Fidelity Mode", "House-Style Mode", "Assembly-Only", "Single-Track"):
+    for keyword in ("Fidelity Mode", "House-Style Mode", "Assembly-Only"):
         assert keyword in root_skill
     for ref_doc in ("customize.md", "assembly_rules.md", "plugins.md"):
         assert (REPO_ROOT / "brain-plot" / "references" / ref_doc).is_file()

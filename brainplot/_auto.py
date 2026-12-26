@@ -96,6 +96,11 @@ def wants_windows(options: Mapping[str, Any]) -> bool:
     return _open(options, _OTHER_MAPS)
 
 
+def _is_array(mask: Any) -> bool:
+    """A mask with a value per sample; windows and the output of an MNE cluster test (a tuple) are not."""
+    return not isinstance(mask, tuple) and np.ndim(mask) > 0
+
+
 def eeg_defaults(figure: str, data: Any, options: dict[str, Any], *, whole: bool = True) -> None:
     """Fill ``picks`` and ``windows`` of ``options`` where the caller left them open; ``_chosen`` says what was filled.
 
@@ -107,7 +112,7 @@ def eeg_defaults(figure: str, data: Any, options: dict[str, Any], *, whole: bool
     whole = whole and _open(options, _WHERE) and not options.get("compose")
     chosen: dict[str, Any] = {}
     if "picks" in AUTO[figure] and _open(options, ("picks", "combine", "by")):
-        arrays = np.ndim(options.get("ci")) > 0 or np.ndim(options.get("mask")) > 0
+        arrays = np.ndim(options.get("ci")) > 0 or _is_array(options.get("mask"))
         chosen["picks"] = auto_picks(data, one=figure not in ("waveform", "difference") or not whole or arrays)
         options["_apart"] = len(chosen["picks"]) > 1
     if figure in ("waveform_topomap", "waveform_topomap_bar") and options.get("windows") is None:

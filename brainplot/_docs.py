@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from . import _docs_a, _docs_b, _docs_c
+
 SHARED: dict[str, str] = {
     "alpha": """
 alpha : float
@@ -112,9 +114,12 @@ brainplot.Display
     The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
     is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.""",
 }
-SHARED = {name: text.strip() for name, text in SHARED.items()}
+SHARED = {name: text.strip() for name, text in (SHARED | _docs_a.SHARED | _docs_b.SHARED | _docs_c.SHARED).items()}
 
 FIGURES: dict[str, str] = {
+    **_docs_a.FIGURES,
+    **_docs_b.FIGURES,
+    **_docs_c.FIGURES,
     "erp.waveform": """
 Plot ERP waveforms of one or more conditions.
 

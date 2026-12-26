@@ -86,6 +86,10 @@ jobs:
   synthetic-regressions:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -98,14 +102,17 @@ jobs:
           key: ${{ runner.os }}-pip-synthetic-regressions-3.12-${{ hashFiles('pyproject.toml', '.github/workflows/brainplot-package.yml') }}
           restore-keys: |
             ${{ runner.os }}-pip-synthetic-regressions-3.12-
+      - name: Install a Chinese font
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       - name: Install regression and ingestion dependencies
         run: python -m pip install -e ".[eeglab,neuro,excel]" pytest pytest-xdist eeglabio scikit-learn pycrostates
       - run: python -m pip check
       - run: python examples/make_demo_data.py
-      - name: Run full v5.0 regression suite (real EEGLAB + BIDS-EEG + hard-gate QA)
+      - name: Run full regression suite (real EEGLAB + BIDS-EEG + hard-gate QA)
         env:
           MPLBACKEND: Agg
-        run: python -m pytest -q -n auto
+          OMP_NUM_THREADS: '1'
+        run: python -m pytest -q -n auto --durations=10 $(find tests -name 'test_*.py' | sort | awk'NR % 4 == ${{ matrix.part }}')
   source-3d:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -129,7 +136,7 @@ jobs:
       - name: Install brainplot with source and neuroimaging dependencies
         run: python -m pip install -e ".[source,neuro]" pytest nibabel scikit-learn
       - run: python -m pip check
-      - name: Verify v5.0 source/neuroimaging rendering and .stc ingestion under Xvfb
+      - name: Verify source/neuroimaging rendering and .stc ingestion under Xvfb
         env:
           MPLBACKEND: Agg
           PYVISTA_OFF_SCREEN: 'true'
@@ -195,7 +202,7 @@ jobs:
                   assert out_3d.is_file() and out_3d.stat().st_size > 1024
               finally:
                   d_3d.close()
-          print("v5.0 source-3d smoke verification passed.")
+          print("source-3d smoke verification passed.")
           PY
           xvfb-run -a -s "-screen 0 1280x960x24" python -m pytest -q \
             'tests/test_first_use.py::test_docs_examples_trigger_no_parameter_future_warnings[cortex]' \

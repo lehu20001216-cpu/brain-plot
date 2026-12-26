@@ -414,6 +414,8 @@ def _extract_stc_hemi_values(
     lh_verts = np.asarray(stc.vertices[0])
     rh_verts = np.asarray(stc.vertices[1])
     n_lh = lh_verts.size
+    if n_lh + rh_verts.size != vec.size:
+        raise ValueError(f"The source estimate has {vec.size} rows of data but {n_lh + rh_verts.size} vertices.")
     lh_vals = vec[:n_lh]
     rh_vals = vec[n_lh : n_lh + rh_verts.size]
     return {"lh": lh_vals, "rh": rh_vals}, {"lh": lh_verts, "rh": rh_verts}, time_label

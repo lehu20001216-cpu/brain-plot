@@ -1,254 +1,216 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/manual/_static/logo/brainplot-on-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/manual/_static/logo/brainplot.svg">
   <img alt="brainplot" src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/manual/_static/logo/brainplot.svg" width="320">
 </picture>
 
-> **v5.0.0 单轨极简 Python 核心：** 收敛为纯进程内 Python API（`bp.plot`、`bp.erp.butterfly_topomap`、`bp.mosaic`、`bp.load`、`bp.inspect`、`bp.theme`、`bp.ppt_context`），零导入副作用，原生支持 MNE 多格式（`.vhdr`/`.edf`/`.bdf`/`.stc`/`*-psd.h5`）与零额外依赖的 BIDS-EEG 目录读取，并提供 4 命令轻量化检查 CLI（`version`、`check-env`、`list-types`、`inspect`）。
+**画 EEG 论文图：直接用你手上的 MNE 数据，一行代码一张图。**
 
-从 BIDS-EEG、MNE、Cartool、FieldTrip、EEGLAB、BESA 与标准表格绘制可直接投稿的 **ERP（含 `bp.erp.butterfly_topomap` 蝴蝶图+峰值地形图联合面板）**、**EEG 微状态**、**时频**、**cluster permutation 结果**与**源定位**图。
+[English](https://github.com/lehu20001216-cpu/brain-plot/blob/main/README.md) · [安装](#安装) · [全部图种](#全部图种) · [更新记录](https://github.com/lehu20001216-cpu/brain-plot/blob/main/CHANGELOG.md)
 
-[English](README.md) · [能读哪些文件](docs/UNIVERSAL_INGESTION_GUIDE.md) · [写插件](docs/REFERENCE_TO_PLUGIN_GUIDE.md) · [构建文档网站](docs/README.md)
+| [分脑区的 ERP](#分脑区的-erp) | [随时间变化的地形图](#erp-和地形图) |
+|:-:|:-:|
+| <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-regions.png" width="430" alt="四个条件在四个脑区的 ERP 波形，共用同一电压刻度"> | <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-maps.gif" width="430" alt="时间线沿波形移动，人脸和汽车的地形图随之变化"> |
+| **[ERP 和地形图](#erp-和地形图)** | **[行为](#行为)** |
+| <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-maps.png" width="430" alt="PO8 的 ERP 波形，右边是物体乘图像的地形图"> | <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/behavior.png" width="380" alt="四个条件反应时的 raincloud 图"> |
+| **[时频](#时频)** | **[微状态](#微状态)** |
+| <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/time-frequency.png" width="360" alt="时频功率图和两个时频点的地形图"> | <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/microstates.png" width="430" alt="四个微状态模板，下方是两个条件的蝴蝶图和分段"> |
+| **[显著的 cluster](#cluster-permutation-检验)** | **[全部电极和时间点](#cluster-permutation-检验)** |
+| <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/cluster-waves.png" width="430" alt="四个显著 cluster，各有一张地形图和波形"> | <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/cluster-columns.png" width="430" alt="两个对比的电极乘时间图，下方是六个时间窗的地形图"> |
 
-![四个 ERP 成分：左边是两个条件的波形，右边是各条件的地形图和差异地形图](docs/images/example-erp.png)
-
-![两个条件的微状态模板、蝴蝶图与分段](docs/images/example-microstate.png)
-
-![时频功率、逐时间点解码与时间泛化](docs/images/example-decoding.png)
-
-| ERP 与地形图随时间变化（`bp.erp.waveform_topomap(..., gif=...)`） |
-|---|
-| ![动图](docs/images/example-animation.gif) |
-
-**照着论文里的图画。** `bp.look.read("figure.png")` 量出版型、配色、边框和地形图的位置，`look.mosaic({...})` 用你的数据画出来。
-
-| 论文原图 | 同样的样子，换了数据 |
-|---|---|
-| ![原图](docs/images/look-original.png) | ![重画](docs/images/example-look.png) |
-
-*所有图都用公开数据 [ERP CORE](https://doi.org/10.1016/j.neuroimage.2020.117465)（Kappenman et al., 2021；40 名被试；CC BY 4.0）绘制，运行 `python examples/build_readme_figures.py` 可重画。左侧原图是 [doi 10.1038/s42003-022-03091-8](https://www.nature.com/articles/s42003-022-03091-8) 的 Fig. 1（CC BY 4.0）。*
-
----
-
-## 60 秒离线快速上手
-
-零网络下载依赖 — 使用合成波形即可完全离线运行。
-
-### Python（进程内 `Display` + 末段 ERP 计算）
-
-```python
-import numpy as np
-import brainplot as bp
-
-times = np.linspace(-0.2, 0.8, 251)
-standard = 1.2 * np.exp(-((times - 0.36) / 0.08) ** 2) + 0.15 * np.sin(2 * np.pi * 6 * times)
-target = 3.8 * np.exp(-((times - 0.38) / 0.09) ** 2) - 0.8 * np.exp(-((times - 0.18) / 0.04) ** 2)
-
-# brainplot.compute 纯末段 ERP 辅助函数（绝不修改输入）
-std_bl = bp.compute.apply_erp_baseline(standard, times=times, baseline=(-0.2, 0.0))
-tgt_bl = bp.compute.apply_erp_baseline(target, times=times, baseline=(-0.2, 0.0))
-diff = bp.compute.compute_difference_wave(tgt_bl, std_bl, times=times)
-p3_mean = bp.compute.extract_window_amplitude(diff, times=times, window=(0.30, 0.46), method="mean")
-print(f"P3 difference mean: {p3_mean:.2f} uV")
-
-waves = np.vstack([std_bl, tgt_bl, diff])
-disp = bp.plot(waves, times=times, labels=["Standard", "Target", "Target - Standard"], unit="uV")
-disp.add_window(0.30, 0.46, label="P3").caption("Offline synthetic P3 ERP").save("quickstart_p3.png", dpi=300)
-```
-
-### 命令行 CLI（4 命令轻量化检查工具）
-
-```bash
-brainplot version                                   # 打印已安装版本
-brainplot check-env                                 # 纯标准库环境与字体检查
-brainplot list-types                                # 按领域列出全部图名
-python examples/make_demo_data.py                   # 生成 2 组 x 12 被试（standard/target）
-brainplot inspect examples/demo_data                # 结构化查看分组、条件与通道
-```
-
----
-
-## 双模式架构（单向依赖：Skill → Library）
-
-`brain-plot` 严格分层为两条轨道，并由 CI 静态契约守卫（`scripts/check_skill_library_contract.py` 与 `scripts/sync_skill_docs.py --check`）持续校验：
-
-1. **无头 Python 库（`brainplot/` + `brainplot` CLI）**：纯绘图、通用数据读取（`bp.load`、`bp.inspect`）、局部作用域样式（`bp.house_context`、`bp.ppt_context`、`bp.theme`）、可组合画布（`bp.mosaic`、`ax=` / `cax=` / `subfig=`）、末段派生计算（`brainplot.compute`）及硬门控 QA（`Display.qa`）。完全不依赖 `SKILL.md` 或对话状态，可直接用于脚本、Notebook 与 CI。
-2. **智能体技能外壳（`SKILL.md` + `brain-plot/references/`）**：[Claude Code](https://claude.com/claude-code) 交互工作流外壳，负责通过 `brainplot inspect` 检查数据、分轮访谈确认、生成并运行 v5.0 Python 绘图调用（`bp.erp.butterfly_topomap`、`bp.mosaic` 等），以及逐区视觉 PNG QA。
-
-> **专注可视化 + 末段派生计算（只组装，不重算上游分析）。** 连续脑电预处理和从头聚类/TFR/PSD 估计仍由 MNE、FieldTrip、EEGLAB、Cartool 或 BESA 完成；`brainplot.compute` 仅提供幂等且带 provenance 追踪的绘图前末段辅助函数（ERP 基线/差异波/时间窗幅值、参考/极性对齐、TFR 基线归一化、GFP 与峰值定位、Cartool 全时间点微状态回拟合、绘图前汇总统计）。
-
----
+示例数据随包自带，装好之后就能画出本页的每一张图。
+点图的标题，可以跳到它的代码。
 
 ## 安装
 
-需要 Python ≥ 3.10。在 Windows + conda 环境下，请在 Notebook 内核对应的同一环境中安装。
-
 ```bash
-conda create -n brainplot python=3.12
-conda activate brainplot
 python -m pip install git+https://github.com/lehu20001216-cpu/brain-plot
 ```
 
-可编辑开发安装：
+需要 Python 3.10 或更新版本。换成你自己的平均数据，用法一样：
 
-```bash
-git clone https://github.com/lehu20001216-cpu/brain-plot.git
-cd brain-plot
-python -m pip install -e .
+```py
+data = {"Rare": mne.read_evokeds("rare-ave.fif")[0], "Frequent": mne.read_evokeds("frequent-ave.fif")[0]}
+bp.erp.waveform(data, picks="Pz").save("p3.png")
 ```
 
-可选扩展依赖：`.[eeglab]`（`pymatreader`）、`.[source]`（`pyvista`，另需运行 `mne.datasets.fetch_fsaverage()`）、`.[neuro]`（`nibabel`、`nilearn`）、`.[excel]`（`openpyxl`、`xlrd`）、`.[dev]`（`ruff`）。
-
-作为 Claude Code 技能使用时，把 `brain-plot/` 链接到 `~/.claude/skills/`：
-
-```bash
-# macOS / Linux
-ln -s "$PWD/brain-plot" ~/.claude/skills/brain-plot
-```
-```bat
-:: Windows（cmd）
-mklink /J "%USERPROFILE%\.claude\skills\brain-plot" "%CD%\brain-plot"
-```
-
----
-
-## 核心 Python API 与参考图复刻（`customize`）
-
-### 1. 通用数据检查与多态入口 `bp.plot(...)`
+## 分脑区的 ERP
 
 ```python
 import brainplot as bp
 
-summary = bp.inspect("examples/demo_data")          # 支持 BIDS-EEG、MNE (.fif/.vhdr/.edf/.bdf/.stc/*-psd.h5)、Cartool、FieldTrip、EEGLAB、BESA、CSV
-bundle = bp.load("path/to/file_or_bids_folder")     # 返回带 provenance 的 AnalysisBundle（支持 subject/session/task/run 筛选）
-disp = bp.plot(bundle)                              # 返回进程内 Display 句柄
-disp.add_window(0.30, 0.46, label="P3").save("figure.png", dpi=600, validate_qa=True)
+n170 = bp.datasets.n170_average()  # mne.Evoked, one per condition
+data = {
+    "Face/Intact": n170["Face"],
+    "Car/Intact": n170["Car"],
+    "Face/Scrambled": n170["Scrambled face"],
+    "Car/Scrambled": n170["Scrambled car"],
+}
+regions = {
+    "Frontal": ["F3", "Fz", "F4"],
+    "Central": ["C3", "Cz", "C4"],
+    "Left occipito-temporal": ["P7", "PO7"],
+    "Right occipito-temporal": ["P8", "PO8"],
+}
 
-# 联合蝴蝶图 + 峰值头皮地形图（自动 GFP 寻峰或显式传入秒级 times）
-bp.erp.butterfly_topomap(evoked, times=[0.12, 0.30, 0.45]).save("erp_joint.png", dpi=600, validate_qa=True)
+bp.erp.waveform(data, picks=regions).save("erp-regions.png")
 ```
 
-一个词是单图（`bp.erp.waveform`、`bp.topo.topomap`）；组合图用所含单图的名字连起来，主图在前（`bp.erp.waveform_topomap`、`bp.tfr.waveform_tfr`）。`brainplot list-types` 列出全部名字，旧名仍可用，会提示新名。每种图也可以用领域的 `kind=` 调用：`bp.erp.plot`、`bp.topo.plot`、`bp.tfr.plot`、`bp.microstate.plot`、`bp.decoding.plot`、`bp.stats.plot`、`bp.source.plot`、`bp.behavior.plot`、`bp.eye.plot`，以及多子图排版 `bp.mosaic(...)`。
+两因素设计会按两因素来画：颜色区分第一个因素，实线和虚线区分第二个因素。
 
-### 2. 照着论文里的图画：`bp.look`
+## ERP 和地形图
 
 ```python
-look = bp.look.read("paper_fig1.png", width_mm=180)   # 量出线条配色、色标、坐标框、线宽、版型
-print(look.describe())                                # 先和原图核对
-look = look.change(font="Arial", font_size=7)         # 像素看不出来的，手动改
-look.mosaic({"a": draw_waves, "b": draw_maps}).save("figure.png")   # 同样的版型，填自己的数据
-
-with look.apply():                                    # 单图也能套用
-    bp.erp.plot(evokeds, picks=["Pz"])
+bp.erp.waveform_topomap(data, picks="PO8", windows=(0.11, 0.15)).save("erp-maps.png")
 ```
 
-只取样式，不取原图里的数据。用法细节见 `brain-plot/references/customize.md`。
-
-### 3. 局部非全局样式：House vs. Fidelity 与 PPT 上下文
-
-所有样式覆写均基于线程安全的 `ContextVar` + `matplotlib.rc_context`，绝不永久污染全局 `mpl.rcParams`：
-
 ```python
-import brainplot as bp
+import numpy as np
 
-pair = np.vstack([std_bl, tgt_bl])
-
-# House-Style 模式：借鉴参考图布局结构，但按出版默认规范（brain-paper）渲染
-with bp.house_context("brain-paper", palette="lancet") as st:
-    disp_house = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
-    qa_house = disp_house.qa()                      # house 模式下 Tier-1 与 Tier-2 均严格生效
-
-# Fidelity 模式（参考图复刻 customize）：在局部样式盒内复现目标外观，不污染全局风格
-with bp.house_context(style_mode="fidelity", facecolor="#FAFAFA", spines=("bottom", "left"), grid=False):
-    disp_ref = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
-    qa_fid = disp_ref.qa(style_mode="fidelity")     # Tier-1 结构错误仍为 FAIL；Tier-2 美学项降级为 WARN
-
-# 演示文稿浅色/深色幻灯片上下文（退出作用域后 100% 恢复）
-with bp.ppt_context(dark=True):
-    disp_slide = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
+two = {"Face": n170["Face"], "Car": n170["Car"]}
+bp.erp.waveform_topomap(two, picks="PO8", times=np.arange(0, 0.401, 0.01), average=0.01, gif="erp-maps.gif")
 ```
 
-### 4. 无侵入槽位渲染（`ax=` / `cax=` / `subfig=`）与顶层 `bp.mosaic(...)`
-
-支持直接向任意领域绘图函数传入调用方自建的 `Axes`、色标 `cax` 或 `SubFigure`，或使用顶层 `bp.mosaic(...)` 组装多子图：
+## 行为
 
 ```python
-import brainplot as bp
+times = bp.datasets.n170_response_times()  # a table: subject, condition, response_time
 
-with bp.mosaic([["erp", "diff"], ["summary", "summary"]], figsize=(7.1, 4.2), subfigure_keys={"summary"}) as m:
-    bp.erp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV", ax=m["erp"])
-    bp.erp.plot(diff, times=times, labels=["Target - Standard"], unit="uV", ax=m["diff"])
-    ax_bar = m["summary"].subplots()
-    ax_bar.bar(["Standard", "Target"], [float(std_bl.max()), float(tgt_bl.max())])
-    m.label_panels()
-    disp = m.to_display()
-    disp.save("mosaic_figure.png", dpi=600)
+figure = bp.behavior.raincloud(times, x="condition", y="response_time", xlabel="", ylabel="Response time (ms)")
+figure.save("behavior.png")
 ```
 
-对于带色标的时频图与地形图（如 `bp.tfr.plot(..., ax=ax, cax=cax)` 或 `bp.topo.topomap(..., times=[...], subfig=sf)`），传入 `cax=` 或 `subfig=` 可由调用方完全掌控排版，不侵占相邻子图。
-
-画论文组合图用 `bp.compose`：一行图写一个列表。每种图都有 `.panel(...)`，参数和单独画时一样。大小、对齐、共用色标、图例和轴名由库决定；要自己定位置，用 `compose_mosaic`（见 `brain-plot/references/compose.md`）：
+## 时频
 
 ```python
-wave, maps = bp.erp.waveform.panel, bp.topo.topomap.panel        # conditions = {"Faces": Evoked, "Cars": Evoked}
+trials, _ = bp.datasets.n170_trials()  # mne.Epochs of one person
+freqs = np.arange(4, 21)
+power = trials.compute_tfr("morlet", freqs=freqs, n_cycles=freqs / 2, average=True)
 
-fig = bp.compose(
-    [wave(conditions, picks="PO8"), maps(conditions, windows=(0.11, 0.15), difference=True)],
-    [wave(conditions, picks="Cz"), maps(conditions, windows=(0.20, 0.30), difference=True)],
+figure = bp.tfr.tfr_topomap(power, baseline=(-0.2, 0), mode="logratio", timefreqs=[(0.13, 6), (0.3, 13)])
+figure.save("time-frequency.png")
+```
+
+## Cluster permutation 检验
+
+检验由 MNE 计算，brainplot 负责画结果。
+
+```python
+import mne
+
+table = bp.datasets.n170()  # a row per person and condition
+face = list(table.evoked[table.condition == "Face"])
+car = list(table.evoked[table.condition == "Car"])
+scrambled = list(table.evoked[table.condition == "Scrambled face"])
+
+x_face = np.array([evoked.data.T for evoked in face])  # people x times x channels
+x_car = np.array([evoked.data.T for evoked in car])
+x_scrambled = np.array([evoked.data.T for evoked in scrambled])
+
+info, adjacency = face[0].info, mne.channels.find_ch_adjacency(face[0].info, "eeg")[0]
+options = dict(adjacency=adjacency, n_permutations=1000, seed=0, out_type="mask")
+face_car = mne.stats.spatio_temporal_cluster_1samp_test(x_face - x_car, **options)
+face_scrambled = mne.stats.spatio_temporal_cluster_1samp_test(x_face - x_scrambled, **options)
+```
+
+每个显著的 cluster 一块：峰值处的差异地形图，以及其中六个电极的波形。
+
+```python
+bp.stats.topomap_waveform(face_car, conditions={"Face": face, "Car": car}).save("cluster-waves.png")
+```
+
+多个对比并排，画出每个电极在每个时间点的结果：
+
+```python
+contrasts = {"Face − Car": face_car, "Face − Scrambled": face_scrambled}
+windows = [(0.1, 0.15), (0.15, 0.2), (0.2, 0.3), (0.3, 0.4), (0.4, 0.5), (0.5, 0.6)]
+
+figure = bp.stats.raster_topomap(contrasts, times=face[0].times, info=info, windows=windows)
+figure.save("cluster-columns.png")
+```
+
+## 微状态
+
+```python
+templates = bp.datasets.n170_microstates()["face"][4]
+
+figure = bp.microstate.templates_butterfly_ribbon(templates, two, windows=(0, 0.6))
+figure.save("microstates.png")
+```
+
+## 拼成一整张图
+
+每个函数都有 `.panel`。`bp.compose` 每行接收一个列表，自动安排尺寸、字母、共用刻度和图例。
+
+<img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/whole-page.png" width="560" alt="反应时、ERP、地形图、时频和解码拼成的一张图">
+
+```python
+roi = ["PO7", "PO8", "P7", "P8"]
+components = {"P1": (0.08, 0.11), "N170": (0.11, 0.15), "P2": (0.2, 0.28)}
+intact = times[times.condition.isin(["Face/Intact", "Car/Intact"])]
+decoding = bp.datasets.n170_decoding()
+
+figure = bp.compose(
+    [
+        bp.behavior.raincloud.panel(intact, x="condition", y="response_time", xlabel="", ylabel="Response time (ms)"),
+        bp.erp.waveform.panel(two, picks=roi, mask_window=(0.11, 0.15), mask_title="N170"),
+    ],
+    [bp.topo.topomap.panel(two, windows=components, difference=True)],
+    [
+        bp.tfr.tfr.panel(power.copy().pick(roi), baseline=(-0.2, 0), mode="logratio", combine="mean"),
+        bp.decoding.decoding.panel(decoding["times"], decoding["face_car"].mean(axis=0), mask=decoding["face_car_sig"]),
+    ],
 )
-fig.save("figure.png")
+figure.save("whole-page.png")
 ```
 
-### 5. 双层 QA 门控（`house` vs. `fidelity`）
+## 全部图种
 
-- **Tier 1（结构与科学真实性硬门控）**：文字/坐标轴重叠、画布裁切、非有限值、WCAG 对比度（< 3.0）等 — 在 `house` 与 `fidelity` 两种模式下**一律 `FAIL`**。
-- **Tier 2（House 风格美学与物理尺寸规范）**：默认出版色板/色盲安全检查、预设物理尺寸约束 — 在 `house` 模式下为 **`FAIL`**，在 `fidelity` 模式下自动降级为提示性 **`WARN`**。
+| | |
+|---|---|
+| `bp.erp` | `waveform` `waveform_topomap` `waveform_topomap_bar` `difference` `butterfly` `butterfly_topomap` `gfp` `erpimage` `erpimage_waveform` |
+| `bp.topo` | `topomap` `electrodes` |
+| `bp.behavior` | `raincloud` `bar` `box` `violin` `points` `paired` `interaction` `histogram` `ecdf` `quantiles` `qq` |
+| `bp.tfr` | `tfr` `tfr_topomap` `waveform_tfr` `psd` |
+| `bp.stats` | `topomap_waveform` `raster_topomap` `raster` `topomap` `timecourse` `scatter` `forest` `heatmap` `sweep` `null` `connectivity` `connectogram` `network` |
+| `bp.microstate` | `templates` `templates_gfp` `templates_butterfly_ribbon` `ribbon` `gfp` `tanova` `tanova_gfp_topomap` `coverage` `share` `transitions` |
+| `bp.decoding` | `decoding` `generalization` `confusion` |
+| `bp.source` | `cortex` `glassbrain` `slice` `ortho` `traces` `envelope` `envelope_waveform` |
+| `bp.ica` | `topomap` `topomap_erpimage_psd_variance` |
+| `bp.eye` | `scanpath` `fixations` `position` `saccades` `pupil` `looks` `dwell` `regions` |
 
-```python
-report = disp.qa(style_mode="house")                # 或 style_mode="fidelity"
-disp.save("checked.png")                            # 先检查；fail_count > 0 则抛 ValueError
+```py
+figure.save("figure.pdf")   # also .svg, .png, .tif
+figure.save("figure.csv")   # the numbers behind waveforms, maps and bars
+help(bp.erp.waveform)       # every argument, with examples
 ```
 
----
+能读 MNE 的对象和文件、EEGLAB、FieldTrip、BESA、Cartool、BIDS 文件夹和表格：
+[每种文件读取什么](https://github.com/lehu20001216-cpu/brain-plot/blob/main/docs/UNIVERSAL_INGESTION_GUIDE.md)。
 
-## 能画什么（v5.0 单轨 Python API 与 4 命令 CLI）
+## 配合 Claude Code 使用
 
-| 领域 / 入口 | 核心调用 | 内容 |
-|---|---|---|
-| 通用读取与自动分发 | `bp.inspect(path)`、`bp.load(path)`、`bp.plot(data)` | 原生支持 MNE（`.fif`/`.vhdr`/`.edf`/`.bdf`/`.stc`/`*-psd.h5`）、零依赖 BIDS-EEG、Cartool、FieldTrip、EEGLAB、BESA 与宽/长表格自动读取与绘图 |
-| ERP 与联合蝴蝶地形图 | `bp.erp.waveform(...)`、`bp.erp.erpimage(...)`、`bp.erp.waveform_topomap(...)`、`bp.erp.butterfly_topomap(evoked)` | 总平均/多条件波形（支持 `dict[str, np.ndarray]` 与 MNE）、单试次 ERP Image、2-D 头皮通道网格、蝴蝶图 + 峰值地形图与引导线 |
-| 头皮地形图 | `bp.topo.plot(...)` | 单张地形图、时间序列地形图行、PSD 频段地形图与不确定性编码 |
-| 时频与功率谱 | `bp.tfr.tfr(...)`、`bp.tfr.psd(...)`、`bp.tfr.tfr_topomap(...)`、`bp.tfr.waveform_tfr(...)` | 时频功率、ITC 与 PSD 曲线，自动附加校准色标 |
-| 微状态分析 | `bp.microstate.plot(...)` | 模板地形图、butterfly/GFP 分段色带、状态转移矩阵与多方法对比 |
-| MVPA 解码 | `bp.decoding.plot(...)` | 解码时间进程与 2-D 时间泛化矩阵（含随机水平参考线） |
-| 统计与连接 | `bp.stats.raster(...)`、`bp.stats.connectivity(...)`、`bp.stats.connectogram(...)` | cluster permutation 通道 × 时间栅格、功能连接矩阵/圆环、散点图与森林图 |
-| 源空间与脑成像 | `bp.source.envelope(...)`、`bp.source.slice(...)` | 进程内源空间包络/时间序列（`.stc` / `mne.SourceEstimate`）与体素 NIfTI 切片图 |
-| 眼动 | `bp.eye.scanpath(...)`、`bp.eye.fixations(...)`、`bp.eye.pupil(...)` | 由注视和眼跳表格画扫视路径、注视时间图、注视位置、主序列、瞳孔大小、注视比例、停留时间与阅读指标 |
-| 行为与分布统计 | `bp.behavior.plot(...)` | 雨云图、箱线图、柱状图、相关性图与热图 |
-| 多子图组合 | `bp.mosaic(layout, subfigure_keys=...)` | 可组合多面板画布，自动继承 `SubFigure` 样式并通过 `label_panels()` 锚定子图字母 |
+`brain-plot/` 是一个 skill：用自己的话说要什么图，Claude 会写好调用、画出来，再检查成品。
 
-所有绘图调用均直接在进程内执行，返回支持链式操作的 `Display` 句柄（`.add_window(...)`、`.caption(...)`、`.qa(...)`、`.save(path, dpi=600, validate_qa=True)`），并统一支持人体工学参数（`title`、`xlabel`、`ylabel`、`xlim`、`ylim`、`caption`、`save`、`style`、`palette`、`tone`、`style_mode`、`ax`、`subfig`、`cax`）。
+```bash
+git clone https://github.com/lehu20001216-cpu/brain-plot
+ln -s "$PWD/brain-plot/brain-plot" ~/.claude/skills/brain-plot      # macOS, Linux
+```
 
-轻量化 `brainplot` CLI 仅保留 4 个检查与诊断子命令：`brainplot version`、`brainplot check-env`、`brainplot list-types` 与 `brainplot inspect <path>`。旧版 v4 扁平顶层别名、JSON spec 子进程引擎（`brainplot._worker`）与旧绘图 CLI 子命令已在 v5.0 中移除。参考图复刻指南见 [`brain-plot/references/customize.md`](brain-plot/references/customize.md)。
+```bat
+mklink /J "%USERPROFILE%\.claude\skills\brain-plot" "%CD%\brain-plot\brain-plot"
+```
 
----
+## 之前装过的话
 
-## 在 Claude Code 中作为技能使用
+版本号现在从 0.1.0 开始，pip 会以为旧的那份更新。请用下面的命令重装一次：
 
-在 Claude Code 对话中输入 `/brain-plot 你的数据文件夹`，或直接说 *"画两组的 P3，带地形图"*。智能体会：
+```bash
+python -m pip install --force-reinstall --no-deps git+https://github.com/lehu20001216-cpu/brain-plot
+```
 
-1. **检查数据**（`brainplot inspect`）并阅读分析笔记；
-2. **分轮提问**并给出推荐默认值（论文或幻灯片画布、核心比较、分组、成分与时间窗）；
-3. 确认 **v5.0 Python 绘图调用**（`bp.erp.butterfly_topomap`、`bp.mosaic` 等）；
-4. **画图并打开 PNG 检查**，交付图片和图注。
+## 数据和许可
 
----
-
-## 规则与测试
-
-- [`docs/rules.md`](docs/rules.md)：图应该长什么样。
-- [`docs/testing.md`](docs/testing.md)：怎么跑测试，以及提交钩子（英文）。
-
-## 许可
-
-MIT — 见 [LICENSE](LICENSE)。
+所有图都用 [ERP CORE](https://doi.org/10.1016/j.neuroimage.2020.117465) 的数据（Kappenman et al., 2021, *NeuroImage*，
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）。用到这些数据时请引用原文。
+brainplot 采用 [MIT 许可](https://github.com/lehu20001216-cpu/brain-plot/blob/main/LICENSE)。
+图画得不对？带上代码和图[提一个 issue](https://github.com/lehu20001216-cpu/brain-plot/issues)。
