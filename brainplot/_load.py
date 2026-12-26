@@ -123,6 +123,12 @@ def _one(path: Path, *, level=None, keep_marked=False, quiet=False, bids_root=No
     from ._readers.schema import AnalysisBundle
 
     templates = path.suffix.lower() == ".set" and kwargs.pop("is_templates", False)
+    if path.name.lower().endswith((".erp", ".fif", ".fif.gz")):
+        refused = [k for k in kwargs if k != "software"] + ["keep_marked"] * bool(keep_marked)
+        if path.suffix.lower() == ".erp" and kwargs.get("software") not in (None, "eeglab"):
+            refused.append("software")
+        if refused:
+            raise TypeError(f"{path.name}: {', '.join(refused)} cannot be used with this kind of file; leave it out.")
     if path.suffix.lower() == ".erp":
         result = read_erp(path, quiet=quiet)
     else:

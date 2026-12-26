@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+Fixed: files and tables that gave a wrong number, or a result for something else than was asked, without a word.
+
+- `bp.amplitude` stops when `picks` such as `"eeg"` are not the same electrodes for everybody, and names who lacks which.
+- `bp.amplitude` stops when the window reaches a sample or more past somebody's data, and says where the data end.
+- An EEGLAB `.set` epoch with several events at 0 ms is named after all of them (`S255/S  8`), as in MNE, not after the
+  first one only. ERPLAB bin labels work as before.
+- `bp.average` no longer counts the epochs of `Face/Happy` as `Face` too.
+- `bp.average` leaves out and names a shared ERPLAB bin that has no epochs left; it used to stop with an error.
+- `bp.load` refuses options that a `.erp` or `.fif` file has no use for, such as `voltage_unit`; they were ignored.
+- `bp.load` refuses a `.set` file whose rejection marks are for another number of epochs; the marks were ignored.
+
 ## 0.1.1
 
 **Code written for 0.1.0 may need a change:** `bp.load` now returns MNE objects.

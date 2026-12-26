@@ -120,6 +120,7 @@ def average(data: Any) -> Any:
     if not isinstance(data, pd.DataFrame) or not {"subject", "epochs"} <= set(data):
         raise TypeError("Use bp.average(data) with a table of epochs from bp.load.")
     rows = []
+    wanted = []
     for row in data.to_dict("records"):
         ep = row.pop("epochs")
         if not len(ep):
@@ -128,18 +129,23 @@ def average(data: Any) -> Any:
         if "condition" in row:
             averages = [ep.average()]
             averages[0].comment = row["condition"]
-        elif bins:
-            averages = []
-            for col in bins:
-                ev = ep[ep.metadata[col].to_numpy()].average()
-                ev.comment = col.removeprefix("ERPLAB: ")
-                averages.append(ev)
         else:
-            averages = ep.average(by_event_type=True)
+            # by number: average(by_event_type=True) would count Face/Happy as Face too
+            which = (
+                {c.removeprefix("ERPLAB: "): ep.metadata[c].to_numpy() for c in bins}
+                if bins
+                else {name: ep.events[:, 2] == code for name, code in ep.event_id.items()}
+            )
+            wanted.extend(which)
+            averages = []
+            for name, mask in which.items():
+                if mask.any():
+                    averages.append(ep[mask].average())
+                    averages[-1].comment = name
         averages = [ev for ev in averages if ev.nave]
         rows.extend({**row, "condition": ev.comment, "evoked": ev} for ev in averages)
     table = pd.DataFrame(rows)
-    print(_summary(table, named_people=True))
+    print(_summary(table, named_people=True, wanted=wanted))
     return table
 
 
@@ -157,9 +163,13 @@ def _read_people(path, files, groups, exclude, options):
         raise ValueError(f"{path}: everybody is excluded.")
     rows = []
     first = next(iter(files))
+    has_set = any(f.suffix.lower() == ".set" for f in files)
     kind = None
     for f, parts in files.items():
-        data = _one(f, quiet=True, **options)
+        own = options
+        if has_set and f.suffix.lower() != ".set":
+            own = {**options, "keep_marked": False}  # only the .set files of a mixed folder hold marks
+        data = _one(f, quiet=True, **own)
         current = _level(data)
         if kind and current != kind:
             raise ValueError(f"Mixed levels: {first} holds {kind}, {f} holds {current}.")
@@ -202,7 +212,7 @@ def _read_people(path, files, groups, exclude, options):
     return table
 
 
-def _summary(table: Any, *, named_people: bool = False) -> str:
+def _summary(table: Any, *, named_people: bool = False, wanted: Iterable[str] = ()) -> str:
     who = table.drop_duplicates("subject")
     counts = who["group"].value_counts(sort=False) if "group" in table else {}
     n = len(who)
@@ -211,7 +221,7 @@ def _summary(table: Any, *, named_people: bool = False) -> str:
     head = ", ".join(f"{g} {c}" for g, c in counts.items()) or f"{n} {unit}"
     conditions = list(dict.fromkeys(table["condition"]))
     out = f"{head}; condition: {_listed(repr(c) if ',' in str(c) else c for c in conditions)}"
-    for c in conditions:
+    for c in dict.fromkeys([*conditions, *wanted]):
         has = set(table["subject"][table["condition"] == c])
         if without := [p for p in who["subject"] if p not in has]:
             out += f"; no {c}: {_listed(without)}"
@@ -557,9 +567,11 @@ def amplitude(table: Any, window: tuple[float, float], picks: str | Sequence[str
         :func:`load` or :func:`difference`.
     window : tuple of float
         Start and end in seconds. MNE crop includes the nearest sample at
-        both ends, using each recording's own sampling rate.
+        both ends, using each recording's own sampling rate. A window that
+        reaches a sample or more past the data of anybody is refused.
     picks : str or list of str
-        EEG electrodes to average. Marked bad electrodes are refused.
+        EEG electrodes to average, the same for everybody. Marked bad
+        electrodes are refused.
 
     Returns
     -------
@@ -590,9 +602,15 @@ def amplitude(table: Any, window: tuple[float, float], picks: str | Sequence[str
     if picks is None or not len(picks):
         raise ValueError("picks must name at least one EEG electrode.")
     scores = []
+    used = {}
     for person, ev in zip(people[who], people[value]):
         validate_picks(ev, picks, caller="bp.amplitude")
-        mask, _, _ = _resolve_time_mask(ev.times, window, allow_none=False, name="window")
+        mask, start, end = _resolve_time_mask(ev.times, window, allow_none=False, name="window")
+        if max(ev.times[0] - start, end - ev.times[-1]) * ev.info["sfreq"] > 1 - 1e-6:
+            raise ValueError(
+                f"{person}: the data run from {ev.times[0]:.4g} to {ev.times[-1]:.4g} s, "
+                f"the window from {start:g} to {end:g} s. Use a window that everybody's data cover."
+            )
         times = ev.times[mask]
         selected = ev.copy().crop(times[0], times[-1]).pick(picks, exclude=[])
         if selected.info["bads"]:
@@ -602,6 +620,14 @@ def amplitude(table: Any, window: tuple[float, float], picks: str | Sequence[str
         if not np.isfinite(selected.data).all():
             raise ValueError(f"{person}: non-finite data in the selected electrodes and window.")
         scores.append(selected.get_data(units="uV").mean())
+        used.setdefault(person, []).append(selected.ch_names)
+    everything = dict.fromkeys(ch for rows in used.values() for names in rows for ch in names)
+    lacks = {p: [ch for ch in everything if any(ch not in names for names in rows)] for p, rows in used.items()}
+    if lacks := [f"{p} lacks {_listed(chs)}" for p, chs in lacks.items() if chs]:
+        raise ValueError(
+            f"picks={picks!r} is not the same electrodes for everybody: {'; '.join(lacks)}. "
+            "Name electrodes that everybody has, or interpolate the missing ones first."
+        )
     result = table.rename(columns={value: "amplitude"})
     result["amplitude"] = scores
     return result

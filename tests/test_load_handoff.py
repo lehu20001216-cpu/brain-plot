@@ -614,3 +614,54 @@ def test_maps_without_positions_say_which_electrodes_lack_them() -> None:
         bp.microstate.templates(np.eye(3), bare)
     with pytest.raises(ValueError, match="Fz"):
         bp.microstate.templates(np.diag([np.nan, 1, 1]), _make_info(["Fz", "Cz", "Pz"]))
+
+
+def _set_with_events(path: Path, *epochs: tuple[list[str], list[float]], reject=None) -> None:
+    rows = np.empty(len(epochs), dtype=[("eventtype", "O"), ("eventlatency", "O")])
+    types = [t for names, _ in epochs for t in names]
+    events = np.empty(len(types), dtype=[("type", "O"), ("latency", "O")])
+    for i, t in enumerate(types):
+        events[i] = (t, float(i + 1))
+    for i, (names, at) in enumerate(epochs):
+        rows[i] = (np.array(names, dtype=object), np.array(at)) if len(names) > 1 else (names[0], at[0])
+    n = len(epochs)
+    eeg = dict(nbchan=1, pnts=20, trials=n, srate=100.0, xmin=-0.1, xmax=0.09, epoch=rows, event=events)
+    eeg |= dict(data=np.ones((1, 20, n)), chanlocs=np.array([("Cz",)], dtype=[("labels", "O")]))
+    sio.savemat(path, {"EEG": eeg | ({} if reject is None else {"reject": {"rejmanual": np.asarray(reject)}})})
+
+
+def test_two_events_at_zero_name_the_condition_as_in_mne(tmp_path: Path) -> None:
+    p = tmp_path / "01.set"
+    _set_with_events(p, (["S255", "S  8"], [0.0, 0.0]), (["S255", "S  9"], [0.0, 0.0]))
+    ours, theirs = bp.load(p), mne.io.read_epochs_eeglab(p, verbose="error")
+    assert ours.event_id == theirs.event_id == {"S255/S  8": 1, "S255/S  9": 2}
+    assert list(ours.events[:, 2]) == list(theirs.events[:, 2]) == [1, 2]
+    # an answer later in the epoch is no part of the name; a bin label is, alone
+    _set_with_events(p, (["S255", "S  8", "S201"], [0.0, 0.0, 40.0]), (["S  9", "S201"], [0.0, 40.0]))
+    assert list(bp.load(p).event_id) == ["S255/S  8", "S  9"]
+    _set_with_events(p, (["B1(10)", "S  8"], [0.0, 0.0]), (["S  9", "B2(20)"], [0.0, 0.0]))
+    assert list(bp.load(p).event_id) == ["B1", "B2"]
+
+
+def test_rejection_marks_for_another_number_of_epochs_are_refused(tmp_path: Path) -> None:
+    p, three = tmp_path / "01.set", [(["Face"], [0.0])] * 3
+    _set_with_events(p, *three, reject=[1.0, 0.0])
+    with pytest.raises(ValueError, match="01.set.*rejmanual.*2.*3.*keep_marked=True"):
+        bp.load(p)
+    assert len(bp.load(p, keep_marked=True)) == 3
+    _set_with_events(p, *three, reject=[])
+    assert len(bp.load(p)) == 3
+    _set_with_events(p, *three, reject=[1.0, 0.0, 0.0])
+    assert len(bp.load(p)) == 2
+
+
+def test_empty_rejection_marks_of_a_v73_file_are_no_marks(tmp_path: Path) -> None:
+    h5py = pytest.importorskip("h5py")
+    p = tmp_path / "01.set"
+    with h5py.File(p, "w") as f:
+        for name, value in dict(nbchan=1, pnts=20, trials=3, srate=100.0, xmin=-0.1).items():
+            f[name] = np.array([[value]])
+        f["data"] = np.ones((3, 20, 1))
+        f["reject/rejmanual"] = np.zeros(2, np.uint64)  # MATLAB stores the size of an empty array
+        f["reject/rejmanual"].attrs["MATLAB_empty"] = np.uint8(1)
+    assert len(bp.load(p)) == 3

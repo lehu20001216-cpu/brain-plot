@@ -144,7 +144,8 @@ def _iter_epoch_events(epoch: Any) -> list[tuple[list[str], np.ndarray]]:
 def eeglab_epoch_conditions(eeg: Any, *, path: str | Path = "") -> tuple[list[list[str]], list[str]]:
     """Return ``(per_epoch_condition_names, condition_names_in_order)`` from an EEGLAB ``EEG`` struct/dict.
 
-    Resolves the latency-0 event for every epoch. If events match ERPLAB bin syntax
+    Resolves the latency-0 event for every epoch; several at latency 0 are joined with ``/`` as in MNE,
+    unless one is an ERPLAB bin label, which then stands alone. If events match ERPLAB bin syntax
     (``B2(71)``, ``B1,3(12)``), maps each bin number to its trimmed ``EVENTLIST.bdf``
     description (or ``B<n>`` fallback); an epoch in multiple bins returns all of them.
     Bins that share a description keep their number in the name.
@@ -160,13 +161,14 @@ def eeglab_epoch_conditions(eeg: Any, *, path: str | Path = "") -> tuple[list[li
     for t_list, l_arr in events:
         if l_arr.size == 0 or not t_list:
             continue
-        idx = int(np.argmin(np.abs(l_arr)))
-        if abs(l_arr[idx]) > 1.0:
+        off = np.abs(l_arr)
+        if off.min() > 1.0:
             raise ValueError(
-                f"{name}: an epoch has no event at latency 0 (nearest {l_arr[idx]:g} ms); "
+                f"{name}: an epoch has no event at latency 0 (nearest {l_arr[off.argmin()]:g} ms); "
                 "the time-locking event is missing."
             )
-        locking.append(t_list[idx])
+        at_zero = [t for t, ms in zip(t_list, off) if ms <= off.min() + 1e-6]
+        locking.append(next((t for t in at_zero if parse_erplab_bins(t)), "/".join(at_zero)))
     if not locking:
         return [], []
     bin_lists = [parse_erplab_bins(lbl) for lbl in locking]
@@ -186,7 +188,12 @@ def marked_epochs(eeg: Any, n: int) -> np.ndarray:
     reject = _field_or_key(eeg, "reject")
     for how in ("manual", "thresh", "const", "jp", "kurt", "freq", "global"):
         marks = np.asarray(_field_or_key(reject, f"rej{how}", []))
-        if marks.size == n and marks.dtype.kind in "biuf":
+        if marks.size and marks.dtype.kind in "biuf":
+            if marks.size != n:
+                raise ValueError(
+                    f"EEG.reject.rej{how} marks {marks.size} epochs but the file holds {n}. "
+                    "Repair it in EEGLAB, or use keep_marked=True to read all epochs without the marks."
+                )
             out |= marks.ravel() > 0
     return out
 
