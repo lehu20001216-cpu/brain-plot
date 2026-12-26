@@ -1,0 +1,68 @@
+name: Documentation
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      MPLBACKEND: Agg
+      OPENBLAS_NUM_THREADS: "1"
+      PYVISTA_OFF_SCREEN: "true"
+      LIBGL_ALWAYS_SOFTWARE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install headless 3D rendering system libraries (Xvfb + Mesa)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb libgl1 libegl1 libglx-mesa0 libgl1-mesa-dri libxrender1 libxcursor1 libxinerama1 libxft2 libxi6 libxkbcommon0
+      - run: python -m pip install -e ".[source,neuro]" scikit-learn -r docs/requirements.txt
+      - uses: actions/cache@v6
+        with:
+          path: ~/mne_data
+          key: fsaverage-1
+      - run: python -c "import mne; mne.datasets.fetch_fsaverage()"
+      - name: Recording of the EEGLAB tutorial (ERP CORE, participant 1)
+        working-directory: docs/tutorial
+        run: |
+          mkdir -p N170
+          grep "^1_" n170_files.txt | while read -r name sum url; do
+            curl -fsSL --retry 5 --retry-all-errors -o "N170/sub-01.${name##*.}" "$url"
+            echo "$sum  N170/sub-01.${name##*.}" | sha256sum -c
+          done
+      - run: xvfb-run -a -s "-screen 0 1280x960x24" python -m sphinx -W --keep-going -b html docs/manual docs/_build/html
+      - run: python docs/build_pdf.py --from-html
+      - uses: actions/upload-artifact@v7
+        with:
+          name: brainplot-manual
+          path: docs/_build/brainplot.pdf
+          if-no-files-found: error
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          path: docs/_build/html
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5
+        id: deployment

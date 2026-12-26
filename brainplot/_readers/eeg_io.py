@@ -20,7 +20,6 @@ from .. import _safe_query as safe_query
 
 __all__ = [
     "eeglab_epoch_conditions",
-    "eeglab_locking_types",
     "is_epochs",
     "marked_epochs",
     "parse_erplab_bin_descriptions",
@@ -198,35 +197,6 @@ def is_epochs(path: str | Path) -> bool:
     return p.name.lower().endswith("-epo.fif") or p.suffix.lower() == ".set"
 
 
-def eeglab_locking_types(path: str | Path) -> list[str]:
-    """Extract the time-locking event type (at latency 0 ms) per epoch of an EEGLAB ``.set`` file.
-
-    MNE names an epoch holding multiple events as ``a/b`` and its ``/`` tag matching
-    causes conditions to overlap, so we resolve the exact latency-0 event directly
-    from ``EEG.epoch``.
-    """
-    from pymatreader import read_mat
-
-    p = Path(path)
-    m = read_mat(str(p))
-    eeg = m["EEG"] if "EEG" in m else m
-    epoch = eeg.get("epoch")
-    if not epoch:
-        raise ValueError(f"{p.name}: not an epoched EEGLAB file (no EEG.epoch); epoch the data in EEGLAB first.")
-    out: list[str] = []
-    for types, lats in zip(epoch["eventtype"], epoch["eventlatency"]):
-        type_list = [types] if isinstance(types, (str, int, float)) else list(types)
-        lat_arr = np.atleast_1d(np.asarray(lats, dtype=float))
-        idx = int(np.argmin(np.abs(lat_arr)))
-        if abs(lat_arr[idx]) > 1.0:
-            raise ValueError(
-                f"{p.name}: an epoch has no event at latency 0 (nearest {lat_arr[idx]:g} ms); "
-                "the time-locking event is missing."
-            )
-        out.append(str(type_list[idx]))
-    return out
-
-
 def read_info_any(path: str | Path) -> Any:
     """Read measurement ``mne.Info`` from a FIFF or EEGLAB ``.set`` file."""
     import mne
@@ -248,14 +218,9 @@ def read_epochs_any(path: str | Path, **kwargs: Any) -> Any:
     p = Path(path)
     if p.suffix.lower() != ".set":
         return mne.read_epochs(p, **kwargs)
-    labels = eeglab_locking_types(p)
-    epochs = mne.read_epochs_eeglab(p, verbose="error")
-    if len(labels) != len(epochs):
-        raise ValueError(f"{p.name}: {len(labels)} epochs in EEG.epoch but {len(epochs)} read by MNE.")
-    ids = {name: i + 1 for i, name in enumerate(sorted(set(labels)))}
-    epochs.events[:, 2] = [ids[x] for x in labels]
-    epochs.event_id = ids
-    return epochs
+    from .._load import load
+
+    return load(p, level="epochs", keep_marked=True)
 
 
 def query_epochs(

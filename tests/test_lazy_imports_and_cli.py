@@ -114,7 +114,7 @@ def test_lazy_public_api_preserves_exports_dir_and_clean_namespaces() -> None:
     )
     data = _run_python_json(code)
     assert data["missing"] == []
-    assert data["version"] == "0.1.0"
+    assert data["version"] == "0.1.1"
     assert data["erp_is_module"] is True
     assert data["erp_not_callable"] is True
     assert data["mosaic_callable"] is True
@@ -128,7 +128,7 @@ def test_cli_four_commands_and_inspect(tmp_path: Path, capsys: pytest.CaptureFix
     from brainplot.cli import main as cli_main
 
     assert cli_main(["version"]) == 0
-    assert "brainplot 0.1.0" in capsys.readouterr().out
+    assert "brainplot 0.1.1" in capsys.readouterr().out
 
     assert cli_main(["check-env"]) == 0
     env_out = capsys.readouterr().out

@@ -6,27 +6,16 @@ Your own p values as brackets above the bars. brainplot computes no test.
 The p values here are made up to show the brackets.
 """
 
-import pandas as pd
-
 import brainplot as bp
 
-table = bp.datasets.n170()
+df = bp.datasets.n170()
 roi = ["PO7", "PO8", "P7", "P8"]
-df = pd.DataFrame(
-    {
-        "subject": table["subject"],
-        "condition": table["condition"],
-        "n170_uv": [
-            ev.copy().crop(0.11, 0.15).get_data(picks=roi).mean() * 1e6
-            for ev in table["evoked"]
-        ],
-    }
-)
+df = bp.amplitude(df, (0.11, 0.15), roi)
 
 bp.behavior.bar(
     df,
     x="condition",
-    y="n170_uv",
+    y="amplitude",
     ylabel="N170 (µV)",
     p_values={
         ("Face", "Car"): 0.0004,

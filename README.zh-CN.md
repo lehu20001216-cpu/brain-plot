@@ -35,11 +35,11 @@
 python -m pip install brainplot
 ```
 
-需要 Python 3.10 或更新版本。换成你自己的平均数据，用法一样：
+需要 Python 3.10 或更新版本。你自己的文件直接用 `bp.load` 读取（单人返回 MNE 原生对象，文件夹返回表；分段数据表再接 `bp.average`）：
 
 ```py
-data = {"Rare": mne.read_evokeds("rare-ave.fif")[0], "Frequent": mne.read_evokeds("frequent-ave.fif")[0]}
-bp.erp.waveform(data, picks="Pz").save("p3.png")
+evokeds = bp.load("sub-01.erp")  # or bp.load("sub-01-ave.fif"), or bp.load("sub-01.set").average(by_event_type=True)
+bp.erp.waveform(evokeds, picks="Pz").save("p3.png")
 ```
 
 ## 分脑区的 ERP

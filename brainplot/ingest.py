@@ -200,6 +200,98 @@ def _epoch_conditions(epochs: Any) -> tuple[dict[str, np.ndarray] | None, dict[s
     return means or None, where
 
 
+def _read_mne_native(p: Path) -> Any:
+    import mne
+
+    name_low = p.name.lower()
+    suf = p.suffix.lower()
+    try:
+        if name_low.endswith((".fif", ".fif.gz")):
+            kind = mne.what(p)
+            if kind == "epochs":
+                return read_epochs_any(p, preload=True, verbose="error")
+            if kind == "evoked":
+                return mne.read_evokeds(p, verbose="error")
+            if kind == "ica":
+                return mne.preprocessing.read_ica(p, verbose="error")
+            if kind == "raw":
+                return mne.io.read_raw_fif(p, preload=False, verbose="error")
+        if suf in (".vhdr", ".edf", ".bdf"):
+            return mne.io.read_raw(p, preload=False, verbose="error")
+        if name_low.endswith(("-psd.h5", "-spectrum.h5")):
+            return mne.time_frequency.read_spectrum(p)
+        if name_low.endswith("-tfr.h5"):
+            tfr = mne.time_frequency.read_tfrs(p, verbose="error")
+            return tfr[0] if isinstance(tfr, list) and len(tfr) == 1 else tfr
+        if suf == ".stc":
+            return mne.read_source_estimate(str(p))
+    except Exception as exc:
+        raise IngestionValidationError(f"{p}: failed to read MNE file: {exc}") from exc
+    return None
+
+
+def _dispatch_software_reader(
+    resolved_sw: str,
+    p: Path,
+    *,
+    report: Any,
+    discovered_bids_files: list[Path] | None,
+    coords_path: str | Path | None,
+    header_path: str | Path | None,
+    fdt_path: str | Path | None,
+    native: bool,
+    kwargs: dict[str, Any],
+) -> Any:
+    keep_marked = kwargs.pop("keep_marked", None)
+    if resolved_sw == "cartool":
+        return read_cartool(p, coords_path=coords_path, header_path=header_path, **kwargs)
+    if resolved_sw == "fieldtrip":
+        if p.is_dir():
+            if report is not None and "primary_file" in report.details:
+                target = Path(report.details["primary_file"])
+                if coords_path is None and report.details.get("coords_file") is not None:
+                    coords_path = Path(report.details["coords_file"])
+            else:
+                mats = sorted(p.glob("*.mat"))
+                if not mats:
+                    raise IngestionValidationError(f"{p}: no .mat files found for FieldTrip directory load.")
+                target, auto_coords, _, _ = _select_fieldtrip_directory_files(mats)
+                if coords_path is None and auto_coords is not None:
+                    coords_path = auto_coords
+            return read_fieldtrip(target, coords_path=coords_path, **kwargs)
+        return read_fieldtrip(p, coords_path=coords_path, **kwargs)
+    if resolved_sw == "eeglab":
+        if keep_marked is not None:
+            kwargs["keep_marked"] = keep_marked
+        return read_eeglab(p, fdt_path=fdt_path, native=native, **kwargs)
+    if resolved_sw == "besa":
+        return read_besa(p, coords_path=coords_path, **kwargs)
+    if resolved_sw == "bids":
+        if discovered_bids_files is None and report is not None and "eeg_files" in report.details:
+            discovered_bids_files = [Path(f) for f in report.details["eeg_files"]]
+        if keep_marked is not None:
+            kwargs["keep_marked"] = keep_marked
+        return read_bids_eeg(p, _discovered_files=discovered_bids_files, **kwargs)
+    if resolved_sw == "mne":
+        if native and p.is_file() and (native_obj := _read_mne_native(p)) is not None:
+            return native_obj
+        discovered_mne: list[Path] | None = None
+        if p.is_dir() and report is not None:
+            if "all_files" in report.details:
+                discovered_mne = [Path(f) for f in report.details["all_files"]]
+            elif "primary_file" in report.details:
+                discovered_mne = [Path(report.details["primary_file"])]
+        return read_mne(p, _discovered_files=discovered_mne, **kwargs)
+    if resolved_sw == "nifti":
+        return read_nifti(p, **kwargs)
+    if resolved_sw == "tabular":
+        return read_tabular(p, **kwargs)
+    raise IngestionValidationError(
+        f"{p}: unsupported or unrecognized software {resolved_sw!r}. "
+        "Supported universal readers: 'bids', 'cartool', 'fieldtrip', 'eeglab', 'besa', 'mne', 'nifti', 'tabular'."
+    )
+
+
 def read_mne(
     path: str | Path,
     *,
@@ -856,15 +948,14 @@ def load_analysis(
 
     Examples
     --------
-    Load an epoched EEGLAB ``.set`` file and plot one curve per condition (or pick one)::
+    Load an epoched EEGLAB ``.set`` file and plot one curve per condition::
 
-        b = bp.load("sub-01_N170.set")
-        bp.erp.waveform(b, picks=["PO7", "PO8"])
-        bp.erp.butterfly(b.pick("Faces, Correct"))
+        epochs = bp.load("sub-01_N170.set")
+        bp.erp.waveform(epochs.average(by_event_type=True), picks=["PO7", "PO8"])
 
-    Load averages across a folder of people with :func:`brainplot.read_evokeds`::
+    Load averages across a folder of people with :func:`brainplot.load`::
 
-        people = bp.read_evokeds("data/{group}/{subject}-ave.fif")
+        people = bp.load("data/{group}/{subject}-ave.fif")
         bp.erp.waveform(people, hue="condition", split="group", picks=["PO7", "PO8"])
 
     Load a behavioral or statistical CSV table and pass it to a domain figure::
@@ -911,47 +1002,17 @@ def load_analysis(
         else:
             report = inspect_path(p)
             resolved_sw = report.software
-    if resolved_sw == "cartool":
-        return read_cartool(p, coords_path=coords_path, header_path=header_path, **kwargs)
-    if resolved_sw == "fieldtrip":
-        if p.is_dir():
-            if report is not None and "primary_file" in report.details:
-                target = Path(report.details["primary_file"])
-                if coords_path is None and report.details.get("coords_file") is not None:
-                    coords_path = Path(report.details["coords_file"])
-            else:
-                mats = sorted(p.glob("*.mat"))
-                if not mats:
-                    raise IngestionValidationError(f"{p}: no .mat files found for FieldTrip directory load.")
-                target, auto_coords, _, _ = _select_fieldtrip_directory_files(mats)
-                if coords_path is None and auto_coords is not None:
-                    coords_path = auto_coords
-            return read_fieldtrip(target, coords_path=coords_path, **kwargs)
-        return read_fieldtrip(p, coords_path=coords_path, **kwargs)
-    if resolved_sw == "eeglab":
-        return read_eeglab(p, fdt_path=fdt_path, **kwargs)
-    if resolved_sw == "besa":
-        return read_besa(p, coords_path=coords_path, **kwargs)
-    if resolved_sw == "bids":
-        if discovered_bids_files is None and report is not None and "eeg_files" in report.details:
-            discovered_bids_files = [Path(f) for f in report.details["eeg_files"]]
-        return read_bids_eeg(p, _discovered_files=discovered_bids_files, **kwargs)
-    if resolved_sw == "mne":
-        discovered_mne: list[Path] | None = None
-        if p.is_dir() and report is not None:
-            if "all_files" in report.details:
-                discovered_mne = [Path(f) for f in report.details["all_files"]]
-            elif "primary_file" in report.details:
-                discovered_mne = [Path(report.details["primary_file"])]
-        return read_mne(p, _discovered_files=discovered_mne, **kwargs)
-    if resolved_sw == "nifti":
-        return read_nifti(p, **kwargs)
-    if resolved_sw == "tabular":
-        return read_tabular(p, **kwargs)
-
-    raise IngestionValidationError(
-        f"{p}: unsupported or unrecognized software {resolved_sw!r}. "
-        "Supported universal readers: 'bids', 'cartool', 'fieldtrip', 'eeglab', 'besa', 'mne', 'nifti', 'tabular'."
+    native = kwargs.pop("_native", False)
+    return _dispatch_software_reader(
+        resolved_sw,
+        p,
+        report=report,
+        discovered_bids_files=discovered_bids_files,
+        coords_path=coords_path,
+        header_path=header_path,
+        fdt_path=fdt_path,
+        native=native,
+        kwargs=kwargs,
     )
 
 

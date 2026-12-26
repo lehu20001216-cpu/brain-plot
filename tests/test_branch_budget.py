@@ -24,7 +24,7 @@ TODAY = {
     "_render/spectral.py::plot_psd": 68,
     "_qa.py::_build_export_artifact_checks": 77,
     "_design.py::_split": 67,
-    "_render/presets.py::plot_erp_combo": 50,
+    "_render/presets.py::plot_erp_combo": 49,
     "_inspect.py::_inspect_single_file": 70,
     "ingest.py::read_mne": 69,
     "_readers/schema.py::AnalysisBundle.to_slide15_payload": 62,

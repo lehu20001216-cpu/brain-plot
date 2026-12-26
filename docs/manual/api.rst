@@ -11,12 +11,14 @@ Reading data
 .. autosummary::
    :toctree: generated/
 
-   read_evokeds
+   load
+   average
+   amplitude
    difference
    contra_ipsi
-   load
-   ingest.plot_loaded
    inspect
+   read_evokeds
+   ingest.plot_loaded
    AnalysisBundle
 
 Example data
@@ -311,6 +313,7 @@ Computing
    compute_paired_or_onesample_stats
    apply_tfr_baseline
    compute_summary_stats
+   extract_window_amplitude
 
 Plugins
 -------

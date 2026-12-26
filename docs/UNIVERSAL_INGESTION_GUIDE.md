@@ -1,37 +1,53 @@
 # Universal Multi-Software Ingestion Guide
 
-`brainplot.ingest` upgrades `brain-plot` with a **Universal Multi-Software Analysis Output Reader** so researchers who finished analyses in **Cartool**, **FieldTrip**, **EEGLAB**, or **BESA** can inspect, load, and plot real exported analysis files directly—with **lossless pass-through** (`provenance.recomputed = False`) and **strict zero-guess validation**.
+`bp.load(path)` is the single entry point for reading recordings and analysis exports from **MNE**, **EEGLAB / ERPLAB**, **FieldTrip**, **BESA**, **Cartool**, and **BIDS-EEG**—with **zero silent averaging** and **strict zero-guess validation**.
 
 ## Quickstart
 
 ```python
-from brainplot.ingest import inspect_path, load_analysis, plot_loaded
+import brainplot as bp
 
 # 1. Auto-triage a single file or folder (extension + header/structure sniffing)
-report = inspect_path("path/to/export")
-print(report.software, report.artifact_type, report.recommended_modules)
+report = bp.inspect("path/to/export")
+print(report["software"], report["artifact_type"], report["recommended_modules"])
 
-# 2. Load into a standardized AnalysisBundle (auto-pairs companions when present)
-bundle = load_analysis("path/to/export")
+# 2. Load recordings as native MNE objects (or a pandas table for folders / patterns / .study)
+epochs = bp.load("sub-01.set")                           # mne.Epochs
+evokeds = epochs.average(by_event_type=True)             # list[mne.Evoked]
+bp.erp.waveform(evokeds, picks=["PO7", "PO8"])
 
-# 3. Plot directly with brainplot's renderers, Slide 14/15 plugins, or PPT sizing
-disp = plot_loaded(bundle)
-disp.save("figure.png")
+# Multiple people: folder, pattern, or EEGLAB .study
+people = bp.load("data/{subject}.set", exclude=["16"])   # DataFrame with `epochs` column
+averages = bp.average(people)                            # DataFrame with `evoked` column
+bp.erp.waveform(averages, picks=["PO7", "PO8"], hue="condition", ci=0.95)
 ```
+
+## Return Types of `bp.load`
+
+`bp.load(path)` returns objects by **what the file holds**, never by guessing from the extension:
+
+- **Continuous recording** -> `mne.io.BaseRaw` (lazy `preload=False` for MNE/BrainVision/EDF/BDF).
+- **Epoched recording** -> `mne.BaseEpochs` (for EEGLAB `.set`, marked epochs are left out by default; `keep_marked=True` keeps them; renamed `.set`/`.fdt` pairs open automatically with size validation).
+- **Averages** -> `list[mne.Evoked]` (always a list, even for one condition; for ERPLAB `.erp`, 0-trial bins are left out and printed, and difference bins keep their `bindescr` name and stored `nave`).
+- **TFR / Spectrum / ICA / SourceEstimate** -> native MNE objects (`AverageTFR`, `Spectrum`, `ICA`, `SourceEstimate`) where supported directly.
+- **Software-specific outputs** (microstate templates and segmentations, statistics, tables, FieldTrip sources, NIfTI volumes) -> `AnalysisBundle`. For a single-trial `.set` holding MICROSTATELAB templates, pass `is_templates=True` to get the `AnalysisBundle` with `.templates` and `.info`.
+- **Ambiguous single-trial `.set`** (e.g., starting at 0 ms and `<= 10 s`) -> raises an error asking for `level="raw" | "epochs" | "evoked"` (or `is_templates=True` when microstate templates are present).
+- **Multiple people** (folder, `"{group}/{subject}.set"` pattern, BIDS directory, or EEGLAB `.study`) -> `pandas.DataFrame` with column `raw`, `epochs`, or `evoked`. Group loading is tested on real multi-subject datasets for EEGLAB `.set`, ERPLAB `.erp`, EEGLAB `.study`, and MNE `-epo.fif` / `-ave.fif` (plus synthetic BIDS and raw `.fif` folders); group folders for FieldTrip, BESA, and Cartool are not yet verified on real multi-subject exports.
 
 ## Supported Software & Formats
 
-| Software | Formats | Artifact Types | Companion Files |
+| Software | Formats | Native MNE / Bundle Output | Companion Files |
 |---|---|---|---|
-| **Cartool** | `.ep`, `.eph`, `.seg`, `.xyz`, `.els` | `waveforms`, `templates`, `segmentation`, `montage` | `.xyz`, `.els`, `.eph` |
-| **FieldTrip** | `.mat` (v5 via SciPy; v7.3 HDF5 via `h5py`) | `waveforms` (`timelock`), `epochs`, `tfr` (`freq`), `source`, `stats`, `montage` (`elec`/`grad`) | Separate `elec.mat` |
-| **EEGLAB** | `.set` (+ `.fdt`), `.study`, `.daterp`, `.datersp`, `.datspec` | `waveforms`, `epochs`, `tfr` | `.fdt` (float32 Fortran binary), `.daterp`/`.datersp` |
-| **BESA** | `.avr`, `.mul`, `.tfc`, `.elp`, `*_Results.dat` / `.bsa` + cluster summary CSV | `waveforms`, `tfr`, `stats`, `montage` | `.elp`, `cluster_summary.csv` |
-| **Legacy / Generic** | `.fif`, `.npz`, `.csv`, `.tsv`, `.nii`, `.stc`, BIDS / cluster folders | Delegated lazily to `brainplot._readers.tabular.inspect_path` | — |
+| **MNE** | `-raw.fif`, `-epo.fif`, `-ave.fif`, `-tfr.h5`, `-psd.h5`, `-ica.fif`, `.stc`, `.vhdr`, `.edf`, `.bdf`, `.nii.gz` | `Raw`, `Epochs`, `list[Evoked]`, `AverageTFR`, `Spectrum`, `ICA`, `SourceEstimate`, `AnalysisBundle` (NIfTI) | `.eeg`, `.vmrk` |
+| **EEGLAB / ERPLAB** | `.set` (+ `.fdt`, v5 & v7.3 HDF5), `.erp`, `.study`, `.daterp`, `.datersp`, `.datspec` | `Raw`, `Epochs`, `list[Evoked]`, `DataFrame` (`.study`), `AnalysisBundle` (templates via `is_templates=True`, `.dat*`) | `.fdt` (same-stem fallback if renamed) |
+| **FieldTrip** | `.mat` (v5 via SciPy; v7.3 HDF5 via `h5py`) | `Raw`, `Epochs`, `list[Evoked]`, `AverageTFR`, `Spectrum`, `AnalysisBundle` (`source`, `stats`, `elec`) | Separate `elec.mat` |
+| **BESA** | `.avr`, `.mul`, `.tfc`, `.elp`, `*_Results.dat` / `.bsa` + cluster summary CSV | `list[Evoked]`, `AnalysisBundle` (`tfr`, `stats`, `montage`) | `.elp`, `cluster_summary.csv` |
+| **Cartool** | `.ep`, `.eph`, `.seg`, `.xyz`, `.els`, `.sef` | `Raw` / `list[Evoked]`, `AnalysisBundle` (`templates`, `segmentation`, `montage`) | `.xyz`, `.els`, `.eph` |
+| **Tables / NPZ** | `.csv`, `.tsv`, `.xlsx` | `AnalysisBundle` | — |
 
 ## Standardized Internal Container (`AnalysisBundle`)
 
-Every reader normalizes loaded data into an `AnalysisBundle` with canonical axis orientations:
+Internal readers (`brainplot.ingest.load_analysis`) normalize software exports into an `AnalysisBundle` with canonical axis orientations (`µV`, `ms`, `m`) before `bp.load` hands off native MNE objects where applicable:
 - `waveforms`: `(n_channels, n_times)` in `µV`
 - `epochs`: `(n_epochs, n_channels, n_times)` in `µV`
 - `tfr`: `(n_channels, n_freqs, n_times)` (or 4-D with leading `n_epochs`)

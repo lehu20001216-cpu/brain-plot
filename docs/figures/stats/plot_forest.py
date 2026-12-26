@@ -13,27 +13,18 @@ from scipy import stats
 import brainplot as bp
 
 table = bp.datasets.n170()
-face = list(table.evoked[table.condition == "Face"])
-car = list(table.evoked[table.condition == "Car"])
-times = face[0].times
-ch_names = face[0].ch_names
-win = (times >= 0.11) & (times <= 0.15)
-rois = ["PO7", "PO8", "P7", "P8", "O1", "O2", "Oz", "Pz"]
-
-rows = []
-for ch in rois:
-    ci = ch_names.index(ch)
-    d = (
-        np.array(
-            [
-                (f.data[ci, win] - c.data[ci, win]).mean()
-                for f, c in zip(face, car)
-            ]
-        )
-        * 1e6
-    )
-    half = stats.t.ppf(0.975, len(d) - 1) * d.std(ddof=1) / np.sqrt(len(d))
-    rows.append({"label": ch, "effect": d.mean(), "ci": half})
-
-df = pd.DataFrame(rows)
+gap = bp.difference(table, condition=("Face", "Car"))
+channels = ["PO7", "PO8", "P7", "P8", "O1", "O2", "Oz", "Pz"]
+amps = gap.evoked.apply(
+    bp.compute.extract_window_amplitude,
+    times=None,
+    window=(0.11, 0.15),
+    ch_names=channels,
+)
+values = np.array(amps.tolist()) * 1e6
+interval = stats.ttest_1samp(values, 0).confidence_interval()
+effect = values.mean(axis=0)
+df = pd.DataFrame(
+    {"label": channels, "effect": effect, "ci": interval.high - effect}
+)
 bp.stats.forest(df, xlabel="Face minus Car (µV)")

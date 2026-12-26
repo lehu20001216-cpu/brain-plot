@@ -13,10 +13,9 @@ faces = evokeds["Face"]
 bp.erp.butterfly(faces)
 
 # %%
-# With the global field power
-# -----------------------------
+# Global field power is shown by default. Add ``show_gfp=False`` to hide it.
 
-bp.erp.butterfly(faces, show_gfp=True)
+bp.erp.butterfly(faces)
 
 # %%
 # Two conditions

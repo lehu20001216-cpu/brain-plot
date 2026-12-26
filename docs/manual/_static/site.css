@@ -70,3 +70,9 @@ details.source pre {
 .sphx-glr-script-out .highlight pre {
   white-space: pre-wrap;
 }
+
+/* The four figures of the homepage */
+table.home, table.home tr:nth-child(n), table.home td, table.start, table.start tr:nth-child(n), table.start td { border: 0; background: none; vertical-align: top; }
+table.home td { text-align: center; }
+table.home img { max-height: 19rem; width: auto; background: #fff; }
+@media (max-width: 700px) { table.start td { display: block; width: 100%; } table.start colgroup { display: none; } }

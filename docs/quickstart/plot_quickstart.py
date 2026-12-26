@@ -55,12 +55,12 @@ bp.compose([bp.erp.waveform.panel(two, picks=roi, inset=(0.11, 0.15, "N170"))])
 # Groups of people
 # ----------------
 #
-# :func:`brainplot.read_evokeds` reads the averages of everybody into a table with a row per person and condition. Say
-# who is in which group in the code, in the path or with a file::
+# :func:`brainplot.load` reads a folder or path pattern into a table (for epoched files, follow with
+# :func:`brainplot.average`). Say who is in which group in the code, in the path or with a file::
 #
-#     table = bp.read_evokeds("evoked/", groups={"HC": range(1, 23), "AD": ["sub-23"]})
-#     table = bp.read_evokeds("data/{group}/{subject}-ave.fif")
-#     table = bp.read_evokeds("evoked/", groups="participants.tsv")
+#     table = bp.load("evoked/", groups={"HC": range(1, 23), "AD": ["sub-23"]})
+#     table = bp.load("data/{group}/{subject}-ave.fif")
+#     table = bp.average(bp.load("epochs/", groups="participants.tsv"))
 #
 # ``hue=`` names the column that gives the colours, ``split=`` the one that gives a panel each. Any other column chooses
 # rows.
@@ -82,42 +82,9 @@ gap = bp.difference(table, condition=("Face", "Car"))
 bp.erp.waveform(gap, picks=roi, hue="sex", ci=0.95)
 
 # %%
-# From MNE statistics to a figure
-# -------------------------------
+# See :ref:`Adding a statistical test <tut-waveform-test>` to mark clusters on a waveform.
+# For a test across electrodes and time, see :ref:`tut-statistics`.
 #
-# Paired cluster permutation test across 39 subjects (Face minus Car, mean over ``roi``):
-# 1000 permutations, two-sided cluster-forming threshold at ``p = 0.05`` (``t`` with ``df = 38``).
-# Pass MNE's four-tuple straight to ``mask=``.
-
-import numpy as np
-from mne.stats import permutation_cluster_1samp_test
-from scipy.stats import t as student_t
-
-face = np.stack(
-    [
-        ev.get_data(picks=roi).mean(axis=0)
-        for ev in table.query("condition == 'Face'")["evoked"]
-    ]
-)
-car = np.stack(
-    [
-        ev.get_data(picks=roi).mean(axis=0)
-        for ev in table.query("condition == 'Car'")["evoked"]
-    ]
-)
-diff = (face - car) * 1e6
-threshold = float(student_t.ppf(1 - 0.05 / 2, df=len(diff) - 1))
-clusters = permutation_cluster_1samp_test(
-    diff,
-    n_permutations=1000,
-    threshold=threshold,
-    seed=0,
-    out_type="mask",
-    verbose=False,
-)
-bp.erp.waveform(two, picks=roi, mask=clusters, alpha=0.05)
-
-# %%
 # Editing ``fig`` and ``ax``
 # --------------------------
 #
@@ -146,8 +113,8 @@ bp.compose(
 # Files of other software
 # -----------------------
 #
-# :func:`brainplot.load` reads Cartool, FieldTrip, EEGLAB, BESA, MNE and tables. What it returns goes into the figures
-# as it is::
+# :func:`brainplot.load` reads MNE, EEGLAB (``.set``, ``.erp``, ``.study``), FieldTrip, BESA, Cartool, BIDS and tables,
+# returning native MNE objects for recordings::
 #
-#     two = {"Face": bp.load("s01_face.set"), "Car": bp.load("s01_car.set")}
-#     bp.erp.waveform(two, picks="Pz")
+#     evokeds = bp.load("sub-01.erp")
+#     bp.erp.waveform(evokeds, picks="Pz")

@@ -82,27 +82,6 @@ def _warning(message, category, *_) -> str:
 warnings.formatwarning = _warning
 
 
-def fetch_recordings() -> None:
-    """The recordings of ERP CORE that the tutorial reads, as their authors published them; kept between builds."""
-    import pooch
-
-    folder = REPO_ROOT / "docs" / "tutorial"
-    rows = [
-        line.split()
-        for line in (folder / "n170_files.txt")
-        .read_text(encoding="utf-8")
-        .splitlines()
-    ]
-    files = pooch.create(
-        folder / "N170",
-        base_url="",
-        registry={n: f"sha256:{h}" for n, h, _ in rows},
-        urls={n: u for n, _, u in rows},
-    )
-    for name in files.registry:
-        files.fetch(name)
-
-
 def order(path: str) -> Any:
     """Sort key of sphinx-gallery: domains and figures in the order of ``FIGURES``, further examples of one after it."""
     at = Path(path)
@@ -301,10 +280,6 @@ def complete(app: Any, docname: str, source: list[str]) -> None:
         source[0] += DATA
     elif docname == "quickstart/plot_quickstart":
         source[0] += "\n.. rst-class:: size\n" + DATA
-    elif docname == "tutorial/plot_eeglab":  # the recordings themselves
-        source[0] += "\n.. rst-class:: size\n" + DATA.replace(
-            ",\naveraged for these pages", ""
-        )
     elif page := re.fullmatch(r"auto_examples/(\w+)/plot_(\w+)", docname):
         full = f"brainplot.{shows(PAGES / page[1] / f'plot_{page[2]}.py')}"
         title = re.search(r"^=+\n", source[0], flags=re.M)

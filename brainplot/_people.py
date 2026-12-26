@@ -1,6 +1,6 @@
 """Averages of many people as one table: a row per person and condition, with the ``mne.Evoked`` in a column.
 
-``bp.read_evokeds`` puts the table together, and the figures take it with the names of its columns: ``hue="condition"``
+``bp.load`` puts the table together, and the figures take it with the names of its columns: ``hue="condition"``
 is the colour, ``split="group"`` a panel each, ``condition="Target"`` keeps those rows. Without them conditions get colours
 and groups a panel each. A person without a group or with other channels is an error that says which.
 """
@@ -8,7 +8,7 @@ and groups a panel each. A person without a group or with other channels is an e
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from itertools import product
 import os
 from pathlib import Path
@@ -24,6 +24,7 @@ from ._readers.validation import IngestionValidationError
 
 __all__ = [
     "NOTE",
+    "amplitude",
     "contra_ipsi",
     "difference",
     "drawn_from",
@@ -32,6 +33,7 @@ __all__ = [
     "one_name_each",
     "one_person",
     "read_evokeds",
+    "average",
 ]
 
 NOTE = "brainplot_note"
@@ -73,42 +75,131 @@ def read_evokeds(
     keep_marked : bool
         Average also the epochs that EEGLAB or ERPLAB marked for rejection but left in the ``.set`` file.
     """
+    warnings.warn(
+        "bp.read_evokeds is deprecated. Use bp.load(path), then bp.average(data) for epochs.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    files = _by_template(str(path)) if "{" in str(path) else _by_folder(Path(path))
+    table = _read_people(path, files, groups, exclude, dict(keep_marked=keep_marked))
+    return table if "evoked" in table else average(table)
+
+
+def average(data: Any) -> Any:
+    """Average each person's epochs separately by event type.
+
+    Parameters
+    ----------
+    data : pandas.DataFrame
+        Table from bp.load with a subject and an epochs column.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One evoked per person and condition, preserving row order and other columns.
+        A condition without trials is left out and named. As in MNE, EOG channels are not averaged.
+
+    Examples
+    --------
+    >>> import brainplot as bp
+    >>> import mne, pandas as pd, numpy as np
+    >>> info = mne.create_info(["Cz"], 100, "eeg")
+    >>> ep = mne.EpochsArray(np.zeros((2, 1, 10)), info, verbose=False)
+    >>> data = pd.DataFrame({"subject": ["01"], "epochs": [ep]})
+    >>> bp.average(data).evoked.iloc[0].nave
+    1 person; condition: 1
+    2
+    """
+    import mne
     import pandas as pd
+
+    if isinstance(data, mne.BaseEpochs):
+        raise TypeError("For one person use epochs.average(by_event_type=True).")
+    if holds_evokeds(data):
+        raise TypeError("These are already averages. Pass data directly to bp.erp.waveform(data).")
+    if not isinstance(data, pd.DataFrame) or not {"subject", "epochs"} <= set(data):
+        raise TypeError("Use bp.average(data) with a table of epochs from bp.load.")
+    rows = []
+    for row in data.to_dict("records"):
+        ep = row.pop("epochs")
+        if not len(ep):
+            raise ValueError(f"{row['subject']} has no epochs left; leave this person out with exclude=.")
+        bins = [c for c in ep.metadata if c.startswith("ERPLAB: ")] if ep.metadata is not None else []
+        if "condition" in row:
+            averages = [ep.average()]
+            averages[0].comment = row["condition"]
+        elif bins:
+            averages = []
+            for col in bins:
+                ev = ep[ep.metadata[col].to_numpy()].average()
+                ev.comment = col.removeprefix("ERPLAB: ")
+                averages.append(ev)
+        else:
+            averages = ep.average(by_event_type=True)
+        averages = [ev for ev in averages if ev.nave]
+        rows.extend({**row, "condition": ev.comment, "evoked": ev} for ev in averages)
+    table = pd.DataFrame(rows)
+    print(_summary(table, named_people=True))
+    return table
+
+
+def _read_people(path, files, groups, exclude, options):
+    import pandas as pd
+    from ._load import _one, _level
 
     people = None if groups is None else _people(groups)
     known = [] if people is None else list(people["subject"])
-    files = _by_template(str(path)) if "{" in str(path) else _by_folder(Path(path))
     skip = {_plain(p) for p in exclude}
     if unknown := skip - {_plain(p) for p in [*(f["subject"] for f in files.values()), *known]}:
         raise ValueError(f"exclude: nobody is called {_listed(sorted(unknown))}.")
     files = {f: parts for f, parts in files.items() if _plain(parts["subject"]) not in skip}
     if not files:
         raise ValueError(f"{path}: everybody is excluded.")
-    rows = [{**parts, **has} for f, parts in files.items() for has in _averages_in(f, parts, keep_marked)]
+    rows = []
+    first = next(iter(files))
+    kind = None
+    for f, parts in files.items():
+        data = _one(f, quiet=True, **options)
+        current = _level(data)
+        if kind and current != kind:
+            raise ValueError(f"Mixed levels: {first} holds {kind}, {f} holds {current}.")
+        kind = current
+        meta = {**parts, "_file": str(f)}
+        if kind == "evoked":
+            if "condition" in parts and len(data) != 1:
+                raise ValueError(f"{f} holds {len(data)} averages, so {{condition}} in the path cannot name them.")
+            for ev in data:
+                if ev.kind == "average":
+                    ev.comment = parts.get("condition", ev.comment or "condition")
+                    rows.append({**meta, "condition": ev.comment, "evoked": ev})
+        elif kind in ("epochs", "raw"):
+            rows.append({**meta, kind: data})
+        else:
+            raise ValueError(f"{f}: expected raw, epochs or averages, got {kind}.")
     table = _numbered_per_group(pd.DataFrame(rows))
     if people is not None:
         table = _with_people(table, people[[_plain(p) not in skip for p in people["subject"]]])
-    columns = [c for c in table.columns if c not in ("subject", "condition", "evoked", "_file", "_epochs")]
-    keys = ["subject", *columns, "condition"]
+    columns = [c for c in table.columns if c not in ("subject", "condition", kind, "_file")]
+    keys = ["subject", *columns] + (["condition"] if "condition" in table else [])
     if (again := table.duplicated(keys)).any():
         row = table[again].iloc[0]
         both = table[(table[keys] == row[keys]).all(axis=1)]["_file"]
         raise ValueError(
-            f"{row['subject']} has {row['condition']!r} twice: {_listed(dict.fromkeys(both))}. Say what the parts of the "
+            f"{row['subject']} has {row.get('condition', kind)!r} twice: {_listed(dict.fromkeys(both))}. Say what the parts of the "
             'path mean, such as "data/{group}/{subject}-ave.fif" or "{subject}/{session}/erp-ave.fif".'
         )
-    left_out = _left_out(table)
-    table = table[[*keys, "evoked"]].reset_index(drop=True)
-    print(_summary(table, named_people=("{" in str(path) or groups is not None)) + left_out)
+    table = table[[*keys, kind]].reset_index(drop=True)
+    summary = (
+        _summary(table, named_people=("{" in str(path) or groups is not None))
+        if "condition" in table
+        else f"{table.subject.nunique()} people; {kind}"
+    )
+    if kind == "epochs":
+        marked = sum(ep.drop_log.count(("EEGLAB",)) for ep in table.epochs)
+        if marked:
+            summary += f"; {marked} of {marked + sum(map(len, table.epochs))} epochs are marked for rejection and left out (keep_marked=True keeps them)"
+    print(summary)
     return table
-
-
-def _left_out(table: Any) -> str:
-    """How many epochs were marked in the files."""
-    marked, total = map(sum, zip(*table.drop_duplicates("_file")["_epochs"]))
-    if not marked:
-        return ""
-    return f"; {marked} of {total} epochs are marked for rejection and left out (keep_marked=True keeps them)"
 
 
 def _summary(table: Any, *, named_people: bool = False) -> str:
@@ -256,55 +347,8 @@ def one_person(files: Sequence[Path], root: Path) -> None:
     if len(people := list(dict.fromkeys(whose))) > 1:
         raise IngestionValidationError(
             f"{root} holds {len(people)} recordings ({_listed(people, 6)}); bp.load reads one. Choose it with subject= "
-            "or pattern=, or read everybody's averages with bp.read_evokeds(folder)."
+            "or pattern=, or read everybody's averages with bp.load(folder)."
         )
-
-
-def _averages_in(path: Path, parts: Mapping[str, str], keep_marked: bool) -> Iterator[dict[str, Any]]:
-    """Condition and average of each row that a file gives."""
-    import mne
-
-    counted = (0, 0)
-    if re.search(_ENDINGS[0], path.name, flags=re.IGNORECASE):
-        found = [ev for ev in mne.read_evokeds(path, verbose="error") if ev.kind == "average"]
-        rows = [(ev.comment or "condition", ev) for ev in found]
-        if "condition" in parts:
-            if len(rows) != 1:
-                raise ValueError(f"{path} holds {len(rows)} averages, so {{condition}} in the path cannot name them.")
-            rows = [(parts["condition"], rows[0][1])]
-    else:
-        from ._readers.eeg_io import eeglab_epoch_conditions, marked_epochs, read_epochs_any
-
-        try:
-            epochs = read_epochs_any(path)
-        except Exception as exc:
-            raise ValueError(f"{path}: not readable as epochs: {exc}") from exc
-        per_epoch: list[list[str]] = []
-        if path.suffix.lower() == ".set":
-            from ._readers.fieldtrip import load_mat_file
-            from ._readers.schema import channel_type
-
-            mat = load_mat_file(path)
-            eeg = mat["EEG"] if "EEG" in mat else mat
-            per_epoch, order = eeglab_epoch_conditions(eeg, path=path)
-            marked = marked_epochs(eeg, len(epochs)) & (not keep_marked)
-            counted = (int(marked.sum()), len(epochs))
-            if marked.all():
-                raise ValueError(f"{path}: all epochs are marked for rejection; leave this person out with exclude=.")
-            if len(per_epoch) == len(epochs):
-                per_epoch = [own for own, bad in zip(per_epoch, marked) if not bad]
-            epochs = epochs[np.flatnonzero(~marked)]
-            types = {c: channel_type(c) for c, t in zip(epochs.ch_names, epochs.get_channel_types()) if t == "eeg"}
-            epochs.set_channel_types({c: t for c, t in types.items() if t != "eeg"}, verbose="error")
-        if "condition" in parts:
-            rows = [(parts["condition"], epochs.average())]
-        elif per_epoch and len(per_epoch) == len(epochs):
-            where = {c: [i for i, own in enumerate(per_epoch) if c in own] for c in order}
-            rows = [(c, epochs[i].average()) for c, i in where.items() if i]
-        else:
-            rows = [(name, epochs[name].average()) for name in epochs.event_id if len(epochs[name])]
-    for condition, ev in rows:
-        yield {"condition": condition, "evoked": ev, "_file": path.as_posix(), "_epochs": counted}
 
 
 # ---------------------------------------------------------------- the table
@@ -503,6 +547,66 @@ def contra_ipsi(
     )
 
 
+def amplitude(table: Any, window: tuple[float, float], picks: str | Sequence[str]) -> Any:
+    """Mean EEG amplitude in µV for each person and condition.
+
+    Parameters
+    ----------
+    table : pandas.DataFrame
+        One Evoked per person and condition, as returned by
+        :func:`load` or :func:`difference`.
+    window : tuple of float
+        Start and end in seconds. MNE crop includes the nearest sample at
+        both ends, using each recording's own sampling rate.
+    picks : str or list of str
+        EEG electrodes to average. Marked bad electrodes are refused.
+
+    Returns
+    -------
+    pandas.DataFrame
+        A new table in the original order with the Evoked column replaced
+        by ``amplitude``. Other columns and the index are unchanged.
+
+    Examples
+    --------
+    >>> import brainplot as bp
+    >>> table = bp.datasets.n170()
+    >>> gap = bp.difference(table, condition=("Face", "Car"))
+    >>> scores = bp.amplitude(gap, (0.11, 0.15), ["PO7", "PO8", "P7", "P8"])
+    """
+    from ._masks import validate_picks
+    from .compute import _resolve_time_mask
+
+    value = _evoked_column(table)
+    if value is None or "condition" not in table:
+        raise TypeError("amplitude takes a table with a condition and an Evoked per person, as in bp.load.")
+    if "amplitude" in table:
+        raise ValueError("The table already has an amplitude column.")
+    options = {}
+    people = one_name_each(table, options)
+    who = options.get("subject") or _named_subject(people)
+    if people.duplicated([who, "condition"]).any():
+        raise ValueError("Select just one Evoked per person and condition.")
+    if picks is None or not len(picks):
+        raise ValueError("picks must name at least one EEG electrode.")
+    scores = []
+    for person, ev in zip(people[who], people[value]):
+        validate_picks(ev, picks, caller="bp.amplitude")
+        mask, _, _ = _resolve_time_mask(ev.times, window, allow_none=False, name="window")
+        times = ev.times[mask]
+        selected = ev.copy().crop(times[0], times[-1]).pick(picks, exclude=[])
+        if selected.info["bads"]:
+            raise ValueError(f"{person}: marked bad electrode(s): {_listed(selected.info['bads'])}.")
+        if set(selected.get_channel_types()) != {"eeg"}:
+            raise ValueError(f"{person}: picks must contain only EEG electrodes.")
+        if not np.isfinite(selected.data).all():
+            raise ValueError(f"{person}: non-finite data in the selected electrodes and window.")
+        scores.append(selected.get_data(units="uV").mean())
+    result = table.rename(columns={value: "amplitude"})
+    result["amplitude"] = scores
+    return result
+
+
 def difference(table: Any, **columns: Sequence[str]) -> Any:
     """First minus second within each person: ``bp.difference(t, condition=("Target", "Standard"))``.
 
@@ -511,7 +615,7 @@ def difference(table: Any, **columns: Sequence[str]) -> Any:
     """
     value = _evoked_column(table)
     if value is None:
-        raise TypeError("difference takes a table with a column of mne.Evoked, such as the one of bp.read_evokeds.")
+        raise TypeError("difference takes a table with a column of mne.Evoked, such as the one of bp.load.")
     if len(columns) != 1 or isinstance(two := next(iter(columns.values())), str) or len(two) != 2:
         raise TypeError('difference takes one column and two of its values, such as condition=("Target", "Standard").')
     column, (first, second) = next(iter(columns)), two

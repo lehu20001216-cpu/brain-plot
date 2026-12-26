@@ -13,8 +13,8 @@ matplotlib.use("Agg")
 def _recording(tmp_path, n_channels, seconds):
     info = mne.create_info([f"E{i}" for i in range(n_channels)], 100.0, "eeg")
     data = np.random.default_rng(0).normal(size=(n_channels, int(seconds * 100))) * 1e-6
-    path = tmp_path / "rec_eeg.fif"
-    mne.io.RawArray(data, info, verbose="ERROR").save(path, overwrite=True, verbose="ERROR")
+    path = tmp_path / "rec-ave.fif"
+    mne.EvokedArray(data, info, comment="example", verbose="ERROR").save(path, overwrite=True, verbose="ERROR")
     return bp.load(path)
 
 
@@ -41,11 +41,11 @@ def test_loaded_files_of_several_formats_make_one_figure(tmp_path):
     info = mne.create_info(["Fz", "Cz", "Pz", "Oz", "PO7", "PO8"], 100.0, "eeg")
     builtin = mne.channels.get_builtin_montages()
     info.set_montage("colin27_1005" if "colin27_1005" in builtin else "standard_1005")
-    evoked = mne.EvokedArray(np.random.default_rng(0).normal(size=(6, 100)) * 1e-6, info, tmin=-0.2)
+    evoked = mne.EvokedArray(np.random.default_rng(0).normal(size=(6, 100)) * 1e-6, info, tmin=-0.25)
     evoked.save(tmp_path / "a-ave.fif", verbose="ERROR")
-    epochs = mne.EpochsArray(np.repeat(evoked.data[None], 3, 0), info, tmin=-0.2, verbose="ERROR")
+    epochs = mne.EpochsArray(np.repeat(evoked.data[None], 3, 0), info, tmin=-0.25, verbose="ERROR")
     epochs.save(tmp_path / "b-epo.fif", verbose="ERROR")
-    data = {"A": bp.load(tmp_path / "a-ave.fif"), "B": bp.load(tmp_path / "b-epo.fif")}
+    data = {"A": bp.load(tmp_path / "a-ave.fif")[0], "B": bp.load(tmp_path / "b-epo.fif").average()}
     fig = bp.compose([bp.erp.waveform.panel(data, picks="Pz"), bp.topo.topomap.panel(data, windows=(0.1, 0.2))]).fig
     curves = [line.get_ydata() for ax in fig.axes for line in ax.lines if len(line.get_xdata()) == 100]
     assert len(curves) == 2 and all(np.allclose(c, evoked.data[2] * 1e6, atol=1e-3) for c in curves)

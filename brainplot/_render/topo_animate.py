@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 
+from .._inputs import measurement_mask
 from .._parts import with_colors
 from ._axes import apply_style, house_font, style_colorbar, time_axis
 from .topo_uncertainty import _base_map, _new_fig, write_gif
@@ -79,9 +80,8 @@ def animate(
         ylim = (lo - 0.06 * (hi - lo), hi + 0.06 * (hi - lo))
 
     def at_time(e, x):
-        w = np.abs(t - x) <= (average or 0) / 2 + 1e-10
-        if not w.any():
-            w = np.arange(len(t)) == np.abs(t - x).argmin()
+        half = (average or 0) / 2
+        w = measurement_mask(t, x - half, x + half)
         return e.data[:, w].mean(1) * 1e6
 
     maps = {k: [at_time(e, x) for x in when] for k, e in evs.items()}

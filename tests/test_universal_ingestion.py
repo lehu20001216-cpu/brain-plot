@@ -1439,13 +1439,10 @@ class TestMNEAndTabularIngestion:
         ev.save(ave_path, overwrite=True, verbose="error")
 
         b_ave = bp.load(ave_path)
-        assert b_ave.software == "mne"
-        assert b_ave.artifact_type == "waveforms"
-        assert b_ave.provenance.recomputed is False
-        assert b_ave.waveforms.shape == (4, 100)
-        assert np.allclose(b_ave.waveforms, ev_data * 1e6, rtol=1e-5, atol=1e-6)
-        assert b_ave.montage is not None
-        d_ave = plot_loaded(b_ave)
+        assert len(b_ave) == 1 and b_ave[0].nave == 12 and b_ave[0].comment == "Go"
+        np.testing.assert_allclose(b_ave[0].data * 1e6, ev_data * 1e6, rtol=1e-5, atol=1e-6)
+        assert b_ave[0].get_montage() is not None
+        d_ave = bp.plot(b_ave)
         assert d_ave.fig is not None
         plt.close(d_ave.fig)
 
@@ -1456,12 +1453,8 @@ class TestMNEAndTabularIngestion:
         epochs.save(epo_path, overwrite=True, verbose="error")
 
         b_epo = bp.load(epo_path)
-        assert b_epo.software == "mne"
-        assert b_epo.artifact_type == "epochs"
-        assert b_epo.provenance.recomputed is False
-        assert b_epo.data.shape == (5, 4, 100)
-        assert b_epo.waveforms.shape == (4, 100)
-        d_epo = plot_loaded(b_epo)
+        np.testing.assert_allclose(b_epo.get_data(), epo_data, rtol=1e-5, atol=1e-12)
+        d_epo = bp.plot(b_epo.average())
         assert d_epo.fig is not None
         plt.close(d_epo.fig)
 
@@ -1476,11 +1469,8 @@ class TestMNEAndTabularIngestion:
             monkeypatch.setattr(mne.time_frequency, "read_tfrs", lambda _p: tfr)
 
         b_tfr = bp.load(tfr_path)
-        assert b_tfr.software == "mne"
-        assert b_tfr.artifact_type == "tfr"
-        assert b_tfr.provenance.recomputed is False
-        assert b_tfr.data.shape == (4, 3, 100)
-        d_tfr = plot_loaded(b_tfr)
+        np.testing.assert_allclose(b_tfr.data, tfr.data)
+        d_tfr = bp.plot(b_tfr)
         assert d_tfr.fig is not None
         plt.close(d_tfr.fig)
 
@@ -1571,12 +1561,9 @@ class TestRealGoldenFixtures:
             rep = inspect_path(path)
             assert rep.software == "eeglab"
             bundle = bp.load(path)
-            assert bundle.software == "eeglab"
-            assert bundle.provenance.recomputed is False
-            assert bundle.data.ndim in (2, 3)
-            assert len(bundle.ch_names) > 0
-            assert bundle.sfreq is not None and bundle.sfreq > 0
-            disp = plot_loaded(bundle)
+            assert bundle.get_data().ndim == 3
+            assert len(bundle.ch_names) > 0 and bundle.info["sfreq"] > 0
+            disp = bp.plot(bundle.average())
             assert disp.fig is not None
             plt.close(disp.fig)
 
@@ -1596,26 +1583,22 @@ class TestRealGoldenFixtures:
         # .eph + .xyz
         rep_eph = inspect_path(eph)
         assert rep_eph.software == "cartool" and rep_eph.artifact_type == "waveforms"
-        b_eph = bp.load(eph, coords_path=xyz, tmin_ms=-200.0)
-        assert b_eph.software == "cartool" and b_eph.artifact_type == "waveforms"
-        assert b_eph.provenance.recomputed is False
+        b_eph = bp.load(eph, coords_path=xyz, tmin_ms=-200.0)[0]
         assert b_eph.data.shape == (16, 161)
         idx = [all_ch.index(c) for c in b_eph.ch_names]
-        assert np.allclose(b_eph.data, ev_ref_all[idx, :], atol=1e-4)
+        assert np.allclose(b_eph.data * 1e6, ev_ref_all[idx, :], atol=1e-4)
 
         # .ep + .xyz
-        b_ep = bp.load(ep, coords_path=xyz, sfreq=160.0, tmin_ms=-200.0)
-        assert np.allclose(b_ep.data, b_eph.data, atol=1e-5)
+        b_ep = bp.load(ep, coords_path=xyz, sfreq=160.0, tmin_ms=-200.0)[0]
+        assert np.allclose(b_ep.data * 1e6, b_eph.data * 1e6, atol=1e-5)
 
         # .sef (binary SE01) + .xyz
         rep_sef = inspect_path(sef)
         assert rep_sef.software == "cartool" and rep_sef.artifact_type == "waveforms"
         assert rep_sef.n_channels == 16 and rep_sef.n_times == 161
-        b_sef = bp.load(sef, coords_path=xyz, tmin_ms=-200.0)
-        assert b_sef.software == "cartool" and b_sef.artifact_type == "waveforms"
-        assert b_sef.provenance.recomputed is False
-        assert np.allclose(b_sef.data, b_eph.data, atol=1e-4)
-        disp_sef = plot_loaded(b_sef)
+        b_sef = bp.load(sef, coords_path=xyz, tmin_ms=-200.0)[0]
+        assert np.allclose(b_sef.data * 1e6, b_eph.data * 1e6, atol=1e-4)
+        disp_sef = bp.plot(b_sef)
         assert disp_sef.fig is not None
         plt.close(disp_sef.fig)
 
@@ -1625,7 +1608,7 @@ class TestRealGoldenFixtures:
         b_tpl = bp.load(tpl, coords_path=xyz)
         assert b_tpl.artifact_type == "templates" and b_tpl.data.shape == (4, 16)
         assert np.allclose(b_tpl.data, tpl_ref_all[:, idx], atol=1e-4)
-        disp_tpl = plot_loaded(b_tpl)
+        disp_tpl = bp.plot(b_tpl)
         assert disp_tpl.fig is not None
         plt.close(disp_tpl.fig)
 
@@ -1638,20 +1621,18 @@ class TestRealGoldenFixtures:
         # v5 timelock
         rep_v5 = inspect_path(v5)
         assert rep_v5.software == "fieldtrip" and rep_v5.artifact_type == "waveforms"
-        b_v5 = bp.load(v5)
-        assert b_v5.data.shape == (16, 161) and b_v5.montage is not None
+        b_v5 = bp.load(v5)[0]
+        assert b_v5.data.shape == (16, 161) and b_v5.get_montage() is not None
 
         # v7.3 HDF5 timelock (requires real h5py, no importorskip!)
         rep_v73 = inspect_path(v73)
         assert rep_v73.software == "fieldtrip" and rep_v73.artifact_type == "waveforms"
-        b_v73 = bp.load(v73)
-        assert b_v73.software == "fieldtrip" and b_v73.artifact_type == "waveforms"
-        assert b_v73.provenance.recomputed is False
+        b_v73 = bp.load(v73)[0]
         assert b_v73.ch_names == b_v5.ch_names
-        assert np.allclose(b_v73.data, b_v5.data, atol=1e-6)
-        assert np.allclose(b_v73.times_ms, b_v5.times_ms, atol=1e-6)
-        assert b_v73.montage is not None
-        disp_v73 = plot_loaded(b_v73)
+        assert np.allclose(b_v73.data * 1e6, b_v5.data * 1e6, atol=1e-6)
+        assert np.allclose(b_v73.times * 1000, b_v5.times * 1000, atol=1e-6)
+        assert b_v73.get_montage() is not None
+        disp_v73 = bp.plot(b_v73)
         assert disp_v73.fig is not None
         plt.close(disp_v73.fig)
 
@@ -1659,8 +1640,8 @@ class TestRealGoldenFixtures:
         rep_f = inspect_path(freq)
         assert rep_f.software == "fieldtrip" and rep_f.artifact_type == "tfr"
         b_f = bp.load(freq)
-        assert b_f.artifact_type == "tfr" and b_f.data.shape == (5, 20, 193)
-        disp_f = plot_loaded(b_f)
+        assert b_f.data.shape == (5, 20, 193)
+        disp_f = bp.plot(b_f)
         assert disp_f.fig is not None
         plt.close(disp_f.fig)
 
@@ -1672,16 +1653,15 @@ class TestRealGoldenFixtures:
 
         rep_avr = inspect_path(avr)
         assert rep_avr.software == "besa" and rep_avr.artifact_type == "waveforms"
-        b_avr = bp.load(avr, coords_path=elp)
-        assert b_avr.data.shape == (16, 161) and b_avr.montage is not None
-        assert b_avr.provenance.recomputed is False
+        b_avr = bp.load(avr, coords_path=elp)[0]
+        assert b_avr.data.shape == (16, 161) and b_avr.get_montage() is not None
 
         rep_mul = inspect_path(mul)
         assert rep_mul.software == "besa" and rep_mul.artifact_type == "waveforms"
-        b_mul = bp.load(mul, coords_path=elp)
-        assert np.allclose(b_mul.data, b_avr.data, atol=1e-5)
-        assert np.allclose(b_mul.times_ms, b_avr.times_ms, atol=1e-5)
-        disp_avr = plot_loaded(b_avr)
+        b_mul = bp.load(mul, coords_path=elp)[0]
+        assert np.allclose(b_mul.data * 1e6, b_avr.data * 1e6, atol=1e-5)
+        assert np.allclose(b_mul.times * 1000, b_avr.times * 1000, atol=1e-5)
+        disp_avr = bp.plot(b_avr)
         assert disp_avr.fig is not None
         plt.close(disp_avr.fig)
 
@@ -1934,7 +1914,7 @@ class TestLightweightMetadataInspection:
         rep_emb = inspect_path(set_emb)
         assert fromfile_calls == 0
         assert rep_emb.software == "eeglab"
-        assert rep_emb.artifact_type == "waveforms"
+        assert rep_emb.artifact_type == "unknown"
         assert rep_emb.n_channels == nbchan
         assert rep_emb.n_times == pnts
         assert rep_emb.sfreq == 200.0

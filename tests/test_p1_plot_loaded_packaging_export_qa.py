@@ -150,7 +150,7 @@ def test_plot_loaded_mne_tfr_h5_preserves_montage_for_joint(tmp_path: Path, monk
         monkeypatch.setattr(mne.time_frequency, "read_tfrs", lambda _p: tfr)
 
     bundle = bp.load(tfr_path)
-    assert bundle.montage is not None
+    assert bundle.info.get_montage() is not None
     out_png = tmp_path / "tfr_h5_joint.png"
     disp = bp.plot(bundle, kind="tfr_topomap")
     try:

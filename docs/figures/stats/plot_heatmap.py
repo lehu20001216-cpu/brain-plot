@@ -5,16 +5,14 @@ Table of effects
 Mean Face minus Car amplitude (µV) across 39 people in four time windows.
 """
 
+import mne
 import numpy as np
 import pandas as pd
 
 import brainplot as bp
 
 table = bp.datasets.n170()
-face = list(table.evoked[table.condition == "Face"])
-car = list(table.evoked[table.condition == "Car"])
-times = face[0].times
-ch_names = face[0].ch_names
+gap = bp.difference(table, condition=("Face", "Car"))
 rois = ["PO7", "PO8", "P7", "P8", "O1", "O2"]
 windows = {
     "P1": (0.08, 0.12),
@@ -23,24 +21,15 @@ windows = {
     "Late": (0.40, 0.55),
 }
 
-means = pd.DataFrame(index=rois, columns=list(windows), dtype=float)
-pvals = np.ones((len(rois), len(windows)))
-for r_i, ch in enumerate(rois):
-    ci = ch_names.index(ch)
-    for c_i, (wname, (t0, t1)) in enumerate(windows.items()):
-        sel = (times >= t0) & (times <= t1)
-        d = (
-            np.array(
-                [
-                    (f.data[ci, sel] - c.data[ci, sel]).mean()
-                    for f, c in zip(face, car)
-                ]
-            )
-            * 1e6
-        )
-        means.loc[ch, wname] = d.mean()
-        res = bp.compute.compute_paired_or_onesample_stats(d, method="none")
-        pvals[r_i, c_i] = float(res["pvals"])
+# Each window gives one amplitude per person and electrode.
+waves = gap.evoked.apply(mne.Evoked.get_data, picks=rois, units="uV")
+data = np.array(waves.tolist())
+times = gap.evoked.iloc[0].times
+amps = []
+for window in windows.values():
+    amps.append(bp.compute.extract_window_amplitude(data, times, window))
+values = np.moveaxis(amps, 0, -1)
+means = pd.DataFrame(values.mean(axis=0), index=rois, columns=windows)
 
 bp.stats.heatmap(means, quantity="µV")
 
@@ -50,5 +39,7 @@ bp.stats.heatmap(means, quantity="µV")
 #
 # Bonferroni-corrected across the 24 channel-by-window cells (alpha = 0.05).
 
-p_corr = np.clip(pvals * pvals.size, 0.0, 1.0)
-bp.stats.heatmap(means, mask=p_corr < 0.05, alpha=0.05, quantity="µV")
+result = bp.compute.compute_paired_or_onesample_stats(
+    values, method="bonferroni"
+)
+bp.stats.heatmap(means, mask=result["sig_mask"], quantity="µV")

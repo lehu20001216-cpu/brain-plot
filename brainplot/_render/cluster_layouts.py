@@ -11,7 +11,7 @@ import numpy as np
 from .._display import Display
 from .._guides import ColorGuide, round_symmetric_limit, shared_rounded_vlim
 from .._house import CLUSTER_CMAP, MM, TOPO, common_sphere
-from .._inputs import check_mne_volts, seconds, uniform_centers
+from .._inputs import check_mne_volts, measurement_mask, seconds, uniform_centers
 from .._masks import (
     _apply_one_cluster,
     _detect_mne_cluster_tuple,
@@ -163,18 +163,12 @@ def _hemisphere_groups(ch_names: list[str], coords: np.ndarray) -> list[tuple[st
     return groups
 
 
-def _make_bin_masks(
-    ts: np.ndarray, windows: Sequence[tuple[Any, ...]] | None, caller: str
-) -> list[tuple[np.ndarray, str]]:
+def _make_bin_masks(ts: np.ndarray, windows: Sequence[tuple[Any, ...]] | None) -> list[tuple[np.ndarray, str]]:
     if windows is not None:
         out = []
         for w in windows:
             lo, hi = float(w[0]), float(w[1])
-            m = (ts >= lo - 1e-9) & (ts <= hi + 1e-9)
-            if not np.any(m):
-                raise ValueError(
-                    f"{caller}(): window ({lo:g}, {hi:g}) s has no samples in times ({ts[0]:g} to {ts[-1]:g} s)."
-                )
+            m = measurement_mask(ts, lo, hi)
             out.append((m, str(w[2]) if len(w) == 3 else _fmt_ms_range(lo, hi)))
         return out
     edges = np.linspace(float(ts[0]), float(ts[-1]), 9)
@@ -534,7 +528,7 @@ def plot_cluster_columns(
     sphere = common_sphere(use_info)
     coords = _centred_topomap_coords(use_info, sphere)
     groups = _hemisphere_groups(ch_list, coords)
-    bin_defs = _make_bin_masks(ts, normalize_windows(windows), caller)
+    bin_defs = _make_bin_masks(ts, normalize_windows(windows))
 
     all_vecs = []
     for entry in parsed:
@@ -614,6 +608,7 @@ def plot_cluster_columns(
 
 def _load_evoked_condition(obj: Any, cond_name: str, caller: str) -> tuple[np.ndarray, np.ndarray, list[str], Any]:
     import mne
+
     from ..stats import _as_3d_subject_tensor
 
     ev_list = (
@@ -788,12 +783,8 @@ def _prepare_wave_cluster_data(
         peak_idx = int(t_inds[int(np.argmax(np.where(cmask, np.abs(t_txc), 0.0).sum(axis=1)[t_inds]))])
         peak_s = float(stat_times[peak_idx])
         win_lo, win_hi = max(peak_s - 0.025, item["t_start"]), min(peak_s + 0.025, item["t_end"])
-        ep_win = (epoch_times >= win_lo - 1e-9) & (epoch_times <= win_hi + 1e-9)
-        vec_uv = (
-            diff_uv[:, ep_win].mean(axis=1)
-            if np.any(ep_win)
-            else diff_uv[:, int(np.argmin(np.abs(epoch_times - peak_s)))]
-        )
+        ep_win = measurement_mask(epoch_times, win_lo, win_hi)
+        vec_uv = diff_uv[:, ep_win].mean(axis=1)
         pick_idx = [ch_names.index(c) for c in item["picks"]]
 
         roi_a, roi_b = tensor_a[:, pick_idx, :].mean(axis=1) * 1e6, tensor_b[:, pick_idx, :].mean(axis=1) * 1e6
@@ -1004,6 +995,7 @@ def plot_cluster_waves(
 ) -> Display:
     """Cluster-permutation ``waves`` layout: one peak µV-difference topomap + condition ERPs per cluster."""
     import mne
+
     from ..stats import _validate_paired_evokeds
 
     caller = "bp.stats.topomap_waveform"

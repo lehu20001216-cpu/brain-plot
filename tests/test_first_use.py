@@ -117,7 +117,9 @@ def test_task_a_speeds_trials_and_grouped_table(n170_table):
     assert len(_curves(d_sp.ax, len(next(iter(speeds.values())).times))) == len(speeds)
 
     trials, rt = bp.datasets.n170_trials()
-    d_tr = bp.erp.waveform(trials, picks="PO8", combine="mean")
+    with pytest.raises(TypeError, match=r"epochs\.average"):
+        bp.erp.waveform(trials, picks="PO8", combine="mean")
+    d_tr = bp.erp.waveform(trials.average(), picks="PO8", combine="mean")
     assert len(_curves(d_tr.ax, len(trials.times))) == 1
     d_img = bp.erp.erpimage_waveform(trials, picks="PO8", sort_by=rt)
     assert d_img.fig is not None
@@ -663,6 +665,14 @@ def test_waveform_evoked_list_and_mne_ylim_dict_and_no_mixed_chinese(n170_avg):
     face, car = n170_avg["Face"], n170_avg["Car"]
     two = {"Face": face, "Car": car}
 
+    face_named, car_named = face.copy(), car.copy()
+    face_named.comment, car_named.comment = "Face", "Car"
+    assert bp.erp.waveform([face_named, car_named], picks=ROI).fig.axes
+    assert bp.topo.topomap([face_named, car_named], times=0.17).fig.axes
+    blank = car.copy()
+    blank.comment = " "
+    with pytest.raises(TypeError, match="comments"):
+        bp.topo.topomap([face_named, blank], times=0.17)
     with pytest.raises(TypeError) as exc_list:
         bp.erp.waveform([face, car], picks=ROI)
     assert "dict" in str(exc_list.value).lower()

@@ -34,3 +34,10 @@
 - 同一规则用到所有图：只有数据必填。`waveform_topomap` 自动只选一个时间窗（两个最突出的 GFP 峰里更高的那个），六张以内的地形图排在
   波形右边。
 - 一次只能画一个条件的组合图，遇到多个条件时每个条件画一份，时刻和刻度相同；放不下一页时提醒，不平均。
+
+## 2026-12-26 补充：`bp.load` 统一读取，返回 MNE 原生对象
+- 取代上面「`bp.load` 读到多个人报错、群体由 `bp.read_evokeds` 读」的分工：`bp.load` 成为唯一的读取入口，只读不平均。
+- 单人文件按文件内容返回 MNE 原生对象：连续数据 -> `Raw`，分段 -> `Epochs`，平均（含 ERPLAB `.erp`）-> `list[Evoked]`；MNE 无对应类型的分析产物（统计、微状态模板/分段、表格等）保留 `AnalysisBundle`。
+- 多人目录、路径模板（如 `"data/{group}/{subject}.set"`）、BIDS 目录和 EEGLAB `.study` 由 `bp.load` 返回普通 pandas 表，按数据层级分别带 `raw`、`epochs` 或 `evoked` 列；混合层级报错并列出文件名。
+- 新增 `bp.average(data)`：对带 `epochs` 列的表按人调用 `epochs.average(by_event_type=True)`，返回每人每条件一行、带 `evoked` 列的表。图函数不再在背后偷偷平均 `Epochs` 或 `epochs` 表。
+- `bp.read_evokeds` 保留兼容性并发出 `DeprecationWarning`，指向 `bp.load` 与 `bp.average`。

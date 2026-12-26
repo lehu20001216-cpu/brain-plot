@@ -55,6 +55,7 @@ if TYPE_CHECKING:
     )
     from ._assemble import compose as compose
     from ._display import Display as Display
+    from ._people import amplitude as amplitude
     from ._people import contra_ipsi as contra_ipsi, difference as difference, read_evokeds as read_evokeds
     from ._readers.schema import AnalysisBundle as AnalysisBundle
     from ._style import (
@@ -67,9 +68,10 @@ if TYPE_CHECKING:
         theme as theme,
     )
     from ._themes import COLOR_THEMES as COLOR_THEMES
-    from .ingest import load_analysis as load
+    from ._load import load as load
+    from ._people import average as average
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 _LAZY_SUBMODULES: frozenset[str] = frozenset(
     {
@@ -94,8 +96,10 @@ _LAZY_SUBMODULES: frozenset[str] = frozenset(
 )
 
 _LAZY_ATTRS: dict[str, tuple[str, str]] = {
-    "load": (".ingest", "load_analysis"),
+    "load": ("._load", "load"),
+    "average": ("._people", "average"),
     "read_evokeds": ("._people", "read_evokeds"),
+    "amplitude": ("._people", "amplitude"),
     "difference": ("._people", "difference"),
     "contra_ipsi": ("._people", "contra_ipsi"),
     "Display": ("._display", "Display"),
@@ -138,7 +142,9 @@ __all__ = [
     # Universal ingestion & derived compute
     "ingest",
     "load",
+    "average",
     "read_evokeds",
+    "amplitude",
     "difference",
     "contra_ipsi",
     "inspect",
@@ -229,15 +235,42 @@ def plot(data: Any, *args: Any, kind: str | None = None, **kwargs: Any) -> Displ
                 cur_mpl.use(prev_backend, force=True)
 
 
+def _plot_native_dispatch(data: Any, args: tuple[Any, ...], kind: str | None, kwargs: dict[str, Any]) -> Any:
+    if isinstance(data, (str, os.PathLike)):
+        raise TypeError(
+            f"brainplot.plot() expects an in-memory scientific object (not path {data!r}); "
+            "load files first with bp.load(path) and pass the returned data to bp.plot()."
+        )
+    mod = (type(data).__module__ or "").split(".", 1)[0]
+    if isinstance(data, list) and data and all(hasattr(ev, "nave") and hasattr(ev, "comment") for ev in data):
+        from .ingest import _default_erp_kind
+
+        if kind == "topomap" or "times" in kwargs or args:
+            return _get_lazy("topo").plot(data, *args, kind=kind or "topomap", **kwargs)
+        if kind is None and len(data) == 1:
+            kind = _default_erp_kind(data[0], kwargs)
+            if (
+                kind == "waveform"
+                and not {"picks", "by", "combine"} & kwargs.keys()
+                and (data[0].comment or "").strip()
+            ):
+                ev = data[0].copy().pick("eeg", exclude="bads")
+                kwargs.setdefault("labels", ev.ch_names)
+                return _get_lazy("erp").plot(ev.data, times=ev.times, unit="V", kind=kind, **kwargs)
+        return _get_lazy("erp").plot(data, kind=kind or "waveform", **kwargs)
+    if mod == "pandas" and any(k in getattr(data, "columns", ()) for k in ("evoked", "epochs", "raw")):
+        return _get_lazy("erp").plot(data, kind=kind or "waveform", **kwargs)
+    if mod == "mne" and hasattr(data, "first_samp") and hasattr(data, "annotations"):
+        raise TypeError("These data are continuous. Epoch the recording first.")
+    return None
+
+
 def _plot_dispatch_impl(data: Any, *args: Any, kind: str | None = None, **kwargs: Any) -> Display:
     if type(data).__name__ == "AnalysisBundle" and isinstance(data, _get_lazy("AnalysisBundle")):
         return _get_lazy("ingest").plot_loaded(data, kind=kind, **kwargs)
 
-    if isinstance(data, (str, os.PathLike)):
-        raise TypeError(
-            f"brainplot.plot() expects an in-memory scientific object (not path {data!r}); "
-            "load files first with bp.load(path) and pass the returned AnalysisBundle to bp.plot()."
-        )
+    if (native := _plot_native_dispatch(data, args, kind, kwargs)) is not None:
+        return native
 
     mod = (type(data).__module__ or "").split(".", 1)[0]
     cls_name = type(data).__name__

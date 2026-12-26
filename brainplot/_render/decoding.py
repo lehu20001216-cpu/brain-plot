@@ -4,7 +4,7 @@ import numpy as np
 from matplotlib.axes import Axes
 
 from .._design import shown
-from .._inputs import seconds
+from .._inputs import measurement_mask, seconds
 from .._masks import parse_ci_spec, resolve_mask
 from .._parts import note, tag, with_colors_and_dashes
 from ._axes import (
@@ -104,16 +104,17 @@ def plot_mvpa_timecourse(
             res_1d, mask_note = resolve_mask(
                 mask, expected_shape=(scores_2d.shape[1],), times=t_sec, alpha=alpha, allow_intervals=True
             )
-            if isinstance(res_1d, list):
-                b = np.zeros(scores_2d.shape[1], dtype=bool)
-                for a, e in res_1d:
-                    b |= (t_sec >= a - 1e-12) & (t_sec <= e + 1e-12)
-                sig_2d = b[None, :]
-            else:
-                sig_2d = res_1d[None, :]
         except ValueError:
             res_2d, mask_note = resolve_mask(mask, expected_shape=scores_2d.shape, times=t_sec, alpha=alpha)
             sig_2d = res_2d
+        else:
+            if isinstance(res_1d, list):
+                b = np.zeros(scores_2d.shape[1], dtype=bool)
+                for a, e in res_1d:
+                    b |= measurement_mask(t_sec, a, e)
+                sig_2d = b[None, :]
+            else:
+                sig_2d = res_1d[None, :]
 
     if labels is not None:
         if isinstance(labels, str):

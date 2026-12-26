@@ -24,7 +24,8 @@ from .._panels import BLOCK_HEAD_MM, TEMPLATE_BOX, full_rows
 from .._design import shown
 from .._parts import with_colors
 from .._display import Display
-from .._slide_helpers import check_templates_channels, segment, state_palette, without_bads
+from .._inputs import measurement_mask
+from .._slide_helpers import _unit_average_ref, check_templates_channels, segment, state_palette, without_bads
 from .._style import resolve_style
 from .._guides import round_symmetric_limit
 from .._house import CLUSTER_CMAP
@@ -32,7 +33,7 @@ from .._tokens import COMPOSE_CELL_MM
 
 
 def _sample_mask(ms: np.ndarray, lo: float, hi: float) -> np.ndarray:
-    return (ms >= lo - 1e-3) & (ms <= hi + 1e-3)
+    return measurement_mask(ms / 1000, lo / 1000, hi / 1000)
 
 
 def _grid_rows(grid: Any) -> list[list[str]]:
@@ -239,8 +240,6 @@ def plot_erp_combo(
     t_mask = _sample_mask(ms, lo_ms, hi_ms)
     for lo, hi, _ in wins:
         w_mask = _sample_mask(ms, lo, hi)
-        if not w_mask.any():
-            raise ValueError(f"Window [{lo}, {hi}] ms contains no samples.")
 
     c_lab = {c: (cond_labels[c] if cond_labels and c in cond_labels else c) for c in conds}
     g_lab = {g: (group_labels[g] if group_labels and g in group_labels else g) for g in groups}
@@ -384,7 +383,7 @@ def _combo_bar_people_error() -> ValueError:
     return ValueError(
         "bp.erp.waveform_topomap_bar() needs per-person Evoked objects (at least two per condition) "
         "to draw bars with error bars and subject dots; pass one Evoked per person "
-        "(e.g. a table from bp.read_evokeds() or {condition: [evoked, ...]}), "
+        "(e.g. a table from bp.load() or {condition: [evoked, ...]}), "
         "or use bp.erp.waveform_topomap() for grand averages."
     )
 
@@ -629,11 +628,7 @@ def _draw_erp_combo_bar(
 
     lo_ms, hi_ms = _combo_xlim_ms(ms, xlim)
     for lo, hi, _ in wins:
-        if not _sample_mask(ms, lo, hi).any():
-            raise ValueError(
-                f"bp.erp.waveform_topomap_bar(): window [{lo:g}, {hi:g}] ms contains no samples "
-                f"(data span {ms[0]:g} to {ms[-1]:g} ms)."
-            )
+        _sample_mask(ms, lo, hi)
 
     active = resolve_style(style)
     use_cmap = cmap if cmap is not None else active.cmap
@@ -925,9 +920,7 @@ def plot_microstate_states(
         raise ValueError(f"windows {windows} lies outside data range ({ms[0] / 1000:g}–{ms[-1] / 1000:g} s).")
     t_s = ms[w_mask] / 1000.0
 
-    c_mat = np.asarray(c_mat, dtype=float)
-    c_mat = c_mat - c_mat.mean(axis=1, keepdims=True)
-    c_mat = c_mat / np.maximum(np.linalg.norm(c_mat, axis=1, keepdims=True), 1e-12)
+    c_mat = _unit_average_ref(c_mat)
     k = c_mat.shape[0]
 
     active = resolve_style(style)
@@ -1334,9 +1327,7 @@ def plot_cluster_summary(
         say({"windows": (round(w_lo, 3), round(w_hi, 3))})
     else:
         w_lo, w_hi = float(win_norm[0][0]), float(win_norm[0][1])
-    w_mask = (ts >= w_lo - 1e-9) & (ts <= w_hi + 1e-9)
-    if not np.any(w_mask):
-        raise ValueError(f"windows=({w_lo:g}, {w_hi:g}) has no samples in times ({ts[0]:g} to {ts[-1]:g} s).")
+    w_mask = measurement_mask(ts, w_lo, w_hi)
     topo_vec = np.nanmean(arr[:, w_mask], axis=1)
 
     ch = [str(c) for c in resolved_ch]
@@ -1436,15 +1427,10 @@ def match_states(centers: Any, reference: Any, sensitive: bool) -> tuple[np.ndar
     """
     from scipy.optimize import linear_sum_assignment
 
-    def unit(m: Any) -> np.ndarray:
-        m = np.atleast_2d(np.asarray(m, dtype=float))
-        m = m - m.mean(axis=1, keepdims=True)
-        return m / np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-12)
-
-    c = unit(centers)
+    c = _unit_average_ref(np.atleast_2d(centers))
     if reference is None:
         return c, list(range(len(c))), None
-    corr = unit(reference) @ c.T
+    corr = _unit_average_ref(np.atleast_2d(reference)) @ c.T
     ref, own = linear_sum_assignment(-corr if sensitive else -np.abs(corr))
     rest = [i for i in range(len(c)) if i not in own]
     number = [*map(int, ref), *range(len(corr), len(corr) + len(rest))]

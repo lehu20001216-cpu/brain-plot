@@ -89,10 +89,11 @@ bp.erp.waveform(two, picks=roi, mask_window=(0.11, 0.15), mask_title="N170")
 # :func:`brainplot.datasets.n170` returns them as a table, with one row per participant and condition:
 
 table = bp.datasets.n170()
-table.head()
+print(table[["subject", "sex", "condition"]].head())
 
 # %%
-# For your own files, :func:`brainplot.read_evokeds` makes such a table from a folder of ``-ave.fif`` files. A column of the table
+# For your own files, :func:`brainplot.load` makes such a table from a folder of ``-ave.fif`` or ``.erp`` files (for
+# epoched files, follow with :func:`brainplot.average`). A column of the table
 # chooses the rows to draw, here ``condition``. ``ci=0.95`` adds the 95% confidence interval of the mean:
 
 bp.erp.waveform(table, picks=roi, condition=["Face", "Car"], ci=0.95)
@@ -124,17 +125,23 @@ difference = bp.difference(table, condition=("Face", "Car"))
 bp.erp.waveform(difference, picks=roi, ci=0.95)
 
 # %%
+# .. _tut-waveform-test:
+#
 # Adding a statistical test
 # =========================
 #
-# To test all moments at once, use a cluster permutation test :footcite:`MarisOostenveld2007`. MNE-Python computes it. It needs an array of
-# shape (participants, times), here the difference averaged over the four electrodes:
+# Use a cluster permutation test to compare the conditions across time
+# :footcite:`MarisOostenveld2007`. MNE needs one row per person and one column
+# per time point. Average the four electrodes (axis 1) to get this shape.
+# MNE uses a two-sided t threshold at p = 0.05 to form clusters.
 
-X = np.array([e.get_data(roi).mean(axis=0) for e in difference["evoked"]])
+waves = difference.evoked.apply(mne.Evoked.get_data, picks=roi)
+X = np.mean(waves.tolist(), axis=1)
 result = mne.stats.permutation_cluster_1samp_test(X, seed=0, out_type="mask")
 
 # %%
-# ``mask`` takes the output as it is and marks the clusters with p < 0.05 with a bar; ``alpha`` changes this limit:
+# Pass the whole MNE result to ``mask=``. A bar marks clusters with p < 0.05.
+# Add ``alpha=0.01`` to mark only clusters with p < 0.01.
 
 bp.erp.waveform(
     table,

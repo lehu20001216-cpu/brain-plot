@@ -8,20 +8,12 @@ Mean N170 amplitude (110-150 ms, PO7/PO8/P7/P8) for faces against cars across
 
 import brainplot as bp
 
-table = bp.datasets.n170()
+table = bp.datasets.n170().query("condition in ['Face', 'Car']")
 roi = ["PO7", "PO8", "P7", "P8"]
 
-
-def n170_mean(ev):
-    idx = [ev.ch_names.index(ch) for ch in roi]
-    sel = (ev.times >= 0.11) & (ev.times <= 0.15)
-    return float(ev.data[idx][:, sel].mean() * 1e6)
-
-
-df = table[table.condition.isin(["Face", "Car"])].copy()
-df["amp_uv"] = df.evoked.map(n170_mean)
-wide = df.pivot(
-    index=["subject", "sex"], columns="condition", values="amp_uv"
+table = bp.amplitude(table, (0.11, 0.15), roi)
+wide = table.pivot(
+    index=["subject", "sex"], columns="condition", values="amplitude"
 ).reset_index()
 
 bp.stats.scatter(wide, x="Face", y="Car", xlabel="Face (µV)", ylabel="Car (µV)")

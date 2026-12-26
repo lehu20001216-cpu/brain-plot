@@ -17,8 +17,17 @@ bp.microstate.templates_butterfly_ribbon(templates, two, windows=(0.0, 0.6))
 # ----------------------------------------------------------------------------
 
 trials, _ = bp.datasets.n170_trials()
-averages = {f"{n} trials": trials[:n].average() for n in (10, 30, 73)}
-trial_templates = {f"{n} trials": ms["trials"][n] for n in (10, 30, 73)}
+averages = {
+    "10 trials": trials[:10].average(),
+    "30 trials": trials[:30].average(),
+    "73 trials": trials.average(),
+}
+maps = ms["trials"]
+trial_templates = {
+    "10 trials": maps[10],
+    "30 trials": maps[30],
+    "73 trials": maps[73],
+}
 bp.microstate.templates_butterfly_ribbon(
     trial_templates,
     averages,

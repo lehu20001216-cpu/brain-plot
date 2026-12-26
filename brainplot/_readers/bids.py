@@ -276,6 +276,26 @@ def read_bids_eeg(
             f"Available recordings: {avail}."
         )
 
+    if kwargs.pop("native", False):
+        from .._load import _one
+        from .._people import _read_people
+
+        groups = kwargs.pop("groups", None)
+        exclude = kwargs.pop("exclude", ())
+        kwargs.pop("software", None)
+        kwargs["bids_root"] = p
+        if len(matched) == 1 and groups is None and not exclude:
+            return _one(matched[0], **kwargs)
+        files = {}
+        for f in matched:
+            entities = _parse_bids_entities(f.name)
+            if "sub" not in entities:
+                raise ValueError(f"{f}: missing BIDS subject.")
+            files[f] = {
+                "subject": "sub-" + entities["sub"],
+                **{("session" if k == "ses" else k): v for k, v in entities.items() if k in ("ses", "task", "run")},
+            }
+        return _read_people(p, files, groups, exclude, kwargs)
     one_person(matched, p)
     eeg_file = matched[0]
     bids_root = _find_bids_root(eeg_file.parent, p)
@@ -334,3 +354,21 @@ def read_bids_eeg(
     bundle.provenance.extra["underlying_software"] = underlying_sw
     bundle.provenance.extra["bids_entities"] = eeg_entities
     return bundle
+
+
+def apply_sidecars(data, eeg_file, root):
+    """Attach inherited BIDS electrode positions and bad channels to MNE objects."""
+    import mne
+
+    root = _find_bids_root(eeg_file.parent, root)
+    electrodes = _find_bids_sidecar(eeg_file, "_electrodes.tsv", root=root)
+    channels = _find_bids_sidecar(eeg_file, "_channels.tsv", root=root)
+    bads = _read_bids_channels(channels)[0] if channels else []
+    coords = _find_bids_sidecar(eeg_file, "_coordsystem.json", root=root)
+    montage = _read_bids_electrodes(electrodes, coords)[0] if electrodes else None
+    for inst in data if isinstance(data, list) else [data]:
+        if montage:
+            inst.set_montage(
+                mne.channels.make_dig_montage(ch_pos=montage.to_pos_dict(), coord_frame="head"), on_missing="ignore"
+            )
+        inst.info["bads"] = [c for c in inst.ch_names if c in inst.info["bads"] or c in bads]

@@ -513,3 +513,176 @@ def test_psd_db_matches_mne_uV2_reference():
     plt.close(fig_m)
 
     np.testing.assert_allclose(y_bp, y_mne, rtol=1e-7, atol=1e-12)
+
+
+def _measurement_table(rates):
+    import pandas as pd
+
+    rows = []
+    for i, rate in enumerate(rates):
+        info = mne.create_info(["Cz", "Pz", "Eye"], rate, ["eeg", "eeg", "eog"])
+        data = np.arange(3 * rate).reshape(3, rate) ** 2 * 1e-12
+        rows.append((f"S{i}", mne.EvokedArray(data, info, tmin=-0.2), "A", i))
+    return pd.DataFrame(rows, columns=["subject", "evoked", "condition", "age"]).iloc[::-1]
+
+
+@pytest.mark.parametrize("rate", [250, 256, 500, 1000])
+@pytest.mark.parametrize("offsets", [(28, 38), (28.2, 38.7), (28.1, 28.2), (28.5, 39.5)])
+def test_measurement_crop(rate, offsets):
+    table = _measurement_table([rate])
+    ev = table.evoked.iloc[0]
+    window = (offsets[0] / rate, offsets[1] / rate)
+    expected = ev.copy().crop(*window).data.mean(axis=1) * 1e6
+    for data in (ev, ev.data):
+        actual = bp_compute.extract_window_amplitude(data, ev.times, window)
+        np.testing.assert_allclose(actual * 1e6, expected, rtol=0, atol=1e-10)
+    result = bp.amplitude(table, window, ["Cz", "Pz"])
+    assert result.amplitude.iloc[0] == pytest.approx(expected[:2].mean(), abs=1e-10)
+
+
+def test_amplitude_mixed_rates_and_difference():
+    import pandas as pd
+
+    table = _measurement_table([250, 256, 500, 1000])
+    original = table.copy()
+    copies = [ev.copy() for ev in table.evoked]
+    result = bp.amplitude(table, (0.11, 0.15), "Cz")
+    expected = [ev.copy().crop(0.11, 0.15).data[0].mean() * 1e6 for ev in copies]
+    np.testing.assert_allclose(result.amplitude, expected, rtol=0, atol=1e-10)
+    assert list(result) == ["subject", "amplitude", "condition", "age"]
+    pd.testing.assert_frame_equal(result.drop(columns="amplitude"), table.drop(columns="evoked"))
+    pd.testing.assert_frame_equal(table, original)
+    for ev, copy in zip(table.evoked, copies):
+        np.testing.assert_array_equal(ev.data, copy.data)
+        np.testing.assert_array_equal(ev.times, copy.times)
+        assert ev.ch_names == copy.ch_names
+    gap = bp.difference(pd.concat([table, table.assign(condition="B")]), condition=("A", "B"))
+    assert (bp.amplitude(gap, (0.11, 0.15), ["Cz"]).amplitude == 0).all()
+
+
+def test_amplitude_checks():
+    import pandas as pd
+
+    t = _measurement_table([256])
+    w = (0.11, 0.15)
+    for data, picks, msg in [
+        (pd.concat([t, t]), "Cz", "condition"),
+        (t.assign(amplitude=1), "Cz", "amplitude"),
+        (t, "Eye", "EEG"),
+        (t, "missing", "missing"),
+    ]:
+        with pytest.raises(ValueError, match=msg):
+            bp.amplitude(data, w, picks)
+    with pytest.raises(ValueError, match="-0.19"):
+        bp.amplitude(t, (3, 4), "Cz")
+    ev = t.evoked.iloc[0]
+    ev.info["bads"] = ["Pz"]
+    with pytest.raises(ValueError, match="S0.*Pz"):
+        bp.amplitude(t, w, "Pz")
+    ev.data[0, :] = np.nan
+    with pytest.raises(ValueError, match="finite"):
+        bp.amplitude(t, w, "Cz")
+
+
+def test_irregular_measurement_and_point():
+    t = np.array([0, 0.1, 0.3, 0.31])
+    assert bp_compute.extract_window_amplitude(t, t, (0.08, 0.29)) == 0.1
+    assert bp_compute.extract_window_amplitude(t, t, (0.27, 0.27)) == 0.3
+
+
+def test_plot_measurements_agree(monkeypatch):
+    from brainplot._render import presets, topomap
+
+    table = bp.datasets.n170().query("condition == 'Face'").iloc[:3]
+    ev = table.evoked.iloc[0]
+    window = (0.11, 0.15)
+    ch = ev.ch_names.index("PO8")
+    expected = ev.copy().crop(*window).data[ch].mean() * 1e6
+    maps, bars = [], []
+    original_maps = topomap._maps
+    original_bars = presets._compute_combo_bar_data
+
+    def capture_maps(*args, **kwargs):
+        result = original_maps(*args, **kwargs)
+        maps.append(result[0][0, ch])
+        return result
+
+    def capture_bars(*args, **kwargs):
+        result = original_bars(*args, **kwargs)
+        bars.extend(row["amplitude"] for row in result[1][0])
+        return result
+
+    monkeypatch.setattr(topomap, "_maps", capture_maps)
+    monkeypatch.setattr(presets, "_compute_combo_bar_data", capture_bars)
+    bp.topo.topomap(ev, times=0.13, average=0.04).close()
+    bp.stats.topomap(ev.data * 1e6, times=ev.times, info=ev.info, windows=[window]).close()
+    bp.erp.waveform_topomap_bar(table, picks="PO8", windows=window).close()
+    assert len(maps) >= 2
+    measured = bp.amplitude(table, window, "PO8").amplitude
+    np.testing.assert_allclose(bars, measured, atol=1e-10, rtol=0)
+    value = bp_compute.extract_window_amplitude(ev, None, window)[ch] * 1e6
+    np.testing.assert_allclose([*maps[:2], bars[0], value], expected, atol=1e-10, rtol=0)
+
+
+def test_mne_numerical_cores(monkeypatch):
+    from unittest.mock import Mock
+    from brainplot._inputs import mean_evoked
+
+    calls = []
+    for module, name in [
+        (mne.stats, "fdr_correction"),
+        (mne.stats, "bonferroni_correction"),
+        (mne, "set_eeg_reference"),
+        (mne, "combine_evoked"),
+        (mne, "grand_average"),
+    ]:
+        spy = Mock(wraps=getattr(module, name))
+        monkeypatch.setattr(module, name, spy)
+        calls.append(spy)
+    a, b = _measurement_table([256, 256]).evoked
+    a.nave, b.nave = 6, 12
+    np.testing.assert_allclose(bp_compute._benjamini_hochberg(np.array([0.01, np.nan, 0.5])), [0.02, 1, 0.5])
+    bp_compute.compute_paired_or_onesample_stats(np.arange(24).reshape(3, 2, 4), method="bonferroni")
+    ref = bp_compute.ensure_average_ref(a)
+    np.testing.assert_allclose(ref.data[:2].mean(0), 0, atol=1e-20)
+    diff = bp_compute.compute_difference_wave(a, b)
+    assert diff.nave == 4
+    assert calls[3].called
+    avg = mean_evoked([a, b], "test")
+    assert avg.nave == 2 and avg.comment == "test"
+    assert all(spy.called for spy in calls)
+
+
+def test_difference_keeps_custom_grid_tolerance():
+    a, b = _measurement_table([256, 256]).evoked
+    b.shift_time(0.001)
+    diff = bp_compute.compute_difference_wave(a, b, atol=0.002)
+    np.testing.assert_array_equal(diff.times, a.times)
+    np.testing.assert_array_equal(diff.data, a.data - b.data)
+    assert diff.nave == 0.5
+
+
+def test_measurement_bins_and_baseline():
+    from brainplot._render.cluster_layouts import _make_bin_masks
+
+    ev = _measurement_table([256]).evoked.iloc[0]
+    t = ev.times
+    masks = [mask for mask, _ in _make_bin_masks(t, None)]
+    np.testing.assert_array_equal(np.sum(masks, axis=0), np.ones_like(t))
+    window = (0.11, 0.15)
+    exact = (t >= window[0]) & (t <= window[1])
+    baseline = bp_compute.apply_erp_baseline(ev.data, t, baseline=window)
+    np.testing.assert_allclose(baseline, ev.data - ev.data[:, exact].mean(1, keepdims=True))
+    [(manual, _)] = _make_bin_masks(t, [window])
+    np.testing.assert_array_equal(t[manual], ev.copy().crop(*window).times)
+
+
+def test_amplitude_repeated_subject_numbers_in_different_groups():
+    import pandas as pd
+
+    t = _measurement_table([256])
+    groups = pd.concat([t.assign(group="A"), t.assign(group="B")])
+    with pytest.warns(UserWarning, match="different people"):
+        out = bp.amplitude(groups, (0.11, 0.15), "Cz")
+    pd.testing.assert_frame_equal(out.drop(columns="amplitude"), groups.drop(columns="evoked"))
+    assert out.amplitude.nunique() == 1

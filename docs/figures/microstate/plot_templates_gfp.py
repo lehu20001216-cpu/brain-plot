@@ -19,8 +19,9 @@ bp.microstate.templates_gfp(
 # Three to six states
 # ---------------------
 
+maps = ms["face"]
 bp.microstate.templates_gfp(
-    {f"K = {k}": maps for k, maps in ms["face"].items()},
+    {"K = 3": maps[3], "K = 4": maps[4], "K = 5": maps[5], "K = 6": maps[6]},
     faces,
     windows=(0.0, 0.6),
 )
