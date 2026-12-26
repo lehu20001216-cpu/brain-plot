@@ -28,6 +28,11 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             xvfb libgl1 libegl1 libglx-mesa0 libgl1-mesa-dri libxrender1 libxcursor1 libxinerama1 libxft2 libxi6 libxkbcommon0
       - run: python -m pip install -e ".[source,neuro]" scikit-learn -r docs/requirements.txt
+      - uses: actions/cache@v6
+        with:
+          path: ~/mne_data
+          key: fsaverage-1
+      - run: python -c "import mne; mne.datasets.fetch_fsaverage()"
       - run: xvfb-run -a -s "-screen 0 1280x960x24" python -m sphinx -W --keep-going -b html docs/manual docs/_build/html
       - run: python docs/build_pdf.py --from-html
       - uses: actions/upload-artifact@v7
