@@ -339,7 +339,9 @@ def loaded_for_figure(
         if fig_key in _FIGURE_ACCEPTS["waveforms"]:
             if "epochs" in columns:
                 raise TypeError("This figure needs averages. Use bp.average(data).")
-            is_unc = fig_key == "topo.topomap" and any(out_kw.get(k) is not None for k in ("error", "uncertainty"))
+            is_unc = fig_key == "topo.topomap" and any(
+                out_kw.get(k) is not None for k in ("error", "method", "uncertainty")
+            )
             if (
                 not is_unc
                 and isinstance(value, list)

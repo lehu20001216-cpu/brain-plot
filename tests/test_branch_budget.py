@@ -12,7 +12,7 @@ MOST = 40
 TODAY = {
     "_qa.py::_inspect_axis_data_content": 188,
     "__init__.py::_plot_dispatch_impl": 107,
-    "topo.py::plot": 101,
+    "topo.py::plot": 93,
     "_readers/fieldtrip.py::read_fieldtrip": 97,
     "_render/modalities.py::plot_behavior": 77,
     "ingest.py::plot_loaded": 81,
@@ -37,7 +37,7 @@ TODAY = {
     "_render/waveform.py::plot_erp_topo_grid": 47,
     "_qa.py::_axis_has_covering_colorbar": 46,
     "stats.py::_plot_cluster_topomap_impl": 43,
-    "_render/modalities.py::_grouped_arrays": 44,
+    "_render/modalities.py::_grouped_arrays": 41,
     "microstate.py::plot": 44,
     "_render/source_3d.py::plot_source_3d": 41,
 }

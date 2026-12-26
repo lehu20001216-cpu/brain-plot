@@ -58,6 +58,10 @@ adjacency, names = mne.channels.find_ch_adjacency(first.info, "eeg")
 print(names == first.ch_names)
 
 # %%
+# ``False`` means that your averages also hold other channels, such as
+# eye channels. Keep the EEG alone before you go on:
+# ``table["evoked"] = [ev.copy().pick("eeg") for ev in table.evoked]``.
+#
 # Test the difference against zero
 # ================================
 #

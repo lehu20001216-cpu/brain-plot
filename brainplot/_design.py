@@ -307,9 +307,7 @@ def designed(plot: Callable[..., Any], domain: str, name: str | None = None) -> 
             ):  # the levels of split= are the panels, also with inset maps
                 kwargs["overlay"] = "conditions"
             return _call_with_caller(plot, fig_key, short, (_grouped(data, places), *rest), kwargs)
-        return _split(
-            plot, domain, short, data, rest, places, table, kwargs, fixed=name is not None, user_split=user_split
-        )
+        return _split(plot, domain, short, data, rest, places, table, kwargs, fixed=name is not None)
 
     return draw
 
@@ -557,6 +555,13 @@ def _window_maps(draw: Callable[..., Any], args: tuple[Any, ...], kwargs: dict[s
         raise ValueError("windows= draws a whole figure; with ax= give a single times= and average= for one map.")
     style, title = kwargs.pop("style", None), kwargs.pop("title", None)
     kwargs = {k: v for k, v in kwargs.items() if (v is not None or k in ("split", "hue")) and k != "kind"}
+    if one := [k for k in ("error", "method", "uncertainty") if k in kwargs]:
+        raise ValueError(
+            f"{one[0]}= draws one map with its uncertainty, not a table of windows=. Give one time, "
+            "times=0.13, or one window, times=(0.11, 0.15)."
+        )
+    if "picks" in kwargs:
+        raise ValueError("The maps of windows= show every EEG channel; leave picks= out.")
     options, size = collect_post_plot_options(kwargs), kwargs.pop("size_mm", None)
     data, about = args[0], ""
     if holds_evokeds(data):
@@ -908,8 +913,20 @@ def _columns_and_width(n: int, natural: float) -> tuple[int, float]:
     return cols, min(natural, room[cols])
 
 
-def _multi_panel_error(kind: str, user_split: bool) -> ValueError:
-    if not user_split and kind == "topomap":
+def _one_time(kwargs: dict[str, Any]) -> None:
+    """``times=[0.13]`` is one map for each condition, as ``times=0.13`` is."""
+    times = kwargs.get("times")
+    if times is not None and np.ndim(times) == 1 and len(times) == 1:
+        kwargs["times"] = times[0]
+
+
+def _multi_panel_error(kind: str, kwargs: Mapping[str, Any]) -> ValueError:
+    if kind == "topomap" and {"error", "method", "uncertainty"} & set(kwargs):
+        return ValueError(
+            "bp.topo.topomap() draws error=, method= and uncertainty= for one condition at a time; "
+            "choose it, such as condition='Face' for a table."
+        )
+    if kind == "topomap":
         return ValueError(
             "bp.topo.topomap() with multiple conditions and multiple times cannot be drawn in one call. "
             "Use windows=[(t0, t1), ...] for a condition-by-window table (e.g. "
@@ -965,7 +982,7 @@ def _refuse_split(domain: str, kind: str, kwargs: dict[str, Any]) -> None:
             raise ValueError(f"{arg}= does not go with split=, which lays out and names its own panels.")
 
 
-def _split(plot, domain, kind, data, rest, places, table, kwargs, *, fixed, user_split=True):
+def _split(plot, domain, kind, data, rest, places, table, kwargs, *, fixed):
     """One panel per level, drawn by the figure itself, on one scale, with one key and equal colour bars."""
     from ._compose import panel_spec, topo_grid_panel_spec
     from ._guides import extract_legend_guide, mappable_guides, name_width_mm
@@ -977,6 +994,7 @@ def _split(plot, domain, kind, data, rest, places, table, kwargs, *, fixed, user
 
     kwargs.pop("kind", None)
     _refuse_split(domain, kind, kwargs)
+    _one_time(kwargs)
     after = {k: kwargs.pop(k) for k in ("caption", "save") if k in kwargs}
     figure = entry(domain, kind)
     known = takes(figure) if figure else {}
@@ -1009,7 +1027,7 @@ def _split(plot, domain, kind, data, rest, places, table, kwargs, *, fixed, user
                 ax = d.ax
                 bars = [a for a in d.fig.axes if getattr(a, "_colorbar", None) is not None]
                 if len(d.fig.axes) > 1 + len(bars):
-                    raise _multi_panel_error(kind, user_split)
+                    raise _multi_panel_error(kind, kwargs)
                 heat = bars[0]._colorbar.mappable if bars else _heat_map(ax)
                 if heat is not None:
                     clims.append(heat.get_clim())

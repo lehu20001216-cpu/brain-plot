@@ -1118,10 +1118,14 @@ def _psd_scale(values, half, db, unit):
         )
 
     def decibels(v):
-        return None if v is None else 10.0 * np.log10(np.maximum(v, 1e-30))
+        return None if v is None else 10.0 * np.log10(np.where(v > 0, v, np.nan))
 
     label = unit if in_db else (f"dB re 1 {unit}" if unit else "dB")
-    return decibels(np.where(values > 0, values, np.nan)), *map(decibels, edges), label
+    curves, low, high = map(decibels, (values, *edges))
+    if low is not None and (below := edges[0] <= 0).any():  # zero power has no place on a dB axis
+        low = np.where(below, np.nanmin([curves, low]), low)
+        note("Where the interval reaches zero power, the band ends at the lowest value on show.")
+    return curves, low, high, label
 
 
 def plot_psd(

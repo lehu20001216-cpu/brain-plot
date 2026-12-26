@@ -545,3 +545,168 @@ def test_combo_windows_are_seconds_however_late(placement):
     assert np.nanmean(np.ma.filled(head, np.nan)) > 0
     with pytest.raises(ValueError, match="in seconds"):
         bp.erp.waveform_topomap(_evoked(), picks="Cz", windows=(150, 190), map_placement=placement)
+
+
+# ---------------------------------------------------------------------------
+# Stitch round 2, the rest: wrong scales, and data as they come from a recording
+# ---------------------------------------------------------------------------
+
+
+def _with_eyes(ev):
+    """The same average with two eye channels, which have no place on the scalp."""
+    info = mne.create_info(["HEOG", "VEOG"], SFREQ, "eog")
+    eyes = mne.EvokedArray(np.random.default_rng(5).normal(0, 50e-6, (2, N_TIMES)), info, tmin=TMIN, verbose=False)
+    return ev.copy().add_channels([eyes], force_update_info=True)
+
+
+def _maps_of(d):
+    return [im for ax in d.fig.axes if not hasattr(ax, "_colorbar") for im in ax.images]
+
+
+def _same_maps(a, b):
+    assert len(_maps_of(a)) == len(_maps_of(b)) > 0
+    for x, y in zip(_maps_of(a), _maps_of(b)):
+        np.testing.assert_allclose(np.ma.filled(x.get_array(), 0), np.ma.filled(y.get_array(), 0), atol=1e-6)
+        np.testing.assert_allclose(x.get_clim(), y.get_clim())
+
+
+@pytest.mark.parametrize("method", ["adjacent", "markers", "corners", "range", "ci", "hop"])
+def test_uncertainty_maps_in_volts_are_those_in_microvolts(method):
+    x = np.random.default_rng(0).normal(1, 2, (8, len(NAMES)))
+    _same_maps(*(bp.topo.topomap(x * k, info=_info(), unit=u, method=method) for k, u in ((1e-6, "V"), (1, "uV"))))
+
+
+def test_given_uncertainty_in_volts_has_its_scale_in_microvolts():
+    mean, se = np.random.default_rng(0).normal(0, 2, len(NAMES)), np.linspace(0.2, 0.9, len(NAMES))
+    d = bp.topo.topomap(mean * 1e-6, info=_info(), unit="V", uncertainty=se * 1e-6)
+    np.testing.assert_allclose(_maps_of(d)[1].get_clim(), (0, 0.9))
+
+
+def test_xlim_crops_every_raster_of_several_contrasts():
+    names = [*NAMES, "F3", "F4"]
+    x = np.random.default_rng(0).normal(0, 1, (len(names), N_TIMES))
+    times = TMIN + np.arange(N_TIMES) / SFREQ
+    d = bp.stats.raster_topomap({"A": x, "B": -x}, times=times, info=_info(names), windows=(0.1, 0.2), xlim=(0.0, 0.3))
+    rasters = [im.axes for im in _maps_of(d) if np.shape(im.get_array())[1] == N_TIMES]
+    assert len(rasters) == 6
+    for ax in rasters:
+        np.testing.assert_allclose(ax.get_xlim(), (0.0, 0.3))
+
+
+def test_columns_of_a_table_leave_out_missing_values_as_a_table_does():
+    import pandas as pd
+
+    columns = {"cond": ["A"] * 4 + ["B"] * 4, "rt": [1.0, 2.0, 3.0, np.nan, 11.0, 12.0, 13.0, np.nan]}
+    bars = [bp.behavior.bar(d, x="cond", y="rt") for d in (columns, pd.DataFrame(columns))]
+    heights = [[p.get_height() for p in d.ax.patches] for d in bars]
+    assert heights[0] == heights[1] == [2.0, 12.0]
+
+
+def test_null_of_a_lower_tail_shows_all_values_and_names_its_cutoff():
+    x = -0.5 - np.random.default_rng(0).exponential(1, 1000)
+    d = bp.stats.null(x, observed=float(np.quantile(x, 0.01)), tail=-1)
+    lo, hi = d.ax.get_xlim()
+    assert lo < x.min() and x.max() < hi
+    assert sum(p.get_height() for p in d.ax.patches) == x.size
+    assert "5%" in [t.get_text() for t in d.ax.texts]
+
+
+def test_band_of_a_spectrum_that_reaches_zero_power_keeps_the_axis():
+    f = np.arange(1.0, 41)
+    people = (10 / f + 0.05) * np.random.default_rng(0).lognormal(0, 1.2, (6, f.size))
+    plain, band = (bp.tfr.psd({"A": people}, freqs=f, ci=ci, unit="µV²/Hz") for ci in (None, 0.95))
+    assert band.ax.get_ylim()[0] > plain.ax.get_ylim()[0] - 30
+    assert "reaches zero power" in band.caption() and "95% confidence interval" in band.caption()
+
+
+@pytest.mark.parametrize(
+    "draw",
+    [
+        lambda a, b: bp.topo.topomap(a, times=0.2),
+        lambda a, b: bp.topo.topomap(a, times=[0.1, 0.2]),
+        lambda a, b: bp.topo.topomap({"Face": a, "Car": b}, windows=[(0.1, 0.15), (0.2, 0.25)]),
+        lambda a, b: bp.topo.topomap([a, b], times=(0.1, 0.2), error="se"),
+        lambda a, b: bp.erp.waveform_topomap({"Face": a, "Car": b}, picks="PO8", windows=(0.1, 0.2)),
+        lambda a, b: bp.erp.waveform_topomap(
+            {"Face": a, "Car": b}, picks="PO8", windows=(0.1, 0.2), map_placement="inset"
+        ),
+        lambda a, b: bp.compose([bp.erp.waveform.panel(a, picks="PO8"), bp.topo.topomap.panel(a, windows=(0.1, 0.2))]),
+    ],
+    ids=["one", "row", "windows", "error", "beside", "inset", "compose"],
+)
+def test_maps_leave_out_eye_channels(draw):
+    pair = [_evoked(seed=i, offset=float(i)) for i in range(2)]
+    _same_maps(draw(*pair), draw(*map(_with_eyes, pair)))
+
+
+def test_a_channel_type_picks_the_channels_of_a_map():
+    ev = _evoked()
+    _same_maps(bp.topo.topomap(ev, times=0.2), bp.topo.topomap(_with_eyes(ev), times=0.2, picks="eeg"))
+
+
+def test_a_mask_marks_the_same_electrodes_beside_eye_channels():
+    ev, mask = _evoked(), np.array([n == "PO8" for n in NAMES])
+    both = ((ev, mask), (_with_eyes(ev), np.append(mask, [False, False])))
+    figures = [bp.compose([bp.topo.topomap.panel(e, windows=(0.1, 0.2), mask=m)]).fig for e, m in both]
+    _marks = [[li.get_xydata() for ax in f.axes for li in ax.lines if len(li.get_xydata()) == 1] for f in figures]
+    assert len(_marks[0]) == len(_marks[1]) > 0
+    for a, b in zip(*_marks):
+        np.testing.assert_allclose(a, b)
+
+
+def test_cluster_figures_take_a_test_of_the_eeg_of_data_with_eye_channels():
+    people = _people(8)
+    for ev in people["Face"]:
+        ev.data[3:6, 20:30] += 5e-6
+    eyes = {k: [_with_eyes(e) for e in v] for k, v in people.items()}
+    diff = np.array([(a.data - b.data).T for a, b in zip(*people.values())])
+    adjacency, _ = mne.channels.find_ch_adjacency(eyes["Face"][0].info, "eeg")
+    result = mne.stats.spatio_temporal_cluster_1samp_test(
+        diff, adjacency=adjacency, n_permutations=50, seed=0, out_type="mask", verbose=False
+    )
+    assert (result[2] < 0.05).any()
+    _same_maps(*(bp.stats.topomap_waveform(result, conditions=c) for c in (people, eyes)))
+    both = people["Face"][0], eyes["Face"][0]
+    _same_maps(*(bp.stats.raster_topomap(result[0], times=e.times, info=e.info) for e in both))
+    _same_maps(*(bp.stats.raster_topomap({"Face − Car": result}, times=e.times, info=e.info) for e in both))
+
+
+def _table():
+    import pandas as pd
+
+    rows = [(f"s{i}", c, ev) for c, evs in _people().items() for i, ev in enumerate(evs)]
+    return pd.DataFrame(rows, columns=["subject", "condition", "evoked"])
+
+
+def test_one_time_in_a_list_is_one_time_for_several_conditions():
+    pair = {"Face": _evoked(0), "Car": _evoked(1)}
+    for data in (pair, _table()):
+        _same_maps(bp.topo.topomap(data, times=0.2), bp.topo.topomap(data, times=[0.2]))
+
+
+@pytest.mark.parametrize("options", [{"error": "se"}, {"error": "sd"}, {"method": "ci"}])
+def test_a_table_gives_the_spread_over_its_people(options):
+    table = _table()
+    faces = list(table.loc[table.condition == "Face", "evoked"])
+    at = {"times": (0.1, 0.2), **options}
+    from_table = bp.topo.topomap(table, condition="Face", **at)
+    _same_maps(bp.topo.topomap(faces, **at), from_table)
+    assert "n = 6" in from_table.caption()
+
+
+@pytest.mark.parametrize(
+    "options, advice",
+    [
+        ({"times": [0.1, 0.2]}, "windows="),
+        ({"times": 0.2, "error": "se"}, "one condition at a time"),
+        ({"windows": (0.1, 0.2), "error": "se"}, "or one window, times="),
+        ({"windows": (0.1, 0.2), "picks": "eeg"}, "leave picks= out"),
+        ({"subject": "s0", "condition": "Face", "times": 0.2, "error": "se"}, "two people or more"),
+    ],
+)
+def test_what_a_map_of_a_table_cannot_show_comes_with_the_way_out(options, advice):
+    table, options = _table(), dict(options)
+    if only := options.pop("subject", None):
+        table = table[table.subject == only]
+    with pytest.raises(ValueError, match=advice):
+        bp.topo.topomap(table, **options)

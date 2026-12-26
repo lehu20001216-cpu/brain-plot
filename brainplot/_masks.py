@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 
 from ._inputs import scale_eeg
+from ._slide_helpers import scalp_channels
 
 __all__ = [
     "check_multi_channel_picks",
@@ -325,6 +326,9 @@ def orient_channel_time(
     """
     names = list(ch_names) if ch_names is not None else (list(info["ch_names"]) if info is not None else None)
     arr = np.asarray(values, dtype=float)
+    if ch_names is None and info is not None and len(names) not in arr.shape:
+        on_scalp = [names[i] for i in scalp_channels(info)]
+        names = on_scalp if len(on_scalp) in arr.shape else names  # the test had the EEG alone, info has EOG too
     if arr.ndim != 2 or times is None or names is None:
         return arr, names, False
     t_arr = np.asarray(times, dtype=float)
@@ -339,8 +343,9 @@ def rows_of(info: Any, names: Sequence[str]) -> tuple[list[int], Any]:
     from mne import pick_info
 
     names = [str(n) for n in names]
-    good = [i for i, ch in enumerate(info["ch_names"]) if ch not in info["bads"]]
-    if odd := (set(names) ^ set(info["ch_names"])) - set(info["bads"]):
+    good = [i for i in scalp_channels(info) if info["ch_names"][i] not in info["bads"]]
+    off_scalp = set(info["ch_names"]) - {info["ch_names"][i] for i in scalp_channels(info)}
+    if odd := (set(names) ^ set(info["ch_names"])) - set(info["bads"]) - off_scalp:
         raise ValueError(f"ch_names= and info name different channels: {sorted(odd)}.")
     if len(set(names)) != len(names):
         raise ValueError("ch_names= must name every channel once.")

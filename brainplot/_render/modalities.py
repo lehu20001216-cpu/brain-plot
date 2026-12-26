@@ -109,15 +109,11 @@ def _grouped_arrays(
     name: str = "data",
 ) -> tuple[list[str], list[np.ndarray], str, str]:
     """Normalize DataFrame, dict of arrays, or 1D/2D array into (group_names, arrays, x_label, y_label)."""
+    if isinstance(data, Mapping) and None not in (x, y) and {x, y} <= set(data):  # the columns of a table
+        data = normalize_dataframe(data, required_cols=[x, y], name=name)
     if isinstance(data, Mapping) and not any(hasattr(v, "dtype") and getattr(v, "ndim", 0) > 1 for v in data.values()):
         if not data:
             raise ValueError(f"{name} mapping must not be empty.")
-        # Check if this is a columnar DataFrame dict with explicit x/y
-        if x is not None and y is not None and x in data and y in data:
-            df = normalize_dataframe(data, required_cols=[x, y], name=name)
-            groups = list(order) if order is not None else list(dict.fromkeys(df[x].astype(str)))
-            arrays = [np.asarray(df.loc[df[x].astype(str) == g, y], dtype=float) for g in groups]
-            return groups, arrays, str(x), str(y)
         groups = list(order) if order is not None else [str(k) for k in data.keys()]
         arrays = []
         for g in groups:
