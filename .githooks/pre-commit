@@ -39,6 +39,7 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_api_ergonomics_phase2.py",
         "tests/test_systematic_breakpoints.py",
     ),
+    "brainplot/_docs.py": ("tests/test_docs.py",),
     "pyproject.toml": ("tests/test_p1_plot_loaded_packaging_export_qa.py",),
     "brainplot/_qa.py": (
         "tests/test_tiered_qa_and_display.py",
