@@ -83,6 +83,14 @@ def _resolve_timecourse_masks(
     return resolved_map, notes_out
 
 
+def _check_band(series: Mapping[str, Any], ci: Any, kind: str) -> None:
+    """Refuse a band that cannot be drawn: it is computed from the rows (people) of a series."""
+    if kind == "precomputed":
+        raise ValueError("ci= takes True, a level such as 0.95, or 'se', not widths; give a row per person.")
+    if kind != "none" and all(np.ndim(v) == 1 for v in series.values()):
+        raise ValueError("ci= needs a row per person, (n_subjects, n_times); these are single curves.")
+
+
 def plot_timecourse(
     data: Mapping[str, Any] | Any,
     *,
@@ -117,6 +125,7 @@ def plot_timecourse(
 
     series = dict(data) if isinstance(data, Mapping) else {"": data}
     ci_kind, _ = parse_ci_spec(ci)
+    _check_band(series, ci, ci_kind)
     if time_unit is not None:
         t = seconds(times, name="times")
         if t.size < 2:

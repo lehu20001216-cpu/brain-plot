@@ -55,7 +55,8 @@ def _spectra(data: Any, kwargs: dict[str, Any]) -> Any:
     if not isinstance(data, Mapping) or not all(hasattr(v, "freqs") and hasattr(v, "get_data") for v in data.values()):
         return data
     picks = kwargs.pop("picks", None)
-    kwargs.pop("combine", None)
+    if kwargs.pop("combine", None) not in (None, "mean"):
+        raise ValueError("Several spectra are drawn as one curve each, the mean of the channels; leave out combine=.")
     read = {}
     for name, spectrum in data.items():
         own = spectrum.copy().pick("data" if picks is None else picks, exclude="bads")
