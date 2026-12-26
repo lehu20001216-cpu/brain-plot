@@ -51,11 +51,11 @@ bp.topo.topomap(face, times=[0.08, 0.13, 0.25, 0.35])
 #
 # A single sample is sensitive to noise. To describe a component, average
 # over a window chosen before comparing the conditions. For the N170 we
-# use 110–150 ms as in :ref:`tut-waveforms`. A pair in parentheses gives
-# the endpoints. A list of two times would give two separate maps.
+# use 110–150 ms as in :ref:`tut-waveforms`. Give the endpoints to
+# ``windows``. Passing them to ``times`` here would give two separate maps.
 
 window = (0.11, 0.15)
-bp.topo.topomap(face, times=window)
+bp.topo.topomap(face, windows=window)
 
 # %%
 # Comparing conditions
@@ -109,7 +109,9 @@ bp.erp.waveform_topomap(
 #
 # The grand average no longer contains the variation between people.
 # Pass the individual averages to put the standard error beside the
-# mean. The standard error here concerns faces alone. For uncertainty
+# mean. With a list of individual averages and ``error="se"``, a pair
+# in ``times`` gives the interval to average within each person.
+# The standard error here concerns faces alone. For uncertainty
 # about the contrast we need paired differences, as in :ref:`tut-statistics`.
 
 table = bp.datasets.n170()
