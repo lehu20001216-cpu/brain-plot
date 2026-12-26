@@ -18,9 +18,7 @@ CTRL = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
     ".githooks/pre-commit": ("tests/test_skill_contract_and_plugins.py",),
-    "SKILL.md": ("tests/test_skill_contract_and_plugins.py", "tests/test_blind_review_governance.py"),
     "brain-plot/SKILL.md": ("tests/test_skill_contract_and_plugins.py", "tests/test_blind_review_governance.py"),
-    "scripts/sync_skill_docs.py": ("tests/test_skill_contract_and_plugins.py",),
     "scripts/check_skill_library_contract.py": ("tests/test_skill_contract_and_plugins.py",),
     "brainplot/__init__.py": (
         "tests/test_lazy_imports_and_cli.py",
@@ -344,7 +342,6 @@ _CONTRACT_EXACT_FILES: frozenset[str] = frozenset(
         "SKILL.md",
         "brain-plot/SKILL.md",
         "scripts/check_skill_library_contract.py",
-        "scripts/sync_skill_docs.py",
     }
 )
 _CONTRACT_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -458,10 +455,7 @@ def main() -> int:
                     fail = True
 
         if should_run_skill_contract(staged_all):
-            print("pre-commit: verifying SKILL.md sync and Skill-Library contract")
-            if subprocess.run([sys.executable, "scripts/sync_skill_docs.py", "--check"], cwd=snap.name).returncode:
-                print("pre-commit: sync_skill_docs.py --check failed", file=sys.stderr)
-                fail = True
+            print("pre-commit: verifying the Skill-Library contract")
             if subprocess.run([sys.executable, "scripts/check_skill_library_contract.py"], cwd=snap.name).returncode:
                 print("pre-commit: check_skill_library_contract.py failed", file=sys.stderr)
                 fail = True

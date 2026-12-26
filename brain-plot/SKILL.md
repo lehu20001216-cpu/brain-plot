@@ -13,7 +13,8 @@ library rules. Record recurring fixes as library defects with a minimal reproduc
 
 ## Route
 
-Use `import brainplot as bp`. Read the matching guide relative to this skill (under `brain-plot/` in a repository).
+Use `import brainplot as bp`; if it is missing, run `python -m pip install brainplot` (Python 3.10 or newer) in the
+environment of the study. Read the matching guide relative to this skill.
 Use `brainplot list-types` for the installed catalogue and `help(bp.erp.waveform)` or help on the chosen function
 for inputs, arguments and defaults. Diagnose installation issues with `brainplot version` and `brainplot check-env`.
 
