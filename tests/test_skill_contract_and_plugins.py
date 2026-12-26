@@ -1,4 +1,4 @@
-"""Regression tests for SKILL.md mirror sync, Skill-Library static contract guard, and plugin registry hardening."""
+"""Regression tests for the Skill-Library static contract guard and plugin registry hardening."""
 
 from __future__ import annotations
 
@@ -50,50 +50,31 @@ def _make_minimal_valid_repo(tmp_path: Path) -> Path:
         "Use `brainplot version`, `brainplot inspect`, and `brainplot plot`.\n"
         "See `references/spec.md`.\n"
     )
-    (tmp_path / "SKILL.md").write_text(skill_text, encoding="utf-8")
     (tmp_path / "brain-plot" / "SKILL.md").write_text(skill_text, encoding="utf-8")
     return tmp_path
 
 
 # ---------------------------------------------------------------------------
-# 1. SKILL.md dual-track mirror + progressive disclosure docs
+# 1. One SKILL.md + progressive disclosure docs
 # ---------------------------------------------------------------------------
 
 
-def test_skill_docs_sync_check_passes_on_repo():
-    proc = subprocess.run(
-        [sys.executable, str(SCRIPTS_DIR / "sync_skill_docs.py"), "--check"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc.returncode == 0, f"STDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
-    assert "byte-identical" in proc.stdout
-
-    root_skill = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")
-    mirror_skill = (REPO_ROOT / "brain-plot" / "SKILL.md").read_text(encoding="utf-8")
-    assert root_skill == mirror_skill
-
+def test_skill_names_its_guides_and_the_package():
+    skill = (REPO_ROOT / "brain-plot" / "SKILL.md").read_text(encoding="utf-8")
+    assert "pip install brainplot" in skill
     # Key progressive-disclosure sections and reference docs exist
     for keyword in ("Fidelity Mode", "House-Style Mode", "Assembly-Only"):
-        assert keyword in root_skill
+        assert keyword in skill
     for ref_doc in ("customize.md", "assembly_rules.md", "plugins.md"):
         assert (REPO_ROOT / "brain-plot" / "references" / ref_doc).is_file()
 
 
-def test_sync_skill_docs_detects_drift_and_repairs(tmp_path: Path):
+def test_a_root_skill_is_refused(tmp_path: Path):
+    """An installer takes a root SKILL.md first and copies the whole repository with it."""
+    guard = _load_script_module("check_skill_library_contract.py")
     repo = _make_minimal_valid_repo(tmp_path)
-    (repo / "brain-plot" / "SKILL.md").write_text("drifted content\n", encoding="utf-8")
-
-    sync_mod = _load_script_module("sync_skill_docs.py")
-    ok, msg = sync_mod.check_skill_docs_synced(repo)
-    assert not ok
-    assert "DRIFT" in msg
-
-    assert sync_mod.main(["--repo-root", str(repo), "--check"]) == 1
-    assert sync_mod.main(["--repo-root", str(repo)]) == 0
-    assert sync_mod.main(["--repo-root", str(repo), "--check"]) == 0
-    assert (repo / "SKILL.md").read_bytes() == (repo / "brain-plot" / "SKILL.md").read_bytes()
+    (repo / "SKILL.md").write_text("copy", encoding="utf-8")
+    assert any("Remove the root SKILL.md" in e for e in guard.check_contract(repo))
 
 
 # ---------------------------------------------------------------------------
@@ -146,16 +127,14 @@ def test_skill_library_contract_fails_on_synthetic_reverse_references(tmp_path: 
     bad_import.unlink()
 
     # 4. Phantom CLI command in SKILL.md
-    original_skill = (repo / "SKILL.md").read_text(encoding="utf-8")
+    original_skill = (repo / "brain-plot" / "SKILL.md").read_text(encoding="utf-8")
     phantom = original_skill + "\nTry `brainplot nonexistent-cmd`.\n"
-    (repo / "SKILL.md").write_text(phantom, encoding="utf-8")
     (repo / "brain-plot" / "SKILL.md").write_text(phantom, encoding="utf-8")
     errors = guard.check_contract(repo)
     assert any("nonexistent-cmd" in e for e in errors), errors
 
     # 5. Underscore subcommand typo in SKILL.md (must not bypass CLI consistency guard)
     underscore_typo = original_skill + "\nTry `brainplot erp_image` or `brainplot neuro_map`.\n"
-    (repo / "SKILL.md").write_text(underscore_typo, encoding="utf-8")
     (repo / "brain-plot" / "SKILL.md").write_text(underscore_typo, encoding="utf-8")
     errors = guard.check_contract(repo)
     assert any("erp_image" in e for e in errors), errors
@@ -472,7 +451,7 @@ def test_contract_guard_has_no_legacy_allowlist():
 def test_contract_guard_fenced_and_reference_doc_commands(tmp_path: Path):
     guard = _load_script_module("check_skill_library_contract.py")
     repo = _make_minimal_valid_repo(tmp_path)
-    original_skill = (repo / "SKILL.md").read_text(encoding="utf-8")
+    original_skill = (repo / "brain-plot" / "SKILL.md").read_text(encoding="utf-8")
 
     # 1. Legitimate comments, prompts, placeholders, prose, and python blocks must NOT false-positive
     safe_additions = (
@@ -489,14 +468,12 @@ def test_contract_guard_fenced_and_reference_doc_commands(tmp_path: Path):
         "brainplot_var = 'brainplot fake-in-python-fence'\n"
         "```\n"
     )
-    (repo / "SKILL.md").write_text(original_skill + safe_additions, encoding="utf-8")
     (repo / "brain-plot" / "SKILL.md").write_text(original_skill + safe_additions, encoding="utf-8")
     assert guard.check_contract(repo) == []
 
     # 2. Fake commands in fenced code blocks (bash, sh, shell, console, unlabeled) in SKILL.md
     for lang in ("bash", "sh", "shell", "console", ""):
         fenced_fake = f"{original_skill}\n```{lang}\n$ brainplot phantom-{lang or 'unlabeled'} spec.json\n```\n"
-        (repo / "SKILL.md").write_text(fenced_fake, encoding="utf-8")
         (repo / "brain-plot" / "SKILL.md").write_text(fenced_fake, encoding="utf-8")
         errors = guard.check_contract(repo)
         expected_cmd = f"phantom-{lang or 'unlabeled'}"
@@ -504,13 +481,11 @@ def test_contract_guard_fenced_and_reference_doc_commands(tmp_path: Path):
 
     # 3. Fake `python -m brainplot.cli` subcommand in unlabeled fence
     py_cli_fake = f"{original_skill}\n```\npython -m brainplot.cli ghost-cli-cmd spec.json\n```\n"
-    (repo / "SKILL.md").write_text(py_cli_fake, encoding="utf-8")
     (repo / "brain-plot" / "SKILL.md").write_text(py_cli_fake, encoding="utf-8")
     errors = guard.check_contract(repo)
     assert any("ghost-cli-cmd" in e for e in errors), errors
 
     # Restore clean SKILL.md
-    (repo / "SKILL.md").write_text(original_skill, encoding="utf-8")
     (repo / "brain-plot" / "SKILL.md").write_text(original_skill, encoding="utf-8")
     assert guard.check_contract(repo) == []
 
@@ -545,12 +520,10 @@ def test_contract_guard_fenced_and_reference_doc_commands(tmp_path: Path):
     assert guard.extract_documented_cli_subcommands("``brainplot --panel-label-case upper plot spec.json``") == {"plot"}
 
     valid_global_opt = original_skill + "\nTry `brainplot --style brain-paper plot spec.json`.\n"
-    (repo / "SKILL.md").write_text(valid_global_opt, encoding="utf-8")
     (repo / "brain-plot" / "SKILL.md").write_text(valid_global_opt, encoding="utf-8")
     assert guard.check_contract(repo) == []
 
     bypass_global_opt = original_skill + "\nTry `brainplot --style plot fake-cmd`.\n"
-    (repo / "SKILL.md").write_text(bypass_global_opt, encoding="utf-8")
     (repo / "brain-plot" / "SKILL.md").write_text(bypass_global_opt, encoding="utf-8")
     errors = guard.check_contract(repo)
     assert any("fake-cmd" in e for e in errors), errors
@@ -641,11 +614,9 @@ def test_pre_commit_routes_all_seven_new_suites_and_contract_checks():
     hook = _load_pre_commit_module()
 
     expected_routes = {
-        "SKILL.md": "tests/test_skill_contract_and_plugins.py",
         "brain-plot/SKILL.md": "tests/test_skill_contract_and_plugins.py",
         "brain-plot/references/erp.md": "tests/test_skill_contract_and_plugins.py",
         "scripts/check_skill_library_contract.py": "tests/test_skill_contract_and_plugins.py",
-        "scripts/sync_skill_docs.py": "tests/test_skill_contract_and_plugins.py",
         "brainplot/_qa.py": "tests/test_tiered_qa_and_display.py",
         "brainplot/_display.py": "tests/test_tiered_qa_and_display.py",
         "brainplot/_style.py": "tests/test_systematic_breakpoints.py",
@@ -766,7 +737,6 @@ def test_pre_commit_deletion_only_staged_changes_trigger_contract_and_routing():
     assert ("diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z") in git_calls
     assert ("diff", "--cached", "--name-only", "--diff-filter=ACMRD", "-z") in git_calls
     assert not any(call[0] == "show" for call in git_calls)
-    assert any("scripts/sync_skill_docs.py" in cmd for cmd in recorded_cmds), recorded_cmds
     assert any("scripts/check_skill_library_contract.py" in cmd for cmd in recorded_cmds), recorded_cmds
     assert any("tests/test_skill_contract_and_plugins.py" in cmd for cmd in recorded_cmds), recorded_cmds
 

@@ -199,7 +199,17 @@ It reads MNE objects and files, EEGLAB, FieldTrip, BESA, Cartool, BIDS folders a
 ## With an AI agent
 
 `brain-plot/` is a skill: ask for a figure in your own words and the agent writes the call, draws it and looks at the
-result. Codex, Cursor, Gemini CLI and GitHub Copilot read it from `~/.agents/skills`:
+result. It tells the agent how; the figures come from the package, so install both:
+
+```bash
+python -m pip install brainplot
+npx skills add lehu20001216-cpu/brain-plot -g
+```
+
+The second line needs [Node.js](https://nodejs.org) 22.20 or newer and asks which agents you use: Claude Code, Codex,
+Cursor, Gemini CLI, GitHub Copilot and others.
+
+Without Node.js, link the folder yourself. Codex, Cursor, Gemini CLI and GitHub Copilot read `~/.agents/skills`:
 
 ```bash
 git clone https://github.com/lehu20001216-cpu/brain-plot

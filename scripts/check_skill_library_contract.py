@@ -4,11 +4,11 @@
 Verifies three architectural invariants without importing heavy scientific dependencies:
 1. One-way dependency (Skill -> Library): ``brainplot/`` never imports (statically or
    dynamically) or references ``SKILL.md``, ``tests/`` fixtures, or ``brain-plot/evals``.
-2. Dual-track sync: root ``SKILL.md`` and ``brain-plot/SKILL.md`` are byte-identical,
-   and all referenced ``references/*.md`` guides exist under ``brain-plot/references/``.
+2. One skill: ``brain-plot/SKILL.md`` is the only one (installers would take a root ``SKILL.md``
+   and copy the whole repository), and every ``references/*.md`` guide it names exists.
 3. CLI / Worker / SKILL consistency: documented ``brainplot <subcommand>`` and
-   ``python -m brainplot.cli <subcommand>`` entries across ``SKILL.md``,
-   ``brain-plot/SKILL.md``, and ``brain-plot/references/*.md`` (both inline backticks
+   ``python -m brainplot.cli <subcommand>`` entries across ``brain-plot/SKILL.md``
+   and ``brain-plot/references/*.md`` (both inline backticks
    and fenced shell/unlabeled code blocks) match ``brainplot/cli.py`` and
    ``brainplot/_worker.py``.
 """
@@ -296,26 +296,18 @@ def check_library_reverse_references(repo_root: Path = DEFAULT_REPO_ROOT) -> lis
     return errors
 
 
-def check_skill_mirror_and_references(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
-    """Verify root ``SKILL.md`` <-> ``brain-plot/SKILL.md`` sync and referenced docs."""
+def check_skill_and_references(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
+    """Verify that ``brain-plot/SKILL.md`` is the only skill and that its guides exist."""
     root = Path(repo_root).resolve()
-    root_skill = root / "SKILL.md"
-    mirror_skill = root / "brain-plot" / "SKILL.md"
+    skill = root / "brain-plot" / "SKILL.md"
+    if not skill.is_file():
+        return [f"Missing skill file: {skill}"]
+
     errors: list[str] = []
+    if (root / "SKILL.md").is_file():
+        errors.append("Remove the root SKILL.md: skill installers would copy the whole repository.")
 
-    if not root_skill.is_file():
-        errors.append(f"Missing root skill file: {root_skill}")
-    if not mirror_skill.is_file():
-        errors.append(f"Missing mirror skill file: {mirror_skill}")
-    if errors:
-        return errors
-
-    root_bytes = root_skill.read_bytes()
-    mirror_bytes = mirror_skill.read_bytes()
-    if root_bytes != mirror_bytes:
-        errors.append("Root SKILL.md and brain-plot/SKILL.md are out of sync. Run 'python scripts/sync_skill_docs.py'.")
-
-    text = root_bytes.decode("utf-8")
+    text = skill.read_text(encoding="utf-8")
     for ref_rel in sorted(set(_REF_DOC_RE.findall(text))):
         ref_path = root / "brain-plot" / ref_rel
         if not ref_path.is_file():
@@ -528,8 +520,7 @@ def check_cli_worker_skill_consistency(repo_root: Path = DEFAULT_REPO_ROOT) -> l
     """Verify CLI subcommands, SKILL.md, and references/*.md match."""
     root = Path(repo_root).resolve()
     cli_path = root / "brainplot" / "cli.py"
-    skill_path = root / "SKILL.md"
-    mirror_skill_path = root / "brain-plot" / "SKILL.md"
+    skill_path = root / "brain-plot" / "SKILL.md"
     refs_dir = root / "brain-plot" / "references"
     errors: list[str] = []
 
@@ -557,14 +548,7 @@ def check_cli_worker_skill_consistency(repo_root: Path = DEFAULT_REPO_ROOT) -> l
     if missing_in_skill:
         errors.append(f"brainplot/cli.py defines subcommand(s) missing from SKILL.md: {', '.join(missing_in_skill)}")
 
-    # Scan mirror SKILL.md (if distinct or present) and all reference guides for unknown subcommands
-    extra_docs: list[Path] = []
-    if mirror_skill_path.is_file():
-        extra_docs.append(mirror_skill_path)
-    if refs_dir.is_dir():
-        extra_docs.extend(sorted(refs_dir.glob("*.md")))
-
-    for doc_path in extra_docs:
+    for doc_path in sorted(refs_dir.glob("*.md")):
         doc_rel = doc_path.relative_to(root).as_posix()
         doc_cmds = extract_documented_cli_subcommands(
             doc_path.read_text(encoding="utf-8"),
@@ -583,7 +567,7 @@ def check_contract(repo_root: Path = DEFAULT_REPO_ROOT) -> list[str]:
     """Run all Skill-Library static contract checks and return a list of violations."""
     errors: list[str] = []
     errors.extend(check_library_reverse_references(repo_root))
-    errors.extend(check_skill_mirror_and_references(repo_root))
+    errors.extend(check_skill_and_references(repo_root))
     errors.extend(check_cli_worker_skill_consistency(repo_root))
     return errors
 

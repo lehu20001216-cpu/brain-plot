@@ -199,7 +199,17 @@ help(bp.erp.waveform)       # every argument, with examples
 ## 配合 AI agent 使用
 
 `brain-plot/` 是一个 skill：用自己的话说要什么图，agent 会写好调用、画出来，再检查成品。
-Codex、Cursor、Gemini CLI 和 GitHub Copilot 都从 `~/.agents/skills` 读取：
+skill 只教 agent 怎么画，真正画图的是 Python 包，所以两样都要装：
+
+```bash
+python -m pip install brainplot
+npx skills add lehu20001216-cpu/brain-plot -g
+```
+
+第二行需要 [Node.js](https://nodejs.org) 22.20 或更新的版本，运行时会问你用哪些 agent：Claude Code、Codex、Cursor、
+Gemini CLI、GitHub Copilot 等都可以选。
+
+没有 Node.js 就自己建链接。Codex、Cursor、Gemini CLI 和 GitHub Copilot 都从 `~/.agents/skills` 读取：
 
 ```bash
 git clone https://github.com/lehu20001216-cpu/brain-plot
