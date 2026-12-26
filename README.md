@@ -196,18 +196,23 @@ help(bp.erp.waveform)       # every argument, with examples
 It reads MNE objects and files, EEGLAB, FieldTrip, BESA, Cartool, BIDS folders and tables:
 [what is read from which file](https://github.com/lehu20001216-cpu/brain-plot/blob/main/docs/UNIVERSAL_INGESTION_GUIDE.md).
 
-## With Claude Code
+## With an AI agent
 
-`brain-plot/` is a skill: ask for a figure in your own words and Claude writes the call, draws it and looks at the result.
+`brain-plot/` is a skill: ask for a figure in your own words and the agent writes the call, draws it and looks at the
+result. Codex, Cursor, Gemini CLI and GitHub Copilot read it from `~/.agents/skills`:
 
 ```bash
 git clone https://github.com/lehu20001216-cpu/brain-plot
-ln -s "$PWD/brain-plot/brain-plot" ~/.claude/skills/brain-plot      # macOS, Linux
+mkdir -p ~/.agents/skills
+ln -s "$PWD/brain-plot/brain-plot" ~/.agents/skills/brain-plot      # macOS, Linux
 ```
 
 ```bat
-mklink /J "%USERPROFILE%\.claude\skills\brain-plot" "%CD%\brain-plot\brain-plot"
+mkdir "%USERPROFILE%\.agents\skills"
+mklink /J "%USERPROFILE%\.agents\skills\brain-plot" "%CD%\brain-plot\brain-plot"
 ```
+
+For Claude Code, write `.claude` in place of `.agents`.
 
 ## If you installed it earlier
 

@@ -196,18 +196,23 @@ help(bp.erp.waveform)       # every argument, with examples
 能读 MNE 的对象和文件、EEGLAB、FieldTrip、BESA、Cartool、BIDS 文件夹和表格：
 [每种文件读取什么](https://github.com/lehu20001216-cpu/brain-plot/blob/main/docs/UNIVERSAL_INGESTION_GUIDE.md)。
 
-## 配合 Claude Code 使用
+## 配合 AI agent 使用
 
-`brain-plot/` 是一个 skill：用自己的话说要什么图，Claude 会写好调用、画出来，再检查成品。
+`brain-plot/` 是一个 skill：用自己的话说要什么图，agent 会写好调用、画出来，再检查成品。
+Codex、Cursor、Gemini CLI 和 GitHub Copilot 都从 `~/.agents/skills` 读取：
 
 ```bash
 git clone https://github.com/lehu20001216-cpu/brain-plot
-ln -s "$PWD/brain-plot/brain-plot" ~/.claude/skills/brain-plot      # macOS, Linux
+mkdir -p ~/.agents/skills
+ln -s "$PWD/brain-plot/brain-plot" ~/.agents/skills/brain-plot      # macOS, Linux
 ```
 
 ```bat
-mklink /J "%USERPROFILE%\.claude\skills\brain-plot" "%CD%\brain-plot\brain-plot"
+mkdir "%USERPROFILE%\.agents\skills"
+mklink /J "%USERPROFILE%\.agents\skills\brain-plot" "%CD%\brain-plot\brain-plot"
 ```
+
+Claude Code 把 `.agents` 换成 `.claude`。
 
 ## 之前装过的话
 
