@@ -311,6 +311,7 @@ Computing
    compute_paired_or_onesample_stats
    apply_tfr_baseline
    compute_summary_stats
+   extract_window_amplitude
 
 Plugins
 -------
