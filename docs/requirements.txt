@@ -5,3 +5,5 @@ pydata-sphinx-theme>=0.16,<1
 pooch>=1.8
 sphinxcontrib-bibtex>=2.6
 pycrostates>=0.6
+beautifulsoup4>=4.12
+playwright>=1.51,<2

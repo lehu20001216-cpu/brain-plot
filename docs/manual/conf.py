@@ -47,7 +47,6 @@ html_theme_options = {
 html_favicon = "_static/logo/icon.svg"
 html_sidebars = {
     "quickstart/*": [],
-    "tutorial/*": [],
 }  # one page, nothing to list
 html_static_path = ["_static"]
 html_css_files = ["site.css"]
@@ -78,7 +77,7 @@ numpydoc_xref_aliases = site_pages.TYPES
 sphinx_gallery_conf = {
     "examples_dirs": ["../quickstart", "../tutorial", "../figures"],
     "gallery_dirs": ["quickstart", "tutorial", "auto_examples"],
-    "ignore_pattern": r"demo\.py$",
+    "ignore_pattern": r"(?:demo|plot_eeglab|plot_rerp|plot_rsa|plot_trf)\.py$",
     "doc_module": ("brainplot",),
     "reference_url": {
         "brainplot": None
@@ -102,7 +101,6 @@ suppress_warnings = ["config.cache"]  # sort keys and the scraper are functions
 
 def setup(app):
     site_pages.check_examples()
-    site_pages.fetch_recordings()
     for cached in (REPO_ROOT / "docs" / "manual").glob(
         "*/searchindex.*"
     ):  # sphinx-gallery would not see functions added since

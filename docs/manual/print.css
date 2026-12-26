@@ -1,0 +1,38 @@
+@page {
+  size: A4;
+  margin: 20mm 19mm;
+  @bottom-left { content: "brainplot"; color: #176860; font: 9pt sans-serif; }
+  @bottom-right { content: counter(page); font: 9pt sans-serif; }
+}
+@page :first { @bottom-left { content: none; } @bottom-right { content: none; } }
+body { margin: 0; color: #1c3041; font: 10.5pt/1.45 Arial, sans-serif; overflow-wrap: anywhere; }
+header { padding-top: 72mm; }
+header img { width: 110mm; margin: 0; }
+header p { font-size: 15pt; }
+article, nav { display: block; break-before: page; }
+nav > a { display: block; line-height: 1.75; }
+a { color: #006960; text-decoration: none; }
+h1, h2, h3, dt, .rubric { break-after: avoid; }
+h1 { margin: 0 0 6mm; font-size: 21pt; border-bottom: 2pt solid #108479; }
+h2 { font-size: 15pt; margin: 5mm 0 2mm; }
+h3, .rubric { font-weight: bold; color: #005e57; }
+img { display: block; margin: 4mm auto; max-width: 100%; max-height: 165mm; object-fit: contain; }
+pre, code, .sig { font: 9pt/1.4 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+pre, .sig { background: #eef4f6; padding: 3mm; break-inside: avoid; }
+.highlight-Python { break-after: avoid; }
+.sphx-glr-script-out pre { background: #fafafa; font-size: 8pt; }
+.sig-name, .k, .kn, .ow { font-weight: bold; }
+.s, .s1, .s2 { color: #934116; }
+dt { font-weight: bold; }
+dd { margin: 1mm 0 3mm 5mm; }
+p { margin: 2.5mm 0; }
+table { border-collapse: collapse; width: 100%; font-size: 9pt; }
+td { padding: 1mm; border-bottom: 1px solid #d5e0e5; }
+tr { break-inside: avoid; }
+td:first-child { width: 38%; }
+
+article[id^="generated/"] { break-before: auto; margin-top: 9mm; }
+article[id^="generated/"] h1 { font-size: 15pt; margin-bottom: 3mm; }
+article[id^="generated/"] p { margin: 1.5mm 0; }
+article[id^="generated/"] dd { margin-bottom: 2mm; }
+.classifier { margin-left: 0.6em; font-weight: normal; color: #355661; }
