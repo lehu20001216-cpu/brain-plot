@@ -692,34 +692,17 @@ def test_waveform_evoked_list_and_mne_ylim_dict_and_no_mixed_chinese(n170_avg):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("cortex", [False, True], ids=["other", "cortex"])
-def test_docs_examples_trigger_no_parameter_future_warnings(cortex, monkeypatch):
-    """Every manual figure script and quickstart runs without triggering deprecated-parameter FutureWarnings."""
+def test_the_quickstart_uses_no_deprecated_argument(monkeypatch):
+    """The pages of the manual are checked by test_figure_baselines.py, which runs them anyway."""
     from pathlib import Path
-    import sys
 
-    root = Path(__file__).resolve().parents[1]
-    if cortex:
-        pytest.importorskip("pyvista")
-    scripts = [
-        *sorted((root / "docs" / "figures").glob("*/plot_*.py")),
-        root / "docs" / "quickstart" / "plot_quickstart.py",
-    ]
-    sys.path.insert(0, str(root / "docs" / "figures"))
+    script = Path(__file__).resolve().parents[1] / "docs/quickstart/plot_quickstart.py"
+    monkeypatch.chdir(script.parent)  # as the gallery runs it
     try:
-        for script in scripts:
-            if (script == root / "docs/figures/source/plot_cortex.py") != cortex:
-                continue
-            code = script.read_text(encoding="utf-8")
-            monkeypatch.chdir(script.parent)  # as the gallery runs them
-            with warnings.catch_warnings(record=True) as caught:
-                warnings.simplefilter("always", FutureWarning)
-                exec(compile(code, str(script), "exec"), {"__name__": "__main__"})
-            plt.close("all")
-            param_warns = [w for w in caught if issubclass(w.category, FutureWarning)]
-            assert not param_warns, f"{script.relative_to(root)} emitted FutureWarning: {param_warns[0].message}"
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", FutureWarning)
+            exec(compile(script.read_text(encoding="utf-8"), str(script), "exec"), {"__name__": "__main__"})
     finally:
-        sys.path.pop(0)
         bp.set_style("brain-paper", theme="house")
         plt.close("all")
 
