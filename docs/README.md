@@ -3,7 +3,7 @@
 From the repository root with Python 3.12, install the dependencies once:
 
 ```sh
-python -m pip install -e . -r docs/requirements.txt
+python -m pip install -e ".[source,neuro]" scikit-learn -r docs/requirements.txt
 ```
 
 Build both formats with `python docs/build_pdf.py`. Open `docs/_build/html/index.html`

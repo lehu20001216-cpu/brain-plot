@@ -13,6 +13,8 @@ jobs:
     env:
       MPLBACKEND: Agg
       OPENBLAS_NUM_THREADS: "1"
+      PYVISTA_OFF_SCREEN: "true"
+      LIBGL_ALWAYS_SOFTWARE: "1"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -20,8 +22,13 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: python -m pip install -e . -r docs/requirements.txt
-      - run: python -m sphinx -W --keep-going -b html docs/manual docs/_build/html
+      - name: Install headless 3D rendering system libraries (Xvfb + Mesa)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb libgl1 libegl1 libglx-mesa0 libgl1-mesa-dri libxrender1 libxcursor1 libxinerama1 libxft2 libxi6 libxkbcommon0
+      - run: python -m pip install -e ".[source,neuro]" scikit-learn -r docs/requirements.txt
+      - run: xvfb-run -a -s "-screen 0 1280x960x24" python -m sphinx -W --keep-going -b html docs/manual docs/_build/html
       - run: python docs/build_pdf.py --from-html
       - uses: actions/upload-artifact@v7
         with:
