@@ -12,6 +12,7 @@ Fixed: files and tables that gave a wrong number, or a result for something else
 - `bp.average` leaves out and names a shared ERPLAB bin that has no epochs left; it used to stop with an error.
 - `bp.load` refuses options that a `.erp` or `.fif` file has no use for, such as `voltage_unit`; they were ignored.
 - `bp.load` refuses a `.set` file whose rejection marks are for another number of epochs; the marks were ignored.
+- `bp.load` refuses a damaged `.erp` file with a negative number of accepted trials.
 
 Fixed: figures that showed something else than the data, without a word.
 
@@ -40,6 +41,10 @@ Fixed: figures that stopped with an error.
   first. The cluster figures take a test of the EEG channels of such data. `topomap(picks="eeg")` works.
 - `topo.topomap` of a table draws `error=` and `method=` over its people, and `times=[0.13]` is one map per condition.
   What it cannot draw at once now comes with the arguments that work.
+- `erp.waveform_topomap(map_placement="inset")` takes `invert_y`, `linewidth`, `palette`, `axes_facecolor`, `accessible`
+  and the `parts` of the waveforms, as `"side"` and `"below"` do.
+- `bp.load("{subject}_{condition}-ave.fif")` reads files that hold a standard error beside the average.
+- `bp.load(folder, quiet=True)` works and prints nothing.
 
 ## 0.1.1
 
