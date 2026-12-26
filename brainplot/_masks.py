@@ -20,6 +20,7 @@ __all__ = [
     "parse_ci_spec",
     "resolve_mask",
     "validate_combine",
+    "validate_picks",
 ]
 
 
@@ -37,8 +38,86 @@ def validate_combine(combine: Any, *, allow_false: bool = False) -> Any:
     raise ValueError(f"combine must be {allowed}; got {combine!r}.")
 
 
+def _short_channel_list(ch_names: Sequence[str], limit: int = 8) -> str:
+    shown = ", ".join(ch_names[:limit])
+    return f"{shown}, ... ({len(ch_names)} total)" if len(ch_names) > limit else shown
+
+
+def _suggest_channel(name: str, ch_names: Sequence[str]) -> str | None:
+    from difflib import get_close_matches
+
+    low_map = {ch.lower(): ch for ch in ch_names}
+    if name.lower() in low_map:
+        return low_map[name.lower()]
+    hit = get_close_matches(name, ch_names, n=1, cutoff=0.6)
+    if hit:
+        return hit[0]
+    hit_low = get_close_matches(name.lower(), list(low_map), n=1, cutoff=0.6)
+    return low_map[hit_low[0]] if hit_low else None
+
+
+def validate_picks(inst: Any, picks: Any, *, caller: str) -> None:
+    """Check channel picks before calling MNE, turning typos into short suggestions instead of MNE internals."""
+    if picks is None or isinstance(picks, slice):
+        return
+    ch_names = list(inst.ch_names) if hasattr(inst, "ch_names") else list(inst["ch_names"])
+    ch_set = set(ch_names)
+    if hasattr(inst, "get_channel_types"):
+        ch_types = set(inst.get_channel_types())
+    else:
+        ch_types = {"eeg"}
+    valid_types = ch_types | {"all", "data"}
+    if ch_types & {"mag", "grad"}:
+        valid_types.add("meg")
+
+    def _check_one(item: Any) -> None:
+        if isinstance(item, str):
+            if item in ch_set or item in valid_types:
+                return
+            suggestion = _suggest_channel(item, ch_names)
+            if suggestion is not None:
+                raise ValueError(f'{caller}(): no electrode "{item}"; did you mean "{suggestion}"?')
+            raise ValueError(
+                f'{caller}(): no electrode "{item}"; available electrodes: {_short_channel_list(ch_names)}.'
+            )
+        if isinstance(item, (int, np.integer)) and not isinstance(item, (bool, np.bool_)):
+            idx = int(item)
+            if not -len(ch_names) <= idx < len(ch_names):
+                raise ValueError(
+                    f"{caller}(): electrode index {idx} is out of range for {len(ch_names)} channels "
+                    f"({_short_channel_list(ch_names)})."
+                )
+            return
+        raise TypeError(
+            f"{caller}(): picks must be a channel name, a list of channel names, or a dict of regions; "
+            f"got {type(item).__name__}."
+        )
+
+    if isinstance(picks, Mapping):
+        if not picks:
+            raise ValueError(f"{caller}(): picks dict must name at least one region.")
+        for region, chans in picks.items():
+            if not isinstance(region, str) or not region.strip():
+                raise ValueError(f"{caller}(): region names in picks must be non-empty strings; got {region!r}.")
+            items = [chans] if isinstance(chans, str) else list(chans) if isinstance(chans, Sequence) else None
+            if not items:
+                raise ValueError(f"{caller}(): region {region!r} in picks must list one or more electrodes.")
+            for ch in items:
+                _check_one(ch)
+        return
+    if isinstance(picks, (str, int, np.integer)):
+        _check_one(picks)
+        return
+    if isinstance(picks, (Sequence, np.ndarray)):
+        for ch in picks:
+            _check_one(ch)
+        return
+    _check_one(picks)
+
+
 def check_multi_channel_picks(inst: Any, picks: Any, combine: Any, *, caller: str) -> None:
     """Refuse silent all-electrode averaging when multi-channel MNE EEG data lack explicit channel picks."""
+    validate_picks(inst, picks, caller=caller)
     if combine == "mean":
         return
     ch_names = list(inst.ch_names)
@@ -75,34 +154,73 @@ def check_multi_channel_picks(inst: Any, picks: Any, combine: Any, *, caller: st
 
 
 def check_volts_array(data: Any, unit: str | None, *, caller: str) -> Any:
-    """Scale raw EEG arrays when ``unit=`` is given; reject volt-scale arrays when ``unit=`` is omitted."""
+    """Scale raw EEG arrays when ``unit=`` is given; reject volt-scale arrays when ``unit=`` is omitted or µV."""
+    factor = scale_eeg(unit) if unit is not None else None
+    if unit is None or factor == 1.0:
+        arrays = list(data.values()) if isinstance(data, Mapping) else [data]
+        peak = 0.0
+        for item in arrays:
+            arr = np.asarray(item, dtype=float)
+            finite = arr[np.isfinite(arr)]
+            if finite.size:
+                peak = max(peak, float(np.max(np.abs(finite))))
+        if 0.0 < peak < 1e-3:
+            raise ValueError(
+                f"{caller}() received array values with max |amplitude| = {peak:.3g}, "
+                "which look like volts rather than µV. "
+                'Pass unit="V" to convert to µV (or pass an mne.Evoked directly).'
+            )
+    else:
+        for item in data.values() if isinstance(data, Mapping) else [data]:
+            peak = factor * float(np.nanmax(np.abs(np.asarray(item, dtype=float)), initial=0.0))
+            if peak > 1e4:
+                raise ValueError(
+                    f"{caller}() was given unit={unit!r}, which makes the largest value {peak / 1e3:.3g} mV; "
+                    "no EEG is that large. Pass the unit the values are in, probably unit='uV'."
+                )
     if unit is not None:
-        factor = scale_eeg(unit)
         if isinstance(data, Mapping):
             return {k: np.asarray(v, dtype=float) * factor for k, v in data.items()}
         return np.asarray(data, dtype=float) * factor
-
-    arrays = list(data.values()) if isinstance(data, Mapping) else [data]
-    peak = 0.0
-    for item in arrays:
-        arr = np.asarray(item, dtype=float)
-        finite = arr[np.isfinite(arr)]
-        if finite.size:
-            peak = max(peak, float(np.max(np.abs(finite))))
-    if 0.0 < peak < 1e-3:
-        raise ValueError(
-            f"{caller}() received array values with max |amplitude| = {peak:.3g}, which look like volts rather than µV. "
-            'Pass unit="V" to convert to µV (or pass an mne.Evoked directly).'
-        )
     return data
 
 
+def titled_windows(windows: Any, titles: Any = None) -> list[tuple[Any, ...]] | None:
+    """``mask_window=`` with the names of ``mask_title=``, one per window."""
+    norm = normalize_windows(windows)
+    if titles is None:
+        return norm
+    titles = [titles] if isinstance(titles, str) else list(titles)
+    if len(norm or ()) != len(titles):
+        raise ValueError(f"mask_title= names the windows of mask_window=: got {len(titles)} for {len(norm or ())}.")
+    return [(*w[:2], str(name)) for w, name in zip(norm, titles)]
+
+
 def normalize_windows(windows: Any) -> list[tuple[Any, ...]] | None:
-    """Accept a single ``(start, stop[, name])`` tuple or a sequence of windows, returning a list of tuples."""
+    """Accept a ``(start, stop[, name])`` tuple, a sequence of windows, or ``{name: (start, stop)}``."""
     if windows is None:
         return None
     if isinstance(windows, (str, bytes)):
-        raise ValueError("windows must be (start, stop[, label]) or a sequence of them, in seconds.")
+        raise ValueError(
+            "windows must be (start, stop[, label]), a sequence of them, or {label: (start, stop)}, in seconds."
+        )
+    if isinstance(windows, Mapping):
+        out: list[tuple[Any, ...]] = []
+        for label, span in windows.items():
+            if (
+                isinstance(span, (str, bytes))
+                or not isinstance(span, Sequence)
+                or len(span) != 2
+                or not (
+                    isinstance(span[0], Real)
+                    and not isinstance(span[0], bool)
+                    and isinstance(span[1], Real)
+                    and not isinstance(span[1], bool)
+                )
+            ):
+                raise ValueError(f"windows[{label!r}] must be (start, stop) in seconds; got {span!r}.")
+            out.append((span[0], span[1], str(label)))
+        return out
     seq = list(windows)
     if not seq:
         return []

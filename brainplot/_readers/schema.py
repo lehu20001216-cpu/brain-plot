@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+import textwrap
 from typing import Any
 
 import numpy as np
@@ -190,11 +191,24 @@ class Provenance:
         }
 
 
-@dataclass
+_CH_TYPES = frozenset("eeg eog ecg emg meg grad mag stim misc seeg ecog dbs resp bio eyegaze pupil".split())
+
+
+def channel_type(name: Any, given: str = "") -> str:
+    """MNE type of a channel from the type its file gives, else from its name."""
+    given = given.strip().lower()
+    if given in _CH_TYPES:
+        return given
+    words = f"{given} {name}".lower().replace("ekg", "ecg")
+    return next((t for t in ("eog", "ecg", "emg") if t in words), "eeg")
+
+
+@dataclass(repr=False)
 class AnalysisBundle:
     """Standardized lossless container for externally computed EEG/MEG analysis outputs.
 
     Canonical array orientations by ``provenance.artifact_type``:
+
     - ``waveforms``: ``(n_channels, n_times)``
     - ``epochs``: ``(n_epochs, n_channels, n_times)``
     - ``tfr``: ``(n_channels, n_freqs, n_times)`` (or ``(n_epochs, n_channels, n_freqs, n_times)``)
@@ -217,9 +231,51 @@ class AnalysisBundle:
     state_names: list[str] | None = None
     aux: dict[str, Any] = field(default_factory=dict)
 
+    def __repr__(self) -> str:
+        """What to check before drawing: size, time, channels by type, conditions, largest value."""
+        count = self.aux.get("condition_indices") or {}
+        rows = [("", f"{self.software} {self.artifact_type}, {' × '.join(map(str, np.shape(self.data)))}")]
+        if self.times_ms is not None and len(self.times_ms):
+            rate = f", {self.sfreq:g} Hz" if self.sfreq else ""
+            rows.append(("times", f"{self.times_ms[0]:.0f} to {self.times_ms[-1]:.0f} ms{rate}"))
+        if self.freqs_hz is not None and len(self.freqs_hz):
+            rows.append(("freqs", f"{self.freqs_hz[0]:g} to {self.freqs_hz[-1]:g} Hz"))
+        if self.artifact_type == "table":
+            rows.append(("columns", ", ".join(map(str, self.aux.get("dataframe", self.ch_names)))))
+        elif self.ch_names:
+            types = self._infer_ch_types()
+            for kind in dict.fromkeys(types):
+                names = [c for c, t in zip(self.ch_names, types) if t == kind]
+                rows.append((kind, f"{len(names)}: {', '.join(names)}"))
+            placed = len(set(self.montage.ch_names) & set(self.ch_names)) if self.montage is not None else 0
+            rows.append(("positions", f"{placed} of {len(self.ch_names)} channels"))
+        if self.templates:
+            rows.append(("templates", f"{', '.join(map(str, self.templates))} states"))
+        if self.conditions:
+            names = [f"{c} ({len(count[c])} epochs)" if c in count else c for c in self.conditions]
+            rows.append(("conditions", "; ".join(names)))
+        if marked := self.aux.get("marked"):
+            rows.append(("left out", f"{marked} epochs marked for rejection"))
+        if self.artifact_type in ("waveforms", "epochs") and (eeg := [t == "eeg" for t in self._infer_ch_types()]):
+            peak = np.nanmax(np.abs(self.data[..., eeg, :]), initial=0.0)
+            rows.append(("largest", f"{peak:.3g} {self.units.voltage_unit} in eeg".replace("uV", "µV")))
+        return "\n".join(textwrap.fill(f"{k:<11}{v}" if k else v, 100, subsequent_indent=" " * 11) for k, v in rows)
+
     @property
     def artifact_type(self) -> str:
         return self.provenance.artifact_type
+
+    @property
+    def info(self) -> Any:
+        """``mne.Info`` with the names, types and positions of the channels."""
+        return self._build_mne_info()
+
+    @property
+    def templates(self) -> dict[int, np.ndarray]:
+        """Microstate templates in the file, ``{number of states: (n_states, n_channels)}``."""
+        if self.artifact_type == "templates":
+            return {len(self.data): self.data}
+        return self.aux.get("templates", {})
 
     @property
     def software(self) -> str:
@@ -248,20 +304,88 @@ class AnalysisBundle:
             f"waveforms property requires artifact_type 'waveforms' or 'epochs', got {self.artifact_type!r}."
         )
 
-    def _build_mne_info(self) -> Any | None:
-        if self.montage is not None:
-            try:
-                return self.montage.to_mne_info(sfreq=self.sfreq or 250.0)
-            except Exception:
-                return None
-        if self.ch_names:
-            try:
-                import mne
+    def _infer_ch_types(self) -> list[str]:
+        stored = self.aux.get("ch_types")
+        if isinstance(stored, (list, tuple)) and len(stored) == len(self.ch_names):
+            return [str(t).strip().lower() or "eeg" for t in stored]
+        return [channel_type(ch) for ch in self.ch_names]
 
-                return mne.create_info(ch_names=list(self.ch_names), sfreq=float(self.sfreq or 250.0), ch_types="eeg")
-            except Exception:
-                return None
-        return None
+    def _build_mne_info(self) -> Any | None:
+        if not self.ch_names:
+            if self.montage is not None:
+                try:
+                    return self.montage.to_mne_info(sfreq=self.sfreq or 250.0)
+                except Exception:
+                    return None
+            return None
+        try:
+            import mne
+
+            info = mne.create_info(
+                ch_names=list(self.ch_names),
+                sfreq=float(self.sfreq or 250.0),
+                ch_types=self._infer_ch_types(),
+            )
+            if self.montage is not None:
+                dig = mne.channels.make_dig_montage(ch_pos=self.montage.to_pos_dict(), coord_frame="head")
+                info.set_montage(dig, on_missing="ignore")
+            marked = {*self.aux.get("bads", ()), *self.aux.get("bad_channels", ())}
+            info["bads"] = [ch for ch in self.ch_names if ch in marked]
+            return info
+        except Exception:
+            return None
+
+    def pick(self, *names: str) -> AnalysisBundle:
+        """Return a new :class:`AnalysisBundle` keeping only the requested condition(s).
+
+        Parameters
+        ----------
+        *names : str
+            One or more condition names present in ``self.conditions``.
+
+        Returns
+        -------
+        AnalysisBundle
+            Shallow copy of this bundle with ``conditions`` filtered to *names* and
+            ``data`` set to the first selected condition.
+
+        Raises
+        ------
+        ValueError
+            If the bundle has no named conditions, no names are passed, or any name is unknown.
+        """
+        if not self.conditions:
+            raise ValueError("This bundle has no named conditions to pick from.")
+        available = list(self.conditions.keys())
+        if not names:
+            raise ValueError(f"Specify at least one condition name to pick; available: {available}.")
+        unknown = [n for n in names if n not in self.conditions]
+        if unknown:
+            raise ValueError(f"Unknown condition(s) {unknown!r}; available conditions: {available}.")
+        picked = {n: self.conditions[n] for n in names}
+        new_aux = dict(self.aux)
+        new_data: np.ndarray = picked[names[0]]
+        cond_idx = self.aux.get("condition_indices")
+        if self.artifact_type == "epochs" and isinstance(cond_idx, dict) and all(n in cond_idx for n in names):
+            keep = sorted({int(i) for n in names for i in cond_idx[n]})
+            remap = {old: new for new, old in enumerate(keep)}
+            new_data = np.asarray(self.data)[keep].copy()
+            new_aux["condition_indices"] = {n: [remap[int(i)] for i in cond_idx[n]] for n in names}
+            if (ep := self.aux.get("epochs")) is not None:
+                new_aux["epochs"] = ep[keep]
+        return AnalysisBundle(
+            data=new_data,
+            ch_names=list(self.ch_names),
+            provenance=self.provenance,
+            times_ms=self.times_ms,
+            freqs_hz=self.freqs_hz,
+            sfreq=self.sfreq,
+            units=self.units,
+            montage=self.montage,
+            conditions=picked,
+            state_names=list(self.state_names) if self.state_names is not None else None,
+            aux=new_aux,
+        )
 
     def to_mne_evoked(self, condition: str | None = None) -> Any:
         """Convert waveform/averaged-epoch bundle to an ``mne.EvokedArray`` (volts, lossless scaling)."""

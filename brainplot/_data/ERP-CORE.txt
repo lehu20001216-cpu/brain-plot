@@ -1,0 +1,33 @@
+ERP CORE example data
+
+Source and creator credits: https://osf.io/thsqg/
+Citation: ERP CORE: An open resource for human event-related potential
+research. NeuroImage 225 (2021), 117465.
+https://doi.org/10.1016/j.neuroimage.2020.117465
+
+The following data and derivatives are distributed under Creative Commons
+Attribution 4.0 International (CC BY 4.0).
+https://creativecommons.org/licenses/by/4.0/
+
+erpcore_participants.tsv contains participant IDs, age, sex and handedness.
+brainplot made the following adaptations for its examples.
+
+erpcore_response_times.csv contains the mean response time of every
+participant in the four N170 conditions, correct responses only.
+
+erpcore.npz stores 28-channel N170, P3, N400 and ERN condition averages
+in 0.01 microvolt units and cluster permutation results. N170 excludes
+participant 16 for insufficient trials. Missing averages were computed
+from epochs and low-pass filtered at 20 Hz. N170 derivatives include
+temporal generalization, time-frequency power and inter-trial coherence.
+
+erpcore_trials.npz contains one participant's N170 face trials and response
+times, plus group averages in six response-time bins.
+
+n170_microstates.npz contains microstate templates and topographic
+permutation results. n170_ica-ica.fif stores a fitted ICA decomposition.
+
+erpcore_decoding.npz contains cross-validated decoding results, permutation
+statistics, temporal generalization and a confusion matrix.
+erpcore_source.npz contains surface and volume source estimates and
+cortical region indices.

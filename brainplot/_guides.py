@@ -57,6 +57,14 @@ class ColorGuide:
 Guide = LegendGuide | ColorGuide
 
 
+def peak_limit(val: float, digits: int) -> float:
+    """``val`` rounded up to ``digits`` decimals; smaller values keep their own size, and no signal at all gives 1."""
+    if not np.isfinite(val) or val == 0:
+        return 1.0
+    scale = 10**digits
+    return float(val) if 0 < val * scale < 1 else float(np.ceil(val * scale) / scale)
+
+
 def round_symmetric_limit(val: float) -> float:
     """Round a positive scalar up to a clean 1–2 significant-digit limit for symmetric colorbars."""
     v = float(val)
@@ -77,8 +85,12 @@ def shared_rounded_vlim(
     *,
     sphere: Any = None,
     round_limit: bool = True,
+    least: float = 1e-6,
 ) -> tuple[float, float]:
-    """Compute one symmetric (rounded) vlim across all maps of the same physical quantity."""
+    """Compute one symmetric (rounded) vlim across all maps of the same physical quantity.
+
+    Values below ``least`` are rounding errors, not a field to show.
+    """
     arrs = [np.asarray(v, dtype=float) for v in values]
     if info is not None and arrs:
         shown, info = without_bads(arrs, info)
@@ -87,7 +99,7 @@ def shared_rounded_vlim(
     if info is not None:
         use_sphere = common_sphere(info) if sphere is None else sphere
         raw = max(raw, float(shared_vmax(arrs, info, use_sphere)))
-    raw = max(raw, 1e-6)
+    raw = max(raw, least)
     vmax = round_symmetric_limit(raw) if round_limit else raw
     return (-vmax, vmax)
 
@@ -252,6 +264,23 @@ def deco_mm(axes: Sequence[Any], box: tuple[float, float, float, float]) -> tupl
             sides = (x0 - around.x0 * mm, around.x1 * mm - (x0 + w), around.y1 * mm - (y0 + h), y0 - around.y0 * mm)
             out = [max(a, float(b)) for a, b in zip(out, sides)]
     return tuple(out)
+
+
+def by_factor(guide: LegendGuide) -> LegendGuide:
+    """One entry per level instead of one per curve, where colours stand for one factor and dashes for the other."""
+    parts = [tuple(e[0].split(", ")) for e in guide.entries]
+    if any(len(p) != 2 for p in parts):
+        return guide
+    first, second = (list(dict.fromkeys(f)) for f in zip(*parts))
+    look = dict(zip(parts, guide.entries))
+    crossed = len(look) == len(parts) == len(first) * len(second)
+    if not crossed or len(first) + len(second) >= len(parts):
+        return guide
+    dashes = {b: {look[a, b][2:] for a in first} for b in second}
+    if any(len(d) > 1 for d in dashes.values()) or len(set.union(*dashes.values())) < len(second):
+        return guide
+    colours = [(a, *look[a, second[0]][1:]) for a in first]
+    return LegendGuide((*colours, *((b, "#6b6b6b", *look[first[0], b][2:]) for b in second)), guide.scope)
 
 
 def key_handles(guide: LegendGuide) -> list[Any]:

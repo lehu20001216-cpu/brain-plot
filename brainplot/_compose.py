@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 import inspect
 from typing import Any
@@ -104,7 +104,8 @@ def panel_spec(
 
         out = draw(ax)
         active = resolve_style(None)
-        meta["letter_up"] = wrapped_name(ax, title, size=active.title_size, color=active.ink)
+        look = {"size": active.title_size, "color": active.ink, "row_up": meta.get("row_up", 0.0)}
+        meta["letter_up"] = wrapped_name(ax, title, **look)
         return out
 
     return PanelSpec(
@@ -197,6 +198,7 @@ def topo_maps_panel_spec(
     diameter_mm: float | None = None,
     name_size: float = 5.5,
     columns: Sequence[str] = (),
+    row_names_below: bool = False,
     style: Any = None,
     parts: Mapping[str, Any] | None = None,
     **grid: Any,
@@ -205,7 +207,8 @@ def topo_maps_panel_spec(
 
     Without ``vlim`` the maps set the scale themselves. To share it with other panels, take ``vlim, cmap`` from
     :func:`shared_topo_scale`. ``quantity`` tells scales with the same unit apart (``cbar:<quantity>`` in the layout).
-    ``columns`` makes a table: these names stand above its columns, and ``labels`` name the rows.
+    ``columns`` makes a table: these names stand above its columns, and ``labels`` name the rows, at their left or
+    below them (``row_names_below``).
     ``grid`` goes to :func:`topo_grid_panel_spec` (``group_header``, ``label_panel``, gaps).
     """
     from ._render.topomap import _factor, _picked_info
@@ -221,6 +224,8 @@ def topo_maps_panel_spec(
         ]
         for look, name in zip(looks[:: len(columns)], labels or ()):
             look |= {"row_label": name} if name else {}
+            if row_names_below:
+                look["row_middle_mm"] = 0.5 * (len(columns) - 1) * (diameter_mm + grid["col_gap_mm"])
         looks = [look | bold if look else look for look in looks]
         labels, nrow = None, n // len(columns)
     labels = [None] * n if labels is None else labels
@@ -237,9 +242,14 @@ def topo_maps_panel_spec(
     )
     if parts is not None:
         common["parts"] = parts
+    for opt in ("sensors", "ch_type", "mask_params", "highlight_channels"):
+        if opt in grid:
+            common[opt] = grid.pop(opt)
     draw = [partial(plot, v, mask=m, **look, **common) for v, look, m in zip(maps, looks, masks)]
     spec = topo_grid_panel_spec(draw, nrow=nrow, ncol=-(-n // nrow), diameter_mm=diameter_mm, **grid)
-    if columns and grid.get("flush"):  # the name of the first column starts left of the panel edge, where the letter is
+    if columns and (
+        grid.get("flush") or grid.get("group_header")
+    ):  # the name of the first column starts left of the panel edge, where the letter is
         spec.meta["letter_up"] = 1.25 * max(c.count("\n") + 1 for c in columns) * bold["name_size"]
     return spec
 
@@ -331,9 +341,17 @@ class Measured:
     step_x: float = 0.0
     step_y: float = 0.0
     inset_mm: float = 0.0  # from the edge of the outer axes to the edge of the panel
+    over_mm: float = 0.0  # the axes above and below the head, where the data box ends at the heads
+    under_mm: float = 0.0
     # set by the page
     x0_mm: float | None = None
     letter_mm: float | None = None  # from the first axes to the letter, where that is not the edge of the panel
+    min_w_mm: float = 0.0  # minimum data-box width needed by a non-wrapping above-axes key
+
+    @property
+    def hang_mm(self) -> float:
+        """How far the lowest heads reach below the data box, down to the end of the text below the plots beside."""
+        return self.spec.meta.get("hang_mm", 0.0)
 
     def boxes(self) -> list[tuple[float, float, float, float]]:
         """Left, bottom, width and height of each axes, from the lower left corner of the data box."""
@@ -342,12 +360,50 @@ class Measured:
             return [(0.0, 0.0, self.data_w_mm, self.data_h_mm)]
         if kind == "stack":
             (top_w, top_h), (low_w, low_h) = meta["top_size_mm"], meta["bottom_size_mm"]
-            return [(0.0, low_h + meta["gap_mm"], top_w, top_h), (0.0, 0.0, low_w, low_h)]
+            wide = self.data_w_mm / max(top_w, low_w)
+            high = self.data_h_mm / (low_h + meta["gap_mm"] + top_h)
+            up = high * (low_h + meta["gap_mm"])
+            return [(0.0, up, wide * top_w, high * top_h), (0.0, 0.0, wide * low_w, high * low_h)]
+        low = self.under_mm + self.hang_mm
         rows, n = meta.get("nrow", 1), meta.get("n_templates") or len(meta.get("draw_fns", [None]))
         at = (divmod(i, self.columns) for i in range(n))
         return [
-            (c * self.step_x - self.inset_mm, (rows - 1 - r) * self.step_y, self.side_mm, self.side_mm) for r, c in at
+            (c * self.step_x - self.inset_mm, (rows - 1 - r) * self.step_y - low, self.side_mm, self.side_mm)
+            for r, c in at
         ]
+
+    def resized(self, wide: float, high: float) -> Measured:
+        """The panel with a data box this many times as wide and high; scalp maps stay round and keep their gaps."""
+        if self.spec.kind in ("single", "stack"):
+            return replace(self, data_w_mm=wide * self.data_w_mm, data_h_mm=high * self.data_h_mm)
+        least = min(1.0, SMALLEST_HEAD_MM / self.head_mm)
+        f, rows = max(least, min(wide, high)), self.spec.meta.get("nrow", 1)
+        level = self.spec.meta.get("level")  # as high as the plots beside them: the gaps take the rest
+        if level and rows == 1:
+            f = high
+        elif level:
+            between = self.step_y - self.head_mm
+            f = min(
+                max(least, wide), (high * self.data_h_mm + self.hang_mm - (rows - 1) * between) / (rows * self.head_mm)
+            )
+        grown = (f - 1.0) * self.side_mm
+        out = replace(
+            self,
+            head_mm=f * self.head_mm,
+            side_mm=f * self.side_mm,
+            step_x=max(self.step_x + grown, self.spec.meta.get("least_step_mm", 0.0)),  # names must not touch
+            step_y=self.step_y + grown,
+            inset_mm=f * self.inset_mm,
+            over_mm=f * self.over_mm,
+            under_mm=f * self.under_mm,
+        )
+        out.data_w_mm += (self.columns - 1) * (out.step_x - self.step_x) + grown - 2 * (out.inset_mm - self.inset_mm)
+        if level and rows > 1:
+            out.data_h_mm = high * self.data_h_mm
+            out.step_y = (out.data_h_mm + self.hang_mm - out.head_mm) / (rows - 1)
+        else:
+            out.data_h_mm += rows * grown - (out.over_mm + out.under_mm - self.over_mm - self.under_mm)
+        return out
 
     def draw(self, add_axes: Callable[..., Any], active: Any, *, right: float = 0.0, up: float = 0.0) -> None:
         """Draw into new axes; ``right`` and ``up`` move the name of the panel by points."""
@@ -372,12 +428,16 @@ class Measured:
             panel_name(axes[0], title, size=active.title_size, color=active.ink, right=right, up=up)
 
 
+SMALLEST_HEAD_MM = 12.0
 _PAD_MM = {"single": 35.0, "stack": 28.0, "templates": 20.0}
 
 
-def measure(spec: PanelSpec, style: Any = None) -> Measured:
-    """Draw the panel on a canvas of its own to see what stands around its data box, and what it asks for."""
-    m = _at_natural_size(spec)
+def measure(spec: PanelSpec, style: Any = None, by: Sequence[float] = (1.0, 1.0)) -> Measured:
+    """Draw the panel on a canvas of its own to see what stands around its data box, and what it asks for.
+
+    ``by`` makes the box that many times as wide and high as it is by nature.
+    """
+    m = _at_natural_size(spec).resized(*by)
     pad, wide = _PAD_MM.get(spec.kind, 25.0), m.data_w_mm + 2 * m.inset_mm
     width, height, left = wide + 2 * pad, m.data_h_mm + 2 * pad, pad + m.inset_mm
     fig = canvas(width, height)
@@ -387,6 +447,16 @@ def measure(spec: PanelSpec, style: Any = None) -> Measured:
     )
     fig.canvas.draw()
     m.left_mm, m.right_mm, m.top_mm, m.bottom_mm = deco_mm(list(fig.axes), (pad, pad, wide, m.data_h_mm))
+    if spec.kind == "single" and m.axes:
+        from ._render._axes import key_height_pt
+
+        leg = m.axes[0].get_legend()
+        if leg is not None and key_height_pt(m.axes[0]) > 0:
+            n_rows = -(-len(leg.get_texts()) // max(1, int(getattr(leg, "_ncols", 1))))
+            if n_rows > 4:
+                m.top_mm += 0.25 * (n_rows - 4)
+            leg_w = leg.get_window_extent(fig.canvas.get_renderer()).width * 25.4 / float(fig.dpi)
+            m.min_w_mm = float(leg_w)
     m.left_mm, m.right_mm = m.left_mm + m.inset_mm, m.right_mm + m.inset_mm
     if spec.kind == "templates" and spec.label_panel:
         m.left_mm = max(m.left_mm, 1.5)  # the letter stands left of the first map
@@ -402,23 +472,27 @@ def _at_natural_size(spec: PanelSpec) -> Measured:
     if spec.kind == "templates":
         n, step = meta["n_templates"], d + meta["gap_mm"]
         return Measured(spec, (n - 1) * step + d, d, head_mm=d, side_mm=d, columns=n, step_x=step)
-    side = _axes_side_mm(meta["draw_fns"][0] if spec.kind == "grid" else spec.draw, d)
+    side, over, under = _axes_around(meta["draw_fns"][0] if spec.kind == "grid" else spec.draw, d)
     if spec.kind == "topo_single":
         return Measured(spec, side, side, head_mm=d, side_mm=side)
     # The pitch follows the heads, not their wider axes
     step_x = max(d + 1.5, side + max(0.0, meta["gap_mm"] - (side - d)))
-    step_y = max(d + meta["row_gap_mm"], side + 2.5)
+    step_y = d + meta["row_gap_mm"]
+    if not meta.get("level"):
+        step_y, over, under = max(step_y, side + 2.5), 0.0, 0.0
     inset = 0.5 * (side - d) if meta["flush"] else 0.0
     return Measured(
         spec,
         (meta["ncol"] - 1) * step_x + side - 2 * inset,
-        (meta["nrow"] - 1) * step_y + side,
+        (meta["nrow"] - 1) * step_y + side - over - under - meta.get("hang_mm", 0.0),
         head_mm=d,
         side_mm=side,
         columns=meta["ncol"],
         step_x=step_x,
         step_y=step_y,
         inset_mm=inset,
+        over_mm=over,
+        under_mm=under,
     )
 
 
@@ -428,8 +502,8 @@ def _size_of_a_drawing(spec: PanelSpec) -> tuple[float, float]:
     return getattr(drawn, "natural_size_mm", None) or (LAYOUT_TOKENS.ts_panel_w_mm, LAYOUT_TOKENS.ts_panel_h_mm)
 
 
-def _axes_side_mm(draw: Callable[[Any], Any], head_mm: float) -> float:
-    """Side of the square axes that show a head of this diameter."""
+def _axes_around(draw: Callable[[Any], Any], head_mm: float) -> tuple[float, float, float]:
+    """Side of the square axes that show a head of this diameter, and what of them is above and below it."""
     fig = canvas(40.0, 40.0)
     ax = fig.add_axes([0.2, 0.2, 0.6, 0.6])
     with trial():
@@ -437,4 +511,8 @@ def _axes_side_mm(draw: Callable[[Any], Any], head_mm: float) -> float:
     fig.canvas.draw()
     head, box = measure_head_outline_bbox_px(ax, None), ax.get_window_extent()
     share = 0.83 if head is None else min((head[2] - head[0]) / box.width, (head[3] - head[1]) / box.height, 1.0)
-    return head_mm / max(share, 0.5)
+    side = head_mm / max(share, 0.5)
+    if head is None:
+        return side, 0.0, 0.0
+    low, high = 0.2 * fig.bbox.height, 0.8 * fig.bbox.height
+    return side, side * (high - head[3]) / (high - low), side * (head[1] - low) / (high - low)

@@ -24,7 +24,7 @@ def test_raster_blocks_rows_by_group_without_losing_subjects():
     ax = bp.microstate.plot(LABELS, kind="ribbon", by="subject", times=T, groups=["g1", "g2", "g1", "g2"]).ax
     drawn = np.asarray(ax.images[0].get_array())
     assert drawn.tolist() == (LABELS[[0, 2, 1, 3]] == "B").astype(int).tolist()
-    assert [t.get_text() for t in ax.get_yticklabels()] == ["g1\nn = 2", "g2\nn = 2"]
+    assert [t.get_text() for t in ax.get_yticklabels()] == ["g1", "g2"]
 
 
 def test_raster_rejects_state_missing_from_order():

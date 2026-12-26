@@ -1,4 +1,4 @@
-"""brainplot v5.0: single-track, publication-ready EEG/neuroscience plotting library.
+"""brainplot: single-track, publication-ready EEG/neuroscience plotting library.
 
 Organized into 9 clean domain namespaces plus a polymorphic top-level
 :func:`plot` dispatcher, universal :func:`load` / :func:`inspect` ingestion,
@@ -55,7 +55,7 @@ if TYPE_CHECKING:
     )
     from ._assemble import compose as compose
     from ._display import Display as Display
-    from ._people import difference as difference, read_evokeds as read_evokeds
+    from ._people import contra_ipsi as contra_ipsi, difference as difference, read_evokeds as read_evokeds
     from ._readers.schema import AnalysisBundle as AnalysisBundle
     from ._style import (
         Style as Style,
@@ -69,7 +69,7 @@ if TYPE_CHECKING:
     from ._themes import COLOR_THEMES as COLOR_THEMES
     from .ingest import load_analysis as load
 
-__version__ = "5.0.0"
+__version__ = "0.1.0"
 
 _LAZY_SUBMODULES: frozenset[str] = frozenset(
     {
@@ -97,6 +97,7 @@ _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "load": (".ingest", "load_analysis"),
     "read_evokeds": ("._people", "read_evokeds"),
     "difference": ("._people", "difference"),
+    "contra_ipsi": ("._people", "contra_ipsi"),
     "Display": ("._display", "Display"),
     "Style": ("._style", "Style"),
     "_load_export_utils": ("._display", "_load_export_utils"),
@@ -139,6 +140,7 @@ __all__ = [
     "load",
     "read_evokeds",
     "difference",
+    "contra_ipsi",
     "inspect",
     "compute",
     "plugins",

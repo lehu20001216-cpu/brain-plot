@@ -63,7 +63,8 @@ def test_heads_share_one_scale_unless_values_are_far_apart(second, scales):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         fig = bp.compose(panels).fig
-    assert len({a.images[0].get_clim() for a in heads(fig)}) == len(bars(fig)) == scales
+    assert len({a.images[0].get_clim() for a in heads(fig)}) == scales
+    assert [len([a for a in ax.child_axes if a in bars(fig)]) for ax in fig.axes if ax.child_axes] == [1, 1]
 
 
 def test_waveforms_of_the_same_conditions_keep_one_axis():

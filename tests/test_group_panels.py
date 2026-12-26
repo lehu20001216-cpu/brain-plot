@@ -76,7 +76,37 @@ def test_point_ci_hue_draws_every_level_unjoined():
     assert all(ln.get_linestyle() == "None" for ln in means)
     assert np.allclose(means[1].get_ydata(), [8, 9])
     with pytest.raises(ValueError, match="no hue"):
-        bp.behavior.plot(df, x="s", y="v", hue="c", kind="box")
+        bp.behavior.plot(df, x="s", y="v", hue="c", kind="violin")
+
+
+@pytest.mark.parametrize("kind", ["bar", "box"])
+def test_levels_of_hue_stand_side_by_side(kind):
+    import pandas as pd
+
+    df = pd.DataFrame({"s": ["a", "b"] * 6, "c": ["x"] * 6 + ["y"] * 6, "v": range(12)})
+    df = df[(df.s != "b") | (df.c != "y")]  # a pair without values leaves its place empty
+    ax = bp.behavior.plot(df, x="s", y="v", hue="c", kind=kind).ax
+    boxes = [p.get_window_extent() for p in ax.patches]
+    middles = [ax.transData.inverted().transform((b.x0 + b.width / 2, 0))[0] for b in boxes]
+    assert len(boxes) == 3 and middles[0] < 0 < middles[1] and np.isclose(middles[0] + 1, middles[2])
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == ["x", "y"]
+    assert [t.get_text() for t in ax.get_xticklabels()] == ["a", "b"]
+    assert sum(len(c.get_offsets()) for c in ax.collections if hasattr(c, "get_offsets")) >= len(df)
+
+
+@pytest.mark.parametrize("kind", ["points", "bar", "box", "violin", "raincloud", "paired", "histogram", "ecdf"])
+def test_behavior_figures_are_wider_than_high(kind):
+    ax = getattr(bp.behavior, kind)({"A": np.arange(9.0), "B": np.arange(9.0) + 1}).ax
+    ax.figure.canvas.draw()
+    box = ax.get_window_extent()
+    assert box.width > 1.2 * box.height
+
+
+def test_box_shows_every_person_or_only_those_beyond_the_whiskers():
+    values = {"A": [1.0, 2, 3, 4, 30], "B": [2.0, 3, 4, 5, 6]}
+    assert sum(len(c.get_offsets()) for c in bp.behavior.box(values).ax.collections) == 10
+    ax = bp.behavior.box(values, show_points=False).ax
+    assert not ax.collections and [30.0] in [list(ln.get_ydata()) for ln in ax.lines]
 
 
 def test_marked_sensors_are_not_joined_by_a_line(info):
@@ -227,7 +257,7 @@ def test_shared_topo_scale_covers_everything_unless_asked_not_to():
 
 def test_ribbon_labels_keep_white_only_on_sufficiently_dark_blocks():
     colors = ["#8da594", "#d08d8d", "#12a594", "#d08400", "#111111"]
-    d = bp.microstate.ribbon(np.repeat(np.arange(len(colors)), 20), state_colors=colors)
+    d = bp.microstate.ribbon(np.repeat(np.arange(len(colors)), 20), colors=colors)
     ax = d.fig.axes[0]
     assert [t.get_color() for t in ax.texts] == ["black", "black", "white", "white", "white"]
     assert [matplotlib.colors.to_hex(p.get_facecolor()) for p in ax.patches] == colors
@@ -263,3 +293,23 @@ def test_null_fits_a_narrow_panel_and_shares_name_their_states():
     assert not names[0].overlaps(names[1])
     share = bp.microstate.share(np.random.default_rng(0).integers(0, 3, (10, 20)), times=np.linspace(0, 0.5, 20))
     assert len(share.ax.get_legend().get_texts()) == 3
+
+
+def test_a_level_that_all_conditions_share_is_not_written():
+    from brainplot._design import shown
+
+    assert shown(["Metaphor/High SND", "Metaphor/Low SND"]) == ["High SND", "Low SND"]
+    assert shown(["A/x", "A/y", "B/x", "B/y"]) == ["A, x", "A, y", "B, x", "B, y"]
+    assert shown(["w/o cue", "w/o tone"]) == ["w/o cue", "w/o tone"]
+    assert shown(["Metaphor/High SND"]) == ["Metaphor/High SND"]
+
+
+def test_names_of_repeated_figures_look_like_panel_names():
+    data = bp.datasets.n170_average()
+    fig = bp.erp.butterfly_topomap({f"{k}/Upright": data[k] for k in ("Face", "Car")}).fig
+    names = [t for ax in fig.axes for t in ax.texts if t.get_text() in ("Face", "Car")]
+    assert [t.get_text() for t in names] == ["Face", "Car"]
+    plots = [ax for ax in fig.axes if ax.get_ylabel() == "Amplitude (µV)"]
+    for ax, t in zip(plots, names, strict=True):
+        at = t.get_window_extent(fig.canvas.get_renderer()).x0
+        assert t.get_weight() == "bold" and abs(at - ax.get_window_extent().x0) < 0.02 * fig.dpi

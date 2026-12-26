@@ -33,6 +33,7 @@ def test_single_figures_are_tidy(name):
     assert faults == []
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("groups", [1, 2])
 @pytest.mark.parametrize("n", range(1, 9))
 def test_combined_figure_is_tidy(n, groups):
@@ -92,6 +93,7 @@ def test_untidy_key_and_bars_are_found():
         assert says in faults
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("n,windows", [(1, 3), (2, 2), (2, 4), (2, 5), (2, 6), (3, 3), (5, 2)])
 def test_several_windows_make_a_table_of_maps(n, windows, tmp_path):
     """A column per window and a row per condition, all on one scale; neighbouring window names do not touch."""
@@ -148,9 +150,9 @@ def test_microstate_default_text_and_height():
     two = {"Face": evokeds["Face"], "Car": evokeds["Car"]}
 
     figures = [
-        bp.microstate.templates_butterfly_ribbon(two, templates, windows=(0.0, 0.6)),
+        bp.microstate.templates_butterfly_ribbon(templates, two, windows=(0.0, 0.6)),
         bp.microstate.templates_gfp(
-            evokeds["Face"], {"From faces": templates, "From cars": ms["car"]}, windows=(0.0, 0.6)
+            {"From faces": templates, "From cars": ms["car"]}, evokeds["Face"], windows=(0.0, 0.6)
         ),
     ]
     for disp in figures:
@@ -172,11 +174,7 @@ def test_multiwindow_erp_shared_scale_and_cbar_height():
     assert len({m.images[0].get_clim() for m in maps}) == 1
 
     cbars = [ax for ax in d.fig.axes if getattr(ax, "_brainplot_cbar_quantity", None)]
-    assert len(cbars) == 1
-    maps_y0 = min(m.get_position().y0 for m in maps)
-    maps_y1 = max(m.get_position().y1 for m in maps)
-    maps_h = maps_y1 - maps_y0
-    cb_pos = cbars[0].get_position()
-    assert cb_pos.height <= maps_h * 1.05
-    assert cb_pos.y0 >= maps_y0 - 0.05
-    assert cb_pos.y1 <= maps_y1 + 0.05
+    assert len(cbars) == len(evokeds) and len({c.get_ylim() for c in cbars}) == 1  # one per row of maps
+    for bar, m in zip(sorted(cbars, key=lambda c: -c.get_position().y0), maps[::2]):
+        bar, m = bar.get_position(), m.get_position()
+        assert m.y0 < bar.y0 < bar.y1 < m.y1

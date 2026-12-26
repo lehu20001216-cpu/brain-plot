@@ -63,6 +63,7 @@ SHARED_PARAMS: frozenset[str] = frozenset(
         "data",
         "fmax",
         "fmin",
+        "hemi",
         "inst",
         "invert_y",
         "linestyles",
@@ -75,10 +76,15 @@ SHARED_PARAMS: frozenset[str] = frozenset(
         "picks",
         "sensors",
         "sigma",
+        "size",
+        "subject",
+        "subjects_dir",
+        "surface",
         "time_unit",
         "timefreqs",
         "times",
         "topomap_args",
+        "views",
         "vlim",
         "xscale",
         "xlim",
@@ -91,10 +97,13 @@ EXCEPTIONS: dict[str, str] = {
     "ax": "Retained for consistency with matplotlib/seaborn (MNE uses axes).",
     "size_mm": "Physical print dimensions in millimetres for journal columns (MNE uses figsize in inches).",
     "windows": "Multi-window shading/averaging intervals in seconds (MNE uses scalar tmin/tmax).",
+    "mask_window": "Time windows shaded in a waveform, in seconds; none by default.",
+    "mask_title": "Names of the shaded windows.",
     "unit": "Single physical unit string such as 'uV' (MNE uses dict units).",
     "db": "PEP 8 lowercase spelling of MNE's dB.",
     "ch_names": "Channel name list matching MNE object attribute .ch_names (MNE plot_topomap uses names).",
     "ci": "Defaults to False (no implicit error band) and uses pointwise analytical t-interval (MNE uses bootstrap).",
+    "colors": "One colour per condition on every figure that shows conditions (MNE: plot_compare_evokeds only).",
     "style_mode": "House vs fidelity style/QA mode (no MNE equivalent).",
     # Shared concepts on array-capable or multi-input figures whose MNE counterpart lives on another method
     "baseline": "Horizontal reference line on curve figures or TFR baseline window.",
@@ -117,9 +126,12 @@ EXCEPTIONS: dict[str, str] = {
     "by": "Switch single-figure facet layout (time, band, electrode).",
     "caption": "Attach automatic publication caption to Display.",
     "cax": "Explicit colorbar axes container.",
+    "cluster_ids": "Integer cluster id map for FieldTrip-style cluster p-value lookup.",
+    "colorbar_label": "Text label for the horizontal colorbar on 3-D cortex maps.",
     "component": "Component label for single-window topomap.",
     "components": "Condition x component table definitions for topomap grids.",
     "cond_labels": "Explicit display labels for conditions.",
+    "conditions": "Optional condition traces drawn under cluster topomaps when show_waveform=True.",
     "dash_redundancy": "Use distinct line dashes alongside colors for grayscale legibility.",
     "diameter_mm": "Physical scalp disc diameter in millimetres.",
     "difference": "Include difference panel/map alongside conditions.",
@@ -142,13 +154,18 @@ EXCEPTIONS: dict[str, str] = {
     "label": "Label for single topomap panel.",
     "labels": "Display labels for curves, maps, or states.",
     "map_placement": "Placement of inset/side topomaps.",
+    "max_pct": "Upper percentile for cortex color scale (fmax).",
     "measure": "TFR measure selector ('power' or 'itc').",
     "method": "Uncertainty/animation method selector on topomap.",
-    "min_peak_distance_s": "Minimum peak separation in seconds for auto peak selection.",
+    "min_peak_distance_ms": "Minimum peak separation in milliseconds for auto peak selection.",
+    "n_maps": "Number of evenly spaced/split topomap windows on stats.topomap.",
     "n_peaks": "Maximum number of peaks for butterfly_topomap.",
     "names": "Boolean flag to print channel names on topomap.",
+    "negclusters": "FieldTrip-style negative cluster summaries carrying 'prob'.",
     "overlay": "Factor overlay mode on waveform_topomap.",
     "parts": "Per-part style dictionary for brainplot's parts system.",
+    "posclusters": "FieldTrip-style positive cluster summaries carrying 'prob'.",
+    "prob": "Per-cell p-value array for cluster topomap window labels.",
     "psd_fmax": "Upper frequency bound for ICA properties PSD panel.",
     "psd_fmin": "Lower frequency bound for ICA properties PSD panel.",
     "psd_values": "Optional precomputed PSD values for direct bp.tfr.psd(freqs, psd_values).",
@@ -159,15 +176,22 @@ EXCEPTIONS: dict[str, str] = {
     "second": "Optional positional Info or scalar time on bp.topo.topomap.",
     "show_gfp": "Overlay GFP trace on butterfly plot.",
     "show_sort_curve": "Overlay sorting-variable curve on ERP image.",
+    "show_waveform": "Draw cluster-averaged waveform beneath stats.topomap row.",
+    "signed": "Color both positive and negative cortical values symmetrically.",
     "sort_by": "Sort single trials by column/vector (avoids conflict with behavior order=).",
     "spatial_colors": "Color PSD curves by sensor location.",
+    "order": "Order of conditions or factor levels; MNE follows the order of the dict.",
     "split": "Facet table input into separate panels by factor.",
     "stat_data": "Channel x time statistic matrix input for raster_topomap.",
+    "stat_method": "Multiple-comparison method for 3-D subject arrays in stats.topomap.",
     "stat_test": "Inline waveform statistical test selector.",
+    "statistic": "Statistic label ('t' or 'F') on stats.topomap.",
     "style": "House-style preset or Style object.",
     "style_kwargs": "Additional global style and flat part overrides (validated at runtime).",
     "subfig": "Target matplotlib SubFigure container.",
     "tfr": "AverageTFR input for combined waveform_tfr figure.",
+    "threshold_pct": "Lower percentile threshold for cortex maps (fmin).",
+    "time": "Single time point in seconds on source.cortex.",
     "title": "Figure/axes title post-plot option.",
     "uncertainty": "Per-channel SE/SD array for mean+uncertainty topomap pair.",
     "values": "Data/statistic values input.",
@@ -229,6 +253,14 @@ def test_tfr_psd_rejects_capital_dB_with_hint():
 # ---------------------------------------------------------------------------
 
 
+def _centred(evoked):
+    """The same average for MNE with the head centre brainplot uses: MNE's default lies behind Cz on a real head."""
+    from brainplot._slide_helpers import centred, common_sphere
+
+    info, sphere = centred(evoked.info, common_sphere(evoked.info))
+    return mne.EvokedArray(evoked.data, info, tmin=evoked.times[0], baseline=evoked.baseline), sphere
+
+
 def _marker_coords(ax) -> np.ndarray:
     """Return sorted (x, y) coordinates of masked-sensor markers drawn on ax."""
     pts = []
@@ -253,7 +285,8 @@ def test_topo_topomap_accepts_mne_channel_by_time_mask():
     plt.close(d_bp.fig)
 
     fig_m, ax_m = plt.subplots()
-    ev.plot_topomap(times=t_req, mask=mask_2d, axes=ax_m, show=False, colorbar=False)
+    same, sphere = _centred(ev)
+    same.plot_topomap(times=t_req, mask=mask_2d, sphere=sphere, axes=ax_m, show=False, colorbar=False)
     pts_mne = _marker_coords(ax_m)
     plt.close(fig_m)
 
@@ -279,7 +312,8 @@ def test_topo_topomap_mne_mask_with_average_matches_mne_nearest_sample():
     plt.close(d_bp.fig)
 
     fig_m, ax_m = plt.subplots()
-    ev.plot_topomap(times=t_req, average=0.05, mask=mask_2d, axes=ax_m, show=False, colorbar=False)
+    same, sphere = _centred(ev)
+    same.plot_topomap(times=t_req, average=0.05, mask=mask_2d, sphere=sphere, axes=ax_m, show=False, colorbar=False)
     pts_mne = _marker_coords(ax_m)
     plt.close(fig_m)
 
@@ -370,6 +404,21 @@ def test_plot_joint_peaks_parity():
     assert bp_peaks == mne_peaks
 
 
+def test_the_head_centre_is_mnes_own_sphere_and_leaves_the_data_alone():
+    from brainplot._slide_helpers import centred, common_sphere
+    from mne.channels.layout import _find_topomap_coords
+
+    info = bp.datasets.n170_average()["Face"].copy().pick("eeg").info
+    before = np.array([ch["loc"][:3] for ch in info["chs"]])
+    sphere = np.array(common_sphere(info))
+    assert sphere[1] > 0.01  # this file has positions from a real head
+    moved, about_zero = centred(info, sphere)
+    picks = np.arange(len(info["ch_names"]))
+    mne_xy = _find_topomap_coords(info, picks, sphere=sphere) - sphere[:2]
+    np.testing.assert_allclose(_find_topomap_coords(moved, picks, sphere=np.array(about_zero)), mne_xy, atol=1e-12)
+    np.testing.assert_array_equal(before, [ch["loc"][:3] for ch in info["chs"]])
+
+
 def test_topomap_grid_parity():
     face = bp.datasets.n170_average()["Face"].copy().pick("eeg")
     t_req = 0.17
@@ -379,7 +428,9 @@ def test_topomap_grid_parity():
     plt.close(d_bp.fig)
 
     fig_m, ax_m = plt.subplots()
-    mne.viz.plot_topomap(face.get_data()[:, idx_near] * 1e6, face.info, axes=ax_m, res=arr_bp.shape[0], show=False)
+    same, sphere = _centred(face)
+    values = face.get_data()[:, idx_near] * 1e6
+    mne.viz.plot_topomap(values, same.info, sphere=sphere, axes=ax_m, res=arr_bp.shape[0], show=False)
     arr_m = np.asarray(ax_m.images[0].get_array(), dtype=float)
     plt.close(fig_m)
 

@@ -8,8 +8,10 @@ from ._display import Display
 
 if TYPE_CHECKING:
     import builtins
+    import os
     import numpy as np
     from matplotlib.axes import Axes
+    from matplotlib.figure import SubFigure
     from matplotlib.colors import Colormap
     from numpy.typing import ArrayLike
 
@@ -53,28 +55,227 @@ class _cortex_fn(Protocol):
     def __call__(
         self,
         data: Any,
-        **kwargs: Any,
+        *,
+        hemi: str = ...,
+        views: str | Sequence[str] = ...,
+        surface: str = ...,
+        time: float | None = ...,
+        windows: tuple[Any, ...] | Sequence[tuple[Any, ...]] | None = ...,
+        threshold_pct: float = ...,
+        max_pct: float = ...,
+        cmap: str | Colormap | None = ...,
+        signed: bool = ...,
+        subjects_dir: str | os.PathLike[str] | None = ...,
+        subject: str | None = ...,
+        size: int = ...,
+        colorbar_label: str = ...,
+        vlim: Sequence[float | None] | None = ...,
+        ax: Axes | None = ...,
+        cax: Axes | None = ...,
+        subfig: SubFigure | None = ...,
+        style: str | Any | None = ...,
+        title: str | None = ...,
+        caption: str | None = ...,
+        save: str | Path | dict[str, Any] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
     ) -> Display:
         r"""
-        Same as ``bp.source.plot(..., kind='cortex')``.
+        Plot 3-D cortical source activation maps on a FreeSurfer surface mesh.
+
+        Renders each requested hemisphere and view offscreen with PyVista, crops white margins, and composes the views with a
+        horizontal colour bar into a matplotlib figure. Requires ``brainplot[source]`` (PyVista) and a FreeSurfer subject
+        directory (such as ``fsaverage``).
+
+        Parameters
+        ----------
+        data : mne.SourceEstimate
+            Cortical source estimate with ``vertices``, ``data``, and ``times``.
+        hemi : "both" | "lh" | "rh"
+            Hemisphere(s) to render. Defaults to ``"both"``.
+        views : str | sequence of str
+            One or more cortical views from ``{"lateral", "medial", "dorsal", "ventral"}``. Defaults to ``"lateral"``.
+        surface : "inflated" | "pial"
+            FreeSurfer cortical surface mesh. Defaults to ``"inflated"``.
+        time : float | None
+            Single time point in seconds to display (nearest sample inside ``data.times``). Cannot be combined with
+            ``windows``. If both are None (default), uses the peak-RMS time point.
+        windows : tuple of float | None
+            Time window ``(tmin, tmax)`` in seconds to average across samples. Cannot be combined with ``time``.
+        threshold_pct : float
+            Lower magnitude percentile (0 to 100) for ``fmin`` below which cortex stays grey. Must be less than ``max_pct``.
+            Defaults to 90.0.
+        max_pct : float
+            Upper magnitude percentile (0 to 100) for ``fmax``. Defaults to 99.5.
+        cmap : str | None
+            Matplotlib colormap name. Defaults to ``"hot"`` for unsigned maps and ``"RdBu_r"`` when ``signed=True``.
+        signed : bool
+            If True, colour positive and negative activations symmetrically over ``(-fmax, fmax)`` while keeping
+            ``|value| <= fmin`` grey. If False (default), negative values are not drawn and trigger a warning if present
+            beyond ``-fmin``.
+        subjects_dir : path-like | None
+            Path to the FreeSurfer ``SUBJECTS_DIR`` containing ``subject``. If None (default), searches ``$SUBJECTS_DIR``,
+            MNE config, and ``~/mne_data/MNE-fsaverage-data``.
+        subject : str | None
+            FreeSurfer subject name. Defaults to ``data.subject`` or ``"fsaverage"``.
+        size : int
+            Offscreen PyVista render resolution in pixels (square). Defaults to 800.
+        colorbar_label : str
+            Label for the horizontal colour bar. Defaults to ``"Source amplitude"``.
+        vlim : tuple of float | None
+            Explicit ``(fmin, fmax)`` limits with ``fmin < fmax`` (and ``fmin >= 0`` when ``signed=True``). Overrides
+            ``threshold_pct`` and ``max_pct``.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        cax : matplotlib.axes.Axes | None
+            Axes for the colour bar, in the same figure as ``ax``. If None (default), a colour bar is placed automatically.
+        subfig : matplotlib.figure.SubFigure | None
+            Draw into this subfigure. Not together with ``ax``.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
+
+        See Also
+        --------
+        brainplot.source.envelope : Mean and min–max source activity over time.
+        brainplot.source.traces : Individual ROI or vertex source time courses.
+        brainplot.source.glassbrain : Volumetric glass-brain projection.
+        brainplot.source.ortho : Volumetric orthogonal slices.
+
+        Examples
+        --------
+        Cortical dSPM map of Face minus Car averaged over 110–150 ms (requires PyVista and ``fsaverage``):
+
+        >>> import brainplot as bp  # doctest: +SKIP
+        >>> stc = bp.datasets.n170_source()["surface"]  # doctest: +SKIP
+        >>> fig = bp.source.cortex(stc, windows=(0.11, 0.15), colorbar_label="dSPM")  # doctest: +SKIP
         """
 
 cortex: _cortex_fn
-r"""Same as ``bp.source.plot(..., kind='cortex')``."""
+r"""Plot 3-D cortical source activation maps on a FreeSurfer surface mesh."""
 
 class _ortho_fn(Protocol):
     panel: Any
     def __call__(
         self,
         data: Any,
+        *,
+        cut_coords: Any = ...,
+        bg_img: Any = ...,
+        display_mode: str = ...,
+        threshold: float | str | None = ...,
+        cmap: str | Colormap | None = ...,
+        vlim: Sequence[float | None] | None = ...,
+        annotate: bool = ...,
+        draw_cross: bool = ...,
+        colorbar: bool = ...,
+        colorbar_label: str | None = ...,
+        black_bg: bool = ...,
+        title: str | None = ...,
+        affine: Any = ...,
+        ax: Axes | None = ...,
+        subfig: SubFigure | None = ...,
+        style: str | Any | None = ...,
+        caption: str | None = ...,
+        save: str | Path | dict[str, Any] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         **kwargs: Any,
     ) -> Display:
         r"""
-        Same as ``bp.source.plot(..., kind='ortho')``.
+        Plot orthogonal brain slices overlaid on an anatomical background.
+
+        Wraps ``nilearn.plotting.plot_stat_map`` in the brainplot house style. Requires ``brainplot[neuro]`` (``nibabel`` and
+        ``nilearn``).
+
+        Parameters
+        ----------
+        data : nibabel.Nifti1Image | array-like
+            3-D volumetric image or NIfTI object. Plain 3-D NumPy arrays require ``affine``.
+        cut_coords : sequence of float | int | None
+            World-space cut coordinates in millimetres or number of slices. If None (default), chosen by Nilearn.
+        bg_img : nibabel.Nifti1Image | str | None
+            Background anatomical image. Defaults to ``"MNI152"`` (Nilearn's built-in MNI152 template).
+        display_mode : str
+            Nilearn slice mode, such as ``"ortho"``, ``"x"``, ``"y"``, ``"z"``, or ``"mosaic"``. Defaults to ``"ortho"``.
+        threshold : float | str | None
+            Values with magnitude below ``threshold`` remain transparent. Defaults to ``1e-6``.
+        cmap : str | matplotlib.colors.Colormap | None
+            Colormap for the figure. If None (default), the active style or figure default is used.
+        vlim : tuple of float | None
+            Lower and upper limits ``(vmin, vmax)`` of the colour scale. If None (default), computed from the data.
+        annotate : bool
+            If True (default), annotate orientation and world coordinates.
+        draw_cross : bool
+            If True (default), draw thin crosshairs at the cut position.
+        colorbar : bool
+            If True (default), display a colour bar.
+        colorbar_label : str | None
+            Label written beside the colour bar. If None (default), no label.
+        black_bg : bool
+            If True, draw on a black background. Defaults to False.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        affine : array-like | None
+            4 × 4 voxel-to-world affine matrix in millimetres. Required when ``data`` is a plain 3-D NumPy array; ignored for
+            NIfTI images.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        subfig : matplotlib.figure.SubFigure | None
+            Draw into this subfigure. Not together with ``ax``.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        **kwargs
+            Additional keyword arguments forwarded to ``nilearn.plotting.plot_stat_map``.
+
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
+
+        See Also
+        --------
+        brainplot.source.glassbrain : Glass-brain projection of the same volume.
+        brainplot.source.slice : Single 2-D slice without Nilearn.
+        brainplot.source.cortex : 3-D cortical surface map.
+
+        Examples
+        --------
+        Orthogonal slices of the ERP CORE N170 Face minus Car volumetric dSPM:
+
+        >>> import brainplot as bp
+        >>> vol = bp.datasets.n170_source()["volume"]
+        >>> fig = bp.source.ortho(vol, threshold=2.0, colorbar_label="dSPM")
         """
 
 ortho: _ortho_fn
-r"""Same as ``bp.source.plot(..., kind='ortho')``."""
+r"""Plot orthogonal brain slices overlaid on an anatomical background."""
 
 class _slice_fn(Protocol):
     panel: Any
@@ -93,7 +294,7 @@ class _slice_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -105,61 +306,212 @@ class _slice_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a 2-D neuroimaging slice from a 2-D/3-D NumPy array or NIfTI image on one Axes.
+        Plot a single 2-D slice of a 3-D brain volume or NIfTI image.
+
+        Draws an in-process matplotlib image without requiring PyVista or Nilearn. When ``data`` is a 3-D NIfTI image with an
+        affine, the slice coordinate in millimetres and L/R orientation markers are added automatically.
 
         Parameters
         ----------
-        data : array-like | nibabel.Nifti1Image
-            2-D slice ``(H, W)``, 3-D volume ``(X, Y, Z)``, or NIfTI image with ``get_fdata()``.
-        axis : {0, 1, 2}, default 2
-            Slice axis when *data* is a 3-D volume (0=sagittal, 1=coronal, 2=axial).
-        slice_index : int | None, optional
-            Slice index along *axis* (defaults to the mid-slice).
-        threshold : float | None, optional
-            Optional absolute threshold masking sub-threshold voxels.
-        cmap : str | Colormap | None, optional
-            Colormap override.
-        vlim : tuple[float, float] | None, optional
-            Explicit color limits ``(vmin, vmax)``.
-        ax, cax : matplotlib.axes.Axes | None, optional
-            Target plotting Axes and optional colorbar Axes in the same Figure.
-        style : str | Style | None, optional
-            Per-call brainplot style override.
+        data : nibabel.Nifti1Image | array-like
+            2-D array ``(H, W)``, 3-D volume ``(X, Y, Z)``, or NIfTI image providing ``get_fdata()``.
+        vlim : tuple of float | None
+            Lower and upper limits ``(vmin, vmax)`` of the colour scale. If None (default), computed from the data.
+        cmap : str | matplotlib.colors.Colormap | None
+            Colormap for the figure. If None (default), the active style or figure default is used.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        axis : 0 | 1 | 2
+            Slice orientation for 3-D volumes: 0 sagittal, 1 coronal, 2 axial. Defaults to 2.
+        slice_index : int | None
+            Index along ``axis`` for 3-D volumes. If None (default), uses the middle slice. Raises ``ValueError`` if out of
+            bounds.
+        threshold : float | None
+            Mask voxels with ``|value| < threshold``. If None (default), all finite voxels are shown.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        cax : matplotlib.axes.Axes | None
+            Axes for the colour bar, in the same figure as ``ax``. If None (default), a colour bar is placed automatically.
+        split : str | int | list | None
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Lower and upper end of the x axis. For time axes, values are in seconds. If None (default), what the data need.
+        ylim : tuple of float | None
+            Lower and upper end of the y axis, in the unit it shows. If None (default), what the curves need.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Parts
+        See Also
+        --------
+        brainplot.source.ortho : Three-plane orthogonal slices on an anatomical template.
+        brainplot.source.glassbrain : Maximum-intensity glass-brain projection.
+        brainplot.source.cortex : 3-D cortical surface map.
+
+        Notes
         -----
-        image : surface that shows values as colour (cmap, alpha)
-        colorbar : colour bar (size, length, label)
+        Pass ``colorbar_label="..."`` via ``**style_kwargs`` (or ``parts={"colorbar": {"label": "..."}}``) to change the
+        default ``"Intensity"`` colour-bar label. Non-negative slices default to ``"magma"``; signed slices default to
+        ``"RdBu_r"``.
+
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``image``: surface that shows values as colour (cmap, alpha)
+        - ``colorbar``: colour bar (size, length, label)
 
         Style any part via ``parts={'image': {'cmap': 'viridis'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        Axial middle slice of the ERP CORE N170 Face minus Car volumetric dSPM:
+
+        >>> import brainplot as bp
+        >>> vol = bp.datasets.n170_source()["volume"]
+        >>> fig = bp.source.slice(vol, axis=2, colorbar_label="dSPM")
         """
 
 slice: _slice_fn
-r"""Draw a 2-D neuroimaging slice from a 2-D/3-D NumPy array or NIfTI image on one Axes."""
+r"""Plot a single 2-D slice of a 3-D brain volume or NIfTI image."""
 
 class _glassbrain_fn(Protocol):
     panel: Any
     def __call__(
         self,
         data: Any,
+        *,
+        display_mode: str = ...,
+        cut_coords: Any = ...,
+        threshold: float | str | None = ...,
+        cmap: str | Colormap | None = ...,
+        vlim: Sequence[float | None] | None = ...,
+        plot_abs: bool = ...,
+        annotate: bool = ...,
+        colorbar: bool = ...,
+        colorbar_label: str | None = ...,
+        black_bg: bool = ...,
+        title: str | None = ...,
+        affine: Any = ...,
+        ax: Axes | None = ...,
+        subfig: SubFigure | None = ...,
+        style: str | Any | None = ...,
+        caption: str | None = ...,
+        save: str | Path | dict[str, Any] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         **kwargs: Any,
     ) -> Display:
         r"""
-        Same as ``bp.source.plot(..., kind='glassbrain')``.
+        Plot a volumetric source or statistical map as a glass-brain projection.
+
+        Wraps ``nilearn.plotting.plot_glass_brain`` in the brainplot house style. Requires ``brainplot[neuro]`` (``nibabel``
+        and ``nilearn``).
+
+        Parameters
+        ----------
+        data : nibabel.Nifti1Image | array-like
+            3-D volumetric image or NIfTI object. Plain 3-D NumPy arrays require ``affine``.
+        display_mode : str
+            Nilearn projection layout, such as ``"ortho"``, ``"lyrz"``, ``"lzry"``, ``"x"``, ``"y"``, or ``"z"``. Defaults
+            to ``"ortho"``.
+        cut_coords : sequence of float | int | None
+            World-space coordinates in millimetres or number of slices per view. If None (default), chosen by Nilearn.
+        threshold : float | "auto" | None
+            Magnitude below which voxels are hidden. If ``"auto"`` (default), keeps the strongest 20% of non-zero voxels.
+        cmap : str | matplotlib.colors.Colormap | None
+            Colormap for the figure. If None (default), the active style or figure default is used.
+        vlim : tuple of float | None
+            Lower and upper limits ``(vmin, vmax)`` of the colour scale. If None (default), computed from the data.
+        plot_abs : bool
+            If True (default), project absolute values (using ``"YlOrRd"`` by default) and remind when negative values are
+            present. If False, preserve sign (using ``"RdBu_r"`` by default).
+        annotate : bool
+            If True (default), draw orientation labels and coordinates.
+        colorbar : bool
+            If True (default), display a colour bar.
+        colorbar_label : str | None
+            Label written beside the colour bar. If None (default), no label.
+        black_bg : bool
+            If True, draw on a black background. Defaults to False.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        affine : array-like | None
+            4 × 4 voxel-to-world affine matrix in millimetres. Required when ``data`` is a plain 3-D NumPy array; ignored for
+            NIfTI images.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        subfig : matplotlib.figure.SubFigure | None
+            Draw into this subfigure. Not together with ``ax``.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        **kwargs
+            Additional keyword arguments forwarded to ``nilearn.plotting.plot_glass_brain``.
+
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
+
+        See Also
+        --------
+        brainplot.source.ortho : Three-plane orthogonal slices on an anatomical background.
+        brainplot.source.slice : Single 2-D volumetric slice without Nilearn.
+        brainplot.source.cortex : 3-D cortical surface map.
+
+        Examples
+        --------
+        Glass-brain projection of the ERP CORE N170 Face minus Car volumetric dSPM:
+
+        >>> import brainplot as bp
+        >>> vol = bp.datasets.n170_source()["volume"]
+        >>> fig = bp.source.glassbrain(vol, colorbar_label="dSPM")
         """
 
 glassbrain: _glassbrain_fn
-r"""Same as ``bp.source.plot(..., kind='glassbrain')``."""
+r"""Plot a volumetric source or statistical map as a glass-brain projection."""
 
 class _envelope_fn(Protocol):
     panel: Any
@@ -169,13 +521,12 @@ class _envelope_fn(Protocol):
         *,
         times: float | Sequence[float] | ArrayLike | None = ...,
         time_unit: Literal["ms", "s"] = ...,
-        labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
         style: str | Any | None = ...,
         ax: Axes | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -187,51 +538,96 @@ class _envelope_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a 2-D source-space activation time course or envelope on one Axes.
+        Plot the mean and min–max envelope of source-space activity over time.
 
-        Accepts ``mne.SourceEstimate`` or 1-D/2-D arrays without requiring ``pyvista``.
-        If ``kind='3d'`` is requested, ``pyvista`` is imported lazily.
+        Summarises all vertices of a :class:`mne.SourceEstimate` or 2-D source array as a solid mean curve with a shaded
+        min–max band, without requiring PyVista.
 
         Parameters
         ----------
-        data : mne.SourceEstimate | array-like
-            Source estimate or array of shape ``(n_times,)`` or ``(n_sources, n_times)``.
-        times : array-like of float | None, optional
-            Strictly increasing sample times in seconds (required for arrays).
-        labels : sequence of str | None, optional
-            Optional labels when plotting individual ROI traces.
-        kind : {'timecourse', 'envelope', '3d'}, default 'timecourse'
-            ``'timecourse'`` draws up to 6 ROI traces, or every vertex as a hairline with the mean on top;
-            ``'envelope'`` draws the mean and min/max envelope across vertices.
-        time_unit : {'ms', 's'}, default 'ms'
-            Display unit for time ticks.
-        ax : matplotlib.axes.Axes | None, optional
-            Target Axes; created automatically if None.
-        style : str | Style | None, optional
-            Per-call brainplot style override.
+        data : mne.SourceEstimate | array-like | dict
+            :class:`mne.SourceEstimate`, 1-D ``(n_times,)`` or 2-D ``(n_sources, n_times)`` array, or ``{condition: data}``
+            for one panel per condition.
+        times : array-like of float | None
+            Strictly increasing sample times in seconds. Required for array inputs; MNE objects bring their own.
+        time_unit : "ms" | "s"
+            Unit written on the time axis. Arguments stay in seconds either way. Defaults to ``"ms"``.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        split : str | int | list | None
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Lower and upper end of the x axis. For time axes, values are in seconds. If None (default), what the data need.
+        ylim : tuple of float | None
+            Lower and upper end of the y axis, in the unit it shows. If None (default), what the curves need.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Parts
+        See Also
+        --------
+        brainplot.source.traces : Individual ROI traces or vertex butterfly with mean.
+        brainplot.source.envelope_waveform : Source envelope beside a sensor-space ERP waveform.
+        brainplot.source.cortex : 3-D cortical surface map.
+
+        Notes
         -----
-        line : main curve (color, width, style, alpha)
-        band : shaded interval around a curve (color, alpha)
-        event_line : vertical line at time zero (color, width, style, alpha)
-        legend : key (loc, ncol, size, color)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``line``: main curve (color, width, style, alpha)
+        - ``band``: shaded interval around a curve (color, alpha)
+        - ``event_line``: vertical line at time zero (color, width, style, alpha)
+        - ``legend``: key (loc, ncol, size, color)
 
         Style any part via ``parts={'line': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        Mean and min–max dSPM envelope across cortical vertices for ERP CORE N170 Face minus Car:
+
+        >>> import brainplot as bp
+        >>> stc = bp.datasets.n170_source()["surface"]
+        >>> fig = bp.source.envelope(stc, ylabel="dSPM")
         """
 
 envelope: _envelope_fn
-r"""Draw a 2-D source-space activation time course or envelope on one Axes."""
+r"""Plot the mean and min–max envelope of source-space activity over time."""
 
 class _traces_fn(Protocol):
     panel: Any
@@ -241,13 +637,14 @@ class _traces_fn(Protocol):
         *,
         times: float | Sequence[float] | ArrayLike | None = ...,
         time_unit: Literal["ms", "s"] = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
         style: str | Any | None = ...,
         ax: Axes | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -259,50 +656,107 @@ class _traces_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a 2-D source-space activation time course or envelope on one Axes.
+        Plot source-space activation time courses for ROIs or vertices.
 
-        Accepts ``mne.SourceEstimate`` or 1-D/2-D arrays without requiring ``pyvista``.
-        If ``kind='3d'`` is requested, ``pyvista`` is imported lazily.
+        For up to 6 rows, draws each source as a distinct coloured curve with a legend. For more than 6 rows, draws every
+        vertex as a thin muted hairline with the mean across vertices on top.
 
         Parameters
         ----------
-        data : mne.SourceEstimate | array-like
-            Source estimate or array of shape ``(n_times,)`` or ``(n_sources, n_times)``.
-        times : array-like of float | None, optional
-            Strictly increasing sample times in seconds (required for arrays).
-        labels : sequence of str | None, optional
-            Optional labels when plotting individual ROI traces.
-        kind : {'timecourse', 'envelope', '3d'}, default 'timecourse'
-            ``'timecourse'`` draws up to 6 ROI traces, or every vertex as a hairline with the mean on top;
-            ``'envelope'`` draws the mean and min/max envelope across vertices.
-        time_unit : {'ms', 's'}, default 'ms'
-            Display unit for time ticks.
-        ax : matplotlib.axes.Axes | None, optional
-            Target Axes; created automatically if None.
-        style : str | Style | None, optional
-            Per-call brainplot style override.
+        data : mne.SourceEstimate | array-like | dict
+            :class:`mne.SourceEstimate`, 1-D ``(n_times,)`` or 2-D ``(n_sources, n_times)`` array, or ``{condition: data}``
+            for one panel per condition.
+        times : array-like of float | None
+            Strictly increasing sample times in seconds. Required for array inputs; MNE objects bring their own.
+        time_unit : "ms" | "s"
+            Unit written on the time axis. Arguments stay in seconds either way. Defaults to ``"ms"``.
+        colors : list of color | dict | None
+            One matplotlib colour per ROI trace, in order or by label. Valid only for up to 6 traces; raises ``ValueError``
+            when there are more than 6 traces.
+        labels : list of str | None
+            Legend names for up to 6 ROI traces (defaults to ``ROI 1``..``ROI N`` when multiple traces are drawn). Raises
+            ``ValueError`` when there are more than 6 traces.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        split : str | int | list | None
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Lower and upper end of the x axis. For time axes, values are in seconds. If None (default), what the data need.
+        ylim : tuple of float | None
+            Lower and upper end of the y axis, in the unit it shows. If None (default), what the curves need.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Parts
+        See Also
+        --------
+        brainplot.source.envelope : Mean and min–max envelope across all vertices.
+        brainplot.source.envelope_waveform : Source envelope beside a sensor-space ERP waveform.
+        brainplot.source.cortex : 3-D cortical surface map.
+
+        Notes
         -----
-        line : main curve (color, width, style, alpha)
-        event_line : vertical line at time zero (color, width, style, alpha)
-        legend : key (loc, ncol, size, color)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``line``: main curve (color, width, style, alpha)
+        - ``event_line``: vertical line at time zero (color, width, style, alpha)
+        - ``legend``: key (loc, ncol, size, color)
 
         Style any part via ``parts={'line': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        Peak vertex time courses of four cortical regions from ERP CORE N170 (Face minus Car):
+
+        >>> import brainplot as bp
+        >>> src = bp.datasets.n170_source()
+        >>> stc = src["surface"]
+        >>> fig = bp.source.traces(
+        ...     stc.data[list(src["peaks"].values())],
+        ...     times=stc.times,
+        ...     labels=list(src["peaks"]),
+        ...     ylabel="dSPM",
+        ... )
         """
 
 traces: _traces_fn
-r"""Draw a 2-D source-space activation time course or envelope on one Axes."""
+r"""Plot source-space activation time courses for ROIs or vertices."""
 
 class _envelope_waveform_fn(Protocol):
     panel: Any
@@ -311,12 +765,14 @@ class _envelope_waveform_fn(Protocol):
         stc: Any,
         evoked: Any,
         *,
-        picks: str | int | builtins.slice | Sequence[str | int] | np.ndarray | None = ...,
-        windows: tuple[float, float] | tuple[float, float, str] | Sequence[tuple[Any, ...]] | None = ...,
+        picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
+        mask_window: tuple[float, float] | Sequence[tuple[float, float]] | None = ...,
+        mask_title: str | Sequence[str] | None = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         style: str | Any | None = ...,
         invert_y: bool | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -328,26 +784,108 @@ class _envelope_waveform_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Source-space envelope (left) + sensor-space ROI ERP waveform (right) via mosaic.
+        Plot a source-space activity envelope beside a sensor-space ERP waveform.
 
-        Parts
+        Places :func:`brainplot.source.envelope` on the left and :func:`brainplot.erp.waveform` on the right. When the two
+        inputs have different time spans, both panels are cropped to their overlapping time range (or raise ``ValueError`` if
+        they do not overlap).
+
+        Parameters
+        ----------
+        stc : mne.SourceEstimate
+            Cortical source estimate drawn in the left panel.
+        evoked : mne.Evoked | dict
+            Sensor-space :class:`mne.Evoked` or ``{condition: mne.Evoked}`` mapping drawn in the right panel.
+        picks : str | list | dict | None
+            Channels for the ERP waveform panel. If ``"auto"`` (default), selects the posterior-most midline channel (e.g. Pz)
+            or the channel with the largest mean response.
+        mask_window : tuple of float | list of tuple | None
+            Time window ``(start, stop)`` to shade, in seconds, or a list of them.
+        mask_title : str | list of str | None
+            Name drawn above each shaded window, such as ``"N170"``.
+        colors : list of color | dict | None
+            One matplotlib colour per condition in the ERP waveform panel, in order or by condition name.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        invert_y : bool | None
+            If True, negative voltage points up. If None (default), the active style decides; the default style has positive
+            voltage up.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Lower and upper end of the x axis. For time axes, values are in seconds. If None (default), what the data need.
+        ylim : tuple of float | None
+            Lower and upper end of the y axis, in the unit it shows. If None (default), what the curves need.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
+
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
+
+        See Also
+        --------
+        brainplot.source.envelope : Standalone source activity envelope.
+        brainplot.erp.waveform : Standalone sensor-space ERP waveform.
+        brainplot.source.traces : Individual ROI source time courses.
+
+        Notes
         -----
-        line : main curve (color, width, style, alpha)
-        band : shaded interval around a curve (color, alpha, edge_width)
-        event_line : vertical line at time zero (color, width, style, alpha)
-        zero_line : line at value zero (color, width, style, alpha)
-        window : marked stretch of time or frequency (color, alpha)
-        window_name : name of a window, or of the moment a map shows (color, size, weight)
-        significance : mark of significant times, cells or electrodes (color, width, y, alpha)
-        name : name of an electrode, condition, state or region (color, size, weight, loc)
-        legend : key (loc, ncol, size, color)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``line``: main curve (color, width, style, alpha)
+        - ``band``: shaded interval around a curve (color, alpha, edge_width)
+        - ``event_line``: vertical line at time zero (color, width, style, alpha)
+        - ``zero_line``: line at value zero (color, width, style, alpha)
+        - ``window``: marked stretch of time or frequency (color, alpha)
+        - ``window_name``: name of a window, or of the moment a map shows (color, size, weight)
+        - ``significance``: mark of significant times, cells or electrodes (color, width, y, alpha)
+        - ``name``: name of an electrode, condition, state or region (color, size, weight, loc)
+        - ``legend``: key (loc, ncol, size, color)
 
         Style any part via ``parts={'line': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        Face minus Car dSPM envelope beside PO7/PO8/P7/P8 ERP waveforms:
+
+        >>> import brainplot as bp
+        >>> stc = bp.datasets.n170_source()["surface"]
+        >>> evs = bp.datasets.n170_average()
+        >>> fig = bp.source.envelope_waveform(
+        ...     stc,
+        ...     {"Face": evs["Face"], "Car": evs["Car"]},
+        ...     picks=["PO7", "PO8", "P7", "P8"],
+        ...     mask_window=(0.11, 0.15),
+        ...     mask_title="N170",
+        ... )
         """
 
 envelope_waveform: _envelope_waveform_fn
-r"""Source-space envelope (left) + sensor-space ROI ERP waveform (right) via mosaic."""
+r"""Plot a source-space activity envelope beside a sensor-space ERP waveform."""
 
 def __getattr__(name: str) -> Any: ...

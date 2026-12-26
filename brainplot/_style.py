@@ -344,6 +344,27 @@ def active_style_context() -> dict[str, Any]:
     return ctx
 
 
+def _resolve_palette(palette: Any) -> tuple[str, ...]:
+    if isinstance(palette, str):
+        try:
+            return _PALETTES[palette]
+        except KeyError as exc:
+            raise ValueError(f"unknown brainplot palette: {palette!r}") from exc
+    from collections.abc import Mapping
+
+    from matplotlib.colors import is_color_like
+
+    if isinstance(palette, Mapping):
+        raise ValueError(
+            "palette= takes a palette name or a sequence of colours; "
+            "to colour conditions by name ({condition: colour}), use colors=."
+        )
+    colors = tuple(palette)
+    if not colors or not all(is_color_like(color) for color in colors):
+        raise ValueError("palette must be a known name or a non-empty sequence of matplotlib colors")
+    return colors
+
+
 def _apply_overrides(
     base: Style,
     *,
@@ -369,18 +390,7 @@ def _apply_overrides(
 ) -> Style:
     out = base
     if palette is not None:
-        if isinstance(palette, str):
-            try:
-                colors = _PALETTES[palette]
-            except KeyError as exc:
-                raise ValueError(f"unknown brainplot palette: {palette!r}") from exc
-        else:
-            from matplotlib.colors import is_color_like
-
-            colors = tuple(palette)
-            if not colors or not all(is_color_like(color) for color in colors):
-                raise ValueError("palette must be a known name or a non-empty sequence of matplotlib colors")
-        out = replace(out, colors=colors)
+        out = replace(out, colors=_resolve_palette(palette))
 
     use_tone = tone if tone is not None else visual_tone
     if use_tone is not None:

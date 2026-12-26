@@ -1,8 +1,8 @@
 """Averages of many people as one table: a row per person and condition, with the ``mne.Evoked`` in a column.
 
 ``bp.read_evokeds`` puts the table together, and the figures take it with the names of its columns: ``hue="condition"``
-is the colour, ``split="group"`` a panel each, ``condition="Target"`` keeps those rows. Nothing is guessed: a column with
-several values that is not named, a person without a group or with other channels is an error that says which.
+is the colour, ``split="group"`` a panel each, ``condition="Target"`` keeps those rows. Without them conditions get colours
+and groups a panel each. A person without a group or with other channels is an error that says which.
 """
 
 from __future__ import annotations
@@ -19,10 +19,12 @@ import warnings
 import numpy as np
 
 from ._inputs import mean_evoked
+from ._namespace import caller_level
 from ._readers.validation import IngestionValidationError
 
 __all__ = [
     "NOTE",
+    "contra_ipsi",
     "difference",
     "drawn_from",
     "for_figure",
@@ -33,6 +35,7 @@ __all__ = [
 ]
 
 NOTE = "brainplot_note"
+_COMPARED = "brainplot_compared"  # the processing of these averages was compared
 PERSON = "_brainplot_person"  # column that names every person, when one column of the table does not
 _SUBJECT = ("subject", "sub", "participant", "participant_id", "id")
 _ENDINGS = (r"[-_]ave\.fif(\.gz)?$", r"[-_]epo\.fif(\.gz)?$", r"\.set$")  # averages first, then epochs
@@ -49,7 +52,9 @@ def _listed(names: Iterable[Any], most: int = 8) -> str:
 # ---------------------------------------------------------------- reading
 
 
-def read_evokeds(path: str | os.PathLike[str], groups: Any = None, *, exclude: Iterable[Any] = ()) -> Any:
+def read_evokeds(
+    path: str | os.PathLike[str], groups: Any = None, *, exclude: Iterable[Any] = (), keep_marked: bool = False
+) -> Any:
     """Read everybody's averages into one table: ``subject``, ``group``, ``condition``, ``evoked``.
 
     The table is an ordinary ``pandas.DataFrame``; add columns to it, or build one yourself.
@@ -57,14 +62,16 @@ def read_evokeds(path: str | os.PathLike[str], groups: Any = None, *, exclude: I
     Parameters
     ----------
     path : path
-        A folder with a file per person (``-ave.fif``, else ``-epo.fif`` or epoched ``.set``, averaged per event), or a
-        path that says what its parts mean: ``"data/{group}/{subject}-ave.fif"``, ``"{subject}_{condition}-ave.fif"``.
-        Every name in braces becomes a column.
+        A folder with a file per person (``-ave.fif``, else ``-epo.fif`` or epoched ``.set``, averaged per event), one
+        such file, or a path that says what its parts mean: ``"data/{group}/{subject}-ave.fif"``,
+        ``"{subject}_{condition}-ave.fif"``. Every name in braces becomes a column.
     groups : mapping | path | DataFrame | None, optional
         Who is in which group: ``{"HC": range(1, 23), "AD": ["sub-23", ...]}``, or a table with a row per person such
         as ``participants.tsv``, all of whose columns are kept. ``1`` finds ``sub-01``.
     exclude : iterable, optional
         People to leave out.
+    keep_marked : bool
+        Average also the epochs that EEGLAB or ERPLAB marked for rejection but left in the ``.set`` file.
     """
     import pandas as pd
 
@@ -77,11 +84,11 @@ def read_evokeds(path: str | os.PathLike[str], groups: Any = None, *, exclude: I
     files = {f: parts for f, parts in files.items() if _plain(parts["subject"]) not in skip}
     if not files:
         raise ValueError(f"{path}: everybody is excluded.")
-    rows = [{**parts, **has} for f, parts in files.items() for has in _averages_in(f, parts)]
+    rows = [{**parts, **has} for f, parts in files.items() for has in _averages_in(f, parts, keep_marked)]
     table = _numbered_per_group(pd.DataFrame(rows))
     if people is not None:
         table = _with_people(table, people[[_plain(p) not in skip for p in people["subject"]]])
-    columns = [c for c in table.columns if c not in ("subject", "condition", "evoked", "_file")]
+    columns = [c for c in table.columns if c not in ("subject", "condition", "evoked", "_file", "_epochs")]
     keys = ["subject", *columns, "condition"]
     if (again := table.duplicated(keys)).any():
         row = table[again].iloc[0]
@@ -90,17 +97,29 @@ def read_evokeds(path: str | os.PathLike[str], groups: Any = None, *, exclude: I
             f"{row['subject']} has {row['condition']!r} twice: {_listed(dict.fromkeys(both))}. Say what the parts of the "
             'path mean, such as "data/{group}/{subject}-ave.fif" or "{subject}/{session}/erp-ave.fif".'
         )
+    left_out = _left_out(table)
     table = table[[*keys, "evoked"]].reset_index(drop=True)
-    print(_summary(table))
+    print(_summary(table, named_people=("{" in str(path) or groups is not None)) + left_out)
     return table
 
 
-def _summary(table: Any) -> str:
+def _left_out(table: Any) -> str:
+    """How many epochs were marked in the files."""
+    marked, total = map(sum, zip(*table.drop_duplicates("_file")["_epochs"]))
+    if not marked:
+        return ""
+    return f"; {marked} of {total} epochs are marked for rejection and left out (keep_marked=True keeps them)"
+
+
+def _summary(table: Any, *, named_people: bool = False) -> str:
     who = table.drop_duplicates("subject")
     counts = who["group"].value_counts(sort=False) if "group" in table else {}
-    head = ", ".join(f"{g} {n}" for g, n in counts.items()) or f"{len(who)} people"
+    n = len(who)
+    is_people = named_people or all(str(s).lower().startswith("sub-") for s in who["subject"])
+    unit = ("person" if n == 1 else "people") if is_people else ("file" if n == 1 else "files")
+    head = ", ".join(f"{g} {c}" for g, c in counts.items()) or f"{n} {unit}"
     conditions = list(dict.fromkeys(table["condition"]))
-    out = f"{head}; condition: {_listed(conditions)}"
+    out = f"{head}; condition: {_listed(repr(c) if ',' in str(c) else c for c in conditions)}"
     for c in conditions:
         has = set(table["subject"][table["condition"] == c])
         if without := [p for p in who["subject"] if p not in has]:
@@ -205,7 +224,9 @@ def _by_template(path: str) -> dict[Path, dict[str, str]]:
 
 
 def _by_folder(root: Path) -> dict[Path, dict[str, str]]:
-    """All averages below the folder, without any all epochs."""
+    """All averages below the folder, or one file itself."""
+    if root.is_file():
+        return {root: {"subject": _person_of(root, None)}}
     if not root.is_dir():
         raise FileNotFoundError(f"{root} is not a folder.")
     there = [p for p in sorted(root.rglob("*")) if p.is_file() and not p.name.startswith(".")]
@@ -215,9 +236,13 @@ def _by_folder(root: Path) -> dict[Path, dict[str, str]]:
     raise ValueError(f"{root} holds no averages (-ave.fif) and no epochs (-epo.fif, .set).")
 
 
-def _person_of(path: Path, root: Path) -> str:
+def _person_of(path: Path, root: Path | None) -> str:
     """``sub-…`` in the path, else the name of the file."""
-    where = path.relative_to(root).as_posix() if path.is_relative_to(root) else path.name
+    where = (
+        path.as_posix()
+        if root is None
+        else (path.relative_to(root).as_posix() if path.is_relative_to(root) else path.name)
+    )
     if entity := re.findall(r"(?<![A-Za-z0-9])sub-[A-Za-z0-9]+", where):
         return entity[-1]
     return re.sub(r"([-_](ave|epo|raw|eeg|tfr|psd|spectrum|ica))?(\.[a-z0-9]+)(\.gz)?$", "", path.name, flags=re.I)
@@ -235,27 +260,51 @@ def one_person(files: Sequence[Path], root: Path) -> None:
         )
 
 
-def _averages_in(path: Path, parts: Mapping[str, str]) -> Iterator[dict[str, Any]]:
+def _averages_in(path: Path, parts: Mapping[str, str], keep_marked: bool) -> Iterator[dict[str, Any]]:
     """Condition and average of each row that a file gives."""
     import mne
 
+    counted = (0, 0)
     if re.search(_ENDINGS[0], path.name, flags=re.IGNORECASE):
         found = [ev for ev in mne.read_evokeds(path, verbose="error") if ev.kind == "average"]
         rows = [(ev.comment or "condition", ev) for ev in found]
+        if "condition" in parts:
+            if len(rows) != 1:
+                raise ValueError(f"{path} holds {len(rows)} averages, so {{condition}} in the path cannot name them.")
+            rows = [(parts["condition"], rows[0][1])]
     else:
-        from ._readers.eeg_io import read_epochs_any
+        from ._readers.eeg_io import eeglab_epoch_conditions, marked_epochs, read_epochs_any
 
         try:
             epochs = read_epochs_any(path)
         except Exception as exc:
             raise ValueError(f"{path}: not readable as epochs: {exc}") from exc
-        rows = [(name, epochs[name].average()) for name in epochs.event_id if len(epochs[name])]
-    if "condition" in parts:
-        if len(rows) != 1:
-            raise ValueError(f"{path} holds {len(rows)} averages, so {{condition}} in the path cannot name them.")
-        rows = [(parts["condition"], rows[0][1])]
+        per_epoch: list[list[str]] = []
+        if path.suffix.lower() == ".set":
+            from ._readers.fieldtrip import load_mat_file
+            from ._readers.schema import channel_type
+
+            mat = load_mat_file(path)
+            eeg = mat["EEG"] if "EEG" in mat else mat
+            per_epoch, order = eeglab_epoch_conditions(eeg, path=path)
+            marked = marked_epochs(eeg, len(epochs)) & (not keep_marked)
+            counted = (int(marked.sum()), len(epochs))
+            if marked.all():
+                raise ValueError(f"{path}: all epochs are marked for rejection; leave this person out with exclude=.")
+            if len(per_epoch) == len(epochs):
+                per_epoch = [own for own, bad in zip(per_epoch, marked) if not bad]
+            epochs = epochs[np.flatnonzero(~marked)]
+            types = {c: channel_type(c) for c, t in zip(epochs.ch_names, epochs.get_channel_types()) if t == "eeg"}
+            epochs.set_channel_types({c: t for c, t in types.items() if t != "eeg"}, verbose="error")
+        if "condition" in parts:
+            rows = [(parts["condition"], epochs.average())]
+        elif per_epoch and len(per_epoch) == len(epochs):
+            where = {c: [i for i, own in enumerate(per_epoch) if c in own] for c in order}
+            rows = [(c, epochs[i].average()) for c, i in where.items() if i]
+        else:
+            rows = [(name, epochs[name].average()) for name in epochs.event_id if len(epochs[name])]
     for condition, ev in rows:
-        yield {"condition": condition, "evoked": ev, "_file": path.as_posix()}
+        yield {"condition": condition, "evoked": ev, "_file": path.as_posix(), "_epochs": counted}
 
 
 # ---------------------------------------------------------------- the table
@@ -267,6 +316,7 @@ def one_name_each(data: Any, kwargs: dict[str, Any], *, joined: bool = False) ->
     ``subject=["group", "id"]`` names people by several columns; a column called ``group`` is used without asking.
     ``joined`` is for figures that join the values of one person.
     """
+    from ._namespace import caller_level
     from ._render.modalities import subject_column
 
     who, columns = kwargs.get("subject"), list(data.columns)
@@ -288,10 +338,15 @@ def one_name_each(data: Any, kwargs: dict[str, Any], *, joined: bool = False) ->
         parts = [group, who]
         note = f"The same {who} in several levels of {group} is taken as different people."
         warnings.warn(
-            f"{note} If they are the same people, call the column something other than {group!r}.", stacklevel=4
+            f"{note} If they are the same people, call the column something other than {group!r}.",
+            stacklevel=caller_level(),
         )
     out = data.copy()
-    out[PERSON] = [" ".join(map(str, row)) for row in zip(*(data[c] for c in parts))]
+    rows = [tuple(map(str, row)) for row in zip(*(data[c] for c in parts))]
+    names = {row: " ".join(row) for row in rows}
+    if len(set(names.values())) < len(names):  # "New York" + "1" and "New" + "York 1"
+        names = {row: repr(row) for row in rows}
+    out[PERSON] = [names[row] for row in rows]
     kwargs["subject"] = PERSON
     if note:
         out.attrs[NOTE] = note
@@ -307,6 +362,145 @@ def _evoked_column(table: Any) -> str | None:
 def holds_evokeds(data: Any) -> bool:
     """Whether it is a table with a column of ``mne.Evoked``."""
     return _evoked_column(data) is not None
+
+
+def _is_evoked(obj: Any) -> bool:
+    return (type(obj).__module__ or "").split(".", 1)[0] == "mne" and "Evoked" in type(obj).__name__
+
+
+def _normalize_lateral_pairs(picks: Any) -> list[tuple[str, str]]:
+    """Validate ``picks`` as a ``(left, right)`` electrode pair or a sequence of such pairs."""
+    if isinstance(picks, (str, bytes)) or not isinstance(picks, Sequence) or not picks:
+        raise TypeError(
+            f"bp.contra_ipsi(): picks must be a (left, right) pair such as ('PO7', 'PO8') or a list of pairs; got {picks!r}."
+        )
+    raw = [picks] if len(picks) == 2 and all(isinstance(x, str) for x in picks) else list(picks)
+    pairs: list[tuple[str, str]] = []
+    for item in raw:
+        if (
+            isinstance(item, (str, bytes))
+            or not isinstance(item, Sequence)
+            or len(item) != 2
+            or not all(isinstance(ch, str) and ch for ch in item)
+        ):
+            raise TypeError(f"bp.contra_ipsi(): each pair in picks must be two electrode names; got {item!r}.")
+        left_ch, right_ch = item
+        if left_ch == right_ch or (left_ch, right_ch) in pairs:
+            raise ValueError(f"bp.contra_ipsi(): invalid or duplicate pair ({left_ch!r}, {right_ch!r}).")
+        m_l, m_r = re.search(r"(\d+)$", left_ch), re.search(r"(\d+)$", right_ch)
+        n_l, n_r = (int(m_l.group(1)) if m_l else None), (int(m_r.group(1)) if m_r else None)
+        if (n_l is not None and n_l % 2 == 0) or (n_r is not None and n_r % 2 == 1):
+            hint = (
+                f"write ({right_ch!r}, {left_ch!r})"
+                if (n_l is not None and n_r is not None and n_l % 2 == 0 and n_r % 2 == 1)
+                else "put odd (left) first and even (right) second"
+            )
+            raise ValueError(
+                f"bp.contra_ipsi(): pair ({left_ch!r}, {right_ch!r}) is in the wrong order (odd = left, even = right); {hint}."
+            )
+        pairs.append((left_ch, right_ch))
+    return pairs
+
+
+def contra_ipsi(
+    left: Any,
+    right: Any,
+    picks: tuple[str, str] | Sequence[tuple[str, str]] = ("PO7", "PO8"),
+) -> dict[str, Any]:
+    """Contralateral and ipsilateral averages from left- and right-sided stimuli or responses.
+
+    For lateralised components such as N2pc, SPCN, CDA and LRP. Returns ``{"Contralateral": ..., "Ipsilateral": ...}``
+    as one :class:`mne.Evoked` each (for single-Evoked input) or a list of one per person (for any iterable such as a
+    list, tuple, array, or :class:`pandas.Series`). When passing columns cut from a table, ``left`` and ``right`` must
+    be in the same person order; brainplot cannot verify subject identity from a bare Series. Each pair becomes one
+    channel named ``"left/right"`` (e.g. ``"PO7/PO8"``) with no scalp position.
+
+    Parameters
+    ----------
+    left : mne.Evoked | iterable of mne.Evoked
+        Average(s) for the stimulus (or responding hand) on the left.
+    right : mne.Evoked | iterable of mne.Evoked
+        Average(s) for the stimulus (or responding hand) on the right, in the same person order as ``left``.
+    picks : (str, str) | sequence of (str, str), default ("PO7", "PO8")
+        One ``(left_electrode, right_electrode)`` pair or a list of pairs. Odd numbers are left, even numbers right.
+
+    Returns
+    -------
+    dict[str, mne.Evoked | list[mne.Evoked]]
+        ``{"Contralateral": ..., "Ipsilateral": ...}`` preserving ``baseline`` and filter cut-offs when all inputs agree.
+    """
+    import mne
+
+    pairs = _normalize_lateral_pairs(picks)
+    is_iter = lambda x: isinstance(x, Iterable) and not isinstance(x, (str, bytes, Mapping))
+    if _is_evoked(left) and _is_evoked(right):
+        single, left_list, right_list = True, [left], [right]
+    elif is_iter(left) and is_iter(right):
+        single, left_list, right_list = False, list(left), list(right)
+        if not left_list or len(left_list) != len(right_list):
+            raise ValueError(
+                f"bp.contra_ipsi(): left has {len(left_list)} subjects and right has {len(right_list)}; "
+                "pass non-empty iterables of the same length in the same person order."
+            )
+        if not all(_is_evoked(ev) for ev in (*left_list, *right_list)):
+            raise TypeError("bp.contra_ipsi(): every element of left and right must be an mne.Evoked.")
+    else:
+        raise TypeError(
+            "bp.contra_ipsi(): left and right must both be mne.Evoked or both be iterables of mne.Evoked "
+            f"(e.g. list or pandas Series); got {type(left).__name__} and {type(right).__name__}."
+        )
+
+    ref = left_list[0]
+    ref_chs, ref_times = list(ref.ch_names), np.asarray(ref.times, dtype=float)
+    needed = list(dict.fromkeys(ch for pair in pairs for ch in pair))
+    if missing := [ch for ch in needed if ch not in ref_chs]:
+        raise ValueError(
+            f"bp.contra_ipsi(): electrode(s) {_listed(missing)} not found; available channels: {_listed(ref_chs)}."
+        )
+
+    all_evs = (*left_list, *right_list)
+    for ev in all_evs:
+        if list(ev.ch_names) != ref_chs:
+            raise ValueError("bp.contra_ipsi(): channels or channel order differ across inputs; align channels first.")
+        ev_t = np.asarray(ev.times, dtype=float)
+        if ev_t.shape != ref_times.shape or not np.allclose(ev_t, ref_times, rtol=0, atol=1e-9):
+            raise ValueError("bp.contra_ipsi(): time grids differ across inputs; resample or crop to one grid.")
+        if bad := [ch for ch in needed if ch in (ev.info.get("bads") or ())]:
+            raise ValueError(
+                f"bp.contra_ipsi(): picked electrode(s) {_listed(bad)} are marked bad; run ev.interpolate_bads() first."
+            )
+
+    info = mne.create_info([f"{l}/{r}" for l, r in pairs], float(ref.info["sfreq"]), "eeg", verbose="ERROR")
+    for key in ("highpass", "lowpass"):
+        vals = {ev.info.get(key) for ev in all_evs}
+        if len(vals) == 1 and (val := next(iter(vals))) is not None:
+            with info._unlock():
+                info[key] = val
+    baselines = {getattr(ev, "baseline", None) for ev in all_evs}
+    common_baseline = next(iter(baselines)) if len(baselines) == 1 else None
+
+    l_idx = [ref_chs.index(l) for l, _ in pairs]
+    r_idx = [ref_chs.index(r) for _, r in pairs]
+    contra_out, ipsi_out = [], []
+    for ev_l, ev_r in zip(left_list, right_list):
+        d_l, d_r = np.asarray(ev_l.data, dtype=float), np.asarray(ev_r.data, dtype=float)
+        nave = max(1, int(round(float(getattr(ev_l, "nave", 1)) + float(getattr(ev_r, "nave", 1)))))
+        for out_list, arr, label in (
+            (contra_out, 0.5 * (d_l[r_idx] + d_r[l_idx]), "Contralateral"),
+            (ipsi_out, 0.5 * (d_l[l_idx] + d_r[r_idx]), "Ipsilateral"),
+        ):
+            ev_new = mne.EvokedArray(
+                arr, info.copy(), tmin=float(ref_times[0]), comment=label, nave=nave, verbose="ERROR"
+            )
+            if common_baseline is not None:
+                ev_new.baseline = common_baseline
+            out_list.append(ev_new)
+
+    return (
+        {"Contralateral": contra_out[0], "Ipsilateral": ipsi_out[0]}
+        if single
+        else {"Contralateral": contra_out, "Ipsilateral": ipsi_out}
+    )
 
 
 def difference(table: Any, **columns: Sequence[str]) -> Any:
@@ -342,8 +536,56 @@ def difference(table: Any, **columns: Sequence[str]) -> Any:
         why = f"; {_listed(varying)} differ between its rows" if varying else ""
         raise ValueError(f"Nobody has both {first!r} and {second!r}{why}.")
     out = type(table)(rows, columns=table.columns)
-    out.attrs = {**table.attrs, NOTE: " ".join(filter(None, [table.attrs.get(NOTE), _without(lacking)]))}
+    # the differences keep only the settings of the first condition
+    averages = [(str(p), str(c), ev) for p, c, ev in zip(table[who], table[column], table[value])]
+    said = _doubts(_unlike(averages))
+    out.attrs = {**table.attrs, _COMPARED: True}
+    out.attrs[NOTE] = " ".join(filter(None, [table.attrs.get(NOTE), said, _without(lacking)]))
     return out
+
+
+def _with_difference(table: Any, options: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+    """The table with the difference taken, and ``options`` that name it."""
+    table, taken = _take_difference(table)
+    if taken is None:
+        return table, options
+    label = f"{taken} (µV)" if len(taken) <= 28 else "Difference (µV)"
+    return table, {"ylabel": label, "_chosen": {"_difference": taken}, **options}
+
+
+def _take_difference(table: Any) -> tuple[Any, str | None]:
+    """First minus second of the two conditions, or of the factor with two levels; a table of differences as it is."""
+    from ._design import factors_of
+
+    if "condition" not in table or any(
+        " − " in str(v) for c in table if table[c].dtype.kind in "OSUT" for v in table[c].unique()
+    ):
+        return table, None
+    names = list(dict.fromkeys(table["condition"].astype(str)))
+    if len(names) == 2:
+        levels = [n.split("/") for n in names]
+        own = [[p for p in a if p not in b] or a for a, b in (levels, levels[::-1])]  # "Face/Old", "Face/Young"
+        return difference(table, condition=names), " − ".join("/".join(p) for p in own)
+    parts = dict(zip(names, factors_of(names) or ()))
+    two = [i for i, levels in enumerate(zip(*parts.values())) if len(set(levels)) == 2]
+    if len(names) < 2:
+        warnings.warn(
+            f"erp.difference got one condition, {names[0]!r}, and draws it as it is: it has to be a difference already.",
+            stacklevel=caller_level(),
+        )
+        return table, None
+    if not two:
+        raise ValueError(
+            f"erp.difference shows one condition minus another; the table has {len(names)}. Choose two with "
+            f"bp.difference(table, condition=({names[0]!r}, {names[1]!r}))."
+        )
+    pair = list(dict.fromkeys(p[two[-1]] for p in parts.values()))
+    rest = {n: "/".join(v for i, v in enumerate(p) if i != two[-1]) for n, p in parts.items()}
+    apart = table.assign(
+        condition=table["condition"].astype(str).map(rest),
+        _level=table["condition"].astype(str).map({n: p[two[-1]] for n, p in parts.items()}),
+    )
+    return difference(apart, _level=pair).drop(columns="_level"), " − ".join(pair)
 
 
 def _named_subject(table: Any) -> str:
@@ -394,14 +636,98 @@ def _grid_text(grid: tuple[float, float, int]) -> str:
     return f"{sfreq:g} Hz, {1000 * start:.0f} to {1000 * (start + (n - 1) / sfreq):.0f} ms"
 
 
-def _alike(averages: Sequence[tuple[str, str, Any]], picks: Any) -> list[Any]:
+_FLAT_V = 1e-12  # peak to peak, in volts; no living electrode is as quiet
+
+
+def _processing(ev: Any) -> dict[str, str]:
+    """What the file says about filter, baseline and reference; averages that differ in it should not be averaged."""
+    info = ev.info
+    low, high = float(info["highpass"] or 0), float(info["lowpass"] or np.inf)
+    return {
+        "high-pass filter": f"{low:g} Hz" if low else "none",
+        "low-pass filter": f"{high:g} Hz" if high < info["sfreq"] / 2 - 1e-6 else "none",
+        "baseline": "none" if ev.baseline is None else "{:.0f} to {:.0f} ms".format(*(1000 * b for b in ev.baseline)),
+        "reference": "set in MNE" if info["custom_ref_applied"] else "as recorded",
+    }
+
+
+def _some(names: Iterable[str]) -> str:
+    names = list(dict.fromkeys(names))
+    return "; ".join(names[:3]) + (f"; and {len(names) - 3} more" if len(names) > 3 else "")
+
+
+def _unlike(averages: Sequence[tuple[str, str, Any]], table: Any = None) -> list[str]:
+    """A sentence for each processing step that is not the same in all ``(person, condition, Evoked)`` of ``table``."""
+    if table is not None and table.attrs.get(_COMPARED):
+        return []
+    where = [", ".join(filter(None, (person, condition))) for person, condition, _ in averages]
+    steps, said = [_processing(ev) for *_, ev in averages], []
+    for step in steps[0] if steps else ():
+        most = Counter(s[step] for s in steps).most_common(1)[0][0]
+        if odd := [f"{w}: {s[step]}" for w, s in zip(where, steps) if s[step] != most]:
+            said.append(f"The {step} is not the same in all averages: {most}, but {_some(odd)}.")
+    return said
+
+
+def _flat(averages: Sequence[tuple[str, str, Any]], picks: Any) -> list[str]:
+    """A sentence naming the channels that do not change over time, of those drawn."""
+    found: dict[str, list[str]] = {}
+    for person, condition, ev in averages:
+        asked = {p for v in (picks.values() if isinstance(picks, Mapping) else [picks]) for p in np.ravel(v)}
+        drawn = asked & set(ev.ch_names) or set(ev.ch_names)
+        for name, span in zip(ev.ch_names, np.ptp(ev.data, axis=1)):
+            if span < _FLAT_V and name in drawn - set(ev.info["bads"]):
+                found.setdefault(name, []).append(", ".join(filter(None, (person, condition))))
+    alike: dict[tuple[str, ...], list[str]] = {}
+    for name, where in found.items():
+        alike.setdefault(tuple(where), []).append(name)
+    return [
+        f"{_listed(names)} {'is' if len(names) == 1 else 'are'} flat{f' in {_some(where)}' if any(where) else ''}: "
+        "the reference, or a dead electrode to interpolate."
+        for where, names in alike.items()
+    ]
+
+
+def _doubts(said: Sequence[str]) -> str:
+    """Warn about each sentence at the caller; together they go into the caption."""
+    for sentence in said:
+        warnings.warn(sentence, stacklevel=caller_level())
+    return " ".join(said)
+
+
+def check_averages(data: Any, options: dict[str, Any]) -> bool:
+    """Warn about flat channels and unlike processing in ``Evoked`` or ``{condition: [Evoked, ...]}``.
+
+    Not for what was checked before (``_checked``), nor inside a figure being drawn. Says whether it found averages.
+    """
+    from ._parts import drawing
+
+    averages = []
+    for name, value in data.items() if isinstance(data, Mapping) else [("", data)]:
+        several = isinstance(value, (list, tuple))
+        for i, ev in enumerate(value if several else [value], start=1):
+            if _is_evoked(ev):
+                averages.append((f"number {i}" if several else "", str(name), ev))
+    if not options.pop("_checked", False) and not drawing():
+        _doubts([*_unlike(averages), *_flat(averages, options.get("picks"))])
+    return bool(averages)
+
+
+def _alike(averages: Sequence[tuple[str, str, Any]], picks: Any, *, caller: str = "bp.erp.waveform") -> list[Any]:
     """``[(person, condition, Evoked)]`` with the channels most of them have, in one order; who differs is named."""
+    from ._masks import validate_picks
+
     evokeds = [ev for *_, ev in averages]
+    if picks is not None and evokeds:
+        validate_picks(evokeds[0], picks, caller=caller)
     grid = Counter(map(_grid, evokeds)).most_common(1)[0][0]
     names = list(Counter(tuple(ev.ch_names) for ev in evokeds).most_common(1)[0][0])
-    asked = [picks] if isinstance(picks, str) else list(picks or [])
+    if isinstance(picks, Mapping):
+        asked = [ch for v in picks.values() for ch in ([v] if isinstance(v, str) else list(v))]
+    else:
+        asked = [picks] if isinstance(picks, str) else list(picks or [])
     if any(p in names for p in asked):  # else a channel type
-        names = asked
+        names = list(dict.fromkeys(asked))
     odd = []
     for person, condition, ev in averages:
         where = f"{person}, {condition}" if condition else person
@@ -423,27 +749,50 @@ def _alike(averages: Sequence[tuple[str, str, Any]], picks: Any) -> list[Any]:
 # ---------------------------------------------------------------- into the figures
 
 
-def for_figure(table: Any, figure: str, options: dict[str, Any]) -> tuple[Any, dict[str, Any], str]:
+def _pop_role_columns(table: Any, options: dict[str, Any]) -> tuple[list[str], list[str], list[str], bool, bool]:
+    """Pop ``hue``, ``split``, ``within`` from *options*, tracking explicit no-split / no-hue requests."""
+    from ._auto import is_off
+
+    hue_raw = options.pop("hue", "auto")
+    split_raw = options.pop("split", "auto")
+    within_raw = options.pop("within", None)
+    hue_off = hue_raw != "auto" and is_off(hue_raw)
+    split_off = split_raw != "auto" and is_off(split_raw)
+    hue = [] if (hue_raw == "auto" or hue_off) else _columns(table, hue_raw, "hue")
+    split = [] if (split_raw == "auto" or split_off) else _columns(table, split_raw, "split")
+    within = _columns(table, within_raw, "within")
+    return hue, split, within, split_off, hue_off
+
+
+def for_figure(
+    table: Any, figure: str, options: dict[str, Any], *, whole: bool = True
+) -> tuple[Any, dict[str, Any], str]:
     """The table as ``{"HC/Target": [Evoked, ...]}``, the arguments that go with it, and what the caption says.
 
-    An argument named like a column, and unlike those of the figure, chooses rows.
+    An argument named like a column, and unlike those of the figure, chooses rows. ``whole`` is False for one panel of
+    a figure, which cannot be split.
     """
     from ._signature import arguments
 
     options = dict(options)
-    if figure not in (*_CURVES, *_MAPS):
-        raise TypeError(f"{figure} does not take a table of averages; these do: {', '.join((*_CURVES, *_MAPS))}.")
+    if figure not in (*_CURVES, *_MAPS, "waveform_topomap_bar"):
+        raise TypeError(
+            f"{figure} does not take a table of averages; these do: {', '.join((*_CURVES, *_MAPS, 'waveform_topomap_bar'))}."
+        )
     if options.get("stat_test") is not None:
         raise ValueError("stat_test= pairs rows of two lists; with a table of people test with your own model.")
-    known = arguments(figure)
+    known = arguments(figure) | {"order", "labels"}
     table = _chosen(table, {c: options.pop(c) for c in list(options) if c in table.columns and c not in known})
+    if figure == "difference":
+        table, options = _with_difference(table, options)
     table = one_name_each(table, options)
     who, value = options.pop("subject", None) or _named_subject(table), _evoked_column(table)
-    hue, split, within = (_columns(table, options.pop(a, None), a) for a in ("hue", "split", "within"))
-    if hue and figure not in (*_CURVES, "waveform_topomap"):
+    hue, split, within, split_off, hue_off = _pop_role_columns(table, options)
+    ways = ("hue", "split") if figure in (*_CURVES, "waveform_topomap", "waveform_topomap_bar") else ("split",)
+    if hue and "hue" not in ways:
         raise ValueError(f"{figure} has no colour for hue=; split={hue[0]!r} draws one each.")
-    used = [*hue, *(c for c in split if c not in hue)]
-    _check_named(table, who, used, value)
+    used = _chosen_by_itself(table, who, value, figure, options, hue, split, ways, whole, split_off, hue_off)
+    _check_named(table, who, used, value, ways, split_off=split_off)
     table, lacking = _complete(table, who, used, within) if within else (table, {})
     levels = {c: _levels(table[c], c) for c in used}
     cells = {}
@@ -453,8 +802,14 @@ def for_figure(table: Any, figure: str, options: dict[str, Any]) -> tuple[Any, d
             cells[cell] = dict(zip(rows[who], rows[value]))
     names = {cell: "/".join(levels[c][v] for c, v in zip(used, cell)) or _only_name(table) for cell in cells}
     flat = [(p, names[cell], ev) for cell, has in cells.items() for p, ev in has.items()]
+    said = _doubts([*_unlike(flat, table), *_flat(flat, options.get("picks"))])
+    options["_checked"] = True
     same = iter(
-        _alike(flat, options.get("picks") if figure in ("waveform", "difference") and "inset" not in options else None)
+        _alike(
+            flat,
+            options.get("picks") if figure in ("waveform", "difference") and "inset" not in options else None,
+            caller=f"bp.erp.{figure}",
+        )
     )
     data: Any = {names[cell]: [next(same) for _ in has] for cell, has in cells.items()}
     if figure == "difference":
@@ -473,7 +828,77 @@ def for_figure(table: Any, figure: str, options: dict[str, Any]) -> tuple[Any, d
     if within:
         options["within"] = tuple(i for c in within for i in places[c])
     about = ["Every person counts once in a mean.", _n_text(cells, used, levels), _without(lacking)]
-    return data, options, " ".join(filter(None, [table.attrs.get(NOTE), *about]))
+    return data, options, " ".join(filter(None, [table.attrs.get(NOTE), said, *about]))
+
+
+def _chosen_by_itself(
+    table, who, value, figure, options, hue, split, ways, whole, split_off=False, hue_off=False
+) -> list[str]:
+    """Fill ``hue``, ``split``, ``picks`` and ``windows`` where they are open; the columns the figure shows."""
+    from ._auto import eeg_defaults
+
+    whole = whole and options.get("ax") is None and options.get("subfig") is None
+    filled = _fill(
+        table,
+        who,
+        value,
+        hue,
+        split,
+        ways if whole or figure == "topomap" else ways[:1],
+        split_off=split_off,
+        hue_off=hue_off,
+    )
+    eeg_defaults(figure, list(table[value]), options, whole=whole)
+    if filled:
+        options["_chosen"] = {**filled, **options.get("_chosen", {})}
+    used = [*hue, *(c for c in split if c not in hue)]
+    options["_unseen"] = _unseen(table, who, used, value)
+    return used
+
+
+def _fill(
+    table: Any,
+    who: str,
+    value: str,
+    hue: list[str],
+    split: list[str],
+    ways: Sequence[str],
+    *,
+    split_off: bool = False,
+    hue_off: bool = False,
+) -> dict[str, str | tuple[str, ...]]:
+    """Put the columns nobody named into ``hue`` and ``split``: conditions into colours, groups into panels."""
+    before = {"hue": len(hue), "split": len(split)}
+    open_hue = "hue" in ways and not hue and not hue_off
+    open_split = "split" in ways and not split and not split_off
+    if not (open_hue or open_split):
+        return {}
+    group = [c for c in table if str(c).lower() == "group" and c not in (*hue, *split) and table[c].nunique() > 1]
+    if open_split:
+        split += group
+    conditions = hue if open_hue else split
+    if table.duplicated([who, *hue, *split]).any():
+        within = _varying(table, who, [*hue, *split, value])
+        for c in sorted(within, key=lambda c: str(c).lower() != "condition"):
+            if len(conditions) < 2 and table.duplicated([who, *hue, *split]).any():
+                conditions.append(c)
+    if open_hue and not open_split and not split_off:
+        hue += [c for c in group if c not in hue]
+    filled = {"hue": hue, "split": split}
+    return {k: v[0] if len(v) == 1 else tuple(v) for k, v in filled.items() if len(v) > before[k]}
+
+
+def _unseen(table: Any, who: str, used: Sequence[str], value: str) -> list[str]:
+    """Columns that divide the people into a few groups which the figure does not show."""
+    seen: list[str] = [c for c in used if c in table]
+    out = []
+    for c in table.columns:
+        if c in (who, value, *used) or table[c].dtype.kind in "iufc" or not 2 <= table[c].nunique() <= 6:
+            continue
+        if any(len(table[[c, s]].drop_duplicates()) == table[s].nunique() for s in seen):
+            continue  # says no more than a column on show
+        out.append(c)
+    return out
 
 
 def _columns(table: Any, wanted: Any, arg: str) -> list[str]:
@@ -498,21 +923,25 @@ def _levels(column: Any, name: str) -> dict[Any, str]:
     return {v: str(v) if factors else str(v).replace("/", "∕") for v in there}
 
 
-def _check_named(table: Any, who: str, used: Sequence[str], value: str) -> None:
+def _check_named(
+    table: Any, who: str, used: Sequence[str], value: str, ways: Sequence[str], *, split_off: bool = False
+) -> None:
     """Refuse a mean over what nobody said: several rows of one person, or several groups."""
     if table.duplicated([who, *used]).any():
         over = _varying(table, who, [*used, value])
         if not over:
             row = table[table.duplicated([who, *used])].iloc[0]
             raise ValueError(f"{row[who]} has several rows for {_listed(row[c] for c in used) or 'one curve'}.")
-    else:
+    elif not split_off:
         over = [c for c in table if str(c).lower() == "group" and c not in used and table[c].nunique() > 1]
+    else:
+        over = []
     if over:
         c = over[0]
         one = next(iter(dict.fromkeys(table[c])))
         raise ValueError(
-            f"{c} has {table[c].nunique()} values ({_listed(dict.fromkeys(table[c]), 4)}): draw them with hue={c!r} or "
-            f"split={c!r}, or keep one with {c}={one!r}."
+            f"{c} has {table[c].nunique()} values ({_listed(dict.fromkeys(table[c]), 4)}): draw them with "
+            f"{' or '.join(f'{way}={c!r}' for way in ways)}, or keep one with {c}={one!r}."
         )
 
 

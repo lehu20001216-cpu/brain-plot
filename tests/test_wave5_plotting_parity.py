@@ -109,8 +109,11 @@ def test_tfr_joint_average_tfr_and_windows() -> None:
         assert isinstance(disp, bp.Display)
         assert disp.kind == "tfr_joint"
         assert disp.ax.get_yscale() == "log"
-        # 1 main spectrogram + 2 topomaps + 1 colorbar
-        assert len(disp.fig.axes) == 4
+        # 1 main spectrogram + 2 topomaps + a colorbar for the image and one for the maps
+        assert len(disp.fig.axes) == 5
+        assert [cax._colorbar.vmax for cax in disp.fig._brainplot_cbar_axes] == [
+            disp.fig._brainplot_limits[k][1] for k in ("vlim", "map_vlim")
+        ]
         # Callout connectors attached to root figure
         connectors = [a for a in disp.fig.artists if isinstance(a, ConnectionPatch)]
         assert len(connectors) == 2
@@ -127,7 +130,7 @@ def test_tfr_joint_alias_epochs_tfr_and_array() -> None:
     disp1 = bp.tfr.tfr_topomap(etfr, timefreqs=[(0.2, 10.0), (0.4, 16.0)])
     try:
         assert disp1.kind == "tfr_joint"
-        assert len(disp1.fig.axes) == 4
+        assert len(disp1.fig.axes) == 5
     finally:
         disp1.close()
 
@@ -206,9 +209,10 @@ def test_tfr_joint_and_topo_grid_validation_and_subfig() -> None:
     FigureCanvasAgg(fig)
     sf1, sf2 = fig.subfigures(1, 2)
     tfr = _make_average_tfr()
-    d_j = bp.tfr.tfr_topomap(tfr, timefreqs=[(0.3, 10.0)], subfig=sf1)
+    with pytest.raises(ValueError, match="its own figure"):
+        bp.tfr.tfr_topomap(tfr, timefreqs=[(0.3, 10.0)], subfig=sf1)
     d_g = bp.tfr.tfr(tfr, subfig=sf2, by="electrode")
-    assert d_j.fig is fig and d_g.fig is fig
+    assert d_g.fig is fig
 
 
 # ---------------------------------------------------------------------------

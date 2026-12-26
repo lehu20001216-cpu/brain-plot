@@ -21,7 +21,7 @@ from numbers import Real
 import re
 from typing import Any
 
-from ._design import design_colors, factors_of, shown
+from ._design import DASHES, design_colors, design_dashes, factors_of, shown
 
 
 PARTS: dict[str, str] = {
@@ -140,13 +140,13 @@ AS_DRAWN: dict[str, dict[str, dict[str, Any]]] = {
         "legend": _LEGEND,
     },
     "raincloud": {"density": _FILL, "point": _DOT, "box": _RULE, "median": _DOT},
-    "box": {"box": _FILL, "whisker": _STROKE, "median": _STROKE, "point": _DOT},
+    "box": {"box": _FILL, "whisker": _STROKE, "median": _STROKE, "point": _DOT, "legend": _LEGEND},
     "violin": {"density": _FILL, "box": _RULE, "median": _DOT},
-    "bar": {"bar": _FILL, "point": _DOT, "errorbar": _BARS},
+    "bar": {"bar": _FILL, "point": _DOT, "errorbar": _BARS, "legend": _LEGEND},
     "paired": {"link": _STROKE, "point": _DOT, "estimate": _DOT, "errorbar": _BARS, "stat_text": _TEXT_LOOK},
     "histogram": {"bar": _FILL, "legend": _LEGEND},
     "ecdf": {"line": _STROKE, "legend": _LEGEND},
-    "qq": {"point": _DOT, "fit": _STROKE},
+    "qq": {"point": _DOT, "fit": _STROKE, "legend": _LEGEND},
     "scatter": {"point": _DOT, "band": _AREA, "fit": _STROKE, "stat_text": _TEXT_LOOK, "legend": _LEGEND},
     "forest": {"estimate": _DOT, "errorbar": _BARS, "zero_line": _STROKE},
     "heatmap": {
@@ -282,6 +282,7 @@ _NO_EFFECT: dict[str, set[str]] = {
     "connectogram": _CELLS - {"palette"} | {"grid", "spines", "font_size"},
     **dict.fromkeys(("network", "slice"), _CELLS | {"grid", "spines", "font_size"}),
     "butterfly_topomap": {"palette", "panel_label_case", "accessible"},
+    "topomap_waveform": {"panel_label_case", "topomap_sensors"},
     "tfr_topomap": _CELLS - {"topomap_sensors"} | {"grid"},
     "erpimage_waveform": {"panel_label_case", "accessible", "topomap_sensors"},
     "topomap_erpimage_psd_variance": {"panel_label_case", "invert_y", "accessible"},
@@ -300,13 +301,40 @@ _LEGEND_SPOTS = {"above", "top_strip", "best", "center", "right", "center left",
 }
 
 
+NAMED_WIDTHS_MM: dict[str, float] = {"single": 85.0, "double": 180.0}
+
+
+def _parse_size_mm(size_mm: Any) -> tuple[float, float | None]:
+    """Parse ``size_mm`` as ``'single'`` (85 mm), ``'double'`` (180 mm), or ``(width_mm, height_mm)``."""
+    if isinstance(size_mm, str):
+        key = size_mm.strip().lower()
+        if key in NAMED_WIDTHS_MM:
+            return NAMED_WIDTHS_MM[key], None
+        raise ValueError(f"size_mm={size_mm!r}: use 'single' (85 mm), 'double' (180 mm), or (width_mm, height_mm).")
+    try:
+        w, h = size_mm
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"size_mm={size_mm!r}: use 'single' (85 mm), 'double' (180 mm), or (width_mm, height_mm)."
+        ) from exc
+    if h is None:
+        _check_value("size_mm", "size", w)
+        if float(w) < 15:
+            raise ValueError(f"size_mm is width in millimetres; {size_mm!r} is too small to draw in.")
+        return float(w), None
+    _check_value("size_mm", "size", [w, h])
+    if min(float(w), float(h)) < 15:
+        raise ValueError(f"size_mm is width and height in millimetres; {size_mm!r} is too small to draw in.")
+    return float(w), float(h)
+
+
 @dataclass
 class _Call:
     """What one public call asked for, and what became of it."""
 
     parts: Mapping[str, Any]
     style_args: frozenset[str]
-    size_mm: tuple[float, float] | None = None
+    size_mm: tuple[float, float | None] | None = None
     parent: _Call | None = None
     figure: str | None = None
     asked: set[str] = field(default_factory=set)  # keys of ``parts`` that reached a part about to be drawn
@@ -325,7 +353,8 @@ def _options(names: Iterable[str]) -> str:
 
 
 def _nearest(word: str, options: Iterable[str]) -> str:
-    close = get_close_matches(word, list(options), 1, 0.6)
+    choices = [opt for opt in options if opt != word and not opt.startswith(f"{word}_")]  # not its text size
+    close = get_close_matches(word, choices, 1, 0.6)
     return f" (did you mean {close[0]!r}?)" if close else ""
 
 
@@ -351,6 +380,24 @@ def flat_names(figure: str) -> dict[str, tuple[str, str | None]]:
             out[part] = (part, None)
             out.update({f"{part}_{p}": (part, p) for p in props if p != "show"})
     return out
+
+
+def _not_taken(who: str, key: str, value: Any, flat: Mapping[str, Any], takes: Iterable[str]) -> TypeError:
+    """What to say about an argument that ``who`` does not take; ``flat`` and ``takes`` are those it does."""
+    from ._aliases import mne_hint
+
+    names = [*flat, *(n for n in takes if n not in flat and n not in ("accessible", "compose", "kwargs"))]
+    short = who.split(".")[-1]
+    said = f"{short} does not take {key!r}"
+    if (hint := mne_hint(who, key, value, names)) is not None:
+        return TypeError(f"{said}{hint}.")
+    if key in flat:  # a part under its own name: only its switch
+        return TypeError(f"{short}: {key}= is True or False, to show or hide the part ({PARTS[key]}).")
+    if key.lower() in ("color", "colors", "colour", "colours") and "colors" not in names:
+        own = [n for n, (_, prop) in flat.items() if prop == "color"] + ["cmap"] * ("cmap" in names)
+        return TypeError(f"{said}{'; its colours are set by ' + ', '.join(f'{n}=' for n in own) if own else ''}.")
+    # a list of states is not the switch that hides the part "state"
+    return TypeError(f"{said}{_nearest(key, [n for n in names if f'{n}s' != key or n not in flat])}.")
 
 
 def take_flat(kwargs: dict[str, Any], figure: str, takes: Iterable[str] = ()) -> dict[str, Any]:
@@ -379,16 +426,10 @@ def take_flat(kwargs: dict[str, Any], figure: str, takes: Iterable[str] = ()) ->
             parts[part] = {**(parts[part] if isinstance(parts.get(part), dict) else {}), prop: value}
     for key in kwargs if takes else ():
         if key not in takes:
-            from ._aliases import current_caller, mne_hint
+            from ._aliases import current_caller
 
             who = current_caller.get() or figure
-            fig_key = who if "." in who else figure
-            short = who.split(".")[-1]
-            allowed = [*flat, *takes]
-            hint = mne_hint(fig_key, key, kwargs[key], allowed)
-            if hint is not None:
-                raise TypeError(f"{short} does not take {key!r}{hint}.")
-            raise TypeError(f"{short} does not take {key!r}{_nearest(key, allowed)}.")
+            raise _not_taken(who if "." in who else figure, key, kwargs[key], flat, takes)
     given = kwargs.pop("parts", None) or {}
     if not isinstance(given, Mapping):
         return given  # call_scope explains
@@ -462,38 +503,32 @@ def call_scope(parts=None, style_args: Iterable[str] = (), *, size_mm=None, figu
     """One public plotting call: remembers its ``parts`` and refuses, at the end, whatever had no effect."""
     if parts is not None and not isinstance(parts, Mapping):
         raise TypeError(f"parts must be a dict such as {{'line': {{'width': 2}}, 'legend': False}}; got {parts!r}.")
-    if size_mm is not None:
-        w, h = size_mm
-        _check_value("size_mm", "size", [w, h])
-        if min(w, h) < 15:
-            raise ValueError(f"size_mm is width and height in millimetres; {size_mm!r} is too small to draw in.")
+    parsed_size = _parse_size_mm(size_mm) if size_mm is not None else None
     if figure is not None and figure not in LOOKS:  # put together from other figures, which cannot refuse for it
         _refuse_useless(figure, style_args)
-    call = _Call(dict(parts or {}), frozenset(style_args), size_mm, _call.get(), figure)
+    call = _Call(dict(parts or {}), frozenset(style_args), parsed_size, _call.get(), figure)
     token = _call.set(call)
     try:
         yield call
         check_call()
     except TypeError as exc:  # an unknown argument of the renderer: name the nearest right one
-        from ._aliases import current_caller, current_user_kwargs, mne_hint, rewrite_type_error
+        from ._aliases import current_caller, current_user_kwargs, rewrite_type_error
+        from ._signature import _FIGURES, takes
 
         who = current_caller.get() or figure
         if not who:
             raise
         short = who.split(".")[-1]
         base = figure.split(" by ")[0] if figure else short
-        allowed = list(flat_names(base)) if base in LOOKS else []
+        flat = flat_names(base) if base in LOOKS else {}
         wrong = re.search(r"unexpected keyword argument '(\w+)'", str(exc))
         if wrong:
             key = wrong[1]
             user_keys = current_user_kwargs.get()
             if user_keys is not None and key not in user_keys:
                 raise
-            hint = mne_hint(who, key, None, allowed)
-            if hint is not None:
-                raise TypeError(f"{short} does not take {key!r}{hint}.") from exc
-            raise TypeError(f"{short} does not take {key!r}{_nearest(key, allowed)}.") from exc
-        rewritten = rewrite_type_error(exc, short, figure_key=who, allowed=allowed)
+            raise _not_taken(who, key, None, flat, takes(base) if base in _FIGURES else ()) from exc
+        rewritten = rewrite_type_error(exc, short, figure_key=who, allowed=flat)
         if rewritten is not None:
             raise rewritten from exc
         raise
@@ -531,16 +566,28 @@ def check_call() -> None:
             f"or the name is wrong. Names that work here: {_options(call.offered)}."
         )
     if call.size_mm is not None and "size_mm" not in call.asked:
-        raise ValueError("size_mm= has no effect here: it needs a canvas of its own (no ax=, no combined figure).")
+        raise ValueError("size_mm= has no effect here: the figure is drawn into axes or a canvas given to it.")
 
 
 def size_in(default: tuple[float, float]) -> tuple[float, float]:
     """Canvas size in inches: ``size_mm=`` of the call, else ``default``."""
+    asked = asked_size_mm()
+    if asked is None:
+        return default
+    w_in = asked[0] / 25.4
+    if asked[1] is None:
+        h_in = default[1] * (w_in / default[0]) if default[0] > 0 else default[1]
+        return w_in, h_in
+    return w_in, asked[1] / 25.4
+
+
+def asked_size_mm() -> tuple[float, float | None] | None:
+    """``size_mm=`` of the running call, for a canvas that will have it."""
     call = _call.get()
     if call is None or call.size_mm is None:
-        return default
+        return None
     call.asked.add("size_mm")
-    return call.size_mm[0] / 25.4, call.size_mm[1] / 25.4
+    return float(call.size_mm[0]), None if call.size_mm[1] is None else float(call.size_mm[1])
 
 
 def note(text: str) -> None:
@@ -550,6 +597,23 @@ def note(text: str) -> None:
         if text not in call.notes:
             call.notes.append(text)
         call = call.parent
+
+
+def note_lead(text: str) -> None:
+    """Prepend the opening sentence of the automatic caption for the running call."""
+    call = _call.get()
+    if call is not None and text and text not in call.notes:
+        call.notes.insert(0, text)
+
+
+def remind(text: str) -> None:
+    """Warn at the caller outside brainplot and write the same sentence into the figure caption."""
+    import warnings
+
+    from ._namespace import caller_level
+
+    warnings.warn(text, stacklevel=caller_level())
+    note(text)
 
 
 def note_counts(counts: Mapping[str, int]) -> None:
@@ -588,6 +652,11 @@ def call_figure() -> str | None:
     return None if call is None else call.figure
 
 
+def drawing() -> bool:
+    """Whether a figure is being drawn."""
+    return _call.get() is not None
+
+
 def drawn_parts() -> dict[str, list[tuple[int, Any]]]:
     """What the running call has tagged: ``{part: [(item, object), ...]}``."""
     call, out = _call.get(), {}
@@ -624,9 +693,19 @@ class part_looks:  # noqa: N801  (used like a function)
                 up.offered[key] = None
             if name not in ("bar", "box"):  # both a figure and a part: there the figure is meant
                 self._collect(up, self._shared(up.parts), None)
+            else:
+                self._collect(up, self._shared({k: v for k, v in up.parts.items() if k != name}), None)
             for key in (name, f"{name}.{n}"):
                 if key in up.parts:
-                    self._collect(up, check_parts(up.parts[key], figure=figure, looks=table), key)
+                    val = up.parts[key]
+                    if (
+                        key == name
+                        and name in ("bar", "box")
+                        and (not isinstance(val, Mapping) or (val and set(val) <= set(self.table[name])))
+                    ):
+                        self._collect(up, self._shared({name: val}), None)
+                    else:
+                        self._collect(up, check_parts(val, figure=figure, looks=table), key)
 
     def _shared(self, parts: Mapping[str, Any]) -> dict[str, Any]:
         """What a combined figure's bare part names mean for this panel; other panels may have more settings."""
@@ -739,19 +818,91 @@ def picked(look: Mapping[str, Any], i: int, n: int, part: str) -> dict[str, Any]
     return out
 
 
+def _condition_parts(name: str) -> tuple[str, ...]:
+    return tuple(p.strip() for p in name.split("/"))
+
+
+def _match_condition_keys(
+    mapping: Mapping[Any, Any], names: Sequence[str], *, arg: str
+) -> dict[str, tuple[str, Any, bool]]:
+    """Match exact or partial factor-level keys in *mapping* to *names*; refuse unknown or overlapping keys."""
+    names = [str(n) for n in names]
+    name_parts = {n: _condition_parts(n) for n in names}
+    hits: dict[str, list[tuple[str, Any, bool]]] = {n: [] for n in names}
+    unknown: list[str] = []
+    for raw_k, val in mapping.items():
+        k = str(raw_k)
+        alt = k.replace("-", "−")
+        k_parts = _condition_parts(k)
+        alt_parts = _condition_parts(alt)
+        matched_any = False
+        for n in names:
+            parts = name_parts[n]
+            if k == n or alt == n:
+                hits[n].append((k, val, True))
+                matched_any = True
+            elif len(parts) >= 2 and (
+                k in parts
+                or alt in parts
+                or (len(k_parts) >= 2 and (set(k_parts).issubset(parts) or set(alt_parts).issubset(parts)))
+            ):
+                hits[n].append((k, val, False))
+                matched_any = True
+        if not matched_any:
+            unknown.append(k)
+    if unknown:
+        raise ValueError(f"{arg} names {unknown!r}, which this figure does not show; it shows: {_options(names)}.")
+    out: dict[str, tuple[str, Any, bool]] = {}
+    for n in names:
+        if len(hits[n]) > 1:
+            keys = [h[0] for h in hits[n]]
+            raise ValueError(f"{arg} gives more than one entry for {n!r}: {keys!r}.")
+        if hits[n]:
+            out[n] = hits[n][0]
+    return out
+
+
+def resolve_linestyles(linestyles: Any, names: Sequence[Any] | None) -> list[Any]:
+    """``linestyles=`` as one per curve: a list, one style for all, or ``{name_or_level: style}``."""
+    if isinstance(linestyles, str):
+        return [linestyles]
+    if not isinstance(linestyles, Mapping):
+        return list(linestyles)
+    name_list = [str(n) for n in names or ()]
+    matched = _match_condition_keys(linestyles, name_list, arg="linestyles")
+    return [matched[n][1] if n in matched else "-" for n in name_list]
+
+
 def with_colors(active: Any, colors: Any, names: Sequence[str]) -> Any:
-    """``active`` with the colours of this figure's conditions, given in order or by name."""
+    """``active`` with the colours of this figure's conditions, given in order or by condition/level name."""
     from matplotlib.colors import is_color_like
+
+    from ._color import tint
 
     names = [str(n) for n in names]
     if colors is None and factors_of(names) is None:
         return active
     full = design_colors(names, active.colors)
     if isinstance(colors, Mapping):
-        unknown = [k for k in colors if k not in names]
-        if unknown:
-            raise ValueError(f"colors names {unknown!r}, which this figure does not show; it shows: {_options(names)}.")
-        full = [colors.get(n, c) for n, c in zip(names, full)]
+        matched = _match_condition_keys(colors, names, arg="colors")
+        # Group partial matches so the remaining factor keeps its tint distinction.
+        partial_groups: dict[str, list[str]] = {}
+        for n in names:
+            if n in matched and not matched[n][2]:
+                partial_groups.setdefault(matched[n][0], []).append(n)
+        tinted: dict[str, Any] = {}
+        for key, members in partial_groups.items():
+            base_col = matched[members[0]][1]
+            if not is_color_like(base_col):
+                raise ValueError(f"colors: {base_col!r} is not a colour.")
+            m = len(members) - 1
+            if m <= 0:
+                tinted[members[0]] = base_col
+            else:
+                lightest = 0.5 if m == 1 else 0.72
+                for j, member in enumerate(members):
+                    tinted[member] = base_col if j == 0 else tint(base_col, lightest * j / m)
+        full = [tinted[n] if n in tinted else (matched[n][1] if n in matched else c) for n, c in zip(names, full)]
     elif colors is not None:
         full = [colors] if is_color_like(colors) and not isinstance(colors, list) else list(colors)
         if len(full) < len(names):
@@ -760,3 +911,19 @@ def with_colors(active: Any, colors: Any, names: Sequence[str]) -> Any:
     if bad:
         raise ValueError(f"colors: {bad[0]!r} is not a colour.")
     return replace(active, colors=tuple(full))
+
+
+def with_colors_and_dashes(
+    active: Any, colors: Any, names: Sequence[str], linestyles: Any = None
+) -> tuple[Any, list[Any]]:
+    """``with_colors``, and a line style per name that tells apart what the colours do not."""
+    shown_style = with_colors(active, colors, names)
+    if linestyles is not None:
+        ls = resolve_linestyles(linestyles, names)
+        return shown_style, [ls[i % len(ls)] for i in range(len(names))]
+    if colors is None:
+        return shown_style, design_dashes(names, active.colors)
+    given = [str(c) for c in shown_style.colors[: len(names)]]
+    if len(set(given)) == len(given):
+        return shown_style, design_dashes(names, range(len(names)))
+    return shown_style, [DASHES[given[:i].count(c) % len(DASHES)] for i, c in enumerate(given)]

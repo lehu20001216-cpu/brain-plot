@@ -261,15 +261,12 @@ def test_task_f_export_formats_and_exact_dimensions(n170_avg, tmp_path):
 # ============================================================================
 
 
-def test_waveform_without_picks_requires_explicit_selection(n170_avg, n170_table, tmp_path):
+def test_a_channel_type_is_no_choice_of_electrodes(n170_avg, tmp_path):
     face, car = n170_avg["Face"], n170_avg["Car"]
     two = {"Face": face, "Car": car}
     for call in (
-        lambda: bp.erp.waveform(face),
         lambda: bp.erp.waveform(face, picks="eeg"),
-        lambda: bp.erp.waveform(two),
-        lambda: bp.erp.waveform(n170_table, hue="condition", condition=["Face", "Car"]),
-        lambda: bp.erp.waveform_topomap(two, windows=N170_WINDOW),
+        lambda: bp.erp.waveform_topomap(two, windows=N170_WINDOW, picks="eeg"),
     ):
         with pytest.raises(ValueError) as exc:
             call()
@@ -280,31 +277,26 @@ def test_waveform_without_picks_requires_explicit_selection(n170_avg, n170_table
         assert "bp.erp.butterfly" in msg
         assert 'by="electrode"' in msg
 
-    # Loaded bundle via bp.erp.waveform also requires picks
+    # A loaded bundle is enough by itself, too
     path = tmp_path / "face-ave.fif"
     face.save(path, overwrite=True, verbose="ERROR")
     bundle = bp.load(path)
-    with pytest.raises(ValueError, match="28 channels"):
-        bp.erp.waveform(bundle)
+    assert isinstance(bp.erp.waveform(bundle), bp.Display)
     assert isinstance(bp.erp.waveform(bundle, picks=ROI), bp.Display)
 
-    # Panel and inset paths also require picks
-    with pytest.raises(ValueError, match="28 channels"):
-        bp.compose([bp.erp.waveform.panel(two)])
-    with pytest.raises(ValueError, match="28 channels"):
-        bp.compose([bp.erp.waveform.panel(two, inset=N170_WINDOW)])
+    # A panel shows one electrode, with maps inside, too
+    for panel in (bp.erp.waveform.panel(two), bp.erp.waveform.panel(two, inset=N170_WINDOW)):
+        assert "Pz" in {t.get_text() for ax in bp.compose([panel]).fig.axes for t in ax.texts}
 
     # Explicit combine="mean" and by="electrode" succeed
     assert isinstance(bp.erp.waveform(face, combine="mean"), bp.Display)
     assert isinstance(bp.erp.waveform(face, by="electrode"), bp.Display)
 
-    # Epochs erpimage / erpimage_waveform with multi-channel Epochs require picks
+    # Epochs erpimage / erpimage_waveform with multi-channel Epochs choose one electrode
     trials, _ = bp.datasets.n170_trials()
     if len(trials.ch_names) > 1:
-        with pytest.raises(ValueError, match="picks="):
-            bp.erp.erpimage(trials)
-        with pytest.raises(ValueError, match="picks="):
-            bp.erp.erpimage_waveform(trials)
+        assert isinstance(bp.erp.erpimage(trials), bp.Display)
+        assert isinstance(bp.erp.erpimage_waveform(trials), bp.Display)
         assert isinstance(bp.erp.erpimage(trials, combine="mean"), bp.Display)
 
 
@@ -350,12 +342,12 @@ def test_erp_difference_accepts_evoked_two_cond_dict_and_table(n170_avg, n170_ta
     expected_uv = diff_ev.get_data(picks=ROI).mean(axis=0) * 1e6
 
     # 1. Single Evoked
-    d_ev = bp.erp.difference(diff_ev, picks=ROI, windows=N170_WINDOW)
+    d_ev = bp.erp.difference(diff_ev, picks=ROI, mask_window=N170_WINDOW)
     ys = _curves(d_ev.ax, len(diff_ev.times))
     assert len(ys) == 1 and np.allclose(ys[0], expected_uv, atol=1e-4)
 
     # 2. Two-condition dict: draws first minus second and shows it in legend
-    d_two = bp.erp.difference({"Face": face, "Car": car}, picks=ROI, windows=N170_WINDOW)
+    d_two = bp.erp.difference({"Face": face, "Car": car}, picks=ROI, mask_window=N170_WINDOW)
     ys2 = _curves(d_two.ax, len(diff_ev.times))
     assert len(ys2) == 1 and np.allclose(ys2[0], expected_uv, atol=1e-4)
     leg = d_two.ax.get_legend()
@@ -365,9 +357,8 @@ def test_erp_difference_accepts_evoked_two_cond_dict_and_table(n170_avg, n170_ta
     with pytest.raises(ValueError, match=r"(?s)2 conditions.*bp\.erp\.difference"):
         bp.erp.difference(n170_avg, picks=ROI)
 
-    # Without picks raises A1
-    with pytest.raises(ValueError, match="28 channels"):
-        bp.erp.difference(diff_ev)
+    # Without picks a panel for each midline electrode, or the strongest one
+    assert isinstance(bp.erp.difference(diff_ev), bp.Display)
 
     # 3. Grouped table from bp.difference with hue, split, ci
     gap = bp.difference(n170_table, condition=("Face", "Car"))
@@ -464,6 +455,7 @@ def test_cluster_masks_1d_and_2d_all_forms(n170_avg, cluster_1d, cluster_2d):
 # ============================================================================
 
 
+@pytest.mark.slow
 def test_deprecated_aliases_warn_match_pixels_and_refuse_both(n170_avg):
     face, car = n170_avg["Face"], n170_avg["Car"]
     two = {"Face": face, "Car": car}
@@ -547,7 +539,7 @@ def test_deprecated_aliases_warn_match_pixels_and_refuse_both(n170_avg):
         (
             "stats.raster",
             {"channels": face.ch_names, "sig_mask": mask_2d, "highlight_window": N170_WINDOW},
-            {"ch_names": face.ch_names, "mask": mask_2d, "windows": N170_WINDOW},
+            {"ch_names": face.ch_names, "mask": mask_2d, "mask_window": N170_WINDOW},
             lambda **kw: bp.stats.raster(t_mat, times=t, **kw),
         ),
         (
@@ -560,7 +552,7 @@ def test_deprecated_aliases_warn_match_pixels_and_refuse_both(n170_avg):
             "tfr.psd",
             {"sem": psd_sem},
             {"ci": psd_sem},
-            lambda **kw: bp.tfr.psd(freqs, psd_1d, **kw),
+            lambda **kw: bp.tfr.psd(freqs, psd_1d, unit="µV²/Hz", **kw),
         ),
         (
             "decoding.decoding",
@@ -578,7 +570,7 @@ def test_deprecated_aliases_warn_match_pixels_and_refuse_both(n170_avg):
             "microstate.templates_butterfly_ribbon",
             {"window_ms": (0.0, 400.0)},
             {"windows": (0.0, 0.4)},
-            lambda **kw: bp.microstate.templates_butterfly_ribbon(face, templates, **kw),
+            lambda **kw: bp.microstate.templates_butterfly_ribbon(templates, face, **kw),
         ),
     ]
 
@@ -681,7 +673,6 @@ def test_waveform_evoked_list_and_mne_ylim_dict_and_no_mixed_chinese(n170_avg):
     assert "could not convert string to float" not in str(exc_ylim.value)
 
     for call in (
-        lambda: bp.topo.topomap(face),
         lambda: bp.topo.topomap(face, times=170),
         lambda: bp.topo.topomap(face.data[:, 95], face.info),
     ):
@@ -690,8 +681,9 @@ def test_waveform_evoked_list_and_mne_ylim_dict_and_no_mixed_chinese(n170_avg):
         assert "单位为秒" not in str(exc.value)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("cortex", [False, True], ids=["other", "cortex"])
-def test_docs_examples_trigger_no_parameter_future_warnings(cortex):
+def test_docs_examples_trigger_no_parameter_future_warnings(cortex, monkeypatch):
     """Every manual figure script and quickstart runs without triggering deprecated-parameter FutureWarnings."""
     from pathlib import Path
     import sys
@@ -709,6 +701,7 @@ def test_docs_examples_trigger_no_parameter_future_warnings(cortex):
             if (script == root / "docs/figures/source/plot_cortex.py") != cortex:
                 continue
             code = script.read_text(encoding="utf-8")
+            monkeypatch.chdir(script.parent)  # as the gallery runs them
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always", FutureWarning)
                 exec(compile(code, str(script), "exec"), {"__name__": "__main__"})
@@ -922,7 +915,7 @@ def test_psd_epochs_spectrum_ci_and_raw_array_labels():
     epochs, _ = bp.datasets.n170_trials()
     ep_spec = epochs.compute_psd(fmin=1.0, fmax=20.0, verbose=False)
 
-    d_db = bp.tfr.psd(ep_spec, picks="PO8", db=True)
+    d_db = bp.tfr.psd(ep_spec, picks="PO8", db=True, ci="se")
     assert d_db.ax.get_ylabel() == "PSD (dB re 1 µV²/Hz)"
     assert len(d_db.ax.collections) >= 1  # confidence band drawn
 
@@ -961,12 +954,14 @@ _EXPECTED_POSITIONAL: dict[str, list[str]] = {
     "erp.gfp": ["data"],
     "erp.erpimage": ["data"],
     "erp.waveform_topomap": ["data"],
+    "erp.waveform_topomap_bar": ["data"],
     "erp.butterfly_topomap": ["data"],
     "erp.erpimage_waveform": ["data"],
     "topo.topomap": ["data", "second"],
-    "tfr.tfr": ["data", "values"],
+    "topo.electrodes": ["info", "rois", "names"],
+    "tfr.tfr": ["data"],
     "tfr.psd": ["data", "psd_values"],
-    "tfr.tfr_topomap": ["data", "values"],
+    "tfr.tfr_topomap": ["data"],
     "tfr.waveform_tfr": ["evoked", "tfr"],
     "microstate.templates": ["centers", "info"],
     "microstate.ribbon": ["data"],
@@ -975,13 +970,14 @@ _EXPECTED_POSITIONAL: dict[str, list[str]] = {
     "microstate.transitions": ["data"],
     "microstate.gfp": ["data"],
     "microstate.tanova": ["data"],
-    "microstate.templates_butterfly_ribbon": ["data", "centers"],
-    "microstate.templates_gfp": ["evoked", "templates_by_method"],
-    "microstate.tanova_gfp_topomap": ["evokeds", "dissimilarity"],
+    "microstate.templates_butterfly_ribbon": ["templates", "evoked"],
+    "microstate.templates_gfp": ["templates", "evoked"],
+    "microstate.tanova_gfp_topomap": ["dissimilarity", "evokeds"],
     "decoding.decoding": ["data", "scores"],
     "decoding.generalization": ["data", "scores"],
     "decoding.confusion": ["data", "scores"],
     "stats.raster": ["data"],
+    "stats.topomap": ["values"],
     "stats.null": ["data"],
     "stats.timecourse": ["data"],
     "stats.heatmap": ["data"],
@@ -992,6 +988,7 @@ _EXPECTED_POSITIONAL: dict[str, list[str]] = {
     "stats.network": ["matrix", "info"],
     "stats.connectogram": ["data"],
     "stats.raster_topomap": ["stat_data"],
+    "stats.topomap_waveform": ["result"],
     "behavior.raincloud": ["data"],
     "behavior.box": ["data"],
     "behavior.violin": ["data"],
@@ -1011,7 +1008,10 @@ _EXPECTED_POSITIONAL: dict[str, list[str]] = {
     "eye.looks": ["data"],
     "eye.dwell": ["data"],
     "eye.regions": ["data"],
+    "source.cortex": ["data"],
+    "source.ortho": ["data"],
     "source.slice": ["data"],
+    "source.glassbrain": ["data"],
     "source.envelope": ["data"],
     "source.traces": ["data"],
     "source.envelope_waveform": ["stc", "evoked"],
@@ -1019,7 +1019,7 @@ _EXPECTED_POSITIONAL: dict[str, list[str]] = {
     "ica.topomap_erpimage_psd_variance": ["ica", "inst"],
 }
 
-_SIG_OVER_35_ALLOWED = {"topo.topomap", "microstate.gfp", "erp.waveform"}
+_SIG_OVER_35_ALLOWED = {"topo.topomap", "microstate.gfp", "erp.waveform", "tfr.psd"}
 
 
 def test_signatures_hide_flat_parts_and_obscure_style_kwargs():

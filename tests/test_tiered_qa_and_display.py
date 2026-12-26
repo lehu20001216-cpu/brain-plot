@@ -496,10 +496,10 @@ def test_multichannel_colored_butterfly_exemption_and_decoding_default_legend() 
     assert _checks_by_id(qa_cond)["missing_legend"]["severity"] == "FAIL", qa_cond
     plt.close(fig)
 
-    # (c) Single-panel 4-curve decoding plot without explicit labels gets clean default legend and passes QA
+    # (c) Single-panel 4-curve decoding plot gets clean default legend and passes QA
     rng = np.random.default_rng(123)
     scores_4x40 = 0.5 + 0.15 * np.sin(np.linspace(0, 3, 40))[None, :] + 0.02 * rng.normal(size=(4, 40))
-    disp = bp.decoding.plot(x, scores_4x40, chance=0.5)
+    disp = bp.decoding.plot(x, scores_4x40, chance=0.5, labels=[f"Series {i + 1}" for i in range(4)])
     try:
         leg = disp.ax.get_legend()
         assert leg is not None

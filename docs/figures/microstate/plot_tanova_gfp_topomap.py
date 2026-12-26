@@ -13,8 +13,8 @@ evokeds = bp.datasets.n170_average()
 two = {"Face": evokeds["Face"], "Car": evokeds["Car"]}
 
 bp.microstate.tanova_gfp_topomap(
-    two,
     {"Face − Car": tn["face_car"]},
+    two,
     windows=[(0.08, 0.12, "P1"), (0.11, 0.15, "N170"), (0.20, 0.28, "P2")],
     mask=tn["face_car_p"] < 0.05,
 )
@@ -24,7 +24,7 @@ bp.microstate.tanova_gfp_topomap(
 # -----------------
 
 bp.microstate.tanova_gfp_topomap(
-    evokeds,
     {"Face − Car": tn["face_car"]},
+    evokeds,
     windows=[(0.08, 0.12, "P1"), (0.11, 0.15, "N170")],
 )

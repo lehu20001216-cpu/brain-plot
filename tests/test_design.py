@@ -83,8 +83,8 @@ def test_more_curves_than_colours_differ_by_dash():
     [
         lambda c: bp.erp.waveform(c, times=T, unit="uV"),
         lambda c: bp.erp.gfp(c, times=T),
-        lambda c: bp.decoding.decoding(c, times=T),
-        lambda c: bp.tfr.psd(c, freqs=np.arange(1.0, 42.0)),
+        lambda c: bp.decoding.decoding(c, times=T, ylabel="d′", chance=0),
+        lambda c: bp.tfr.psd(c, freqs=np.arange(1.0, 42.0), db=False),
         lambda c: bp.behavior.quantiles(c, times=np.arange(41)),
     ],
 )
@@ -198,7 +198,7 @@ def test_caption_counts_the_subjects_of_each_panel():
 
 
 def test_histogram_panels_use_the_same_bins():
-    d = bp.behavior.histogram(table(), value="y", split="Group")
+    d = bp.behavior.histogram(table(), x="y", split="Group")
     edges = [np.concatenate([p.get_path().vertices[:, 0] for p in a.patches]) for a in data_axes(d)]
     assert edges[0].min() == edges[1].min() and edges[0].max() == edges[1].max()
 
@@ -242,7 +242,7 @@ def test_errors_say_what_is_wrong(call, message):
 
 
 def test_qq_draws_every_group():
-    assert len(bp.behavior.qq(table(), value="y", group="Group").parts["fit"]) == 2
+    assert len(bp.behavior.qq(table(), x="y", hue="Group", split=False).parts["fit"]) == 2
 
 
 def test_decoding_and_psd_take_conditions():
@@ -250,7 +250,7 @@ def test_decoding_and_psd_take_conditions():
     auc = {k: 0.5 + r.random((8, T.size)) / 10 for k in "AB"}
     assert len(bp.decoding.decoding(auc, times=T).parts["line"]) == 2
     freqs = np.arange(2.0, 40.0)
-    assert len(bp.tfr.psd({k: r.random((8, freqs.size)) for k in "AB"}, freqs=freqs).parts["line"]) == 2
+    assert len(bp.tfr.psd({k: r.random((8, freqs.size)) for k in "AB"}, freqs=freqs, unit="µV²/Hz").parts["line"]) == 2
 
 
 SIX, EIGHT = [f"{a}/{b}" for a in "AB" for b in "123"], [f"{n}/{s}" for n in FOUR for s in "LR"]
@@ -264,6 +264,30 @@ def test_crossed_conditions_can_be_saved(names, tmp_path):
     drawn = [bp.stats.timecourse(data, times=T), bp.erp.waveform(data, times=T, unit="uV"), bp.behavior.ecdf(values)]
     for i, d in enumerate([*drawn, bp.behavior.points(values)]):
         d.save(tmp_path / f"{i}.png", dpi=80)
+
+
+def evoked_table():
+    """Two groups of people, 3 x 2 conditions within, an Evoked each."""
+    info = mne.create_info(["Fz", "Cz", "Pz"], 50, "eeg").set_montage("biosemi64")
+    r, rows = np.random.default_rng(0), []
+    for s in range(8):
+        for name in ("Met/High", "Met/Low", "Lit/High", "Lit/Low", "Rep/High", "Rep/Low"):
+            kind, density = name.split("/")
+            ev = mne.EvokedArray(r.normal(0, 2e-6, (3, T.size)), info, tmin=T[0])
+            group = ("Older", "Younger")[s % 2]
+            rows.append({"subject": f"s{s}", "group": group, "type": kind, "density": density, "evoked": ev})
+    return pd.DataFrame(rows)
+
+
+@pytest.mark.parametrize("figure", ["waveform", "waveform_topomap"])
+def test_two_factors_within_two_groups_can_be_saved(figure, tmp_path):
+    d = getattr(bp.erp, figure)(evoked_table())
+    key = [t for own in d.fig.legends for t in own.get_texts()]
+    assert {t.get_text() for t in key} == {"Met", "Lit", "Rep", "High", "Low"}
+    d.save(tmp_path / "a.png")
+    next(t for t in key if t.get_text() == "Low").set_visible(False)
+    with pytest.raises(ValueError, match="missing_legend"):  # the dashes are not explained any more
+        d.save(tmp_path / "b.png")
 
 
 @pytest.mark.parametrize("theme", sorted(COLOR_THEMES))

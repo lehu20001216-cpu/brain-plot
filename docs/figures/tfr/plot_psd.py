@@ -43,5 +43,5 @@ bp.tfr.psd(
     {k: v[:, mask] for k, v in by_cond.items()},
     freqs=f[mask],
     ci=0.95,
-    unit="dB re 1 µV²/Hz",
+    unit="µV²/Hz",
 )

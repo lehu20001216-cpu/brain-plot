@@ -18,6 +18,17 @@ _GROWTH = (0.0, 0.05, 0.1, 0.15, 0.2, 0.25)  # share of the voltage range added 
 _CELL = 0.4  # mm, grid on which free places are looked for
 
 
+def bar_beside(ax: Any, shown: Any, low: float, top: float, vlim: tuple[float, float], unit: str, active: Any) -> None:
+    """The colour bar of the heads that reach from ``low`` to ``top`` mm above the time axis, right of the frame."""
+    from ._render._axes import style_colorbar
+
+    box, mm = ax.get_window_extent(), 25.4 / ax.figure.dpi
+    width, height = box.width * mm, box.height * mm
+    c = ax.inset_axes((1 + 2.0 / width, low / height, 1.4 / width, (top - low) / height))
+    c._brainplot_is_inset = True
+    style_colorbar(ax.figure.colorbar(shown, cax=c), size=int(active.tick_size), vlim=vlim, label=unit)
+
+
 def with_key_below(draw: Any):
     """``draw`` with its conditions named under the time axis of the panel itself."""
 
@@ -130,7 +141,7 @@ def with_maps_inside(
     def f(ax: Any) -> Any:
         from ._compose import _in_panel
         from ._guides import name_width_mm
-        from ._render._axes import house_font, style_colorbar
+        from ._render._axes import house_font
         from ._style import resolve_style
         from .topo import plot
 
@@ -169,11 +180,8 @@ def with_maps_inside(
             top = places[-1][1] - _NAME - 1.0  # level with the heads it belongs to
             low = top - head - (n // columns - 1) * (head + _NAME + 0.8)
             long = max(head, 0.6 * (top - low))
-            c = ax.inset_axes((1 + 2.0 / width, ((top + low) / 2 - long / 2) / height, 1.4 / width, long / height))
-            c._brainplot_is_inset = True
-            style_colorbar(
-                ax.figure.colorbar(image, cax=c), size=int(active.tick_size), vlim=look["vlim"], label=look["unit"]
-            )
+            middle = (top + low) / 2
+            bar_beside(ax, image, middle - long / 2, middle + long / 2, look["vlim"], look["unit"], active)
         return out
 
     return f

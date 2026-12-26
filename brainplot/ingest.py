@@ -53,6 +53,7 @@ from ._readers.validation import (
     validate_sfreq,
     validate_time_axis,
 )
+from ._namespace import FIGURES
 from ._people import one_person
 
 __all__ = [
@@ -85,6 +86,11 @@ def _extract_mne_montage(info: Any, ch_names: list[str]) -> ElectrodeMontage | N
     except Exception:
         pass
     return None
+
+
+def _bads(*sources: Any) -> list[str]:
+    """Channels marked bad in any of these; a bundle has one list for all its conditions."""
+    return sorted({ch for s in sources if s is not None for ch in getattr(s, "info", s)["bads"]})
 
 
 def _bundle_from_mne_raw(
@@ -121,7 +127,7 @@ def _bundle_from_mne_raw(
             original_shape=tuple(raw_data.shape),
             extra={"format": fmt},
         ),
-        aux={"bads": list(raw.info.get("bads", []))},
+        aux={"bads": _bads(raw.info)},
     )
 
 
@@ -184,6 +190,14 @@ def _filter_mne_dir_candidates(
         except ValueError:
             pass
     return filtered, groups, selected_group
+
+
+def _epoch_conditions(epochs: Any) -> tuple[dict[str, np.ndarray] | None, dict[str, list[int]]]:
+    """Mean in µV and epoch numbers of every condition that has epochs."""
+    where = {str(name): np.flatnonzero(epochs.events[:, 2] == code).tolist() for name, code in epochs.event_id.items()}
+    where = {name: i for name, i in where.items() if i}
+    means = {name: convert_voltage(epochs[i].average(picks="all").data, "V", "uV")[0] for name, i in where.items()}
+    return means or None, where
 
 
 def read_mne(
@@ -307,6 +321,7 @@ def read_mne(
                     "vertices": [np.asarray(v).tolist() for v in stc.vertices],
                     "tstep": float(stc.tstep),
                     "subject": stc.subject,
+                    "stc": stc,
                 },
             )
         )
@@ -338,7 +353,13 @@ def read_mne(
                     recomputed=False,
                     original_shape=tuple(raw_psd.shape),
                 ),
-                aux={"measure": "psd", "label": "PSD", "psd_2d": psd_2d},
+                aux={
+                    "measure": "psd",
+                    "label": "PSD",
+                    "psd_2d": psd_2d,
+                    "spectrum": spec,
+                    "bads": _bads(spec.info),
+                },
             )
         )
 
@@ -375,7 +396,11 @@ def read_mne(
                     recomputed=False,
                     original_shape=tuple(arr.shape),
                 ),
-                aux={"measure": str(res["measure"]), "label": str(res["label"])},
+                aux={
+                    "measure": str(res["measure"]),
+                    "label": str(res["label"]),
+                    "bads": _bads(tfr_info),
+                },
             )
         )
 
@@ -464,7 +489,11 @@ def read_mne(
                         recomputed=False,
                         original_shape=tuple(ev0.data.shape),
                     ),
-                    aux={"comment": str(ev0.comment), "nave": int(ev0.nave)},
+                    aux={
+                        "comment": str(ev0.comment),
+                        "nave": int(ev0.nave),
+                        "bads": _bads(*evokeds),
+                    },
                 )
             )
 
@@ -487,6 +516,7 @@ def read_mne(
             data_uv, tr = convert_voltage(raw_data, "V", "uV")
             validate_finite(data_uv, "epochs data", p)
             transforms = [tr] if tr else []
+            conditions, condition_indices = _epoch_conditions(epochs)
             return _attach_dir_meta(
                 AnalysisBundle(
                     data=data_uv,
@@ -495,6 +525,7 @@ def read_mne(
                     sfreq=sfreq,
                     units=PhysicalUnits(voltage_unit="uV", time_unit="ms"),
                     montage=_extract_mne_montage(epochs.info, ch_names),
+                    conditions=conditions,
                     provenance=Provenance(
                         source_software="mne",
                         artifact_type="epochs",
@@ -503,7 +534,12 @@ def read_mne(
                         recomputed=False,
                         original_shape=tuple(raw_data.shape),
                     ),
-                    aux={"event_id": dict(epochs.event_id)},
+                    aux={
+                        "event_id": dict(epochs.event_id),
+                        "epochs": epochs,
+                        "condition_indices": condition_indices,
+                        "bads": _bads(epochs.info),
+                    },
                 )
             )
 
@@ -547,7 +583,16 @@ def read_tabular(
 
     def _to_ms(raw_times: np.ndarray, col_name: str) -> tuple[np.ndarray, list[str]]:
         t_low = col_name.strip().lower()
-        unit = time_unit.strip().lower() if time_unit is not None else ("s" if t_low.endswith(("_s", "_sec")) else "ms")
+        if time_unit is not None:
+            unit = time_unit.strip().lower()
+        elif t_low.endswith(("_s", "_sec")):
+            unit = "s"
+        elif t_low.endswith("_ms"):
+            unit = "ms"
+        else:
+            uniq = np.sort(np.unique(raw_times))
+            step = float(np.median(np.abs(np.diff(uniq)))) if uniq.size >= 2 else float("inf")
+            unit = "s" if (step < 0.25 and bool(np.all(np.abs(raw_times) < 20.0))) else "ms"
         if unit in ("s", "sec", "secs", "second", "seconds"):
             return raw_times * 1000.0, ["time_unit:s->ms(*1000)"]
         return raw_times, []
@@ -651,12 +696,11 @@ def read_tabular(
                 aux={"dataframe": df, "table_layout": "wide_erp"},
             )
 
-    # Case 3: Generic numeric/statistical table
+    # Case 3: Generic numeric/statistical table (keeps NaN / '.' missing values as NaN and preserves text columns)
     num_cols = [c for c in cols if pd.api.types.is_numeric_dtype(df[c])]
     if not num_cols:
         raise IngestionValidationError(f"{p}: tabular file contains no numeric columns to load.")
     arr = df[num_cols].to_numpy(dtype=np.float64)
-    validate_finite(arr, "tabular numeric columns", p)
     return AnalysisBundle(
         data=arr,
         ch_names=validate_channel_names(num_cols, path=p),
@@ -729,7 +773,105 @@ def load_analysis(
     fdt_path: str | Path | None = None,
     **kwargs: Any,
 ) -> AnalysisBundle:
-    """Load an external analysis output (Cartool, FieldTrip, EEGLAB, BESA, MNE, or tabular) into an :class:`brainplot.AnalysisBundle`."""
+    """Load an external analysis output into a lossless :class:`brainplot.AnalysisBundle`.
+
+    Supports **EEGLAB** (``.set``, ``.fdt``, ``.study``, ``.daterp``, ``.datersp``,
+    ``.datspec``), **MNE** (``-ave.fif``, ``-epo.fif``, ``-raw.fif``, ``-tfr.h5``,
+    ``-psd.h5``, ``-ica.fif``, ``.stc``, ``.vhdr``, ``.edf``, ``.bdf``),
+    **BIDS-EEG** directories, **FieldTrip** (``timelock``, ``raw`` epochs, ``freq``,
+    ``stat``, ``source``, ``elec``), **Cartool**, **BESA**, **NIfTI** (``.nii`` /
+    ``.nii.gz``), and **tabular** files (``.csv``, ``.tsv``, ``.xlsx``, ``.xls``).
+
+    Parameters
+    ----------
+    path : str or pathlib.Path
+        Path to a file or directory to load.
+    software : str or None, optional
+        Override automatic format detection (one of ``'bids'``, ``'cartool'``,
+        ``'fieldtrip'``, ``'eeglab'``, ``'besa'``, ``'mne'``, ``'nifti'``,
+        ``'tabular'``).
+    coords_path : str or pathlib.Path or None, optional
+        Companion electrode-coordinate file (e.g. ``.xyz``, ``.elp``, FieldTrip
+        ``elec.mat``) for formats that store positions separately.
+    header_path : str or pathlib.Path or None, optional
+        Companion header file (e.g. Cartool ``.eph``) when ``path`` lacks timing.
+    fdt_path : str or pathlib.Path or None, optional
+        Explicit companion ``.fdt`` binary for EEGLAB ``.set`` files.
+    **kwargs
+        Reader-specific options forwarded to the selected loader:
+
+        - ``sheet`` (``str | int``): worksheet name or index for Excel tables.
+        - ``time_unit`` (``'ms' | 's'``): explicit time-column unit for tables
+          (when omitted, columns named ``time`` without a unit are inferred as
+          seconds if median step < 0.25 and all ``|t| < 20``).
+        - ``group``, ``subject``, ``pattern`` (``str``): filters when loading a
+          single recording from an MNE or BIDS directory.
+        - ``var_name`` (``str``): variable name inside a FieldTrip ``.mat`` file.
+        - ``prefer_trial`` (``bool``): read FieldTrip ``timelock.trial`` instead
+          of ``timelock.avg`` when both are present.
+        - ``voltage_unit`` (``str``): input voltage unit (default ``'uV'``).
+        - ``keep_marked`` (``bool``): keep the epochs that EEGLAB or ERPLAB marked for
+          rejection but left in the ``.set`` file (default ``False``).
+
+    Returns
+    -------
+    AnalysisBundle
+        Standardized container whose ``artifact_type`` determines its shape,
+        units, and compatible plotting functions:
+
+        - ``'waveforms'`` — ``(n_channels, n_times)`` in µV / ms. Accepted by
+          ``bp.erp.*`` (except ``erpimage*``), ``bp.topo.topomap``, and
+          ``bp.microstate.gfp``.
+        - ``'epochs'`` — ``(n_epochs, n_channels, n_times)`` in µV / ms, with
+          per-condition averages in ``bundle.conditions`` (ERPLAB bins grouped
+          by bin number using ``EVENTLIST.bdf`` descriptions when present).
+          Accepted by ``bp.erp.erpimage``, ``bp.erp.erpimage_waveform``,
+          ``bp.ica.topomap_erpimage_psd_variance``, and all waveform figures.
+        - ``'tfr'`` — ``(n_channels, n_freqs, n_times)`` or spectrum
+          (``aux['measure'] == 'psd'``). Accepted by ``bp.tfr.tfr``,
+          ``bp.tfr.tfr_topomap``, ``bp.tfr.waveform_tfr``, and ``bp.tfr.psd``.
+        - ``'stats'`` — ``(n_channels, n_times)`` statistic matrix with
+          ``mask``/``prob``/``clusters`` in ``aux``. Accepted by
+          ``bp.stats.raster``, ``bp.stats.topomap``, and ``bp.stats.raster_topomap``.
+        - ``'source'`` — ``(n_sources, n_times)`` or ``(n_sources,)``. Accepted
+          by ``bp.source.cortex``, ``bp.source.traces``, ``bp.source.envelope``,
+          and ``bp.source.envelope_waveform``.
+        - ``'nifti_volume'`` — 3-D volume image. Accepted by ``bp.source.ortho``,
+          ``bp.source.slice``, and ``bp.source.glassbrain``.
+        - ``'ica'`` — fitted MNE ``ICA`` object. Accepted by ``bp.ica.topomap``
+          and ``bp.ica.topomap_erpimage_psd_variance``.
+        - ``'templates'`` / ``'segmentation'`` — microstate maps or state labels.
+          Accepted by ``bp.microstate.*``.
+        - ``'table'`` — generic table (missing values including ``'.'`` kept as
+          ``NaN``, text columns preserved in ``bundle.aux['dataframe']``).
+          Accepted by ``bp.behavior.*``, ``bp.stats.scatter``,
+          ``bp.stats.connectivity``, ``bp.stats.connectogram``,
+          ``bp.stats.network``, and ``bp.eye.*`` except ``looks``.
+
+        A ``.set`` file in which MICROSTATELAB stored templates has them in ``bundle.templates``,
+        ``{number of states: (n_states, n_channels)}``; ``bundle.info`` is the matching ``mne.Info``.
+
+        Use ``bundle.pick("Cond A", "Cond B")`` to select a subset of named
+        conditions from a multi-condition bundle.
+
+    Examples
+    --------
+    Load an epoched EEGLAB ``.set`` file and plot one curve per condition (or pick one)::
+
+        b = bp.load("sub-01_N170.set")
+        bp.erp.waveform(b, picks=["PO7", "PO8"])
+        bp.erp.butterfly(b.pick("Faces, Correct"))
+
+    Load averages across a folder of people with :func:`brainplot.read_evokeds`::
+
+        people = bp.read_evokeds("data/{group}/{subject}-ave.fif")
+        bp.erp.waveform(people, hue="condition", split="group", picks=["PO7", "PO8"])
+
+    Load a behavioral or statistical CSV table and pass it to a domain figure::
+
+        tab = bp.load("n170_amplitudes.csv")
+        bp.behavior.bar(tab, x="condition", y="n170_uv")
+    """
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(f"Path does not exist: {p}")
@@ -910,6 +1052,36 @@ def _default_erp_kind(bundle: AnalysisBundle, kwargs: dict[str, Any]) -> str:
     return "butterfly" if many and not {"picks", "by", "labels", "colors"} & kwargs.keys() else "waveform"
 
 
+_ERP_KINDS = {
+    **dict.fromkeys(("topo", "topomap", "single", "row"), ("topo", "topomap")),
+    "image": ("erp", "erpimage_waveform"),
+    **{k: ("erp", k) for k in (*FIGURES["erp"], "joint", "combo", "topo_grid")},
+}
+
+
+def _spectrum_scale(bundle: AnalysisBundle) -> dict[str, Any]:
+    """``unit`` and ``db`` of a loaded spectrum: EEGLAB saves dB, the others power."""
+    unit = bundle.units.power_unit
+    in_db = str(unit).lower().startswith("db")
+    return {"db": not in_db, "unit": None if unit == "power" else unit}
+
+
+def _plot_erp_bundle(bp: Any, bundle: AnalysisBundle, kind: str | None, ppt: bool, kwargs: dict[str, Any]) -> Display:
+    """Averages and epochs; without ``kind=`` every condition is one curve."""
+    if bundle.times_ms is None and bundle.artifact_type == "waveforms":
+        raise IngestionValidationError(
+            "Cannot plot waveforms without a time axis (times_ms is missing). "
+            "Pass sfreq= when loading (e.g. load_analysis(path, sfreq=250.0)) or pair a header file such as .eph."
+        )
+    if kind is None and bundle.conditions and len(bundle.conditions) >= 2:
+        kind = "waveform" if "picks" in kwargs else "gfp"
+    if kind in _ERP_KINDS:
+        domain, figure = _ERP_KINDS[kind]
+        return _apply_ppt_sizing(getattr(getattr(bp, domain), figure)(bundle, **kwargs), ppt)
+    chosen = kind or _default_erp_kind(bundle, kwargs)
+    return _dispatch_erp_bundle(bp, bundle, bundle.to_erp_payload(), chosen, ppt, kwargs)
+
+
 def _dispatch_erp_bundle(
     bp: Any,
     bundle: AnalysisBundle,
@@ -999,47 +1171,8 @@ def plot_loaded(
 
     art = bundle.artifact_type
 
-    if art == "waveforms":
-        payload = bundle.to_erp_payload()
-        if payload["times"] is None:
-            raise IngestionValidationError(
-                "Cannot plot waveforms without a time axis (times_ms is missing). "
-                "Pass sfreq= when loading (e.g. load_analysis(path, sfreq=250.0)) or pair a header file such as .eph."
-            )
-        chosen = kind or _default_erp_kind(bundle, kwargs)
-        if chosen in ("gfp", "butterfly"):
-            disp = bp.erp.plot(
-                payload["data"],
-                kind=chosen,
-                times=payload["times"],
-                unit=payload["unit"],
-                **kwargs,
-            )
-            return _apply_ppt_sizing(disp, ppt)
-        if chosen in ("topo", "topomap", "single", "row"):
-            info = payload["info"]
-            if info is None or bundle.montage is None:
-                raise IngestionValidationError("Topomap plotting requires electrode coordinates (montage).")
-            evoked = bundle.to_mne_evoked()
-            t_kw = kwargs.pop("time", None)
-            if t_kw is None and "times" not in kwargs:
-                t_kw = float(evoked.times[len(evoked.times) // 2])
-            disp = (
-                bp.topo.plot(evoked, times=t_kw, **kwargs) if "times" not in kwargs else bp.topo.plot(evoked, **kwargs)
-            )
-            return _apply_ppt_sizing(disp, ppt)
-        return _dispatch_erp_bundle(bp, bundle, payload, chosen, ppt, kwargs)
-
-    if art == "epochs":
-        payload = bundle.to_erp_payload()
-        chosen = kind or _default_erp_kind(bundle, kwargs)
-        if chosen in ("image", "erpimage", "erpimage_waveform"):
-            # ERP image expects (n_trials, n_times); average across channels if 3-D
-            ch_idx = kwargs.pop("channel_index", 0)
-            mat = bundle.data[:, ch_idx, :]
-            disp = bp.erp.plot(mat, kind=chosen, times=payload["times"], unit=payload["unit"], **kwargs)
-            return _apply_ppt_sizing(disp, ppt)
-        return _dispatch_erp_bundle(bp, bundle, payload, chosen, ppt, kwargs)
+    if art in ("waveforms", "epochs"):
+        return _plot_erp_bundle(bp, bundle, kind, ppt, kwargs)
 
     if art == "tfr":
         ch = kwargs.pop("channel", None)
@@ -1048,7 +1181,7 @@ def plot_loaded(
         if chosen == "psd":
             psd_vals = bundle.aux.get("psd_2d")
             y = psd_vals.mean(axis=0) if psd_vals is not None else payload["data_2d"].mean(axis=-1)
-            disp = bp.tfr.plot(payload["freqs"], y, kind="psd", **kwargs)
+            disp = bp.tfr.plot(payload["freqs"], y, **{"kind": "psd", **_spectrum_scale(bundle), **kwargs})
             return _apply_ppt_sizing(disp, ppt)
         if chosen in ("tfr_topomap", "joint", "topo_grid") or kwargs.get("by") == "electrode":
             tfr_arr = np.asarray(payload["data"], dtype=np.float64)
@@ -1210,15 +1343,21 @@ def plot_loaded(
         return _apply_ppt_sizing(disp, ppt)
 
     if art == "table":
-        arr = np.asarray(bundle.data, dtype=np.float64)
         title = kwargs.pop("title", "Tabular Summary")
         figsize = kwargs.pop("figsize", None)
         df = bundle.aux.get("dataframe")
         if df is not None and ("x" in kwargs or "y" in kwargs):
             disp = bp.behavior.plot(df, kind=kind or "bar", **kwargs)
         else:
-            grouped_cols = {ch: arr[:, i] for i, ch in enumerate(bundle.ch_names)}
-            disp = bp.behavior.plot(grouped_cols, kind=kind or "bar", x="", y="Mean value", **kwargs)
+            numbers = list(bundle.ch_names)
+            cols = list(df.columns) if df is not None else numbers
+            words = [c for c in cols if c not in numbers]
+            x_hint = min(words, key=lambda c: df[c].nunique()) if words else numbers[0]
+            y_hint = next((c for c in numbers if c != x_hint), x_hint)
+            raise ValueError(
+                f"bp.plot(table) needs explicit columns (table has {cols}). "
+                f'Call e.g. bp.behavior.bar(table, x="{x_hint}", y="{y_hint}").'
+            )
         if figsize is not None and kwargs.get("ax") is None and kwargs.get("subfig") is None:
             disp.fig.set_size_inches(float(figsize[0]), float(figsize[1]), forward=True)
         if title:

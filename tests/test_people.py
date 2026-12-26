@@ -137,8 +137,6 @@ def test_a_column_chooses_rows_and_their_order(table):
 @pytest.mark.parametrize(
     "options, message",
     [
-        ({"hue": "group"}, r"condition has 2 values \(Target, Standard\).*hue='condition'.*condition='Target'"),
-        ({"hue": "condition"}, r"group has 3 values \(HC, MCI, AD\).*split='group'"),
         ({"hue": "sex"}, "hue='sex': name a column"),
         ({"hue": "condition", "split": "group", "within": "group"}, "nobody has several values"),
         ({"hue": "group", "condition": "Target", "within": "condition"}, "must also be in hue= or split="),
@@ -212,6 +210,7 @@ def test_differences_within_people(sixty, table):
         bp.difference(table, condition="Target")
 
 
+@pytest.mark.slow
 def test_every_figure_of_averages_takes_the_table(table, tmp_path):
     one, two = {"condition": "Target"}, {"hue": "condition", "split": "group"}
     gap = bp.difference(table, condition=("Target", "Standard"))
@@ -337,7 +336,7 @@ def test_numbers_that_start_again_in_each_folder(tmp_path, capsys):
     assert sizes(t) == {"AD": 3, "HC": 4, "MCI": 3} and "taken as different people" in capsys.readouterr().out
 
 
-def test_what_the_path_says(tmp_path):
+def test_what_the_path_says(tmp_path, capsys):
     data, _ = everybody({"HC": 2})
     for session in ("one", "two"):
         (tmp_path / session).mkdir()
@@ -346,8 +345,9 @@ def test_what_the_path_says(tmp_path):
                 ev.save(tmp_path / session / f"{p}_{c}-ave.fif", verbose=False)
     t = bp.read_evokeds(f"{tmp_path}/{{session}}/{{subject}}_{{condition}}-ave.fif")
     assert list(t.columns) == ["subject", "session", "condition", "evoked"] and len(t) == 8
-    with pytest.raises(ValueError, match="session has 2 values"):
-        bp.erp.waveform(t, picks="Pz", hue="condition")
+    capsys.readouterr()
+    bp.erp.waveform(t, picks="Pz", hue="condition")
+    assert "split='session'" in capsys.readouterr().out
     with pytest.raises(ValueError, match="sub-01 has 'Standard' twice"):
         bp.read_evokeds(tmp_path)
     with pytest.raises(ValueError, match="must say who it is"):

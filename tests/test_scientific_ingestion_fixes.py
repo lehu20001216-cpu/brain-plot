@@ -278,7 +278,7 @@ def test_nan_backfit_gfp_render_microstate_unassigned_and_share_row(monkeypatch:
     finally:
         plt.close(fig_gfp)
 
-    # 2. brainplot/microstate.py maps -1 to 'Unassigned' (never 'S0')
+    # 2. samples of no state are named in the caption, neither drawn nor called 'S0'
     monkeypatch.setattr(bp_microstate, "backfit", lambda *a, **kw: bf)
     disp = bp_microstate.plot(
         eeg,
@@ -291,8 +291,8 @@ def test_nan_backfit_gfp_render_microstate_unassigned_and_share_row(monkeypatch:
     try:
         ax_ms = disp.ax
         _, artist_labels = ax_ms.get_legend_handles_labels()
-        assert "Unassigned" in artist_labels
-        assert "S0" not in artist_labels
+        assert not {"Unassigned", "S0"} & set(artist_labels)
+        assert "belong to no microstate" in disp.caption()
         ymin_ms, ymax_ms = ax_ms.get_ylim()
         assert np.isfinite(ymin_ms) and np.isfinite(ymax_ms) and ymax_ms > 0.0
     finally:

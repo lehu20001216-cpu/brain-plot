@@ -1,221 +1,28 @@
-"""README figures from ERP CORE (Kappenman et al., 2021; 40 participants; CC BY 4.0): python build_readme_figures.py [name ...]"""
+"""Run the code of README.md and keep its figures in docs/images: python examples/build_readme_figures.py [folder]
 
-from __future__ import annotations
+Only blocks marked ``python`` run; those marked ``py`` need files of the reader.
+"""
 
-import sys
-from dataclasses import replace
+import os
 from pathlib import Path
+import re
+import sys
 
-import matplotlib
+from PIL import Image
 
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-import mne
-import numpy as np
-from matplotlib.lines import Line2D
-from scipy import stats
-
-REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
-
-import brainplot as bp
-from brainplot._render._axes import style_colorbar
-from brainplot.mosaic import (
-    panel_spec,
-    shared_rounded_vlim,
-)
-from examples.build_real_eeg_fixture import _fit_microstates_kmeans
-
-OUT_DIR = REPO_ROOT / "docs" / "images"
-D = np.load(Path(__file__).resolve().parents[1] / "brainplot" / "_data" / "erpcore.npz")
-CH = [str(c) for c in D["names"]]
-MONTAGE = next(
-    m for m in ("colin27_1005", "standard_1005") if m in mne.channels.get_builtin_montages()
-)  # the name depends on the MNE version
-INFO = mne.create_info(CH, 256.0, "eeg").set_montage(MONTAGE)
-NAMES = {
-    "N170": ("Faces", "Cars"),
-    "P3": ("Rare", "Frequent"),
-    "N400": ("Unrelated", "Related"),
-    "ERN": ("Error", "Correct"),
-}
-# measurement windows and sites of the original paper
-WINDOW = {"N170": (0.11, 0.15), "P3": (0.30, 0.60), "N400": (0.30, 0.50), "ERN": (0.0, 0.10)}
-SITE = {"N170": "PO8", "P3": "Pz", "N400": "CPz", "ERN": "FCz"}
-SHOWN = {"N170": (-0.1, 0.6), "P3": (-0.2, 0.8), "N400": (-0.2, 0.8), "ERN": (-0.4, 0.4)}
+ROOT = Path(__file__).resolve().parents[1]
 
 
-def data(comp: str) -> tuple[np.ndarray, np.ndarray]:
-    """Participants x (two conditions) x channels x time in µV, and the times, cut to what is drawn."""
-    t = D[f"{comp}_t"]
-    k = (t >= SHOWN[comp][0] - 1e-9) & (t <= SHOWN[comp][1] + 1e-9)
-    return D[comp][:, :2][..., k] / 100.0, t[k]
-
-
-def mean_in(x: np.ndarray, t: np.ndarray, w: tuple[float, float]) -> np.ndarray:
-    return x[..., (t >= w[0] - 1e-9) & (t <= w[1] + 1e-9)].mean(-1)
-
-
-def evoked(x: np.ndarray, t: np.ndarray) -> mne.EvokedArray:
-    return mne.EvokedArray(x * 1e-6, INFO.copy(), tmin=t[0], verbose="ERROR")
-
-
-def cluster_sites(comp: str) -> np.ndarray:
-    """Channels inside a significant cluster for more than half of the measurement window."""
-    return mean_in(D[f"{comp}_sig"].astype(float), D[f"{comp}_tw"], WINDOW[comp]) > 0.5
-
-
-def key(ax, names, colors, **kw):
-    """Own legend: the conditions differ from panel to panel."""
-    ax.legend(
-        [Line2D([], [], color=c, lw=1.2) for c in colors],
-        names,
-        frameon=True,
-        framealpha=1,
-        edgecolor="none",
-        borderpad=0.15,
-        handlelength=1.4,
-        borderaxespad=0.1,
-        prop=dict(family=ax.yaxis.label.get_family(), size=6),
-        **kw,
-    )
-
-
-def example_erp():
-    """One row per component: the waves, each condition on the head, then their difference; every row has the same scale."""
-    rows = []
-    for comp, window in WINDOW.items():
-        x, t = data(comp)
-        both = {name: evoked(v, t) for name, v in zip(NAMES[comp], x.mean(0))}
-        rows.append(
-            [
-                bp.erp.waveform.panel(both, picks=SITE[comp], title=comp),
-                bp.topo.topomap.panel(both, windows=window, difference=True, mask=cluster_sites(comp)),
-            ]
-        )
-    return bp.compose(*rows)
-
-
-def example_microstate():
-    """Templates from the grand averages, then each condition as global field power cut into states."""
-    t = D["N170_t"]
-    x = D["N170"][:, :2].mean(0) / 100.0
-    k = (t >= 0) & (t <= 0.6)
-    centers = _fit_microstates_kmeans(np.concatenate(list(x[..., k]), axis=1), k=4, seed=42)
-    first = [np.flatnonzero(np.abs(x.mean(0)[:, k].T @ centers.T).argmax(1) == i).mean() for i in range(4)]
-    return bp.microstate.templates_butterfly_ribbon(
-        {n: evoked(g, t) for n, g in zip(NAMES["N170"], x)},
-        centers[np.argsort(first)],
-        grid=[list(NAMES["N170"])],
-        windows=(0.0, 0.6),
-    )
-
-
-def above_chance(x: np.ndarray) -> np.ndarray:
-    """One-sided cluster permutation test against an AUC of 0.5."""
-    _, clusters, p, _ = mne.stats.permutation_cluster_1samp_test(
-        x - 0.5,
-        threshold=stats.t.ppf(0.999, len(x) - 1),
-        tail=1,
-        n_permutations=1000,
-        seed=1,
-        out_type="mask",
-        verbose="ERROR",
-    )
-    out = np.zeros(x.shape[1:], bool)
-    for c, q in zip(clusters, p):
-        out[c] |= q < 0.05
-    return out
-
-
-def example_decoding():
-    """Faces or cars: power at the N170 site, decoding over time, and how far a classifier generalises."""
-    t, g = D["gen_t"], D["gen"].astype(float)
-    k = (t >= -0.1) & (t <= 0.6)
-    t, g = t[k], g[:, k][:, :, k]
-    diag = np.array([np.diag(s) for s in g])
-    tt, ch = D["tfr_t"], CH.index("PO8")
-    kt = (tt >= -0.1) & (tt <= 0.5)
-    auc = {"chance": 0.5, "metric": "AUC"}
-    sem = diag.std(0, ddof=1) / np.sqrt(len(diag))
-    power, decoding, generalization = (f.panel for f in (bp.tfr.tfr, bp.decoding.decoding, bp.decoding.generalization))
-    return bp.compose(
-        [
-            power(D["tfr"][0, ch][:, kt], times=tt[kt], freqs=D["tfr_f"], unit="dB", title="Faces, PO8"),
-            decoding(t, diag.mean(0), ci=sem, mask=above_chance(diag), title="Faces vs cars", **auc),
-            generalization(t, g.mean(0), mask=above_chance(g), title="Generalization", **auc),
-        ]
-    )
-
-
-def example_animation() -> Path:
-    x, t = data("N170")
-    both = {n: evoked(g, t) for n, g in zip(NAMES["N170"], x.mean(0))}
-    return bp.erp.waveform_topomap(
-        both,
-        gif=OUT_DIR / "example-animation.gif",
-        picks=["PO8"],
-        times=np.arange(0, 0.401, 0.01),
-        average=0.01,
-    )
-
-
-def example_look():
-    """The layout, colours and map positions of a published figure (docs/images/look-original.png), other data."""
-    look = bp.look.read(OUT_DIR / "look-original.png", width_mm=180, name="paper")
-    pair = replace(look.style(), colors=look.colors[:2])
-
-    def panel(comp, letter):
-        x, t = data(comp)
-        w = [WINDOW[comp]] if letter != "a" else [(0.08, 0.11), WINDOW[comp]]  # panel a holds two rows of maps
-        maps = [m for q in w for m in mean_in(x, t, q).mean(0)]
-        v = shared_rounded_vlim(maps, INFO)
-
-        def draw(ax):
-            d = bp.erp.plot(
-                {n: evoked(g, t) for n, g in zip(NAMES[comp], x.mean(0))},
-                picks=[SITE[comp]],
-                roi_label=False,
-                style=pair,
-                ax=ax,
-                compose=True,
-            )
-            for i, (a, m) in enumerate(zip(look.inset_axes(ax, letter), maps)):
-                bp.topo.plot(m, info=INFO, unit="uV", vlim=v, ax=a, compose=True)
-                a.set_facecolor("none")
-                a.text(
-                    0.5,
-                    -0.02,
-                    NAMES[comp][i % 2],
-                    transform=a.transAxes,
-                    fontsize=5.5,
-                    family=ax.yaxis.label.get_family(),
-                    ha="center",
-                    va="top",
-                )
-            bar = ax.figure.colorbar(a.images[0], cax=a.inset_axes((1.1, 0.2, 0.09, 0.62)))
-            style_colorbar(bar, size=5, vlim=v, label="µV")
-            key(ax, NAMES[comp], pair.colors, loc="upper center", bbox_to_anchor=(0.5, -0.2), ncol=2)
-            return d
-
-        return panel_spec(draw, look.panels["abc".index(letter)].box[2:], title=f"{comp}, {SITE[comp]}")
-
-    return look.mosaic({k: panel(c, k) for c, k in (("N170", "a"), ("N400", "b"), ("P3", "c"))})
-
-
-def main(only: list[str]) -> None:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    for name in ("erp", "microstate", "decoding", "animation", "look"):
-        if only and name not in only:
-            continue
-        made = globals()[f"example_{name}"]()
-        out = made if isinstance(made, Path) else OUT_DIR / f"example-{name}.png"
-        if made is not out:
-            made.save(out, dpi=300)
-            plt.close(made.fig)
-        print(f"Wrote {out.relative_to(REPO_ROOT)} ({out.stat().st_size // 1024} KB)")
+def main(folder):
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    code = "\n".join(re.findall(r"^```python\n(.*?)^```", readme, re.M | re.S))
+    os.chdir(folder)
+    exec(compile(code, "README.md", "exec"), {})
+    for name in set(re.findall(r'"([^"]+\.png)"', code)):  # 600 dpi loads slowly on a web page
+        with Image.open(name) as image:
+            image.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
+            image.save(name, optimize=True)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    main(sys.argv[1] if len(sys.argv) > 1 else ROOT / "docs" / "images")

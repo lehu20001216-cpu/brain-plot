@@ -1,61 +1,48 @@
-# Testing brain-plot
+# Testing
 
-Run these commands from the repository root in an isolated environment. All
-plotting, ingestion, CLI, and hard-gate QA tests run on synthetic data and
-checked-in fixtures; no external research recordings are needed.
+Run everything from the repository root. The tests need no recordings of your own.
 
 ```sh
-python -m pip install -e ".[eeglab,neuro,excel,dev]" eeglabio scikit-learn
+python -m pip install -e ".[eeglab,neuro,excel,dev]" eeglabio scikit-learn pycrostates
 python examples/make_demo_data.py
+git config core.hooksPath .githooks
 ```
 
-## Full v5.0 Regression Suite
+| When | What runs | Command |
+|---|---|---|
+| While editing | the tests of the module | `python -m pytest -q tests/<file>.py` |
+| Each commit, at most 2 minutes | the hook, below | `git commit` |
+| Before a release or a push, and in CI | every test | `python -m pytest -q` |
+
+Set `MPLBACKEND=Agg` where there is no display.
+
+## The hook
+
+`.githooks/pre-commit` works on a copy of the staged files. It runs Ruff, `scripts/sync_skill_docs.py --check` and
+`scripts/check_skill_library_contract.py`, then tests in this order, in four parts at once:
+
+1. the tests of wrong numbers and wrong input (`DATA_TESTS`);
+2. the baseline pictures of the pages concerned;
+3. the staged test files;
+4. the tests of the staged modules (`EXPLICIT_TEST_MAP`; a new module names its tests there).
+
+When the time is up it starts no more tests and names those it left out. A failed test stops the commit; a test left out
+does not, so run every test before a release.
+
+`@pytest.mark.slow` keeps a test out of the hook. It is for a test of many figures or of more than ten seconds.
+
+## Baseline pictures
+
+`tests/test_figure_baselines.py` compares each figure of the manual with `tests/baseline/figures`. For a wanted change run
+`python tests/test_figure_baselines.py`, look at each picture that git shows as changed, and restore the others.
+
+## Source figures on Linux without a display
 
 ```sh
-MPLBACKEND=Agg python -m pytest -q
-```
-
-To run targeted suites:
-
-```sh
-MPLBACKEND=Agg python -m pytest -q tests/test_lazy_imports_and_cli.py
-MPLBACKEND=Agg python -m pytest -q tests/test_skill_contract_and_plugins.py
-MPLBACKEND=Agg python -m pytest -q tests/test_hard_gate_qa.py
-```
-
-## Lint, Format & Skill Contract Checks
-
-```sh
-ruff check .
-ruff format --check .
-python scripts/sync_skill_docs.py --check
-python scripts/check_skill_library_contract.py
-```
-
-## Source 3D & Neuroimaging (Xvfb / Headless Linux)
-
-Install the `source` and `neuro` extras along with Mesa/Xvfb system libraries, then run:
-
-```sh
-python -m pip install -e ".[source,neuro,dev]" nibabel scikit-learn
+python -m pip install -e ".[source,neuro,dev]"
 PYVISTA_OFF_SCREEN=true LIBGL_ALWAYS_SOFTWARE=1 MPLBACKEND=Agg \
   xvfb-run -a -s "-screen 0 1280x960x24" \
   python -m pytest -q tests/test_ingest_mne_and_bids.py tests/test_wave3_mne_api.py
 ```
 
-## Local Git Pre-Commit Hook
-
-Enable the repository hook once per clone:
-
-```sh
-git config core.hooksPath .githooks
-```
-
-The hook validates staged `.md` files for control characters, runs `ruff check`
-and `ruff format --check` on staged Python files, checks Skill-Library doc sync
-and static contracts, and executes rule-routed test suites in an isolated staged
-snapshot (failing fast if `ruff` or `pytest` is missing).
-
-References: [PyVista installation and offscreen rendering](https://docs.pyvista.org/getting-started/installation),
-[VTK runtime settings](https://docs.vtk.org/en/latest/advanced/runtime_settings.html), and
-[MNE 3D backend selection](https://mne.tools/stable/generated/mne.viz.set_3d_backend.html).
+It needs Xvfb and Mesa; `.github/workflows/brainplot-package.yml` lists the packages.

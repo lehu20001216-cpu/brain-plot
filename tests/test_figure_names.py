@@ -96,7 +96,7 @@ def test_by_is_checked():
         (bp.erp.difference, "Difference (µV)"),
         (bp.erp.gfp, "GFP (µV)"),
         (bp.microstate.tanova, "Map dissimilarity"),
-        (bp.behavior.quantiles, "Difference"),
+        (lambda data, times: bp.behavior.quantiles(data, times=np.linspace(5, 95, 61)), "Value"),
     ],
 )
 def test_entries_that_plot_group_curves(draw, ylabel):

@@ -31,7 +31,7 @@ def plot(
         - ``times`` array (in seconds) when ``scores`` is passed as the second positional argument.
         - ``{condition: (n_subjects, n_times)}`` with ``times=...``: one curve each, the mean (``ci=0.95`` adds its interval).
         - ``scores`` array when ``times=...`` is passed as a keyword argument.
-        - Class × class counts or shares for ``kind='confusion'``.
+        - Class × class shares for ``kind='confusion'``: rows are the true class and add up to 1.
     scores : array-like | None, optional
         Decoding scores array when ``data`` is ``times``.
     kind : {'auto', 'decoding', 'generalization', 'confusion'}, default 'auto'
@@ -64,6 +64,7 @@ class _decoding_fn(Protocol):
         mask: ArrayLike | tuple[Any, ...] | Sequence[tuple[float, float]] | None = ...,
         alpha: float | None = ...,
         time_unit: Literal["ms", "s"] = ...,
+        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
         style: str | Any | None = ...,
         chance: Any = ...,
@@ -74,8 +75,9 @@ class _decoding_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         within: bool | str | Sequence[str] | None = ...,
+        order: Any = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -87,64 +89,138 @@ class _decoding_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw 1-D MVPA decoding time-course(s) with chance line, error band, and significance bars.
+        Plot time-resolved MVPA decoding performance over time.
+
+        Draws one or more decoding curves with a horizontal chance line, optional confidence bands across participants or
+        folds, and significance bars below the curves.
 
         Parameters
         ----------
-        times : array-like of float, shape (n_times,)
-            Strictly increasing sample times in seconds.
-        scores : array-like of float, shape (n_times,) or (n_curves, n_times)
-            Prepared decoding scores (e.g. ROC AUC, accuracy, correlation).
-        ci : bool, float, {'se'}, array-like, or None
-            Uncertainty band around each curve: ``False``/``None`` draws none; ``True``/float in ``(0, 1)`` or ``'se'``
-            for subject arrays; or a precomputed non-negative half-width array matching ``scores``.
-        chance : float | None, default 0.5
-            Theoretical chance level drawn as a horizontal dashed reference line.
-        mask : array-like of bool, (start, stop) intervals, or MNE cluster result | None
-            Optional 1-D ``(n_times,)`` or 2-D ``(n_curves, n_times)`` significance mask or MNE cluster test result.
-        alpha : float, default 0.05
-            Significance threshold used when ``mask`` is an MNE cluster test result.
-        metric : str, default "AUC"
-            Metric label for the y-axis.
-        labels : sequence of str | None
-            Optional curve labels for the legend.
+        data : array-like | dict
+            Either the 1-D ``times`` array in seconds when ``scores`` is passed positionally, a ``scores`` array when
+            ``times`` is passed by keyword, or ``{condition: array}`` with ``times=...`` (each value 1-D ``(n_times,)`` or
+            2-D ``(n_subjects, n_times)``).
+        scores : array-like | None
+            1-D ``(n_times,)`` or 2-D ``(n_curves, n_times)`` / ``(n_subjects, n_times)`` decoding scores when ``data`` is
+            ``times``. For a 2-D plain array without ``ci`` or ``stat_test``, ``labels`` is required to disambiguate
+            conditions from participants.
+        ci : float | bool | "se" | array-like | None
+            Error band around the curve: True (0.95), a confidence level in ``(0, 1)``, ``"se"`` (collapsing 2-D subject
+            arrays to their mean), or a precomputed non-negative half-width array matching ``scores``. If None (default), no
+            band (unless ``stat_test`` collapses a 2-D array, in which case ``"se"`` is added).
+        mask : array-like of bool | list of tuple | tuple | None
+            Significant time points marked as horizontal bars below the curves: a 1-D or 2-D boolean mask, ``(start, stop)``
+            intervals in seconds, or an MNE cluster test result.
+        alpha : float
+            Significance level of ``stat_test`` and of the p values in an MNE cluster result given as ``mask``. Defaults to
+            0.05.
+        time_unit : "ms" | "s"
+            Unit written on the time axis. Arguments stay in seconds either way. Defaults to ``"ms"``.
+        colors : list of color | dict | None
+            One matplotlib color per curve, in order or as ``{condition: color}``. A dict may name some of the conditions
+            only. If None (default), the colors of the active theme.
+        labels : str | list of str | None
+            Legend names for the curves. Length must match the number of curves.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        chance : float | None
+            Theoretical chance level drawn as a horizontal dashed reference line and used as the null value for
+            ``stat_test``. Defaults to 0.5; set to None to omit the line.
+        metric : str | None
+            Metric name shown in the y-axis label as ``"Decoding (<metric>)"``. Defaults to ``"AUC"``. With the default
+            AUC and ``chance=0.5``, values above 1 raise ``ValueError`` to guard against unscaled percentages.
         band_label : str | None
-            Optional caption description for the ``ci`` band.
-        time_unit : {"ms", "s"}, default "ms"
-            Display milliseconds or seconds (input ``times`` is always in seconds).
+            Description of the error band for the caption, such as ``"95% CI, within subjects"``.
         ax : matplotlib.axes.Axes | None
-            Target axes, or None to create one.
-        style : brainplot.Style | str | None
-            Per-call style or preset.
+            Draw into these axes. If None (default), a figure is made.
+        stat_test : bool | "fdr" | "bonferroni" | "uncorrected" | "none" | "ttest" | None
+            Run a one-sample t test against ``chance`` across rows of a 2-D ``(n_subjects, n_times)`` score array and mark
+            significant times. True selects ``"fdr"``. Defaults to None.
+        split : str | int | list | None
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        within : bool | str | list of str | None
+            Remove between-participant differences from the ``ci`` band (Cousineau–Morey [1]_ [2]_). True when every factor
+            varies within participants, or the names of the factors that do. Defaults to None.
+        order : list of str | None
+            Order of the conditions, in the legend and in the colors. If None (default), the order in the data.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Lower and upper end of the x axis. For time axes, values are in seconds. If None (default), what the data need.
+        ylim : tuple of float | None
+            Lower and upper end of the y axis, in the unit it shows. If None (default), what the curves need.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
-        within :
-            Error bars within subjects (Cousineau–Morey). ``True`` when every factor varies within subjects, else the
-            factors that do; row i of those conditions is then the same subject. For a DataFrame ``True`` is enough; for
-            a table of averages name the column.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Parts
+        See Also
+        --------
+        brainplot.decoding.generalization : Train-time by test-time temporal generalization matrix.
+        brainplot.decoding.confusion : Row-normalised class confusion matrix.
+
+        Notes
         -----
-        line : main curve (color, width, style, alpha)
-        band : shaded interval around a curve (color, alpha)
-        event_line : vertical line at time zero (color, width, style, alpha)
-        significance : mark of significant times, cells or electrodes (color, width, alpha)
-        legend : key (loc, ncol, size, color)
-        reference : chance level, threshold or diagonal (color, width, style, alpha)
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``line``: main curve (color, width, style, alpha)
+        - ``band``: shaded interval around a curve (color, alpha)
+        - ``event_line``: vertical line at time zero (color, width, style, alpha)
+        - ``significance``: mark of significant times, cells or electrodes (color, width, alpha)
+        - ``legend``: key (loc, ncol, size, color)
+        - ``reference``: chance level, threshold or diagonal (color, width, style, alpha)
 
         Style any part via ``parts={'line': {'color': '#0072B2'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        References
+        ----------
+        .. [1] Cousineau, D. (2005). Confidence intervals in within-subject designs: A simpler solution to Loftus and Masson's
+           method. *Tutorials in Quantitative Methods for Psychology*, 1(1), 42–45. https://doi.org/10.20982/tqmp.01.1.p042
+        .. [2] Morey, R. D. (2008). Confidence intervals from normalized data: A correction to Cousineau (2005). *Tutorials in
+           Quantitative Methods for Psychology*, 4(2), 61–64. https://doi.org/10.20982/tqmp.04.2.p061
+
+        Examples
+        --------
+        Cross-subject Face vs Car ROC AUC from ERP CORE N170 with permutation significance mask:
+
+        >>> import brainplot as bp
+        >>> dec = bp.datasets.n170_decoding()
+        >>> fig = bp.decoding.decoding(dec["times"], dec["face_car"].mean(axis=0), chance=0.5, mask=dec["face_car_sig"])
         """
 
 decoding: _decoding_fn
-r"""Draw 1-D MVPA decoding time-course(s) with chance line, error band, and significance bars."""
+r"""Plot time-resolved MVPA decoding performance over time."""
 
 class _generalization_fn(Protocol):
     panel: Any
@@ -166,7 +242,7 @@ class _generalization_fn(Protocol):
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -178,55 +254,114 @@ class _generalization_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a 2-D MVPA temporal generalization matrix (train time × test time).
+        Plot a 2-D MVPA temporal generalization matrix (train time × test time).
+
+        Draws a square colour-coded matrix with a dashed diagonal, dotted stimulus-onset lines at 0 s, a colour bar, and
+        optional significance contours.
 
         Parameters
         ----------
-        times : array-like of float, shape (n_times,)
-            Strictly increasing sample times in seconds.
-        scores : array-like of float, shape (n_times, n_times)
-            Temporal generalization matrix indexed as ``[train_idx, test_idx]``.
-        chance : float, default 0.5
-            Chance level used to center the default symmetric diverging color scale.
-        mask : array-like of bool or MNE cluster result | None
-            Optional ``(n_times, n_times)`` significance mask or MNE cluster test result drawn as stepped contours.
-        alpha : float, default 0.05
-            Significance threshold used when ``mask`` is an MNE cluster test result.
-        vlim : (float, float) | None
-            Explicit color limits ``(vmin, vmax)``.
-        metric : str, default "AUC"
-            Metric label for the colorbar.
+        data : array-like | dict
+            Either the 1-D ``times`` array in seconds when ``scores`` is passed positionally, or the ``scores`` matrix when
+            ``times`` is passed by keyword.
+        scores : array-like | None
+            Square 2-D ``(n_times, n_times)`` matrix indexed ``[train_idx, test_idx]`` or 3-D
+            ``(n_subjects, n_times, n_times)`` array (averaged across axis 0). Requires at least 2 time points.
+        mask : array-like of bool | tuple | None
+            Optional ``(n_times, n_times)`` boolean mask or MNE cluster test result drawn as black stepped contours.
+        alpha : float
+            Significance level of ``stat_test`` and of the p values in an MNE cluster result given as ``mask``. Defaults to
+            0.05.
+        vlim : tuple of float | None
+            Lower and upper limits ``(vmin, vmax)`` of the colour scale. If None (default), computed from the data.
         cmap : str | matplotlib.colors.Colormap | None
-            Colormap override (default ``'RdBu_r'``).
-        time_unit : {"ms", "s"}, default "ms"
-            Display milliseconds or seconds (input ``times`` is always in seconds).
-        ax, cax : matplotlib.axes.Axes | None
-            Target axes and optional colorbar axes in the same Figure.
-        style : brainplot.Style | str | None
-            Per-call style or preset.
+            Colormap for the figure. If None (default), the active style or figure default is used.
+        time_unit : "ms" | "s"
+            Unit written on the time axis. Arguments stay in seconds either way. Defaults to ``"ms"``.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        chance : float | None
+            Chance level used to centre the default symmetric diverging colour scale. Defaults to 0.5.
+        metric : str | None
+            Metric label written beside the colour bar. Defaults to ``"AUC"``. With the default AUC and ``chance=0.5``,
+            values above 1 raise ``ValueError``.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        cax : matplotlib.axes.Axes | None
+            Axes for the colour bar, in the same figure as ``ax``. If None (default), a colour bar is placed automatically.
+        split : str | int | list | None
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Lower and upper end of the x axis. For time axes, values are in seconds. If None (default), what the data need.
+        ylim : tuple of float | None
+            Lower and upper end of the y axis, in the unit it shows. If None (default), what the curves need.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
 
-        Parts
+        See Also
+        --------
+        brainplot.decoding.decoding : Diagonal 1-D decoding time course.
+        brainplot.decoding.confusion : Row-normalised class confusion matrix.
+
+        Notes
         -----
-        image : surface that shows values as colour (cmap, alpha)
-        reference : chance level, threshold or diagonal (color, width, style, alpha)
-        event_line : vertical line at time zero (color, width, style, alpha)
-        colorbar : colour bar (size, length, label)
+        When ``vlim`` is None, the colour limits are symmetric around ``chance`` rounded up to the nearest 0.05.
+
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``image``: surface that shows values as colour (cmap, alpha)
+        - ``reference``: chance level, threshold or diagonal (color, width, style, alpha)
+        - ``event_line``: vertical line at time zero (color, width, style, alpha)
+        - ``colorbar``: colour bar (size, length, label)
 
         Style any part via ``parts={'image': {'cmap': 'viridis'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        Face vs Car temporal generalization matrix from ERP CORE N170:
+
+        >>> import brainplot as bp
+        >>> dec = bp.datasets.n170_decoding()
+        >>> fig = bp.decoding.generalization(dec["times"], dec["generalization"], chance=0.5)
         """
 
 generalization: _generalization_fn
-r"""Draw a 2-D MVPA temporal generalization matrix (train time × test time)."""
+r"""Plot a 2-D MVPA temporal generalization matrix (train time × test time)."""
 
 class _confusion_fn(Protocol):
     panel: Any
@@ -247,11 +382,10 @@ class _confusion_fn(Protocol):
         fmt: Any = ...,
         square: Any = ...,
         ax: Axes | None = ...,
-        metric: str | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
-        size_mm: Sequence[float] | None = ...,
+        size_mm: Literal["single", "double"] | Sequence[float] | None = ...,
         title: str | None = ...,
         xlabel: str | None = ...,
         ylabel: str | None = ...,
@@ -263,28 +397,118 @@ class _confusion_fn(Protocol):
         **style_kwargs: Any,
     ) -> Display:
         r"""
-        Draw a rectangular table of effects as coloured cells. Cells in ``mask`` get a dark frame.
+        Plot a row-normalised class confusion matrix.
 
-        Factorial designs
-        -----------------
-        split :
-            The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. A column
-            of the DataFrame or, for ``{'Face/Intact': ...}``, a name in ``factors`` or its place in the name (0, 1).
-        factors :
-            Names of the factors in ``{'Face/Intact': ...}``, such as ``('Object', 'Image')``.
+        Rows represent the true class and columns represent the predicted class. Cell values must be non-negative shares in
+        ``[0, 1]`` whose rows each sum to 1 (or 0 for an empty class); counts or transposed column-normalised matrices raise
+        ``ValueError``.
 
-        Parts
+        Parameters
+        ----------
+        data : array-like | pandas.DataFrame | dict
+            Square ``(n_classes, n_classes)`` matrix of row shares (for example ``normalize="true"`` in scikit-learn), or
+            ``{condition: matrix}`` for one panel per condition.
+        scores : None
+            Unused positional slot inherited from ``bp.decoding.plot``.
+        mask : array-like of bool | tuple | None
+            Optional ``(n_classes, n_classes)`` boolean mask or MNE cluster result; True cells receive a dark outline.
+        alpha : float
+            Significance level of ``stat_test`` and of the p values in an MNE cluster result given as ``mask``. Defaults to
+            0.05.
+        vlim : tuple of float | None
+            Lower and upper limits ``(vmin, vmax)`` of the colour scale. If None (default), computed from the data.
+        cmap : str | matplotlib.colors.Colormap | None
+            Colormap for the figure. If None (default), the active style or figure default is used.
+        labels : list of str | None
+            Class names applied to both rows and columns. If None (default), uses DataFrame index/columns or ``1..N``.
+        style : str | brainplot.Style | None
+            A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
+            ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        row_labels : list of str | None
+            Explicit row (true class) labels, overriding ``labels``.
+        col_labels : list of str | None
+            Explicit column (predicted class) labels, overriding ``labels``.
+        annotate : bool | None
+            If True, write cell percentages inside every square; if False, omit text. If None (default), annotates when
+            labels fit inside the cells.
+        fmt : str
+            Format string for cell annotations. Defaults to ``".0%"`` for confusion matrices.
+        square : bool
+            If True (default for confusion matrices), keep cells square.
+        ax : matplotlib.axes.Axes | None
+            Draw into these axes. If None (default), a figure is made.
+        split : str | int | list | None
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
+        factors : list of str | None
+            Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
+            ``split`` can then use them.
+        style_mode : "house" | "fidelity" | None
+            ``"fidelity"`` draws with the settings of the active style alone, to match a published figure. If None (default),
+            the rules of brainplot apply on top of the style.
+        size_mm : "single" | "double" | tuple of float | None
+            Size of the whole figure: ``"single"`` is a journal column 85 mm wide, ``"double"`` is 180 mm wide,
+            ``(width, height)`` is in millimetres. Text keeps its size in points. If None (default), the size follows from
+            what is drawn.
+        title : str | None
+            Title above the figure. If None (default), there is none.
+        xlabel : str | None
+            Name of the x axis, if not the default one.
+        ylabel : str | None
+            Name of the y axis, if not the default one.
+        xlim : tuple of float | None
+            Lower and upper end of the x axis. For time axes, values are in seconds. If None (default), what the data need.
+        ylim : tuple of float | None
+            Lower and upper end of the y axis, in the unit it shows. If None (default), what the curves need.
+        caption : str | None
+            Replaces the caption that brainplot writes from the data. Read it with ``.caption()`` of the returned figure.
+        save : path-like | dict | None
+            Write the figure to this file (PNG, SVG, PDF, EPS or TIFF, by its ending), or a dict of the arguments of
+            :meth:`brainplot.Display.save`.
+        parts : dict | None
+            Look of single parts of the figure, for example ``{"line": {"width": 1.5}, "legend": False}``. False hides a
+            part. The parts and what can be set are listed in the notes.
+        **style_kwargs
+            One property of one part, written as ``part_property``, such as ``line_width=1.5`` or
+            ``legend_loc="lower right"``, and settings of the whole style for this figure, such as ``font_size=8``. A name
+            that the figure does not know raises an error.
+
+        Returns
+        -------
+        brainplot.Display
+            The figure. Jupyter shows it by itself; ``.save("figure.pdf")`` writes it at its printed size, ``.caption()``
+            is the caption, and ``.fig`` and ``.ax`` are the matplotlib objects for changes of your own.
+
+        See Also
+        --------
+        brainplot.decoding.decoding : Time-resolved decoding accuracy over time.
+        brainplot.decoding.generalization : Temporal generalization matrix.
+        brainplot.stats.heatmap : General labelled heatmap.
+
+        Notes
         -----
-        image : surface that shows values as colour (cmap, alpha)
-        value : number in a cell or on a fixation (color, size, weight)
-        colorbar : colour bar (size, length, label)
+        Default colour limits are ``(0.0, 1.0)`` with a sequential magnitude colormap, ``xlabel="Predicted"``, and
+        ``ylabel="True"``.
+
+        Parts of the figure, for ``parts`` and for arguments such as ``line_width``:
+
+        - ``image``: surface that shows values as colour (cmap, alpha)
+        - ``value``: number in a cell or on a fixation (color, size, weight)
+        - ``colorbar``: colour bar (size, length, label)
 
         Style any part via ``parts={'image': {'cmap': 'viridis'}}`` (or pass ``False`` to hide it, e.g. ``parts={'legend': False}``).
-        Flat arguments such as ``line_width=1.2`` remain supported without warnings. Global style overrides
-        (``palette``, ``tone``, ``facecolor``, ``grid``, ``spines``, ``font_size``, etc.) are accepted via ``**style_kwargs``.
+
+        Examples
+        --------
+        Four-class N170 confusion matrix from ERP CORE:
+
+        >>> import brainplot as bp
+        >>> dec = bp.datasets.n170_decoding()
+        >>> fig = bp.decoding.confusion(dec["confusion"], labels=dec["labels"])
         """
 
 confusion: _confusion_fn
-r"""Draw a rectangular table of effects as coloured cells. Cells in ``mask`` get a dark frame."""
+r"""Plot a row-normalised class confusion matrix."""
 
 def __getattr__(name: str) -> Any: ...

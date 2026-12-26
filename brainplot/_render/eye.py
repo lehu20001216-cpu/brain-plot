@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 
 from .._house import MM, PANEL_SIZE_MM
-from .._parts import note, tag
+from .._parts import note, tag, with_colors
 from .._tokens import MAGNITUDE_CMAP
 from ._axes import apply_style, house_font, legend_above, measure_on, new_ax, set_tick_fonts, time_axis, zero_lines
 
@@ -20,8 +20,22 @@ _NAMES = {
     "x": ("x", "fix_x", "avg_x", "current_fix_x", "fixation x", "fixation position x [px]"),
     "y": ("y", "fix_y", "avg_y", "current_fix_y", "fixation y", "fixation position y [px]"),
     "duration": ("duration", "dur", "current_fix_duration", "gaze event duration", "event duration [ms]"),
-    "amplitude": ("amplitude", "ampl", "current_sac_amplitude", "saccade amplitude", "amplitude [°]"),
-    "velocity": ("velocity", "peak_velocity", "current_sac_peak_velocity", "peak velocity", "peak velocity [°/s]"),
+    "amplitude": (
+        "amplitude",
+        "ampl",
+        "current_sac_amplitude",
+        "next_sac_amplitude",
+        "saccade amplitude",
+        "amplitude [°]",
+    ),
+    "velocity": (
+        "velocity",
+        "peak_velocity",
+        "current_sac_peak_velocity",
+        "next_sac_peak_velocity",
+        "peak velocity",
+        "peak velocity [°/s]",
+    ),
 }
 
 
@@ -227,6 +241,7 @@ def plot_position(
     times: Any,
     saccades: Sequence[Sequence[float]] | None = None,
     labels: Sequence[str] = ("Horizontal", "Vertical"),
+    colors: Sequence[Any] | Mapping[str, Any] | None = None,
     time_unit: str = "ms",
     ax: Any = None,
     style: Any = None,
@@ -241,12 +256,16 @@ def plot_position(
         Time in seconds.
     saccades : sequence of (start, end) | None
         Times of saccades in seconds, shaded.
+    colors : sequence | dict | None
+        One colour per line, in order or by its label.
     """
-    xy, t = np.asarray(data, dtype=float), np.asarray(times, dtype=float)
+    from .._inputs import seconds
+
+    xy, t = np.asarray(data, dtype=float), seconds(times)
     if xy.ndim != 2 or xy.shape != (len(labels), t.size):
         raise ValueError(f"data must be {len(labels)} rows of {t.size} values; got shape {xy.shape}.")
     ax = new_ax(ax, mode="waveform", style=style)
-    active = apply_style(ax, style, n_series=len(xy))
+    active = with_colors(apply_style(ax, style, n_series=len(xy)), colors, labels)
     for i, (start, end) in enumerate(() if saccades is None else saccades):
         if end >= t[0] and start <= t[-1]:
             span = ax.axvspan(start, end, color=active.window_color, alpha=0.9, lw=0, zorder=0)
@@ -267,11 +286,13 @@ def plot_saccades(
     amplitude: str | None = None,
     velocity: str | None = None,
     hue: str | None = None,
+    colors: Sequence[Any] | Mapping[str, Any] | None = None,
     ax: Any = None,
     style: Any = None,
 ) -> Any:
     """Draw the main sequence: peak velocity of saccades against their amplitude, on log axes with a power-law fit
-    (Theil-Sen, which a few blinks do not bend).
+    (Theil-Sen, which a few blinks do not bend). Groups above 2000 saccades are fitted on 2000 drawn with a fixed seed;
+    all points are still drawn.
 
     Parameters
     ----------
@@ -280,6 +301,8 @@ def plot_saccades(
         are recognised; otherwise name them.
     hue : str | None
         Column with the condition or group: one colour and one fit each.
+    colors : sequence | dict | None
+        One colour per group, in order or by name.
 
     Notes
     -----
@@ -297,7 +320,7 @@ def plot_saccades(
     group = np.full(a.size, "") if hue is None else np.asarray(data[hue]).astype(str)[ok]
     names = list(dict.fromkeys(group))
     ax = new_ax(ax, mode="erp", style=style)
-    active = apply_style(ax, style, n_series=len(names))
+    active = with_colors(apply_style(ax, style, n_series=len(names)), colors, names)
     stats = {}
     for i, name in enumerate(names):
         x, y = a[group == name], v[group == name]
@@ -305,7 +328,12 @@ def plot_saccades(
         dots = ax.scatter(x, y, s=9, color=colour, alpha=0.5, lw=0, label=name or None, zorder=2)
         tag("point", dots, item=i)
         if x.size > 2 and np.ptp(x) > 0:
-            slope, base = theilslopes(np.log10(y), np.log10(x))[:2]  # blinks give wild velocities; the median holds
+            if x.size > 2000:
+                idx = np.random.default_rng(0).choice(x.size, size=2000, replace=False)
+                xf, yf = x[idx], y[idx]
+            else:
+                xf, yf = x, y
+            slope, base = theilslopes(np.log10(yf), np.log10(xf))[:2]  # blinks give wild velocities; the median holds
             ends = np.array([x.min(), x.max()])
             line = ax.plot(ends, 10**base * ends**slope, color=active.ink if hue is None else colour, lw=1.2, zorder=3)
             tag("fit", *line, item=i)
@@ -333,7 +361,7 @@ def plot_looks(
     ci: Any = None,
     mask: Any = None,
     alpha: float = 0.05,
-    colors: Sequence[str] | None = None,
+    colors: Sequence[Any] | Mapping[str, Any] | None = None,
     time_unit: str | None = "ms",
     ax: Any = None,
     style: Any = None,
@@ -352,6 +380,8 @@ def plot_looks(
         Error band of the mean.
     mask : array-like | sequence | MNE cluster result | None
         Optional significance mask over time.
+    colors : sequence | dict | None
+        One colour per area, in order or by name.
     """
     from .group_panels import plot_timecourse
 

@@ -56,6 +56,7 @@ def _names(fig: Any) -> tuple[dict[Any, str], dict[str, list[str]]]:
 
 def _gather(path: Path, groups: dict[str, list[str]]) -> None:
     """Put the axes of one panel (a row of maps) into one group."""
+    known = dict(ElementTree._namespace_map)  # global: the prefixes of the caller come back below
     for prefix, uri in (("", SVG), ("xlink", "http://www.w3.org/1999/xlink")):
         ElementTree.register_namespace(prefix, uri)
     tree = ElementTree.parse(path)
@@ -71,6 +72,8 @@ def _gather(path: Path, groups: dict[str, list[str]]) -> None:
             parent.remove(child)
             group.append(child)
     tree.write(path, encoding="utf-8", xml_declaration=True)
+    ElementTree._namespace_map.clear()
+    ElementTree._namespace_map.update(known)
 
 
 @contextmanager

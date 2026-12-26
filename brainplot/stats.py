@@ -12,6 +12,7 @@ distribution diagnostics, and connectivity matrices::
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from ._display import Display
@@ -252,6 +253,17 @@ def _draw_cluster_maps_on_ax(
     return fig, sub_axes[0]
 
 
+def _heatmap_bar(ax: Any, cax: Any, own_fig: bool, label: str) -> None:
+    """The colour key of a heatmap, unless the numbers in the cells are the key."""
+    from ._render._axes import style_colorbar
+
+    if cax is None and (not own_fig or ax._brainplot_colorbar_optional):
+        return
+    where = {"cax": cax} if cax is not None else {"ax": ax, "fraction": 0.046, "pad": 0.04}
+    bar = root_figure(ax).colorbar(ax.images[0], **where)
+    style_colorbar(bar, vlim=ax.images[0].get_clim(), label=label)
+
+
 def plot(
     data: Any,
     *,
@@ -328,15 +340,14 @@ def plot(
                 )
                 return disp
 
-            from ._masks import normalize_windows
             from ._render._axes import style_colorbar
             from ._render.spectral import plot_cluster_raster
 
-            windows_arg = kwargs.pop("windows", None)
+            windows_arg = kwargs.pop("mask_window", None)
             quantity = kwargs.pop("quantity", None)  # colour-bar name when the cells are not a statistic, e.g. "µV"
             external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
             ax_out = plot_cluster_raster(plot_vals, alpha=alpha, **kwargs)
-            for win in normalize_windows(windows_arg) or ():
+            for win in _filled_windows(windows_arg, kwargs.get("times")):
                 ax_out.axvspan(float(win[0]), float(win[1]), color="none", ec=active.ink, lw=0.6, ls="--", zorder=5)
             stat_lbl = quantity or str(kwargs.get("statistic", "t"))
             if external_cax is not None and ax_out.images:
@@ -360,19 +371,28 @@ def plot(
             from ._guides import mappable_guides
 
             disp = Display(root_figure(ax_out), ax_out, kind="cluster", guides=mappable_guides(ax_out.images, stat_lbl))
+            from ._caption import note_stats_figure
+
+            note_stats_figure(
+                "raster",
+                data,
+                info=kwargs.get("info", extracted_info),
+                statistic=stat_lbl,
+                stat_method=stat_method,
+                alpha=alpha,
+                computed=stat_res is not None,
+            )
             return apply_post_plot_options(disp, post_opts, active=active)
 
         if kind in ("sweep", "heatmap"):
             from ._guides import mappable_guides
             from ._render import summary
-            from ._render._axes import style_colorbar
 
             unit = str(kwargs.pop("quantity", "Effect")) if kind == "heatmap" else ""
-            external_cax, _own = prepare_axes_and_cax(kwargs, with_cax=kind == "heatmap")
+            external_cax, own_fig = prepare_axes_and_cax(kwargs, with_cax=kind == "heatmap")
             ax_out = summary.plot_curve(data, **kwargs) if kind == "sweep" else summary.plot_heatmap(data, **kwargs)
-            if external_cax is not None:
-                bar = root_figure(ax_out).colorbar(ax_out.images[0], cax=external_cax)
-                style_colorbar(bar, vlim=ax_out.images[0].get_clim(), label=unit)
+            if kind == "heatmap":
+                _heatmap_bar(ax_out, external_cax, own_fig, unit)
             disp = Display(root_figure(ax_out), ax_out, kind="stats", guides=mappable_guides(ax_out.images, unit))
             return apply_post_plot_options(disp, post_opts, active=active)
 
@@ -403,7 +423,6 @@ def plot(
                     style_colorbar(cb, vlim=mappable.get_clim(), label="Connectivity")
                 elif own_fig:
                     if conn_kind == "circle":
-                        ax_out.figure.subplots_adjust(left=0.04, right=0.80, top=0.90, bottom=0.05)
                         cb = ax_out.figure.colorbar(
                             mappable, ax=ax_out, shrink=0.72, aspect=33, fraction=0.042, pad=0.04
                         )
@@ -413,24 +432,32 @@ def plot(
                     style_colorbar(cb, vlim=mappable.get_clim(), label="Connectivity")
             guides = mappable_guides([] if mappable is None else [mappable], "Connectivity")
             disp = Display(root_figure(ax_out), ax_out, kind="conn", guides=guides)
+            from ._caption import note_stats_figure
+
+            note_stats_figure(kind, data)
             return apply_post_plot_options(disp, post_opts, active=active)
 
         if kind in ("ecdf", "histogram", "qq"):
-            from ._render.modalities import plot_distribution
+            from ._render.modalities import plot_distribution, refuse_distribution_y
 
+            refuse_distribution_y(kind, kwargs)
             prepare_axes_and_cax(kwargs, with_cax=False)
             dist_kind = "hist" if kind == "histogram" else kind
             ax_out = plot_distribution(data, kind=dist_kind, **kwargs)
             disp = Display(root_figure(ax_out), ax_out, kind="distribution")
             return apply_post_plot_options(disp, post_opts, active=active)
 
-        from ._render.modalities import plot_stats, subject_column
+        from ._render.modalities import plot_behavior, plot_stats
 
         prepare_axes_and_cax(kwargs, with_cax=False)
         annotate_stats = bool(kwargs.pop("annotate_stats", False))
         nonparametric = bool(kwargs.pop("nonparametric", False))
-        subject = kwargs.pop("subject", None) if kind == "paired" else None
-        ax_out = plot_stats(data, kind=kind, **kwargs)
+        subject = None
+        if kind == "paired":
+            subject = kwargs.pop("subject", None)
+            ax_out = plot_behavior(data, kind="paired_points", subject=subject, **kwargs)
+        else:
+            ax_out = plot_stats(data, kind=kind, **kwargs)
 
         if annotate_stats and kind in ("paired", "scatter"):
             from collections.abc import Mapping
@@ -459,27 +486,7 @@ def plot(
                         xv = np.asarray(data[xc], dtype=float)
                         yv = np.asarray(data[yc], dtype=float)
             else:  # paired
-                if isinstance(data, Mapping):
-                    vals = list(data.values())
-                    if len(vals) >= 2:
-                        xv = np.asarray(vals[0], dtype=float)
-                        yv = np.asarray(vals[1], dtype=float)
-                elif hasattr(data, "columns"):
-                    g_col = kwargs.get("x")
-                    v_col = kwargs.get("y")
-                    sub_col = subject_column(data, subject)
-                    if g_col and v_col:
-                        groups = list(dict.fromkeys(data[g_col]))
-                        if sub_col is not None and len(groups) >= 2:  # match people by name, not by row
-                            wide = data.pivot_table(index=sub_col, columns=g_col, values=v_col)[groups[:2]].dropna()
-                            xv, yv = wide.to_numpy(float).T
-                        elif len(groups) >= 2:
-                            xv = np.asarray(data.loc[data[g_col] == groups[0], v_col], dtype=float)
-                            yv = np.asarray(data.loc[data[g_col] == groups[1], v_col], dtype=float)
-                else:
-                    arr = np.asarray(data, dtype=float)
-                    if arr.ndim == 2 and arr.shape[0] >= 2:
-                        xv, yv = arr[0], arr[1]
+                xv, yv = _paired_values(data, kwargs, subject)
 
             if xv is not None and yv is not None and xv.size == yv.size and xv.size >= 2:
                 stat_res = compute_summary_stats(xv, yv, kind=kind, nonparametric=nonparametric)
@@ -509,6 +516,71 @@ def plot(
         return apply_post_plot_options(disp, post_opts, active=active)
 
 
+def _paired_values(data: Any, kwargs: Any, subject: Any) -> Any:
+    """The values of the two conditions a paired figure draws, a row per person."""
+    from collections.abc import Mapping
+
+    import numpy as np
+
+    from ._render.modalities import subject_column
+
+    names = kwargs.get("order")
+    if isinstance(data, Mapping):
+        pair = [np.asarray(data[k], dtype=float) for k in (names or data)]
+        _only_two(pair)
+        return pair
+    if not hasattr(data, "columns"):
+        pair = np.asarray(data, dtype=float)
+        _only_two(pair)
+        return pair
+    group, value, person = kwargs.get("x"), kwargs.get("y"), subject_column(data, subject)
+    if not (group and value):
+        return None, None
+    groups = list(names or dict.fromkeys(data[group]))
+    _only_two(groups)
+    if person is not None:  # match people by name, not by row
+        return data.pivot_table(index=person, columns=group, values=value)[groups].dropna().to_numpy(float).T
+    return [data.loc[data[group] == g, value].to_numpy(float) for g in groups]
+
+
+def _only_two(conditions: Any) -> None:
+    """Refuse the paired test of three or more conditions: it would compare two of them without naming which."""
+    if len(conditions) > 2:
+        raise ValueError(
+            f"annotate_stats=True tests two conditions, but {len(conditions)} are drawn. Pass only the two you "
+            "compare, or give the tests you ran as p_values={('A', 'B'): 0.01}."
+        )
+
+
+def _samples_in(window: Any, times_s: Any) -> Any:
+    """Indices of the samples in ``window``; a point between two samples takes the nearest, an empty one is refused."""
+    import numpy as np
+
+    t0, t1 = float(window[0]), float(window[1])
+    idx = np.flatnonzero((times_s >= t0 - 1e-9) & (times_s <= t1 + 1e-9))
+    if idx.size:
+        return idx
+    if t0 == t1 and times_s[0] <= t0 <= times_s[-1]:
+        return np.array([np.argmin(np.abs(times_s - t0))])
+    from ._inputs import seconds_hint
+
+    raise ValueError(
+        f"windows=({t0:g}, {t1:g}) holds no sample (data span {times_s[0]:g} to {times_s[-1]:g} s)."
+        f"{seconds_hint((t0, t1), times_s)}"
+    )
+
+
+def _filled_windows(windows: Any, times: Any) -> list[tuple[Any, ...]]:
+    """``windows`` as a list, each with a sample in it when ``times`` are given."""
+    from ._inputs import seconds
+    from ._masks import normalize_windows
+
+    out = normalize_windows(windows) or []
+    for win in out if times is not None else ():
+        _samples_in(win, seconds(times))
+    return out
+
+
 def _select_cluster_windows(
     times_s: Any,
     sig_mask: Any,
@@ -523,13 +595,8 @@ def _select_cluster_windows(
     if windows is not None:
         out: list[tuple[int, int]] = []
         for win in windows:
-            t0, t1 = float(win[0]), float(win[1])
-            idx = np.flatnonzero((times_s >= t0) & (times_s <= t1))
-            if idx.size == 0:
-                c = int(np.argmin(np.abs(times_s - 0.5 * (t0 + t1))))
-                out.append((c, c))
-            else:
-                out.append((int(idx[0]), int(idx[-1])))
+            idx = _samples_in(win, times_s)
+            out.append((int(idx[0]), int(idx[-1])))
         has_sig = bool(sig_mask is not None and np.any(sig_mask))
         return out, has_sig
 
@@ -567,25 +634,14 @@ def _window_cluster_pvalue(
     *,
     prob: Any = None,
     cluster_ids: Any = None,
-    posclusters: Any = None,
-    negclusters: Any = None,
+    p_of: dict[int, float],
     sig_mask: Any = None,
 ) -> float | None:
-    """Extract minimum cluster p-value overlapping time slice [i0, i1]."""
+    """The smallest p value of the clusters in the samples ``i0`` to ``i1``; None where no cluster can be told."""
     import numpy as np
 
-    if cluster_ids is not None and (posclusters or negclusters):
-        cids = np.asarray(cluster_ids)[:, i0 : i1 + 1]
-        p_lookup: dict[int, float] = {}
-        for idx, cl in enumerate(posclusters or [], start=1):
-            if isinstance(cl, dict) and "prob" in cl:
-                p_lookup[idx] = float(cl["prob"])
-        for idx, cl in enumerate(negclusters or [], start=1):
-            if isinstance(cl, dict) and "prob" in cl:
-                p_lookup[-idx] = float(cl["prob"])
-        present = [int(v) for v in np.unique(cids) if int(v) != 0 and int(v) in p_lookup]
-        if present:
-            return min(p_lookup[v] for v in present)
+    if cluster_ids is not None and p_of:
+        return min((p_of[int(v)] for v in np.unique(cluster_ids[:, i0 : i1 + 1]) if int(v) in p_of), default=None)
 
     if prob is not None:
         p_arr = np.asarray(prob, dtype=float)
@@ -602,21 +658,81 @@ def _window_cluster_pvalue(
             if vals.size:
                 return float(np.min(vals))
 
-    # Fallback: minimum p from posclusters/negclusters if provided
-    all_p = [
-        float(cl["prob"])
-        for cl in list(posclusters or []) + list(negclusters or [])
-        if isinstance(cl, dict) and "prob" in cl
-    ]
-    if all_p and sig_mask is not None and np.any(np.asarray(sig_mask, dtype=bool)[:, i0 : i1 + 1]):
-        return min(all_p)
+    # Without cluster_ids, marked cells belong to a known cluster only when there is just one
+    if len(p_of) == 1 and sig_mask is not None and np.any(np.asarray(sig_mask, dtype=bool)[:, i0 : i1 + 1]):
+        return next(iter(p_of.values()))
     return None
 
 
-def _resolve_cluster_mask(mask: Any, shape: tuple[int, int], alpha: float, transposed: bool) -> Any:
+def _rows_of(info: Any, names: Sequence[str]) -> tuple[list[int], Any]:
+    """The rows of a statistic whose channels are ``names``, in the order of ``info`` without its bad channels."""
+    from mne import pick_info
+
+    if sorted(names) != sorted(info["ch_names"]):
+        raise ValueError(f"ch_names= and info name different channels: {sorted(set(names) ^ set(info['ch_names']))}.")
+    good = [i for i, ch in enumerate(info["ch_names"]) if ch not in info["bads"]]
+    if not good:
+        raise ValueError("Every channel is marked bad in info['bads'].")
+    return [names.index(info["ch_names"][i]) for i in good], pick_info(info, good)
+
+
+def _picked(rows: list[int], *arrays: Any) -> list[Any]:
+    return [a if a is None else a[rows] for a in arrays]
+
+
+def _condition_rows(conditions: Any, shape: tuple[int, int], rows: list[int]) -> dict[str, Any]:
+    import numpy as np
+
+    arrays = {name: np.asarray(v, dtype=float) for name, v in (conditions or {}).items()}
+    if wrong := {name: v.shape for name, v in arrays.items() if v.shape != shape}:
+        raise ValueError(f"conditions= have the shapes {wrong}; expected {shape} to match the statistic.")
+    return {name: v[rows] for name, v in arrays.items()}
+
+
+def _like_values(cells: Any, name: str, shape: tuple[int, int], transposed: bool) -> Any:
+    """A channel x time array given beside the statistic, turned as this one was."""
+    import numpy as np
+
+    if cells is None:
+        return None
+    arr = np.asarray(cells)
+    if transposed and arr.shape == shape[::-1]:
+        arr = arr.T
+    if arr.shape != shape:
+        raise ValueError(f"{name}= has shape {arr.shape}; the statistic has {shape} (channels x times).")
+    return arr
+
+
+def _cluster_p(posclusters: Any, negclusters: Any) -> dict[int, float]:
+    """The p value of each cluster by its number in ``cluster_ids``: 1, 2, … and -1, -2, …"""
+    return {
+        sign * i: float(cl["prob"])
+        for sign, found in ((1, posclusters), (-1, negclusters))
+        for i, cl in enumerate(found or [], start=1)
+        if isinstance(cl, dict) and "prob" in cl
+    }
+
+
+def _resolve_cluster_mask(
+    mask: Any,
+    shape: tuple[int, int],
+    alpha: float,
+    transposed: bool,
+    *,
+    p_of: Any = None,
+    ids: Any = None,
+    prob: Any = None,
+) -> Any:
+    """The significant cells: ``mask``, or else those of the clusters or p values below ``alpha``."""
+    import numpy as np
+
     from ._masks import resolve_mask
     from ._parts import note
 
+    if mask is None and ids is not None and p_of:
+        return np.isin(ids, [i for i, p in p_of.items() if p < alpha])
+    if mask is None and prob is not None:
+        return np.asarray(prob, dtype=float) < alpha
     if mask is None:
         return None
     mask_arr, mask_note = resolve_mask(
@@ -625,31 +741,6 @@ def _resolve_cluster_mask(mask: Any, shape: tuple[int, int], alpha: float, trans
     if mask_note:
         note(mask_note)
     return mask_arr
-
-
-def _drop_bad_cluster_channels(mat: Any, mask_arr: Any, conditions: Any, info: Any) -> tuple[Any, Any, Any, Any]:
-    """Remove channels marked bad in ``info['bads']`` from statistic matrix, mask, conditions, and info."""
-    import numpy as np
-
-    from ._slide_helpers import without_bads
-
-    if not info["bads"]:
-        return mat, mask_arr, conditions, info
-    bads = set(info["bads"])
-    good_idx = [i for i, name in enumerate(info["ch_names"]) if name not in bads]
-    trimmed, clean_info = without_bads(mat.T, info)
-    mat = trimmed.T
-    if mask_arr is not None:
-        mask_arr = without_bads(mask_arr.T, info)[0].T.astype(bool)
-    if conditions:
-        n_orig = len(info["ch_names"])
-        conditions = {
-            k: np.asarray(v, dtype=float)[good_idx]
-            if np.asarray(v).ndim == 2 and np.asarray(v).shape[0] == n_orig
-            else v
-            for k, v in conditions.items()
-        }
-    return mat, mask_arr, conditions, clean_info
 
 
 def _cluster_topomap_vlim(win_maps: Any, vlim: Any, stat_unit: str) -> tuple[float, float]:
@@ -671,6 +762,24 @@ def _cluster_topomap_guides(ax: Any, primary_ax: Any, stat_unit: str) -> list[An
 
     im = primary_ax.images[0]
     return [ColorGuide(cmap=im.get_cmap(), norm=im.norm, unit=stat_unit, quantity=stat_unit)]
+
+
+def _say_nothing_found(fig: Any, has_sig: bool, *, tested: tuple[Any, ...]) -> None:
+    """A line under the maps when a test was given and found nothing; without a test there is nothing to say."""
+    from ._render._axes import house_font
+
+    if has_sig or all(t is None for t in tested):
+        return
+    fig.text(
+        0.5,
+        0.01,
+        "No significant clusters detected (unmasked time windows shown)",
+        ha="center",
+        va="bottom",
+        color="#666666",
+        fontproperties=house_font(6.5),
+        fontstyle="italic",
+    )
 
 
 def _plot_cluster_topomap_impl(
@@ -703,12 +812,60 @@ def _plot_cluster_topomap_impl(
     ax: Any = None,
     cax: Any = None,
     style: Any = None,
-    **kwargs: Any,
 ) -> Display:
     """Render cluster-permutation scalp topomap sequence with optional cluster-averaged waveform.
 
     Accepts both ``(n_channels, n_times)`` and MNE-style ``(n_times, n_channels)`` arrays when
     ``n_times != n_channels``; square matrices are interpreted as ``(n_channels, n_times)``.
+
+    Parameters
+    ----------
+    values : array-like | mne.Evoked | Mapping | tuple
+        Statistic matrix ``(n_channels, n_times)``, 3-D subject array, paired Evoked lists, or MNE cluster tuple.
+    stat_method : str, default 'fdr'
+        Multiple-comparison method when computing statistics from 3-D subject data.
+    alpha : float, default 0.05
+        Significance threshold.
+    info : mne.Info | None, optional
+        Sensor metadata with head-frame montage positions.
+    times : array-like | None, optional
+        1-D time vector in seconds.
+    ch_names : sequence of str | None, optional
+        Channel names matching the channel axis of *values*.
+    mask : array-like | tuple | None, optional
+        Boolean significance mask or MNE cluster result.
+    statistic : str, default 't'
+        Statistic label (``'t'`` or ``'F'``).
+    windows : tuple | sequence of tuple | None, optional
+        Explicit ``(tmin, tmax)`` averaging windows in seconds.
+    n_maps : int, default 4
+        Number of topomap windows when *windows* is omitted.
+    vlim : tuple of float | None, optional
+        Explicit color limits ``(vmin, vmax)``.
+    cmap : str | Colormap | None, optional
+        Colormap override.
+    sensors : bool | str | None, optional
+        Whether to show sensor markers.
+    mask_params : dict | None, optional
+        Style parameters for significant-sensor markers.
+    show_waveform : bool, default False
+        Add a cluster-averaged waveform panel beneath the topomap row.
+    conditions : dict | None, optional
+        Optional ``{name: array}`` condition traces for the waveform panel.
+    prob : array-like | None, optional
+        Optional per-cell p-value array.
+    cluster_ids : array-like | None, optional
+        Optional integer cluster id array matching *values*.
+    posclusters, negclusters : sequence of dict | None, optional
+        Optional FieldTrip-style positive/negative cluster summaries with ``'prob'``.
+    clusters : sequence | None, optional
+        Optional cluster definitions.
+    subfig : SubFigure | None, optional
+        Target Matplotlib SubFigure for composition.
+    ax, cax : Axes | None, optional
+        Target Axes and optional colorbar Axes.
+    style : str | Style | None, optional
+        Per-call style override.
     """
     import mne
     import numpy as np
@@ -731,14 +888,19 @@ def _plot_cluster_topomap_impl(
     if times is None:
         raise ValueError("bp.stats.topomap() requires times= (1-D array in seconds).")
     times_s = seconds(times)
-    mat, _ch_list, transposed = orient_channel_time(values, times=times_s, ch_names=ch_names, info=info)
+    mat, names, transposed = orient_channel_time(values, times=times_s, ch_names=ch_names, info=info)
     if mat.shape[0] != len(info["ch_names"]):
         raise ValueError(
             f"Statistic channel count ({mat.shape[0]}) does not match info channel count ({len(info['ch_names'])})."
         )
 
-    mask_arr = _resolve_cluster_mask(mask, mat.shape, alpha, transposed)
-    mat, mask_arr, conditions, info = _drop_bad_cluster_channels(mat, mask_arr, conditions, info)
+    cluster_ids = _like_values(cluster_ids, "cluster_ids", mat.shape, transposed)
+    prob = _like_values(prob, "prob", mat.shape, transposed)
+    p_of = _cluster_p(posclusters, negclusters)
+    mask_arr = _resolve_cluster_mask(mask, mat.shape, alpha, transposed, p_of=p_of, ids=cluster_ids, prob=prob)
+    rows, info = _rows_of(info, [str(c) for c in names])
+    conditions = _condition_rows(conditions, mat.shape, rows)
+    mat, mask_arr, cluster_ids, prob = _picked(rows, mat, mask_arr, cluster_ids, prob)
     norm_windows = [(float(w[0]), float(w[1])) for w in normalize_windows(windows) or ()] or None
 
     stat_name = str(statistic or "t").strip()
@@ -762,8 +924,7 @@ def _plot_cluster_topomap_impl(
             i1,
             prob=prob,
             cluster_ids=cluster_ids,
-            posclusters=posclusters,
-            negclusters=negclusters,
+            p_of=p_of,
             sig_mask=mask_arr,
         )
         if pval is not None and np.isfinite(pval):
@@ -797,7 +958,7 @@ def _plot_cluster_topomap_impl(
             fig_w_mm = max(125.0, n_win * 36.0 + 22.0)
             fig_h_mm = 104.0
             fig = Figure(
-                figsize=(fig_w_mm * MM, fig_h_mm * MM),
+                figsize=size_in((fig_w_mm * MM, fig_h_mm * MM)),
                 dpi=150,
                 facecolor=active.facecolor,
                 layout="constrained",
@@ -831,12 +992,7 @@ def _plot_cluster_topomap_impl(
         if conditions:
             cond_traces: list[tuple[str, np.ndarray]] = []
             for c_name, c_mat in conditions.items():
-                c_arr = np.asarray(c_mat, dtype=float)
-                if c_arr.ndim != 2 or c_arr.shape != mat.shape:
-                    raise ValueError(
-                        f"Condition {c_name!r} has shape {c_arr.shape}; expected {mat.shape} to match statistic map."
-                    )
-                cond_traces.append((str(c_name), np.mean(c_arr[cluster_chs], axis=0)))
+                cond_traces.append((str(c_name), np.mean(c_mat[cluster_chs], axis=0)))
 
             # Decide V -> uV scaling consistently across all condition traces combined
             peak_amp = max((float(np.max(np.abs(tr))) for _, tr in cond_traces), default=0.0)
@@ -903,17 +1059,8 @@ def _plot_cluster_topomap_impl(
         )
         primary_ax = fig.axes[0]
 
-    if not has_sig:
-        fig.text(
-            0.5,
-            0.01,
-            "No significant clusters detected (unmasked time windows shown)",
-            ha="center",
-            va="bottom",
-            color="#666666",
-            fontproperties=house_font(6.5),
-            fontstyle="italic",
-        )
+    found = has_sig or min(p_of.values(), default=1.0) < alpha  # perhaps nothing tells where
+    _say_nothing_found(fig, found, tested=(mask, stat_res, prob, posclusters, negclusters, clusters))
 
     if title_opt is not None:
         fig.suptitle(
@@ -943,6 +1090,18 @@ def _plot_cluster_topomap_impl(
     }
     guides = _cluster_topomap_guides(ax, primary_ax, stat_unit)
     disp = Display(fig, primary_ax, kind="cluster_topomap", guides=guides)
+    from ._caption import note_stats_figure
+
+    note_stats_figure(
+        "cluster_topomap",
+        (conditions, values),
+        info=info,
+        statistic=stat_unit,
+        stat_method=stat_method,
+        alpha=alpha,
+        computed=stat_res is not None,
+        windows=times_s[np.array(win_bounds)].tolist(),
+    )
     return apply_post_plot_options(disp, post, active=active)
 
 
@@ -969,7 +1128,11 @@ def _draw_network(matrix: Any, info: Any, *, quantity: str = "Connectivity", **k
         if own_fig:
             fig = root_figure(ax)
             fig.set_size_inches(*size_in((62 * MM, 46 * MM)))
+            fig.set_layout_engine(None)
             fig.subplots_adjust(left=0.01, right=0.80, bottom=0.02, top=0.98)
+        from ._caption import note_stats_figure
+
+        note_stats_figure("network", info=info)
         guide = ColorGuide(cmap=m.get_cmap(), norm=m.norm, unit=quantity, quantity=quantity)
         return apply_post_plot_options(
             Display(root_figure(ax), ax, kind="conn", guides=[guide]), post_opts, active=active
@@ -980,6 +1143,12 @@ def _draw_raster_topomap(stat_data: Any, **kwargs: Any) -> Display:
     from ._render.presets import plot_cluster_summary
 
     return draw_combined("raster_topomap", plot_cluster_summary, stat_data, **kwargs)
+
+
+def _draw_topomap_waveform(result: Any, *args: Any, **kwargs: Any) -> Display:
+    from ._render.cluster_layouts import plot_cluster_waves
+
+    return draw_combined("topomap_waveform", plot_cluster_waves, result, *args, **kwargs)
 
 
 __getattr__ = figure_getattr(__name__)

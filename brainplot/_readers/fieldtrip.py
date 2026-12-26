@@ -775,6 +775,78 @@ def sniff_fieldtrip_mat(path: str | Path) -> dict[str, Any]:
     return _build_sniff_result(var_name, fields, has_avg_pow=has_avg_pow, dimord=dimord)
 
 
+def _is_cell(value: Any) -> bool:
+    return isinstance(value, (list, tuple)) or (isinstance(value, np.ndarray) and value.dtype == object)
+
+
+def _read_raw_epochs(
+    struct: Any,
+    p: Path,
+    ch_names: list[str],
+    montage: ElectrodeMontage | None,
+    companions: list[str],
+    transforms: list[str],
+    voltage_unit: str,
+    vname: str,
+) -> AnalysisBundle:
+    """FieldTrip raw epochs: ``trial`` and ``time`` are cell arrays with one entry per trial."""
+    trials = [_as_real_float64(x, f"raw.trial[{i}]", p) for i, x in enumerate(_cells(_get_field(struct, "trial")))]
+    if not trials:
+        raise IngestionValidationError(f"{p}: FieldTrip raw 'trial' cell array is empty.")
+    for i, trial in enumerate(trials):
+        if trial.ndim != 2:
+            raise IngestionValidationError(
+                f"{p}: FieldTrip raw.trial[{i}] must be 2-D (chan x time), got shape {trial.shape}."
+            )
+        validate_channel_count(trial.shape[0], len(ch_names), f"raw.trial[{i}] vs label", p)
+    lengths = sorted({trial.shape[1] for trial in trials})
+    if len(lengths) > 1:
+        raise IngestionValidationError(
+            f"{p}: FieldTrip raw epochs have unequal trial lengths ({lengths}); "
+            "cannot stack into a uniform (n_trials, n_channels, n_times) array."
+        )
+    time = _get_field(struct, "time")
+    if time is None:
+        raise IngestionValidationError(f"{p}: FieldTrip raw struct is missing required 'time' field.")
+    axes = [_mat_1d_float(t, f"raw.time[{i}]", p) for i, t in enumerate(_cells(time) if _is_cell(time) else [time])]
+    if _is_cell(time) and len(axes) != len(trials):
+        raise IngestionValidationError(f"{p}: FieldTrip raw.time has {len(axes)} entries, expected {len(trials)}.")
+    times_ms, t_tr = convert_time_to_ms(axes[0], "s")
+    stacked = np.stack(trials)
+    validate_time_axis(times_ms, stacked.shape[2], sfreq=None, path=p)
+    step = float(np.median(np.diff(axes[0]))) if axes[0].size > 1 else 0.0
+    if any(t.shape != axes[0].shape or np.abs(t - axes[0]).max() > step / 2 for t in axes):
+        raise IngestionValidationError(
+            f"{p}: the trials of this FieldTrip raw struct have different time axes, so they cannot be averaged; "
+            "cut them to the same times around the event with ft_redefinetrial."
+        )
+    scaled, v_tr = convert_voltage(stacked, voltage_unit, "uV")
+    return AnalysisBundle(
+        data=scaled,
+        ch_names=ch_names,
+        times_ms=times_ms,
+        sfreq=1 / step if step else None,
+        units=PhysicalUnits(voltage_unit="uV", time_unit="ms", coord_unit="m"),
+        montage=montage,
+        aux={},
+        provenance=Provenance(
+            source_software="fieldtrip",
+            artifact_type="epochs",
+            source_files=make_source_list(p),
+            companion_files=companions,
+            transforms=[*transforms, *(tr for tr in (t_tr, v_tr) if tr)],
+            recomputed=False,
+            original_shape=stacked.shape,
+            original_dimord="rpt_chan_time",
+            extra={"var_name": vname, "ft_type": "raw"},
+        ),
+    )
+
+
+def _cells(value: Any) -> list[Any]:
+    return list(value.ravel()) if isinstance(value, np.ndarray) else list(value)
+
+
 def read_fieldtrip(
     path: str | Path,
     *,
@@ -909,7 +981,10 @@ def read_fieldtrip(
     if montage is not None:
         validate_channel_alignment(ch_names, montage.ch_names, p, coords_path or p)
 
-    has_time = _has_field(struct, "time") and _get_field(struct, "time") is not None
+    if _is_cell(_get_field(struct, "trial")):
+        return _read_raw_epochs(struct, p, ch_names, montage, companions, transforms, voltage_unit, vname)
+
+    has_time = _get_field(struct, "time") is not None
     times_ms: np.ndarray | None = None
     if has_time:
         t_sec = _mat_1d_float(_get_field(struct, "time"), "FieldTrip time", p)

@@ -335,13 +335,13 @@ def test_hard_gate_qa_across_domain_and_polymorphic_entrypoints(tmp_path: Path) 
         ),
         (
             "bp.tfr.plot(psd)",
-            bp.tfr.plot(d["psd_freqs"], d["psd_ec"].mean(axis=(0, 1)), kind="psd", bands=True),
+            bp.tfr.plot(d["psd_freqs"], d["psd_ec"].mean(axis=(0, 1)), kind="psd", bands=True, db=True),
         ),
         ("bp.microstate.plot(gfp)", bp.microstate.plot(ev_l, kind="gfp")),
         ("bp.erp.plot(butterfly)", bp.erp.plot(ev_l, kind="butterfly")),
         (
             "bp.decoding.plot",
-            bp.decoding.plot(d["dec_times"], d["dec_scores"], chance=0.5),
+            bp.decoding.plot(d["dec_times"], d["dec_scores"], chance=0.5, ci="se"),
         ),
         (
             "bp.stats.plot(cluster)",

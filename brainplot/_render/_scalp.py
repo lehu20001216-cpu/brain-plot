@@ -11,6 +11,7 @@ import re
 import numpy as np
 
 from .._house import MM, common_sphere
+from .._parts import asked_size_mm
 
 __all__ = [
     "_draw_head_outline",
@@ -52,7 +53,7 @@ def _project_scalp_positions(info):
             "Attach a valid montage with info.set_montage(...)."
         )
     radius = float(sphere[3])
-    return pos_2d / radius, sphere
+    return (pos_2d - sphere[:2]) / radius, sphere
 
 
 NAME_MM = 2.6  # an electrode name above its panel
@@ -241,6 +242,7 @@ def _resolve_topo_grid_canvas(fig, subfig, ax, *, figsize_mm, dpi: int, style):
         w_mm = max(25.0, float(rel.width * fig_w_in) / MM)
         h_mm = max(25.0, float(rel.height * fig_h_in) / MM)
     elif fig is None:
+        w_mm, h_mm = asked_size_mm() or (w_mm, h_mm)
         fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=dpi, facecolor=style.facecolor)
         FigureCanvasAgg(fig)
         container = fig

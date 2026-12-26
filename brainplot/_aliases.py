@@ -53,6 +53,10 @@ def _ms_window_to_s(value: Any) -> tuple[float, float]:
     return float(lo) / 1000.0, float(hi) / 1000.0
 
 
+def _s_to_ms(value: Any) -> float:
+    return float(value) * 1000.0
+
+
 def _inches_to_mm(value: Any) -> tuple[float, float]:
     w, h = value
     return float(w) * 25.4, float(h) * 25.4
@@ -102,15 +106,31 @@ _BAND_CI_FIGURES = (
     "erp.waveform",
     "erp.difference",
     "erp.gfp",
-    "erp.waveform_topomap",  # gif= mode
+    "erp.waveform_topomap",
+    "erp.waveform_topomap_bar",  # gif= mode
     "tfr.psd",
     "microstate.tanova",
     "decoding.decoding",
     "stats.timecourse",
     "stats.sweep",
+    "stats.topomap_waveform",
     "behavior.quantiles",
     "eye.pupil",
     "eye.looks",
+)
+
+# windows= shaded their curves before it was called mask_window=
+_SHADED_FIGURES = (
+    "erp.waveform",
+    "erp.difference",
+    "erp.gfp",
+    "microstate.tanova",
+    "stats.timecourse",
+    "stats.raster",
+    "behavior.quantiles",
+    "eye.pupil",
+    "tfr.waveform_tfr",
+    "source.envelope_waveform",
 )
 
 _POLARITY_FIGURES = (
@@ -118,10 +138,12 @@ _POLARITY_FIGURES = (
     "erp.difference",
     "erp.butterfly",
     "erp.waveform_topomap",
+    "erp.waveform_topomap_bar",
     "erp.butterfly_topomap",
     "erp.erpimage_waveform",
     "tfr.waveform_tfr",
     "source.envelope_waveform",
+    "stats.topomap_waveform",
 )
 
 _REDUCE_FIGURES = (
@@ -137,6 +159,9 @@ _FIGSIZE_FIGURES = (
     "tfr.tfr_topomap",
     "microstate.templates",
 )
+
+
+_STATE_FIGURES = ("gfp", "ribbon", "share", "coverage")
 
 
 def _build_table() -> dict[str, dict[str, Alias]]:
@@ -157,11 +182,12 @@ def _build_table() -> dict[str, dict[str, Alias]]:
     add(("topo.topomap",), "time", Alias("times"))
 
     add(
-        ("erp.waveform_topomap", "topo.topomap", "stats.raster_topomap", "source.cortex"),
+        ("erp.waveform_topomap", "erp.waveform_topomap_bar", "topo.topomap", "stats.raster_topomap", "source.cortex"),
         "window",
         Alias("windows", when=_not_bool),
     )
-    add(("stats.raster",), "highlight_window", Alias("windows"))
+    add(("stats.raster",), "highlight_window", Alias("mask_window"))
+    add(_SHADED_FIGURES, "windows", Alias("mask_window", when=_not_bool))
     add(
         ("microstate.templates_butterfly_ribbon", "microstate.templates_gfp"),
         "window_ms",
@@ -171,6 +197,8 @@ def _build_table() -> dict[str, dict[str, Alias]]:
     add(("topo.topomap", "microstate.templates"), "axes", Alias("ax"))
     add(_FIGSIZE_FIGURES, "figsize", Alias("size_mm", convert=_inches_to_mm))
 
+    add([f"microstate.{f}" for f in _STATE_FIGURES], "state_colors", Alias("colors"))
+
     add(("topo.topomap",), "vmax", Alias("vlim", convert=_vmax_to_vlim))
     add(("source.cortex",), "clim", Alias("vlim"))
 
@@ -179,6 +207,15 @@ def _build_table() -> dict[str, dict[str, Alias]]:
 
     add(_REDUCE_FIGURES, "reduce", Alias("combine"))
     add(("tfr.psd",), "average_channels", Alias("combine", convert=_avg_ch_to_combine))
+
+    dist = [f"{d}.{n}" for d in ("behavior", "stats") for n in ("histogram", "ecdf", "qq")]
+    add(dist, "value", Alias("x"))
+    add(dist, "group", Alias("hue"))
+    add(("microstate.templates_gfp", "microstate.templates_butterfly_ribbon"), "min_segment_ms", Alias("min_ms"))
+    add(("microstate.templates_butterfly_ribbon",), "centers", Alias("templates"))
+    add(("microstate.templates_butterfly_ribbon",), "data", Alias("evoked"))
+    add(("microstate.templates_gfp",), "templates_by_method", Alias("templates"))
+    add(("erp.butterfly_topomap",), "min_peak_distance_s", Alias("min_peak_distance_ms", convert=_s_to_ms))
 
     # decoding.auto routes to decoding.decoding or decoding.generalization
     table["decoding.auto"] = dict(table["decoding.decoding"])
@@ -317,8 +354,6 @@ def mne_hint(
     """Return a targeted brainplot hint for a common MNE/Matplotlib keyword, filtered to what *figure_key* supports."""
     known = set(allowed)
     if key == "figsize":
-        if figure_key == "erp.waveform_topomap":
-            return "; its panels set the size of the figure"
         return _figsize_hint(value)
     if key == "axes":
         return "; use ax=" if "ax" in known else None
@@ -326,6 +361,8 @@ def mne_hint(
         if figure_key == "topo.topomap":
             return "; use windows=(tmin, tmax) in seconds (or times= for time points)"
         return "; use xlim=(tmin, tmax) in seconds"
+    if key in ("state", "states") and figure_key == "microstate.gfp":
+        return "; use labels= for the state of every sample"
     if key == "show":
         return "; brainplot returns a Display without opening a window (use .save(...) to write a file)"
     if key == "styles":
@@ -339,8 +376,8 @@ def mne_hint(
             return "; use line_style= or parts={'line': {'style': ...}}"
         return None
     if key == "vlines":
-        if "windows" in known:
-            return "; use windows=[(t0, t1)] to shade intervals, or call d.ax.axvline(t) on the returned Display"
+        if "mask_window" in known:
+            return "; use mask_window=[(t0, t1)] to shade intervals, or call d.ax.axvline(t) on the returned Display"
         if "event_line" in known:
             return "; call d.ax.axvline(t) on the returned Display"
         return None
@@ -360,6 +397,12 @@ def mne_hint(
         return "; use bp.erp.gfp(...) for global field power, or pass explicit picks="
     if key == "dB" and ("db" in known or figure_key == "tfr.psd"):
         return "; use db="
+    if key == "hue" and "hue" not in known:
+        from ._design import splits
+
+        if splits(figure_key.split(".")[-1]):
+            return "; this figure has no hue=; use split= for one panel per level"
+        return None
     if key == "times" and figure_key == "erp.waveform_topomap":
         return "; use windows=(start, stop) or windows=[(start, stop, name), ...] in seconds"
     return None

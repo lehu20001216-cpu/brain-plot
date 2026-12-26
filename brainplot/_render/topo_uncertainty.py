@@ -13,6 +13,7 @@ import numpy as np
 
 from .._house import MM
 from .._pipeline import root_figure
+from .._parts import size_in
 from ._axes import apply_style, house_font, style_colorbar
 
 __all__ = ["METHODS", "draw", "hop_frames", "hop_gif", "write_gif", "bivariate_palette", "summarise"]
@@ -72,8 +73,9 @@ def _fmt(v: float) -> str:
 
 
 def _base_map(ax, mean, info, unit, vlim, style, **kwargs):
-    from .topomap import plot_topomap
+    from .topomap import _picked_info, check_map_volts, plot_topomap
 
+    check_map_volts(mean, _picked_info(info, None, None)[2], unit, False)
     plot_topomap(mean, info=info, unit=unit, vlim=vlim, ax=ax, style=style, compose=True, **kwargs)
     return ax.images[0]
 
@@ -101,8 +103,7 @@ def _bivariate(ax, lax, method, mean, se, info, unit, vlim, style, n=5):
     lax.imshow(pal, origin="lower", interpolation="nearest", aspect="equal")
     # Slash the combinations that do not occur under the head outline.
     xs, ys = np.meshgrid(np.linspace(extent[0], extent[1], zv.shape[1]), np.linspace(extent[2], extent[3], zv.shape[0]))
-    sphere = np.asarray(common_sphere(info), dtype=float)
-    inside = np.hypot(xs - sphere[0], ys - sphere[1]) <= sphere[3]
+    inside = np.hypot(xs, ys) <= common_sphere(info)[3]
     used = np.zeros((n, n), bool)
     used[js[inside], iv[inside]] = True
     for r, c in np.argwhere(~used):
@@ -181,7 +182,8 @@ def _new_fig(w_mm, h_mm, style):
 
     from .._style import resolve_style
 
-    fig = Figure(figsize=(w_mm * MM, h_mm * MM), dpi=300, facecolor=resolve_style(style).facecolor)
+    size = size_in((w_mm * MM, h_mm * MM))  # the places below are parts of the canvas
+    fig = Figure(figsize=size, dpi=300, facecolor=resolve_style(style).facecolor)
     FigureCanvasAgg(fig)
     return fig, lambda x, y, w, h: fig.add_axes([x / w_mm, y / h_mm, w / w_mm, h / h_mm])
 

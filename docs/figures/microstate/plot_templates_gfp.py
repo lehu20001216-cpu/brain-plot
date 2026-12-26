@@ -10,8 +10,8 @@ templates = ms["face"][4]
 faces = bp.datasets.n170_average()["Face"]
 
 bp.microstate.templates_gfp(
-    faces,
     {"From faces": templates, "From cars": ms["car"]},
+    faces,
     windows=(0.0, 0.6),
 )
 
@@ -20,8 +20,8 @@ bp.microstate.templates_gfp(
 # ---------------------
 
 bp.microstate.templates_gfp(
-    faces,
     {f"K = {k}": maps for k, maps in ms["face"].items()},
+    faces,
     windows=(0.0, 0.6),
 )
 
@@ -30,8 +30,8 @@ bp.microstate.templates_gfp(
 # ----------------------------------------------------
 
 bp.microstate.templates_gfp(
-    faces,
     ms["speeds"],
+    faces,
     reference=templates,
     correlation=True,
     windows=(0.0, 0.6),

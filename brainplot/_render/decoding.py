@@ -3,10 +3,10 @@
 import numpy as np
 from matplotlib.axes import Axes
 
-from .._design import design_colors, design_dashes, shown
+from .._design import shown
 from .._inputs import seconds
 from .._masks import parse_ci_spec, resolve_mask
-from .._parts import note, tag
+from .._parts import note, tag, with_colors_and_dashes
 from ._axes import (
     apply_style,
     check_time_unit,
@@ -36,6 +36,7 @@ def plot_mvpa_timecourse(
     alpha=0.05,
     metric="AUC",
     labels=None,
+    colors=None,
     time_unit="ms",
     band_label=None,
     counts=None,
@@ -63,6 +64,8 @@ def plot_mvpa_timecourse(
         Metric label for the y-axis.
     labels : sequence of str | None
         Optional curve labels for the legend.
+    colors : sequence | mapping | None
+        One colour per curve, in order or by label.
     band_label : str | None
         Optional caption description for the ``ci`` band.
     time_unit : {"ms", "s"}, default "ms"
@@ -135,9 +138,10 @@ def plot_mvpa_timecourse(
         effective_labels = [f"Series {i + 1}" for i in range(n_curves)]
 
     names = effective_labels or [""]
-    palette, dash = design_colors(names, active.colors), design_dashes(names, active.colors)
+    active, dash = with_colors_and_dashes(active, colors, names)
+    palette = active.colors
     for i in range(n_curves):
-        color = palette[i]
+        color = palette[i % len(palette)]
         lbl = shown(names)[i] if effective_labels is not None else None
         look = {"color": color, "lw": active.linewidth, "ls": dash[i]}
         tag("line", *ax.plot(t_sec, scores_2d[i], label=lbl, zorder=3, **look), item=i)
@@ -249,7 +253,7 @@ def plot_mvpa_generalization(
         if not np.isfinite([low, high]).all() or low >= high:
             raise ValueError("vlim must be a pair of finite increasing color limits")
 
-    ax = new_ax(ax, mode="tfr", style=style)
+    ax = new_ax(ax, mode="matrix", style=style)
     _validate_colorbar(ax, cax)
     apply_style(ax, style, mode="tfr")
 
@@ -277,12 +281,7 @@ def plot_mvpa_generalization(
 
     time_axis(ax, t_sec, time_unit, mode="tfr")
     ax.set_ylim(t_sec[0], t_sec[-1])
-    xticks = ax.get_xticks()
-    in_range = [v for v in xticks if t_sec[0] - 1e-9 <= v <= t_sec[-1] + 1e-9]
-    if in_range:
-        ax.set_yticks(in_range)
-        scale = 1000.0 if time_unit == "ms" else 1.0
-        ax.set_yticklabels([f"{v * scale:g}" for v in in_range])
+    ax.set_yticks(ax.get_xticks(), [t.get_text() for t in ax.get_xticklabels()])
     unit_suffix = "ms" if time_unit == "ms" else "s"
     ax.set_xlabel(f"Test time ({unit_suffix})", fontproperties=house_font(), labelpad=2)
     ax.set_ylabel(f"Train time ({unit_suffix})", fontproperties=house_font(), labelpad=2)

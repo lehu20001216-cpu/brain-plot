@@ -6,12 +6,17 @@ independent from the script entry points so importing it in notebooks is safe.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import replace
+from functools import lru_cache
 import heapq
+from numbers import Number
 import re
+from typing import Any
 
 import numpy as np
 
-from ._parts import tag
+from ._parts import tag, with_colors
 from ._tokens import HOUSE_COLORS
 
 TOPO = dict(contours=8, extrapolate="head", image_interp="cubic")  # recorded in every caption; sphere: common_sphere()
@@ -21,14 +26,116 @@ STATE_COLOURS = [*HOUSE_COLORS, "#1B1919", "#C9A227", "#7A8A8A"]  # no red or bl
 UNASSIGNED_COLOUR = "#CBD5E1"
 
 
-def common_sphere(info):
-    """One explicit head sphere (x, y, z, r in m) for every map: MNE's default origin, radius = 1.01 × the outermost
-    projected electrode (MNE clips the image at that radius), so the coloured disc never extends beyond the drawn
-    head. (A sphere fitted to the electrodes moved the origin up ~4 cm and pushed electrodes outside the outline.)"""
+def _has_state(labels: Any) -> np.ndarray:
+    """False where a sample was given to no state: ``-1`` in Pycrostates, ``None``, or ``'Unassigned'``."""
+    lab = np.asarray(labels, dtype=object)
+    return np.array([v is not None and str(v) not in ("-1", "-1.0", "Unassigned", "") for v in lab.flat]).reshape(
+        lab.shape
+    )
+
+
+def labelled(labels: Any) -> Any:
+    """The labels without the samples that belong to no state."""
+    return np.asarray(labels, dtype=object)[_has_state(labels)]
+
+
+def default_state_order(labels: Any) -> list[Any]:
+    """State order when none is given, whichever state comes first in the data: S1, S2, ... or sorted names.
+
+    Numbered labels include missing numbers, so S5 keeps its place even when S3 never occurs.
+    """
+    present = list(dict.fromkeys(labelled(labels).tolist()))
+    parsed = [re.fullmatch(r"([^\d]*)([1-9]\d?)", s) if isinstance(s, str) else None for s in present]
+    if present and all(parsed) and len({m[1] for m in parsed}) == 1:
+        return [f"{parsed[0][1]}{i}" for i in range(1, max(int(m[2]) for m in parsed) + 1)]
+    return sorted(present, key=lambda s: (0, s, "") if isinstance(s, Number) else (1, 0, str(s)))
+
+
+def _state_number(name: Any) -> int | None:
+    """0 for ``S1`` or ``A``, 1 for ``S2`` or ``B``; None for a name without a number."""
+    if not isinstance(name, str):
+        return None
+    if m := re.fullmatch(r"\D*([1-9]\d?)(?:-.*)?", name):
+        return int(m[1]) - 1
+    return ord(name) - ord("A") if re.fullmatch("[A-Z]", name) else None
+
+
+def state_palette(states: Sequence[Any], colors: Any, active: Any) -> list[Any]:
+    """One colour per state: ``colors`` in order or by name, else the house colour of its number.
+
+    Every microstate figure asks here, so a state has one colour in all of them, also where another state is missing.
+    """
+    from ._style import _PRESETS
+
+    number = [_state_number(s) for s in states]
+    if None in number or len(set(number)) < len(number):
+        number = list(range(len(states)))
+    preset = _PRESETS.get(active.name)
+    base = STATE_COLOURS if preset is None or active.colors == preset.colors else active.colors  # a palette was chosen
+    own = replace(active, colors=tuple(base[i % len(base)] for i in number))
+    return list(with_colors(own, colors, states).colors)
+
+
+@lru_cache(maxsize=1)
+def _ideal_front_back() -> dict[str, float]:
+    """How far forward (m) each named 10-10 electrode is drawn on a round head whose centre is Cz."""
+    import mne
     from mne.channels.layout import _find_topomap_coords
 
-    pos = _find_topomap_coords(info, picks=np.arange(len(info.ch_names)), sphere=np.array([0, 0, 0, 0.095]))
-    return [0.0, 0.0, 0.0, max(0.095, float(np.linalg.norm(pos, axis=1).max()) * 1.01)]
+    montage = mne.channels.make_standard_montage("biosemi64")
+    info = mne.create_info(montage.ch_names, 1.0, "eeg").set_montage(montage)
+    xy = _find_topomap_coords(info, picks=np.arange(len(info.ch_names)), sphere=np.array([0, 0, 0, 0.095]))
+    return {name.upper(): float(y) for name, y in zip(info.ch_names, xy[:, 1])}
+
+
+def _head_centre_y(info) -> float:
+    """How far forward (m) the head's centre lies: positions measured on a real head have their origin between the
+    ears, behind Cz, so without this every electrode is drawn too far up. 0 without at least four 10-10 names."""
+    from mne.channels.layout import _find_topomap_coords
+
+    ideal = _ideal_front_back()
+    picks = [i for i, name in enumerate(info["ch_names"]) if name.upper() in ideal]
+    want = np.array([ideal[info["ch_names"][i].upper()] for i in picks])
+    if len(picks) < 4 or np.ptp(want) < 0.05:
+        return 0.0
+    y0 = 0.0
+    for _ in range(4):  # moving the centre changes the projection a little
+        xy = _find_topomap_coords(info, picks=picks, sphere=np.array([0, y0, 0, 0.095]))
+        y0 += float(np.polyfit(want, xy[:, 1] - y0, 1)[1])
+    return y0 if 0.002 < abs(y0) < 0.04 else 0.0  # already centred, or names that do not fit the positions
+
+
+def common_sphere(info):
+    """One explicit head sphere (x, y, z, r in m) for every map: centred so that Cz lies in the middle of the head,
+    radius = 1.01 × the outermost projected electrode (MNE clips the image at that radius), so the coloured disc never
+    extends beyond the drawn head. (A sphere fitted to the electrodes moved the origin up ~4 cm and pushed electrodes
+    outside the outline.)"""
+    from mne.channels.layout import _find_topomap_coords
+
+    places = np.array([ch["loc"][:3] for ch in info["chs"]])
+    if len(lost := np.flatnonzero(~np.isfinite(places).all(axis=1) | ~places.any(axis=1))):
+        names = ", ".join(info["ch_names"][i] for i in lost[:8]) + (" and more" if len(lost) > 8 else "")
+        raise ValueError(
+            f"No electrode position for {names}. Leave these channels out, or take info from a file that has the "
+            'positions (bp.load("my.set").info), or add them with info.set_montage(...).'
+        )
+    y0 = _head_centre_y(info)
+    pos = _find_topomap_coords(info, picks=np.arange(len(info.ch_names)), sphere=np.array([0, y0, 0, 0.095]))
+    return [0.0, y0, 0.0, max(0.095, float(np.linalg.norm(pos - [0, y0], axis=1).max()) * 1.01)]
+
+
+def centred(info, sphere):
+    """``info`` and ``sphere`` moved together so that the head is drawn around (0, 0): MNE clips the image as if the
+    centre were there. Every map goes to MNE through here."""
+    if np.ndim(sphere) != 1 or len(sphere) != 4 or not any(sphere[:2]) or not hasattr(info, "get_channel_types"):
+        return info, sphere  # a radius, MNE's own word, or plain positions
+    if "eeg" not in info.get_channel_types(unique=True):
+        return info, sphere  # MEG positions belong to the helmet, not the head
+    info = info.copy()
+    for ch in info["chs"]:
+        ch["loc"] = ch["loc"].copy()
+        ch["loc"][:2] -= np.asarray(sphere[:2], dtype=float)
+    return info, [0.0, 0.0, *sphere[2:]]
 
 
 class TopomapGridInterpolator:
@@ -45,8 +152,7 @@ class TopomapGridInterpolator:
         border: str = "mean",
         ch_type: str | None = None,
     ):
-        self.info = info
-        self.sphere = sphere
+        self.info, self.sphere = info, sphere = centred(info, sphere)
         self.extrapolate = extrapolate or TOPO["extrapolate"]
         self.image_interp = image_interp or TOPO["image_interp"]
         self.res = int(res)
@@ -315,6 +421,32 @@ def match_state_colours(template_sets, *, sensitive=True, min_corr=0.7):
     return out
 
 
+def check_templates_channels(
+    templates: Any,
+    n_channels: int,
+    *,
+    what: str = "templates",
+    against: str = "the recording",
+) -> np.ndarray:
+    """Ensure *templates* has shape ``(states, channels)``; suggest ``.T`` when transposed fits."""
+    if hasattr(templates, "cluster_centers_"):
+        raise TypeError(f"{what} must be an array; pass the cluster_centers_ of this {type(templates).__name__}.")
+    mat = np.asarray(templates, dtype=float)
+    if mat.ndim == 1:
+        mat = mat[np.newaxis, :]
+    if mat.ndim != 2:
+        raise ValueError(
+            f"{what} must have shape (states, channels) with {n_channels} channels; got shape {mat.shape}."
+        )
+    if mat.shape[1] != n_channels:
+        hint = f"; try {what}.T." if mat.shape[0] == n_channels else "."
+        raise ValueError(
+            f"{what} has {mat.shape[1]} channels but {against} has {n_channels}; "
+            f"got shape {mat.shape}, expected (states, channels){hint}"
+        )
+    return mat
+
+
 def segment(
     x,
     centers,
@@ -335,7 +467,7 @@ def segment(
     """
     u = x.T - x.T.mean(1, keepdims=True)
     u = u / np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-12)
-    c = np.asarray(centers, dtype=float)
+    c = check_templates_channels(centers, x.shape[0], what="templates", against="the recording")
     if average_ref:
         c = c - c.mean(axis=1, keepdims=True)
         c = c / np.maximum(np.linalg.norm(c, axis=1, keepdims=True), 1e-12)
@@ -454,6 +586,7 @@ def topomap(
     )
 
     _validate_topomap_min_channels(vec, info)
+    info, sphere = centred(info, sphere)
     im, cn = plot_topomap(
         vec,
         info,

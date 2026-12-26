@@ -1,0 +1,33 @@
+name: Figure problem
+description: Report a figure that differs from what you expected.
+body:
+  - type: input
+    id: brainplot
+    attributes:
+      label: brainplot version
+    validations:
+      required: true
+  - type: input
+    id: mne
+    attributes:
+      label: MNE version
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: Minimal code to reproduce
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: figure
+    attributes:
+      label: Figure
+      description: Attach the figure after removing participant identifiers.
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true

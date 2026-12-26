@@ -16,6 +16,7 @@ __all__ = [
     "n170_average",
     "n170_speeds",
     "n170_trials",
+    "n170_response_times",
     "n170_microstates",
     "n170_ica",
     "n170_decoding",
@@ -75,7 +76,8 @@ def n170_average() -> dict[str, Any]:
     """
     import mne
 
-    return {name: mne.grand_average(list(own.evoked)) for name, own in n170().groupby("condition", sort=False)}
+    with mne.utils.use_log_level("ERROR"):  # else a line on every condition
+        return {name: mne.grand_average(list(own.evoked)) for name, own in n170().groupby("condition", sort=False)}
 
 
 def n170_speeds() -> dict[str, Any]:
@@ -112,6 +114,21 @@ def n170_trials() -> tuple[Any, np.ndarray]:
     info, times = _info(times["N170_t"], times["names"]), times["N170_t"]
     trials = mne.EpochsArray(stored["trials"] * _UNIT, info, tmin=times[0], verbose="ERROR")
     return trials.filter(None, 20, verbose="ERROR"), stored["response"]
+
+
+def n170_response_times() -> Any:
+    """Mean response time of every person in each condition.
+
+    Returns
+    -------
+    table : pandas.DataFrame
+        A row per person and condition: ``subject``, ``condition``, ``response_time``, the mean over trials with a correct
+        response in milliseconds. The conditions cross object and image: ``Face/Intact``, ``Car/Intact``,
+        ``Face/Scrambled`` and ``Car/Scrambled``.
+    """
+    import pandas as pd
+
+    return pd.read_csv(_DATA / "erpcore_response_times.csv")
 
 
 def n170_microstates() -> dict[str, Any]:

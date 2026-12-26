@@ -29,4 +29,4 @@ df = pd.DataFrame(
     }
 )
 two = df[df["condition"].isin(["Face", "Car"])]
-bp.behavior.ecdf(two, value="n170_uv", group="condition", xlabel="N170 (µV)")
+bp.behavior.ecdf(two, x="n170_uv", hue="condition", xlabel="N170 (µV)")

@@ -7,8 +7,10 @@ import html
 import io
 import os
 import shutil
+import sys
 import tempfile
 from collections.abc import Iterable
+from functools import wraps
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -75,6 +77,31 @@ def _load_export_utils():
     return _export
 
 
+_newest: list[Figure] = []  # the figure drawn last, at most one
+
+
+def _reachable_by_savefig(fig: Figure) -> None:
+    """Let ``plt.savefig`` save ``fig`` while pyplot has no figure of its own; it would write an empty page.
+
+    The figure stays out of pyplot's own list, or notebooks would show it twice and GUI backends open a window.
+    shortcut: needs pyplot imported before the figure is drawn, as scripts do; ``plt.show`` is left alone.
+    """
+    _newest[:] = [fig]
+    plt = sys.modules.get("matplotlib.pyplot")
+    plain = getattr(plt, "savefig", None)
+    if plain is None or hasattr(plain, "_brainplot"):
+        return
+
+    @wraps(plain)
+    def savefig(*args: Any, **kwargs: Any) -> None:
+        if _newest and not plt.get_fignums():
+            return _newest[0].savefig(*args, **kwargs)
+        return plain(*args, **kwargs)
+
+    savefig._brainplot = True
+    plt.savefig = savefig
+
+
 class _Parts(dict):
     def __missing__(self, key: str) -> Any:
         raise KeyError(f"no part {key!r} in this figure; it has: {', '.join(self) or 'none that can be reached yet'}")
@@ -123,6 +150,7 @@ class Display:
         guides: list[Any] | None = None,
     ) -> None:
         self.fig: Figure = _resolve_root_figure(fig)
+        _reachable_by_savefig(self.fig)
         self.axes: Axes | list[Axes] | dict[str, Axes] = axes
         self.kind: str = kind
         self._caption: str | None = caption
@@ -503,6 +531,10 @@ class Display:
                 return final_outputs
 
         suffix = dest.suffix.lstrip(".").lower()
+        if suffix == "csv":
+            from ._source_data import write_source_data_csv
+
+            return write_source_data_csv(self, dest)
         fmt = "tiff" if suffix == "tif" else (suffix or "png")
         export_utils.validate_formats([fmt])
         stem = dest.with_suffix("") if suffix else dest
@@ -560,8 +592,8 @@ class Display:
 
     def close(self) -> None:
         """Release figure resources cleanly."""
-        import sys
-
+        if self.fig in _newest:
+            _newest.clear()
         if "matplotlib.pyplot" in sys.modules:
             sys.modules["matplotlib.pyplot"].close(self.fig)
         else:

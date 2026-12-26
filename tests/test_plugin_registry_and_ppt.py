@@ -235,6 +235,7 @@ def _assert_all_topomaps_circular(fig: Figure, expected_min_count: int) -> None:
         assert 0.99 <= ratio <= 1.01, f"Non-circular topomap {getattr(ax, '_brainplot_panel_id', '?')}: {ratio:.4f}"
 
 
+@pytest.mark.slow
 def test_builtin_plugin_slide14_microstate_approach_gfp_real_eegbci(tmp_path):
     fixture = REPO_ROOT / "examples" / "data" / "eegbci_real_fixture.npz"
     assert fixture.is_file()
@@ -267,6 +268,7 @@ def test_builtin_plugin_slide14_microstate_approach_gfp_real_eegbci(tmp_path):
     plt.close(fig)
 
 
+@pytest.mark.slow
 def test_builtin_plugin_slide15_microstate_approach_share_real_eegbci(tmp_path):
     fixture = REPO_ROOT / "examples" / "data" / "eegbci_real_fixture.npz"
     assert fixture.is_file()
@@ -312,6 +314,7 @@ def test_builtin_plugin_slide15_microstate_approach_share_real_eegbci(tmp_path):
     plt.close(fig)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize(
     ("plugin_name", "demo_kind"),
     [

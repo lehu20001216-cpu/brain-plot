@@ -70,14 +70,15 @@ _W1 = LAYOUT_TOKENS.single_panel_fig_w_mm
 PANEL_SIZE_MM: dict[str, tuple[float, float]] = {
     "erp": (_W1, 60.0),
     "waveform": (_W1, 60.0),
-    "psd": (_W1, 60.0),
+    "psd": (_W1, 48.0),
     "decoding": (_W1, 60.0),
     "behavior": (_W1, 60.0),
     "topomap": (LAYOUT_TOKENS.topo_single_fig_w_mm, LAYOUT_TOKENS.topo_single_fig_h_mm),
     "topomap_row": (120.0, 38.0),
     "butterfly": (_W1, 60.0),
     "gfp": (_W1, 60.0),
-    "tfr": (_W1, 60.0),
+    "tfr": (_W1, 48.0),
+    "matrix": (_W1, 60.0),
     "cluster": (_W1, 60.0),
 }
 
@@ -127,11 +128,11 @@ MS_LANCET = list(_MS_LANCET)
 STYLE = TOKEN_PRESETS["brain-paper"].to_rc_params()
 
 
-MIN_TICK_GAP_PT = 9.0  # y tick labels are 6 pt tall: at least 3 pt between neighbours (rule T1)
+MIN_TICK_GAP_PT = 9.0  # y tick labels are 6 pt tall: at least 3 pt between neighbours (rule C6)
 
 
 def nice_ticks(ylim, height_pt=None):
-    """Rule T1: y ticks (0 excluded) with at least one tick on every side of 0 that the axis extends to by more
+    """Rule C6: y ticks (0 excluded) with at least one tick on every side of 0 that the axis extends to by more
     than 15 % of its range; on a panel height_pt tall, neighbouring ticks keep MIN_TICK_GAP_PT (fewer ticks on short
     panels). Tries 5–10 bins first, then fewer. Returns (ticks, step, needs_extension): needs_extension means no
     legible step labels every side, and data_ylim() extends that side to its next tick."""
@@ -175,6 +176,14 @@ def format_tick_value(val: float, tol: float = 1e-9) -> str:
     return txt.replace("-", "−")
 
 
+def whole_ends(lo, hi, scale=1000):
+    """Ends of a time axis: an epoch that stops a sample short of a full 100 ms (796.9) gets the full one (800)."""
+    room = 0.012 * (hi - lo) * scale
+    full = 100 * np.floor(lo * scale / 100), 100 * np.ceil(hi * scale / 100)
+    start = full[0] / scale if lo * scale - full[0] <= room else lo
+    return float(start), float(full[1] / scale if full[1] - hi * scale <= room else hi)
+
+
 def x_ticks(ax, fig, lo, hi, zero, *, scale=1, ms_labels=True, renderer=None, text_style=None):
     """x tick values (multiples of 200/100/50 ms in [lo, hi], 0 only if `zero`), their labels and label boxes; the step
     doubles until neighbouring labels keep a 3-pt gap."""
@@ -210,13 +219,13 @@ def x_ticks(ax, fig, lo, hi, zero, *, scale=1, ms_labels=True, renderer=None, te
 
 LEGEND_KW = dict(handlelength=1.2, labelspacing=0.3, borderaxespad=0.3)
 
-UNIT_ROOM_PT = 10.0  # the y-axis reaches at least this far above the x-axis: room for "µV" at its top (rule T1)
+UNIT_ROOM_PT = 10.0  # the y-axis reaches at least this far above the x-axis: room for "µV" at its top (rule C6)
 
 
 def data_ylim(stats, height_pt=None, negative_up=False):
     """Shared y-range of a figure from every visible line (mean, plus SEM only if drawn), 8 % padding, 0 inside. On a
     panel height_pt tall, the side drawn on top reaches UNIT_ROOM_PT above the x-axis, and a side without a legible
-    tick is extended to its next tick (rule T1)."""
+    tick is extended to its next tick (rule C6)."""
     env = [(m, np.zeros_like(m) if e is None else e) for m, e in stats.values()]
     ymin, ymax = min((m - e).min() for m, e in env), max((m + e).max() for m, e in env)
     pad = 0.08 * max(ymax - ymin, 1e-6)
@@ -314,6 +323,8 @@ def journal_l_axes(
     use_zh_col = zero_h_color if zero_h_color is not None else active.zero_h_color
     use_zh_lw = zero_h_lw if zero_h_lw is not None else active.zero_h_lw
 
+    ax._brainplot_seconds = scale == 1000
+    lo, hi = whole_ends(lo, hi, scale)
     ax.set_xlim(lo, hi)
     ax.set_ylim(*(ylim[::-1] if negative_up else ylim))
     sides = ("left", "bottom") if active.spines is None else active.spines

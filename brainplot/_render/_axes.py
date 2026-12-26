@@ -26,10 +26,12 @@ from .._house import (
     normalize_zero,
     register_bundled_fonts,
     row_major,
+    whole_ends,
     x_ticks,
 )
 from .._parts import drawn_parts, composing, size_in, tag
 from .._style import resolve_active_style
+from .._tokens import CJK_FALLBACK_FONTS
 
 
 def new_ax(ax=None, *, figsize=None, mode=None, style=None):
@@ -46,26 +48,31 @@ def new_ax(ax=None, *, figsize=None, mode=None, style=None):
         figsize = (w_mm * MM, h_mm * MM)
     fig = Figure(figsize=None if figsize is None else size_in(figsize), dpi=300, facecolor=active.facecolor)
     FigureCanvasAgg(fig)
-    if mode in {"erp", "gfp", "butterfly", "cluster", "waveform", "psd", "decoding", "behavior", "tfr"}:
+    if mode in {"erp", "gfp", "butterfly", "cluster", "waveform", "psd", "decoding", "behavior", "tfr", "matrix"}:
         # Keep the requested physical canvas, reserving room for measured text.
         fig.set_layout_engine("constrained")
     return fig.add_subplot(111)
 
 
-@lru_cache(maxsize=4)
-def house_families():
+def _installed(family: str) -> bool:
+    try:
+        findfont(FontProperties(family=[family]), fallback_to_default=False)
+    except ValueError:
+        return False
+    return True
+
+
+@lru_cache(maxsize=8)
+def _families(own: str | None) -> tuple[str, ...]:
     register_bundled_fonts()
-    families = STYLE["font.sans-serif"]
-    own = resolve_active_style().font
-    families = [own, *families] if own else families
-    available = []
-    for family in families:
-        try:
-            findfont(FontProperties(family=[family]), fallback_to_default=False)
-        except ValueError:
-            continue
-        available.append(family)
-    return tuple(available) or ("sans-serif",)
+    wanted = dict.fromkeys([*([own] if own else []), *STYLE["font.sans-serif"]])
+    chinese = next(filter(_installed, CJK_FALLBACK_FONTS), None)
+    return (*filter(_installed, wanted), *([chinese] if chinese else [])) or ("sans-serif",)
+
+
+def house_families():
+    """The installed house fonts, then one for Chinese, Japanese and Korean characters."""
+    return _families(resolve_active_style().font)
 
 
 def house_font(size=None):
@@ -110,20 +117,27 @@ def panel_name(ax, text, *, size, color, bold=True, right=0.0, up=0.0):
     )
 
 
-def wrapped_name(ax, text, *, size, color):
-    """``panel_name`` in as many lines as the panel is wide, above an electrode name it would run into.
+def wrapped_name(ax, text, *, size, color, row_up=0.0):
+    """``panel_name`` in as many lines as the panel is wide, above the electrode name if there is one.
 
-    Returns how far its first line stands above the usual one, in points.
+    Returns how far its first line stands above the usual one, in points; at least ``row_up``, the height of the names
+    beside it.
     """
+
+    def level(up):
+        extra = max(0.0, row_up - up)
+        note.xyann = (note.xyann[0], note.xyann[1] + extra)
+        shift_key(ax, up=extra)
+        return up + extra
+
     renderer = measure_on(ax)
     above = [t.get_window_extent(renderer) for t in ax.texts if t.get_text() and t.get_visible()]
     box, pt = ax.get_window_extent(), ax.figure.dpi / 72
     note = panel_name(ax, text, size=size, color=color)
     mine = note.get_window_extent(renderer)
-    meets = [b for b in above if b.overlaps(mine) and b.y0 > box.y1 - 1]
-    if not meets and mine.x1 <= box.x1 + 2 * pt:
-        return 0.0
     up = 1.3 * size if any(b.x0 < box.x1 and b.y0 > box.y1 - 1 for b in above) else 0.0
+    if not up and mine.x1 <= box.x1 + 2 * pt:
+        return level(0.0)
     lines = [""]
     for word in str(text).split():
         note.set_text(f"{lines[-1]} {word}".strip())
@@ -133,7 +147,12 @@ def wrapped_name(ax, text, *, size, color):
             lines[-1] = note.get_text()
     note.set(text="\n".join(lines), linespacing=1.15)
     note.xyann = (note.xyann[0], note.xyann[1] + up)
-    return up + (len(lines) - 1) * 1.3 * size
+    added = up
+    if len(lines) > 1:  # lines of Arimo are higher than those of Arial
+        added += max((len(lines) - 1) * 1.3 * size, note.get_window_extent(renderer).height / pt - 0.9 * size)
+    if added > 0:
+        shift_key(ax, up=added)
+    return level(added)
 
 
 def measure_on(ax):
@@ -277,12 +296,18 @@ def check_time_unit(time_unit):
 
 
 def time_axis(ax, times, time_unit, *, mode=None, style=None):
+    ax._brainplot_seconds = True
     active = resolve_active_style(style)
     lo, hi = float(times[0]), float(times[-1])
     if mode == "microstate" and len(times) > 1:
         hi += float(times[1] - times[0])
     if lo != hi:
-        if mode != "cluster":
+        first, last = lo, hi
+        if mode != "microstate":
+            lo, hi = whole_ends(lo, hi)
+        if mode == "tfr":
+            ax.set_xlim(first, last)
+        elif mode != "cluster":
             ax.set_xlim(lo, hi)
         if mode == "microstate" and hi - lo <= 2.4:  # longer recordings need a wider step than 200 ms
             step = 200 if (hi - lo) * 1000 >= 600 - 1e-8 else 100
@@ -304,6 +329,8 @@ def time_axis(ax, times, time_unit, *, mode=None, style=None):
                 renderer=measure_on(ax),
                 text_style={"fontfamily": house_families()},
             )
+            if mode in ("cluster", "tfr"):  # the end of an image stands for the full time; more axis would stay white
+                xt = np.clip(xt, first, last)
     else:
         xt = [normalize_zero(lo)]
         labs = [format_tick_value(lo * (1000 if time_unit == "ms" else 1))]

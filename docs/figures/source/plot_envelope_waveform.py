@@ -16,7 +16,8 @@ disp = bp.source.envelope_waveform(
     stc,
     two,
     picks=["PO7", "PO8", "P7", "P8"],
-    windows=[(0.11, 0.15, "N170")],
+    mask_window=(0.11, 0.15),
+    mask_title="N170",
 )
 disp.fig.axes[0].set_ylabel("dSPM")
 disp

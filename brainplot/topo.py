@@ -17,6 +17,7 @@ from typing import Any
 
 from ._display import Display
 from ._namespace import figure_getattr, validate_kind
+from ._parts import size_in
 from ._pipeline import (
     apply_post_plot_options,
     collect_post_plot_options,
@@ -37,7 +38,7 @@ __all__ = [
     "shared_vmax",
 ]
 
-_TOPO_KINDS = ("topomap",)
+_TOPO_KINDS = ("topomap", "electrodes")
 
 
 def _plot_uncertainty_direct(
@@ -92,7 +93,7 @@ def _plot_uncertainty_direct(
         ax_mean, ax_unc = axes
         fig = root_figure(ax_mean)
     else:
-        fig = Figure(figsize=(3.4, 1.6), dpi=300, facecolor=active.facecolor, layout="constrained")
+        fig = Figure(figsize=size_in((3.4, 1.6)), dpi=300, facecolor=active.facecolor, layout="constrained")
         FigureCanvasAgg(fig)
         ax_mean, ax_unc = fig.subplots(1, 2)
 
@@ -166,7 +167,7 @@ def plot(
     windows : (start, end) | list of (start, end) | None, optional
         Seconds; the mean map of an ``Evoked``, or one per condition of ``{condition: Evoked}``, on one scale.
         ``difference=True`` adds first minus second, or with more conditions each minus the first; ``mask`` then marks
-        electrodes on the last map.
+        electrodes on the last map. For crossed factors subtract two levels first with ``bp.difference``.
     uncertainty : array-like | None, optional
         Per-channel SE or SD drawn beside the mean. For subjects × channels data pass ``error='se'`` or ``'sd'``
         instead. ``method``: ``'adjacent'`` (mean beside SE; the default for papers), ``'ci'`` (lower limit, mean,
@@ -185,6 +186,9 @@ def plot(
         :class:`brainplot.Display` handle wrapping the rendered figure.
     """
     old_kind, kind = kind, validate_kind(kind, _TOPO_KINDS, "topo", kwargs)
+    if kind == "electrodes":
+        rois = kwargs.pop("rois", second)
+        return _draw_electrodes(data, rois, ax=ax, subfig=subfig, style=style, compose=compose, **kwargs)
     by, gif = kwargs.pop("by", None), kwargs.pop("gif", None)
     if by not in (None, "time", "band"):
         raise ValueError(f"by must be 'time', 'band' or None; got {by!r}.")
@@ -195,12 +199,7 @@ def plot(
             )
         return _hop_gif(data, gif, info=kwargs.pop("info", second), style=style, **kwargs)
 
-    if ax is not None:
-        kwargs["ax"] = ax
-    if subfig is not None:
-        kwargs["subfig"] = subfig
-    if cax is not None:
-        kwargs["cax"] = cax
+    kwargs.update({k: v for k, v in {"ax": ax, "subfig": subfig, "cax": cax}.items() if v is not None})
     if style is not None:
         kwargs["style"] = style
 
@@ -317,6 +316,14 @@ def plot(
                         )
 
             disp = _plot_uncertainty_direct(data, uncertainty, **kwargs)
+            from ._caption import note_topomap
+
+            note_topomap(
+                data,
+                info=kwargs.get("info"),
+                uncertainty_label=str(kwargs.get("uncertainty_label", error_mode.upper())),
+                steps=prov_steps,
+            )
             if prov_steps:
                 disp.fig._brainplot_provenance = {"steps": prov_steps}
             return apply_post_plot_options(disp, post_opts, active=active)
@@ -393,6 +400,9 @@ def plot(
                     ]
                 }
                 disp = Display(fig, list(row_axes), kind="psd_topomap")
+                from ._caption import note_topomap
+
+                note_topomap(data, info=info, bands=band_items)
                 return apply_post_plot_options(disp, post_opts, active=active)
 
             external_cax, _own_fig = prepare_axes_and_cax(kwargs, with_cax=True)
@@ -457,6 +467,9 @@ def plot(
                 style_colorbar(cb, vlim=ax_psd.images[-1].get_clim(), label=cbar_lbl)
 
             disp = Display(rfig, ax_psd, kind="psd_topomap")
+            from ._caption import note_topomap
+
+            note_topomap(data, info=info, band_label=band_label, power=True)
             return apply_post_plot_options(disp, post_opts, active=active)
 
         # Normalize optional second positional argument (mne.Info or scalar time)
@@ -489,6 +502,9 @@ def plot(
 
             subfig_arg = kwargs.get("subfig")
             fig = plot_topomap_row(data, **kwargs)
+            from ._caption import note_topomap
+
+            note_topomap(data, info=kwargs.get("info"), times=kwargs.get("times"), windows=kwargs.get("windows"))
             if subfig_arg is not None:
                 row_axes = getattr(subfig_arg, "_brainplot_map_axes", list(subfig_arg.axes))
                 disp = Display(fig, list(row_axes), kind="topomap")
@@ -499,6 +515,15 @@ def plot(
         from ._render.topomap import plot_topomap
 
         ax_single = plot_topomap(data, compose=compose, **kwargs)
+        from ._caption import note_topomap
+
+        note_topomap(
+            data,
+            info=kwargs.get("info"),
+            times=kwargs.get("times"),
+            windows=kwargs.get("windows"),
+            quantity=quantity,
+        )
         nat_size = None
         guides = None
         if compose:
@@ -543,6 +568,53 @@ def _table(data: Any, components: Any, **kwargs: Any) -> Display:
 
 def _timeseries(data: Any, times: Any, **kwargs: Any) -> Display:
     return plot(data, times=times, **kwargs)
+
+
+def _draw_electrodes(
+    info: Any,
+    rois: Any = None,
+    names: bool | str = True,
+    *,
+    ax: Any = None,
+    subfig: Any = None,
+    style: Any = None,
+    compose: bool = False,
+    **kwargs: Any,
+) -> Display:
+    """Plot scalp electrode positions and optional coloured ROI groups.
+
+    Parameters
+    ----------
+    info : mne.Info | Evoked | Epochs | Raw | list of Evoked | mne.channels.DigMontage
+        Object carrying sensor positions (EEG channels only; EOG/non-EEG channels are excluded).
+    rois : dict[str, list[str]] | list[str] | None, optional
+        Named ROI groups (drawn as filled circles in house colours with a legend) or a single
+        unnamed list of channel names.
+    names : bool | {'rois'}, default True
+        ``True`` labels all electrodes (falling back to ROI names when too dense to fit legibly),
+        ``False`` hides labels, ``'rois'`` labels only ROI electrodes.
+    ax, subfig : matplotlib Axes / SubFigure, optional
+        Optional target container for composition.
+    style : str | Style | None, optional
+        Optional style preset override.
+    """
+    if ax is not None:
+        kwargs["ax"] = ax
+    if subfig is not None:
+        kwargs["subfig"] = subfig
+    if style is not None:
+        kwargs["style"] = style
+
+    post_opts = collect_post_plot_options(kwargs)
+    style_ov = extract_style_overrides(kwargs)
+
+    with scoped_style(style_ov) as active:
+        prepare_axes_and_cax(kwargs, with_cax=False)
+        from ._render.electrodes import plot_electrodes
+
+        ax_out = plot_electrodes(info, rois=rois, names=names, compose=compose, **kwargs)
+        disp = Display(root_figure(ax_out), ax_out, kind="electrodes")
+        return apply_post_plot_options(disp, post_opts, active=active)
 
 
 __getattr__ = figure_getattr(__name__)

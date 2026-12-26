@@ -1,75 +1,55 @@
 ---
 name: brain-plot
-description: Paper-ready EEG & neuroscience figures (ERP waveforms + joint butterfly/topomap panels, scalp topographies, time-frequency power/ITC/PSD, microstate templates/GFP/ribbons, cluster-permutation maps, multi-panel mosaics, and reference-to-figure customization) from BIDS-EEG, MNE (.fif/.vhdr/.edf/.bdf/.stc/*-tfr.h5/*-psd.h5), Cartool, FieldTrip, EEGLAB, BESA, or tidy/wide tables. Single-track Python-first library (`brainplot/`) + Agent Skill shell. Use for ERP 波形图、地形图、ERP+地形图组合图、论文 ERP 配图、微状态图、微状态模板对比图、microstate figure、时频图、ITC 图、time-frequency plot、cluster-permutation result figure、cluster 图、源定位图、source plot、参考图复刻、customize figure、brain plot.
+description: Draw or adapt EEG and neuroscience figures from existing data or saved results with brainplot. Use for ERP 波形图, scalp maps 地形图, microstates 微状态图, time–frequency 时频图, ITC, PSD, cluster plots, source maps, decoding, ICA diagnostics, behaviour, eye movements, multi-panel figures and reference styling. Skip preprocessing, fitting, inference and unrelated image editing.
 ---
 
 # brain-plot
 
-## Architecture Positioning (v5.0 Single-Track Core)
+## Who does what
 
-`brain-plot` separates two strictly layered tracks with a **one-way dependency (Skill -> Library)**:
+The library draws, chooses defaults and makes every check code can decide. Interpret the request, choose the function,
+explain its choices and check what needs human judgement. Use the public API. Never rewrite plotting code or duplicate
+library rules. Record recurring fixes as library defects with a minimal reproducer.
 
-1. **Headless Python Library (`brainplot/`)**: Pure in-process plotting, universal ingestion, styling, mosaic composition, and QA API (`import brainplot as bp`, plus the 4-command inspection CLI: `brainplot version`, `brainplot check-env`, `brainplot list-types`, `brainplot inspect`). Zero dependency on `SKILL.md`, chat loops, or agent state—safe for scripts, notebooks, and CI.
-2. **Agent Skill Shell (`SKILL.md` + `brain-plot/references/`)**: Interactive workflow wrapper where multi-turn user interviews, caption-fact handoff, and visual PNG QA checklists live.
+## Route
 
-> **Reference location**: Read the matching guide under `brain-plot/references/` (or `references/` when installed from `brain-plot/`). Keep `SKILL.md` and `brain-plot/SKILL.md` in sync with `python scripts/sync_skill_docs.py`.
+Use `import brainplot as bp`. Read the matching guide relative to this skill (under `brain-plot/` in a repository).
+Use `brainplot list-types` for the installed catalogue and `help(bp.erp.waveform)` or help on the chosen function
+for inputs, arguments and defaults. Diagnose installation issues with `brainplot version` and `brainplot check-env`.
 
-## Domain Namespaces & Plugin Tier
-
-- **Core Backbone (4 primary EEG domains + mosaic/stats)**: **ERP** (`bp.erp.plot`, `bp.erp.butterfly_topomap`), **Topomap** (`bp.topo.plot`), **TFR/PSD** (`bp.tfr.plot`), and **Microstate** (`bp.microstate.plot`), plus `bp.stats.plot`, `bp.mosaic(...)`, `bp.load(...)`, and `bp.plot(...)`.
-- **Extended Domains & Plugins**: `bp.decoding`, `bp.source`, `bp.behavior`, plus user-defined `PlotPlugin`s via `brainplot.plugins` (including built-in Slide 14 / Slide 15 microstate comparison plugins). See `references/plugins.md`.
-
-## Reference-to-Figure (`customize`) Dual Modes
-
-When the user provides a reference figure to match or adapt, choose one of two explicit modes (details in `references/customize.md`):
-
-- **Fidelity Mode**: Measure the reference figure with `bp.look.read(image)` and draw inside `look.apply()` or `look.mosaic(...)`. By hand: extract local style tokens (palette, typography, line weights, proportions, annotations) into a **local style box** (`bp.theme(..., style_mode="fidelity")`) without polluting global house style. Tier-1 structural/data-integrity checks remain hard `FAIL`; Tier-2 aesthetic/size checks become advisory `WARN`.
-- **House-Style Mode**: Borrow the reference figure's layout structure and panel hierarchy, then render with default publication house standards (`brain-paper`).
-
-## Assembly-Only Rule (Non-Recomputation)
-
-`brain-plot` **only assembles existing data and plotting blocks** (plus lightweight last-mile helpers in `brainplot.compute` such as difference waves, window means, ROI averages, and GFP/back-fitting). When upstream statistics (permutation tests, ANOVA, decoding models) or signal features (raw EEG preprocessing, ICA, artifact rejection, from-scratch clustering/TFR/PSD estimation) are missing, **instruct the user to compute them in their analysis tool first** (MNE, FieldTrip, EEGLAB, Cartool, BESA, R)—never fabricate or silently recompute stats. See `references/assembly_rules.md`.
-
-## Command & Python API Routing
-
-Route first, then read the corresponding reference doc before running:
-
-| Request | Entrypoint (CLI / Python API) | Reference |
+| Request | Start here | Guide |
 |---|---|---|
-| Check environment, version, or supported plot types | `brainplot check-env` / `brainplot version` / `brainplot list-types` | `references/spec.md` |
-| Inspect a data file or folder (BIDS, MNE, Cartool, FieldTrip, EEGLAB, BESA, CSV) | `brainplot inspect` / `bp.inspect(path)` / `bp.load(path)` | `references/spec.md` |
-| Multi-panel / composite figure (any mix of modalities) | `bp.compose([panel, ...], [...])`; exact placement: `bp.mosaic.compose_mosaic(...)`; own axes: `bp.mosaic(...)` | `references/compose.md` |
-| ERP waveforms, joint butterfly + peak topomaps, ERP images | `bp.erp.waveform(...)` / `bp.erp.butterfly_topomap(...)` / `bp.erp.erpimage(...)` | `references/erp.md` |
-| Scalp topomaps (single, row, PSD band, uncertainty) | `bp.topo.plot(...)` | `references/erp.md` |
-| Microstate templates, butterfly, GFP, segmentation ribbon, approach grids | `bp.microstate.plot(...)` | `references/microstate.md` |
-| Time-frequency figures (power, ITC, PSD spectra) | `bp.tfr.plot(...)` | `references/tfr.md` |
-| Saved cluster-permutation results (raster + topomaps; incl. BESA runs) | `bp.stats.plot(..., kind="raster")` | `references/cluster.md` |
-| Behavioral–brain, stats summary, connectivity, distributions | `bp.stats.plot(...)` / `bp.behavior.plot(...)` | `references/spec.md` |
-| Source reconstruction time-courses & neuroimaging slices | `bp.source.plot(...)` | `references/source.md` |
-| MVPA decoding (time-course + temporal generalization) | `bp.decoding.plot(...)` | `references/spec.md` |
-| Reference-to-Figure customization (Fidelity vs House-Style) | `bp.look.read(...)` / `bp.theme(...)` / `bp.ppt_context(...)` | `references/customize.md` |
-| Authoring or inspecting domain/composite plugins | `brainplot inspect` / `brainplot.plugins` | `references/plugins.md` |
+| ERP, single trials, lateralisation, scalp maps | `bp.erp.waveform`, `bp.topo.topomap` | `references/erp.md` |
+| Microstates | `bp.microstate.templates` | `references/microstate.md` |
+| Power, ITC, spectra | `bp.tfr.tfr`, `bp.tfr.psd` | `references/tfr.md` |
+| Saved clusters | `bp.stats.raster` | `references/cluster.md` |
+| Sources and volumes | `bp.source.cortex`, `bp.source.ortho` | `references/source.md` |
+| Input, behaviour, decoding, statistics, connectivity, eye movements, ICA | `bp.inspect`, `bp.plot` | `references/spec.md` |
+| Combined figure | `bp.compose` | `references/compose.md` |
+| Match appearance (Fidelity Mode) or borrow layout (House-Style Mode) | `bp.look.read` | `references/customize.md` |
+| Extensions | `brainplot.plugins` | `references/plugins.md` |
+| Missing inputs or derived measures | Assembly-Only | `references/assembly_rules.md` |
 
-## Before the First Run
+## Draw
 
-- Verify the environment with `brainplot check-env` (stdlib-only; requires Python >= 3.10, `mne >= 1.7`, `matplotlib >= 3.8`, `scipy`).
-- `import brainplot` has zero import-time side effects (never mutates `matplotlib.rcParams` or imports `pyplot`/`pyvista`/`nilearn`/`nibabel`).
-- Use `bp.theme(...)`, `bp.house_context(...)`, or `bp.ppt_context(dark=True)` for scoped styling—never patch figures with ad-hoc global `rcParams` mutations.
+1. Read the study notes and scripts. Inspect inputs with `brainplot inspect <path>` or `bp.inspect(path)`.
+   Ask only about unresolved intent that changes the science or deliverable. Never silently exclude data.
+2. Honour explicit choices. Leave unspecified options to the library, including `"auto"`. Relay “Chosen for you”
+   and “Not shown, averaged over” messages, warnings and relevant caption details. Distinguish exploratory choices
+   from the study protocol. Use `bp.ppt_context` for requested slides.
+3. Keep inputs read-only. Save to a fresh name in `brain_plot_<data folder>/` beside the data, increasing the
+   version suffix on reruns. Include PNG for review. Keep sample sizes off figures.
 
-## Canvas: Paper or Slides (All Modules)
+## Check the result
 
-Ask once in round 1 whether the figure is for a **paper** or a **slide** (never ask for a journal or width):
+- **Layout** — Require `disp.qa()` to pass the hard checks. Review warnings and keep save validation on.
+- **Request** — Open each saved PNG. Compare every requested item with the picture. For each discrepancy give
+  its panel and location, what was requested and what is visible. Flag only evidenced mismatches.
+- **Numbers** — Export with `disp.save("figure.csv")`. Independently calculate the same quantities from the
+  source data, matching subjects, conditions, channels, time points and units. Compare corresponding rows and
+  report differences with values and tolerance. Mark unsupported or incomplete exports as unverified.
 
-- **Paper** — draw at printed size: 180 mm wide (double column); 88 mm (single column) for single-panel waveforms/topomaps; at most 230 mm tall.
-- **Slides (16:9)** — use `bp.ppt_context(dark=True/False)` or `brainplot.ppt.ppt_context(size="16:9", ...)`.
-- Explicit user dimensions are honored as given; above 183 mm wide, note once that house text will print small.
+After a correction repeat all three checks. Stop after at most two repair rounds. Deliver the files, a caption
+based on `disp.caption()` and documented study facts, and any remaining failures or unverified items.
 
-## Workflow (All Modules)
-
-1. **Inspect** — Run `brainplot inspect` (or `bp.inspect(path)`) and read study notes/scripts first; never ask for facts already on disk.
-2. **Interview in rounds** — Ask only unsettled questions, numbered, each with a recommended default and one-line rationale. Never invent caption values.
-3. **Render** — Load with `bp.load(...)` and plot with `bp.plot(...)` / domain namespaces (`bp.erp`, `bp.topo`, `bp.tfr`, `bp.microstate`, `bp.stats`, `bp.decoding`, `bp.source`, `bp.behavior`) or `bp.mosaic(...)`.
-4. **QA & Export** — Verify `disp.qa()` (0 Tier-1 failures) and export via `disp.save("figure.png", formats=["png", "svg"])`.
-5. **Visual QA & Report** — Open each PNG, describe every region objectively, verify layout and contrast, list `open_items`, and hand over caption facts under `## Whole figure` and `## Panels`.
-
-Agent-level eval cases: `brain-plot/evals/cases.md` (or `evals/cases.md` when inside `brain-plot/`).
+Evaluation cases are in `evals/cases.md`.

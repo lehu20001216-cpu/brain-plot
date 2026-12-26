@@ -13,6 +13,7 @@ Reading data
 
    read_evokeds
    difference
+   contra_ipsi
    load
    ingest.plot_loaded
    inspect
@@ -29,6 +30,7 @@ Example data
    n170
    n170_average
    n170_speeds
+   n170_response_times
    n170_trials
    n170_microstates
    n170_ica
@@ -49,6 +51,7 @@ ERP
    gfp
    erpimage
    waveform_topomap
+   waveform_topomap_bar
    butterfly_topomap
    erpimage_waveform
    plot
@@ -62,6 +65,7 @@ Scalp maps
    :toctree: generated/
 
    topomap
+   electrodes
    common_sphere
    shared_vmax
    to_info_order
@@ -139,6 +143,7 @@ Statistics
    network
    connectogram
    raster_topomap
+   topomap_waveform
    plot
 
 Behaviour

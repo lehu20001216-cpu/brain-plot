@@ -1,261 +1,216 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/manual/_static/logo/brainplot-on-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/manual/_static/logo/brainplot.svg">
   <img alt="brainplot" src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/manual/_static/logo/brainplot.svg" width="320">
 </picture>
 
-> **v5.0.0 Single-Track Python Core:** Converged onto a clean in-process Python API (`bp.plot`, `bp.erp.butterfly_topomap`, `bp.mosaic`, `bp.load`, `bp.inspect`, `bp.theme`, `bp.ppt_context`) with zero import-time side effects, native MNE formats (`.vhdr`/`.edf`/`.bdf`/`.stc`/`*-psd.h5`), zero-dependency BIDS-EEG ingestion, and a 4-command inspection CLI (`version`, `check-env`, `list-types`, `inspect`).
+**Figures for EEG papers, one line each, from the MNE objects you already have.**
 
-Paper-ready **ERP** (including joint butterfly + peak topomaps via `bp.erp.butterfly_topomap`), **EEG microstate**, **time-frequency**, **cluster-permutation result**, and **source** figures
-from BIDS-EEG, MNE, Cartool, FieldTrip, EEGLAB, BESA, and tidy/wide tables — in one clean `brainplot` Python library, inspection CLI, and optional Agent Skill.
+[中文说明](https://github.com/lehu20001216-cpu/brain-plot/blob/main/README.zh-CN.md) · [Install](#install) · [All figures](#all-figures) · [Changes](https://github.com/lehu20001216-cpu/brain-plot/blob/main/CHANGELOG.md)
 
-[中文说明](README.zh-CN.md) · [EEG plotting guide](docs/README.md)
+| [ERP by region](#erp-by-region) | [Maps over time](#erp-and-scalp-maps) |
+|:-:|:-:|
+| <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-regions.png" width="430" alt="ERP waveforms of four conditions at four regions, on one voltage scale"> | <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-maps.gif" width="430" alt="The scalp maps of faces and cars change while a line moves along the waveforms"> |
+| **[ERP and scalp maps](#erp-and-scalp-maps)** | **[Behaviour](#behaviour)** |
+| <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-maps.png" width="430" alt="ERP waveforms at PO8 beside a table of scalp maps, object by image"> | <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/behavior.png" width="380" alt="Response times of four conditions as rainclouds"> |
+| **[Time and frequency](#time-and-frequency)** | **[Microstates](#microstates)** |
+| <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/time-frequency.png" width="360" alt="Time-frequency power with scalp maps at two points"> | <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/microstates.png" width="430" alt="Four microstate templates above butterfly plots of two conditions with their segments"> |
+| **[Significant clusters](#cluster-permutation-tests)** | **[Every electrode and time](#cluster-permutation-tests)** |
+| <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/cluster-waves.png" width="430" alt="Four significant clusters, each with a scalp map and waveforms"> | <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/cluster-columns.png" width="430" alt="Two contrasts as electrode by time images above scalp maps of six windows"> |
 
-![Four ERP components: both conditions, each condition on the head, and their difference](docs/images/example-erp.png)
-
-![Microstate templates, butterfly plot and segmentation for two conditions](docs/images/example-microstate.png)
-
-![Time-frequency power, decoding over time and temporal generalization](docs/images/example-decoding.png)
-
-| ERP and scalp maps over time (`bp.erp.waveform_topomap(..., gif=...)`) |
-|---|
-| ![Animation](docs/images/example-animation.gif) |
-
-**Copy the look of a published figure.** `bp.look.read("figure.png")` measures its layout, colours, frame and map positions; `look.mosaic({...})` draws your data in them.
-
-| A figure from a paper | The same look, other data |
-|---|---|
-| ![Original](docs/images/look-original.png) | ![Redrawn](docs/images/example-look.png) |
-
-*Every figure is drawn from [ERP CORE](https://doi.org/10.1016/j.neuroimage.2020.117465) (Kappenman et al., 2021; 40 participants; CC BY 4.0) with `python examples/build_readme_figures.py`. The original on the left is Fig. 1 of [doi 10.1038/s42003-022-03091-8](https://www.nature.com/articles/s42003-022-03091-8) (CC BY 4.0).*
-
----
-
-## 60-Second Offline Quickstart
-
-Zero network downloads required — runs completely offline with synthetic waveforms.
-
-### Python (in-process `Display` + last-mile ERP compute)
-
-```python
-import numpy as np
-import brainplot as bp
-
-times = np.linspace(-0.2, 0.8, 251)
-standard = 1.2 * np.exp(-((times - 0.36) / 0.08) ** 2) + 0.15 * np.sin(2 * np.pi * 6 * times)
-target = 3.8 * np.exp(-((times - 0.38) / 0.09) ** 2) - 0.8 * np.exp(-((times - 0.18) / 0.04) ** 2)
-
-# Pure last-mile ERP helpers in brainplot.compute (never mutate inputs)
-std_bl = bp.compute.apply_erp_baseline(standard, times=times, baseline=(-0.2, 0.0))
-tgt_bl = bp.compute.apply_erp_baseline(target, times=times, baseline=(-0.2, 0.0))
-diff = bp.compute.compute_difference_wave(tgt_bl, std_bl, times=times)
-p3_mean = bp.compute.extract_window_amplitude(diff, times=times, window=(0.30, 0.46), method="mean")
-print(f"P3 difference mean: {p3_mean:.2f} uV")
-
-waves = np.vstack([std_bl, tgt_bl, diff])
-disp = bp.plot(waves, times=times, labels=["Standard", "Target", "Target - Standard"], unit="uV")
-disp.add_window(0.30, 0.46, label="P3").caption("Offline synthetic P3 ERP").save("quickstart_p3.png", dpi=300)
-```
-
-### CLI (4-command inspection utility)
-
-```bash
-brainplot version                                   # print installed version
-brainplot check-env                                 # stdlib-only environment & font check
-brainplot list-types                                # list every figure by domain
-python examples/make_demo_data.py                   # 2 groups x 12 subjects, standard/target
-brainplot inspect examples/demo_data                # structured summary of groups/conditions/channels
-```
-
----
-
-## Dual-Mode Architecture (One-Way Dependency: Skill → Library)
-
-`brain-plot` separates two strictly layered tracks verified by CI (`scripts/check_skill_library_contract.py` and `scripts/sync_skill_docs.py --check`):
-
-1. **Headless Python Library (`brainplot/` + `brainplot` CLI)**: Pure plotting, universal ingestion (`bp.load`, `bp.inspect`), scoped styling (`bp.house_context`, `bp.ppt_context`, `bp.theme`), composable canvas (`bp.mosaic`, `ax=` / `cax=` / `subfig=`), last-mile compute (`brainplot.compute`), and hard-gate QA (`Display.qa`). Zero dependency on `SKILL.md`, chat loops, or agent state — safe for scripts, notebooks, and CI.
-2. **Agent Skill Shell (`SKILL.md` + `brain-plot/references/`)**: Interactive [Claude Code](https://claude.com/claude-code) workflow wrapper that inspects data via `brainplot inspect`, interviews the researcher in rounds, generates and runs clean v5.0 Python plotting calls (`bp.erp.butterfly_topomap`, `bp.mosaic`, etc.), and performs visual PNG QA.
-
-> **Visualization + Last-Mile Derived Compute (Assembly-Only).** Upstream continuous EEG preprocessing and from-scratch clustering/TFR/PSD estimation belong in MNE, FieldTrip, EEGLAB, Cartool, or BESA. `brainplot.compute` provides only deterministic, idempotent last-mile steps (ERP baseline/difference/window amplitude, reference/polarity alignment, TFR baseline normalization, GFP & peaks, Cartool full-time-point microstate backfitting, and pre-plot summary stats).
-
----
+The data come with the package, so every figure on this page can be drawn right after the installation.
+The title of a figure leads to its code.
 
 ## Install
 
-Requires Python ≥ 3.10. On Windows with conda, install into the same environment used by your notebook kernel.
-
 ```bash
-conda create -n brainplot python=3.12
-conda activate brainplot
 python -m pip install git+https://github.com/lehu20001216-cpu/brain-plot
 ```
 
-For editable development:
+Python 3.10 or newer. Your own averages go in the same way:
 
-```bash
-git clone https://github.com/lehu20001216-cpu/brain-plot.git
-cd brain-plot
-python -m pip install -e .
+```py
+data = {"Rare": mne.read_evokeds("rare-ave.fif")[0], "Frequent": mne.read_evokeds("frequent-ave.fif")[0]}
+bp.erp.waveform(data, picks="Pz").save("p3.png")
 ```
 
-Optional extras: `.[eeglab]` (`pymatreader`), `.[source]` (`pyvista`; also run `mne.datasets.fetch_fsaverage()`), `.[neuro]` (`nibabel`, `nilearn`), `.[excel]` (`openpyxl`, `xlrd`), `.[dev]` (`ruff`).
-
-To enable the Claude Code skill, link `brain-plot/` into `~/.claude/skills/`:
-
-```bash
-# macOS / Linux
-ln -s "$PWD/brain-plot" ~/.claude/skills/brain-plot
-```
-```bat
-:: Windows (cmd)
-mklink /J "%USERPROFILE%\.claude\skills\brain-plot" "%CD%\brain-plot"
-```
-
----
-
-## Core Python API & Reference-to-Figure (`customize`)
-
-### 1. Universal inspection & polymorphic `bp.plot(...)`
+## ERP by region
 
 ```python
 import brainplot as bp
 
-summary = bp.inspect("examples/demo_data")          # BIDS-EEG, MNE (.fif/.vhdr/.edf/.bdf/.stc/*-psd.h5), Cartool, FieldTrip, EEGLAB, BESA, CSV
-bundle = bp.load("path/to/file_or_bids_folder")     # AnalysisBundle with provenance (supports subject/session/task/run filters)
-disp = bp.plot(bundle)                              # returns in-process Display handle
-disp.add_window(0.30, 0.46, label="P3").save("figure.png", dpi=600, validate_qa=True)
+n170 = bp.datasets.n170_average()  # mne.Evoked, one per condition
+data = {
+    "Face/Intact": n170["Face"],
+    "Car/Intact": n170["Car"],
+    "Face/Scrambled": n170["Scrambled face"],
+    "Car/Scrambled": n170["Scrambled car"],
+}
+regions = {
+    "Frontal": ["F3", "Fz", "F4"],
+    "Central": ["C3", "Cz", "C4"],
+    "Left occipito-temporal": ["P7", "PO7"],
+    "Right occipito-temporal": ["P8", "PO8"],
+}
 
-# Joint butterfly + peak topomaps (auto GFP peaks or explicit times in seconds)
-bp.erp.butterfly_topomap(evoked, times=[0.12, 0.30, 0.45]).save("erp_joint.png", dpi=600, validate_qa=True)
+bp.erp.waveform(data, picks=regions).save("erp-regions.png")
 ```
 
-One word is a single figure (`bp.erp.waveform`, `bp.topo.topomap`); a combined figure is named by the single figures it holds, main panel first (`bp.erp.waveform_topomap`, `bp.tfr.waveform_tfr`). `brainplot list-types` prints them all, and names from earlier versions still work with a warning. Every figure is also a `kind=` of its domain: `bp.erp.plot`, `bp.topo.plot`, `bp.tfr.plot`, `bp.microstate.plot`, `bp.decoding.plot`, `bp.stats.plot`, `bp.source.plot`, `bp.behavior.plot`, `bp.eye.plot`, and multi-panel composition via `bp.mosaic(...)`.
+A design with two factors is drawn as one: colour for the first, solid and dashed lines for the second.
 
-### 2. Copy the look of a published figure: `bp.look`
+## ERP and scalp maps
 
 ```python
-look = bp.look.read("paper_fig1.png", width_mm=180)   # measures colours, colour bar, frame, strokes and layout
-print(look.describe())                                # check against the picture first
-look = look.change(font="Arial", font_size=7)         # correct what pixels cannot tell
-look.mosaic({"a": draw_waves, "b": draw_maps}).save("figure.png")   # same layout, your data
-
-with look.apply():                                    # works for a single figure too
-    bp.erp.plot(evokeds, picks=["Pz"])
+bp.erp.waveform_topomap(data, picks="PO8", windows=(0.11, 0.15)).save("erp-maps.png")
 ```
 
-Only the style is taken over, never the data in the picture. Details: `brain-plot/references/customize.md`.
-
-### 3. Local non-global styling: House vs. Fidelity & PPT contexts
-
-All style overrides use thread-safe `ContextVar` + `matplotlib.rc_context` — global `mpl.rcParams` is never permanently mutated:
-
 ```python
-import brainplot as bp
+import numpy as np
 
-pair = np.vstack([std_bl, tgt_bl])
-
-# House-Style Mode: borrow a reference layout, render with publication house defaults
-with bp.house_context("brain-paper", palette="lancet") as st:
-    disp_house = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
-    qa_house = disp_house.qa()                      # Tier-1 + Tier-2 both enforced (house profile)
-
-# Fidelity Mode (Reference-to-Figure customize): local style box without polluting global defaults
-with bp.house_context(style_mode="fidelity", facecolor="#FAFAFA", spines=("bottom", "left"), grid=False):
-    disp_ref = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
-    qa_fid = disp_ref.qa(style_mode="fidelity")     # Tier-1 structural = FAIL; Tier-2 aesthetic = WARN
-
-# Dark/Light presentation slides (100% reversible on exit)
-with bp.ppt_context(dark=True):
-    disp_slide = bp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV")
+two = {"Face": n170["Face"], "Car": n170["Car"]}
+bp.erp.waveform_topomap(two, picks="PO8", times=np.arange(0, 0.401, 0.01), average=0.01, gif="erp-maps.gif")
 ```
 
-### 3. Non-invasive slot rendering (`ax=` / `cax=` / `subfig=`) & top-level `bp.mosaic(...)`
-
-Pass your own Matplotlib `Axes`, colorbar `cax`, or `SubFigure` into any domain renderer, or compose multi-panel figures with top-level `bp.mosaic(...)`:
+## Behaviour
 
 ```python
-import brainplot as bp
+times = bp.datasets.n170_response_times()  # a table: subject, condition, response_time
 
-# Non-invasive slot rendering onto caller-owned Axes / SubFigure
-with bp.mosaic([["erp", "diff"], ["summary", "summary"]], figsize=(7.1, 4.2), subfigure_keys={"summary"}) as m:
-    bp.erp.plot(pair, times=times, labels=["Standard", "Target"], unit="uV", ax=m["erp"])
-    bp.erp.plot(diff, times=times, labels=["Target - Standard"], unit="uV", ax=m["diff"])
-    ax_bar = m["summary"].subplots()
-    ax_bar.bar(["Standard", "Target"], [float(std_bl.max()), float(tgt_bl.max())])
-    m.label_panels()
-    disp = m.to_display()
-    disp.save("mosaic_figure.png", dpi=600)
+figure = bp.behavior.raincloud(times, x="condition", y="response_time", xlabel="", ylabel="Response time (ms)")
+figure.save("behavior.png")
 ```
 
-For heatmaps and topomaps that include colorbars (e.g., `bp.tfr.plot(..., ax=ax, cax=cax)` or `bp.topo.topomap(..., times=[...], subfig=sf)`), supplying `cax=` or `subfig=` keeps layout geometry under the caller's control without stealing neighboring axes.
-
-For paper figures, `bp.compose` takes one list of panels per row. Every figure has a `.panel(...)` with the same arguments as the figure. Sizes, alignment, shared colour scale, keys, axis names and shaded windows follow from the panels; to place everything yourself, use `compose_mosaic` (`brain-plot/references/compose.md`):
+## Time and frequency
 
 ```python
-wave, maps = bp.erp.waveform.panel, bp.topo.topomap.panel        # conditions = {"Faces": Evoked, "Cars": Evoked}
+trials, _ = bp.datasets.n170_trials()  # mne.Epochs of one person
+freqs = np.arange(4, 21)
+power = trials.compute_tfr("morlet", freqs=freqs, n_cycles=freqs / 2, average=True)
 
-fig = bp.compose(
-    [wave(conditions, picks="PO8"), maps(conditions, windows=(0.11, 0.15), difference=True)],
-    [wave(conditions, picks="Cz"), maps(conditions, windows=(0.20, 0.30), difference=True)],
+figure = bp.tfr.tfr_topomap(power, baseline=(-0.2, 0), mode="logratio", timefreqs=[(0.13, 6), (0.3, 13)])
+figure.save("time-frequency.png")
+```
+
+## Cluster permutation tests
+
+MNE computes the test, brainplot draws its result.
+
+```python
+import mne
+
+table = bp.datasets.n170()  # a row per person and condition
+face = list(table.evoked[table.condition == "Face"])
+car = list(table.evoked[table.condition == "Car"])
+scrambled = list(table.evoked[table.condition == "Scrambled face"])
+
+x_face = np.array([evoked.data.T for evoked in face])  # people x times x channels
+x_car = np.array([evoked.data.T for evoked in car])
+x_scrambled = np.array([evoked.data.T for evoked in scrambled])
+
+info, adjacency = face[0].info, mne.channels.find_ch_adjacency(face[0].info, "eeg")[0]
+options = dict(adjacency=adjacency, n_permutations=1000, seed=0, out_type="mask")
+face_car = mne.stats.spatio_temporal_cluster_1samp_test(x_face - x_car, **options)
+face_scrambled = mne.stats.spatio_temporal_cluster_1samp_test(x_face - x_scrambled, **options)
+```
+
+One block per significant cluster: the difference at its peak, and the waveforms of six of its electrodes.
+
+```python
+bp.stats.topomap_waveform(face_car, conditions={"Face": face, "Car": car}).save("cluster-waves.png")
+```
+
+Several contrasts side by side, every electrode at every time:
+
+```python
+contrasts = {"Face − Car": face_car, "Face − Scrambled": face_scrambled}
+windows = [(0.1, 0.15), (0.15, 0.2), (0.2, 0.3), (0.3, 0.4), (0.4, 0.5), (0.5, 0.6)]
+
+figure = bp.stats.raster_topomap(contrasts, times=face[0].times, info=info, windows=windows)
+figure.save("cluster-columns.png")
+```
+
+## Microstates
+
+```python
+templates = bp.datasets.n170_microstates()["face"][4]
+
+figure = bp.microstate.templates_butterfly_ribbon(templates, two, windows=(0, 0.6))
+figure.save("microstates.png")
+```
+
+## A whole figure
+
+Each function has a `.panel`. `bp.compose` takes a list per row and works out sizes, letters, shared scales and keys.
+
+<img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/whole-page.png" width="560" alt="Response times, ERP, scalp maps, time-frequency power and decoding in one figure">
+
+```python
+roi = ["PO7", "PO8", "P7", "P8"]
+components = {"P1": (0.08, 0.11), "N170": (0.11, 0.15), "P2": (0.2, 0.28)}
+intact = times[times.condition.isin(["Face/Intact", "Car/Intact"])]
+decoding = bp.datasets.n170_decoding()
+
+figure = bp.compose(
+    [
+        bp.behavior.raincloud.panel(intact, x="condition", y="response_time", xlabel="", ylabel="Response time (ms)"),
+        bp.erp.waveform.panel(two, picks=roi, mask_window=(0.11, 0.15), mask_title="N170"),
+    ],
+    [bp.topo.topomap.panel(two, windows=components, difference=True)],
+    [
+        bp.tfr.tfr.panel(power.copy().pick(roi), baseline=(-0.2, 0), mode="logratio", combine="mean"),
+        bp.decoding.decoding.panel(decoding["times"], decoding["face_car"].mean(axis=0), mask=decoding["face_car_sig"]),
+    ],
 )
-fig.save("figure.png")
+figure.save("whole-page.png")
 ```
 
-### 4. Two-tier QA gate (`house` vs. `fidelity`) & `Display.save(..., validate_qa=True)`
+## All figures
 
-- **Tier 1 (Hard structural & truthfulness checks)**: text/axis overlap, clipping, non-finite values, WCAG contrast (< 3.0), data-integrity checks — **always `FAIL`** in both `house` and `fidelity` modes.
-- **Tier 2 (House-style aesthetic & physical size checks)**: house palette/CVD rules, preset physical sizing — **`FAIL` in `house` mode**, downgraded to advisory **`WARN` in `fidelity` mode** so reference-matching figures pass cleanly while preserving structural safety.
+| | |
+|---|---|
+| `bp.erp` | `waveform` `waveform_topomap` `waveform_topomap_bar` `difference` `butterfly` `butterfly_topomap` `gfp` `erpimage` `erpimage_waveform` |
+| `bp.topo` | `topomap` `electrodes` |
+| `bp.behavior` | `raincloud` `bar` `box` `violin` `points` `paired` `interaction` `histogram` `ecdf` `quantiles` `qq` |
+| `bp.tfr` | `tfr` `tfr_topomap` `waveform_tfr` `psd` |
+| `bp.stats` | `topomap_waveform` `raster_topomap` `raster` `topomap` `timecourse` `scatter` `forest` `heatmap` `sweep` `null` `connectivity` `connectogram` `network` |
+| `bp.microstate` | `templates` `templates_gfp` `templates_butterfly_ribbon` `ribbon` `gfp` `tanova` `tanova_gfp_topomap` `coverage` `share` `transitions` |
+| `bp.decoding` | `decoding` `generalization` `confusion` |
+| `bp.source` | `cortex` `glassbrain` `slice` `ortho` `traces` `envelope` `envelope_waveform` |
+| `bp.ica` | `topomap` `topomap_erpimage_psd_variance` |
+| `bp.eye` | `scanpath` `fixations` `position` `saccades` `pupil` `looks` `dwell` `regions` |
 
-```python
-report = disp.qa(style_mode="house")                # or style_mode="fidelity"
-disp.save("checked.png", dpi=600, validate_qa=True) # raises ValueError if fail_count > 0
+```py
+figure.save("figure.pdf")   # also .svg, .png, .tif
+figure.save("figure.csv")   # the numbers behind waveforms, maps and bars
+help(bp.erp.waveform)       # every argument, with examples
 ```
 
----
+It reads MNE objects and files, EEGLAB, FieldTrip, BESA, Cartool, BIDS folders and tables:
+[what is read from which file](https://github.com/lehu20001216-cpu/brain-plot/blob/main/docs/UNIVERSAL_INGESTION_GUIDE.md).
 
-## What It Draws (v5.0 Single-Track Python API & 4-Command CLI)
+## With Claude Code
 
-| Domain / Entry Point | Primary Calls | What you get |
-|---|---|---|
-| Universal ingest & auto-dispatch | `bp.inspect(path)`, `bp.load(path)`, `bp.plot(data)` | Native MNE (`.fif`, `.vhdr`, `.edf`, `.bdf`, `.stc`, `*-psd.h5`), zero-dependency BIDS-EEG, Cartool, FieldTrip, EEGLAB, BESA, and tidy/wide CSV/TSV/Excel ingestion with automatic plotting |
-| ERP & joint butterfly + topomaps | `bp.erp.waveform(...)`, `bp.erp.erpimage(...)`, `bp.erp.waveform_topomap(...)`, `bp.erp.butterfly_topomap(evoked)` | Grand-average / multi-condition waveforms (`dict[str, np.ndarray]` or MNE), single-trial ERP images, 2-D scalp topo grids, and joint butterfly + peak topomaps with callout lines |
-| Scalp topographies | `bp.topo.plot(...)` | Single scalp maps, time-series topomap rows, PSD band maps, and uncertainty encodings |
-| Time-frequency & PSD | `bp.tfr.tfr(...)`, `bp.tfr.psd(...)`, `bp.tfr.tfr_topomap(...)`, `bp.tfr.waveform_tfr(...)` | Time-frequency power (dB), ITC, and PSD curves with automatic calibrated colorbars |
-| Microstate analysis | `bp.microstate.plot(...)` | Template maps, butterfly or GFP segmentation ribbons, transition matrices, and approach comparisons |
-| MVPA decoding | `bp.decoding.plot(...)` | Decoding time-courses and 2-D temporal generalization matrices with chance reference |
-| Statistics & connectivity | `bp.stats.raster(...)`, `bp.stats.connectivity(...)`, `bp.stats.connectogram(...)` | Cluster-permutation channel × time rasters, connectivity matrices/circles, scatter, and forest plots |
-| Source & neuroimaging | `bp.source.envelope(...)`, `bp.source.slice(...)` | In-process source envelopes/time-courses (`.stc` / `mne.SourceEstimate`) and volumetric NIfTI slices |
-| Eye movements | `bp.eye.scanpath(...)`, `bp.eye.fixations(...)`, `bp.eye.pupil(...)` | Scanpath, viewing-time map, gaze position, main sequence, pupil size, proportion of looks, dwell time and reading measures from fixation and saccade tables |
-| Behavior & distributions | `bp.behavior.plot(...)` | Raincloud, box, bar, correlation, and heatmap figures for behavioral or subject-level metrics |
-| Multi-panel composition | `bp.mosaic(layout, subfigure_keys=...)` | Composable multi-panel Matplotlib figures with automatic `SubFigure` style inheritance and `label_panels()` |
+`brain-plot/` is a skill: ask for a figure in your own words and Claude writes the call, draws it and looks at the result.
 
-Every plotting call executes directly in-process, returns a fluent `Display` handle (`.add_window(...)`, `.caption(...)`, `.qa(...)`, `.save(path, dpi=600, validate_qa=True)`), and accepts shared ergonomic options (`title`, `xlabel`, `ylabel`, `xlim`, `ylim`, `caption`, `save`, `style`, `palette`, `tone`, `style_mode`, `ax`, `subfig`, `cax`).
+```bash
+git clone https://github.com/lehu20001216-cpu/brain-plot
+ln -s "$PWD/brain-plot/brain-plot" ~/.claude/skills/brain-plot      # macOS, Linux
+```
 
-The lightweight `brainplot` CLI intentionally exposes only 4 inspection/diagnostic commands: `brainplot version`, `brainplot check-env`, `brainplot list-types`, and `brainplot inspect <path>`. Legacy v4 flat top-level aliases, JSON spec workers (`brainplot._worker`), and plotting CLI subcommands were removed in v5.0. Reference-to-Figure guide: [`brain-plot/references/customize.md`](brain-plot/references/customize.md).
+```bat
+mklink /J "%USERPROFILE%\.claude\skills\brain-plot" "%CD%\brain-plot\brain-plot"
+```
 
----
+## If you installed it earlier
 
-## Use with Claude Code (Agent Skill)
+Versions now start at 0.1.0, so pip takes an older copy for a newer one. Install once with:
 
-In a Claude Code session, run `/brain-plot path/to/your/epochs` or ask *"draw the P3 of both groups with topographies"*. The agent:
+```bash
+python -m pip install --force-reinstall --no-deps git+https://github.com/lehu20001216-cpu/brain-plot
+```
 
-1. **inspects** the data (`brainplot inspect`) and reads study notes;
-2. **asks in rounds** with recommended defaults (paper vs. slide canvas, key comparison, groups, components, windows);
-3. confirms the **v5.0 Python plotting script** (`bp.erp.butterfly_topomap`, `bp.mosaic`, etc.);
-4. **renders** with `validate_qa=True`, opens the PNG, verifies the visual QA checklist, and delivers the files and caption facts.
+## Data and licence
 
----
-
-## Rules, Testing & Pre-Commit
-
-- [`docs/rules.md`](docs/rules.md): complete science, layout, style, and output rules enforced in code.
-- Full test suite lives under [`tests/`](tests/):
-  - Full v5.0 regression suite: `MPLBACKEND=Agg python -m pytest -q`
-  - Installed API smoke test: `python examples/make_demo_data.py && python tests/test_brainplot_api.py`
-  - Skill sync & static contract guards: `python scripts/sync_skill_docs.py --check && python scripts/check_skill_library_contract.py`
-- Enable the local pre-commit hook (runs Ruff, Skill sync & contract checks, and mapped module tests on the staged snapshot):
-  `git config core.hooksPath .githooks`
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+All figures show [ERP CORE](https://doi.org/10.1016/j.neuroimage.2020.117465) (Kappenman et al., 2021, *NeuroImage*,
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Please cite it if you use the data.
+brainplot is under the [MIT licence](https://github.com/lehu20001216-cpu/brain-plot/blob/main/LICENSE).
+Something looks wrong? [Open an issue](https://github.com/lehu20001216-cpu/brain-plot/issues) with the code and the figure.

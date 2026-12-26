@@ -9,6 +9,7 @@ and never mutate global Matplotlib rcParams or import heavy optional dependencie
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from itertools import product
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -22,10 +23,23 @@ from .._adapters import (
     normalize_dataframe,
     validate_times,
 )
-from .._design import ERRORS, NOTE, design_dashes, factors_of
+from .._design import ERRORS, NOTE, factors_of
+from .._guides import peak_limit
 from .._house import ERP_CMAP, MM, PANEL_SIZE_MM, STYLE
-from .._parts import MPL_LINE, note, note_counts, part_looks, picked, tag, with_colors
-from .._slide_helpers import STATE_COLOURS
+from .._source_data import attach_categories, mean_marks, median_marks
+from .._parts import (
+    MPL_LINE,
+    note,
+    note_counts,
+    part_looks,
+    picked,
+    remind,
+    size_in,
+    tag,
+    with_colors,
+    with_colors_and_dashes,
+)
+from .._slide_helpers import default_state_order, state_palette
 from .._tokens import LAYOUT_TOKENS, MAGNITUDE_CMAP
 from .._style import contrast_ratio, resolve_active_style
 from ._axes import (
@@ -40,8 +54,7 @@ from ._axes import (
     time_axis,
     zero_lines,
 )
-from .microstate import default_state_order
-from .summary import plot_heatmap
+from .summary import note_unlabelled, plot_heatmap
 
 if TYPE_CHECKING:
     from .._style import Style
@@ -56,12 +69,35 @@ def _axis_label(name: Any) -> str:
     """Readable default axis title from a column name (``amplitude_uv`` -> ``Amplitude (µV)``)."""
     s = str(name)
     unit = ""
-    for suffix, txt in (("_uv", " (µV)"), ("_ms", " (ms)"), ("_hz", " (Hz)"), ("_db", " (dB)")):
+    for suffix, txt in (("_uv", " (µV)"), ("_ms", " (ms)"), ("_hz", " (Hz)"), ("_db", " (dB)"), ("_pct", " (%)")):
         if s.lower().endswith(suffix):
             s, unit = s[: -len(suffix)], txt
             break
     s = s.replace("_", " ").strip()
     return (s[:1].upper() + s[1:] if s.islower() else s) + unit
+
+
+def _only_value_column(data: Any, x: str | None, name: str) -> str:
+    """The one column of numbers that is neither the people nor ``x``; with several, the caller has to say."""
+    numbers = [c for c in data.select_dtypes(include=[np.number]).columns if c not in (x, subject_column(data))]
+    if not numbers:
+        raise ValueError(f"{name} DataFrame has no numeric columns.")
+    if len(numbers) > 1:
+        option = "x" if name == "distribution data" else "y"
+        raise ValueError(f"Several columns hold numbers ({numbers}); say which to draw with {option}=.")
+    return numbers[0]
+
+
+def _check_numeric_y(data: Any, x: str | None, y: str, name: str) -> None:
+    import pandas as pd
+
+    if not pd.api.types.is_numeric_dtype(data[y]):
+        hint = (
+            " x= and y= may be swapped."
+            if x is not None and x in data.columns and pd.api.types.is_numeric_dtype(data[x])
+            else ""
+        )
+        raise ValueError(f"y={y!r} must be a numeric column in {name}.{hint}")
 
 
 def _grouped_arrays(
@@ -101,13 +137,11 @@ def _grouped_arrays(
         if isinstance(data, pd.DataFrame):
             if data.empty:
                 raise ValueError(f"{name} DataFrame must not be empty.")
-            num_cols = list(data.select_dtypes(include=[np.number]).columns)
             if y is None:
-                if not num_cols:
-                    raise ValueError(f"{name} DataFrame has no numeric columns.")
-                y = str(num_cols[0])
+                y = _only_value_column(data, x, name)
             elif y not in data.columns:
                 raise ValueError(f"Column {y!r} not found in {name}; available: {list(data.columns)}.")
+            _check_numeric_y(data, x, y, name)
             if x is None:
                 non_num = [c for c in data.columns if c != y]
                 if non_num and not pd.api.types.is_numeric_dtype(data[non_num[0]]):
@@ -147,7 +181,7 @@ def plot_erp_image(
     sort_by: Sequence[float] | np.ndarray | None = None,
     overlay_times: Sequence[float] | np.ndarray | None = None,
     show_sort_curve: bool | None = None,
-    sigma: float = 0.0,
+    sigma: float | None = None,
     vlim: tuple[float, float] | None = None,
     cmap: str | Any | None = None,
     time_unit: str = "ms",
@@ -176,8 +210,9 @@ def plot_erp_image(
         Whether to draw the overlaid event/RT curve. Defaults to ``True`` when
         ``overlay_times`` is supplied or when ``sort_by`` values fall within the epoch time
         window (i.e. represent latencies in seconds).
-    sigma : float, default 0.0
-        Optional Gaussian smoothing kernel standard deviation along the trial axis.
+    sigma : float or None, optional
+        Standard deviation, in trials, of the Gaussian that smooths neighbouring trials. The default is one
+        twenty-fifth of the trials, at most 3; 0 draws the raw trials.
     vlim : tuple[float, float] | None, optional
         Explicit symmetric or custom color limits ``(vmin, vmax)`` in µV.
     cmap : str | Colormap | None, optional
@@ -203,7 +238,17 @@ def plot_erp_image(
     >>> ax = bp.plot_erp_image(trials, times=t, unit="uV")
     """
     check_time_unit(time_unit)
+    from .._aliases import current_caller
+    from .._inputs import check_mne_volts
+    from .._masks import check_volts_array
+
+    who = f"bp.{current_caller.get()}" if current_caller.get() else "bp.erp.erpimage"
     mat, t_sec = extract_epochs_matrix(data, times=times, picks=picks, unit=unit, combine=combine)
+    is_mne_epochs = (type(data).__module__ or "").startswith("mne.") and hasattr(data, "get_data")
+    if is_mne_epochs:
+        check_mne_volts(mat / 1e6, who)
+    elif unit not in ("a.u.", "au"):
+        check_volts_array(data, unit, caller=who)
     n_trials = mat.shape[0]
     sort_idx = None
     sorted_sort_vals = None
@@ -232,6 +277,10 @@ def plot_erp_image(
         if show_sort_curve is True or (show_sort_curve is None and in_time_range):
             overlay_curve = sorted_sort_vals
 
+    if sigma is None:
+        sigma = min(3.0, n_trials / 25)
+        if sigma:
+            note(f"Neighbouring trials are smoothed (Gaussian, SD {sigma:.2g} trials).")
     if sigma < 0 or not np.isfinite(sigma):
         raise ValueError("sigma must be a finite non-negative float.")
     if sigma > 0 and n_trials > 1:
@@ -241,7 +290,7 @@ def plot_erp_image(
         mat = gaussian_filter1d(mat, sigma=float(sigma), axis=0, mode="reflect")
 
     if vlim is None:
-        peak = float(np.ceil(np.max(np.abs(mat)) * 10.0) / 10.0) or 1.0
+        peak = peak_limit(np.max(np.abs(mat)), 1)
         lo, hi = -peak, peak
     else:
         lo, hi = map(float, vlim)
@@ -378,7 +427,7 @@ def _note_points(dots, mean, bar, counts: Mapping[str, int], data: Any = None, c
     if mean is not None or bar is not None:
         what = {
             (True, True): "Large dots and bars: mean and",
-            (False, True): "Bars:",
+            (False, True): "Error bars:",
             (True, False): "Large dots: mean",
         }
         text = what[mean is not None, bar is not None]
@@ -395,11 +444,39 @@ def _note_points(dots, mean, bar, counts: Mapping[str, int], data: Any = None, c
 
 def subject_column(df: Any, subject: str | None = None) -> str | None:
     """The column naming the subjects: ``subject`` if given, else the first usual name found."""
+    from .._people import _subject_column
+
     if subject is not None:
         if subject not in df.columns:
             raise ValueError(f"Column {subject!r} not found; available: {list(df.columns)}.")
         return subject
-    return next((c for c in ("sub", "subject", "participant", "id") if c in df.columns), None)
+    return _subject_column(df)
+
+
+def _values_per_person(data: Any, x: str, y: str, groups: Sequence[str], arrays: Any, subject: Any) -> np.ndarray:
+    """One row per person and one column per group. A table must name its people; arrays hold them in the same order."""
+    if len(groups) < 2:
+        raise ValueError(f"paired compares two or more conditions; got only {groups}. Use points instead.")
+    if not hasattr(data, "columns"):
+        if isinstance(data, Mapping) and all(g in data for g in groups):  # as given: a missing value keeps its place
+            arrays = [np.asarray(data[g], dtype=float).ravel() for g in groups]
+        if len({v.size for v in arrays}) > 1:
+            sizes = ", ".join(f"{v.size} ({g})" for g, v in zip(groups, arrays))
+            raise ValueError(
+                "paired joins the values of one person, so every condition needs the same people in the same order; "
+                f"got {sizes} values. Write np.nan for a missing value, or give a table with a subject column. "
+                "For different people use points instead."
+            )
+        return np.stack(arrays, axis=1)
+    who = subject_column(data, subject)
+    if who is None:
+        raise ValueError(
+            "paired joins the values of one person, and no column is known to name the people: say which with "
+            f"subject=. Columns: {list(data.columns)}."
+        )
+    table = data.assign(**{x: data[x].astype(str)}).pivot_table(index=who, columns=x, values=y, aggfunc="mean")
+    _check_paired(table, x)
+    return table.reindex(columns=[str(g) for g in groups]).to_numpy(dtype=float)
 
 
 def _check_paired(per_person: Any, x: Any) -> None:
@@ -411,24 +488,95 @@ def _check_paired(per_person: Any, x: Any) -> None:
         )
 
 
+def _figsize(
+    groups: Sequence[str], step_mm: float = LAYOUT_TOKENS.behavior_cond_step_mm, least_mm: float = 54.0
+) -> tuple[float, float]:
+    """Wider than high, in inches: ``step_mm`` for each category, more where their names need it."""
+    margin = LAYOUT_TOKENS.behavior_margin_mm
+    width = min(88.0, max(least_mm, len(groups) * step_mm + margin))
+    if factors := factors_of(groups):
+        from .._guides import name_width_mm
+
+        # a line per factor under each category, so no name can wrap
+        widest = name_width_mm([line for parts in factors for line in parts], 6.0) + 1.5
+        width = max(width, min(180.0, len(groups) * widest + margin))
+    return width * MM, LAYOUT_TOKENS.behavior_height_mm * MM
+
+
+def _split_two_lines(name: str) -> str:
+    if "\n" in name:
+        return name
+    gaps = [i for i, c in enumerate(name) if c == " "]
+    if gaps:
+        at = min(gaps, key=lambda i: abs(i - len(name) / 2))
+        return name[:at] + "\n" + name[at + 1 :]
+    return name
+
+
+def _ticks_touch(ax: Axes, renderer: Any, min_gap_px: float = 2.0) -> bool:
+    boxes = [t.get_window_extent(renderer) for t in ax.get_xticklabels() if t.get_text().strip()]
+    return any(boxes[i].x1 + min_gap_px >= boxes[i + 1].x0 for i in range(len(boxes) - 1))
+
+
+def fit_category_xticks(ax: Axes, raw_names: Sequence[str], pitch_px: float, *, wrap_at: float = 0.9) -> None:
+    """Keep horizontal labels when they fit, wrap once at a space, else rotate without shrinking text."""
+    renderer = measure_on(ax)
+    if not raw_names or (
+        all(t.get_window_extent(renderer).width <= wrap_at * pitch_px for t in ax.get_xticklabels())
+        and not _ticks_touch(ax, renderer)
+    ):
+        return
+    two = [_split_two_lines(s) for s in raw_names]
+    if two != list(raw_names):
+        ax.set_xticks(range(len(two)), two)
+        if not _ticks_touch(ax, renderer):
+            return
+    elif not _ticks_touch(ax, renderer):
+        return
+    flat = [" ".join(str(s).splitlines()) for s in raw_names]
+    ax.set_xticks(range(len(flat)), flat)
+    dpi = float(ax.figure.dpi)
+    line_px = max((t.get_fontsize() for t in ax.get_xticklabels()), default=6.0) * dpi / 72.0
+    max_w_mm = max((t.get_window_extent(renderer).width for t in ax.get_xticklabels()), default=0.0) * 25.4 / dpi
+    if max_w_mm <= 24.0 and pitch_px * 0.64 >= 1.65 * line_px:
+        ax.set_xticks(range(len(flat)), flat, rotation=40, ha="right", rotation_mode="anchor")
+    elif pitch_px >= 2.55 * line_px and two != flat:
+        ax.set_xticks(range(len(two)), two, rotation=90, ha="center", va="top")
+    else:
+        ax.set_xticks(range(len(flat)), flat, rotation=90, ha="center", va="top")
+
+
 def _name_categories(ax: Axes, names: Sequence[str]) -> None:
-    """Names under the categories: a line per factor, or two lines where a neighbour would be touched."""
+    """Names under the categories: a line per factor, two lines, or rotated where neighbours would touch."""
     names = ["\n".join(p) for p in factors_of(names) or [(str(n),) for n in names]]
     ax.set_xticks(range(len(names)), names)
-    room = ax.get_window_extent().width / len(names)
-    texts = ax.get_xticklabels()
-    if max(t.get_window_extent(measure_on(ax)).width for t in texts) < 0.9 * room:
-        return
-    two = []
-    for name in names:
-        gaps = [i for i, c in enumerate(name) if c == " "]
-        at = min(gaps, key=lambda i: abs(i - len(name) / 2), default=None)
-        two.append(name if at is None else name[:at] + "\n" + name[at + 1 :])
-    ax.set_xticks(range(len(names)), two)
+    room = ax.get_window_extent().width / max(len(names), 1)
+    fit_category_xticks(ax, names, room)
 
 
 def _ci_bar(look: Any, ci: Any) -> Any:
     return None if ci in (False, None) else look("errorbar")
+
+
+def _check_two_factors(data: Any, x: Any, y: Any, hue: Any) -> None:
+    if x is None or y is None or hue is None:
+        has = f"; the table varies only in {x!r}" if x is not None and data[x].nunique() > 1 else ""
+        raise ValueError(f"interaction crosses two factors, x= and hue={has}. Use points for one factor.")
+
+
+def _no_hue_error(kind: str) -> ValueError:
+    from .._design import splits
+
+    fig_name = "paired" if kind == "paired_points" else kind
+    also = "split= for one panel per level, or " if splits(fig_name) else ""
+    return ValueError(
+        f"kind={kind!r} draws one group per x value and has no hue=; use {also}kind='points' or 'interaction'."
+    )
+
+
+def _note_repeated_rows(kind: str, data: Any) -> None:
+    if kind in ("raincloud", "box", "violin", "paired_points") and (said := getattr(data, "attrs", {}).get(NOTE)):
+        note(said)
 
 
 def _groups_with_ci(data: Any, x: Any, y: Any, order: Any, ci: Any = True):
@@ -437,6 +585,135 @@ def _groups_with_ci(data: Any, x: Any, y: Any, order: Any, ci: Any = True):
     own = ERRORS in getattr(data, "columns", ())
     spread = _grouped_arrays(data, x=x, y=ERRORS, order=order, name="behavior data")[1] if own else arrays
     return groups, arrays, [_mean_ci95(v, ci)[1] for v in spread], x_name, y_name
+
+
+def _groups_by_hue(data: Any, x: Any, y: Any, hue: Any, order: Any, hue_order: Any, ci: Any):
+    """Levels of ``x`` and of ``hue``, then for each pair with values: their places, the values and half the interval."""
+    _check_two_factors(data, x, y, hue)
+    df = data.dropna(subset=[x, y, hue])
+    groups = [str(g) for g in order] if order is not None else list(dict.fromkeys(df[x].astype(str)))
+    hues = [str(h) for h in hue_order] if hue_order is not None else list(dict.fromkeys(df[hue].astype(str)))
+    cells, spread = [], ERRORS if ERRORS in df.columns else y
+    for g, h in product(range(len(groups)), range(len(hues))):
+        cell = df[(df[x].astype(str) == groups[g]) & (df[hue].astype(str) == hues[h])]
+        vals = np.asarray(cell[y], dtype=float)
+        if (vals := vals[np.isfinite(vals)]).size:
+            cells.append((g, h, vals, _mean_ci95(cell[spread], ci)[1]))
+    return groups, hues, cells
+
+
+def _boxes(ax: Axes, shown: tuple[Any, ...], show_points: bool) -> list[Any]:
+    pos, arrays, series, cols, width = shown
+    look = {"widths": width, "patch_artist": True, "showfliers": not show_points, "manage_ticks": False}
+    drawn = ax.boxplot(arrays, positions=pos, **look)  # fliers: points past the whiskers
+    for k, (i, col, patch) in enumerate(zip(series, cols, drawn["boxes"])):
+        patch.set(facecolor=to_rgba(col, 0.35), edgecolor=col, linewidth=0.9, zorder=1)
+        tag("box", patch, item=i)
+        for part in (*drawn["whiskers"][2 * k : 2 * k + 2], *drawn["caps"][2 * k : 2 * k + 2]):
+            part.set(color=col, linewidth=0.9)
+            tag("whisker", part, item=i)
+        drawn["medians"][k].set(color=col, linewidth=1.8, solid_capstyle="butt", zorder=3)
+        tag("median", drawn["medians"][k], item=i)
+        if not show_points:
+            drawn["fliers"][k].set(marker="o", ms=2.6, mfc=col, mec="none", alpha=0.6)
+            tag("point", drawn["fliers"][k], item=i)
+    return drawn["boxes"]
+
+
+def _bars(ax: Axes, shown: tuple[Any, ...], halves: Sequence[float], ink: Any) -> list[Any]:
+    pos, arrays, series, cols, width = shown
+    means, faces = [float(np.mean(v)) for v in arrays], [to_rgba(c, 0.35) for c in cols]
+    bars = list(ax.bar(pos, means, width=width, color=faces, edgecolor=cols, lw=0.9, zorder=1))
+    for i, bar in zip(series, bars):
+        tag("bar", bar, item=i)
+    if min(np.min(v) for v in arrays) < 0:  # they stand on the zero line, so it is the axis and there is no second one
+        ax.spines["bottom"].set_visible(False)
+        ax.tick_params(axis="x", length=0)
+        side = ax.spines["left"]
+        ax.axhline(0.0, color=side.get_edgecolor(), lw=side.get_linewidth(), zorder=2)
+    spread = ax.errorbar(pos, means, yerr=halves, fmt="none", ecolor=ink, elinewidth=1.1, capsize=2.2, zorder=4)
+    tag("errorbar", *spread[1], *spread[2])
+    return bars
+
+
+def _room(kind: str, n: int) -> tuple[float, float | None]:
+    """Width of a box or bar, where categories are 1 apart, and the room beside the first and last, None for automatic."""
+    if kind == "bar" and n < 3:
+        return 0.36, 0.75  # no wider than four bars
+    return (0.45, 0.5) if kind == "box" else (0.55, None)
+
+
+def _every_dot(ax: Axes, shown: tuple[Any, ...]) -> None:
+    pos, arrays, series, cols, width = shown
+    rng = np.random.default_rng(0)
+    for at, vals, i, col in zip(pos, arrays, series, cols):
+        jitter = rng.uniform(-0.25 * width, 0.25 * width, size=vals.size)
+        tag("point", ax.scatter(at + jitter, vals, s=6, color=col, alpha=0.38, lw=0, zorder=2), item=i)
+
+
+def _named(shapes: Sequence[Any], series: Sequence[int], names: Sequence[str]) -> list[Any]:
+    """The first shape of each level, which stands for it in the key."""
+    first = [shapes[series.index(i)] for i in sorted(set(series))]
+    for shape, i in zip(first, sorted(set(series))):
+        shape.set_label(names[i])
+    return first
+
+
+def _note_spread_kind(
+    kind: str, groups: Sequence[str], arrays: Sequence[np.ndarray], data: Any, show_points: bool
+) -> None:
+    counts = {g: v.size for g, v in zip(groups, arrays)}
+    if kind == "raincloud":
+        note(
+            "Points show each observation; dot shows the median, thick bar the interquartile range, and shaded shape the kernel density."
+        )
+        note_counts(counts)
+    elif kind == "box":
+        note(
+            "Boxes span the interquartile range around the median; whiskers extend to the furthest points within 1.5 IQR."
+        )
+        note("Dots: single observations." if show_points else "Dots: observations beyond the whiskers.")
+        note_counts(counts)
+    elif kind == "violin":
+        note("Shaded shapes show the kernel density; dot shows the median and thick bar the interquartile range.")
+        note_counts(counts)
+
+
+def _draw_behavior_brackets(
+    ax: Axes,
+    p_values: Any,
+    stars: bool,
+    active: Any,
+    kind: str,
+    groups: Sequence[Any],
+    pos: Any,
+    *,
+    hues: Sequence[Any] | None = None,
+    offsets: Any = None,
+    apart: int = 0,
+    cells: Sequence[Any] | None = None,
+) -> None:
+    """Resolve condition x-positions for *kind* and draw user-supplied p-value brackets."""
+    if p_values is None:
+        return
+    from .._brackets import draw_p_brackets
+
+    fig_name = {"point_ci": "points", "paired_points": "paired"}.get(kind, kind)
+    caller = f"bp.behavior.{fig_name}"
+    fallback: dict[str, float] | None = None
+    if cells is not None and hues is not None:
+        positions = {f"{groups[g]}/{hues[h]}": float(p) for (g, h, *_), p in zip(cells, pos)}
+        fallback = {str(g): float(i) for i, g in enumerate(groups)}
+    elif hues is not None and offsets is not None:
+        positions = {
+            f"{groups[g]}/{hues[h]}": float(pos[g] + apart * offsets[h])
+            for g in range(len(groups))
+            for h in range(len(hues))
+        }
+        fallback = {str(g): float(p) for g, p in zip(groups, pos)}
+    else:
+        positions = {str(g): float(p) for g, p in zip(groups, pos)}
+    draw_p_brackets(ax, p_values, positions, active, stars=stars, fallback_positions=fallback, caller=caller)
 
 
 def plot_behavior(
@@ -452,19 +729,29 @@ def plot_behavior(
     show_points: bool = True,
     ci: bool | float | str | None = True,
     colors: Sequence[Any] | Mapping[str, Any] | None = None,
+    p_values: Mapping[Any, float] | Any = None,
+    stars: bool = False,
     ax: Axes | None = None,
     style: str | Style | None = None,
 ) -> Axes:
-    """Draw a behavioral summary plot on one Axes. Every error bar is the 95% CI of the mean.
+    """Draw a behavioral summary plot on one Axes.
 
-    ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); without a subject column,
-    groups of equal size are joined row by row. ``points`` shows every person beside the mean; with ``hue``, one point per
-    level. ``interaction`` shows the means of group (``hue``) × condition (``x``).
+    ``points``, ``interaction``, ``bar``, and ``paired`` show the 95% CI of the mean by default (change with ``ci=``).
+    ``raincloud``, ``box``, and ``violin`` show the median, interquartile range, whiskers/outliers, or kernel density.
+    ``paired`` links the dots of one person and adds the mean (``ci=False`` leaves the mean out); a table names the
+    people in ``subject``, and arrays of equal size hold them in the same order. ``points`` shows every person beside
+    the mean. ``points``, ``bar`` and ``box`` draw the levels of ``hue`` side by side. ``interaction`` shows the means of group (``hue``) × condition (``x``).
 
     ``colors`` gives one color per condition, in order or by name.
+
+    ``p_values`` draws user-supplied significance brackets above the data without running any test. Pass a dict
+    mapping condition pairs to p values — ``{("met", "lit"): 0.001}`` for one factor,
+    ``{("met/HWM", "met/LWM"): 0.01}`` with ``hue=``, or ``{("HWM", "met", "lit"): 0.001}`` with ``split=`` — or a
+    DataFrame with columns ``a``, ``b``, ``p`` (or ``emmeans`` ``contrast``, ``p.value``). Set ``stars=True`` for
+    significance stars instead of numeric p values.
     """
-    if kind not in ("point_ci", "interaction") and colors is not None:
-        raise ValueError(f"colors= is not available for kind={kind!r} yet; use palette=.")
+    if kind == "line" and colors is not None:
+        raise ValueError("kind='line' draws one line in one colour; use palette=.")
     valid_kinds = (
         "paired_points",
         "point_ci",
@@ -484,27 +771,23 @@ def plot_behavior(
     is_df = mod == "pandas" and hasattr(data, "columns")
 
     dodge = kind == "point_ci" and hue is not None and hue != x
-    if hue is not None and hue != x and kind not in ("interaction", "point_ci", "scatter"):
-        raise ValueError(
-            f"kind={kind!r} draws one group per x value and has no hue=; use kind='points' or 'interaction'."
-        )
-    if kind == "interaction" or dodge:
+    if hue is not None and hue != x and kind not in ("interaction", "point_ci", "scatter", "bar", "box"):
+        raise _no_hue_error(kind)
+    beside = kind in ("bar", "box") and hue is not None and hue != x  # the levels of hue stand side by side
+    if kind == "interaction" or dodge or beside:
         if not is_df:
             raise ValueError(f"kind={kind!r} with hue requires a pandas DataFrame with x, y, and hue columns.")
-        if x is None or y is None or hue is None:
-            raise ValueError(f"kind={kind!r} requires x=, y=, and hue= column names.")
+        _check_two_factors(data, x, y, hue)
         for col in (x, y, hue):
             if col not in data.columns:
                 raise ValueError(f"Column {col!r} not found in behavior DataFrame; available: {list(data.columns)}.")
+        _check_numeric_y(data, x, y, "behavior DataFrame")
+    if kind == "interaction" or dodge:
         df = data.dropna(subset=[x, y, hue]).copy()
         groups = list(order) if order is not None else list(dict.fromkeys(df[x].astype(str)))
         hues = list(hue_order) if hue_order is not None else list(dict.fromkeys(df[hue].astype(str)))
 
-        beh_w_mm = min(
-            88.0, max(66.0 if len(hues) > 2 else 54.0, len(groups) * 14.0 + LAYOUT_TOKENS.behavior_margin_mm)
-        )
-        beh_h_mm = 56.0
-        ax = new_ax(ax, figsize=(beh_w_mm * MM, beh_h_mm * MM), mode="behavior", style=style)
+        ax = new_ax(ax, figsize=_figsize(groups, 14.0, 66.0 if len(hues) > 2 else 54.0), mode="behavior", style=style)
         active = with_colors(apply_style(ax, style, n_series=len(hues)), colors, hues)
         look = part_looks("points by hue" if dodge else "interaction", active)
         dots = look("point") if show_points else None
@@ -512,10 +795,12 @@ def plot_behavior(
         joined = None if dodge else look("line")  # x levels without an order are not joined
         pos = np.arange(len(groups), dtype=float)
         rng = np.random.default_rng(0)
-        half = 0.27 if dodge else 0.14
+        # nearer to each other than to the next category; lines side by side would seem to cross where the means do not
+        half, apart = (min(0.27, 0.08 * len(hues)), 1) if dodge else (0.14, 0)
         offsets = np.linspace(-half, half, len(hues)) if len(hues) > 1 else np.array([0.0])
 
         counts, keys, spread = {}, [], ERRORS if ERRORS in df.columns else y
+        drawn: list[tuple[str, np.ndarray, float]] = []
         for h_i, h_val in enumerate(hues):
             col = active.colors[h_i % len(active.colors)]
             xs_h = pos + offsets[h_i]
@@ -535,9 +820,13 @@ def plot_behavior(
                 m, ci_w = np.mean(vals) if vals.size else np.nan, _mean_ci95(cell[spread], ci)[1]
                 means_h.append(m)
                 cis_h.append(ci_w)
+                drawn.append((f"{g_val}, {h_val}", vals, ci_w))
+            at = pos + apart * offsets[h_i]
             keys += _estimate(
-                ax, xs_h, means_h, cis_h, mean, bar, h_i, len(hues), col, z=4, line=joined, label=str(h_val)
+                ax, at, means_h, cis_h, mean, bar, h_i, len(hues), col, z=4, line=joined, label=str(h_val)
             )
+        cells, seen, halves = zip(*drawn)
+        attach_categories(ax, cells, seen, mean_marks(seen, halves, bar is not None), y, points=dots is not None)
 
         ax.set_xlim(-0.45, len(groups) - 0.55)
         _name_categories(ax, groups)
@@ -546,42 +835,26 @@ def plot_behavior(
         key = look("legend") if keys else None
         if key is not None:
             styled_legend(ax, active, key, handles=keys, labels=[str(h) for h in hues])
+        note(f"Colours: {hue}.")
         _note_points(dots, mean, bar, counts, data, ci=ci)
+        _draw_behavior_brackets(ax, p_values, stars, active, kind, groups, pos, hues=hues, offsets=offsets, apart=apart)
         return ax
 
     if kind == "paired_points":
         groups, arrays, halves, x_lbl, y_lbl = _groups_with_ci(data, x, y, order, ci=ci)
+        people = _values_per_person(data, x_lbl, y_lbl, groups, arrays, subject)
 
-        beh_w_mm = min(
-            88.0, max(45.0, len(groups) * LAYOUT_TOKENS.behavior_cond_step_mm + LAYOUT_TOKENS.behavior_margin_mm)
-        )
-        if factors := factors_of(groups):
-            from .._guides import name_width_mm
-
-            # a line per factor under each category, so no name can wrap
-            widest = name_width_mm([line for parts in factors for line in parts], 6.0) + 1.5
-            beh_w_mm = max(beh_w_mm, min(180.0, len(groups) * widest + LAYOUT_TOKENS.behavior_margin_mm))
-        beh_h_mm = 56.0
-        ax = new_ax(ax, figsize=(beh_w_mm * MM, beh_h_mm * MM), mode="behavior", style=style)
-        active = apply_style(ax, style, n_series=len(groups))
+        ax = new_ax(ax, figsize=_figsize(groups), mode="behavior", style=style)
+        active = with_colors(apply_style(ax, style, n_series=len(groups)), colors, groups)
         pos = np.arange(len(groups), dtype=float)
 
         # Draw within-subject connecting lines
         line_kw = dict(color="#B0B0B0", lw=0.45, alpha=0.45, zorder=2)
-        sub_col = subject_column(data, subject) if is_df else None
-        if sub_col is not None and x is not None and y is not None:
-            piv = data.pivot_table(index=sub_col, columns=x, values=y, aggfunc="mean")
-            _check_paired(piv, x)
-            for _, row_s in piv.iterrows():
-                xs_s, ys_s = [], []
-                for g_i, g_val in enumerate(groups):
-                    if g_val in row_s.index and np.isfinite(row_s[g_val]):
-                        xs_s.append(pos[g_i])
-                        ys_s.append(float(row_s[g_val]))
-                if len(xs_s) >= 2:
-                    tag("link", *ax.plot(xs_s, ys_s, **line_kw))
-        elif len(arrays) > 1 and len({v.size for v in arrays}) == 1:
-            tag("link", *ax.plot(pos, np.stack(arrays), **line_kw))
+        for person in people:
+            has = np.isfinite(person)
+            if has.sum() > 1:
+                tag("link", *ax.plot(pos[has], person[has], **line_kw))
+                note("Grey lines join the values of one subject.")
 
         for i, vals in enumerate(arrays):
             col = active.colors[i % len(active.colors)]
@@ -608,7 +881,6 @@ def plot_behavior(
             )
             tag("estimate", mean[0], item=i)
             tag("errorbar", *mean[1], *mean[2], item=i)
-        note("Grey lines join the values of one subject.")
         _note_points(
             True, True if ci else None, True if ci else None, {g: v.size for g, v in zip(groups, arrays)}, data, ci=ci
         )
@@ -617,22 +889,13 @@ def plot_behavior(
         _name_categories(ax, groups)
         ax.set_xlabel(_axis_label(x_lbl), fontproperties=house_font(active.font_size))
         ax.set_ylabel(_axis_label(y_lbl), fontproperties=house_font(active.font_size))
+        _draw_behavior_brackets(ax, p_values, stars, active, kind, groups, pos)
         return ax
 
     if kind == "point_ci":
         groups, arrays, halves, x_lbl, y_lbl = _groups_with_ci(data, x, y, order, ci=ci)
 
-        beh_w_mm = min(
-            88.0, max(45.0, len(groups) * LAYOUT_TOKENS.behavior_cond_step_mm + LAYOUT_TOKENS.behavior_margin_mm)
-        )
-        if factors := factors_of(groups):
-            from .._guides import name_width_mm
-
-            # a line per factor under each category, so no name can wrap
-            widest = name_width_mm([line for parts in factors for line in parts], 6.0) + 1.5
-            beh_w_mm = max(beh_w_mm, min(180.0, len(groups) * widest + LAYOUT_TOKENS.behavior_margin_mm))
-        beh_h_mm = 56.0
-        ax = new_ax(ax, figsize=(beh_w_mm * MM, beh_h_mm * MM), mode="behavior", style=style)
+        ax = new_ax(ax, figsize=_figsize(groups), mode="behavior", style=style)
         active = with_colors(apply_style(ax, style, n_series=len(groups)), colors, groups)
         look = part_looks("points", active)
         dots, mean, bar = look("point") if show_points else None, look("estimate"), _ci_bar(look, ci)
@@ -646,33 +909,35 @@ def plot_behavior(
                 _dots(ax, pos[i] + jitter, vals, dots, i, len(groups), col)
             m, half = float(np.mean(vals)), halves[i]
             _estimate(ax, [pos[i]], [m], [half], mean, bar, i, len(groups), col, z=5)
+        marks = mean_marks(arrays, halves, bar is not None)
+        attach_categories(ax, groups, arrays, marks, y_lbl, points=dots is not None)
         _note_points(dots, mean, bar, {str(g): v.size for g, v in zip(groups, arrays)}, data, ci=ci)
 
         ax.set_xlim(-0.45, len(groups) - 0.55)
         _name_categories(ax, groups)
         ax.set_xlabel(_axis_label(x_lbl), fontproperties=house_font(active.font_size))
         ax.set_ylabel(_axis_label(y_lbl), fontproperties=house_font(active.font_size))
+        _draw_behavior_brackets(ax, p_values, stars, active, kind, groups, pos)
         return ax
 
-    groups, arrays, halves, x_lbl, y_lbl = _groups_with_ci(data, x, y, order, ci=ci)
-
-    if kind == "raincloud":
-        beh_w_mm = min(88.0, max(54.0, len(groups) * 13.0 + 22.0))
-        beh_h_mm = 56.0
+    if beside:
+        groups, hues, cells = _groups_by_hue(data, x, y, hue, order, hue_order, ci)
+        _, series, arrays, halves = zip(*cells)
+        step = 0.76 / len(hues)
+        pos = np.array([g + step * (h - 0.5 * (len(hues) - 1)) for g, h, *_ in cells])
+        width, names, x_lbl, y_lbl = 0.86 * step, [f"{groups[g]}, {hues[h]}" for g, h, *_ in cells], x, y
+        bracket_extra: dict[str, Any] = {"hues": hues, "cells": cells}
+        side: float | None = 0.5
     else:
-        beh_w_mm = min(
-            88.0, max(45.0, len(groups) * LAYOUT_TOKENS.behavior_cond_step_mm + LAYOUT_TOKENS.behavior_margin_mm)
-        )
-        if factors := factors_of(groups):
-            from .._guides import name_width_mm
+        groups, arrays, halves, x_lbl, y_lbl = _groups_with_ci(data, x, y, order, ci=ci)
+        hues, series, names, pos = groups, range(len(groups)), groups, np.arange(len(groups), dtype=float)
+        width, side = _room(kind, len(groups))
+        bracket_extra = {}
 
-            # a line per factor under each category, so no name can wrap
-            widest = name_width_mm([line for parts in factors for line in parts], 6.0) + 1.5
-            beh_w_mm = max(beh_w_mm, min(180.0, len(groups) * widest + LAYOUT_TOKENS.behavior_margin_mm))
-        beh_h_mm = 56.0
-    ax = new_ax(ax, figsize=(beh_w_mm * MM, beh_h_mm * MM), mode="behavior", style=style)
-    active = apply_style(ax, style, n_series=len(groups))
-    pos = np.arange(len(groups), dtype=float)
+    step_mm = 13.0 if kind == "raincloud" else 8.0 * len(hues) if beside else LAYOUT_TOKENS.behavior_cond_step_mm
+    ax = new_ax(ax, figsize=_figsize(groups, step_mm), mode="behavior", style=style)
+    active = with_colors(apply_style(ax, style, n_series=len(hues)), colors, hues)
+    cols = [active.colors[i % len(active.colors)] for i in series]
     rng = np.random.default_rng(0)
 
     if kind == "raincloud":
@@ -701,41 +966,21 @@ def plot_behavior(
             tag("point", dots, item=i)
             # IQR bar + median dot
             _quartile_mark(ax, pos[i] + 0.04, vals, col, i)
-    elif kind == "box":
-        bp_art = ax.boxplot(arrays, positions=pos, widths=0.45, patch_artist=True)  # fliers: points past the whiskers
-        for i, patch in enumerate(bp_art["boxes"]):
-            col = active.colors[i % len(active.colors)]
-            patch.set(facecolor=to_rgba(col, 0.35), edgecolor=col, linewidth=0.9)
-            tag("box", patch, item=i)
-            for part in (*bp_art["whiskers"][2 * i : 2 * i + 2], *bp_art["caps"][2 * i : 2 * i + 2]):
-                part.set(color=col, linewidth=0.9)
-                tag("whisker", part, item=i)
-            bp_art["medians"][i].set(color=col, linewidth=1.8, solid_capstyle="butt")
-            bp_art["fliers"][i].set(marker="o", ms=2.6, mfc=col, mec="none", alpha=0.6)
-            tag("median", bp_art["medians"][i], item=i)
-            tag("point", bp_art["fliers"][i], item=i)
-    elif kind == "bar":
-        means = [float(np.mean(v)) for v in arrays]
-        cols = [active.colors[i % len(active.colors)] for i in range(len(groups))]
-        faces = [to_rgba(c, 0.35) for c in cols]
-        for i, bar in enumerate(ax.bar(pos, means, width=0.55, color=faces, edgecolor=cols, lw=0.9, zorder=1)):
-            tag("bar", bar, item=i)
-        for i, vals in enumerate(arrays):
-            if show_points:
-                jitter = rng.uniform(-0.14, 0.14, size=vals.size)
-                dots = ax.scatter(
-                    np.full(vals.size, pos[i]) + jitter, vals, s=6, color=cols[i], alpha=0.38, lw=0, zorder=2
-                )
-                tag("point", dots, item=i)
-        bars = ax.errorbar(
-            pos, means, yerr=halves, fmt="none", ecolor=active.ink, elinewidth=1.1, capsize=2.2, zorder=4
-        )
-        tag("errorbar", *bars[1], *bars[2])
-        note(
-            "Bars: mean and 95% confidence interval of the mean"
-            + (" within subjects (Cousineau–Morey)." if ERRORS in getattr(data, "columns", ()) else ".")
-        )
-        note_counts({g: v.size for g, v in zip(groups, arrays)})
+        attach_categories(ax, names, arrays, median_marks(arrays), y_lbl, points=True)
+    elif kind in ("bar", "box"):
+        shown = (pos, arrays, series, cols, width)
+        shapes = _boxes(ax, shown, show_points) if kind == "box" else _bars(ax, shown, halves, active.ink)
+        if show_points:
+            _every_dot(ax, shown)
+        if beside:
+            legend_above(ax, active, handles=_named(shapes, series, hues))
+            note(f"Colours: {hue}.")
+        if kind == "bar":
+            note("Bars: mean.")
+            counts = {g: v.size for g, v in zip(names, arrays)}
+            _note_points(None, None, None if ci in (False, None) else True, counts, data, ci=ci)
+            marks = mean_marks(arrays, halves, ci not in (False, None))
+            attach_categories(ax, names, arrays, marks, y_lbl, points=bool(show_points))
     elif kind == "line":
         means, halves = zip(*map(_mean_ci95, arrays))
         ax.errorbar(pos, means, yerr=halves, color=active.colors[0], marker="o", ms=4, lw=1.2, capsize=2.5)
@@ -752,11 +997,16 @@ def plot_behavior(
             jitter = rng.uniform(-0.15, 0.15, size=vals.size)
             ax.scatter(np.full(vals.size, pos[i]) + jitter, vals, s=14, color=col, alpha=0.75, lw=0, zorder=3)
 
+    if side:
+        ax.set_xlim(-side, len(groups) - 1 + side)
     _name_categories(ax, groups)
     if kind == "raincloud":
         ax.set_xlim(-0.48, len(groups) - 0.52)
+    _note_spread_kind(kind, names, arrays, data, show_points)
+    _note_repeated_rows(kind, data)
     ax.set_xlabel(_axis_label(x_lbl), fontproperties=house_font(active.font_size))
     ax.set_ylabel(_axis_label(y_lbl), fontproperties=house_font(active.font_size))
+    _draw_behavior_brackets(ax, p_values, stars, active, kind, groups, pos, **bracket_extra)
     return ax
 
 
@@ -1096,6 +1346,14 @@ def plot_conn(
         raise ValueError("kind must be 'matrix' or 'circle'.")
     mod = (type(matrix).__module__ or "").split(".", 1)[0]
     if mod == "pandas" and hasattr(matrix, "to_numpy"):
+        if hasattr(matrix, "index") and hasattr(matrix, "columns"):
+            row_names = [str(r) for r in matrix.index]
+            col_names = [str(c) for c in matrix.columns]
+            if row_names != col_names:
+                raise ValueError(
+                    f"Connectivity DataFrame row and column names differ "
+                    f"(rows: {row_names[:5]}, columns: {col_names[:5]})."
+                )
         if labels is None:
             labels = [str(c) for c in matrix.columns]
         mat = normalize_2d_array(matrix.to_numpy(), name="matrix", allow_1d=False, finite=True)
@@ -1126,9 +1384,9 @@ def plot_conn(
     if kind == "circle" and ax is None:
         h_in = 3.8 if n <= 16 else (4.8 if n <= 24 else min(7.2, 5.6 + max(0, n - 32) * 0.06))
         w_in = h_in + 1.0
-        ax = new_ax(ax, figsize=(w_in, h_in), mode="tfr", style=style)
+        ax = new_ax(ax, figsize=(w_in, h_in), mode="matrix", style=style)
     else:
-        ax = new_ax(ax, mode="tfr", style=style)
+        ax = new_ax(ax, mode="matrix", style=style)
     _validate_cax(ax, cax)
     active = apply_style(ax, style)
 
@@ -1167,30 +1425,42 @@ def plot_conn(
     )
 
 
+def refuse_distribution_y(kind: str, kwargs: dict[str, Any]) -> None:
+    """Refuse raincloud-style ``x='condition', y='rt'`` calls on histogram/ecdf/qq."""
+    if "y" in kwargs:
+        y_col = kwargs.pop("y")
+        x_col = kwargs.get("x")
+        hint = f'x="{y_col}", hue="{x_col}"' if x_col and y_col else 'x="rt", hue="condition"'
+        raise ValueError(f"{kind} takes the values in x= and the groups in hue=, not x=/y=; write {hint}.")
+
+
 def plot_distribution(
     data: Any,
     *,
-    value: str | None = None,
-    group: str | None = None,
+    x: str | None = None,
+    hue: str | None = None,
     kind: str = "ecdf",
     bins: Any = "auto",
+    colors: Sequence[Any] | Mapping[str, Any] | None = None,
     ax: Axes | None = None,
     style: str | Style | None = None,
 ) -> Axes:
-    """Draw a distribution diagnostic plot (ECDF, histogram, QQ, or paired) on one Axes.
+    """Draw a distribution diagnostic plot (ECDF, histogram, or QQ) on one Axes.
 
     Parameters
     ----------
     data : pandas.DataFrame | Mapping[str, array-like] | array-like
         Observations as a DataFrame, mapping of group -> values, or 1-D/2-D numeric array.
-    value : str | None, optional
+    x : str | None, optional
         Numeric value column (for DataFrame input).
-    group : str | None, optional
+    hue : str | None, optional
         Optional grouping column (for DataFrame input).
-    kind : {'ecdf', 'hist', 'qq', 'paired'}, default 'ecdf'
+    kind : {'ecdf', 'hist', 'qq'}, default 'ecdf'
         Distribution plot type.
     bins : int | str | array-like, default 'auto'
         Number or edges of the histogram bins, as NumPy takes them; all groups share them.
+    colors : sequence | mapping | None, optional
+        One colour per group, in order or by name.
     ax : matplotlib.axes.Axes | None, optional
         Target Axes; created automatically if None.
     style : str | Style | None, optional
@@ -1201,21 +1471,40 @@ def plot_distribution(
     matplotlib.axes.Axes
         The Axes containing the distribution plot.
     """
-    valid_kinds = ("ecdf", "hist", "qq", "paired")
+    valid_kinds = ("ecdf", "hist", "qq")
     if kind not in valid_kinds:
         raise ValueError(f"kind must be one of {valid_kinds}; got {kind!r}.")
-    if kind == "paired":
-        return plot_behavior(data, x=group, y=value, kind="paired_points", ax=ax, style=style)
 
-    if kind == "qq" and group is None and hasattr(data, "columns") and value in data.columns:
-        data = np.asarray(data[value], dtype=float)  # all of it, not one group per level of some other column
-        groups, arrays, val_lbl = [""], [data[np.isfinite(data)]], value
+    is_df = hasattr(data, "columns")
+    if is_df and x is None:
+        x = _only_value_column(data, hue, "distribution data")
+    if is_df:
+        if x not in data.columns:
+            raise ValueError(f"Column {x!r} not found in distribution data; available: {list(data.columns)}.")
+        import pandas as pd
+
+        if not pd.api.types.is_numeric_dtype(data[x]):
+            raise ValueError(
+                f'{x!r} is not a numeric column; put the values in x= and the groups in hue= (e.g. x="rt", hue="{x}").'
+            )
+
+    if hue is None and is_df:
+        vals = np.asarray(data[x], dtype=float)
+        groups, arrays, val_lbl = [""], [vals[np.isfinite(vals)]], x
     else:
-        groups, arrays, _, val_lbl = _grouped_arrays(data, x=group, y=value, name="distribution data")
+        if not is_df and not isinstance(data, Mapping):
+            cand = np.asarray(data)
+            if cand.ndim == 2 and cand.shape[0] > cand.shape[1]:
+                raise ValueError(
+                    f"distribution data has {cand.shape[0]} rows and {cand.shape[1]} columns; "
+                    "rows are treated as groups. Pass data.T or {name: values}."
+                )
+        groups, arrays, _, val_lbl = _grouped_arrays(data, x=hue, y=x, name="distribution data")
+        if not is_df and not isinstance(data, Mapping) and getattr(data, "name", None):
+            val_lbl = str(data.name)
     ax = new_ax(ax, mode="erp", style=style)
     active = apply_style(ax, style, n_series=len(groups))
-    dash = design_dashes(groups, active.colors)
-    active = with_colors(active, None, groups)
+    active, dash = with_colors_and_dashes(active, colors, groups)
 
     if kind == "ecdf":
         ax._brainplot_fixed_y = True  # no room for the key above a probability of 1
@@ -1271,17 +1560,118 @@ def state_labels(states: Any) -> np.ndarray:
     return labels
 
 
+def _is_transition_matrix(states: Any) -> bool:
+    arr = np.asarray(states)
+    if arr.ndim == 3 and arr.shape[1] == arr.shape[2] and arr.shape[1] >= 2:
+        return True
+    if arr.ndim == 2 and arr.shape[0] == arr.shape[1] and arr.shape[0] >= 2:
+        return bool(np.issubdtype(arr.dtype, np.floating))
+    return False
+
+
+def _prepare_transition_matrix(states: Any, state_order: Sequence[Any] | None, self_transitions: bool):
+    arr = np.asarray(states, dtype=float)
+    if arr.ndim == 3:
+        k = arr.shape[1]
+        for idx in range(arr.shape[0]):
+            rs = arr[idx].sum(axis=1)
+            if not np.allclose(rs, 1.0, atol=1e-2):
+                raise ValueError(
+                    f"Transition matrix {idx} rows must add up to 1; got row sums {np.round(rs, 4).tolist()}."
+                )
+        probs = np.mean(arr, axis=0)
+    else:
+        k = arr.shape[0]
+        rs = arr.sum(axis=1)
+        if not np.allclose(rs, 1.0, atol=1e-2):
+            raise ValueError(f"Transition matrix rows must add up to 1; got row sums {np.round(rs, 4).tolist()}.")
+        probs = arr.copy()
+    if state_order is not None:
+        names = [str(s) for s in state_order]
+        if len(names) != k:
+            raise ValueError(f"state_order length ({len(names)}) must match matrix size ({k}).")
+    else:
+        names = [f"S{i + 1}" for i in range(k)]
+    return _rescale_without_diagonal(probs, self_transitions), names
+
+
+def _rescale_without_diagonal(probs: np.ndarray, self_transitions: bool) -> np.ndarray:
+    if not self_transitions:
+        np.fill_diagonal(probs, 0.0)
+        rs = probs.sum(axis=1, keepdims=True)
+        probs = np.divide(probs, rs, out=np.zeros_like(probs), where=rs > 0)
+    return probs
+
+
+def _note_transitions(self_transitions: bool) -> None:
+    note(
+        "The diagonal shows staying in the same state from one sample to the next."
+        if self_transitions
+        else "Self-transitions on the diagonal are removed and rows are rescaled to sum to 1."
+    )
+
+
+def _transitions_from_labels(raw_seq: np.ndarray, order: Sequence[Any], self_transitions: bool) -> np.ndarray:
+    idx_map = {s: i for i, s in enumerate(order)}
+    k = len(order)
+    mat = np.zeros((k, k), dtype=float)
+    for row in np.atleast_2d(raw_seq):  # the end of one person is not followed by the start of the next
+        for a, b in zip(row[:-1], row[1:]):
+            if a in idx_map and b in idx_map:
+                mat[idx_map[a], idx_map[b]] += 1.0
+    if not mat.any():
+        raise ValueError("transitions needs at least two states in a row; the labels hold none.")
+    row_sums = mat.sum(axis=1, keepdims=True)
+    return _rescale_without_diagonal(
+        np.divide(mat, row_sums, out=np.zeros_like(mat), where=row_sums > 0), self_transitions
+    )
+
+
+def _draw_transition_matrix(
+    states: Any,
+    state_order: Sequence[Any] | None,
+    self_transitions: bool,
+    vlim: tuple[float, float] | None,
+    ax: Axes | None,
+    style: str | Style | None,
+) -> Axes:
+    probs, names = _prepare_transition_matrix(states, state_order, self_transitions)
+    k = len(names)
+    ax = new_ax(ax, mode="erp", style=style)
+    active = apply_style(ax, style, n_series=k)
+    limits = (0.0, max(float(probs.max()), 1e-6)) if vlim is None else vlim
+    few = k <= 8
+    look = {"cmap": MAGNITUDE_CMAP, "vlim": limits, "square": True, "ax": ax, "style": style}
+    plot_heatmap(probs, row_labels=names, col_labels=names, annotate=few, **look)
+    im = ax.images[-1]
+    ax.set_xlabel("To state", fontproperties=house_font(active.font_size))
+    ax.set_ylabel("From state", fontproperties=house_font(active.font_size))
+    if not few:
+        cb = ax.figure.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+        style_colorbar(cb, vlim=limits, label="Probability")
+    _note_transitions(self_transitions)
+    return ax
+
+
+def _check_seq_orientation(raw_seq: np.ndarray, kind: str) -> None:
+    if kind in ("occupancy", "transitions") and raw_seq.ndim == 2 and raw_seq.shape[0] > raw_seq.shape[1]:
+        from .summary import _check_labels_orientation
+
+        _check_labels_orientation(raw_seq)
+
+
 def plot_sequence(
     states: Any,
     *,
     times: Any = None,
     state_order: Sequence[Any] | None = None,
     row_labels: Sequence[str] | None = None,
-    state_colors: Sequence[str] | None = None,
+    colors: Sequence[Any] | Mapping[Any, Any] | None = None,
     show_state_labels: bool = True,
     bar_height: float = 0.76,
     kind: str = "occupancy",
     vlim: tuple[float, float] | None = None,
+    self_transitions: bool = True,
     time_unit: str = "ms",
     accessible: bool | None = None,
     grayscale: bool = False,
@@ -1295,11 +1685,14 @@ def plot_sequence(
     Parameters
     ----------
     states : array-like | pandas.Series
-        1-D sequence of discrete state labels.
+        1-D sequence of discrete state labels. ``-1`` (Pycrostates), ``None`` and ``'Unassigned'`` mark samples
+        without a state: they are no state of their own, and the caption says how many there are.
     times : array-like of float | None, optional
         Optional 1-D time vector in seconds (used when ``kind='ribbon'``).
     state_order : sequence | None, optional
         Explicit ordered list of states.
+    colors : sequence | mapping | None, optional
+        One colour per state, in order or by name.
     kind : {'occupancy', 'transitions', 'ribbon'}, default 'occupancy'
         Sequence visualization type.
     vlim : (float, float) | None, optional
@@ -1321,7 +1714,12 @@ def plot_sequence(
 
     if kind not in ("occupancy", "transitions", "ribbon"):
         raise ValueError("kind must be 'occupancy', 'transitions', or 'ribbon'.")
+    if kind == "transitions" and colors is not None:
+        raise ValueError("transitions shows probabilities, not states, in colour; change it with cmap=.")
+    if kind == "transitions" and _is_transition_matrix(states):
+        return _draw_transition_matrix(states, state_order, self_transitions, vlim, ax, style)
     raw_seq = state_labels(states)
+    _check_seq_orientation(raw_seq, kind)
     is_2d_ribbon = kind == "ribbon" and raw_seq.ndim == 2
     if is_2d_ribbon:
         if raw_seq.shape[0] == 0 or raw_seq.shape[1] == 0:
@@ -1336,15 +1734,12 @@ def plot_sequence(
         order = list(state_order) if state_order is not None else default_state_order(seq)
     if not order:
         raise ValueError("states sequence contains no non-null state labels.")
+    note_unlabelled(raw_seq, order)
 
     strip = (PANEL_SIZE_MM["erp"][0] * MM, 22.0 * MM) if kind == "ribbon" and not is_2d_ribbon else None
     ax = new_ax(ax, figsize=strip, mode="erp", style=style)
     active = apply_style(ax, style, n_series=len(order))
-    palette = (
-        list(state_colors)
-        if state_colors is not None
-        else (STATE_COLOURS if active.name in ("brain-paper", "nature", "cell") else active.colors)
-    )
+    palette = state_palette(order, colors, active)
     use_hatch = (
         bool(hatch)
         if hatch is not None
@@ -1354,31 +1749,22 @@ def plot_sequence(
     if kind == "occupancy":
         counts = np.array([np.sum(seq == s) for s in order], dtype=float)
         fracs = 100.0 * counts / max(counts.sum(), 1.0)
-        cols = [palette[i % len(palette)] for i in range(len(order))]
         pos = np.arange(len(order))
-        bars = ax.bar(pos, fracs, color=cols, width=0.6, lw=0)
+        bars = ax.bar(pos, fracs, color=palette[: len(order)], width=0.6, lw=0)
         for i, bar in enumerate(bars):
             tag("bar", bar, item=i)
         if use_hatch:
             for i, bar in enumerate(bars):
                 bar.set_hatch(MICROSTATE_HATCHES[i % len(MICROSTATE_HATCHES)])
-        ax.set_xticks(pos, [str(s) for s in order])
+        _name_categories(ax, [str(s) for s in order])
         ax.set_ylabel("Occupancy (%)", fontproperties=house_font(active.font_size))
         ax.set_xlabel("State", fontproperties=house_font(active.font_size))
     elif kind == "transitions":
-        idx_map = {s: i for i, s in enumerate(order)}
-        k = len(order)
-        mat = np.zeros((k, k), dtype=float)
-        for row in np.atleast_2d(raw_seq):  # the end of one person is not followed by the start of the next
-            for a, b in zip(row[:-1], row[1:]):
-                if a in idx_map and b in idx_map:
-                    mat[idx_map[a], idx_map[b]] += 1.0
-        if not mat.any():
-            raise ValueError("transitions needs at least two states in a row; the labels hold none.")
-        row_sums = mat.sum(axis=1, keepdims=True)
-        probs = np.divide(mat, row_sums, out=np.zeros_like(mat), where=row_sums > 0)
+        k, names = len(order), [str(s) for s in order]
+        probs = _transitions_from_labels(raw_seq, order, self_transitions)
+        _note_transitions(self_transitions)
         limits = (0.0, max(float(probs.max()), 1e-6)) if vlim is None else vlim
-        few, names = k <= 8, [str(s) for s in order]  # few enough cells to print the value in each
+        few = k <= 8  # few enough cells to print the value in each
         look = {"cmap": MAGNITUDE_CMAP, "vlim": limits, "square": True, "ax": ax, "style": style}
         plot_heatmap(probs, row_labels=names, col_labels=names, annotate=few, **look)
         im = ax.images[-1]
@@ -1417,7 +1803,7 @@ def plot_sequence(
                     end += 1
                 if s in idx_map:
                     idx = idx_map[s]
-                    col = palette[idx % len(palette)]
+                    col = palette[idx]
                     x0 = float(t[start] - 0.5 * dt)
                     x1 = float(t[end - 1] + 0.5 * dt)
                     span_kw: dict[str, Any] = {"facecolor": col, "edgecolor": "none", "lw": 0}
@@ -1466,6 +1852,107 @@ def plot_sequence(
     return ax
 
 
+_FOREST_EFFECT_COLS = ("effect", "estimate", "emmean", "predicted", "fit")
+_FOREST_CI_PAIRS = (
+    ("ci_low", "ci_high"),
+    ("conf.low", "conf.high"),
+    ("lower.CL", "upper.CL"),
+    ("asymp.LCL", "asymp.UCL"),
+    ("lwr", "upr"),
+)
+_FOREST_LABEL_COLS = ("label", "labels", "term")
+
+
+def _is_numeric_values(values: Any) -> bool:
+    try:
+        arr = np.asarray(values, dtype=float)
+        return arr.size > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _forest_effect_col(data: Any) -> str:
+    for col in _FOREST_EFFECT_COLS:
+        if col in data and _is_numeric_values(data[col]):
+            return col
+    raise ValueError(f"forest plot needs a numeric column 'effect' or 'estimate'; available: {list(data)}.")
+
+
+def _drop_forest_intercept(
+    eff: np.ndarray, reach: np.ndarray, lbls: list[Any], explicit_labels: bool
+) -> tuple[np.ndarray, np.ndarray, list[Any], bool]:
+    """Omit ``(Intercept)`` rows by default unless the caller supplied explicit ``labels=``."""
+    if explicit_labels or not lbls:
+        return eff, reach, lbls, False
+    keep = [i for i, lbl in enumerate(lbls) if str(lbl).strip().lower() not in ("(intercept)", "intercept")]
+    if len(keep) == len(lbls) or not keep:
+        return eff, reach, lbls, False
+    eff_out = eff[keep]
+    reach_out = reach[:, keep] if reach.ndim == 2 else reach[keep]
+    return eff_out, reach_out, [lbls[i] for i in keep], True
+
+
+def _forest_rows(
+    data: Any, ci: Any, labels: Any
+) -> tuple[np.ndarray, np.ndarray, list[Any], bool, tuple[str, ...] | None]:
+    """Effects, how far their intervals reach (one row, or one below and one above), names, intercept flag, CI cols."""
+    eff_col: str | None = None
+    if not (hasattr(data, "columns") or isinstance(data, Mapping)):
+        eff, table = np.asarray(data, dtype=float), {}
+        if eff.ndim != 1:
+            raise ValueError(
+                f"forest plot array data must be 1-D; got shape {eff.shape}. "
+                "For tabular data, pass a DataFrame or dict with an 'effect' or 'estimate' column."
+            )
+    else:
+        eff_col = _forest_effect_col(data)
+        eff, table = np.asarray(data[eff_col], dtype=float).ravel(), data
+    used: set[str] = {eff_col} if eff_col else set()
+    pair = next(((lo, hi) for lo, hi in _FOREST_CI_PAIRS if lo in table and hi in table), None)
+    partial = [k for lo, hi in _FOREST_CI_PAIRS for k in (lo, hi) if (lo in table) != (hi in table) and k in table]
+    unread = [k for k in table if str(k).lower().startswith("ci") and k not in ("ci", "ci_low", "ci_high")]
+    ci_names: tuple[str, ...] | None = None
+    if ci is not None:
+        reach = np.asarray(ci, dtype=float).ravel()
+        ci_names = ("ci",)
+    elif "ci" in table:
+        reach = np.asarray(table["ci"], dtype=float).ravel()
+        used.add("ci")
+        ci_names = ("ci",)
+    elif pair is not None:
+        lo_col, hi_col = pair
+        used.update((lo_col, hi_col))
+        reach = np.stack([eff - np.asarray(table[lo_col], float), np.asarray(table[hi_col], float) - eff])
+        if (reach < -1e-9).any():
+            raise ValueError(f"{lo_col} and {hi_col} are the two ends of the interval and must lie around the effect.")
+        reach = np.maximum(reach, 0.0)
+        ci_names = (lo_col, hi_col)
+    elif partial or unread:
+        raise ValueError(
+            f"The interval in {[*partial, *unread]} was not understood. Name its ends ci_low/ci_high "
+            "(or conf.low/conf.high), or put half its width in a column ci."
+        )
+    else:
+        reach = np.zeros_like(eff)
+    explicit_labels = labels is not None
+    if labels is None:
+        lbl_col = next((c for c in _FOREST_LABEL_COLS if c in table), None)
+        if lbl_col is not None:
+            labels = table[lbl_col]
+            used.add(lbl_col)
+        else:
+            labels = [f"Effect {i + 1}" for i in range(eff.size)]
+    if isinstance(table, Mapping) or hasattr(table, "columns"):
+        used.update(
+            {"effect", "term", "label", "labels", "std.error", "SE", "statistic", "p.value", "df", "group", "component"}
+        )
+        unused = [str(k) for k in table if k not in used]
+        if unused:
+            remind(f"Unused columns in forest data were ignored: {', '.join(unused)}.")
+    eff, reach, lbls, dropped_int = _drop_forest_intercept(eff, reach, list(labels), explicit_labels)
+    return eff, reach, lbls, dropped_int, ci_names
+
+
 def plot_stats(
     data: Any,
     *,
@@ -1475,6 +1962,8 @@ def plot_stats(
     kind: str = "paired",
     ci: Sequence[float] | np.ndarray | None = None,
     labels: Sequence[str] | None = None,
+    reference: float | None = 0.0,
+    colors: Sequence[Any] | Mapping[str, Any] | None = None,
     ax: Axes | None = None,
     style: str | Style | None = None,
 ) -> Axes:
@@ -1491,9 +1980,12 @@ def plot_stats(
     kind : {'paired', 'scatter', 'forest'}, default 'paired'
         Statistical plot layout.
     ci : array-like | None, optional
-        Optional symmetric half-width confidence intervals for ``kind='forest'``.
+        Half the width of each interval for ``kind='forest'``. A table may hold it in a column ``ci``, or the two
+        ends of the interval in ``ci_low`` and ``ci_high``.
     labels : sequence of str | None, optional
         Optional row/effect labels for ``kind='forest'``.
+    colors : sequence | mapping | None, optional
+        One colour per level of ``hue`` for ``kind='scatter'``, in order or by name.
     ax : matplotlib.axes.Axes | None, optional
         Target Axes; created automatically if None.
     style : str | Style | None, optional
@@ -1509,11 +2001,22 @@ def plot_stats(
         raise ValueError(f"kind must be one of {valid_kinds}; got {kind!r}.")
 
     if kind == "paired":
-        return plot_distribution(data, value=y, group=x, kind="paired", ax=ax, style=style)
+        if labels is not None:
+            raise ValueError("labels= names the rows of stats.forest(); it has no effect on stats.paired().")
+        return plot_behavior(data, x=x, y=y, kind="paired_points", colors=colors, ax=ax, style=style)
+    if kind == "scatter" and labels is not None:
+        raise ValueError("labels= names the rows of stats.forest(); it has no effect on stats.scatter().")
+    if kind == "forest" and colors is not None:
+        raise ValueError("forest draws every effect in one colour; change it with estimate_color=.")
 
     size = None
     if kind == "forest":  # as high as its rows need
-        rows = np.size(data["effect"]) if isinstance(data, Mapping) and "effect" in data else len(data)
+        if hasattr(data, "columns"):
+            rows = len(data)
+        elif isinstance(data, Mapping) and data:
+            rows = np.size(next(iter(data.values())))
+        else:
+            rows = len(data)
         size = (PANEL_SIZE_MM["erp"][0] * MM, (14.0 + 6.0 * rows) * MM)
     ax = new_ax(ax, figsize=size, mode="erp", style=style)
     active = apply_style(ax, style)
@@ -1528,11 +2031,15 @@ def plot_stats(
         xv = np.asarray(df[xc], dtype=float)
         yv = np.asarray(df[yc], dtype=float)
         ok = np.isfinite(xv) & np.isfinite(yv)
+        if (dropped := int((~ok).sum())) > 0:
+            remind(f"Dropped {dropped} of {ok.size} rows without finite {xc} or {yc}.")
         xv, yv = xv[ok], yv[ok]
         if hue is None:
+            active = with_colors(active, colors, [""])
             tag("point", ax.scatter(xv, yv, s=12, color=active.colors[0], alpha=0.65, lw=0))
         else:
             hv = np.asarray(df[hue]).astype(str)[ok]
+            active = with_colors(active, colors, list(dict.fromkeys(hv)))
             for i, h in enumerate(dict.fromkeys(hv)):
                 dots = ax.scatter(
                     xv[hv == h],
@@ -1562,52 +2069,30 @@ def plot_stats(
         return ax
 
     # forest
-    if hasattr(data, "columns"):
-        if "effect" not in data.columns:
-            raise ValueError(f"forest plot DataFrame must contain an 'effect' column; available: {list(data.columns)}.")
-        eff = np.asarray(data["effect"], dtype=float).ravel()
-        if ci is None:
-            err = np.asarray(data["ci"], dtype=float).ravel() if "ci" in data.columns else np.zeros_like(eff)
-        else:
-            err = np.asarray(ci, dtype=float).ravel()
-        if labels is None:
-            lbls = list(data["label"]) if "label" in data.columns else [f"Effect {i + 1}" for i in range(eff.size)]
-        else:
-            lbls = list(labels)
-    elif isinstance(data, Mapping):
-        if "effect" not in data:
-            raise ValueError(f"forest plot mapping must contain an 'effect' key; available: {list(data.keys())}.")
-        eff = np.asarray(data["effect"], dtype=float).ravel()
-        err = (
-            np.asarray(data.get("ci", np.zeros_like(eff)), dtype=float).ravel()
-            if ci is None
-            else np.asarray(ci, dtype=float).ravel()
-        )
-        lbls = list(data.get("label", [f"Effect {i + 1}" for i in range(eff.size)])) if labels is None else list(labels)
-    else:
-        raw = np.asarray(data, dtype=float)
-        if raw.ndim != 1:
-            raise ValueError(
-                f"forest plot array data must be 1-D; got shape {raw.shape}. "
-                "For tabular data, pass a DataFrame or dict with an 'effect' column."
-            )
-        eff = raw
-        err = np.zeros_like(eff) if ci is None else np.asarray(ci, dtype=float).ravel()
-        lbls = [f"Effect {i + 1}" for i in range(eff.size)] if labels is None else list(labels)
+    eff, err, lbls, dropped_int, ci_names = _forest_rows(data, ci, labels)
     if eff.size == 0 or not np.isfinite(eff).all():
         raise ValueError("forest plot requires non-empty finite effect sizes.")
-    if err.shape != eff.shape or not np.isfinite(err).all():
+    if err.shape[-1:] != eff.shape or not np.isfinite(err).all():
         raise ValueError("ci must be finite and match effect size length.")
     if len(lbls) != eff.size:
         raise ValueError("labels must match effect size length.")
     y_pos = np.arange(eff.size, dtype=float)
-    tag("zero_line", ax.axvline(0.0, color="0.6", lw=0.7, ls="--", zorder=1))
+    if reference is not None:
+        tag("zero_line", ax.axvline(float(reference), color="0.6", lw=0.7, ls="--", zorder=1))
     dots = ax.errorbar(eff, y_pos, xerr=err, fmt="o", color=active.colors[0], ms=4, lw=1.1, capsize=2.5, zorder=3)
     tag("estimate", dots[0])
     tag("errorbar", *dots[1], *dots[2])
     ax.set_yticks(y_pos, [str(s) for s in lbls])
     ax.set_ylim(eff.size - 0.5, -0.5)  # the first effect on top, as in a table
     ax.set_xlabel("Effect size", fontproperties=house_font())
+    if ci_names is not None and (err > 0).any():
+        note(f"Points show estimates and intervals ({', '.join(ci_names)}) as given by the user.")
+    else:
+        note("Points show estimates as given by the user.")
+    if dropped_int:
+        note("Intercept omitted.")
+    if reference is not None:
+        note(f"Dashed line: {float(reference):g}.")
     return ax
 
 
@@ -1753,6 +2238,7 @@ def plot_source(
     *,
     times: Any = None,
     labels: Sequence[str] | None = None,
+    colors: Sequence[Any] | Mapping[str, Any] | None = None,
     kind: str = "timecourse",
     time_unit: str = "ms",
     ax: Axes | None = None,
@@ -1771,6 +2257,8 @@ def plot_source(
         Strictly increasing sample times in seconds (required for arrays).
     labels : sequence of str | None, optional
         Optional labels when plotting individual ROI traces.
+    colors : sequence | mapping | None, optional
+        One colour per ROI trace, in order or by label.
     kind : {'timecourse', 'envelope', '3d'}, default 'timecourse'
         ``'timecourse'`` draws up to 6 ROI traces, or every vertex as a hairline with the mean on top;
         ``'envelope'`` draws the mean and min/max envelope across vertices.
@@ -1796,8 +2284,15 @@ def plot_source(
     check_time_unit(time_unit)
     mat, t_sec = extract_source_data(data, times=times)
     ax = new_ax(ax, mode="erp", style=style)
-    n_series = min(mat.shape[0], 6) if kind == "timecourse" and mat.shape[0] <= 6 else 1
-    active = apply_style(ax, style, n_series=n_series)
+    n_series = mat.shape[0] if kind == "timecourse" and mat.shape[0] <= 6 else 0
+    if colors is not None and not n_series:
+        raise ValueError("colors= is for up to six named traces; change this one with line_color=.")
+    if labels is not None and not n_series:
+        raise ValueError("labels= is for up to six named ROI traces; it has no effect on an envelope or >6 traces.")
+    active = apply_style(ax, style, n_series=n_series or 1)
+    names = [labels[i] if labels is not None and i < len(labels) else f"ROI {i + 1}" for i in range(n_series)]
+    if names:
+        active = with_colors(active, colors, names)
 
     if kind == "timecourse" and mat.shape[0] > 6:
         from .._house import BUTTERFLY_TRACE
@@ -1821,9 +2316,7 @@ def plot_source(
     else:
         for i in range(mat.shape[0]):
             col = active.colors[i % len(active.colors)]
-            lbl = (
-                labels[i] if labels is not None and i < len(labels) else (f"ROI {i + 1}" if mat.shape[0] > 1 else None)
-            )
+            lbl = names[i] if labels or mat.shape[0] > 1 else None
             tag("line", *ax.plot(t_sec, mat[i], color=col, lw=1.1, label=lbl), item=i)
         if mat.shape[0] > 1 or labels is not None:
             legend_above(ax, active)
@@ -1905,12 +2398,14 @@ def plot_neuro_map(
         default_cmap = ERP_CMAP if lo < 0 < hi else "magma"
 
     shown = np.ma.masked_where(np.abs(slc) < float(threshold), slc) if threshold is not None else slc
-    ax = new_ax(ax, mode="tfr", style=style)
+    ax = new_ax(ax, mode="matrix", style=style)
     _validate_cax(ax, cax)
     apply_style(ax, style)
     im = ax.imshow(
         shown.T, origin="lower", cmap=default_cmap if cmap is None else cmap, vmin=lo, vmax=hi, aspect="equal"
     )
+    if arr.ndim == 3 and hasattr(data, "affine") and data.affine is not None:
+        _annotate_neuro_slice(ax, data.affine, axis, idx, apply_style(ax, style))
     tag("image", im)
     ax.set_xticks([])
     ax.set_yticks([])
@@ -1936,7 +2431,12 @@ def _ensure_nifti_image(data: Any, *, affine: Any = None) -> Any:
     arr = np.asarray(data, dtype=float)
     if arr.ndim != 3:
         raise ValueError(f"Expected a 3-D volume or nibabel NIfTI image; got shape {arr.shape}.")
-    aff = np.eye(4, dtype=float) if affine is None else np.asarray(affine, dtype=float)
+    if affine is None:
+        raise ValueError(
+            "A plain array does not say where in the brain it lies. Pass the NIfTI image itself, or affine= "
+            "(4 × 4, voxels to mm; img.affine in nibabel)."
+        )
+    aff = np.asarray(affine, dtype=float)
     if aff.shape != (4, 4):
         raise ValueError(f"affine must have shape (4, 4); got {aff.shape}.")
     return nib.Nifti1Image(arr, aff)
@@ -1969,7 +2469,7 @@ def _prepare_nilearn_target(ax: Any, subfig: Any, *, figsize: tuple[float, float
         host_ax = subfig.add_subplot(111)
         host_ax.set_axis_off()
         return subfig.figure, host_ax
-    fig = Figure(figsize=figsize, dpi=150, facecolor=active.facecolor)
+    fig = Figure(figsize=size_in(figsize), dpi=150, facecolor=active.facecolor)
     FigureCanvasAgg(fig)
     return fig, None
 
@@ -2029,6 +2529,30 @@ def _house_look(slicer: Any, fig: Any, active: Any, label: str | None, *, embedd
     style_colorbar(bar, vlim=(low, high), label=label)
 
 
+def _annotate_neuro_slice(ax: Axes, affine: Any, axis: int, idx: int, active: Style) -> None:
+    """Label world coordinate and L/R orientation on a NIfTI slice (never on plain arrays)."""
+    aff = np.asarray(affine, dtype=float)
+    if aff.shape != (4, 4):
+        return
+    vox = np.zeros(4, dtype=float)
+    vox[axis] = float(idx)
+    vox[3] = 1.0
+    world = aff @ vox
+    coord_name = ("x", "y", "z")[axis]
+    ax.set_title(f"{coord_name} = {world[axis]:.0f} mm", fontproperties=house_font(active.title_size), pad=4)
+    if axis in (1, 2):
+        left_lbl, right_lbl = ("L", "R") if aff[0, 0] >= 0 else ("R", "L")
+        kw = {
+            "transform": ax.transAxes,
+            "va": "center",
+            "fontproperties": house_font(active.tick_size),
+            "color": active.ink,
+            "bbox": {"facecolor": "white", "alpha": 0.85, "edgecolor": "none", "pad": 1.0},
+        }
+        ax.text(0.02, 0.5, left_lbl, ha="left", **kw)
+        ax.text(0.98, 0.5, right_lbl, ha="right", **kw)
+
+
 def plot_ortho_map(
     data: Any,
     *,
@@ -2050,7 +2574,47 @@ def plot_ortho_map(
     style: str | Style | None = None,
     **kwargs: Any,
 ) -> Axes:
-    """Render an affine-aware 3-plane orthogonal stat map via ``nilearn.plotting.plot_stat_map``."""
+    """Render an affine-aware 3-plane orthogonal stat map via ``nilearn.plotting.plot_stat_map``.
+
+    Parameters
+    ----------
+    data : nibabel image | array-like | path
+        3-D volume or NIfTI statistical map.
+    cut_coords : sequence of float | int | None, optional
+        Slice coordinates in world space (or number of slices).
+    bg_img : image | str | None, default 'MNI152'
+        Background anatomical image.
+    display_mode : str, default 'ortho'
+        Nilearn slice orientation mode (e.g. ``'ortho'``, ``'x'``, ``'y'``, ``'z'``).
+    threshold : float | str | None, default 1e-6
+        Values below this magnitude remain transparent.
+    cmap : str | Colormap | None, optional
+        Colormap override.
+    vlim : tuple of float | None, optional
+        Explicit color limits ``(vmin, vmax)``.
+    annotate : bool, default True
+        Annotate orientation and slice coordinates.
+    draw_cross : bool, default True
+        Draw thin crosshairs at the cut position.
+    colorbar : bool, default True
+        Display a colorbar.
+    colorbar_label : str | None, optional
+        Label for the colorbar.
+    black_bg : bool, default False
+        Use a black background.
+    title : str | None, optional
+        Optional figure title.
+    affine : array-like | None, optional
+        4×4 voxel-to-world affine required for raw NumPy arrays.
+    ax : Axes | None, optional
+        Target Matplotlib Axes.
+    subfig : SubFigure | None, optional
+        Target Matplotlib SubFigure.
+    style : str | Style | None, optional
+        Per-call style override.
+    **kwargs
+        Forwarded to ``nilearn.plotting.plot_stat_map``.
+    """
     nl_plotting = _import_nilearn_plotting()
     img = _ensure_nifti_image(data, affine=affine)
 
@@ -2113,9 +2677,50 @@ def plot_glass_brain_map(
     style: str | Style | None = None,
     **kwargs: Any,
 ) -> Axes:
-    """Render a glass-brain projection via ``nilearn.plotting.plot_glass_brain``."""
+    """Render a glass-brain projection via ``nilearn.plotting.plot_glass_brain``.
+
+    Parameters
+    ----------
+    data : nibabel image | array-like | path
+        3-D volume or NIfTI statistical map.
+    display_mode : str, default 'ortho'
+        Projection mode (e.g. ``'ortho'``, ``'lyrz'``, ``'lzry'``).
+    cut_coords : sequence of float | int | None, optional
+        Optional projection slice coordinates.
+    threshold : float | str | None, default 'auto'
+        Threshold below which voxels are hidden; ``'auto'`` keeps the strongest fifth.
+    cmap : str | Colormap | None, optional
+        Colormap override.
+    vlim : tuple of float | None, optional
+        Explicit color limits ``(vmin, vmax)``.
+    plot_abs : bool, default True
+        Show absolute values (keeps negative peaks visible); ``False`` preserves sign.
+    annotate : bool, default True
+        Annotate orientation labels.
+    colorbar : bool, default True
+        Display a colorbar.
+    colorbar_label : str | None, optional
+        Label for the colorbar.
+    black_bg : bool, default False
+        Use a black background.
+    title : str | None, optional
+        Optional figure title.
+    affine : array-like | None, optional
+        4×4 voxel-to-world affine required for raw NumPy arrays.
+    ax : Axes | None, optional
+        Target Matplotlib Axes.
+    subfig : SubFigure | None, optional
+        Target Matplotlib SubFigure.
+    style : str | Style | None, optional
+        Per-call style override.
+    **kwargs
+        Forwarded to ``nilearn.plotting.plot_glass_brain``.
+    """
     nl_plotting = _import_nilearn_plotting()
     img = _ensure_nifti_image(data, affine=affine)
+    if plot_abs and np.nanmin(np.asarray(img.dataobj)) < 0:  # Nilearn sets the scale before it drops the sign
+        img = type(img)(np.abs(img.get_fdata()), img.affine)
+        remind("The map shows absolute values; signs are not shown (plot_abs=False keeps the sign).")
     if threshold == "auto":  # the strongest fifth of the voxels, as Nilearn does
         values = np.abs(np.asarray(img.dataobj, dtype=float))
         threshold = float(np.nanpercentile(values[values > 0], 80)) if (values > 0).any() else None
