@@ -7,15 +7,24 @@
 
 [中文说明](https://github.com/lehu20001216-cpu/brain-plot/blob/main/README.zh-CN.md) · [Install](#install) · [All figures](#all-figures) · [Changes](https://github.com/lehu20001216-cpu/brain-plot/blob/main/CHANGELOG.md)
 
-| [ERP by region](#erp-by-region) | [Maps over time](#erp-and-scalp-maps) |
-|:-:|:-:|
-| <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-regions.png" width="430" alt="ERP waveforms of four conditions at four regions, on one voltage scale"> | <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-maps.gif" width="430" alt="The scalp maps of faces and cars change while a line moves along the waveforms"> |
-| **[ERP and scalp maps](#erp-and-scalp-maps)** | **[Behaviour](#behaviour)** |
-| <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-maps.png" width="430" alt="ERP waveforms at PO8 beside a table of scalp maps, object by image"> | <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/behavior.png" width="380" alt="Response times of four conditions as rainclouds"> |
-| **[Time and frequency](#time-and-frequency)** | **[Microstates](#microstates)** |
-| <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/time-frequency.png" width="360" alt="Time-frequency power with scalp maps at two points"> | <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/microstates.png" width="430" alt="Four microstate templates above butterfly plots of two conditions with their segments"> |
-| **[Significant clusters](#cluster-permutation-tests)** | **[Every electrode and time](#cluster-permutation-tests)** |
-| <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/cluster-waves.png" width="430" alt="Four significant clusters, each with a scalp map and waveforms"> | <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/cluster-columns.png" width="430" alt="Two contrasts as electrode by time images above scalp maps of six windows"> |
+<table>
+<tr>
+<td width="50%" align="center"><b><a href="#erp-by-region">ERP by region</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-regions.png" width="430" alt="ERP waveforms of four conditions at four regions, on one voltage scale"></td>
+<td width="50%" align="center"><b><a href="#erp-and-scalp-maps">Maps over time</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-maps.gif" width="430" alt="The scalp maps of faces and cars change while a line moves along the waveforms"></td>
+</tr>
+<tr>
+<td width="50%" align="center"><b><a href="#erp-and-scalp-maps">ERP and scalp maps</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-maps.png" width="430" alt="ERP waveforms at PO8 beside a table of scalp maps, object by image"></td>
+<td width="50%" align="center"><b><a href="#behaviour">Behaviour</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/behavior.png" width="380" alt="Response times of four conditions as rainclouds"></td>
+</tr>
+<tr>
+<td width="50%" align="center"><b><a href="#time-and-frequency">Time and frequency</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/time-frequency.png" width="360" alt="Time-frequency power with scalp maps at two points"></td>
+<td width="50%" align="center"><b><a href="#microstates">Microstates</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/microstates.png" width="430" alt="Four microstate templates above butterfly plots of two conditions with their segments"></td>
+</tr>
+<tr>
+<td width="50%" align="center"><b><a href="#cluster-permutation-tests">Significant clusters</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/cluster-waves.png" width="430" alt="Four significant clusters, each with a scalp map and waveforms"></td>
+<td width="50%" align="center"><b><a href="#cluster-permutation-tests">Every electrode and time</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/cluster-columns.png" width="430" alt="Two contrasts as electrode by time images above scalp maps of six windows"></td>
+</tr>
+</table>
 
 The data come with the package, so every figure on this page can be drawn right after the installation.
 The title of a figure leads to its code.

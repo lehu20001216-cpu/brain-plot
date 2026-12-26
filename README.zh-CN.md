@@ -7,15 +7,24 @@
 
 [English](https://github.com/lehu20001216-cpu/brain-plot/blob/main/README.md) · [安装](#安装) · [全部图种](#全部图种) · [更新记录](https://github.com/lehu20001216-cpu/brain-plot/blob/main/CHANGELOG.md)
 
-| [分脑区的 ERP](#分脑区的-erp) | [随时间变化的地形图](#erp-和地形图) |
-|:-:|:-:|
-| <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-regions.png" width="430" alt="四个条件在四个脑区的 ERP 波形，共用同一电压刻度"> | <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-maps.gif" width="430" alt="时间线沿波形移动，人脸和汽车的地形图随之变化"> |
-| **[ERP 和地形图](#erp-和地形图)** | **[行为](#行为)** |
-| <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-maps.png" width="430" alt="PO8 的 ERP 波形，右边是物体乘图像的地形图"> | <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/behavior.png" width="380" alt="四个条件反应时的 raincloud 图"> |
-| **[时频](#时频)** | **[微状态](#微状态)** |
-| <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/time-frequency.png" width="360" alt="时频功率图和两个时频点的地形图"> | <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/microstates.png" width="430" alt="四个微状态模板，下方是两个条件的蝴蝶图和分段"> |
-| **[显著的 cluster](#cluster-permutation-检验)** | **[全部电极和时间点](#cluster-permutation-检验)** |
-| <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/cluster-waves.png" width="430" alt="四个显著 cluster，各有一张地形图和波形"> | <img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/cluster-columns.png" width="430" alt="两个对比的电极乘时间图，下方是六个时间窗的地形图"> |
+<table>
+<tr>
+<td width="50%" align="center"><b><a href="#分脑区的-erp">分脑区的 ERP</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-regions.png" width="430" alt="四个条件在四个脑区的 ERP 波形，共用同一电压刻度"></td>
+<td width="50%" align="center"><b><a href="#erp-和地形图">随时间变化的地形图</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-maps.gif" width="430" alt="时间线沿波形移动，人脸和汽车的地形图随之变化"></td>
+</tr>
+<tr>
+<td width="50%" align="center"><b><a href="#erp-和地形图">ERP 和地形图</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/erp-maps.png" width="430" alt="PO8 的 ERP 波形，右边是物体乘图像的地形图"></td>
+<td width="50%" align="center"><b><a href="#行为">行为</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/behavior.png" width="380" alt="四个条件反应时的 raincloud 图"></td>
+</tr>
+<tr>
+<td width="50%" align="center"><b><a href="#时频">时频</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/time-frequency.png" width="360" alt="时频功率图和两个时频点的地形图"></td>
+<td width="50%" align="center"><b><a href="#微状态">微状态</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/microstates.png" width="430" alt="四个微状态模板，下方是两个条件的蝴蝶图和分段"></td>
+</tr>
+<tr>
+<td width="50%" align="center"><b><a href="#cluster-permutation-检验">显著的 cluster</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/cluster-waves.png" width="430" alt="四个显著 cluster，各有一张地形图和波形"></td>
+<td width="50%" align="center"><b><a href="#cluster-permutation-检验">全部电极和时间点</a></b><br><br><img src="https://raw.githubusercontent.com/lehu20001216-cpu/brain-plot/main/docs/images/cluster-columns.png" width="430" alt="两个对比的电极乘时间图，下方是六个时间窗的地形图"></td>
+</tr>
+</table>
 
 示例数据随包自带，装好之后就能画出本页的每一张图。
 点图的标题，可以跳到它的代码。
