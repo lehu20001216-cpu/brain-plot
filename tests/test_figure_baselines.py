@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import warnings
 
 import matplotlib
 
@@ -72,7 +73,11 @@ def test_the_figures_of_a_page_have_not_changed(page, tmp_path):
     if page == ROOT / "docs/figures/microstate/plot_templates.py":
         pytest.importorskip("pycrostates")
     qa_results: dict[str, dict] = {}
-    drawn = dict(figures(page, qa_results=qa_results))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", FutureWarning)
+        drawn = dict(figures(page, qa_results=qa_results))
+    old = [str(w.message) for w in caught if issubclass(w.category, FutureWarning)]
+    assert not old, f"the page uses a deprecated argument: {old[0]}"
     qa_failures = []
     for name, report in qa_results.items():
         if report["fail_count"]:
