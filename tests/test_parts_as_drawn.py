@@ -1,5 +1,6 @@
 """Figures that draw with their own defaults: every setting of every part shows, and nothing is accepted in vain."""
 
+import functools
 import inspect
 
 import matplotlib
@@ -10,6 +11,7 @@ import pytest
 matplotlib.use("Agg")
 import mne
 from test_parts import SAMPLE, STYLE_SAMPLE, differs
+from test_parts import settings as single_settings
 
 import brainplot as bp
 from brainplot._namespace import FIGURES
@@ -255,12 +257,46 @@ def pixels(d):
     return np.asarray(d.fig.canvas.buffer_rgba()).copy()
 
 
+@functools.cache
+def plain(name):
+    return pixels(DRAW[name]())
+
+
 def settings(name):
     for arg, (part, prop) in flat_names(VARIANTS.get(name, name)).items():
         if arg == "image" and "topomap" in name:  # a map without its surface is refused
             continue
         if not {part, arg} & ABSENT.get(name, set()):
             yield arg, (False,) if prop is None else (({**SAMPLE, "loc": "upper right"})[prop], *OTHER.get(prop, ()))
+
+
+# drawn in some combined figure as another kind of object than in the single figures
+DRAWN_OTHERWISE = {"band", "link", "mark", "sensor"}
+
+
+def tried(name):
+    """All settings of a single figure. Of a combined one, whose panels are single figures: each part hidden, all properties of
+    the parts DRAWN_OTHERWISE, and one property of each other part, another one in the next figure."""
+    if name not in COMBINED:
+        yield from settings(name)
+        return
+    parts, flat = {}, flat_names(name)
+    for arg, values in settings(name):
+        part, prop = flat[arg]
+        if prop is None or part in DRAWN_OTHERWISE:
+            yield arg, values
+        else:
+            parts.setdefault(part, []).append((arg, values))
+    turn = list(COMBINED).index(name)
+    yield from (found[turn % len(found)] for found in parts.values())
+
+
+def test_every_property_is_tried_somewhere():
+    def properties(names, of):
+        return {flat_names(VARIANTS.get(n, n))[arg] for n in names for arg, _ in of(n)}
+
+    alone = {(part, next(iter(look)) if look else None) for _, part, look in single_settings()}
+    assert properties(COMBINED, settings) <= properties(DRAW, tried) | alone
 
 
 def test_every_figure_is_covered():
@@ -272,9 +308,9 @@ def test_every_figure_is_covered():
 @pytest.mark.slow
 @pytest.mark.parametrize("name", DRAW)
 def test_every_setting_shows(name):
-    plain, unseen = pixels(DRAW[name]()), []
-    for arg, values in settings(name):
-        if not any(differs(plain, pixels(DRAW[name](**{arg: value}))) for value in values):
+    unseen = []
+    for arg, values in tried(name):
+        if not any(differs(plain(name), pixels(DRAW[name](**{arg: value}))) for value in values):
             unseen.append(arg)
     assert not unseen
 
@@ -282,10 +318,10 @@ def test_every_setting_shows(name):
 @pytest.mark.slow
 @pytest.mark.parametrize("name", DRAW)
 def test_every_style_argument_shows_or_is_refused(name):
-    plain, unseen = pixels(DRAW[name]()), []
+    unseen = []
     for key, value in STYLE_SAMPLE.items():
         try:
-            if not differs(plain, pixels(DRAW[name](**{key: value}))):
+            if not differs(plain(name), pixels(DRAW[name](**{key: value}))):
                 unseen.append(key)
         except (TypeError, ValueError) as exc:
             assert key in str(exc)
