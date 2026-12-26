@@ -15,6 +15,7 @@ from ._design import factors_of, shown
 from ._inputs import averaged, check_channels, measurement_mask
 from ._people import check_averages, for_figure, holds_evokeds
 from ._style import resolve_style
+from ._slide_helpers import scalp_channels, without_bads
 
 HEIGHT_MM = 34.0  # of every data box
 ROW_GAP_MM = 5.0
@@ -287,7 +288,7 @@ class Maps(Panel):
                 arr_scale, _, is_voltage = parse_eeg_unit(self.options.get("unit"), is_evoked=False)
                 if is_voltage and arr_scale != 1.0:
                     data = {name: [m * arr_scale for m in maps] for name, maps in data.items()}
-        good = [i for i, ch in enumerate(info["ch_names"]) if ch not in info["bads"]]
+        good = [i for i in scalp_channels(info) if info["ch_names"][i] not in info["bads"]]
         for name, row in data.items():
             check_channels(np.stack(row, axis=1)[good], [info["ch_names"][i] for i in good], f"Scalp map {name!r}")
         rows, names = list(data.values()), list(data)
@@ -336,8 +337,7 @@ class Maps(Panel):
     @property
     def largest(self) -> float:
         """The largest value on show."""
-        good = [ch not in self.info["bads"] for ch in self.info["ch_names"]]
-        return max(float(np.abs(m[good]).max()) for m in self.maps)
+        return max(float(np.abs(without_bads(m, self.info)[0]).max()) for m in self.maps)
 
     @property
     def crossed(self) -> tuple[list[str], list[str], list[int]] | None:

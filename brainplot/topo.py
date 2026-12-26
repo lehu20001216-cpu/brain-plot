@@ -119,6 +119,7 @@ def _plot_uncertainty_direct(
         cmap=MAGNITUDE_CMAP,
         ax=ax_unc,
         style=style,
+        ch_type=kwargs.get("ch_type"),
     )
     ax_unc.set_title(
         f"Uncertainty ({uncertainty_label})", fontproperties=house_font(active.title_size), color=active.ink, pad=4
@@ -133,6 +134,46 @@ def _plot_uncertainty_direct(
             style_colorbar(cb_u, vlim=(0.0, vmax_u), label=uncertainty_label)
 
     return Display(fig, [ax_mean, ax_unc], kind="topo_uncertainty")
+
+
+def _in_microvolts(data: Any, uncertainty: Any, kwargs: dict[str, Any]) -> tuple[Any, Any]:
+    """Values given in V or mV as µV, the unit of the maps, so that their colour limits are in it too."""
+    import numpy as np
+
+    from ._inputs import parse_eeg_unit
+    from ._masks import check_volts_array
+
+    unit = kwargs.get("unit")
+    if unit not in ("V", "mV"):
+        return data, uncertainty
+    scale = parse_eeg_unit(unit)[0]
+    if not hasattr(data, "info"):  # an Evoked is in volts whatever the unit
+        data = np.asarray(data, dtype=float)
+        check_volts_array(data, unit, caller="bp.topo.topomap")
+        data = data * scale
+    kwargs["unit"] = "uV"
+    return data, None if uncertainty is None else np.asarray(uncertainty, dtype=float) * scale
+
+
+def _people_by_channels(evokeds: Any, times: Any) -> Any:
+    """One row of µV per person, at one time, over a ``(start, end)`` or over everything."""
+    import numpy as np
+
+    if len(evokeds) < 2:
+        raise ValueError("error= and method= show the spread over people; give the averages of two people or more.")
+    if any(ev.ch_names != evokeds[0].ch_names for ev in evokeds):
+        raise ValueError("The averages must have the same channels in the same order.")
+    rows = []
+    for ev in evokeds:
+        t = np.asarray(ev.times, dtype=float)
+        if times is None:
+            at = np.ones(t.size, dtype=bool)
+        elif np.isscalar(times):
+            at = [int(np.argmin(np.abs(t - float(times))))]
+        else:
+            at = measurement_mask(t, min(times), max(times))
+        rows.append(np.asarray(ev.data[:, at], dtype=float).mean(axis=1) * 1e6)
+    return np.array(rows)
 
 
 def plot(
@@ -252,6 +293,12 @@ def plot(
                 ):
                     kwargs.setdefault("times", float(second))
 
+            one = [data] if hasattr(data, "nave") else data
+            from_people = uncertainty is None and isinstance(one, (list, tuple)) and hasattr((*one, None)[0], "nave")
+            if from_people:
+                kwargs.setdefault("info", one[0].info)
+                data, kwargs["unit"] = _people_by_channels(one, kwargs.pop("times", None)), "uV"
+            data, uncertainty = _in_microvolts(data, uncertainty, kwargs)
             method = str(kwargs.pop("method", "adjacent"))
             error_mode = str(kwargs.pop("error", "se")).strip().lower()
             if error_mode not in ("se", "sd") or (error_mode == "sd" and method != "adjacent"):
@@ -266,55 +313,19 @@ def plot(
 
             prov_steps: list[dict[str, Any]] = []
             if uncertainty is None:
-                if (
-                    isinstance(data, (list, tuple))
-                    and len(data) >= 2
-                    and (type(data[0]).__module__ or "").startswith("mne")
-                    and "Evoked" in type(data[0]).__name__
-                ):
-                    kwargs.setdefault("info", data[0].info)
-                    t_raw = kwargs.pop("times", None)
-                    t_win = t_raw if t_raw is not None and not np.isscalar(t_raw) else None
-                    t_val = float(t_raw) if t_raw is not None and np.isscalar(t_raw) else None
-                    ev_vecs = []
-                    for ev in data:
-                        if t_win is not None:
-                            t_arr = np.asarray(ev.times, dtype=float)
-                            mask = measurement_mask(t_arr, min(t_win), max(t_win))
-                            vec = np.asarray(ev.data[:, mask], dtype=float).mean(axis=1)
-                        elif t_val is not None:
-                            t_idx = int(np.argmin(np.abs(np.asarray(ev.times, dtype=float) - float(t_val))))
-                            vec = np.asarray(ev.data[:, t_idx], dtype=float)
-                        else:
-                            vec = np.asarray(ev.data, dtype=float).mean(axis=1)
-                        ev_vecs.append(vec * 1e6)
-                    mat = np.asarray(ev_vecs, dtype=float)
-                    data = mat.mean(axis=0)
-                    sd = mat.std(axis=0, ddof=1)
-                    uncertainty = sd / np.sqrt(mat.shape[0]) if error_mode == "se" else sd
-                    kwargs.setdefault("unit", "uV")
+                arr = np.asarray(data, dtype=float)
+                if arr.ndim == 2 and arr.shape[0] >= 2:
+                    data = arr.mean(axis=0)
+                    sd = arr.std(axis=0, ddof=1)
+                    uncertainty = sd / np.sqrt(arr.shape[0]) if error_mode == "se" else sd
                     kwargs.setdefault("uncertainty_label", error_mode.upper())
                     prov_steps.append(
                         {
-                            "step": "topo_uncertainty_from_evoked",
+                            "step": f"topo_uncertainty_from_{'evoked' if from_people else 'array'}",
                             "status": "applied",
-                            "params": {"n_subjects": int(mat.shape[0]), "error": error_mode},
+                            "params": {"n_subjects": int(arr.shape[0]), "error": error_mode},
                         }
                     )
-                else:
-                    arr = np.asarray(data, dtype=float)
-                    if arr.ndim == 2 and arr.shape[0] >= 2:
-                        data = arr.mean(axis=0)
-                        sd = arr.std(axis=0, ddof=1)
-                        uncertainty = sd / np.sqrt(arr.shape[0]) if error_mode == "se" else sd
-                        kwargs.setdefault("uncertainty_label", error_mode.upper())
-                        prov_steps.append(
-                            {
-                                "step": "topo_uncertainty_from_array",
-                                "status": "applied",
-                                "params": {"n_subjects": int(arr.shape[0]), "error": error_mode},
-                            }
-                        )
 
             disp = _plot_uncertainty_direct(data, uncertainty, **kwargs)
             from ._caption import note_topomap
@@ -548,6 +559,7 @@ def _hop_gif(data: Any, path: Any, info: Any = None, **kwargs: Any) -> Any:
     """Write an animated hypothetical outcome plot (one bootstrap mean map per frame) and return its path."""
     from ._render.topo_uncertainty import hop_gif as write
 
+    data, _ = _in_microvolts(data, None, kwargs)
     return write(data, path, info=info, **kwargs)
 
 

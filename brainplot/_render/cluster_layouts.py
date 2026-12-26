@@ -24,7 +24,7 @@ from .._masks import (
     rows_of,
 )
 from .._parts import call_scope, part_looks, shared_colorbar, shared_legend, size_in, tag, trial
-from .._slide_helpers import centred
+from .._slide_helpers import centred, scalp_channels
 from .._style import resolve_style
 from ._axes import (
     apply_style,
@@ -353,11 +353,13 @@ def _draw_columns_rasters(
     W, H, left_m, cw, col_gap = geom["W"], geom["H"], geom["left_m"], geom["cw"], geom["col_gap"]
     sub_h, g_tops, row_h_mm = geom["sub_h"], geom["g_tops"], geom["row_h_mm"]
     raster_im = primary_ax = None
+    rasters = []
     tick_stride = max(1, int(np.ceil(2.4 / row_h_mm)))
     for c_idx, entry in enumerate(parsed):
         x0 = left_m + c_idx * (cw + col_gap)
         for g_idx, (gname, g_inds) in enumerate(groups):
             ax = fig.add_axes(_mm_rect(x0, g_tops[g_idx], cw, sub_h[g_idx], W, H))
+            rasters.append(ax)
             apply_style(ax, style, mode="cluster")
             raster_im = draw_cluster_raster(
                 ax, entry["arr"][g_inds], entry["sig"][g_inds], "full", ts, raster_palette, rvmin, rvmax
@@ -402,6 +404,7 @@ def _draw_columns_rasters(
                     entry["title"], fontproperties=house_font(7.0), fontweight="bold", color=active.ink, pad=4.0
                 )
 
+    primary_ax._brainplot_same_time = rasters  # for xlim=
     raster_block_h = geom["raster_block_h"]
     cbar_h = min(raster_block_h, max(20.0, raster_block_h * 0.72))
     _draw_short_colorbar(
@@ -1007,6 +1010,10 @@ def plot_cluster_waves(
     tensor_b, ep_times_b, ch_b, info_b = _load_evoked_condition(raw_b, name_b, caller)
     _validate_paired_evokeds("topomap_waveform", name_a, ch_a, ep_times_a, info_a, name_b, ch_b, ep_times_b, info_b)
 
+    if len(ch_a) not in np.shape(result[0] if isinstance(result, tuple) else result):  # tested without its EOG
+        keep = scalp_channels(info_a)
+        tensor_a, tensor_b = tensor_a[:, keep, :], tensor_b[:, keep, :]
+        ch_a, info_a = [ch_a[i] for i in keep], mne.pick_info(info_a, keep)
     epoch_times, stat_times = ep_times_a, (seconds(times) if times is not None else ep_times_a)
     bads = set(info_a.get("bads") or [])
     good_idx = [i for i, ch in enumerate(ch_a) if ch not in bads]

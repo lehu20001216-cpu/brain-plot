@@ -4,6 +4,8 @@
 
 **本页使用的是模拟数据。** brainplot 不自带连续脑电记录，这里用固定随机种子生成一段 60 秒、
 已知真实响应的模拟脑电，用 :class:`mne.decoding.ReceptiveField` 估计 TRF，再把估计结果和真实响应画在一起。
+
+``mne.decoding`` 需要 scikit-learn，brainplot 不会自动安装它：``pip install scikit-learn``。
 """
 
 # %%

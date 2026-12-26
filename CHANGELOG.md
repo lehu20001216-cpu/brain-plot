@@ -27,6 +27,19 @@ Fixed: figures that showed something else than the data, without a word.
 - `bp.compose` shares a key only between panels with the same line styles, and a colour bar only between panels with the
   same colour map and quantity.
 - `erp.waveform_topomap(windows=)` past 10 s is no longer read as milliseconds.
+- `topo.topomap` with `uncertainty=`, `error=` or `method=` and values in V or mV has its colour limits in µV, like the map.
+- `stats.raster_topomap(xlim=)` with several contrasts crops every raster, not one of them.
+- `behavior` figures leave missing values out of a dict of columns, as they do for a DataFrame.
+- `stats.null(tail=-1)` shows all values when they are negative and names the cut-off after its own tail (5%, not 95%).
+- `tfr.psd(ci=)` in dB: where the interval reaches zero power, the band ends at the lowest value on show, not at -300 dB,
+  and the caption says so. The captions of `psd` and `decoding` also name the interval that brainplot computed.
+
+Fixed: figures that stopped with an error.
+
+- Scalp maps leave out eye, muscle and trigger channels, so averages from `.erp` and `-ave.fif` files need no `pick("eeg")`
+  first. The cluster figures take a test of the EEG channels of such data. `topomap(picks="eeg")` works.
+- `topo.topomap` of a table draws `error=` and `method=` over its people, and `times=[0.13]` is one map per condition.
+  What it cannot draw at once now comes with the arguments that work.
 
 ## 0.1.1
 

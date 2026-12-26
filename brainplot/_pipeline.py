@@ -225,6 +225,8 @@ def _time_axes_context(disp: Display, target_ax: Any) -> tuple[list[Any], Any, s
     except Exception:
         pass
 
+    for a in getattr(target_ax, "_brainplot_same_time", ()):
+        _add(a)
     fig_name = call_figure()
     if fig_name in ("erpimage_waveform", "waveform_tfr"):
         for a in data_axes:

@@ -105,13 +105,26 @@ def _head_centre_y(info) -> float:
     return y0 if 0.002 < abs(y0) < 0.04 else 0.0  # already centred, or names that do not fit the positions
 
 
+_OFF_SCALP = frozenset(
+    "eog ecg emg stim misc resp bio syst exci ias gof chpi temperature gsr ref_meg eyegaze pupil".split()
+)
+
+
+def scalp_channels(info):
+    """Places in ``info`` of the channels a map can show: no eye, muscle or trigger channels."""
+    kinds = info.get_channel_types()
+    return [i for i, kind in enumerate(kinds) if kind not in _OFF_SCALP] or list(range(len(kinds)))
+
+
 def common_sphere(info):
     """One explicit head sphere (x, y, z, r in m) for every map: centred so that Cz lies in the middle of the head,
     radius = 1.01 × the outermost projected electrode (MNE clips the image at that radius), so the coloured disc never
     extends beyond the drawn head. (A sphere fitted to the electrodes moved the origin up ~4 cm and pushed electrodes
     outside the outline.)"""
+    from mne import pick_info
     from mne.channels.layout import _find_topomap_coords
 
+    info = pick_info(info, scalp_channels(info))
     places = np.array([ch["loc"][:3] for ch in info["chs"]])
     if len(lost := np.flatnonzero(~np.isfinite(places).all(axis=1) | ~places.any(axis=1))):
         names = ", ".join(info["ch_names"][i] for i in lost[:8]) + (" and more" if len(lost) > 8 else "")
@@ -663,9 +676,9 @@ def to_info_order(maps: np.ndarray, ch_names, info) -> np.ndarray:
 
 
 def without_bads(maps, info):
-    """``maps`` (… × channels in info order) and ``info`` without the channels marked bad: no map shows them."""
+    """``maps`` (… × channels in info order) and ``info`` without the channels that no map shows: bad or off the scalp."""
     maps, bads = np.asarray(maps, dtype=float), set(info["bads"])
-    good = [i for i, name in enumerate(info["ch_names"]) if name not in bads]
+    good = [i for i in scalp_channels(info) if info["ch_names"][i] not in bads]
     if len(good) == len(info["ch_names"]) or maps.shape[-1] != len(info["ch_names"]):
         return maps, info
     if not good:

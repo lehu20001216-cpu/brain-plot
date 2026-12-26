@@ -945,7 +945,8 @@ def for_figure(
     if figure == "difference":
         options["_from_table"] = True
     if figure in _MAPS:
-        data = {name: mean_evoked(evs, name) for name, evs in data.items()}
+        if not {"error", "method"} & set(options):  # the spread over people needs every one of them
+            data = {name: mean_evoked(evs, name) for name, evs in data.items()}
         if len(data) == 1 and figure != "waveform_topomap":
             data = next(iter(data.values()))
     places, at = {}, 0  # of the columns in the names, where a level may hold several factors: "Face/Intact"

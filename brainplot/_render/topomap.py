@@ -12,6 +12,7 @@ from brainplot._inputs import check_channels, check_mne_volts, parse_eeg_unit, r
 from brainplot._masks import check_volts_array
 from brainplot._parts import LOOKS, note, part_looks, size_in, tag
 from brainplot._style import resolve_active_style
+from brainplot._slide_helpers import scalp_channels
 from brainplot._render._axes import apply_style, house_font, new_ax, own_colorbar, style_colorbar
 
 from .._inputs import measurement_mask
@@ -156,8 +157,11 @@ def _picked_info(info, picks, ch_type):
     good = [i for i, name in enumerate(names) if name not in info["bads"]]
     channel_types = info.get_channel_types()
     if picks is None:
-        idx = [i for i in good if ch_type is None or channel_types[i] == ch_type]
+        shown = set(scalp_channels(info))
+        idx = [i for i in good if (i in shown if ch_type is None else channel_types[i] == ch_type)]
     else:
+        if isinstance(picks, str) and picks not in names and picks in channel_types:
+            picks = [i for i in good if channel_types[i] == picks]
         if isinstance(picks, (str, int, np.integer)):
             picks = [picks]
         idx = []

@@ -12,7 +12,7 @@ import numpy as np
 from .._design import shown
 from .._house import ERP_CMAP
 from .._inputs import seconds
-from .._masks import ci_half_width, parse_ci_spec, resolve_mask, titled_windows
+from .._masks import ci_caption_text, ci_half_width, parse_ci_spec, resolve_mask, titled_windows
 from .._tokens import MAGNITUDE_CMAP
 from .._parts import call_figure, note, tag, with_colors, with_colors_and_dashes
 from ..compute import p_text
@@ -35,6 +35,7 @@ def named_curves(data: Mapping[str, Any], ci: Any = None) -> dict[str, Any]:
     if all(v.ndim == 2 and len(v) > 1 for v in rows.values()):
         if ci_kind != "none":
             out["ci"] = np.stack([ci_half_width(v, ci) for v in rows.values()])
+            out["band_label"] = ci_caption_text(ci)
         out["counts"] = {k: len(v) for k, v in rows.items()}
     return out
 
@@ -223,7 +224,8 @@ def plot_null(
     active = apply_style(ax, style)
     cut = float(np.quantile(x, 1 - alpha if side == 1 else alpha))
     start = 0.0 if x.min() >= 0 else float(x.min()) * 1.02
-    n, edges, bars = ax.hist(x, bins=np.linspace(start, float(x.max()) * 1.02, bins + 1), color="#C9CCD1", lw=0)
+    stop = float(x.max()) * (1.02 if x.max() > 0 else 0.98)
+    n, edges, bars = ax.hist(x, bins=np.linspace(start, stop, bins + 1), color="#C9CCD1", lw=0)
     for b, left, right in zip(bars, edges, edges[1:]):
         if left >= cut if side == 1 else right <= cut:
             b.set_facecolor(active.muted)
@@ -231,12 +233,13 @@ def plot_null(
     tag("reference", ax.axvline(cut, color=active.muted, lw=0.8, ls=(0, (4, 3))))
     top = float(n.max())
     ax.set_ylim(0, top * 1.28)
-    end = max(x.max(), obs.max()) * 1.05
+    end = max(x.max(), obs.max())
+    end *= 1.05 if end > 0 else 0.95
     start = min(start, float(obs.min()) * 1.05)
     ax.set_xlim(start, end)
     renderer, wide = measure_on(ax), ax.get_window_extent().width
     limit = ax.annotate(
-        f"{100 * (1 - alpha):g}%",
+        f"{100 * (1 - alpha if side == 1 else alpha):g}%",
         (cut, top * 1.0),
         xytext=(3, 0),
         textcoords="offset points",
