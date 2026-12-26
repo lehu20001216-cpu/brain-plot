@@ -156,3 +156,22 @@ def test_the_example_data_come_without_messages(capsys):
     with mne.utils.use_log_level("INFO"):
         bp.datasets.n170_average()
     assert capsys.readouterr().out == ""
+
+
+def test_a_band_that_cannot_be_drawn_is_refused():
+    with pytest.raises(ValueError, match="not widths"):
+        bp.stats.timecourse(np.ones(51), times=T, ci=np.full(51, 0.1))
+    with pytest.raises(ValueError, match="row per person"):
+        bp.stats.timecourse(np.ones(51), times=T, ci=True)
+
+
+def test_one_contrast_takes_one_window_and_a_named_one_several():
+    with pytest.raises(ValueError, match="name the contrast"):
+        bp.stats.raster_topomap(VALUES, times=T, info=_info(), windows=WINDOWS)
+    assert bp.stats.raster_topomap({"A": VALUES}, times=T, info=_info(), windows=WINDOWS).fig.axes
+
+
+def test_separate_channels_of_several_spectra_are_refused():
+    spectrum = bp.datasets.n170_trials()[0].compute_psd(fmax=30, verbose="ERROR").average()
+    with pytest.raises(ValueError, match="combine"):
+        bp.tfr.psd({"A": spectrum, "B": spectrum}, combine=False)

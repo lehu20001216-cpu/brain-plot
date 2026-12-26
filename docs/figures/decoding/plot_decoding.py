@@ -10,7 +10,7 @@ import brainplot as bp
 dec = bp.datasets.n170_decoding()
 times = dec["times"]
 
-bp.decoding.decoding(times, dec["face_car"].mean(axis=0), chance=0.5)
+bp.decoding.decoding(times, dec["face_car"].mean(axis=0))
 
 # %%
 # Significant times from permutation testing
@@ -22,7 +22,6 @@ bp.decoding.decoding(times, dec["face_car"].mean(axis=0), chance=0.5)
 bp.decoding.decoding(
     times,
     dec["face_car"].mean(axis=0),
-    chance=0.5,
     mask=dec["face_car_sig"],
 )
 
@@ -36,5 +35,4 @@ bp.decoding.decoding(
         "Scrambled face vs car": dec["scrambled"].mean(axis=0),
     },
     times=times,
-    chance=0.5,
 )

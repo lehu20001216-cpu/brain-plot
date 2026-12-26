@@ -10,7 +10,7 @@ import brainplot as bp
 
 vol = bp.datasets.n170_source()["volume"]
 
-bp.source.slice(vol, axis=2, colorbar_label="dSPM")
+bp.source.slice(vol, colorbar_label="dSPM")
 
 # %%
 # Sagittal and thresholded

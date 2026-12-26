@@ -6,27 +6,20 @@ Mean Face minus Car difference across 39 people at PO7/PO8/P7/P8, with a
 95 % interval.
 """
 
+import mne
 import numpy as np
 
 import brainplot as bp
 
 table = bp.datasets.n170()
-face = list(table.evoked[table.condition == "Face"])
-car = list(table.evoked[table.condition == "Car"])
-times = face[0].times
 roi = ["PO7", "PO8", "P7", "P8"]
-idx = [face[0].ch_names.index(ch) for ch in roi]
-
-diff_intact = (
-    np.array([(f.data[idx] - c.data[idx]).mean(0) for f, c in zip(face, car)])
-    * 1e6
-)
-sface = list(table.evoked[table.condition == "Scrambled face"])
-scar = list(table.evoked[table.condition == "Scrambled car"])
-diff_scr = (
-    np.array([(f.data[idx] - c.data[idx]).mean(0) for f, c in zip(sface, scar)])
-    * 1e6
-)
+intact = bp.difference(table, condition=("Face", "Car"))
+scrambled = bp.difference(table, condition=("Scrambled face", "Scrambled car"))
+times = intact.evoked.iloc[0].times
+waves = intact.evoked.apply(mne.Evoked.get_data, picks=roi, units="uV")
+diff_intact = np.mean(waves.tolist(), axis=1)
+waves = scrambled.evoked.apply(mne.Evoked.get_data, picks=roi, units="uV")
+diff_scr = np.mean(waves.tolist(), axis=1)
 
 bp.stats.timecourse(
     {"Intact": diff_intact, "Scrambled": diff_scr},
@@ -41,9 +34,7 @@ bp.stats.timecourse(
 #
 # Paired t-test against zero at each sample (FDR-corrected across time, q < 0.05).
 
-res = bp.compute.compute_paired_or_onesample_stats(
-    diff_intact, method="fdr", alpha=0.05
-)
+res = bp.compute.compute_paired_or_onesample_stats(diff_intact)
 bp.stats.timecourse(
     {"Face minus Car": diff_intact},
     times=times,

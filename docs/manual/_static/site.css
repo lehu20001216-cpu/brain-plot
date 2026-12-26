@@ -72,5 +72,5 @@ details.source pre {
 }
 
 /* The four figures of the homepage */
-table.home, table.home tr, table.home td { border: 0; background: none; text-align: center; vertical-align: top; }
+table.home, table.home tr:nth-child(n), table.home td { border: 0; background: none; text-align: center; vertical-align: top; }
 table.home img { max-height: 19rem; width: auto; background: #fff; }

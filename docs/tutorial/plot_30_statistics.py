@@ -20,8 +20,6 @@ test. The other shows where each cluster extends.
 # response to both pictures may have a small difference between them.
 # Subtract within people before testing across people.
 
-from operator import attrgetter
-
 import mne
 import numpy as np
 
@@ -34,14 +32,12 @@ print(paired.count())
 # %%
 # Now one row holds the averages of one person. Keep this order for
 # both the test and the waveforms. Each cell contains an Evoked object.
-# ``attrgetter("data")`` reads its array, just like ``evoked.data``.
+# :func:`brainplot.difference` pairs the conditions by participant.
+# MNE needs time before channels, so swap the last two axes.
 
-face = paired["Face"]
-car = paired["Car"]
-data = attrgetter("data")
-x_face = np.stack(face.map(data)).transpose(0, 2, 1)
-x_car = np.stack(car.map(data)).transpose(0, 2, 1)
-difference = x_face - x_car
+gap = bp.difference(table, condition=("Face", "Car"))
+waves = gap.evoked.map(mne.Evoked.get_data)
+difference = np.array(waves.tolist()).swapaxes(1, 2)
 print(difference.shape)
 
 # %%
@@ -57,7 +53,7 @@ print(difference.shape)
 # on the scalp. Check that the rows of the adjacency matrix follow the
 # channels of the data.
 
-first = face.iloc[0]
+first = gap.evoked.iloc[0]
 adjacency, names = mne.channels.find_ch_adjacency(first.info, "eeg")
 print(names == first.ch_names)
 
@@ -100,7 +96,7 @@ print(p_values[p_values < 0.05])
 # polarities or simply differ in amplitude. Give the original averages
 # to :func:`brainplot.stats.topomap_waveform` in subtraction order.
 
-conditions = {"Face": list(face), "Car": list(car)}
+conditions = {"Face": paired["Face"].tolist(), "Car": paired["Car"].tolist()}
 bp.stats.topomap_waveform(face_car, conditions=conditions)
 
 # %%
@@ -119,10 +115,11 @@ bp.stats.topomap_waveform(face_car, conditions=conditions)
 # comparison is between a face and its scrambled counterpart. Use the
 # same participants, neighbours and permutation settings.
 
-scrambled = paired["Scrambled face"]
-x_scrambled = np.stack(scrambled.map(data)).transpose(0, 2, 1)
+gap = bp.difference(table, condition=("Face", "Scrambled face"))
+waves = gap.evoked.map(mne.Evoked.get_data)
+difference = np.array(waves.tolist()).swapaxes(1, 2)
 face_scrambled = mne.stats.spatio_temporal_cluster_1samp_test(
-    x_face - x_scrambled, **options
+    difference, **options
 )
 print(face_scrambled[2][face_scrambled[2] < 0.05])
 

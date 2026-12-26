@@ -23,8 +23,6 @@ jobs:
         run: ruff check .
       - name: Run Ruff format check
         run: ruff format --check .
-      - name: Verify SKILL.md sync
-        run: python scripts/sync_skill_docs.py --check
       - name: Verify Skill-Library static contract
         run: python scripts/check_skill_library_contract.py
       - name: Verify .githooks executable mode

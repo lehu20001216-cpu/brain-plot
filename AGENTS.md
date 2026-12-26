@@ -20,7 +20,7 @@ Each fact has one place; other files link to it.
 | Why something was decided | `docs/adr/` |
 | How to test, the commit hook | `docs/testing.md` |
 | Install, first figure | `README.md`, `README.zh-CN.md` (same content) |
-| How an agent makes a figure | `SKILL.md` (copy: `brain-plot/SKILL.md`, `python scripts/sync_skill_docs.py`), `brain-plot/references/` |
+| How an agent makes a figure | `brain-plot/SKILL.md`, `brain-plot/references/` |
 | Which files are read | `docs/UNIVERSAL_INGESTION_GUIDE.md` |
 | Writing a plugin | `docs/REFERENCE_TO_PLUGIN_GUIDE.md`, `brain-plot/references/plugins.md` |
 | Building the website | `docs/README.md` |

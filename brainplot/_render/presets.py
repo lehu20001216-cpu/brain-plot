@@ -1320,6 +1320,10 @@ def plot_cluster_summary(
         vlim = (0.0 if statistic == "F" else -vmax, vmax)
     cmap = cmap or (CLUSTER_CMAP["F"] if statistic == "F" else active.cmap)
     win_norm = normalize_windows(windows)
+    if len(win_norm or ()) > 1:
+        raise ValueError(
+            "One contrast has one map, so give one window; for a map per window name the contrast: {'A - B': data}."
+        )
     if not win_norm:
         if sig_bool is not None and np.any(sig_bool):
             t_idx = np.where(sig_bool.any(axis=0))[0]

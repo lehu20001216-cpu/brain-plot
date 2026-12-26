@@ -5,6 +5,7 @@ Power spectrum
 Power spectral density computed from the 73 Face epochs of one participant, and from the 39 participants' Face and Car averages.
 """
 
+import mne
 import numpy as np
 from scipy.signal import welch
 
@@ -28,19 +29,16 @@ bp.tfr.psd(spectrum, aperiodic=True)
 table = bp.datasets.n170()
 roi = ["PO7", "PO8", "P7", "P8"]
 sfreq = table.evoked.iloc[0].info["sfreq"]
-by_cond = {}
-for name in ("Face", "Car"):
-    curves = []
-    for ev in table.loc[table.condition == name, "evoked"]:
-        f, p = welch(
-            ev.get_data(picks=roi).mean(axis=0) * 1e6, fs=sfreq, nperseg=128
-        )
-        curves.append(p)
-    by_cond[name] = np.array(curves)
-
+data = table.evoked.apply(mne.Evoked.get_data, picks=roi, units="uV")
+waves = np.mean(data.tolist(), axis=1)
+f, power = welch(waves, fs=sfreq, nperseg=128)
 mask = (f >= 1) & (f <= 20)
+power = power[:, mask]
 bp.tfr.psd(
-    {k: v[:, mask] for k, v in by_cond.items()},
+    {
+        "Face": power[table.condition == "Face"],
+        "Car": power[table.condition == "Car"],
+    },
     freqs=f[mask],
     ci=0.95,
     unit="µV²/Hz",

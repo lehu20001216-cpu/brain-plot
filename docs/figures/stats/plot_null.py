@@ -11,26 +11,19 @@ import numpy as np
 import brainplot as bp
 
 table = bp.datasets.n170()
-face = list(table.evoked[table.condition == "Face"])
-car = list(table.evoked[table.condition == "Car"])
+gap = bp.difference(table, condition=("Face", "Car"))
 roi = ["PO7", "PO8", "P7", "P8"]
-idx = [face[0].ch_names.index(ch) for ch in roi]
-win = (face[0].times >= 0.11) & (face[0].times <= 0.15)
-diff = np.array(
-    [
-        (f.data[idx][:, win] - c.data[idx][:, win]).mean()
-        for f, c in zip(face, car)
-    ]
+amps = gap.evoked.apply(
+    bp.compute.extract_window_amplitude,
+    times=None,
+    window=(0.11, 0.15),
+    ch_names=roi,
 )
-
+diff = amps.map(np.mean).to_numpy() * 1e6
 rng = np.random.default_rng(0)
-null = np.array(
-    [
-        np.abs((diff * rng.choice([-1.0, 1.0], size=len(diff))).mean()) * 1e6
-        for _ in range(500)
-    ]
-)
-observed = float(np.abs(diff.mean()) * 1e6)
+signs = rng.choice([-1, 1], size=(500, len(diff)))
+null = np.abs((signs * diff).mean(axis=1))
+observed = abs(diff.mean())
 
 bp.stats.null(
     null, observed=observed, xlabel="Absolute Face minus Car difference (µV)"

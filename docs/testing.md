@@ -18,7 +18,7 @@ Set `MPLBACKEND=Agg` where there is no display.
 
 ## The hook
 
-`.githooks/pre-commit` works on a copy of the staged files. It runs Ruff, `scripts/sync_skill_docs.py --check` and
+`.githooks/pre-commit` works on a copy of the staged files. It runs Ruff and
 `scripts/check_skill_library_contract.py`, then tests in this order, in four parts at once:
 
 1. the tests of wrong numbers and wrong input (`DATA_TESTS`);

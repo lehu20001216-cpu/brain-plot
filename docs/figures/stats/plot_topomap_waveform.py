@@ -17,13 +17,11 @@ car = list(table.evoked[table.condition == "Car"])
 
 info = face[0].info
 adjacency, _ = mne.channels.find_ch_adjacency(info, ch_type="eeg")
-x_diff = (
-    np.stack([ev.data for ev in face], axis=0)
-    - np.stack([ev.data for ev in car], axis=0)
-).transpose(0, 2, 1)
-
+gap = bp.difference(table, condition=("Face", "Car"))
+waves = gap.evoked.map(mne.Evoked.get_data)
+diff = np.array(waves.tolist()).swapaxes(1, 2)
 result = mne.stats.spatio_temporal_cluster_1samp_test(
-    x_diff,
+    diff,
     adjacency=adjacency,
     n_permutations=200,
     seed=0,
@@ -34,5 +32,4 @@ result = mne.stats.spatio_temporal_cluster_1samp_test(
 bp.stats.topomap_waveform(
     result,
     conditions={"Face": face, "Car": car},
-    alpha=0.05,
 )

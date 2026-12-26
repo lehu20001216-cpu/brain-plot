@@ -20,7 +20,7 @@ Figures of EEG for papers, from MNE objects, arrays and tables.
 
 .. code-block:: bash
 
-   python -m pip install git+https://github.com/lehu20001216-cpu/brain-plot
+   python -m pip install brainplot
 
 .. list-table::
    :class: home

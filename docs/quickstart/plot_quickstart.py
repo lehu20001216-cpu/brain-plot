@@ -82,42 +82,9 @@ gap = bp.difference(table, condition=("Face", "Car"))
 bp.erp.waveform(gap, picks=roi, hue="sex", ci=0.95)
 
 # %%
-# From MNE statistics to a figure
-# -------------------------------
+# See :ref:`Adding a statistical test <tut-waveform-test>` to mark clusters on a waveform.
+# For a test across electrodes and time, see :ref:`tut-statistics`.
 #
-# Paired cluster permutation test across 39 subjects (Face minus Car, mean over ``roi``):
-# 1000 permutations, two-sided cluster-forming threshold at ``p = 0.05`` (``t`` with ``df = 38``).
-# Pass MNE's four-tuple straight to ``mask=``.
-
-import numpy as np
-from mne.stats import permutation_cluster_1samp_test
-from scipy.stats import t as student_t
-
-face = np.stack(
-    [
-        ev.get_data(picks=roi).mean(axis=0)
-        for ev in table.query("condition == 'Face'")["evoked"]
-    ]
-)
-car = np.stack(
-    [
-        ev.get_data(picks=roi).mean(axis=0)
-        for ev in table.query("condition == 'Car'")["evoked"]
-    ]
-)
-diff = (face - car) * 1e6
-threshold = float(student_t.ppf(1 - 0.05 / 2, df=len(diff) - 1))
-clusters = permutation_cluster_1samp_test(
-    diff,
-    n_permutations=1000,
-    threshold=threshold,
-    seed=0,
-    out_type="mask",
-    verbose=False,
-)
-bp.erp.waveform(two, picks=roi, mask=clusters, alpha=0.05)
-
-# %%
 # Editing ``fig`` and ``ax``
 # --------------------------
 #
