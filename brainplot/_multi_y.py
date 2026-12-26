@@ -11,8 +11,9 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from ._auto import AUTO, OF_VALUES, is_off, say, table_roles
-from ._design import _panels, _positions, shown
+from ._design import _panels, _positions, _with_all_levels, shown
 from ._panels import panel_maker
+from ._parts import trial
 from ._pipeline import apply_post_plot_options, collect_post_plot_options
 
 __all__ = ["draw_multi_y", "is_multi_y"]
@@ -119,6 +120,7 @@ def draw_multi_y(
 ) -> Any:
     """Render one panel per measure in ``y=[...]`` via ``bp.compose``."""
     from ._assemble import compose
+    from ._signature import takes
 
     caller = f"bp.{domain}.{short}"
     measures = _validate_measures(kwargs.pop("y"), data, caller, kwargs)
@@ -137,6 +139,8 @@ def draw_multi_y(
 
     table = hasattr(data, "columns") and hasattr(data, "groupby")
     make_panel = panel_maker(f"{domain}.{short}", draw)
+    if table:
+        data = _with_all_levels(data, takes(figure), kwargs)
     base_kw = {k: v for k, v in kwargs.items() if v is not None}
     if within is not None:
         base_kw["within"] = within
@@ -166,11 +170,14 @@ def draw_multi_y(
             kw = {**base_kw, **only, "y": m, "split": False}
             if ylab is not None:
                 kw["ylabel"] = ylab
-            if ylim_m is not None:
-                kw["ylim"] = ylim_m
             if pv is not None:
                 kw["p_values"] = pv
-            row.append(make_panel(cell_data, *rest, title=names[cell] if r_i == 0 else None, **kw))
-        rows.append(row)
+            row.append((cell_data, kw))
+        if ylim_m is None:  # one scale for the panels of a measure
+            with trial():
+                seen = [draw(cell_data, *rest, style=style, **kw).ax.get_ylim() for cell_data, kw in row]
+            ylim_m = (min(map(min, seen)), max(map(max, seen)))
+        titles = [names[cell] if r_i == 0 else None for cell in order]
+        rows.append([make_panel(d, *rest, title=t, ylim=ylim_m, **kw) for t, (d, kw) in zip(titles, row)])
     disp = compose(*rows, style=style, size_mm=size_mm)
     return apply_post_plot_options(disp, post_opts)

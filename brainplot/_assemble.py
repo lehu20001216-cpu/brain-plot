@@ -5,8 +5,10 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
+import re
 import warnings
 
+from matplotlib import colormaps
 import numpy as np
 
 from ._compose import SMALLEST_HEAD_MM, measure
@@ -251,7 +253,8 @@ class _Figure:
             if own and any(o.startswith("legend") for o in self.panels[k].options):
                 continue
             for i, (shown, members) in enumerate(groups):
-                if _look_of(guide) <= _look_of(shown) or _look_of(shown) <= _look_of(guide):
+                alike = _look_of(guide) <= _look_of(shown) or _look_of(shown) <= _look_of(guide)
+                if alike and all(_same_lines(guide, named[m]) for m in members):
                     # lines tell more than the squares of bars
                     fuller = max(shown, guide, key=lambda g: (len(g.entries), sum(e[2] != "None" for e in g.entries)))
                     groups[i] = (fuller, [*members, k])
@@ -402,8 +405,9 @@ class _Figure:
     def _colour_scale(self, k: str | None) -> Any:
         if k not in self.colours:
             return None
-        norm, mine = self.colours[k].norm, {**self.found[k], **self.panels[k].options}
-        return self.colours[k].unit, self.colours[k].label, tuple(mine.get("vlim") or (norm.vmin, norm.vmax))
+        guide, mine = self.colours[k], {**self.found[k], **self.panels[k].options}
+        limits = tuple(mine.get("vlim") or (guide.norm.vmin, guide.norm.vmax))
+        return guide.unit, guide.label, guide.quantity or guide.unit, _colours_of(guide.cmap), limits
 
     def _maps_caption(self, k: str, colour_scale: Any) -> str:
         from ._caption import _join_names, extract_mne_meta, format_time_windows
@@ -424,7 +428,7 @@ class _Figure:
             parts.append(f"for {panel.title}")
         sentences = [" ".join(parts) + "."]
         if colour_scale is not None:
-            unit, _label, vlim = colour_scale
+            unit, *_, vlim = colour_scale
             lo, hi = format_tick_value(vlim[0]), format_tick_value(vlim[1])
             shared = ", the same for all maps" if len(panel.maps) > 1 else ""
             sentences.append(f"Colour scale: {lo} to {hi}{' ' + unit if unit else ''}{shared}.")
@@ -434,8 +438,6 @@ class _Figure:
         return " ".join(sentences)
 
     def _assemble_caption(self, panel_caps: Mapping[str, str], placed: Mapping[str, Sequence[Any]]) -> str:
-        import re
-
         from ._caption import format_time_windows
 
         _SHARED_PREFIXES = (
@@ -544,6 +546,21 @@ class _Figure:
 def _look_of(guide: LegendGuide) -> frozenset[tuple[str, str]]:
     """The names of a key with their colours; line width and marker may differ between figures."""
     return frozenset(e[:2] for e in guide.entries)
+
+
+def _colours_of(cmap: Any) -> tuple[Any, ...]:
+    """What tells two colour maps apart, but not a smooth one from the same one cut into steps.
+
+    shortcut: name and ends; maps of one name that differ only in the middle pass for one, compare them there if met.
+    """
+    cmap = colormaps[cmap] if isinstance(cmap, str) else cmap
+    return re.sub("_[0-9]+$", "", cmap.name), cmap(0.0), cmap(1.0)
+
+
+def _same_lines(a: LegendGuide, b: LegendGuide) -> bool:
+    """Whether no name has one line style here and another there; bars and dots have none."""
+    styles = {e[0]: e[2] for e in a.entries}
+    return all("None" in (styles.get(e[0], e[2]), e[2]) or styles.get(e[0], e[2]) == e[2] for e in b.entries)
 
 
 def _without_name(draw: Any, axis: str):

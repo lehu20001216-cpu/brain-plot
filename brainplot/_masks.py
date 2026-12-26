@@ -334,6 +334,21 @@ def orient_channel_time(
     return arr, names, False
 
 
+def rows_of(info: Any, names: Sequence[str]) -> tuple[list[int], Any]:
+    """The rows of a statistic whose channels are ``names``, in the order of ``info`` without its bad channels."""
+    from mne import pick_info
+
+    names = [str(n) for n in names]
+    good = [i for i, ch in enumerate(info["ch_names"]) if ch not in info["bads"]]
+    if odd := (set(names) ^ set(info["ch_names"])) - set(info["bads"]):
+        raise ValueError(f"ch_names= and info name different channels: {sorted(odd)}.")
+    if len(set(names)) != len(names):
+        raise ValueError("ch_names= must name every channel once.")
+    if not good:
+        raise ValueError("Every channel is marked bad in info['bads'].")
+    return [names.index(info["ch_names"][i]) for i in good], pick_info(info, good)
+
+
 # ---------------------------------------------------------------- significance masks & MNE clusters
 
 

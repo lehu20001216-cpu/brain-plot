@@ -49,12 +49,9 @@ def _normalize_window(first: Any, component: str | None) -> tuple[float, float, 
     if isinstance(first, str) or len(first) not in (2, 3):
         raise ValueError("A window must be (tmin, tmax) or (tmin, tmax, name) in seconds.")
     lo, hi, name = float(first[0]), float(first[1]), str(first[2]) if len(first) == 3 else component or ""
-    if abs(lo) <= 10.0 and abs(hi) <= 10.0:
-        lo *= 1000.0
-        hi *= 1000.0
     if not lo < hi:
-        raise ValueError(f"Window start must be < end; got ({lo}, {hi}) ms.")
-    return lo, hi, name
+        raise ValueError(f"Window start must be < end; got ({lo:g}, {hi:g}) s.")
+    return lo * 1000.0, hi * 1000.0, name
 
 
 def _normalize_erp_combo_data(
@@ -336,7 +333,7 @@ def plot_erp_combo(
                         style=style,
                     )
                     # Enforce exact unified ylim after journal_l_axes
-                    ax.set_ylim(ylim_shared[0], ylim_shared[1])
+                    ax.set_ylim(sorted(ylim_shared, reverse=negative_up))
                     bar_beside(ax, scale, 0.0, float(tok["inset_ax"]), **bar)  # asks for its room; put level later
                     return disp
 
@@ -1282,7 +1279,7 @@ def plot_cluster_summary(
     from .._assemble import compose
     from .._auto import say
     from .._inputs import seconds
-    from .._masks import normalize_windows, orient_channel_time, resolve_mask
+    from .._masks import normalize_windows, orient_channel_time, resolve_mask, rows_of
     from .._panels import panel_maker
     from .._parts import note
     from ._axes import house_font
@@ -1297,17 +1294,12 @@ def plot_cluster_summary(
         if mask is not None
         else (None, None)
     )
-    if info is not None and info.get("bads") and arr.shape[0] == len(info["ch_names"]):
-        from .._slide_helpers import without_bads
-
-        bads = set(info["bads"])
-        good = [i for i, name in enumerate(info["ch_names"]) if name not in bads]
-        orig_info = info
-        trimmed, info = without_bads(arr.T, orig_info)
-        arr = trimmed.T
-        if sig_bool is not None:
-            sig_bool = without_bads(sig_bool.T, orig_info)[0].T.astype(bool)
-        resolved_ch = [resolved_ch[i] for i in good]
+    if len(resolved_ch) != arr.shape[0]:
+        raise ValueError("ch_names (or info=) must name every row of the statistic once.")
+    rows, info = rows_of(info, resolved_ch)
+    topo_arr, kept = arr[rows], sorted(rows)  # the map goes by info, the raster keeps the rows as given
+    arr, sig_bool = arr[kept], None if sig_bool is None else sig_bool[kept]
+    resolved_ch = [resolved_ch[i] for i in kept]
     if vlim is None:
         vmax = round_symmetric_limit(max(float(np.nanmax(np.abs(arr))), 1e-6))
         vlim = (0.0 if statistic == "F" else -vmax, vmax)
@@ -1328,7 +1320,7 @@ def plot_cluster_summary(
     else:
         w_lo, w_hi = float(win_norm[0][0]), float(win_norm[0][1])
     w_mask = measurement_mask(ts, w_lo, w_hi)
-    topo_vec = np.nanmean(arr[:, w_mask], axis=1)
+    topo_vec = np.nanmean(topo_arr[:, w_mask], axis=1)
 
     ch = [str(c) for c in resolved_ch]
     stride = max(1, int(np.ceil(len(ch) / 14)))

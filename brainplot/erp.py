@@ -61,9 +61,12 @@ def _apply_average_ref(data: Any, *, force: bool) -> tuple[Any, list[dict[str, A
 
 
 def _compute_waveform_stat_test(
-    plot_data: Any, *, stat_method: str, alpha: float, kwargs: dict[str, Any]
+    plot_data: Any, *, stat_method: str, alpha: float, kwargs: dict[str, Any], morey: float = 1.0
 ) -> tuple[Any, dict[str, Any], Any, dict[str, Any]]:
-    """Run paired/one-sample waveform stats and prepare array summary inputs when needed."""
+    """Run paired/one-sample waveform stats and prepare array summary inputs when needed.
+
+    ``morey``: the factor by which ``within=`` stretched the spread of ``plot_data``; the test takes it out again.
+    """
     import numpy as np
 
     from .compute import compute_paired_or_onesample_stats
@@ -93,7 +96,8 @@ def _compute_waveform_stat_test(
 
     arr_a, ts_a = _extract_subject_traces(cond_vals[0])
     arr_b, _ = _extract_subject_traces(cond_vals[1])
-    stat_result = compute_paired_or_onesample_stats(arr_a, arr_b, method=stat_method, alpha=alpha)
+    own_a, own_b = (a.mean(axis=0) + (a - a.mean(axis=0)) / morey for a in (arr_a, arr_b))
+    stat_result = compute_paired_or_onesample_stats(own_a, own_b, method=stat_method, alpha=alpha)
     prov_step = {"step": "erp_stat_test", "status": "applied", "params": {"method": stat_method, "alpha": alpha}}
 
     if not (
@@ -278,6 +282,7 @@ def plot(
             disp = Display(fig, fig._brainplot_joint_axes, kind="erp_joint")
             return apply_post_plot_options(disp, post_opts, active=active)
 
+    morey = kwargs.pop("_morey", 1.0)
     post_opts = collect_post_plot_options(kwargs)
     figure = kind if by is None else None
     if kwargs.get("colorbar") is False:
@@ -350,7 +355,7 @@ def plot(
         stat_result = stat_times = None
         if stat_method is not None:
             plot_data, stat_result, stat_times, prov_step = _compute_waveform_stat_test(
-                plot_data, stat_method=stat_method, alpha=alpha, kwargs=kwargs
+                plot_data, stat_method=stat_method, alpha=alpha, kwargs=kwargs, morey=morey
             )
             prov_steps_wf.append(prov_step)
 
@@ -531,8 +536,9 @@ def _draw_difference(data: Any, *, compose: bool = False, **kwargs: Any) -> Disp
 
 def _draw_gfp_mapping(data: Mapping[str, Any], **kwargs: Any) -> Display:
     """Draw one GFP curve per condition for a mapping of Evokeds or precomputed GFP arrays."""
-    unit = kwargs.pop("unit", None)
+    unit, adjusted = kwargs.pop("unit", None), kwargs.pop("_within_curves", {})
     data_curves, times = _gfp_curves(data, kwargs.get("times"), unit=unit)
+    data_curves |= adjusted
     kwargs["times"] = times
     kwargs.setdefault("ylabel", "GFP (µV)")
     kwargs.pop("compose", None)

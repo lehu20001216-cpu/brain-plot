@@ -7,6 +7,7 @@ tint of it and, with no third factor, dashes; a third the line style. ``split=``
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
 from functools import wraps
 import inspect
 from itertools import product
@@ -23,6 +24,7 @@ from ._people import NOTE, check_averages
 __all__ = ["ARGS", "design_colors", "design_dashes", "designed", "factors_of", "key_columns", "shown", "splits"]
 
 DASHES = ("-", (0, (4.5, 1.6)), (0, (1.2, 1.3)), (0, (6, 1.5, 1.2, 1.5)))
+LEVELS = "_brainplot_levels"  # in the attrs of one panel's table: the levels of hue in the whole table
 ERRORS = "_brainplot_within"  # column of the values that carry the error bars once subject differences are taken out
 _PAGE_MM = 170.0  # what the panels of one row may take, axis labels of the first included
 
@@ -698,7 +700,7 @@ def _within(data, within, factors, figure, kwargs, places, table):
     blocks: dict[tuple[str, ...], list[str]] = {}
     for name in data:
         blocks.setdefault(tuple(p for i, p in enumerate(_levels(name)) if i not in inside), []).append(name)
-    out = dict(data)
+    out, adjusted, as_it_is = dict(data), {}, False
     for names in blocks.values():
         if len(names) < 2:
             raise ValueError(f"{names[0]!r} is the only condition of its subjects, so nothing varies within them.")
@@ -708,14 +710,27 @@ def _within(data, within, factors, figure, kwargs, places, table):
                 f"within= needs the same subjects, row by row, in {names}; they have {rows} rows. "
                 "If some factors are between subjects, name the within ones, such as within=0."
             )
-        if isinstance(data[names[0]], list):  # Evoked objects
+        if not isinstance(data[names[0]], list):
+            out.update(zip(names, without_subjects([data[k] for k in names])))
+        elif figure == "gfp":  # a spread over channels: the curves are adjusted, not the voltages
+            from .erp import _gfp_curves
+
+            curves, _ = _gfp_curves({k: data[k] for k in names}, None)
+            adjusted.update(zip(names, without_subjects(list(curves.values()))))
+        elif figure == "waveform" or kwargs.get("_from_table"):
             new = without_subjects([np.stack([e.data for e in data[k]]) for k in names])
             for k, block in zip(names, new):
                 out[k] = [e.copy() for e in data[k]]
                 for e, d in zip(out[k], block):
                     e.data = d
-        else:
-            out.update(zip(names, without_subjects([data[k] for k in names])))
+            if kwargs.get("stat_test"):  # a paired test needs the spread without the factor of Morey
+                kwargs["_morey"] = math.sqrt(len(names) / (len(names) - 1))
+        else:  # the difference of two conditions is within subjects as it is
+            as_it_is = True
+    if as_it_is:
+        return data
+    if adjusted:
+        kwargs["_within_curves"] = adjusted
     kwargs.setdefault("band_label", ci_caption_text(ci, within=True))
     return out
 
@@ -870,6 +885,20 @@ def _panels(data: Any, places: Sequence[Any], table: bool, kwargs: dict[str, Any
     return levels, cells
 
 
+def _with_all_levels(data: Any, known: Mapping[str, Any], kwargs: dict[str, Any]) -> Any:
+    """The levels of the whole table: one absent from a panel, or first in it, keeps its place and its colour."""
+    for arg, col in (("order", kwargs.get("x")), ("hue_order", kwargs.get("hue"))):
+        if col not in data.columns or kwargs.get(arg) is not None:
+            continue
+        levels = list(dict.fromkeys(data[col].astype(str)))
+        if arg in known:
+            kwargs[arg] = levels
+        elif arg == "hue_order":
+            data = data.copy(deep=False)
+            data.attrs[LEVELS] = levels
+    return data
+
+
 def _columns_and_width(n: int, natural: float) -> tuple[int, float]:
     """Panels per row and their width in mm: as wide a row as the page takes, no empty cell, never taller than wide."""
     room = {c: _PAGE_MM / c - 5.0 for c in range(1, n + 1)}
@@ -907,6 +936,19 @@ def _attach_split_p_values(
         cells[cell][1]["p_values"] = cell_p
 
 
+def _whole_key(guides: Sequence[Any], every: Mapping[str, tuple], levels: Sequence[str]) -> list[Any]:
+    """``guides`` of one panel, its key completed by the names that only other panels show."""
+    out = []
+    for g in guides:
+        named = {e[0]: e for e in getattr(g, "entries", ())}
+        if named and set(every) - set(named):
+            named = {**every, **named}
+            order = [n for n in levels if n in named] + [n for n in named if n not in levels]
+            g = replace(g, entries=tuple(named[n] for n in order))
+        out.append(g)
+    return out
+
+
 def _refuse_split(domain: str, kind: str, kwargs: dict[str, Any]) -> None:
     """Stop where ``split=`` cannot lay out the panels."""
     if not splits(kind) or kwargs.get("by") in ("electrode", "time", "band") or kwargs.get("components") is not None:
@@ -938,10 +980,8 @@ def _split(plot, domain, kind, data, rest, places, table, kwargs, *, fixed, user
     after = {k: kwargs.pop(k) for k in ("caption", "save") if k in kwargs}
     figure = entry(domain, kind)
     known = takes(figure) if figure else {}
-    if table:  # a level absent from one panel keeps its place and its colour
-        for arg, col in (("order", kwargs.get("x")), ("hue_order", kwargs.get("hue"))):
-            if arg in known and col in data.columns and kwargs.get(arg) is None:
-                kwargs[arg] = list(dict.fromkeys(data[col].astype(str)))
+    if table:
+        data = _with_all_levels(data, known, kwargs)
     levels, cells = _panels(data, places, table, kwargs)
     if len(cells) < 2:
         raise ValueError(f"split= needs two levels or more; found {levels}.")
@@ -962,7 +1002,7 @@ def _split(plot, domain, kind, data, rest, places, table, kwargs, *, fixed, user
     texts: dict[tuple[str, ...], str | None] = {}
 
     with scoped_style(look) as active:
-        size, unit, clims, spans, key, scale, bar = [], "", [], [], False, None, False
+        size, unit, clims, spans, key, scale, bar = [], "", [], [], {}, None, False
         with trial():
             for cell in cells:
                 d = call(cell)
@@ -981,7 +1021,8 @@ def _split(plot, domain, kind, data, rest, places, table, kwargs, *, fixed, user
                 fixed_shape = ax.get_aspect() != "auto"
                 box = ax.get_window_extent()
                 size.append((box.width / d.fig.dpi * 25.4, box.height / d.fig.dpi * 25.4))
-                key = key or ax.get_legend() is not None
+                if ax.get_legend() is not None:
+                    key |= {e[0]: e for e in getattr(extract_legend_guide(ax), "entries", ())}
         same: dict[str, Any] = {}
         if clims and "vlim" in known and kwargs.get("vlim") is None:
             same["vlim"] = (min(c[0] for c in clims), max(c[1] for c in clims))
@@ -1021,7 +1062,7 @@ def _split(plot, domain, kind, data, rest, places, table, kwargs, *, fixed, user
                     ax.get_legend().remove()
                 if bar and heat is not None and not any(hasattr(g, "norm") for g in guides):
                     guides += mappable_guides([heat], unit)
-                d.guides = guides
+                d.guides = _whole_key(guides, key, getattr(data, "attrs", {}).get(LEVELS) or ())
                 return d
 
             return draw
