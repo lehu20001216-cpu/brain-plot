@@ -686,3 +686,44 @@ def test_amplitude_repeated_subject_numbers_in_different_groups():
         out = bp.amplitude(groups, (0.11, 0.15), "Cz")
     pd.testing.assert_frame_equal(out.drop(columns="amplitude"), groups.drop(columns="evoked"))
     assert out.amplitude.nunique() == 1
+
+
+def _flat_evoked(names, n=50, sfreq=100.0, value=1.0):
+    info = mne.create_info(list(names), sfreq, "eeg")
+    return mne.EvokedArray(np.full((len(names), n), value * 1e-6), info, tmin=-0.1, comment="Face", verbose="error")
+
+
+def _two_people(first, second):
+    import pandas as pd
+
+    return pd.DataFrame({"subject": ["01", "02"], "condition": "Face", "evoked": [first, second]})
+
+
+@pytest.mark.parametrize("picks", ["eeg", [0, -1], ["eeg"]])
+def test_amplitude_wants_the_same_electrodes_of_everybody(picks):
+    table = _two_people(_flat_evoked(["Cz", "Pz", "Oz"]), _flat_evoked(["Cz", "Pz"]))
+    with pytest.raises(ValueError, match="02 lacks Oz"):
+        bp.amplitude(table, (0.0, 0.1), picks)
+    assert list(bp.amplitude(table, (0.0, 0.1), ["Pz", "Cz"]).amplitude) == pytest.approx([1.0, 1.0])
+    other_order = _two_people(_flat_evoked(["Cz", "Pz"]), _flat_evoked(["Pz", "Cz"]))
+    assert len(bp.amplitude(other_order, (0.0, 0.1), "eeg")) == 2
+
+
+def test_amplitude_refuses_a_window_past_the_recording():
+    table = _two_people(_flat_evoked(["Cz"]), _flat_evoked(["Cz"], n=26))  # 02 ends at 0.15 s
+    with pytest.raises(ValueError, match=r"02: .*-0\.1 to 0\.15 s"):
+        bp.amplitude(table, (0.10, 0.30), "Cz")
+    with pytest.raises(ValueError, match=r"01: .*-0\.1 to 0\.39 s"):
+        bp.amplitude(table, (-0.2, 0.1), "Cz")
+    assert len(bp.amplitude(table, (-0.1, 0.15), "Cz")) == 2
+
+
+@pytest.mark.parametrize("sfreq", [250.0, 256.0, 500.0, 1000.0])
+def test_amplitude_takes_an_end_less_than_a_sample_past_the_last_one(sfreq):
+    ev = _flat_evoked(["Cz"], n=int(0.9 * sfreq), sfreq=sfreq)
+    ev.data[0] = np.arange(ev.times.size) * 1e-6
+    end = ev.times[-1] + 0.8 / sfreq
+    got = bp.amplitude(_two_people(ev, ev), (0.3, end), "Cz").amplitude[0]
+    assert got == pytest.approx(ev.copy().crop(0.3, ev.times[-1]).data.mean() * 1e6)
+    with pytest.raises(ValueError, match="01: "):
+        bp.amplitude(_two_people(ev, ev), (0.3, ev.times[-1] + 1 / sfreq), "Cz")

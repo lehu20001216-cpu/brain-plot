@@ -254,3 +254,59 @@ def test_average_leaves_out_a_condition_without_trials(capsys):
     nobody = both.copy().drop([0, 1, 2, 3], verbose="error")
     with pytest.raises(ValueError, match="03 has no epochs left"):
         bp.average(pd.DataFrame({"subject": ["03"], "epochs": [nobody]}))
+
+
+def test_average_keeps_names_with_a_slash_apart():
+    events = np.c_[np.arange(3), np.zeros(3, int), [1, 2, 2]]
+    info = mne.create_info(["Cz"], 100, "eeg")
+    data = np.array([2.0, 8.0, 8.0])[:, None, None] * np.full((3, 1, 20), 1e-6)
+    ep = mne.EpochsArray(data, info, events=events, event_id={"Face": 1, "Face/Happy": 2}, verbose="error")
+    table = bp.average(pd.DataFrame({"subject": ["01"], "epochs": [ep]}))
+    assert [(e.comment, e.nave) for e in table.evoked] == [("Face", 1), ("Face/Happy", 2)]
+    assert [e.data.mean() * 1e6 for e in table.evoked] == pytest.approx([2.0, 8.0])
+
+
+def test_average_leaves_out_a_shared_bin_without_trials(capsys):
+    info = mne.create_info(["Cz"], 100, "eeg")
+    bins = pd.DataFrame({"ERPLAB: Face": [True, True], "ERPLAB: Few": [True, False]})
+    both = mne.EpochsArray(np.ones((2, 1, 20)), info, metadata=bins, verbose="error")
+    one = both.copy().drop([0], verbose="error")
+    table = bp.average(pd.DataFrame({"subject": ["01", "02"], "epochs": [both, one]}))
+    assert list(zip(table.subject, table.condition)) == [("01", "Face"), ("01", "Few"), ("02", "Face")]
+    assert "no Few: 02" in capsys.readouterr().out
+    assert list(bp.average(pd.DataFrame({"subject": ["02"], "epochs": [one]})).condition) == ["Face"]
+    assert "no Few: 02" in capsys.readouterr().out  # though nobody has it
+
+
+def _evoked_files(folder):
+    ev = mne.EvokedArray(np.full((1, 20), 5e-6), mne.create_info(["Cz"], 100, "eeg"), tmin=-0.1, comment="Face")
+    ev.save(folder / "01-ave.fif", verbose="error")
+    count = np.array([(5.0, 0.0)], dtype=[("accepted", "O"), ("rejected", "O")])
+    erp = dict(bindata=np.full((1, 20, 1), 5.0), times=np.arange(-100.0, 100.0, 10.0), srate=100.0, xmin=-0.1, nbin=1)
+    erp |= dict(nchan=1, pnts=20, chanlocs=np.array([("Cz",)], dtype=[("labels", "O")]), bindescr="Face", ntrials=count)
+    savemat(folder / "02.erp", {"ERP": erp})
+
+
+@pytest.mark.parametrize("name", ["01-ave.fif", "02.erp"])
+@pytest.mark.parametrize("option", [{"voltage_unit": "V"}, {"keep_marked": True}, {"voltage_unti": "V"}])
+def test_an_option_the_file_has_no_use_for_is_refused(tmp_path, name, option):
+    _evoked_files(tmp_path)
+    with pytest.raises(TypeError, match=f"{name}.*{next(iter(option))}"):
+        bp.load(tmp_path / name, **option)
+    assert len(bp.load(tmp_path / name, keep_marked=False, level="evoked")) == 1
+    with pytest.raises(ValueError if name.endswith("fif") else TypeError):
+        bp.load(tmp_path / name, software="besa")
+
+
+def test_options_reach_the_files_of_a_mixed_folder(tmp_path):
+    _evoked_files(tmp_path)
+    epoch = np.array([("Face", 0.0)] * 2, dtype=[("eventtype", "O"), ("eventlatency", "O")])
+    one = dict(nbchan=1, pnts=20, srate=100, trials=1, xmin=-0.1, data=np.ones((1, 20)))
+    savemat(tmp_path / "03.set", one | dict(epoch=epoch[:1]))
+    for keep in (False, True):  # the .set can hold marks, the other files cannot
+        assert list(bp.load(tmp_path, keep_marked=keep).subject) == ["01", "02", "03"]
+    with pytest.raises(TypeError, match="01-ave.fif.*voltage_unit"):
+        bp.load(tmp_path, voltage_unit="V")
+    (tmp_path / "03.set").unlink()
+    with pytest.raises(TypeError, match="01-ave.fif.*keep_marked"):
+        bp.load(tmp_path, keep_marked=True)

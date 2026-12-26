@@ -91,6 +91,8 @@ def _h5_to_python(obj: Any, root: Any) -> Any:
             if arr.ndim == 2:
                 return "".join(chr(int(c)) for c in arr.T.ravel() if int(c) != 0).strip()
             return "".join(chr(int(c)) for c in arr.ravel() if int(c) != 0).strip()
+        if obj.attrs.get("MATLAB_empty"):
+            return np.empty(0)  # what is stored is the size, such as [0, 0]
         arr = np.asarray(val)
         if arr.ndim >= 2:
             # MATLAB HDF5 stores arrays in column-major order (reversed axes in h5py)

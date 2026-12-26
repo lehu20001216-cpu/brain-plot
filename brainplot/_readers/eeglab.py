@@ -380,7 +380,10 @@ def _microstate_templates(eeg: Any, nbchan: int) -> dict[int, np.ndarray]:
 
 def _unmarked(eeg: Any, trials: int, path: Path, *, warn: bool) -> np.ndarray:
     """Epochs to use: those not marked for rejection in the file."""
-    marked = marked_epochs(eeg, trials)
+    try:
+        marked = marked_epochs(eeg, trials)
+    except ValueError as exc:
+        raise IngestionValidationError(f"{path}: {exc}") from exc
     if marked.all():
         raise IngestionValidationError(
             f"{path}: all {trials} epochs are marked for rejection; keep_marked=True reads them anyway."
