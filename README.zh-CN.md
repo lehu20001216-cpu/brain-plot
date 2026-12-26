@@ -32,7 +32,7 @@
 ## 安装
 
 ```bash
-python -m pip install git+https://github.com/lehu20001216-cpu/brain-plot
+python -m pip install brainplot
 ```
 
 需要 Python 3.10 或更新版本。换成你自己的平均数据，用法一样：
@@ -214,7 +214,7 @@ mklink /J "%USERPROFILE%\.claude\skills\brain-plot" "%CD%\brain-plot\brain-plot"
 版本号现在从 0.1.0 开始，pip 会以为旧的那份更新。请用下面的命令重装一次：
 
 ```bash
-python -m pip install --force-reinstall --no-deps git+https://github.com/lehu20001216-cpu/brain-plot
+python -m pip install --force-reinstall --no-deps brainplot
 ```
 
 ## 数据和许可
