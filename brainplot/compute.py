@@ -30,7 +30,8 @@ from typing import Any
 
 import numpy as np
 
-from ._slide_helpers import _merge_short_runs
+from ._inputs import measurement_mask
+from ._slide_helpers import _merge_short_runs, _unit_average_ref
 from ._slide_helpers import runs as _label_runs
 
 
@@ -42,14 +43,6 @@ def _is_mne_evoked(obj: Any) -> bool:
 def _is_mne_epochs(obj: Any) -> bool:
     mod = (type(obj).__module__ or "").split(".", 1)[0]
     return mod == "mne" and "Epochs" in type(obj).__name__
-
-
-def _unit_average_ref(maps: np.ndarray) -> np.ndarray:
-    """Average-reference along the last axis and unit-normalize each map."""
-    arr = np.asarray(maps, dtype=float)
-    arr = arr - arr.mean(axis=-1, keepdims=True)
-    norms = np.maximum(np.linalg.norm(arr, axis=-1, keepdims=True), 1e-12)
-    return arr / norms
 
 
 def _benjamini_hochberg(pvals: np.ndarray) -> np.ndarray:
@@ -64,17 +57,10 @@ def _benjamini_hochberg(pvals: np.ndarray) -> np.ndarray:
     out = np.ones_like(flat, dtype=float)
     if not np.any(valid):
         return out.reshape(orig_shape)
-    pv = flat[valid]
-    n = pv.size
-    order = np.argsort(pv)
-    ranked = pv[order]
-    ranks = np.arange(1, n + 1, dtype=float)
-    q = ranked * (n / ranks)
-    q = np.minimum.accumulate(q[::-1])[::-1]
-    q = np.clip(q, 0.0, 1.0)
-    adj = np.empty_like(pv)
-    adj[order] = q
-    out[valid] = adj
+    from mne.stats import fdr_correction
+
+    _, corrected = fdr_correction(flat[valid])
+    out[valid] = np.clip(corrected, 0.0, 1.0)
     return out.reshape(orig_shape)
 
 
@@ -171,20 +157,24 @@ def ensure_average_ref(
                 }
             )
         else:
-            if _is_mne_evoked(inst):
-                inst.data[eeg_picks] = inst.data[eeg_picks] - inst.data[eeg_picks].mean(axis=0, keepdims=True)
+            # MNE requires EEG and can remove or reject existing projectors.
+            if len(all_eeg_picks) and not inst.info["projs"]:
+                inst, _ = mne.set_eeg_reference(inst, ref_channels="average", copy=False, verbose=False)
             else:
-                inst._data[:, eeg_picks, :] = inst._data[:, eeg_picks, :] - inst._data[:, eeg_picks, :].mean(
-                    axis=1, keepdims=True
-                )
-            try:
-                with inst.info._unlock():
-                    inst.info["custom_ref_applied"] = 1
-            except Exception:
+                if _is_mne_evoked(inst):
+                    inst.data[eeg_picks] = inst.data[eeg_picks] - inst.data[eeg_picks].mean(axis=0, keepdims=True)
+                else:
+                    inst._data[:, eeg_picks, :] = inst._data[:, eeg_picks, :] - inst._data[:, eeg_picks, :].mean(
+                        axis=1, keepdims=True
+                    )
                 try:
-                    inst.info["custom_ref_applied"] = 1
+                    with inst.info._unlock():
+                        inst.info["custom_ref_applied"] = 1
                 except Exception:
-                    pass
+                    try:
+                        inst.info["custom_ref_applied"] = 1
+                    except Exception:
+                        pass
             steps.append(
                 {
                     "step": "average_ref",
@@ -1001,7 +991,9 @@ def compute_paired_or_onesample_stats(
     if method_key == "fdr":
         pvals_corr = _benjamini_hochberg(pvals)
     elif method_key == "bonferroni":
-        pvals_corr = np.clip(pvals * max(1, pvals.size), 0.0, 1.0)
+        from mne.stats import bonferroni_correction
+
+        _, pvals_corr = bonferroni_correction(pvals)
     elif method_key in ("none", "uncorrected", "ttest"):
         pvals_corr = pvals.copy()
     else:
@@ -1330,6 +1322,8 @@ def _resolve_time_mask(
     if lo > hi:
         raise ValueError(f"{name} requires tmin <= tmax; got ({lo}, {hi}).")
 
+    if name == "window":
+        return measurement_mask(t_arr, lo, hi), lo, hi
     mask = (t_arr >= lo - 1e-12) & (t_arr <= hi + 1e-12)
     if not np.any(mask):
         raise ValueError(f"{name} ({lo}, {hi}) contains no samples within times [{t_arr.min()}, {t_arr.max()}].")
@@ -1518,19 +1512,27 @@ def compute_difference_wave(
         if not np.allclose(ta, tb, rtol=rtol, atol=atol):
             raise ValueError("Time grids of cond_a and cond_b do not match.")
 
-        diff_ev = cond_a.copy()
-        diff_ev.data = data_a - data_b
         nave_a = getattr(cond_a, "nave", None)
         nave_b = getattr(cond_b, "nave", None)
-        if (
+        valid_nave = (
             nave_a is not None
             and nave_b is not None
             and np.isfinite(float(nave_a))
             and np.isfinite(float(nave_b))
             and float(nave_a) > 0
             and float(nave_b) > 0
-        ):
-            diff_ev.nave = 1.0 / (1.0 / float(nave_a) + 1.0 / float(nave_b))
+        )
+        if valid_nave and np.array_equal(ta, tb):
+            import mne
+
+            diff_ev = mne.combine_evoked([cond_a, cond_b], weights=[1, -1])
+            diff_ev.info["bads"] = list(cond_a.info["bads"])
+        else:
+            # MNE requires positive trial counts and has its own fixed time tolerance.
+            diff_ev = cond_a.copy()
+            diff_ev.data = data_a - data_b
+            if valid_nave:
+                diff_ev.nave = 1.0 / (1.0 / float(nave_a) + 1.0 / float(nave_b))
         ca_comment = str(getattr(cond_a, "comment", "") or "").strip()
         cb_comment = str(getattr(cond_b, "comment", "") or "").strip()
         if ca_comment and cb_comment:
@@ -1633,7 +1635,8 @@ def extract_window_amplitude(
         ``Evoked`` (or dict of ``Evoked`` objects), in which case ``evoked.times``
         is used.
     window : tuple[float, float]
-        Measurement window ``(tmin, tmax)`` in seconds with ``tmin <= tmax``.
+        Measurement window in seconds. Both ends take the nearest sample as in
+        MNE crop. Irregular time axes use the explicit inclusive interval.
     method : {'mean', 'peak_pos', 'peak_neg', 'peak_abs', 'auc'}, default 'mean'
         - ``'mean'``: mean amplitude within the window.
         - ``'peak_pos'``: maximum value within the window.

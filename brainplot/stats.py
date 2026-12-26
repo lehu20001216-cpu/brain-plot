@@ -16,8 +16,8 @@ from collections.abc import Sequence
 from typing import Any
 
 from ._display import Display
+from ._inputs import measurement_mask
 from ._namespace import figure_getattr, validate_kind
-from .compute import p_text
 from ._parts import AS_DRAWN, size_in, tag
 from ._pipeline import (
     apply_post_plot_options,
@@ -28,6 +28,7 @@ from ._pipeline import (
     root_figure,
     scoped_style,
 )
+from .compute import p_text
 
 __all__ = ["plot"]
 
@@ -553,21 +554,10 @@ def _only_two(conditions: Any) -> None:
 
 
 def _samples_in(window: Any, times_s: Any) -> Any:
-    """Indices of the samples in ``window``; a point between two samples takes the nearest, an empty one is refused."""
+    """Indices of the measurement samples in a window."""
     import numpy as np
 
-    t0, t1 = float(window[0]), float(window[1])
-    idx = np.flatnonzero((times_s >= t0 - 1e-9) & (times_s <= t1 + 1e-9))
-    if idx.size:
-        return idx
-    if t0 == t1 and times_s[0] <= t0 <= times_s[-1]:
-        return np.array([np.argmin(np.abs(times_s - t0))])
-    from ._inputs import seconds_hint
-
-    raise ValueError(
-        f"windows=({t0:g}, {t1:g}) holds no sample (data span {times_s[0]:g} to {times_s[-1]:g} s)."
-        f"{seconds_hint((t0, t1), times_s)}"
-    )
+    return np.flatnonzero(measurement_mask(times_s, *window[:2]))
 
 
 def _filled_windows(windows: Any, times: Any) -> list[tuple[Any, ...]]:

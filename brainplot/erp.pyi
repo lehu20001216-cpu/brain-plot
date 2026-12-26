@@ -132,7 +132,7 @@ class _waveform_fn(Protocol):
             - ``{condition: mne.Evoked}``: one curve per condition.
             - ``{condition: [mne.Evoked, ...]}``: one curve per condition, the mean over the list, in which each participant
               counts once. Needed for ``ci`` and ``stat_test``.
-            - the table of :func:`brainplot.read_evokeds`, with a row per participant and condition.
+            - the table of :func:`brainplot.load`, with a row per participant and condition.
             - :class:`mne.Epochs`: the mean over trials, with ``combine="mean"``.
             - arrays of shape (n_times,) or (n_participants, n_times), alone or in a dict, with ``times`` and ``unit``.
         picks : str | list | dict | None

@@ -55,12 +55,12 @@ bp.compose([bp.erp.waveform.panel(two, picks=roi, inset=(0.11, 0.15, "N170"))])
 # Groups of people
 # ----------------
 #
-# :func:`brainplot.read_evokeds` reads the averages of everybody into a table with a row per person and condition. Say
-# who is in which group in the code, in the path or with a file::
+# :func:`brainplot.load` reads a folder or path pattern into a table (for epoched files, follow with
+# :func:`brainplot.average`). Say who is in which group in the code, in the path or with a file::
 #
-#     table = bp.read_evokeds("evoked/", groups={"HC": range(1, 23), "AD": ["sub-23"]})
-#     table = bp.read_evokeds("data/{group}/{subject}-ave.fif")
-#     table = bp.read_evokeds("evoked/", groups="participants.tsv")
+#     table = bp.load("evoked/", groups={"HC": range(1, 23), "AD": ["sub-23"]})
+#     table = bp.load("data/{group}/{subject}-ave.fif")
+#     table = bp.average(bp.load("epochs/", groups="participants.tsv"))
 #
 # ``hue=`` names the column that gives the colours, ``split=`` the one that gives a panel each. Any other column chooses
 # rows.
@@ -113,8 +113,8 @@ bp.compose(
 # Files of other software
 # -----------------------
 #
-# :func:`brainplot.load` reads Cartool, FieldTrip, EEGLAB, BESA, MNE and tables. What it returns goes into the figures
-# as it is::
+# :func:`brainplot.load` reads MNE, EEGLAB (``.set``, ``.erp``, ``.study``), FieldTrip, BESA, Cartool, BIDS and tables,
+# returning native MNE objects for recordings::
 #
-#     two = {"Face": bp.load("s01_face.set"), "Car": bp.load("s01_car.set")}
-#     bp.erp.waveform(two, picks="Pz")
+#     evokeds = bp.load("sub-01.erp")
+#     bp.erp.waveform(evokeds, picks="Pz")

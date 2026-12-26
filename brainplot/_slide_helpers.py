@@ -397,6 +397,14 @@ def merge_short(lab, sim, min_samples):
     return merged
 
 
+def _unit_average_ref(maps: np.ndarray) -> np.ndarray:
+    """Average-reference along the last axis and unit-normalize each map."""
+    arr = np.asarray(maps, dtype=float)
+    arr = arr - arr.mean(axis=-1, keepdims=True)
+    norms = np.maximum(np.linalg.norm(arr, axis=-1, keepdims=True), 1e-12)
+    return arr / norms
+
+
 def match_state_colours(template_sets, *, sensitive=True, min_corr=0.7):
     """One colour list per template set, so the same map keeps its colour in every set.
 
@@ -405,11 +413,7 @@ def match_state_colours(template_sets, *, sensitive=True, min_corr=0.7):
     """
     from scipy.optimize import linear_sum_assignment
 
-    units = []
-    for c in template_sets:
-        c = np.asarray(c, dtype=float)
-        c = c - c.mean(axis=1, keepdims=True)
-        units.append(c / np.maximum(np.linalg.norm(c, axis=1, keepdims=True), 1e-12))
+    units = [_unit_average_ref(c) for c in template_sets]
     ref = max(units, key=len)
     out = []
     for c in units:

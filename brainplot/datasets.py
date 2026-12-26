@@ -43,7 +43,7 @@ def _stored(name: str) -> dict[str, np.ndarray]:
 
 
 def n170() -> Any:
-    """Averages of every person, as :func:`brainplot.read_evokeds` returns them.
+    """Averages of every person, as :func:`brainplot.load` and :func:`brainplot.average` return them.
 
     Returns
     -------

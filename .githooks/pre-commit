@@ -141,6 +141,7 @@ EXPLICIT_TEST_MAP: dict[str, tuple[str, ...]] = {
         "tests/test_wrong_input.py",
         "tests/test_people.py",
     ),
+    "brainplot/_load.py": ("tests/test_native_load.py", "tests/test_load_handoff.py", "tests/test_people.py"),
     "brainplot/_handoff.py": ("tests/test_load_handoff.py", "tests/test_loaded_defaults.py"),
     "brainplot/decoding.py": (
         "tests/test_wrong_but_drawn.py",

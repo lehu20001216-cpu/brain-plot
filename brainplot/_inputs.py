@@ -45,6 +45,37 @@ def seconds_hint(value, times):
     return f" Times are in seconds: did you mean {value / 1000:g}?" if first <= value / 1000 <= last else ""
 
 
+def measurement_mask(times, lo, hi):
+    """Include the nearest sample at each end, as in Evoked.crop, in seconds.
+
+    Irregular axes use an inclusive mask on the explicit sample times.
+    """
+    t = np.asarray(times, dtype=float)
+    if lo <= hi and hi >= t[0] and lo <= t[-1]:
+        if lo == hi:
+            return np.arange(t.size) == np.argmin(np.abs(t - lo))
+        steps = np.diff(t)
+        if steps.size and steps[0] > 0 and np.allclose(steps, steps[0], rtol=1e-7, atol=1e-12):
+            rate = (len(t) - 1) / (t[-1] - t[0])
+            if abs(rate - round(rate)) < 1e-8:
+                rate = round(rate)
+            # MNE rounds ties to even relative to time zero. An offset
+            # grid without an event at zero uses its first sample as origin.
+            origin = round(t[0] * rate)
+            if abs(t[0] * rate - origin) < 1e-8:
+                first, last = np.rint(np.array([lo, hi]) * rate) - origin
+            else:
+                first, last = np.rint((np.array([lo, hi]) - t[0]) * rate)
+            index = np.arange(t.size)
+            return (index >= first) & (index <= last)
+        mask = (t >= lo - 1e-12) & (t <= hi + 1e-12)
+        if mask.any():
+            return mask
+    raise ValueError(
+        f"windows=({lo:g}, {hi:g}) holds no samples (data span {t[0]:g} to {t[-1]:g} s).{seconds_hint((lo, hi), t)}"
+    )
+
+
 def check_time_inside(time, times):
     """Refuse a time the data do not cover, instead of taking the nearest end."""
     first, last = float(times[0]), float(times[-1])
@@ -141,6 +172,8 @@ def require_voltage(info):
 
 def mean_evoked(evokeds, name):
     """The mean ``Evoked`` of several people, every one counted once."""
+    import mne
+
     first = evokeds[0]
     for i, ev in enumerate(evokeds):
         for what, same in (
@@ -151,8 +184,8 @@ def mean_evoked(evokeds, name):
             if not same:
                 raise ValueError(f"{name}: average {i} has other {what} than average 0, so they have no mean.")
         check_channels(ev.data, ev.ch_names, f"{name}, average {i}")
-    out = first.copy()
-    out.data, out.nave, out.comment = np.mean([ev.data for ev in evokeds], axis=0), len(evokeds), str(name)
+    out = first.copy() if len(evokeds) == 1 else mne.grand_average(evokeds, interpolate_bads=False, drop_bads=False)
+    out.nave, out.comment = len(evokeds), str(name)
     return out
 
 

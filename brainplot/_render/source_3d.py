@@ -21,7 +21,7 @@ from typing import Any
 import numpy as np
 
 from .._house import ERP_CMAP, MM
-from .._inputs import check_time_inside
+from .._inputs import check_time_inside, measurement_mask
 from .._parts import size_in
 from ._axes import apply_style, house_font, style_colorbar
 
@@ -391,9 +391,7 @@ def _extract_stc_hemi_values(
         tmin, tmax = float(win_list[0][0]), float(win_list[0][1])
         if not np.isfinite([tmin, tmax]).all() or tmin > tmax:
             raise ValueError("windows must be a finite (tmin, tmax) pair in seconds with tmin <= tmax.")
-        sel = (times >= tmin) & (times <= tmax)
-        if not np.any(sel):
-            raise ValueError(f"windows ({tmin}, {tmax}) s contains no samples in stc.times.")
+        sel = measurement_mask(times, tmin, tmax)
         vec = data[:, sel].mean(axis=1)
         time_label = f"{tmin * 1000:g}–{tmax * 1000:g} ms"
     elif time is not None:

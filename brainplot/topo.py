@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from ._display import Display
+from ._inputs import measurement_mask
 from ._namespace import figure_getattr, validate_kind
 from ._parts import size_in
 from ._pipeline import (
@@ -279,7 +280,7 @@ def plot(
                     for ev in data:
                         if t_win is not None:
                             t_arr = np.asarray(ev.times, dtype=float)
-                            mask = (t_arr >= float(min(t_win)) - 1e-12) & (t_arr <= float(max(t_win)) + 1e-12)
+                            mask = measurement_mask(t_arr, min(t_win), max(t_win))
                             vec = np.asarray(ev.data[:, mask], dtype=float).mean(axis=1)
                         elif t_val is not None:
                             t_idx = int(np.argmin(np.abs(np.asarray(ev.times, dtype=float) - float(t_val))))

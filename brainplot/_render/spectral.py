@@ -9,7 +9,7 @@ from matplotlib.axes import Axes
 from .._design import shown
 from .._guides import peak_limit
 from .._slide_helpers import shared_vmax, without_bads
-from .._inputs import seconds, uniform_centers
+from .._inputs import measurement_mask, seconds, uniform_centers
 from .._auto import say
 from .._house import CLUSTER_CMAP, TFR_CMAP, TFR_HZ_TICKS, TFR_SHADING, format_tick_value
 from .._masks import orient_channel_time, parse_ci_spec, resolve_mask, validate_combine
@@ -637,9 +637,9 @@ def _tf_map(values, t_s, f_hz, entry):
     kind, t0, t1, f0, f1 = entry
     if kind == "point":
         return np.asarray(values[:, int(np.argmin(np.abs(f_hz - f0))), int(np.argmin(np.abs(t_s - t0)))], dtype=float)
-    t_mask = (t_s >= t0 - 1e-12) & (t_s <= t1 + 1e-12)
+    t_mask = measurement_mask(t_s, t0, t1)
     f_mask = (f_hz >= f0 - 1e-12) & (f_hz <= f1 + 1e-12)
-    if not t_mask.any() or not f_mask.any():
+    if not f_mask.any():
         raise ValueError(f"timefreqs window ({t0:g}, {t1:g}, {f0:g}, {f1:g}) contains no data bins.")
     return np.nanmean(values[:, f_mask, :][:, :, t_mask], axis=(1, 2)).astype(float)
 

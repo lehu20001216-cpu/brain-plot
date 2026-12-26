@@ -33,6 +33,14 @@ jobs:
           path: ~/mne_data
           key: fsaverage-1
       - run: python -c "import mne; mne.datasets.fetch_fsaverage()"
+      - name: Recording of the EEGLAB tutorial (ERP CORE, participant 1)
+        working-directory: docs/tutorial
+        run: |
+          mkdir -p N170
+          grep "^1_" n170_files.txt | while read -r name sum url; do
+            curl -fsSL --retry 5 --retry-all-errors -o "N170/sub-01.${name##*.}" "$url"
+            echo "$sum  N170/sub-01.${name##*.}" | sha256sum -c
+          done
       - run: xvfb-run -a -s "-screen 0 1280x960x24" python -m sphinx -W --keep-going -b html docs/manual docs/_build/html
       - run: python docs/build_pdf.py --from-html
       - uses: actions/upload-artifact@v7

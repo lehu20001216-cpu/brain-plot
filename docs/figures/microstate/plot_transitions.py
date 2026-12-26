@@ -34,6 +34,7 @@ bp.microstate.transitions(states["Face average"])
 # Two conditions, all people
 # ----------------------------
 
-face = np.concatenate(states["Face"].tolist())
-car = np.concatenate(states["Car"].tolist())
+# Keep one row per person so no transition crosses a recording boundary.
+face = np.stack(states["Face"].tolist())
+car = np.stack(states["Car"].tolist())
 bp.microstate.transitions({"Face": face, "Car": car})

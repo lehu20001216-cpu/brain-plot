@@ -51,7 +51,7 @@ _HUE = {
 _SEVERAL_PANELS = {"cortex", "ortho", "glassbrain", "templates"}
 
 ARGS = {
-    "hue": "With a table of averages (``bp.read_evokeds``): the column, or two, whose values are curves of their own "
+    "hue": "With a table of averages (``bp.load``): the column, or two, whose values are curves of their own "
     "colour. Left out, it is what varies within people. Any other column chooses rows by its name: ``condition='Target'``, ``group=['HC', 'AD']``.",
     "split": "The factor whose levels get a panel each, all on the same scale; two factors give rows and columns. "
     "In a table, left out, it is the ``group`` of people. A "
@@ -240,6 +240,10 @@ def designed(plot: Callable[..., Any], domain: str, name: str | None = None) -> 
         kind = name or kwargs.get("kind", default)
         fig_key = canonical_figure(domain, kind) if isinstance(kind, str) else f"{domain}.{default}"
         short = fig_key.split(".")[-1]
+        if domain in ("erp", "topo"):
+            from ._handoff import loaded_for_figure
+
+            args, kwargs = loaded_for_figure(args, kwargs, domain, short)
         if not args and "data" in kwargs and "data" not in figure_aliases(fig_key):
             args = (kwargs.pop("data"),)
         if not args:

@@ -12,7 +12,7 @@ import numpy as np
 
 from ._auto import eeg_defaults, say, without_auto
 from ._design import factors_of, shown
-from ._inputs import averaged, check_channels
+from ._inputs import averaged, check_channels, measurement_mask
 from ._people import check_averages, for_figure, holds_evokeds
 from ._style import resolve_style
 
@@ -180,18 +180,7 @@ def _read_tfr_maps(
         freqs = np.asarray(tfr_obj.freqs, dtype=float)
         maps_tfr: list[np.ndarray] = []
         for w in spans:
-            samples = (times >= w[0] - 1e-9) & (times <= w[1] + 1e-9)
-            if not samples.any():
-                if w[0] == w[1] and times[0] - 1e-9 <= w[0] <= times[-1] + 1e-9:
-                    idx = int(np.argmin(np.abs(times - w[0])))
-                    t_slice = raw[:, :, idx : idx + 1]
-                else:
-                    from ._inputs import seconds_hint
-
-                    hint = seconds_hint(w, times)
-                    raise ValueError(f"windows={w} holds no sample (data span {times[0]:g} to {times[-1]:g} s).{hint}")
-            else:
-                t_slice = raw[:, :, samples]
+            t_slice = raw[:, :, measurement_mask(times, *w[:2])]
             for b_name, fmin, fmax in bands:
                 fmask = (freqs >= fmin - 1e-12) & (freqs <= fmax + 1e-12)
                 if not fmask.any():
@@ -280,18 +269,7 @@ class Maps(Panel):
                 check_map_volts(ev.data[pick_types(ev.info, eeg=True)], "eeg", ev_unit, True)
                 maps_ev = []
                 for w in spans:
-                    samples = (ev.times >= w[0] - 1e-9) & (ev.times <= w[1] + 1e-9)
-                    if not samples.any():
-                        if w[0] == w[1] and ev.times[0] - 1e-9 <= w[0] <= ev.times[-1] + 1e-9:
-                            idx = int(np.argmin(np.abs(ev.times - w[0])))
-                            maps_ev.append(ev.data[:, idx] * ev_scale)
-                            continue
-                        from ._inputs import seconds_hint
-
-                        hint = seconds_hint(w, ev.times)
-                        raise ValueError(
-                            f"windows={w} holds no sample (data span {ev.times[0]:g} to {ev.times[-1]:g} s).{hint}"
-                        )
+                    samples = measurement_mask(ev.times, *w[:2])
                     maps_ev.append(ev.data[:, samples].mean(1) * ev_scale)
                 data[name] = maps_ev
         elif info is None:

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "brainplot"
-version = "0.1.0"
+version = "0.1.1"
 description = "Figures for EEG papers, one line each, from MNE objects: ERP, scalp maps, time-frequency, clusters, microstates."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -30,12 +30,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-eeglab = ["pymatreader"]   # epoched EEGLAB .set input
+eeglab = []   # retained for existing install commands
 source = ["pyvista"]       # source maps (bp.source)
 neuro = ["nibabel", "nilearn"]  # NIfTI / surface panels in compose
 excel = ["openpyxl", "xlrd"]  # .xlsx / .xlsm and legacy .xls tables
 dev = ["ruff", "pytest"]   # linting, formatting, and testing
-all = ["pymatreader", "pyvista", "nibabel", "nilearn", "openpyxl", "xlrd"]
+all = ["pyvista", "nibabel", "nilearn", "openpyxl", "xlrd"]
 
 [project.scripts]
 brainplot = "brainplot.cli:main"

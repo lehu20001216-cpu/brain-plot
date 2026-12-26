@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.1.1
+
+**Code written for 0.1.0 may need a change:** `bp.load` now returns MNE objects.
+
+```python
+# 0.1.0
+bundle = bp.load("sub-01.set")
+bp.erp.waveform(bundle.pick("Face", "Car"), picks="PO8")
+
+# 0.1.1
+epochs = bp.load("sub-01.set")
+bp.erp.waveform(epochs.average(by_event_type=True), picks="PO8")
+```
+
+Reading data
+
+- `bp.load` returns `Raw`, `Epochs` or a list of `Evoked`, whatever the file holds, and never averages. A folder, a pattern
+  such as `"{group}/{subject}.set"` or an EEGLAB `.study` gives a table. Statistics, tables and microstate templates still
+  come as `AnalysisBundle`; templates in a `.set` need `is_templates=True`.
+- `bp.average(table)` averages the epochs of each person by condition. `bp.read_evokeds` still works, with a warning.
+- ERPLAB `.erp` files can be read. Bins without trials are left out and named.
+- The figures take a list of `Evoked`. Given epochs or continuous data, they say what to do first.
+
+Fixed
+
+- A group of `.set` files could not be read after `pip install brainplot`; pymatreader is not needed any more.
+- A continuous `.set` file was drawn as if it were an ERP. If a file with one trial is unclear, `level=` says what it is.
+- A `.set` and `.fdt` file that were renamed together can be read, and so can channel names in `.set` files saved as HDF5.
+
+Numbers
+
+- Measurement windows include the nearest sample at both ends, as in MNE, so means, maps and statistics of a window shift
+  slightly. The N170 of the example data, Face minus Car from 110 to 150 ms over PO7, PO8, P7 and P8, goes from −2.99 to
+  −2.85 µV.
+- `bp.amplitude(table, window, picks)` gives the mean in µV for each person and condition.
+
 ## 0.1.0
 
 First release.

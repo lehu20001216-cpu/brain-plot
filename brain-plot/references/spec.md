@@ -1,7 +1,7 @@
 # Reading data and choosing other figures
 
 There is no JSON figure specification since 5.0. Use `help(bp.inspect)` to explore a path.
-For participant files see `help(bp.read_evokeds)`. For an analysis bundle use `bp.plot(bp.load(path))`.
+Use `bp.load(path)` for single files or participant folders (returns native MNE objects or a pandas table; follow epoched tables with `bp.average(data)`). See `help(bp.load)` and `help(bp.average)`.
 Confirm the participant and condition identifiers before summarising. Check units against the study records.
 
 | Request | Examples |

@@ -169,47 +169,46 @@ def _write_synthetic_study(tmp_path: Path) -> tuple[Path, dict[str, np.ndarray]]
 def test_erplab_set_groups_by_bin_with_bdf_names_and_shared_epochs(tmp_path: Path) -> None:
     p = tmp_path / "sub1_erplab.set"
     data, _, _ = _write_synthetic_erplab_set(p, with_bdf=True)
-    b = bp.load(p)
-    assert b.conditions is not None
-    assert list(b.conditions.keys()) == ["Faces, Correct", "Cars, Correct"]
+    with pytest.warns(UserWarning, match="Faces, Correct/Cars, Correct"):
+        b = bp.load(p)
+    assert len(b) == 6 and b.metadata.iloc[4].all()
+    assert list(b.event_id) == ["Faces, Correct", "Cars, Correct", "Faces, Correct/Cars, Correct"]
     # Epochs 0, 1, 4 belong to B1; epochs 2, 3, 4, 5 belong to B2
     b1_mean = data[:, :, [0, 1, 4]].mean(axis=2)
     b2_mean = data[:, :, [2, 3, 4, 5]].mean(axis=2)
-    assert np.max(np.abs(b.conditions["Faces, Correct"] - b1_mean)) < 1e-9
-    assert np.max(np.abs(b.conditions["Cars, Correct"] - b2_mean)) < 1e-9
+    assert np.max(np.abs(b["Faces, Correct"].average().data * 1e6 - b1_mean)) < 1e-9
+    assert np.max(np.abs(b["Cars, Correct"].average().data * 1e6 - b2_mean)) < 1e-9
 
 
 def test_erplab_set_without_bdf_falls_back_to_b_number(tmp_path: Path) -> None:
     p = tmp_path / "sub1_nobdf.set"
     _write_synthetic_erplab_set(p, with_bdf=False)
     b = bp.load(p)
-    assert b.conditions is not None
-    assert list(b.conditions.keys()) == ["B1", "B2"]
+    assert list(b.event_id) == ["B1", "B2", "B1/B2"]
 
 
 def test_bins_with_the_same_name_stay_apart(tmp_path: Path) -> None:
     f = tmp_path / "same.set"
     _write_synthetic_erplab_set(f, second="Faces, Correct")
-    assert list(bp.load(f).conditions) == ["Faces, Correct (B1)", "Faces, Correct (B2)"]
+    assert list(bp.load(f).event_id)[:2] == ["Faces, Correct (B1)", "Faces, Correct (B2)"]
 
 
 def test_epochs_whose_conditions_cannot_be_read_say_so(tmp_path: Path) -> None:
     f = tmp_path / "late.set"
     _write_synthetic_erplab_set(f, lock_ms=50.0)
     with pytest.warns(UserWarning, match="without its conditions.*latency 0"):
-        assert bp.load(f).conditions is None
+        assert len(bp.load(f)) == 6
 
 
 def test_epochs_marked_for_rejection_are_left_out_and_counted(tmp_path: Path, capsys) -> None:
     f = tmp_path / "sub-01.set"
     data, _, _ = _write_synthetic_erplab_set(f, marked=(0, 3))  # one of bin 1, one of bin 2
-    with pytest.warns(UserWarning, match="2 of 6 epochs are marked for rejection"):
-        b = bp.load(f)
-    assert b.data.shape[0] == 4
-    assert np.allclose(b.conditions["Faces, Correct"], data[:, :, [1, 4]].mean(axis=2))
-    assert "Faces, Correct (2 epochs)" in repr(b) and "2 epochs marked for rejection" in repr(b)
+    b = bp.load(f)
+    assert len(b) == 4
+    assert np.allclose(b["Faces, Correct"].average().data * 1e6, data[:, :, [1, 4]].mean(axis=2))
+    assert len(b["Faces, Correct"]) == 2 and "2 of 6 epochs are marked" in capsys.readouterr().out
     everything = bp.load(f, keep_marked=True)
-    assert np.allclose(everything.conditions["Faces, Correct"], data[:, :, [0, 1, 4]].mean(axis=2))
+    assert np.allclose(everything["Faces, Correct"].average().data * 1e6, data[:, :, [0, 1, 4]].mean(axis=2))
     for keep, epochs in ((False, [1, 4]), (True, [0, 1, 4])):
         table = bp.read_evokeds(tmp_path, keep_marked=keep)
         face = table.query("condition == 'Faces, Correct'")["evoked"].iloc[0]
@@ -222,23 +221,22 @@ def test_epo_fif_populates_conditions_per_event_id(tmp_path: Path) -> None:
     _write_synthetic_epo_fif(p)
     reloaded = mne.read_epochs(p, verbose="error")
     b = bp.load(p)
-    assert b.conditions is not None
-    assert set(b.conditions.keys()) == {"Face", "Car"}
+    assert set(b.event_id) == {"Face", "Car"}
     for name in ("Face", "Car"):
         expected = reloaded[name].average(picks="all").data * 1e6
-        assert np.max(np.abs(b.conditions[name] - expected)) < 1e-9
+        assert np.max(np.abs(b[name].average(picks="all").data * 1e6 - expected)) < 1e-9
 
 
 def test_study_conditions_are_conditions_not_subjects(tmp_path: Path) -> None:
     study_path, expected = _write_synthetic_study(tmp_path)
     b = bp.load(study_path)
-    assert b.conditions is not None
-    assert set(b.conditions.keys()) == {"faces", "cars"}
-    assert "S01" not in b.conditions
+    assert list(b.subject) == ["S01", "S01", "S02", "S02"]
+    assert list(b.condition) == ["faces", "cars"] * 2
+    table = bp.average(b)
     for cond, ref in expected.items():
-        assert np.max(np.abs(b.conditions[cond] - ref)) < 1e-9
-    assert b.aux["n_subjects"]["faces"] == 2
-    assert b.aux["n_subjects"]["cars"] == 2
+        values = [e.data * 1e6 for e in table.loc[table.condition == cond, "evoked"]]
+        assert len(values) == 2
+        assert np.max(np.abs(np.mean(values, axis=0) - ref)) < 1e-9
 
 
 # ---------------------------------------------------------------------------
@@ -250,7 +248,7 @@ def test_multi_condition_bundle_draws_one_curve_per_condition(tmp_path: Path) ->
     p = tmp_path / "n170-epo.fif"
     _write_synthetic_epo_fif(p)
     b = bp.load(p)
-    disp = bp.erp.waveform(b, picks="PO8")
+    disp = bp.erp.waveform(b.average(by_event_type=True), picks="PO8")
     curves = [ln for ln in disp.fig.axes[0].lines if len(ln.get_xdata()) > 20]
     assert len(curves) == 2
 
@@ -259,11 +257,9 @@ def test_bundle_pick_selects_conditions_and_rejects_unknown(tmp_path: Path) -> N
     p = tmp_path / "sub1_erplab.set"
     _write_synthetic_erplab_set(p, with_bdf=True)
     b = bp.load(p)
-    sub = b.pick("Faces, Correct")
-    assert sub.conditions is not None
-    assert list(sub.conditions.keys()) == ["Faces, Correct"]
-    with pytest.raises(ValueError, match="Faces, Correct"):
-        b.pick("Nonexistent")
+    assert len(b["Faces, Correct"]) == 3
+    with pytest.raises(KeyError, match="Faces, Correct"):
+        b["Nonexistent"]
 
 
 def test_dict_of_multi_condition_bundles_is_refused(tmp_path: Path) -> None:
@@ -272,7 +268,7 @@ def test_dict_of_multi_condition_bundles_is_refused(tmp_path: Path) -> None:
     _write_synthetic_epo_fif(p1)
     _write_synthetic_epo_fif(p2)
     b1, b2 = bp.load(p1), bp.load(p2)
-    with pytest.raises(ValueError, match="Face"):
+    with pytest.raises(TypeError, match="epochs.average"):
         bp.erp.waveform({"A": b1, "B": b2}, picks="PO8")
 
 
@@ -300,10 +296,10 @@ def test_partial_montage_kept_and_eog_typed(tmp_path: Path) -> None:
     p = tmp_path / "with_eog.set"
     _write_synthetic_erplab_set(p, with_bdf=True, with_eog=True)
     b = bp.load(p)
-    assert b.data.shape[1] == 7
-    assert b.montage is not None
-    assert len(b.montage.ch_names) == 5
-    ev = b.to_mne_evoked()
+    assert b.get_data().shape[1] == 7
+    assert len(b.get_montage().ch_names) == 5
+    ev = b.average(picks="all")
+    b = b.average()
     assert len(ev.ch_names) == 7
     types = ev.get_channel_types()
     assert types[:5] == ["eeg"] * 5
@@ -346,7 +342,7 @@ def test_handoff_all_artifact_types_and_data_kwarg(tmp_path: Path) -> None:
 
     # Epochs -> erpimage & erpimage_waveform (pick one condition)
     b_ep = bp.load(tmp_path / "ep-epo.fif")
-    b_face = b_ep.pick("Face")
+    b_face = b_ep["Face"]
     bp.erp.erpimage(b_face, picks="PO8")
     bp.erp.erpimage_waveform(b_face, picks="PO8")
 
@@ -394,7 +390,7 @@ def test_list_and_dict_of_bundles_and_panel_handoff(tmp_path: Path) -> None:
     for p in (p1, p2):
         ev = mne.EvokedArray(rng.normal(0.0, 3e-6, size=(4, 50)), info, tmin=-0.05)
         ev.save(p, overwrite=True, verbose="error")
-    b1, b2 = bp.load(p1), bp.load(p2)
+    b1, b2 = bp.load(p1)[0], bp.load(p2)[0]
     bp.erp.waveform({"Face": [b1, b2]}, picks="PO8", ci=0.95)
     bp.erp.waveform.panel(b1, picks="PO8")
 
@@ -480,9 +476,9 @@ def test_fieldtrip_raw_epochs_loads_and_refuses_unequal_lengths(tmp_path: Path) 
         },
     )
     b = bp.load(good)
-    assert b.artifact_type == "epochs"
-    assert b.data.shape == (3, 4, 40)
-    assert np.allclose(b.times_ms, t * 1000.0)
+    assert isinstance(b, mne.BaseEpochs)
+    assert b.get_data().shape == (3, 4, 40)
+    assert np.allclose(b.times, t)
 
     times[2] = t + 0.05
     data = {"label": np.array(["Fz", "Cz", "Pz", "O1"], dtype=object), "trial": trials, "time": times}
@@ -519,7 +515,7 @@ def test_fieldtrip_raw_epochs_loads_and_refuses_unequal_lengths(tmp_path: Path) 
 
 def test_load_docstring_covers_parameters_pick_and_examples() -> None:
     doc = bp.load.__doc__ or ""
-    for needle in ("path", "software", "coords_path", "fdt_path", "pick", "read_evokeds", ".set", "Examples"):
+    for needle in ("path", "software", "coords_path", "fdt_path", "level", "bp.average", ".set", "Examples"):
         assert needle in doc, f"Missing {needle!r} in bp.load.__doc__"
 
 
@@ -528,20 +524,18 @@ def test_epochs_pick_keeps_3d_trials_and_erpimage_refuses_multi_condition(tmp_pa
     _write_synthetic_erplab_set(p, with_bdf=True)
     b = bp.load(p)
     # 6 epochs: B1 has [0, 1, 4] (3 trials), B2 has [2, 3, 4, 5] (4 trials)
-    one = b.pick("Faces, Correct")
-    assert one.artifact_type == "epochs"
-    assert one.data.ndim == 3
-    assert one.data.shape[0] == 3
+    one = b["Faces, Correct"]
+    assert one.get_data().shape == (3, 5, 64)
     bp.erp.erpimage(one, picks="O1")
-    with pytest.raises(ValueError, match="pick"):
-        bp.erp.erpimage(b, picks="O1")
+    bp.erp.erpimage(b, picks="O1")
 
 
 def test_bp_plot_respects_multi_condition_bundles(tmp_path: Path) -> None:
     p = tmp_path / "n170-epo.fif"
     _write_synthetic_epo_fif(p)
     b = bp.load(p)
-    d_gfp = bp.plot(b)
+    b = b.average(by_event_type=True)
+    d_gfp = bp.plot(b, kind="gfp")
     assert len([ln for ln in d_gfp.fig.axes[0].lines if len(ln.get_xdata()) > 20]) == 2
     d_wf = bp.plot(b, picks="PO8")
     assert len([ln for ln in d_wf.fig.axes[0].lines if len(ln.get_xdata()) > 20]) == 2
@@ -590,7 +584,7 @@ def test_eye_channels_of_a_set_file_stay_out_of_the_gfp(tmp_path: Path) -> None:
 def test_templates_of_microstatelab_are_read_with_their_channels(tmp_path: Path) -> None:
     f = tmp_path / "maps.set"
     _write_synthetic_erplab_set(f, templates=(3, 4))
-    b = bp.load(f)
+    b = bp.load(f, is_templates=True)
     assert {k: m.shape for k, m in b.templates.items()} == {3: (3, 5), 4: (4, 5)}
     assert b.info.ch_names == b.ch_names
     stored = sio.loadmat(f, simplify_cells=True)["EEG"]["msinfo"]["MSMaps"][3]["Maps"]
@@ -598,14 +592,13 @@ def test_templates_of_microstatelab_are_read_with_their_channels(tmp_path: Path)
     assert "templates  3, 4 states" in repr(b)
     assert len(bp.microstate.templates(b).parts["image"]) == 7
     _write_synthetic_erplab_set(f)
-    assert bp.load(f).templates == {}
+    assert isinstance(bp.load(f), mne.BaseEpochs)
 
 
 def test_a_folder_of_several_people_is_not_read_as_the_first(tmp_path: Path) -> None:
     for name in ("s1.set", "s2.set"):
         _write_synthetic_erplab_set(tmp_path / name)
-    with pytest.raises(IngestionValidationError, match=r"holds 2 .set files.*read_evokeds"):
-        bp.load(tmp_path)
+    assert list(bp.load(tmp_path).subject) == ["s1", "s2"]
 
 
 def test_two_conditions_get_a_map_each():

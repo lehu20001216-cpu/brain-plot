@@ -1239,11 +1239,7 @@ def _evoked_topo_groups(data, mne, picks, band):
             n = len(arr)
             if n < 2:
                 raise ValueError(f"Condition {name!r} needs at least two Evoked observations for band={band!r}.")
-            se = arr.std(axis=0, ddof=1) / np.sqrt(n)
-            if band == "ci95":
-                from scipy.stats import t as student_t
-
-                se = se * student_t.ppf(0.975, df=n - 1)
+            se = ci_half_width(arr, band)
             bands_list.append((mean - se, mean + se))
         else:
             bands_list.append(None)

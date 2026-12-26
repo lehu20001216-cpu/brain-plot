@@ -89,10 +89,11 @@ bp.erp.waveform(two, picks=roi, mask_window=(0.11, 0.15), mask_title="N170")
 # :func:`brainplot.datasets.n170` returns them as a table, with one row per participant and condition:
 
 table = bp.datasets.n170()
-table.head()
+print(table[["subject", "sex", "condition"]].head())
 
 # %%
-# For your own files, :func:`brainplot.read_evokeds` makes such a table from a folder of ``-ave.fif`` files. A column of the table
+# For your own files, :func:`brainplot.load` makes such a table from a folder of ``-ave.fif`` or ``.erp`` files (for
+# epoched files, follow with :func:`brainplot.average`). A column of the table
 # chooses the rows to draw, here ``condition``. ``ci=0.95`` adds the 95% confidence interval of the mean:
 
 bp.erp.waveform(table, picks=roi, condition=["Face", "Car"], ci=0.95)

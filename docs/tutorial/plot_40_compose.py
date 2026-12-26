@@ -56,12 +56,12 @@ bp.compose([a, b])
 import mne
 
 diff = mne.combine_evoked([two["Face"], two["Car"]], weights=[1, -1])
-inside = (diff.times >= window[0]) & (diff.times <= window[1])
-print(diff.get_data(left)[:, inside].mean() * 1e6)
-print(diff.get_data(right)[:, inside].mean() * 1e6)
+measured = diff.copy().crop(*window)
+print(measured.get_data(left).mean() * 1e6)
+print(measured.get_data(right).mean() * 1e6)
 
 # %%
-# The differences are −2.73 µV on the left and −3.25 µV on the right. To test whether the effect
+# The differences are −2.61 µV on the left and −3.09 µV on the right. To test whether the effect
 # is larger on one side we would need each participant's left minus
 # right difference of differences.
 #

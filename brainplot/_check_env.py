@@ -20,7 +20,6 @@ NEED = {
     "h5io": (0, 2),
 }
 OPTIONAL = {
-    "pymatreader": "epoched EEGLAB .set input (brainplot[eeglab])",
     "pyvista": "3D brain source maps (brainplot[source]); also needs fsaverage",
     "nibabel": "NIfTI neuroimaging volumes (brainplot[neuro])",
     "nilearn": "neuroimaging slice/glass/surface plots (brainplot[neuro])",

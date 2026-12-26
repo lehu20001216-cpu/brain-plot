@@ -292,6 +292,17 @@ def _convert_bundle(bundle: Any, fig_key: str, kwargs: dict[str, Any], *, arg_po
 
 
 def _convert_value(value: Any, fig_key: str, kwargs: dict[str, Any], *, arg_pos: int = 0) -> Any:
+    if (
+        fig_key in _FIGURE_ACCEPTS["waveforms"]
+        and fig_key != "topo.electrodes"
+        and hasattr(value, "events")
+        and hasattr(value, "event_id")
+        and hasattr(value, "average")
+        and not hasattr(value, "freqs")
+    ):
+        raise TypeError("This figure needs averages. Use epochs.average(by_event_type=True).")
+    if fig_key.startswith("behavior.") and hasattr(value, "freqs"):
+        raise TypeError("Use bp.tfr for frequency data.")
     if _is_bundle(value):
         return _convert_bundle(value, fig_key, kwargs, arg_pos=arg_pos)
     if type(value) is dict:
@@ -319,6 +330,32 @@ def loaded_for_figure(
     """Convert any ``AnalysisBundle`` in *args* or *kwargs* into what ``bp.<domain>.<name>`` expects."""
     fig_key = f"{domain}.{name}"
     out_kw = dict(kwargs)
+    if (fig_key in _FIGURE_ACCEPTS["waveforms"] or domain in ("erp", "topo")) and fig_key != "topo.electrodes":
+        key = next((k for k in _DATA_KWARGS if k in kwargs), None)
+        value = args[0] if args else kwargs.get(key)
+        columns = getattr(value, "columns", ())
+        if "raw" in columns or hasattr(value, "first_samp") and hasattr(value, "annotations"):
+            raise TypeError("These data are continuous. Epoch the recording first.")
+        if fig_key in _FIGURE_ACCEPTS["waveforms"]:
+            if "epochs" in columns:
+                raise TypeError("This figure needs averages. Use bp.average(data).")
+            is_unc = fig_key == "topo.topomap" and any(out_kw.get(k) is not None for k in ("error", "uncertainty"))
+            if (
+                not is_unc
+                and isinstance(value, list)
+                and value
+                and all(hasattr(v, "nave") and hasattr(v, "comment") for v in value)
+            ):
+                names = [(v.comment or "").strip() for v in value]
+                if not all(names) or len(set(names)) != len(names):
+                    raise TypeError(
+                        "A list of Evoked needs different non-empty comments. Use a dict of named conditions."
+                    )
+                value = value[0] if len(value) == 1 else dict(zip(names, value))
+                if args:
+                    args = (value, *args[1:])
+                else:
+                    out_kw[key] = value
     out_args = tuple(_convert_value(val, fig_key, out_kw, arg_pos=i) for i, val in enumerate(args))
     for kw in _DATA_KWARGS:
         if kw in out_kw and out_kw[kw] is not None:

@@ -100,9 +100,9 @@ def test_ica_fif_inspect_load_and_plot(tmp_path: Path):
     assert "brainplot.ica" in report["recommended_modules"]
 
     bundle = bp.load(ica_path)
-    assert bundle.artifact_type == "ica"
-    assert bundle.aux["n_components"] == 4
-    assert bundle.aux["exclude"] == [1]
+    assert isinstance(bundle, mne.preprocessing.ICA)
+    assert bundle.n_components_ == 4
+    assert bundle.exclude == [1]
 
     disp = bp.plot(bundle)
     try:

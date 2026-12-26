@@ -701,7 +701,7 @@ def _waveform_topomap_bar(
     Parameters
     ----------
     data : DataFrame | Mapping
-        Table of per-person averages (``bp.read_evokeds``), ``{cond_key: [mne.Evoked, ...]}``,
+        Table of per-person averages (``bp.load``), ``{cond_key: [mne.Evoked, ...]}``,
         or ``{group: {cond_key: [mne.Evoked, ...]}}``. At least two people per condition are required.
     picks : str | sequence of str | None, optional
         ROI channel name(s) averaged for the waveform and bar amplitudes.

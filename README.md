@@ -35,11 +35,11 @@ The title of a figure leads to its code.
 python -m pip install brainplot
 ```
 
-Python 3.10 or newer. Your own averages go in the same way:
+Python 3.10 or newer. Your own recordings go straight through `bp.load` (returns MNE objects, or a table for a folder; use `bp.average` for epoched tables):
 
 ```py
-data = {"Rare": mne.read_evokeds("rare-ave.fif")[0], "Frequent": mne.read_evokeds("frequent-ave.fif")[0]}
-bp.erp.waveform(data, picks="Pz").save("p3.png")
+evokeds = bp.load("sub-01.erp")  # or bp.load("sub-01-ave.fif"), or bp.load("sub-01.set").average(by_event_type=True)
+bp.erp.waveform(evokeds, picks="Pz").save("p3.png")
 ```
 
 ## ERP by region

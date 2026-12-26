@@ -13,13 +13,7 @@ import brainplot as bp
 table = bp.datasets.n170()
 gap = bp.difference(table, condition=("Face", "Car"))
 roi = ["PO7", "PO8", "P7", "P8"]
-amps = gap.evoked.apply(
-    bp.compute.extract_window_amplitude,
-    times=None,
-    window=(0.11, 0.15),
-    ch_names=roi,
-)
-diff = amps.map(np.mean).to_numpy() * 1e6
+diff = bp.amplitude(gap, (0.11, 0.15), roi).amplitude.to_numpy()
 rng = np.random.default_rng(0)
 signs = rng.choice([-1, 1], size=(500, len(diff)))
 null = np.abs((signs * diff).mean(axis=1))

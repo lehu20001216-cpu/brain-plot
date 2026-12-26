@@ -90,6 +90,8 @@ def _recommendations_for(artifact_type: str) -> tuple[list[str], list[str]]:
         "ica": (["brainplot.ica", "brainplot.topo"], ["brainplot.ppt"]),
         "montage": (["brainplot.topo"], []),
     }
+    mapping["raw"] = ([], [])
+    mapping["evoked"] = mapping["waveforms"]
     return mapping.get(artifact_type, (["brainplot.erp"], []))
 
 
@@ -575,14 +577,15 @@ def _inspect_single_file(p: Path) -> InspectionReport:
         )
 
     # --- EEGLAB (lazy-imports scipy/numpy sniffer only for .set) ---
-    if suf in (".set", ".daterp", ".datersp", ".datspec", ".study"):
+    if suf in (".set", ".erp", ".daterp", ".datersp", ".datspec", ".study"):
         companions = _find_companions(p, (".fdt",)) if suf == ".set" else []
         art_map = {
             ".set": "epochs",
+            ".erp": "evoked",
             ".daterp": "waveforms",
             ".datersp": "tfr",
             ".datspec": "tfr",
-            ".study": "waveforms",
+            ".study": "study",
         }
         artifact = art_map[suf]
         n_ch = n_t = None
@@ -632,11 +635,11 @@ def _inspect_single_file(p: Path) -> InspectionReport:
     name_low = p.name.lower()
     if suf in (".vhdr", ".edf", ".bdf"):
         companions = _find_companions(p, (".eeg", ".vmrk")) if suf == ".vhdr" else []
-        mods, plugins = _recommendations_for("waveforms")
+        mods, plugins = _recommendations_for("raw")
         return InspectionReport(
             path=str(p),
             software="mne",
-            artifact_type="waveforms",
+            artifact_type="raw",
             companion_files=companions,
             recommended_modules=mods,
             recommended_plugins=plugins,
@@ -703,11 +706,12 @@ def _inspect_single_file(p: Path) -> InspectionReport:
             recommended_plugins=plugins,
         )
     if name_low.endswith(("-ave.fif", "-raw.fif", "_raw.fif", "_eeg.fif")):
-        mods, plugins = _recommendations_for("waveforms")
+        art = {"-ave.fif": "waveforms"}.get(name_low[-8:], "raw")
+        mods, plugins = _recommendations_for(art)
         return InspectionReport(
             path=str(p),
             software="mne",
-            artifact_type="waveforms",
+            artifact_type=art,
             recommended_modules=mods,
             recommended_plugins=plugins,
         )
@@ -853,6 +857,7 @@ def _inspect_directory(p: Path) -> InspectionReport:
     # EEGLAB directory (shallow)
     eeglab_files = (
         top_by_ext.get(".study", [])
+        + top_by_ext.get(".erp", [])
         + top_by_ext.get(".daterp", [])
         + top_by_ext.get(".datersp", [])
         + top_by_ext.get(".set", [])

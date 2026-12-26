@@ -94,11 +94,11 @@ def test_ingest_native_edf_file(tmp_path: Path):
     _write_minimal_edf(edf_path, ch_names, data_uv, sfreq=sfreq)
 
     b_edf = bp.load(edf_path)
-    assert b_edf.artifact_type == "waveforms"
-    assert b_edf.data.shape == (4, 200)
+    assert isinstance(b_edf, mne.io.BaseRaw) and not b_edf.preload
+    assert b_edf.get_data().shape == (4, 200)
     assert list(b_edf.ch_names) == ch_names
     # Values should be scaled to uV (~12 uV peak, not 1.2e-5 V)
-    assert float(np.max(np.abs(b_edf.data))) > 5.0
+    assert float(np.max(np.abs(b_edf.get_data()))) > 5e-6
 
 
 def test_ingest_native_stc_auto_pairing_and_psd_h5(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -118,9 +118,9 @@ def test_ingest_native_stc_auto_pairing_and_psd_h5(tmp_path: Path, monkeypatch: 
     assert lh_path.is_file()
 
     b_stc = bp.load(lh_path)
-    assert b_stc.artifact_type == "source"
+    assert isinstance(b_stc, mne.SourceEstimate)
     assert b_stc.data.shape == (12, 30)
-    assert b_stc.times_s is not None and len(b_stc.times_s) == 30
+    assert b_stc.times is not None and len(b_stc.times) == 30
 
     # 2. MNE Spectrum *-psd.h5
     raw = _make_raw(n_ch=4, sfreq=100.0, duration=4.0)
@@ -132,8 +132,8 @@ def test_ingest_native_stc_auto_pairing_and_psd_h5(tmp_path: Path, monkeypatch: 
         psd_path.write_bytes(b"synthetic-psd-h5")
         monkeypatch.setattr(mne.time_frequency, "read_spectrum", lambda *_a, **_kw: spec)
     b_psd = bp.load(psd_path)
-    assert b_psd.artifact_type in ("tfr", "psd", "spectrum")
-    assert b_psd.freqs_hz is not None and len(b_psd.freqs_hz) > 5
+    assert isinstance(b_psd, mne.time_frequency.Spectrum)
+    assert b_psd.freqs is not None and len(b_psd.freqs) > 5
 
 
 def _write_bids_dataset(root: Path, *, unit: str = "mm") -> Path:
@@ -185,17 +185,10 @@ def test_bids_eeg_zero_dep_ingest_and_unit_conversion(tmp_path: Path, unit: str)
     assert is_bids_eeg_dir(bids_root) is True
 
     bundle = bp.load(bids_root, subject="01", session="01", task="oddball", run="01")
-    entities = bundle.aux.get("bids_entities", {})
-    assert entities.get("sub") == "01"
-    assert entities.get("task") == "oddball"
-    # Bad channel preserved from *_channels.tsv
-    bad_chs = bundle.aux.get("bad_channels", [])
-    assert bad_chs == ["Oz"]
-
-    # Electrode coordinates converted to meters (values ~0.02..0.08 m, not 20..80 mm)
-    assert bundle.montage is not None
-    assert bundle.montage.coord_unit == "m"
-    assert float(np.max(np.abs(bundle.montage.positions))) < 0.25
+    assert "sub-01" in str(bundle.filenames[0]) and "task-oddball" in str(bundle.filenames[0])
+    assert bundle.info["bads"] == ["Oz"]
+    positions = bundle.get_montage().get_positions()["ch_pos"]
+    np.testing.assert_allclose(positions["Oz"], [0.08, 0.03, 0.08])
 
 
 def test_bids_sidecar_strict_entity_subset_matching(tmp_path: Path):
@@ -242,10 +235,10 @@ def test_ingest_bids_raw_fif_and_standalone_raw_fif(tmp_path: Path):
 
     assert is_bids_eeg_dir(bids_root) is True
     b_bids = bp.load(bids_root, subject="01", session="01", task="rest")
-    assert b_bids.artifact_type == "waveforms"
-    assert b_bids.provenance.source_software == "bids"
-    assert b_bids.data.shape == (4, 200)
-    assert float(np.max(np.abs(b_bids.data))) > 5.0  # scaled to uV
+    assert isinstance(b_bids, mne.io.BaseRaw) and not b_bids.preload
+    assert "sub-01" in str(b_bids.filenames[0])
+    assert b_bids.get_data().shape == (4, 200)
+    assert float(np.max(np.abs(b_bids.get_data()))) > 5e-6  # scaled to uV
 
     # 2. Standalone *-raw.fif and generic continuous .fif
     raw_fif = tmp_path / "sub01-raw.fif"
@@ -255,9 +248,9 @@ def test_ingest_bids_raw_fif_and_standalone_raw_fif(tmp_path: Path):
 
     for target in (raw_fif, generic_fif):
         bundle = bp.load(target)
-        assert bundle.artifact_type == "waveforms"
-        assert bundle.data.shape == (4, 200)
-        assert float(np.max(np.abs(bundle.data))) > 5.0
+        assert isinstance(bundle, mne.io.BaseRaw) and not bundle.preload
+        assert bundle.get_data().shape == (4, 200)
+        assert float(np.max(np.abs(bundle.get_data()))) > 5e-6
 
 
 def test_h5io_declared_in_core_dependencies_and_tfr_h5_roundtrip(tmp_path: Path):
@@ -283,9 +276,9 @@ def test_h5io_declared_in_core_dependencies_and_tfr_h5_roundtrip(tmp_path: Path)
     tfr.save(tfr_path, overwrite=True)
 
     bundle = bp.load(tfr_path)
-    assert bundle.artifact_type == "tfr"
+    assert isinstance(bundle, mne.time_frequency.AverageTFR)
     assert bundle.data.shape == (3, 3, 100)
-    assert np.allclose(bundle.freqs_hz, freqs)
+    assert np.allclose(bundle.freqs, freqs)
 
 
 def test_nested_mne_group_folder_inspect_and_filtered_load(tmp_path: Path):
@@ -316,24 +309,18 @@ def test_nested_mne_group_folder_inspect_and_filtered_load(tmp_path: Path):
     assert rep["details"]["n_files"] == 4
     assert set(rep["details"]["files_by_group"].keys()) == {"Control", "Patient"}
 
-    for several in ({}, {"group": "Patient"}):  # never the first person without a word
-        with pytest.raises(IngestionValidationError, match="bp.load reads one"):
-            bp.load(root, **several)
-
+    assert len(bp.load(root)) == 4
+    assert len(bp.load(root, group="Patient")) == 2
     b_default = bp.load(root, group="Control", subject="C01")
-    assert b_default.artifact_type == "waveforms"
-    assert b_default.aux["groups"] == ["Control", "Patient"]
-    assert b_default.aux["selected_group"] == "Control"
-
+    assert np.isclose(b_default[0].data[0, 0] * 1e6, 2.0, atol=1e-4)
     b_pat = bp.load(root, group="Patient", subject="P01")
-    assert b_pat.aux["selected_group"] == "Patient"
-    assert np.isclose(b_pat.data[0, 0], 6.0, atol=1e-4)
+    assert np.isclose(b_pat[0].data[0, 0] * 1e6, 6.0, atol=1e-4)
 
     b_sub = bp.load(root, group="Patient", subject="P02")
-    assert np.isclose(b_sub.data[0, 0], 7.0, atol=1e-4)
+    assert np.isclose(b_sub[0].data[0, 0] * 1e6, 7.0, atol=1e-4)
 
     b_pat_match = bp.load(root, pattern="*C02*")
-    assert np.isclose(b_pat_match.data[0, 0], 3.0, atol=1e-4)
+    assert np.isclose(b_pat_match[0].data[0, 0] * 1e6, 3.0, atol=1e-4)
 
     with pytest.raises(IngestionValidationError, match="no MNE files matched group"):
         bp.load(root, group="NonExistentGroup")
@@ -398,8 +385,8 @@ def test_single_pass_walk_bids_inspect_load_and_pruning(tmp_path: Path, monkeypa
     walk_calls.clear()
     visited_dirs.clear()
     rglob_calls.clear()
-    with pytest.raises(ValueError, match="holds 4 recordings"):
-        bp.load(bids_root)
+    group = bp.load(bids_root)
+    assert len(group) == 4 and all(not r.preload for r in group.raw)
     assert len(walk_calls) == 1
     assert len(rglob_calls) == 0
 
@@ -412,7 +399,11 @@ def test_single_pass_walk_bids_inspect_load_and_pruning(tmp_path: Path, monkeypa
         visited_dirs.clear()
         rglob_calls.clear()
         b_filt = fn()
-        assert b_filt.aux["bids_entities"]["sub"] == "02"
+        assert (
+            "sub-02" in str(b_filt.filenames[0])
+            if isinstance(b_filt, mne.io.BaseRaw)
+            else b_filt.aux["bids_entities"]["sub"] == "02"
+        )
         assert len(walk_calls) == 1
         assert len(rglob_calls) == 0
         assert not any("sub-01" in d or "sub-03" in d or "sub-04" in d or "derivatives" in d for d in visited_dirs)

@@ -14,6 +14,8 @@ from brainplot._parts import LOOKS, note, part_looks, size_in, tag
 from brainplot._style import resolve_active_style
 from brainplot._render._axes import apply_style, house_font, new_ax, own_colorbar, style_colorbar
 
+from .._inputs import measurement_mask
+
 
 def _root_figure(obj):
     """Return the root Matplotlib Figure for an Axes, SubFigure, or Figure."""
@@ -288,9 +290,7 @@ def _maps(data, info, picks, ch_type, unit, centers, average, mask, highlight_ch
             nearest = int(np.argmin(np.abs(t - center)))
             nearest_idx.append(nearest)
             if width:
-                inside = np.abs(t - center) <= width / 2 + 1e-10
-                if not inside.any():
-                    raise ValueError("An averaging window contains no samples; times and average are in seconds.")
+                inside = measurement_mask(t, center - width / 2, center + width / 2)
                 rows.append(selected[:, inside].mean(axis=1))
             else:
                 rows.append(selected[:, nearest])

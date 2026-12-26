@@ -8,7 +8,7 @@
    :alt: brainplot
    :class: only-dark hero-wordmark
 
-Figures of EEG for papers, from MNE objects, arrays and tables.
+Figures of EEG for papers, from EEGLAB, ERPLAB and MNE-Python.
 
 .. toctree::
    :hidden:
@@ -21,6 +21,29 @@ Figures of EEG for papers, from MNE objects, arrays and tables.
 .. code-block:: bash
 
    python -m pip install brainplot
+
+.. list-table::
+   :class: start
+   :widths: 50 50
+
+   * - **From** :doc:`EEGLAB or ERPLAB <tutorial/plot_05_eeglab>`
+
+       .. code-block:: python
+
+          import brainplot as bp
+
+          epochs = bp.load("sub-01.set")
+          evokeds = epochs.average(by_event_type=True)
+          bp.erp.waveform(evokeds, picks="PO8")
+
+     - **From** :doc:`MNE-Python <tutorial/plot_10_waveforms>`
+
+       .. code-block:: python
+
+          import brainplot as bp
+
+          evokeds = epochs.average(by_event_type=True)
+          bp.erp.waveform(evokeds, picks="PO8")
 
 .. list-table::
    :class: home

@@ -70,16 +70,15 @@ bp.topo.topomap(two, windows={"N170": window}, difference=True)
 # %%
 # A negative difference need not mean a negative voltage. Check PO8
 # directly. MNE stores EEG in volts, so multiply by a million for µV.
-# Select samples inside the window without rounding its endpoints.
+# MNE crop includes the nearest sample at each end.
 
-inside = (face.times >= 0.11) & (face.times <= 0.15)
-face_uv = face.get_data("PO8")[0, inside].mean() * 1e6
-car_uv = car.get_data("PO8")[0, inside].mean() * 1e6
+face_uv = face.copy().crop(0.11, 0.15).get_data("PO8").mean() * 1e6
+car_uv = car.copy().crop(0.11, 0.15).get_data("PO8").mean() * 1e6
 print(face_uv, car_uv, face_uv - car_uv)
 
 # %%
-# At PO8 both means are positive (0.27 and 3.75 µV), yet Face minus
-# Car is negative (−3.48 µV).
+# At PO8 both means are positive (0.63 and 3.97 µV), yet Face minus
+# Car is negative (−3.34 µV).
 # The difference map alone cannot tell us which curve lies above zero.
 #
 # Where the window falls

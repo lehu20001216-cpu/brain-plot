@@ -14,7 +14,7 @@ Cluster your data first with MICROSTATELAB (an EEGLAB plugin), pycrostates (Pyth
 import brainplot as bp
 
 # Put the .set file saved by MICROSTATELAB here; it holds the templates
-file = bp.load("face_templates.set")
+file = bp.load("face_templates.set", is_templates=True)
 templates = file.templates[4]  # the solution with 4 states
 info = file.info
 

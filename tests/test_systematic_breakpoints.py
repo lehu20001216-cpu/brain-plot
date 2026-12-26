@@ -78,8 +78,8 @@ def test_breakpoint2_directory_scan_mne_and_wide_csv(tmp_path: Path):
     ev = _make_evoked(info)
     ev.save(mne_dir / "grand-ave.fif", overwrite=True, verbose=False)
     b_dir = bp.load(mne_dir)
-    assert b_dir.artifact_type == "waveforms"
-    assert b_dir.times_s is not None and len(b_dir.times_s) == len(ev.times)
+    assert isinstance(b_dir[0], mne.Evoked)
+    assert b_dir[0].times is not None and len(b_dir[0].times) == len(ev.times)
 
     # 2. Wide CSV (time_ms,Fz,Cz,Pz) -> erp_table preserving channel names
     csv_path = tmp_path / "wide_erp.csv"

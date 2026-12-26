@@ -100,7 +100,8 @@ def manual():
     return f"""<!doctype html><html lang="en"><meta charset="utf-8">
     <title>brainplot manual</title><style>{css}</style>
     <body><header><img src="{logo}" alt="brainplot">
-    <h1>EEG figures with MNE-Python</h1><p>Tutorials and API reference</p></header>
+    <h1>EEG figures with MNE-Python</h1><p>Tutorials and API reference</p>
+    <pre>python -m pip install brainplot</pre></header>
     <nav>{"".join(toc)}</nav>{"".join(chapters)}</body></html>"""
 
 

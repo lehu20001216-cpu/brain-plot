@@ -77,7 +77,7 @@ numpydoc_xref_aliases = site_pages.TYPES
 sphinx_gallery_conf = {
     "examples_dirs": ["../quickstart", "../tutorial", "../figures"],
     "gallery_dirs": ["quickstart", "tutorial", "auto_examples"],
-    "ignore_pattern": r"(?:demo|plot_eeglab|plot_rerp|plot_rsa|plot_trf)\.py$",
+    "ignore_pattern": r"(?:demo|plot_rerp|plot_rsa|plot_trf)\.py$",
     "doc_module": ("brainplot",),
     "reference_url": {
         "brainplot": None

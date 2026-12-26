@@ -80,6 +80,15 @@ def test_a_loaded_file_keeps_its_bad_channels(tmp_path, kind):
     else:
         mne.EpochsArray(data[None].repeat(2, 0), _info(["Oz"]), verbose="error").save(file, verbose="error")
     bundle = bp.load(file)
+    if kind == "ave":
+        bundle = bundle[0]
+    elif kind == "epo":
+        bundle = bundle.average(picks="all")
+    elif kind == "raw":
+        assert bundle.info["bads"] == ["Oz"]
+        with pytest.raises(TypeError, match="continuous"):
+            bp.erp.butterfly(bundle)
+        bundle = mne.EvokedArray(bundle.get_data(), bundle.info)
     assert bundle.info["bads"] == ["Oz"]
     gfp = bp.erp.butterfly(bundle).ax.lines[-1].get_ydata()
     np.testing.assert_allclose(gfp, 1e6 * np.delete(data, 4, 0).std(0), rtol=1e-4)

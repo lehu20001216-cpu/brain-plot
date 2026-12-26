@@ -29,7 +29,7 @@ bp.erp.waveform(two, by="electrode")
 # Everybody, with a 95 % interval
 # ---------------------------------
 #
-# :func:`brainplot.datasets.n170` has a row per person and condition, like the table of :func:`brainplot.read_evokeds`.
+# :func:`brainplot.datasets.n170` has a row per person and condition, like the table of :func:`brainplot.load` (or :func:`brainplot.average`).
 
 table = bp.datasets.n170()
 bp.erp.waveform(

@@ -11,12 +11,14 @@ Reading data
 .. autosummary::
    :toctree: generated/
 
-   read_evokeds
+   load
+   average
+   amplitude
    difference
    contra_ipsi
-   load
-   ingest.plot_loaded
    inspect
+   read_evokeds
+   ingest.plot_loaded
    AnalysisBundle
 
 Example data
