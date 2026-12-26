@@ -112,7 +112,10 @@ jobs:
         env:
           MPLBACKEND: Agg
           OMP_NUM_THREADS: '1'
-        run: python -m pytest -q -n auto --durations=10 $(find tests -name 'test_*.py' | sort | awk'NR % 4 == ${{ matrix.part }}')
+        shell: bash  # with pipefail, so a broken list of files fails instead of running everything
+        run: |
+          files=$(find tests -name 'test_*.py' | sort | awk 'NR % 4 == ${{ matrix.part }}')
+          python -m pytest -q -n auto --durations=10 $files
   source-3d:
     runs-on: ubuntu-latest
     timeout-minutes: 25

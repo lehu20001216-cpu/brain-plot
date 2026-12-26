@@ -334,9 +334,9 @@ class _slice_fn(Protocol):
         cax : matplotlib.axes.Axes | None
             Axes for the colour bar, in the same figure as ``ax``. If None (default), a colour bar is placed automatically.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -521,8 +521,6 @@ class _envelope_fn(Protocol):
         *,
         times: float | Sequence[float] | ArrayLike | None = ...,
         time_unit: Literal["ms", "s"] = ...,
-        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
-        labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
         style: str | Any | None = ...,
         ax: Axes | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
@@ -554,19 +552,15 @@ class _envelope_fn(Protocol):
             Strictly increasing sample times in seconds. Required for array inputs; MNE objects bring their own.
         time_unit : "ms" | "s"
             Unit written on the time axis. Arguments stay in seconds either way. Defaults to ``"ms"``.
-        colors : None
-            Not supported for envelopes; passing a non-None value raises ``ValueError``. Use ``line_color`` instead.
-        labels : None
-            Not supported for envelopes; passing a non-None value raises ``ValueError``.
         style : str | brainplot.Style | None
             A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
             ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -688,9 +682,9 @@ class _traces_fn(Protocol):
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.

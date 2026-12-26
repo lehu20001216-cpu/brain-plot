@@ -76,6 +76,11 @@ split : str | int | list | None
     The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
     the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
     name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.""",
+    "split_off": """
+split : str | int | list | None
+    The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+    names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+    (default), one panel.""",
     "style": """
 style : str | brainplot.Style | None
     A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in

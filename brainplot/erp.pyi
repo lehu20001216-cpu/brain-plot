@@ -900,9 +900,9 @@ class _erpimage_fn(Protocol):
         cax : matplotlib.axes.Axes | None
             Separate colorbar axes in the same figure as ``ax``. None (default) lets the renderer place the colorbar.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -1495,7 +1495,6 @@ class _erpimage_waveform_fn(Protocol):
         overlay_times: Any = ...,
         show_sort_curve: Any = ...,
         sigma: float | None = ...,
-        cax: Axes | None = ...,
         erp_split: Any = ...,
         invert_y: bool | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
@@ -1563,8 +1562,6 @@ class _erpimage_waveform_fn(Protocol):
         sigma : float | None
             Standard deviation in trials of Gaussian smoothing across neighboring rows after sorting. None (default) uses the
             smaller of 3 and the trial count divided by 25. Zero disables smoothing.
-        cax : None
-            Leave unset. This figure creates its own colorbar and rejects external axes.
         erp_split : "all" | "extremes"
             Average all trials (default), or average the first and last fifth separately in row order. With fewer than five
             trials, draw one mean. Sort by response time for the fast and slow labels.

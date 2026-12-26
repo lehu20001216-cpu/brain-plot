@@ -9,8 +9,6 @@ from ._display import Display
 if TYPE_CHECKING:
     import builtins
     import numpy as np
-    from matplotlib.axes import Axes
-    from matplotlib.figure import SubFigure
     from matplotlib.colors import Colormap
 
 def plot(

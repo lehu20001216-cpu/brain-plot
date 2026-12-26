@@ -317,7 +317,6 @@ class _electrodes_fn(Protocol):
         ax: Axes | None = ...,
         subfig: SubFigure | None = ...,
         style: str | Any | None = ...,
-        compose: bool = ...,
         title: str | None = ...,
         caption: str | None = ...,
         save: str | Path | dict[str, Any] | None = ...,
@@ -348,8 +347,6 @@ class _electrodes_fn(Protocol):
         style : str | brainplot.Style | None
             A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
             ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
-        compose : bool
-            Reserved for figure composition. Defaults to False and does not change the electrode drawing.
         title : str | None
             Title above the figure. If None (default), there is none.
         caption : str | None

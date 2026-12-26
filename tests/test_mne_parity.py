@@ -127,7 +127,6 @@ EXCEPTIONS: dict[str, str] = {
     "caption": "Attach automatic publication caption to Display.",
     "cax": "Explicit colorbar axes container.",
     "cluster_ids": "Integer cluster id map for FieldTrip-style cluster p-value lookup.",
-    "clusters": "Cluster definitions for cluster-permutation topomaps.",
     "colorbar_label": "Text label for the horizontal colorbar on 3-D cortex maps.",
     "component": "Component label for single-window topomap.",
     "components": "Condition x component table definitions for topomap grids.",

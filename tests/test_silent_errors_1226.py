@@ -1,5 +1,6 @@
 """Figures that were drawn without an error but showed something wrong: bad channels, channel order, p values, units."""
 
+import inspect
 from xml.etree import ElementTree
 
 import matplotlib
@@ -116,3 +117,42 @@ def test_saving_keeps_the_xml_prefixes_of_the_caller(tmp_path):
     two = {n: bp.datasets.n170_average()[n] for n in ("Face", "Car")}
     bp.erp.waveform_topomap(two, picks="PO8", windows=(0.11, 0.15)).save(tmp_path / "a.svg")
     assert b"mine:g" in ElementTree.tostring(ElementTree.Element("{http://www.w3.org/2000/svg}g"))
+
+
+def test_an_f_statistic_is_labelled_f_and_starts_at_zero():
+    d = bp.stats.raster_topomap(np.abs(VALUES), times=T, info=_info(), statistic="F", windows=(0.1, 0.2))
+    limits = [im.get_clim() for ax in d.fig.axes for im in ax.images]
+    assert limits and all(lo == 0 for lo, _ in limits)
+    assert {"F"} == {ax.get_ylabel() or ax.get_title() for ax in d.fig.axes} & {"t", "F"}
+
+
+def test_mask_window_is_refused_for_several_contrasts():
+    with pytest.raises(ValueError, match="mask_window"):
+        bp.stats.raster_topomap({"A": VALUES}, times=T, info=_info(), mask_window=(0.1, 0.2))
+
+
+def test_butterfly_topomap_refuses_an_unknown_word_for_times():
+    face = bp.datasets.n170_average()["Face"]
+    with pytest.raises(ValueError, match="'peaks'"):
+        bp.erp.butterfly_topomap(face, times="peak")
+
+
+def test_none_means_the_default_smoothing_of_the_microstate_labels():
+    face, maps = bp.datasets.n170_average()["Face"], bp.datasets.n170_microstates()["face"][4]
+    none = dict.fromkeys(("min_ms", "smooth_window", "smooth_lambda"))
+    colors = [
+        [c.get_facecolor().tolist() for c in bp.microstate.gfp(face, templates=maps, **k).fig.axes[0].collections]
+        for k in ({}, none)
+    ]
+    assert colors[0] == colors[1]
+
+
+def test_help_lists_no_argument_the_figure_refuses():
+    assert "bar_height" not in inspect.signature(bp.microstate.coverage).parameters
+    assert "conditions" in inspect.signature(bp.stats.topomap_waveform).parameters
+
+
+def test_the_example_data_come_without_messages(capsys):
+    with mne.utils.use_log_level("INFO"):
+        bp.datasets.n170_average()
+    assert capsys.readouterr().out == ""

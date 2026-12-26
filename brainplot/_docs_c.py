@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 SHARED: dict[str, str] = {
-    "tfr_values": """
-values : None
-    Unused for time-frequency plots (shared with :func:`brainplot.tfr.plot`). Leave as None.""",
     "tfr_times": """
 times : array-like of float | None
     Strictly increasing sample times in seconds for array input. MNE TFR objects supply their own and raise
@@ -95,7 +92,6 @@ data : mne.time_frequency.AverageTFR | mne.time_frequency.EpochsTFR | array-like
     Real 2-D ``(n_freqs, n_times)`` array (with ``times`` and ``freqs``) or an MNE TFR object. With
     ``by="electrode"``, a multi-channel MNE TFR object or a 3-D ``(n_channels, n_freqs, n_times)`` array (with
     ``times``, ``freqs`` and ``info``). Complex coefficients raise ``ValueError``.
-%(tfr_values)s
 picks : str | int | slice | list | None
     Channels to select from an MNE TFR (one physical channel type). Several named channels are averaged
     automatically. If ``"auto"`` (default), selects a single representative channel.
@@ -120,6 +116,8 @@ vlim : tuple of float | None
 %(tfr_mode)s
 %(tfr_measure)s
 %(tfr_freqs)s
+info : mne.Info | None
+    Channel positions, for a 3-D array with ``by="electrode"``. MNE objects bring their own.
 by : "electrode" | None
     If ``"electrode"``, draw one spectrogram per channel positioned inside a 2-D head outline. Defaults to None.
 %(style)s
@@ -129,7 +127,7 @@ by : "electrode" | None
 quantity : str | None
     Colour-bar label override that also keeps this colour scale apart from other panels in a composed figure. With
     ``baseline`` and ``mode="logratio"``, ``quantity="dB"`` converts ``log10(ratio)`` to decibels (``10 * log10``).
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -181,7 +179,6 @@ Parameters
 data : mne.time_frequency.AverageTFR | mne.time_frequency.EpochsTFR | array-like | dict
     Multi-channel MNE TFR object, a 3-D ``(n_channels, n_freqs, n_times)`` real array (with ``times``, ``freqs`` and
     ``info``), or ``{condition: tfr}`` to compare conditions on shared moments and scales.
-%(tfr_values)s
 picks : str | int | slice | list | None
     Channels averaged for the time-frequency spectrogram. The scalp maps still show all good channels of the same
     physical type. If None (default), all good channels are averaged.
@@ -349,6 +346,8 @@ xscale : "linear" | "log"
 bands : bool | dict | sequence of tuple | None
     Mark canonical frequency bands above the curves: True marks Delta (1–4 Hz), Theta (4–8 Hz), Alpha (8–13 Hz),
     Beta (13–30 Hz) and Gamma (30–80 Hz), or pass ``{name: (fmin, fmax)}`` or ``[(name, fmin, fmax), ...]``.
+freqs : array-like of float | None
+    Frequencies in Hz, for arrays by condition. MNE objects bring their own.
 %(info)s
 %(colors)s
 labels : str | sequence of str | None
@@ -368,7 +367,7 @@ fit_range : tuple of float | None
 fits : dict | None
     Precomputed ``{name: (offset, exponent)}`` aperiodic fits (for example from specparam) drawn instead of the
     built-in fit when ``aperiodic=True``.
-%(split)s
+%(split_off)s
 %(factors)s
 %(within_cm)s
 %(order)s
@@ -440,6 +439,9 @@ vlim : tuple of float | None
     rounded limits covering all shown maps.
 %(cmap)s
 %(style)s
+conditions : dict
+    The two conditions that were compared, ``{name: evokeds}``, each an :class:`mne.Evoked` or a list with one per
+    participant. The map shows the first minus the second. Can also be given as the second positional argument.
 clusters : sequence of int | None
     1-based cluster numbers (1 to 6) to draw. If None (default), draws the first 6 significant clusters.
 %(invert_y)s
@@ -608,7 +610,7 @@ display : "full" | "masked"
 %(cluster_stat_method)s
 quantity : str | None
     Colour-bar label when the cells are not a ``t`` or ``F`` statistic, for example ``"µV"``.
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -705,8 +707,6 @@ posclusters : sequence of dict | None
     FieldTrip-style positive cluster summaries, each with a ``"prob"`` key.
 negclusters : sequence of dict | None
     FieldTrip-style negative cluster summaries, each with a ``"prob"`` key.
-clusters : sequence | None
-    Accepted for compatibility with external cluster outputs; not used to select electrodes or window labels.
 %(subfig)s
 %(ax)s
 %(cax)s
@@ -777,7 +777,7 @@ ylabel : str | None
     Label of the y axis. Defaults to ``"Value"``.
 %(band_label)s
 %(ax)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(within_cm)s
 %(order)s
@@ -830,14 +830,8 @@ Parameters
 data : pandas.DataFrame | dict | array-like
     Table or mapping with at least two numeric columns. Rows with non-finite ``x`` or ``y`` are dropped with a
     reminder.
-ci : bool | float | "se" | array-like | None
-    Accepted from the shared statistical summary signature; has no effect on scatter plots (the regression band is
-    always a 95%% CI of the fitted mean).
 colors : list of color | dict | None
     One colour per level of ``hue`` (or a single colour when ``hue`` is None), in order or as ``{level: color}``.
-labels : sequence of str | None
-    Accepted from the shared signature for :func:`brainplot.stats.forest`; passing a non-None value raises
-    ``ValueError``.
 %(style)s
 x : str | None
     Numeric column for the horizontal axis. If None (default), uses the first numeric column.
@@ -845,12 +839,10 @@ y : str | None
     Numeric column for the vertical axis. If None (default), uses the second numeric column.
 hue : str | None
     Optional grouping column colouring the dots; one shared regression line is fitted across all points.
-reference : float | None
-    Accepted from the shared signature for :func:`brainplot.stats.forest`; has no effect on scatter plots.
 %(ax)s
 %(stats_annotate)s
 %(stats_nonparametric)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -900,27 +892,14 @@ data : pandas.DataFrame | dict | array-like
 ci : array-like | None
     Interval half-width per effect (1-D) or ``(lower_err, upper_err)`` (2-row array), overriding any interval columns
     in ``data``. If None (default) and ``data`` has no interval columns, draws dots without error bars.
-colors : list of color | dict | None
-    Refused for forest plots (raises ``ValueError``); every effect shares one colour, changed with
-    ``estimate_color=`` or ``parts={"estimate": {"color": ...}}``.
 labels : sequence of str | None
     Row labels, one per effect. Overrides label columns in ``data`` and prevents automatic omission of intercept
     rows.
 %(style)s
-x : str | None
-    Accepted from the shared statistical summary signature; has no effect on forest plots.
-y : str | None
-    Accepted from the shared statistical summary signature; has no effect on forest plots.
-hue : str | None
-    Accepted from the shared statistical summary signature; has no effect on forest plots.
 reference : float | None
     Position of the vertical dashed reference line. Defaults to ``0.0``; pass None to omit it.
 %(ax)s
-annotate_stats : bool | None
-    Accepted from the shared statistical summary signature; has no effect on forest plots.
-nonparametric : bool | None
-    Accepted from the shared statistical summary signature; has no effect on forest plots.
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -996,7 +975,7 @@ square : bool
 %(ax)s
 quantity : str | None
     Colour-bar label when a colour bar is drawn. Defaults to ``"Effect"``.
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -1076,7 +1055,7 @@ threshold : float | None
 %(xlabel)s
 %(ylabel)s
 %(ax)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -1143,7 +1122,7 @@ xlabel : str | None
     Name of the statistic on the x axis. If None (default), writes ``"Statistic under permutation"`` (or
     ``"Absolute statistic under permutation"`` when negative values are folded by ``tail=0``).
 %(ax)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -1198,23 +1177,9 @@ Parameters
 %(conn_labels)s
 %(style)s
 %(conn_threshold)s
-top_k : int | None
-    Option of :func:`brainplot.stats.connectogram`; has no effect on matrix plots.
-n_lines : int | None
-    Option of :func:`brainplot.stats.connectogram`; has no effect on matrix plots.
-bundling : float
-    Option of :func:`brainplot.stats.connectogram`; has no effect on matrix plots. Defaults to 0.7.
-node_groups : dict | sequence | None
-    Option of :func:`brainplot.stats.connectogram`; has no effect on matrix plots.
-node_colors : sequence | dict | None
-    Option of :func:`brainplot.stats.connectogram`; has no effect on matrix plots.
-node_angles : array-like of float | None
-    Option of :func:`brainplot.stats.connectogram`; has no effect on matrix plots.
-symmetrize : bool
-    Option of :func:`brainplot.stats.connectogram`; has no effect on matrix plots. Defaults to False.
 %(ax)s
 %(cax)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -1286,7 +1251,7 @@ symmetrize : bool
     raise ``ValueError``.
 %(ax)s
 %(cax)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -1346,7 +1311,7 @@ edge_mask : array-like of bool | None
 %(ax)s
 quantity : str | None
     Colour-bar label. Defaults to ``"Connectivity"``.
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s

@@ -58,7 +58,6 @@ class _tfr_fn(Protocol):
     def __call__(
         self,
         data: Any,
-        values: Any = ...,
         *,
         picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
         combine: Literal["mean", "median"] | bool | None = ...,
@@ -73,6 +72,7 @@ class _tfr_fn(Protocol):
         mode: Literal["mean", "ratio", "logratio", "percent", "zscore", "zlogratio"] | None = ...,
         measure: Literal["power", "itc"] = ...,
         freqs: ArrayLike | None = ...,
+        info: mne.Info | None = ...,
         by: str | None = ...,
         style: str | Any | None = ...,
         ax: Axes | None = ...,
@@ -105,8 +105,6 @@ class _tfr_fn(Protocol):
             Real 2-D ``(n_freqs, n_times)`` array (with ``times`` and ``freqs``) or an MNE TFR object. With
             ``by="electrode"``, a multi-channel MNE TFR object or a 3-D ``(n_channels, n_freqs, n_times)`` array (with
             ``times``, ``freqs`` and ``info``). Complex coefficients raise ``ValueError``.
-        values : None
-            Unused for time-frequency plots (shared with :func:`brainplot.tfr.plot`). Leave as None.
         picks : str | int | slice | list | None
             Channels to select from an MNE TFR (one physical channel type). Several named channels are averaged
             automatically. If ``"auto"`` (default), selects a single representative channel.
@@ -148,6 +146,8 @@ class _tfr_fn(Protocol):
         freqs : array-like of float | None
             Strictly increasing positive frequencies in Hz for array input. MNE TFR objects supply their own and raise
             ``ValueError`` if ``freqs`` is also passed.
+        info : mne.Info | None
+            Channel positions, for a 3-D array with ``by="electrode"``. MNE objects bring their own.
         by : "electrode" | None
             If ``"electrode"``, draw one spectrogram per channel positioned inside a 2-D head outline. Defaults to None.
         style : str | brainplot.Style | None
@@ -164,9 +164,9 @@ class _tfr_fn(Protocol):
             Colour-bar label override that also keeps this colour scale apart from other panels in a composed figure. With
             ``baseline`` and ``mode="logratio"``, ``quantity="dB"`` converts ``log10(ratio)`` to decibels (``10 * log10``).
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -257,6 +257,7 @@ class _psd_fn(Protocol):
         fmax: float | None = ...,
         xscale: Literal["linear", "log"] = ...,
         bands: bool | Mapping[str, tuple[float, float]] | Sequence[tuple[str, float, float]] | None = ...,
+        freqs: ArrayLike | None = ...,
         info: mne.Info | None = ...,
         colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
@@ -325,6 +326,8 @@ class _psd_fn(Protocol):
         bands : bool | dict | sequence of tuple | None
             Mark canonical frequency bands above the curves: True marks Delta (1–4 Hz), Theta (4–8 Hz), Alpha (8–13 Hz),
             Beta (13–30 Hz) and Gamma (30–80 Hz), or pass ``{name: (fmin, fmax)}`` or ``[(name, fmin, fmax), ...]``.
+        freqs : array-like of float | None
+            Frequencies in Hz, for arrays by condition. MNE objects bring their own.
         info : mne.Info | None
             For arrays with a row per channel: the channels of these rows. MNE objects bring their own.
         colors : list of color | dict | None
@@ -339,7 +342,7 @@ class _psd_fn(Protocol):
             If True, colour each channel curve by its 3-D sensor position in ``info`` and add a head-outline legend inset.
             Cannot be combined with ``colors``. Defaults to False.
         band_label : str | None
-            Description of the error band for the caption, such as ``"95%% CI, within subjects"``.
+            Description of the error band for the caption, such as ``"95% CI, within subjects"``.
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
         aperiodic : bool | None
@@ -352,9 +355,9 @@ class _psd_fn(Protocol):
             Precomputed ``{name: (offset, exponent)}`` aperiodic fits (for example from specparam) drawn instead of the
             built-in fit when ``aperiodic=True``.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -446,7 +449,6 @@ class _tfr_topomap_fn(Protocol):
     def __call__(
         self,
         data: Any,
-        values: Any = ...,
         *,
         picks: str | int | builtins.slice | Sequence[str | int] | Mapping[str, str | Sequence[str]] | np.ndarray | None = ...,
         times: float | Sequence[float] | ArrayLike | None = ...,
@@ -488,8 +490,6 @@ class _tfr_topomap_fn(Protocol):
         data : mne.time_frequency.AverageTFR | mne.time_frequency.EpochsTFR | array-like | dict
             Multi-channel MNE TFR object, a 3-D ``(n_channels, n_freqs, n_times)`` real array (with ``times``, ``freqs`` and
             ``info``), or ``{condition: tfr}`` to compare conditions on shared moments and scales.
-        values : None
-            Unused for time-frequency plots (shared with :func:`brainplot.tfr.plot`). Leave as None.
         picks : str | int | slice | list | None
             Channels averaged for the time-frequency spectrogram. The scalp maps still show all good channels of the same
             physical type. If None (default), all good channels are averaged.

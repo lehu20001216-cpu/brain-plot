@@ -209,7 +209,6 @@ class _ribbon_fn(Protocol):
         data: Any,
         *,
         times: float | Sequence[float] | ArrayLike | None = ...,
-        vlim: Sequence[float | None] | None = ...,
         time_unit: Literal["ms", "s"] = ...,
         colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         by: str | None = ...,
@@ -218,7 +217,6 @@ class _ribbon_fn(Protocol):
         row_labels: Any = ...,
         show_state_labels: Any = ...,
         bar_height: Any = ...,
-        self_transitions: Any = ...,
         grayscale: bool | None = ...,
         hatch: bool | None = ...,
         ax: Axes | None = ...,
@@ -251,8 +249,6 @@ class _ribbon_fn(Protocol):
             ``-1``, ``None``, and ``"Unassigned"`` mark unassigned samples and are left blank.
         times : array-like of float | None
             Strictly increasing sample times in seconds. Required for array inputs; MNE objects bring their own.
-        vlim : tuple of float | None
-            Lower and upper limits ``(vmin, vmax)`` of the colour scale. If None (default), computed from the data.
         time_unit : "ms" | "s"
             Unit written on the time axis. Arguments stay in seconds either way. Defaults to ``"ms"``.
         colors : list of color | dict | None
@@ -271,8 +267,6 @@ class _ribbon_fn(Protocol):
             If True (default), print the state name inside each 1-D ribbon block wide enough to fit it.
         bar_height : float
             Fractional height of each row in a 2-D ribbon (0 to 1). Defaults to 0.76. Not used when ``by="subject"``.
-        self_transitions : bool
-            Accepted from the shared sequence renderer; has no effect on ribbon plots. Defaults to True.
         grayscale : bool
             If True, add hatch patterns to state blocks for grayscale printing (unless ``hatch`` is set). Defaults to False.
         hatch : bool | None
@@ -283,9 +277,9 @@ class _ribbon_fn(Protocol):
         groups : list of str | None
             With ``by="subject"``, one group name per row; rows are grouped and separated by horizontal white dividers.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -413,9 +407,9 @@ class _share_fn(Protocol):
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -495,16 +489,9 @@ class _coverage_fn(Protocol):
         self,
         data: Any,
         *,
-        times: float | Sequence[float] | ArrayLike | None = ...,
-        vlim: Sequence[float | None] | None = ...,
-        time_unit: Literal["ms", "s"] = ...,
         colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         style: str | Any | None = ...,
         state_order: Sequence[str] | None = ...,
-        row_labels: Any = ...,
-        show_state_labels: Any = ...,
-        bar_height: Any = ...,
-        self_transitions: Any = ...,
         grayscale: bool | None = ...,
         hatch: bool | None = ...,
         ax: Axes | None = ...,
@@ -533,12 +520,6 @@ class _coverage_fn(Protocol):
         data : array-like | dict
             1-D or 2-D array of discrete state labels (flattened across rows), or ``{condition: labels}`` for one panel per
             condition.
-        times : array-like of float | None
-            Accepted from the shared sequence renderer; has no effect on coverage bars.
-        vlim : tuple of float | None
-            Accepted from the shared sequence renderer; has no effect on coverage bars.
-        time_unit : "ms" | "s"
-            Unit written on the time axis. Arguments stay in seconds either way. Defaults to ``"ms"``.
         colors : list of color | dict | None
             One matplotlib colour per state, in order or by state name. If None (default), the house microstate palette.
         style : str | brainplot.Style | None
@@ -546,14 +527,6 @@ class _coverage_fn(Protocol):
             ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
         state_order : sequence of str | None
             Order of the microstate labels. If None (default), inferred from the non-null states in the data.
-        row_labels : list of str | None
-            Accepted from the shared sequence renderer; has no effect on coverage bars.
-        show_state_labels : bool
-            Accepted from the shared sequence renderer; has no effect on coverage bars. Defaults to True.
-        bar_height : float
-            Accepted from the shared sequence renderer; has no effect on coverage bars. Defaults to 0.76.
-        self_transitions : bool
-            Accepted from the shared sequence renderer; has no effect on coverage bars. Defaults to True.
         grayscale : bool
             If True, add hatch patterns to state blocks for grayscale printing (unless ``hatch`` is set). Defaults to False.
         hatch : bool | None
@@ -562,9 +535,9 @@ class _coverage_fn(Protocol):
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -640,18 +613,10 @@ class _transitions_fn(Protocol):
         self,
         data: Any,
         *,
-        times: float | Sequence[float] | ArrayLike | None = ...,
         vlim: Sequence[float | None] | None = ...,
-        time_unit: Literal["ms", "s"] = ...,
-        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         style: str | Any | None = ...,
         state_order: Sequence[str] | None = ...,
-        row_labels: Any = ...,
-        show_state_labels: Any = ...,
-        bar_height: Any = ...,
         self_transitions: Any = ...,
-        grayscale: bool | None = ...,
-        hatch: bool | None = ...,
         ax: Axes | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
@@ -681,39 +646,22 @@ class _transitions_fn(Protocol):
             1-D or 2-D array of state labels (transitions are counted within each row so subjects do not wrap into one
             another), a precomputed ``(K, K)`` or ``(n_subjects, K, K)`` transition probability matrix, or
             ``{condition: data}`` for one panel per condition.
-        times : array-like of float | None
-            Accepted from the shared sequence renderer; has no effect on transition matrices.
         vlim : tuple of float | None
             Lower and upper limits ``(vmin, vmax)`` of the colour scale. If None (default), computed from the data.
-        time_unit : "ms" | "s"
-            Unit written on the time axis. Arguments stay in seconds either way. Defaults to ``"ms"``.
-        colors : None
-            Not supported for transition matrices; passing a non-None value raises ``ValueError``. Use ``cmap`` instead.
         style : str | brainplot.Style | None
             A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
             ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
         state_order : sequence of str | None
             Order of the microstate labels. If None (default), inferred from the non-null states in the data.
-        row_labels : list of str | None
-            Accepted from the shared sequence renderer; has no effect on transition matrices.
-        show_state_labels : bool
-            Accepted from the shared sequence renderer; has no effect on transition matrices. Defaults to True.
-        bar_height : float
-            Accepted from the shared sequence renderer; has no effect on transition matrices. Defaults to 0.76.
         self_transitions : bool
             If True (default), include staying in the same state on the diagonal. If False, zero the diagonal and rescale
             off-diagonal entries so each row sums to 1.
-        grayscale : bool
-            If True, add hatch patterns to state blocks for grayscale printing (unless ``hatch`` is set). Defaults to False.
-        hatch : bool | None
-            If True, overlay hatch patterns on state blocks; if False, draw solid fills. If None (default), follows
-            ``grayscale`` and the active style's accessibility setting.
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -917,9 +865,9 @@ class _gfp_fn(Protocol):
             If True, re-reference a copy of the data to the average of its good channels before drawing. Data that already
             have the average reference are left as they are. Defaults to False.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -1071,13 +1019,13 @@ class _tanova_fn(Protocol):
         ylabel : str | None
             Name of the y axis. Defaults to ``"Map dissimilarity"``.
         band_label : str | None
-            Description of the error band for the caption, such as ``"95%% CI, within subjects"``.
+            Description of the error band for the caption, such as ``"95% CI, within subjects"``.
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.

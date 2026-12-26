@@ -76,6 +76,8 @@ def _moments(
     times: Any, ch_data: np.ndarray, t_s: np.ndarray, n_peaks: int, min_peak_distance_ms: float
 ) -> list[float]:
     """Latencies of the maps: those asked for, MNE's highest peaks with ``"peaks"``, else the most prominent ones."""
+    if isinstance(times, str) and times != "peaks":
+        raise ValueError(f"times={times!r}: give latencies in seconds, or 'peaks' for the highest peaks.")
     if times is None or isinstance(times, str):
         found = _detect_gfp_peaks(
             ch_data, t_s, n_peaks=n_peaks, min_peak_distance_ms=min_peak_distance_ms, highest=times is not None

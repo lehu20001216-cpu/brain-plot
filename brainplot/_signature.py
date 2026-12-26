@@ -62,8 +62,8 @@ _FIGURES |= {
     **dict.fromkeys(("scatter", "forest"), _TWO),
     "butterfly": ("microstate", ("plot_butterfly",), ()),
     "erpimage": ("modalities", ("plot_erp_image",), ()),
-    "tfr": ("spectral", ("plot_tfr",), ("by", "baseline", "mode", "force", "alpha", "quantity")),
-    "psd": ("spectral", ("plot_psd",), ("aperiodic", "fit_range", "fits", "combine", "picks")),
+    "tfr": ("spectral", ("plot_tfr",), ("by", "info", "baseline", "mode", "force", "alpha", "quantity")),
+    "psd": ("spectral", ("plot_psd",), ("freqs", "aperiodic", "fit_range", "fits", "combine", "picks")),
     "microstate.gfp": (
         "microstate",
         ("plot_gfp",),
@@ -91,7 +91,7 @@ _FIGURES |= {
     "waveform_tfr": ("presets", ("plot_erp_tfr",), ()),
     "tfr_topomap": ("spectral", ("plot_tfr_joint",), ("baseline", "mode", "force")),
     "raster_topomap": ("presets", ("plot_cluster_summary",), ()),
-    "topomap_waveform": ("cluster_layouts", ("plot_cluster_waves",), ()),
+    "topomap_waveform": ("cluster_layouts", ("plot_cluster_waves",), ("conditions",)),
     "envelope_waveform": ("presets", ("plot_source_wave",), ()),
     "templates_butterfly_ribbon": ("presets", ("plot_microstate_states",), ()),
     "templates_gfp": ("presets", ("plot_microstate_compare_grid",), ()),
@@ -100,6 +100,40 @@ _FIGURES |= {
 }
 _SAME = {"dwell": "points", "regions": "interaction"}  # drawn as these
 _NO_PARTS = {"stats.topomap", "ica.topomap"}  # share a name with bp.topo.topomap but take other arguments
+# Arguments a renderer shares with other figures but which this figure refuses or ignores: not in its help.
+_NOT_HERE: dict[str, set[str]] = {
+    "raincloud": {"show_points"},
+    "paired": {"show_points"},
+    "violin": {"show_points"},
+    "coverage": {"times", "vlim", "time_unit", "row_labels", "show_state_labels", "bar_height", "self_transitions"},
+    "transitions": {
+        "times",
+        "time_unit",
+        "row_labels",
+        "show_state_labels",
+        "bar_height",
+        "colors",
+        "grayscale",
+        "hatch",
+    },
+    "ribbon": {"vlim", "self_transitions"},
+    "confusion": {"metric"},
+    "envelope": {"colors", "labels"},
+    "scatter": {"labels", "ci", "reference"},
+    "forest": {"colors", "x", "y", "hue", "annotate_stats", "nonparametric"},
+    "connectivity": {
+        "top_k",
+        "n_lines",
+        "bundling",
+        "node_groups",
+        "node_colors",
+        "node_angles",
+        "symmetrize",
+    },
+    "erpimage_waveform": {"cax"},
+    "tfr": {"values"},
+    "tfr_topomap": {"values"},
+}
 _INTERNAL = {"data", "counts", "kind", "compose", "kwargs", "baseline_mode", "row_middle_mm"}
 _KEYWORD = inspect.Parameter.KEYWORD_ONLY
 
@@ -111,7 +145,7 @@ PLAIN_FIGURES: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "source.glassbrain": ("modalities", "plot_glass_brain_map", ("title", "caption", "save", "size_mm")),
     "topo.electrodes": (".topo", "_draw_electrodes", ("title", "caption", "save", "size_mm")),
 }
-_PLAIN_SKIP = frozenset({"stat_res", "active", "post_opts", "renderer"})
+_PLAIN_SKIP = frozenset({"stat_res", "active", "post_opts", "renderer", "clusters", "compose"})
 _OUTER_DOC: dict[str, str] = {
     "title": "title : str | None, optional\n    Optional figure title.",
     "caption": "caption : str | None, optional\n    Override the automatic figure caption.",
@@ -348,7 +382,8 @@ def _whole_figure(figure: str) -> list[str]:
 
 def signature(figure: str, first: list[inspect.Parameter]) -> inspect.Signature:
     """``(<data>, *, <common & data args>, <design args>, <core layout/style>, **style_kwargs)``."""
-    params = {p.name: p.replace(annotation="Any") for p in first}
+    not_here = _NOT_HERE.get(figure, set())
+    params = {p.name: p.replace(annotation="Any") for p in first if p.name not in not_here}
     by_place = {
         p.name
         for draw in _renderers(figure)
@@ -356,7 +391,9 @@ def signature(figure: str, first: list[inspect.Parameter]) -> inspect.Signature:
         if p.kind is p.POSITIONAL_OR_KEYWORD
     }
     flat = set(flat_names(figure))
-    skip = {*_INTERNAL, *OLD_ARGS, *by_place, *flat} | ({"ax"} if "_" in figure else set())
+    skip = {*_INTERNAL, *OLD_ARGS, *(by_place - {*_FIGURES[figure][2]}), *flat, *not_here} | (
+        {"ax"} if "_" in figure else set()
+    )
     known = {
         k: v for k, v in takes(figure).items() if k not in skip and (k not in STYLE_OVERRIDE_KEYS or k in _CORE_WHOLE)
     }

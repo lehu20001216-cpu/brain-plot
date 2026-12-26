@@ -218,8 +218,6 @@ Parameters
 %(behavior_subject)s
 %(behavior_order)s
 %(behavior_hue_order)s
-show_points : bool
-    The raincloud always includes individual dots. The default is True.
 %(behavior_p_values)s
 %(behavior_stars)s
 %(ax)s
@@ -271,8 +269,6 @@ Parameters
 %(behavior_subject)s
 %(behavior_order)s
 %(behavior_hue_order)s
-show_points : bool
-    The violin shows a median dot only, regardless of this setting. Defaults to True.
 %(behavior_p_values)s
 %(behavior_stars)s
 %(ax)s
@@ -498,8 +494,6 @@ ci : bool | float | "se" | None
 %(behavior_subject)s
 %(behavior_order)s
 %(behavior_hue_order)s
-show_points : bool
-    Participant dots are always drawn. Defaults to True.
 %(behavior_p_values)s
 %(behavior_stars)s
 %(ax)s
@@ -1280,7 +1274,7 @@ Parameters
 %(ax)s
 cax : matplotlib.axes.Axes | None
     Separate colorbar axes in the same figure as ``ax``. None (default) lets the renderer place the colorbar.
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -1337,8 +1331,6 @@ ci : bool | float | "se" | array-like | None
 %(erp_overlay_times)s
 %(erp_show_sort_curve)s
 %(erp_sigma)s
-cax : None
-    Leave unset. This figure creates its own colorbar and rejects external axes.
 erp_split : "all" | "extremes"
     Average all trials (default), or average the first and last fifth separately in row order. With fewer than five
     trials, draw one mean. Sort by response time for the fast and slow labels.
@@ -1396,8 +1388,6 @@ names : bool | "rois"
 %(ax)s
 %(subfig)s
 %(style)s
-compose : bool
-    Reserved for figure composition. Defaults to False and does not change the electrode drawing.
 %(title)s
 %(caption)s
 %(save)s

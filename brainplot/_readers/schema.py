@@ -208,6 +208,7 @@ class AnalysisBundle:
     """Standardized lossless container for externally computed EEG/MEG analysis outputs.
 
     Canonical array orientations by ``provenance.artifact_type``:
+
     - ``waveforms``: ``(n_channels, n_times)``
     - ``epochs``: ``(n_epochs, n_channels, n_times)``
     - ``tfr``: ``(n_channels, n_freqs, n_times)`` (or ``(n_epochs, n_channels, n_freqs, n_times)``)

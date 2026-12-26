@@ -7,6 +7,7 @@ import inspect
 import re
 
 import matplotlib
+import mne
 import pytest
 
 matplotlib.use("Agg")
@@ -43,6 +44,7 @@ def test_sections_stand_in_the_order_of_numpydoc(name):
     titles = re.findall(r"^(\S[^\n]*)\n-{3,}$", doc, re.M)
     assert titles == [s for s in SECTIONS if s in titles]
     assert {"Parameters", "Returns", "See Also", "Examples"} <= set(titles)
+    assert "%%" not in doc
 
 
 @pytest.mark.parametrize("name", FIGURES)
@@ -50,7 +52,8 @@ def test_the_examples_run(name):
     test = doctest.DocTestParser().get_doctest(inspect.getdoc(_figure(name)), {}, name, None, 0)
     assert test.examples
     said: list[str] = []
-    result = doctest.DocTestRunner(verbose=False, optionflags=doctest.ELLIPSIS).run(test, out=said.append)
+    with mne.utils.use_log_level("ERROR"):  # recent MNE advises rng= over seed=, which older releases lack
+        result = doctest.DocTestRunner(verbose=False, optionflags=doctest.ELLIPSIS).run(test, out=said.append)
     assert result.failed == 0, "".join(said)
 
 

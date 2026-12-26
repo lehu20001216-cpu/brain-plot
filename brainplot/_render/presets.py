@@ -27,6 +27,7 @@ from .._display import Display
 from .._slide_helpers import check_templates_channels, segment, state_palette, without_bads
 from .._style import resolve_style
 from .._guides import round_symmetric_limit
+from .._house import CLUSTER_CMAP
 from .._tokens import COMPOSE_CELL_MM
 
 
@@ -1268,6 +1269,8 @@ def plot_cluster_summary(
     if isinstance(stat_data, Mapping):
         from .cluster_layouts import plot_cluster_columns
 
+        if mask_window is not None:
+            raise ValueError("mask_window= outlines a time on the raster of one contrast; leave it out for several.")
         return plot_cluster_columns(
             stat_data,
             times=times,
@@ -1314,7 +1317,8 @@ def plot_cluster_summary(
         resolved_ch = [resolved_ch[i] for i in good]
     if vlim is None:
         vmax = round_symmetric_limit(max(float(np.nanmax(np.abs(arr))), 1e-6))
-        vlim = (-vmax, vmax)
+        vlim = (0.0 if statistic == "F" else -vmax, vmax)
+    cmap = cmap or (CLUSTER_CMAP["F"] if statistic == "F" else active.cmap)
     win_norm = normalize_windows(windows)
     if not win_norm:
         if sig_bool is not None and np.any(sig_bool):
@@ -1344,6 +1348,7 @@ def plot_cluster_summary(
             mask_window=mask_window,
             vlim=vlim,
             cmap=cmap,
+            statistic=statistic,
             compose=True,
             ax=ax,
             style=style,
@@ -1356,7 +1361,7 @@ def plot_cluster_summary(
     out = compose(
         [
             panel_maker("stats.raster", _raster)(size=(66.0, 44.0)),
-            _topo.topomap.panel(topo_vec, info=info, unit="t", vlim=vlim, cmap=cmap or active.cmap, title=span),
+            _topo.topomap.panel(topo_vec, info=info, unit=statistic, vlim=vlim, cmap=cmap, title=span),
         ],
         style=style,
     )

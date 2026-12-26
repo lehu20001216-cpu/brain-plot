@@ -106,9 +106,9 @@ class _scanpath_fn(Protocol):
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -250,9 +250,9 @@ class _fixations_fn(Protocol):
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -378,9 +378,9 @@ class _position_fn(Protocol):
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -502,9 +502,9 @@ class _saccades_fn(Protocol):
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -649,13 +649,13 @@ class _pupil_fn(Protocol):
         ylabel : str | None
             Name of the y axis. Defaults to ``"Pupil size (a.u.)"``.
         band_label : str | None
-            Description of the error band for the caption, such as ``"95%% CI, within subjects"``.
+            Description of the error band for the caption, such as ``"95% CI, within subjects"``.
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -802,9 +802,9 @@ class _looks_fn(Protocol):
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.

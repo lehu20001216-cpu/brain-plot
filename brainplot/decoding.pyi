@@ -131,16 +131,16 @@ class _decoding_fn(Protocol):
             Metric name shown in the y-axis label as ``"Decoding (<metric>)"``. Defaults to ``"AUC"``. With the default
             AUC and ``chance=0.5``, values above 1 raise ``ValueError`` to guard against unscaled percentages.
         band_label : str | None
-            Description of the error band for the caption, such as ``"95%% CI, within subjects"``.
+            Description of the error band for the caption, such as ``"95% CI, within subjects"``.
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
         stat_test : bool | "fdr" | "bonferroni" | "uncorrected" | "none" | "ttest" | None
             Run a one-sample t test against ``chance`` across rows of a 2-D ``(n_subjects, n_times)`` score array and mark
             significant times. True selects ``"fdr"``. Defaults to None.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -291,9 +291,9 @@ class _generalization_fn(Protocol):
         cax : matplotlib.axes.Axes | None
             Axes for the colour bar, in the same figure as ``ax``. If None (default), a colour bar is placed automatically.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -382,7 +382,6 @@ class _confusion_fn(Protocol):
         fmt: Any = ...,
         square: Any = ...,
         ax: Axes | None = ...,
-        metric: str | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
@@ -438,12 +437,10 @@ class _confusion_fn(Protocol):
             If True (default for confusion matrices), keep cells square.
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
-        metric : None
-            Not supported by ``confusion``; passing a non-None value raises ``TypeError``.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.

@@ -36,7 +36,7 @@ mask_title : str | list of str | None
     Name drawn above each shaded window, such as ``"N170"``.""",
     "band_label": """
 band_label : str | None
-    Description of the error band for the caption, such as ``"95%% CI, within subjects"``.""",
+    Description of the error band for the caption, such as ``"95% CI, within subjects"``.""",
     "within_cm": """
 within : bool | str | list of str | None
     Remove between-participant differences from the ``ci`` band (Cousineau–Morey [1]_ [2]_). True when every factor
@@ -208,7 +208,6 @@ data : array-like | dict
     1-D sequence of state labels, 2-D ``(n_rows, n_times)`` array of sequences, or ``{condition: labels}``. Labels
     ``-1``, ``None``, and ``"Unassigned"`` mark unassigned samples and are left blank.
 %(times_sec)s
-%(vlim)s
 %(time_unit)s
 colors : list of color | dict | None
     One matplotlib colour per state, in order or by state name. If None (default), the house microstate palette.
@@ -223,14 +222,12 @@ show_state_labels : bool
     If True (default), print the state name inside each 1-D ribbon block wide enough to fit it.
 bar_height : float
     Fractional height of each row in a 2-D ribbon (0 to 1). Defaults to 0.76. Not used when ``by="subject"``.
-self_transitions : bool
-    Accepted from the shared sequence renderer; has no effect on ribbon plots. Defaults to True.
 %(grayscale)s
 %(hatch)s
 %(ax)s
 groups : list of str | None
     With ``by="subject"``, one group name per row; rows are grouped and separated by horizontal white dividers.
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -290,7 +287,7 @@ colors : list of color | dict | None
 %(style)s
 %(state_order)s
 %(ax)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -342,27 +339,14 @@ Parameters
 data : array-like | dict
     1-D or 2-D array of discrete state labels (flattened across rows), or ``{condition: labels}`` for one panel per
     condition.
-times : array-like of float | None
-    Accepted from the shared sequence renderer; has no effect on coverage bars.
-vlim : tuple of float | None
-    Accepted from the shared sequence renderer; has no effect on coverage bars.
-%(time_unit)s
 colors : list of color | dict | None
     One matplotlib colour per state, in order or by state name. If None (default), the house microstate palette.
 %(style)s
 %(state_order)s
-row_labels : list of str | None
-    Accepted from the shared sequence renderer; has no effect on coverage bars.
-show_state_labels : bool
-    Accepted from the shared sequence renderer; has no effect on coverage bars. Defaults to True.
-bar_height : float
-    Accepted from the shared sequence renderer; has no effect on coverage bars. Defaults to 0.76.
-self_transitions : bool
-    Accepted from the shared sequence renderer; has no effect on coverage bars. Defaults to True.
 %(grayscale)s
 %(hatch)s
 %(ax)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -413,27 +397,14 @@ data : array-like | dict
     1-D or 2-D array of state labels (transitions are counted within each row so subjects do not wrap into one
     another), a precomputed ``(K, K)`` or ``(n_subjects, K, K)`` transition probability matrix, or
     ``{condition: data}`` for one panel per condition.
-times : array-like of float | None
-    Accepted from the shared sequence renderer; has no effect on transition matrices.
 %(vlim)s
-%(time_unit)s
-colors : None
-    Not supported for transition matrices; passing a non-None value raises ``ValueError``. Use ``cmap`` instead.
 %(style)s
 %(state_order)s
-row_labels : list of str | None
-    Accepted from the shared sequence renderer; has no effect on transition matrices.
-show_state_labels : bool
-    Accepted from the shared sequence renderer; has no effect on transition matrices. Defaults to True.
-bar_height : float
-    Accepted from the shared sequence renderer; has no effect on transition matrices. Defaults to 0.76.
 self_transitions : bool
     If True (default), include staying in the same state on the diagonal. If False, zero the diagonal and rescale
     off-diagonal entries so each row sums to 1.
-%(grayscale)s
-%(hatch)s
 %(ax)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(cmap)s
 %(style_mode)s
@@ -540,7 +511,7 @@ smooth_lambda : float | None
 polarity_sensitive : bool | None
     If True, use signed spatial correlation during backfitting; if False (default when omitted), ignore polarity.
 %(average_ref)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -611,7 +582,7 @@ ylabel : str | None
     Name of the y axis. Defaults to ``"Map dissimilarity"``.
 %(band_label)s
 %(ax)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(within_cm)s
 %(order)s
@@ -1017,7 +988,7 @@ threshold : float | None
     Mask voxels with ``|value| < threshold``. If None (default), all finite voxels are shown.
 %(ax)s
 %(cax)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -1126,7 +1097,7 @@ labels : list of str | None
     ``ValueError`` when there are more than 6 traces.
 %(style)s
 %(ax)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -1179,13 +1150,9 @@ data : mne.SourceEstimate | array-like | dict
     for one panel per condition.
 %(times_sec)s
 %(time_unit)s
-colors : None
-    Not supported for envelopes; passing a non-None value raises ``ValueError``. Use ``line_color`` instead.
-labels : None
-    Not supported for envelopes; passing a non-None value raises ``ValueError``.
 %(style)s
 %(ax)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -1410,7 +1377,7 @@ data : pandas.DataFrame | dict
 %(background)s
 %(areas)s
 %(ax)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -1466,7 +1433,7 @@ sigma : float | None
 %(background)s
 %(areas)s
 %(ax)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -1522,7 +1489,7 @@ labels : sequence of str
 saccades : sequence of tuple | None
     List of ``(start, end)`` saccade intervals in seconds to shade behind the traces.
 %(ax)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -1579,7 +1546,7 @@ velocity : str | None
 hue : str | None
     Column naming a condition or group; draws one colour and one power-law fit per level.
 %(ax)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -1645,7 +1612,7 @@ ylabel : str | None
     Name of the y axis. Defaults to ``"Pupil size (a.u.)"``.
 %(band_label)s
 %(ax)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(within_cm)s
 %(order)s
@@ -1711,7 +1678,7 @@ colors : list of color | dict | None
 chance : float | None
     Reference proportion expected by chance, drawn as a horizontal dashed line. If None (default), omitted.
 %(ax)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -1915,7 +1882,7 @@ metric : str | None
 stat_test : bool | "fdr" | "bonferroni" | "uncorrected" | "none" | "ttest" | None
     Run a one-sample t test against ``chance`` across rows of a 2-D ``(n_subjects, n_times)`` score array and mark
     significant times. True selects ``"fdr"``. Defaults to None.
-%(split)s
+%(split_off)s
 %(factors)s
 %(within_cm)s
 %(order)s
@@ -1980,7 +1947,7 @@ metric : str | None
     values above 1 raise ``ValueError``.
 %(ax)s
 %(cax)s
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s
@@ -2049,9 +2016,7 @@ fmt : str
 square : bool
     If True (default for confusion matrices), keep cells square.
 %(ax)s
-metric : None
-    Not supported by ``confusion``; passing a non-None value raises ``TypeError``.
-%(split)s
+%(split_off)s
 %(factors)s
 %(style_mode)s
 %(size_mm)s

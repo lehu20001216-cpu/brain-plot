@@ -76,7 +76,8 @@ def n170_average() -> dict[str, Any]:
     """
     import mne
 
-    return {name: mne.grand_average(list(own.evoked)) for name, own in n170().groupby("condition", sort=False)}
+    with mne.utils.use_log_level("ERROR"):  # else a line on every condition
+        return {name: mne.grand_average(list(own.evoked)) for name, own in n170().groupby("condition", sort=False)}
 
 
 def n170_speeds() -> dict[str, Any]:

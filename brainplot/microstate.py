@@ -160,9 +160,7 @@ def plot(
             n_states = kwargs.pop("n_states", None)
             average_ref = bool(kwargs.pop("average_ref", False))
             force_ref = bool(kwargs.pop("force_ref", False))
-            min_ms = float(kwargs.pop("min_ms", 20.0))
-            smooth_window = int(kwargs.pop("smooth_window", 3))
-            smooth_lambda = float(kwargs.pop("smooth_lambda", 5.0))
+            smoothing = _smoothing(kwargs)
             polarity_sensitive = bool(kwargs.pop("polarity_sensitive", False))
             sfreq_arg = kwargs.pop("sfreq", None)
 
@@ -198,10 +196,8 @@ def plot(
                     eeg_arr,
                     gfp_templates,
                     sfreq=sf,
-                    min_ms=min_ms,
                     polarity_sensitive=polarity_sensitive,
-                    smooth_window=smooth_window,
-                    smooth_lambda=smooth_lambda,
+                    **smoothing,
                     average_ref=True,
                     force_ref=force_ref,
                 )
@@ -233,6 +229,14 @@ def plot(
 
         disp = _templates(data, compose=compose, **kwargs)
         return apply_post_plot_options(disp, post_opts, active=active)
+
+
+def _smoothing(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """The settings that smooth the labels, taken out of ``kwargs``; None means the default."""
+    given = {k: kwargs.pop(k, None) for k in ("min_ms", "smooth_window", "smooth_lambda")}
+    return {"min_ms": 20.0, "smooth_window": 3, "smooth_lambda": 5.0} | {
+        k: v for k, v in given.items() if v is not None
+    }
 
 
 def _draw_templates(centers: Any, info: Any = None, **kwargs: Any) -> Display:

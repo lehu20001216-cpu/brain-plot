@@ -145,9 +145,9 @@ class _raster_fn(Protocol):
         quantity : str | None
             Colour-bar label when the cells are not a ``t`` or ``F`` statistic, for example ``"µV"``.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -246,7 +246,6 @@ class _topomap_fn(Protocol):
         cluster_ids: Any = ...,
         posclusters: Any = ...,
         negclusters: Any = ...,
-        clusters: Any = ...,
         subfig: SubFigure | None = ...,
         ax: Axes | None = ...,
         cax: Axes | None = ...,
@@ -321,8 +320,6 @@ class _topomap_fn(Protocol):
             FieldTrip-style positive cluster summaries, each with a ``"prob"`` key.
         negclusters : sequence of dict | None
             FieldTrip-style negative cluster summaries, each with a ``"prob"`` key.
-        clusters : sequence | None
-            Accepted for compatibility with external cluster outputs; not used to select electrodes or window labels.
         subfig : matplotlib.figure.SubFigure | None
             Draw into this subfigure. Not together with ``ax``.
         ax : matplotlib.axes.Axes | None
@@ -438,9 +435,9 @@ class _null_fn(Protocol):
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -591,13 +588,13 @@ class _timecourse_fn(Protocol):
         ylabel : str | None
             Label of the y axis. Defaults to ``"Value"``.
         band_label : str | None
-            Description of the error band for the caption, such as ``"95%% CI, within subjects"``.
+            Description of the error band for the caption, such as ``"95% CI, within subjects"``.
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -754,9 +751,9 @@ class _heatmap_fn(Protocol):
         quantity : str | None
             Colour-bar label when a colour bar is drawn. Defaults to ``"Effect"``.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -834,16 +831,10 @@ class _forest_fn(Protocol):
         data: Any,
         *,
         ci: bool | float | Literal["se"] | ArrayLike | None = ...,
-        colors: Sequence[Any] | Mapping[str, Any] | None = ...,
         labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
         style: str | Any | None = ...,
-        x: Any = ...,
-        y: Any = ...,
-        hue: str | Sequence[str] | None = ...,
         reference: Any = ...,
         ax: Axes | None = ...,
-        annotate_stats: bool | None = ...,
-        nonparametric: bool | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
         factors: Sequence[str] | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
@@ -874,33 +865,20 @@ class _forest_fn(Protocol):
         ci : array-like | None
             Interval half-width per effect (1-D) or ``(lower_err, upper_err)`` (2-row array), overriding any interval columns
             in ``data``. If None (default) and ``data`` has no interval columns, draws dots without error bars.
-        colors : list of color | dict | None
-            Refused for forest plots (raises ``ValueError``); every effect shares one colour, changed with
-            ``estimate_color=`` or ``parts={"estimate": {"color": ...}}``.
         labels : sequence of str | None
             Row labels, one per effect. Overrides label columns in ``data`` and prevents automatic omission of intercept
             rows.
         style : str | brainplot.Style | None
             A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
             ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
-        x : str | None
-            Accepted from the shared statistical summary signature; has no effect on forest plots.
-        y : str | None
-            Accepted from the shared statistical summary signature; has no effect on forest plots.
-        hue : str | None
-            Accepted from the shared statistical summary signature; has no effect on forest plots.
         reference : float | None
             Position of the vertical dashed reference line. Defaults to ``0.0``; pass None to omit it.
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
-        annotate_stats : bool | None
-            Accepted from the shared statistical summary signature; has no effect on forest plots.
-        nonparametric : bool | None
-            Accepted from the shared statistical summary signature; has no effect on forest plots.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -983,14 +961,11 @@ class _scatter_fn(Protocol):
         self,
         data: Any,
         *,
-        ci: bool | float | Literal["se"] | ArrayLike | None = ...,
         colors: Sequence[Any] | Mapping[str, Any] | None = ...,
-        labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
         style: str | Any | None = ...,
         x: Any = ...,
         y: Any = ...,
         hue: str | Sequence[str] | None = ...,
-        reference: Any = ...,
         ax: Axes | None = ...,
         annotate_stats: bool | None = ...,
         nonparametric: bool | None = ...,
@@ -1019,14 +994,8 @@ class _scatter_fn(Protocol):
         data : pandas.DataFrame | dict | array-like
             Table or mapping with at least two numeric columns. Rows with non-finite ``x`` or ``y`` are dropped with a
             reminder.
-        ci : bool | float | "se" | array-like | None
-            Accepted from the shared statistical summary signature; has no effect on scatter plots (the regression band is
-            always a 95% CI of the fitted mean).
         colors : list of color | dict | None
             One colour per level of ``hue`` (or a single colour when ``hue`` is None), in order or as ``{level: color}``.
-        labels : sequence of str | None
-            Accepted from the shared signature for :func:`brainplot.stats.forest`; passing a non-None value raises
-            ``ValueError``.
         style : str | brainplot.Style | None
             A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
             ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
@@ -1036,8 +1005,6 @@ class _scatter_fn(Protocol):
             Numeric column for the vertical axis. If None (default), uses the second numeric column.
         hue : str | None
             Optional grouping column colouring the dots; one shared regression line is fitted across all points.
-        reference : float | None
-            Accepted from the shared signature for :func:`brainplot.stats.forest`; has no effect on scatter plots.
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
         annotate_stats : bool | None
@@ -1046,9 +1013,9 @@ class _scatter_fn(Protocol):
         nonparametric : bool | None
             With ``annotate_stats=True``, compute Spearman's rank correlation instead of Pearson's r. Defaults to False.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -1210,9 +1177,9 @@ class _sweep_fn(Protocol):
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -1299,13 +1266,6 @@ class _connectivity_fn(Protocol):
         labels: str | Sequence[str] | Mapping[str, str] | ArrayLike | None = ...,
         style: str | Any | None = ...,
         threshold: Any = ...,
-        top_k: Any = ...,
-        n_lines: Any = ...,
-        bundling: Any = ...,
-        node_groups: Any = ...,
-        node_colors: Any = ...,
-        node_angles: Any = ...,
-        symmetrize: Any = ...,
         ax: Axes | None = ...,
         cax: Axes | None = ...,
         split: str | int | Sequence[str | int] | None = ...,
@@ -1346,28 +1306,14 @@ class _connectivity_fn(Protocol):
             ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
         threshold : float | None
             Hide connections with absolute weight below this threshold. If None (default), show all finite connections.
-        top_k : int | None
-            Option of :func:`brainplot.stats.connectogram`; has no effect on matrix plots.
-        n_lines : int | None
-            Option of :func:`brainplot.stats.connectogram`; has no effect on matrix plots.
-        bundling : float
-            Option of :func:`brainplot.stats.connectogram`; has no effect on matrix plots. Defaults to 0.7.
-        node_groups : dict | sequence | None
-            Option of :func:`brainplot.stats.connectogram`; has no effect on matrix plots.
-        node_colors : sequence | dict | None
-            Option of :func:`brainplot.stats.connectogram`; has no effect on matrix plots.
-        node_angles : array-like of float | None
-            Option of :func:`brainplot.stats.connectogram`; has no effect on matrix plots.
-        symmetrize : bool
-            Option of :func:`brainplot.stats.connectogram`; has no effect on matrix plots. Defaults to False.
         ax : matplotlib.axes.Axes | None
             Draw into these axes. If None (default), a figure is made.
         cax : matplotlib.axes.Axes | None
             Axes for the colour bar, in the same figure as ``ax``. If None (default), a colour bar is placed automatically.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -1499,9 +1445,9 @@ class _network_fn(Protocol):
         quantity : str | None
             Colour-bar label. Defaults to ``"Connectivity"``.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -1653,9 +1599,9 @@ class _connectogram_fn(Protocol):
         cax : matplotlib.axes.Axes | None
             Axes for the colour bar, in the same figure as ``ax``. If None (default), a colour bar is placed automatically.
         split : str | int | list | None
-            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. A column of
-            the table or, for condition names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its
-            name in ``factors``. If ``"auto"`` (default), the ``group`` column of a table, if there is one.
+            The factor whose levels get a panel each, all on the same scale; two factors make rows and columns. For condition
+            names such as ``"Face/Intact"``, the place of the factor in the name (0, 1) or its name in ``factors``. If None
+            (default), one panel.
         factors : list of str | None
             Names of the factors in condition names such as ``"Face/Intact"``, for example ``("Object", "Image")``.
             ``split`` can then use them.
@@ -1891,6 +1837,7 @@ class _topomap_waveform_fn(Protocol):
         vlim: Sequence[float | None] | None = ...,
         cmap: str | Colormap | None = ...,
         style: str | Any | None = ...,
+        conditions: Any = ...,
         clusters: Any = ...,
         invert_y: bool | None = ...,
         style_mode: Literal["house", "fidelity"] | None = ...,
@@ -1938,6 +1885,9 @@ class _topomap_waveform_fn(Protocol):
         style : str | brainplot.Style | None
             A style for this figure only, such as ``"brain-paper"`` or ``"nature"``; the names are in
             ``brainplot.SELECTABLE_STYLE_PRESETS``. If None (default), the style of :func:`brainplot.set_style`.
+        conditions : dict
+            The two conditions that were compared, ``{name: evokeds}``, each an :class:`mne.Evoked` or a list with one per
+            participant. The map shows the first minus the second. Can also be given as the second positional argument.
         clusters : sequence of int | None
             1-based cluster numbers (1 to 6) to draw. If None (default), draws the first 6 significant clusters.
         invert_y : bool | None

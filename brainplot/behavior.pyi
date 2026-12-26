@@ -61,7 +61,6 @@ class _raincloud_fn(Protocol):
         subject: Any = ...,
         order: Any = ...,
         hue_order: Any = ...,
-        show_points: Any = ...,
         p_values: Any = ...,
         stars: Any = ...,
         ax: Axes | None = ...,
@@ -114,8 +113,6 @@ class _raincloud_fn(Protocol):
             display order. Omit for unnamed arrays.
         hue_order : list of str | None
             Order of color groups. Leave at None for this single-factor plot.
-        show_points : bool
-            The raincloud always includes individual dots. The default is True.
         p_values : dict | pandas.DataFrame | None
             Draw brackets for supplied p values. Give ``{("A", "B"): 0.02}`` or a table with columns ``a``, ``b``, ``p``. For
             separate panels, use keys such as ``("Group 1", "A", "B")``. None (default) adds no brackets.
@@ -352,7 +349,6 @@ class _violin_fn(Protocol):
         subject: Any = ...,
         order: Any = ...,
         hue_order: Any = ...,
-        show_points: Any = ...,
         p_values: Any = ...,
         stars: Any = ...,
         ax: Axes | None = ...,
@@ -405,8 +401,6 @@ class _violin_fn(Protocol):
             display order. Omit for unnamed arrays.
         hue_order : list of str | None
             Order of color groups. Leave at None for this single-factor plot.
-        show_points : bool
-            The violin shows a median dot only, regardless of this setting. Defaults to True.
         p_values : dict | pandas.DataFrame | None
             Draw brackets for supplied p values. Give ``{("A", "B"): 0.02}`` or a table with columns ``a``, ``b``, ``p``. For
             separate panels, use keys such as ``("Group 1", "A", "B")``. None (default) adds no brackets.
@@ -813,7 +807,6 @@ class _paired_fn(Protocol):
         subject: Any = ...,
         order: Any = ...,
         hue_order: Any = ...,
-        show_points: Any = ...,
         p_values: Any = ...,
         stars: Any = ...,
         ax: Axes | None = ...,
@@ -871,8 +864,6 @@ class _paired_fn(Protocol):
             display order. Omit for unnamed arrays.
         hue_order : list of str | None
             Order of color groups. Leave at None for this single-factor plot.
-        show_points : bool
-            Participant dots are always drawn. Defaults to True.
         p_values : dict | pandas.DataFrame | None
             Draw brackets for supplied p values. Give ``{("A", "B"): 0.02}`` or a table with columns ``a``, ``b``, ``p``. For
             separate panels, use keys such as ``("Group 1", "A", "B")``. None (default) adds no brackets.
