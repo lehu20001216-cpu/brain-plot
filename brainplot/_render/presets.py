@@ -268,7 +268,7 @@ def plot_erp_combo(
 
     from .._house import data_ylim
     from .._inset import bar_beside
-    from .._parts import part_looks
+    from .._parts import call_scope, part_looks, trial
     from ..mosaic import compose_mosaic, panel_spec, place_inset_topomaps, shared_rounded_vlim
     from .topomap import banded_cmap
 
@@ -301,9 +301,9 @@ def plot_erp_combo(
     c_cnt = max(len(r) for r in rows)
     layout = [[f"wf_{k}" for k in row] + ["."] * (c_cnt - len(row)) for row in rows]
     layout.append(["legend"] * c_cnt)
-    scale = ScalarMappable(
-        Normalize(*vlim_shared), banded_cmap(use_cmap, part_looks("topomap", active)("image")["steps"])
-    )
+    with trial(), call_scope(figure="topomap"):  # the arguments of this call are for the waveforms too
+        steps = part_looks("topomap", active)("image")["steps"]
+    scale = ScalarMappable(Normalize(*vlim_shared), banded_cmap(use_cmap, steps))
     bar = {"vlim": vlim_shared, "unit": "µV", "active": active}
 
     panel_specs = {}

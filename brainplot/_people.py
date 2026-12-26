@@ -161,6 +161,7 @@ def _read_people(path, files, groups, exclude, options):
     files = {f: parts for f, parts in files.items() if _plain(parts["subject"]) not in skip}
     if not files:
         raise ValueError(f"{path}: everybody is excluded.")
+    quiet = options.get("quiet", False)
     rows = []
     first = next(iter(files))
     has_set = any(f.suffix.lower() == ".set" for f in files)
@@ -169,19 +170,19 @@ def _read_people(path, files, groups, exclude, options):
         own = options
         if has_set and f.suffix.lower() != ".set":
             own = {**options, "keep_marked": False}  # only the .set files of a mixed folder hold marks
-        data = _one(f, quiet=True, **own)
+        data = _one(f, **{**own, "quiet": True})
         current = _level(data)
         if kind and current != kind:
             raise ValueError(f"Mixed levels: {first} holds {kind}, {f} holds {current}.")
         kind = current
         meta = {**parts, "_file": str(f)}
         if kind == "evoked":
+            data = [ev for ev in data if ev.kind == "average"]  # not the standard errors beside them
             if "condition" in parts and len(data) != 1:
                 raise ValueError(f"{f} holds {len(data)} averages, so {{condition}} in the path cannot name them.")
             for ev in data:
-                if ev.kind == "average":
-                    ev.comment = parts.get("condition", ev.comment or "condition")
-                    rows.append({**meta, "condition": ev.comment, "evoked": ev})
+                ev.comment = parts.get("condition", ev.comment or "condition")
+                rows.append({**meta, "condition": ev.comment, "evoked": ev})
         elif kind in ("epochs", "raw"):
             rows.append({**meta, kind: data})
         else:
@@ -208,7 +209,8 @@ def _read_people(path, files, groups, exclude, options):
         marked = sum(ep.drop_log.count(("EEGLAB",)) for ep in table.epochs)
         if marked:
             summary += f"; {marked} of {marked + sum(map(len, table.epochs))} epochs are marked for rejection and left out (keep_marked=True keeps them)"
-    print(summary)
+    if not quiet:
+        print(summary)
     return table
 
 

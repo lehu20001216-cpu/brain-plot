@@ -823,6 +823,10 @@ def read_erp(path: Path, *, quiet: bool = False) -> list[Any]:
     result = []
     for i, name in enumerate(names):
         n = int(used[i])
+        if n < 0:
+            raise IngestionValidationError(
+                f"{path}: bin {name!r} says it has {n} accepted trials; the file is damaged."
+            )
         if not quiet or not n:
             print(f"{path.name} {name}: {n} used, {int(rejected[i])} rejected" + ("" if n else " (left out)"))
         if not n:

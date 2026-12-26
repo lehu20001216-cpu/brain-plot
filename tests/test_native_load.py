@@ -278,10 +278,39 @@ def test_average_leaves_out_a_shared_bin_without_trials(capsys):
     assert "no Few: 02" in capsys.readouterr().out  # though nobody has it
 
 
-def _evoked_files(folder):
+def test_a_negative_number_of_trials_is_refused(tmp_path):
+    _evoked_files(tmp_path, trials=-5.0)
+    with pytest.raises(ValueError, match="02.erp.*Face.*-5"):
+        bp.load(tmp_path / "02.erp")
+
+
+@pytest.mark.parametrize("path", ["", "{subject}.erp"])
+def test_quiet_reads_a_folder_without_messages(tmp_path, capsys, path):
+    _evoked_files(tmp_path)
+    table = bp.load(tmp_path / path, quiet=True)
+    assert capsys.readouterr().out == ""
+    assert table.drop(columns="evoked").equals(bp.load(tmp_path / path).drop(columns="evoked"))
+
+
+def test_the_standard_error_beside_an_average_is_no_second_average(tmp_path):
+    info = mne.create_info(["Cz"], 100, "eeg")
+    both = [
+        mne.EvokedArray(np.full((1, 20), v), info, comment="x", kind=k)
+        for v, k in ((5e-6, "average"), (1e-6, "standard_error"))
+    ]
+    mne.write_evokeds(tmp_path / "01_Face-ave.fif", both, verbose="error")
+    table = bp.load(f"{tmp_path}/{{subject}}_{{condition}}-ave.fif")
+    assert list(table.condition) == ["Face"]
+    np.testing.assert_allclose(table.evoked[0].data, 5e-6)
+    mne.write_evokeds(tmp_path / "01_Face-ave.fif", [both[0], both[0]], overwrite=True, verbose="error")
+    with pytest.raises(ValueError, match="holds 2 averages"):
+        bp.load(f"{tmp_path}/{{subject}}_{{condition}}-ave.fif")
+
+
+def _evoked_files(folder, trials=5.0):
     ev = mne.EvokedArray(np.full((1, 20), 5e-6), mne.create_info(["Cz"], 100, "eeg"), tmin=-0.1, comment="Face")
     ev.save(folder / "01-ave.fif", verbose="error")
-    count = np.array([(5.0, 0.0)], dtype=[("accepted", "O"), ("rejected", "O")])
+    count = np.array([(trials, 0.0)], dtype=[("accepted", "O"), ("rejected", "O")])
     erp = dict(bindata=np.full((1, 20, 1), 5.0), times=np.arange(-100.0, 100.0, 10.0), srate=100.0, xmin=-0.1, nbin=1)
     erp |= dict(nchan=1, pnts=20, chanlocs=np.array([("Cz",)], dtype=[("labels", "O")]), bindescr="Face", ntrials=count)
     savemat(folder / "02.erp", {"ERP": erp})

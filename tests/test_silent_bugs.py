@@ -497,6 +497,17 @@ def test_negative_up_turns_the_waveforms_with_maps_inside():
         down = bp.erp.waveform_topomap(two, **options)
     assert "− up" in down.ax.get_ylabel()
     assert down.ax.yaxis_inverted() and not up.ax.yaxis_inverted()
+    assert bp.erp.waveform_topomap(two, invert_y=True, **options).ax.yaxis_inverted()
+
+
+@pytest.mark.parametrize(
+    "look", [{"linewidth": 3}, {"parts": {"line": {"width": 3}}}, {"parts": {"waveform": {"line": {"width": 3}}}}]
+)
+@pytest.mark.parametrize("placement", ["side", "inset"])
+def test_the_look_of_the_waveforms_reaches_them_wherever_the_maps_are(look, placement):
+    two = {"Face": _evoked(1), "Car": _evoked(2)}
+    d = bp.erp.waveform_topomap(two, picks="PO8", windows=(0.15, 0.25), map_placement=placement, **look)
+    assert max(line.get_linewidth() for line in d.ax.lines) == 3
 
 
 @pytest.mark.parametrize("colors", [None, ["#111111", "#111111"]])
