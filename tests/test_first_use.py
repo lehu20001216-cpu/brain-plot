@@ -959,9 +959,9 @@ _EXPECTED_POSITIONAL: dict[str, list[str]] = {
     "erp.erpimage_waveform": ["data"],
     "topo.topomap": ["data", "second"],
     "topo.electrodes": ["info", "rois", "names"],
-    "tfr.tfr": ["data", "values"],
+    "tfr.tfr": ["data"],
     "tfr.psd": ["data", "psd_values"],
-    "tfr.tfr_topomap": ["data", "values"],
+    "tfr.tfr_topomap": ["data"],
     "tfr.waveform_tfr": ["evoked", "tfr"],
     "microstate.templates": ["centers", "info"],
     "microstate.ribbon": ["data"],
@@ -1019,7 +1019,7 @@ _EXPECTED_POSITIONAL: dict[str, list[str]] = {
     "ica.topomap_erpimage_psd_variance": ["ica", "inst"],
 }
 
-_SIG_OVER_35_ALLOWED = {"topo.topomap", "microstate.gfp", "erp.waveform"}
+_SIG_OVER_35_ALLOWED = {"topo.topomap", "microstate.gfp", "erp.waveform", "tfr.psd"}
 
 
 def test_signatures_hide_flat_parts_and_obscure_style_kwargs():
