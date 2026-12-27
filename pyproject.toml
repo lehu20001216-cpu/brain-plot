@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "brainplot"
-version = "0.1.1"
+version = "0.1.2"
 description = "Figures for EEG papers, one line each, from MNE objects: ERP, scalp maps, time-frequency, clusters, microstates."
 readme = "README.md"
 requires-python = ">=3.10"

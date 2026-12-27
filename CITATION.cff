@@ -3,6 +3,6 @@ message: "If you use brainplot in your research, please cite this software."
 title: brainplot
 authors:
   - name: kyrieove
-version: "0.1.1"
+version: "0.1.2"
 repository-code: "https://github.com/lehu20001216-cpu/brain-plot"
 license: MIT
