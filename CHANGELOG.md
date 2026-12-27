@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
 Fixed: files and tables that gave a wrong number, or a result for something else than was asked, without a word.
 

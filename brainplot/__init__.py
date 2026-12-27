@@ -71,7 +71,7 @@ if TYPE_CHECKING:
     from ._load import load as load
     from ._people import average as average
 
-__version__ = "0.1.1"
+__version__ = "0.1.2"
 
 _LAZY_SUBMODULES: frozenset[str] = frozenset(
     {
